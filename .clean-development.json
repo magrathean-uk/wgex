@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/magrathean-uk/bolyki-dev/main/clean-development/schemas/project-config.schema.json",
+  "schemaVersion": 2,
+  "enabled": true,
+  "heavy": true,
+  "lanes": {
+    "tooling-selftest": {
+      "host": "linux",
+      "cmd": "python3 -I -B Config/Scripts/tests/run.py",
+      "reason": "Python tooling regression tests, no build dependency"
+    },
+    "go-race": {
+      "host": "linux",
+      "cmd": "sh -c 'cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go test -race ./...'",
+      "reason": "Go engine (vendored wireguard-go) tests; verify on Hostman, darwin-tagged files may skip"
+    },
+    "docs-test": {
+      "host": "linux",
+      "cmd": "bash Tools/docs/tests/run.sh",
+      "reason": "Docs tooling tests; verify on Hostman"
+    },
+    "check": {
+      "host": "mac",
+      "cmd": "just check",
+      "reason": "XcodeGen, Xcode debug build, XCFramework, WGEXCore imports CryptoKit/Network"
+    },
+    "check-full": {
+      "host": "mac",
+      "cmd": "just check-full",
+      "reason": "iOS Simulator hosted tests, Mac release build, entitlements, NetworkExtension, lab VM"
+    }
+  }
+}
