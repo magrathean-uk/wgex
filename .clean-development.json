@@ -11,7 +11,7 @@
     },
     "go-race": {
       "host": "linux",
-      "cmd": "sh -c 'cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go test -race ./...'",
+      "cmd": "bash -lc 'cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go test -race ./...'",
       "reason": "Go engine (vendored wireguard-go) tests; verify on Hostman, darwin-tagged files may skip"
     },
     "docs-test": {
