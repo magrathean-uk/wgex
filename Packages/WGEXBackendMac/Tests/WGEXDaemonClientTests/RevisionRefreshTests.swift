@@ -6,6 +6,33 @@ import WGEXDaemonClient
 import WGEXDaemonProtocol
 
 private struct RevisionRefreshTests {
+    /// M04-T34 review: the recovery install after a reinstall never overwrites a registration the daemon has, and never
+    /// reaches a daemon on any connection but the one whose install it verified.
+    @Test func `a recovery install is create-only and tied to the verified connection`() async throws {
+        let (service, _, transport, client) = clientFixture()
+        let profile = TunnelProfile(id: service.id, name: "Kept")
+        #expect(try await client.verifiedConnection() == nil)
+        _ = try await client.connect()
+        let connection = try #require(try await client.verifiedConnection())
+        #expect(try await client.installMissing(profile, onConnection: connection))
+        #expect(try await !client.installMissing(profile, onConnection: connection))
+        func profileRequests() async -> [String] {
+            await transport.requests.compactMap {
+                switch $0 {
+                case .profileRevision: "revision"
+                case let .installProfileCAS(_, expected): "install expecting \(expected.map { String($0) } ?? "none")"
+                default: nil
+                }
+            }
+        }
+        #expect(await profileRequests() == ["revision", "install expecting none", "revision"])
+        await transport.interrupt()
+        let sent = await profileRequests().count
+        await #expect(throws: DaemonError.disconnected) { try await client.installMissing(profile, onConnection: connection) }
+        #expect(await profileRequests().count == sent)
+        await client.disconnect()
+    }
+
     @Test func `reload can explicitly refresh the accepted revision`() async throws {
         let (service, dispatcher, transport, client) = clientFixture()
         var profile = TunnelProfile(id: service.id, name: "Initial")

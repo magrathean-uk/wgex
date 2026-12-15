@@ -55,6 +55,10 @@ public nonisolated enum EditorStrings {
     public static let continueEditing = MacStrings.keepEditing
     public static let generate = MacStrings.generateKeypair
     public static let generateWarning = MacStrings.replacingThisKeyChangesThe
+    public static let newLink = MacStrings.newLink
+    public static let existingServer = MacStrings.existingServer
+    public static let generatePSK = MacStrings.generatePSK
+    public static let pskGuidance = MacStrings.pskGuidance
     public static let addPeer = MacStrings.addPeer
     public static let removePeer = MacStrings.removePeer
     public static let moveUp = MacStrings.movePeerUp

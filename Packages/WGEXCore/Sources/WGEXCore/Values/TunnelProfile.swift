@@ -28,6 +28,12 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
     /// Last modification time.
     public var updatedAt: Date
 
+    /// The id no profile may have (M08-T19e): the RFC 9562 Max UUID, which no generated (version 4) id carries. The daemon
+    /// journals it as the legacy teardown mark, so registration and import refuse it as an invalid profile.
+    public static let reservedID = UUID(uuid: (
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    ))
+
     /// Creates a profile skeleton.
     public init(id: UUID = UUID(), name: String, createdAt: Date = Date(), updatedAt: Date? = nil) {
         self.id = id

@@ -11,10 +11,13 @@
         public var completed: Bool
         /// The uninstall was asked to purge the daemon's state.
         public var purgeState: Bool
+        /// The daemon has evidence that its executable was replaced after removal.
+        public var relaunched: Bool
 
-        public init(completed: Bool, purgeState: Bool) {
+        public init(completed: Bool, purgeState: Bool, relaunched: Bool = false) {
             self.completed = completed
             self.purgeState = purgeState
+            self.relaunched = relaunched
         }
     }
 
@@ -152,7 +155,7 @@
         public func checkAtLaunch() async {
             // The state is checked again after the read: the user may have started an uninstall meanwhile.
             guard phase == .idle, stage == .daemon, !finishing, let pending = await steps.pending(),
-                  phase == .idle, stage == .daemon else { return }
+                  !(pending.completed && pending.relaunched), phase == .idle, stage == .daemon else { return }
             finishing = true
             removeProfilesAndSettings = false
             stage = pending.completed ? .daemonService : .daemon
@@ -170,9 +173,17 @@
             steps.quit()
         }
 
-        /// Cancel or "Not Now": a later open shows the same place, failure included.
+        /// Cancel or "Not Now". An ordinary uninstall keeps its place, failure included, for a later open. A declined finish
+        /// offer resets the model fully, so a later Uninstall WGEX... is the full uninstall: the keep or purge choice (off),
+        /// the administrator step and the daemon's own uninstall, which the daemon skips when it is already complete.
         public func dismissOffer() {
             finishOffered = false
+            guard finishing, !isWorking else { return }
+            finishing = false
+            pendingPurge = false
+            removeProfilesAndSettings = false
+            stage = .daemon
+            phase = .idle
         }
     }
 #endif

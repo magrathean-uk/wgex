@@ -41,11 +41,9 @@ internal extension TunnelController {
         // An on-demand stop clears the intent, keeps the secrets and sets no login suspension (ADR-030 section 5).
         let clearsIntent = explicit || reason == .onDemand
         let deletesSecrets = explicit && !retainingSecrets
-        let allocated: Generation = if clearsIntent {
-            try reserve(intent: nil, deletingSecretsOf: deletesSecrets ? profileID : nil, by: admission)
-        } else {
-            try reserve(retaining: intended, deletingSecretsOf: deletesSecrets ? profileID : nil, by: admission)
-        }
+        let allocated = try reserveStop(
+            profileID, clearsIntent: clearsIntent, deletingSecretsOf: deletesSecrets ? profileID : nil, by: admission,
+        )
         stoppingProfile = (profileID, allocated)
         let awaited = preemptible ? 0 : 1
         stopsInFlight += awaited
@@ -70,6 +68,33 @@ internal extension TunnelController {
             scheduleOnDemand(.intentEnded)
         }
         return allocated
+    }
+
+    /// The stop's reservation. M08-T19c R1: a stop that ends a running intent journals its teardown mark before the
+    /// reservation clears the intent and before the stop waits for the operation it replaces, so a SIGTERM or watchdog that
+    /// cancels the waiting stop finds the gate held (intent gone, resources owned) instead of emptying and releasing with
+    /// DNS still installed. A mark already pending is merged with this generation's resources; a refused reservation, whose
+    /// intent stands, drops only a mark it added.
+    private func reserveStop(
+        _ profileID: UUID, clearsIntent: Bool, deletingSecretsOf deleted: UUID?, by admission: borrowing Admission,
+    ) throws -> Generation {
+        let marked = clearsIntent && intended != nil
+        let fresh = marked && pendingTeardown == nil
+        if marked {
+            markTeardownPending(profileID)
+        }
+        do {
+            return if clearsIntent {
+                try reserve(intent: nil, deletingSecretsOf: deleted, by: admission)
+            } else {
+                try reserve(retaining: intended, deletingSecretsOf: deleted, by: admission)
+            }
+        } catch {
+            if fresh {
+                try? clearTeardownPending()
+            }
+            throw error
+        }
     }
 
     /// The checks with no suspension before a stop's reservation. A cleanup stop of a revoked start (its manual-connect

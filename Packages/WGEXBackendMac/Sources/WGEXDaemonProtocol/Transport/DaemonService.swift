@@ -15,6 +15,17 @@ public struct DaemonRequestContext: Sendable {
     /// The running app's secrets handoff for a start, cutover or arm sent without secrets; attached by the dispatcher, and
     /// nil on every other request.
     public var appSecrets: AppSecretsHandoff?
+    /// The request the client sent when the dispatcher routed it as another (a `stopCurrent` is routed as a stop of the
+    /// active profile); nil when the request is routed as sent. Logged so a stop that ends a cutover trial names the real
+    /// request (M04-T34).
+    public var sentAs: RequestKind?
+    /// M04-T37: the envelope's "unless a cutover trial is armed" (``Envelope/unlessCutoverArmed``), attached by the dispatcher;
+    /// the service refuses the request with ``DaemonError/cutoverArmed(deadline:trial:)`` while a trial is armed. False (the
+    /// CLI, older clients) is unconditional.
+    public var unlessCutoverArmed = false
+    /// M04-T37 fix round 1: the trial an `abortCutover` names (``Envelope/onlyCutoverTrial``), attached by the dispatcher;
+    /// nil aborts whatever trial there is.
+    public var onlyCutoverTrial: UUID?
 
     public init(
         peer: VerifiedPeerIdentity, visibleProfileIDs: Set<UUID>, clientBuild: Int, expectedGeneration: Generation? = nil,
@@ -86,6 +97,10 @@ public protocol DaemonService: Sendable {
     /// command that found them missing. Otherwise the dispatcher retries the request with the app's secrets after a
     /// `secretsUnavailable` reply.
     var ownsAppSecretHandoff: Bool { get }
+    /// M04-T37 fix round 1: a `stopCurrent` sent "unless a cutover trial is armed" found nothing to stop. Throws
+    /// ``DaemonError/cutoverArmed(deadline:trial:)`` while a trial `callerUID` owns is armed (journalled before its start
+    /// reserved the intent), so the app asks instead of taking the reply for a stop.
+    func refuseIdleStopWhileTrialArmed(callerUID: uid_t) async throws
 }
 
 public extension DaemonService {
@@ -101,6 +116,9 @@ public extension DaemonService {
 
     /// Services without on-demand ignore reporter changes.
     func wifiReporterLost() async {}
+
+    /// Services without cutover trials have none to keep.
+    func refuseIdleStopWhileTrialArmed(callerUID _: uid_t) async throws {}
 
     /// Services that do not own the handoff get the dispatcher's retry.
     var ownsAppSecretHandoff: Bool {

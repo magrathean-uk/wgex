@@ -741,6 +741,12 @@ class AddressChecks(Base):
         self.fails(["direct", "--vps4", VPS4], Fake(curl_rules()), "the address is VPS4")
         self.fails(["direct", "--vps4", VPS4], Fake(curl_rules(v4=(7, "", "curl: (7) failed\n"))), "exit 7")
 
+    def test_direct_requires_the_measured_local_exit_when_given(self):
+        args = ["direct", "--vps4", VPS4, "--expect", ISP4]
+        self.passes(args, Fake(curl_rules(v4=ok(ISP4 + "\n"))))
+        self.fails(args, Fake(curl_rules(v4=ok("192.0.2.19\n"))), "direct address 192.0.2.19, expected %s" % ISP4)
+        self.fails(args, Fake(curl_rules()), "the address is VPS4")
+
     def test_ready_checks_the_terminal_variables(self):
         text = self.passes(["ready", "--vps4", VPS4, "--vps6", "none", "--phys", "en0", "--dns", DNSIP, "--profile",
                             PROFILE.lower(), "--eth", "en7"], Fake())
@@ -774,6 +780,22 @@ class DnsCapture(Base):
             self.assertEqual(argv[:5], ["/usr/bin/sudo", "-n", "/usr/bin/perl", "-e", "alarm 20; exec @ARGV"])
             self.assertEqual(argv[5:9], ["/usr/sbin/tcpdump", "-n", "-l", "-i"])
             self.assertEqual(argv[-1], "port 53 or port 853")
+
+    def test_split_dns_capture_uses_the_subnet_route(self):
+        dns, target, utun = "198.51.100.1", "198.51.100.2", "utun8"
+        route = ["/sbin/route", "-n", "get", "-inet", target]
+        args = ["s3", "--phys", "en0", "--dns", dns, "--route-target", target]
+        captures = healthy_captures(utun=utun)
+        captures[utun]["out"] = lambda names: "".join(query_line(name, dns) for name in names)
+        rules = network_rules(utun="en0", resolver=dns, resolver_on=utun)
+        good = Fake([(route, ok(route_get(utun)))] + rules, captures)
+        text = self.passes(args, good)
+        self.assertIn("%s routes through %s" % (target, utun), text)
+        self.assertIn("utun queries: 5 of 5", text)
+        self.assertIn("physical lines: 0", text)
+        wrong_route = Fake(rules, captures)
+        self.fails(args, wrong_route, "%s routes through en0, not a utun" % target)
+        self.assertEqual(wrong_route.spawned, [])
 
     def test_warning_lines_are_allowed_and_the_shell_alarm_exit_counts(self):
         captures = healthy_captures()
@@ -1263,6 +1285,27 @@ class EarlyChecks(Base):
         self.fails(["profile", "--dir", odd, "--pubkey", "TUFDUFVCS0VZ"], Fake(), "not the profile's UUID")
         self.fails(["profile", "--dir", os.path.join(self.tmp.name, "absent"), "--pubkey", "x"], Fake(), "cannot list")
 
+    def test_profile_name_only_requires_one_matching_uuid(self):
+        name = "Example VPN A"
+        other = {"profile": {"id": OTHER, "name": "Example VPN B"}}
+        folder = self.profiles({OTHER + ".json": other})
+        args = ["profile", "--dir", folder, "--name", name]
+        self.assertNotIn("PROFILE=", self.fails(args, Fake(), "0 profiles"))
+
+        filename = PROFILE.lower() + ".json"
+        profile = {"profile": {"id": PROFILE, "name": name}}
+        self.profiles({filename: profile})
+        self.assertIn("PROFILE=" + PROFILE, self.passes(args, Fake()).splitlines())
+
+        other["profile"]["name"] = name
+        self.profiles({OTHER + ".json": other})
+        self.assertNotIn("PROFILE=", self.fails(args, Fake(), "2 profiles"))
+
+        other["profile"]["name"] = "Example VPN B"
+        profile["profile"]["id"] = OTHER
+        self.profiles({filename: profile, OTHER + ".json": other})
+        self.assertNotIn("PROFILE=", self.fails(args, Fake(), "not the profile's UUID"))
+
     def test_retained_profile_can_be_rechecked_after_repair(self):
         doc = {"profile": {"id": PROFILE, "name": "WGEX dedicated", "interface": {"publicKey": "old-key"}}}
         folder = self.profiles({PROFILE + ".json": doc})
@@ -1277,6 +1320,24 @@ class EarlyChecks(Base):
         duplicate["profile"]["name"] = "other profile"
         self.profiles({OTHER + ".json": duplicate})
         self.assertIn("PROFILE=" + PROFILE, self.passes(argv, Fake()))
+
+    def test_retained_profile_must_list_no_exclusions(self):
+        # M04-T48 item 4: E4's re-sitting Check A also proves the retained dedicated profile has no exclusions.
+        doc = {"profile": {"id": PROFILE, "name": "WGEX dedicated", "interface": {"publicKey": "key"}}}
+        folder = self.profiles({PROFILE + ".json": doc})
+        argv = ["profile", "--dir", folder, "--pubkey", "key", "--no-exclusions"]
+        self.assertIn("no exclusions", self.passes(argv, Fake()))
+        for exclusions in ({}, {"ranges": [], "hostNames": [], "ports": []}):
+            doc["profile"]["exclusions"] = exclusions
+            self.profiles({PROFILE + ".json": doc})
+            self.passes(argv, Fake())
+        for exclusions in ({"ranges": ["10.0.0.0/8"]}, {"hostNames": ["example.com"]}, {"ports": [{"port": 22}]}, []):
+            with self.subTest(exclusions=exclusions):
+                doc["profile"]["exclusions"] = exclusions
+                self.profiles({PROFILE + ".json": doc})
+                text = self.fails(argv, Fake(), "the profile lists exclusions")
+                self.assertNotIn("PROFILE=", text)
+                self.passes(argv[:-1], Fake())
 
     def test_c1(self):
         def fake(nc=ok(NC_DISCONNECTED), pgrep=(1, "", ""), route="en0", netstat=ok(NETSTAT_NO_TUNNEL)):
@@ -1294,7 +1355,8 @@ class EarlyChecks(Base):
         self.fails(["c1", "--phys", "en0"], fake(nc=ok(NC_ONE_CONNECTED)), "still not disconnected")
         self.fails(["c1", "--phys", "en0"], fake(nc=ok(NC_EMPTY)), "no official WireGuard configuration")
         self.fails(["c1", "--phys", "en0"], fake(nc=(1, "", "")), "scutil --nc list exited 1")
-        self.fails(["c1", "--phys", "en0"], fake(pgrep=ok("812\n")), "still running (pid 812)")
+        self.assertIn("app open (pid 812)", self.passes(["c1", "--phys", "en0"], fake(pgrep=ok("812\n"))))
+        self.fails(["c1", "--phys", "en0"], fake(nc=ok(NC_ONE_CONNECTED), pgrep=ok("812\n")), "still not disconnected")
         self.fails(["c1", "--phys", "en0"], fake(pgrep=(3, "", "pgrep: error\n")), "pgrep exited 3")
         self.fails(["c1", "--phys", "en0"], fake(route="utun8"), "routes through utun8, not en0")
 
@@ -1304,8 +1366,9 @@ class EarlyChecks(Base):
                          status_rule(doc or active_status())] + curl_rules())
 
         self.passes(["s8", "--profile", PROFILE, "--vps4", VPS4], fake())
-        # VER-M04-SITTING: S8 rechecks that the official app is still quit (M04 Definition of Done).
-        self.fails(["s8", "--profile", PROFILE, "--vps4", VPS4], fake(pgrep=ok("812\n")), "still running (pid 812)")
+        args = ["s8", "--profile", PROFILE, "--vps4", VPS4]
+        self.assertIn("app open (pid 812)", self.passes(args, fake(pgrep=ok("812\n"))))
+        self.fails(args, fake(nc=NC_ONE_CONNECTED, pgrep=ok("812\n")), "not disconnected")
         self.fails(["s8", "--profile", PROFILE, "--vps4", VPS4], fake(pgrep=(3, "", "pgrep: error\n")),
                    "pgrep exited 3")
         self.fails(["s8", "--profile", PROFILE, "--vps4", VPS4], fake(nc=NC_EMPTY), "configurations are gone")
@@ -1376,7 +1439,7 @@ class BuildAndInstall(Base):
         patcher = mock.patch.dict(os.environ, {"CLEAN_DEV_MODE": "external", "HOME": self.home})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.rc = os.path.join(self.tmp.name, "M04-rc9")
+        self.rc = os.path.join(self.tmp.name, "M04-rc13")
 
     def e1_rules(self, **over):
         sha = "c0ffee" * 6 + "abcd"
@@ -1401,9 +1464,9 @@ class BuildAndInstall(Base):
     def test_e1_stops_on_each_failed_step(self):
         # Round 4 item 2: the worktree and build commands' exits were unchecked.
         cases = [
-            ({"tag": (128, "", "fatal: ambiguous argument 'M04-rc9^{commit}'\n")}, "tag M04-rc9 not found; the lead tags it"),
+            ({"tag": (128, "", "fatal: ambiguous argument 'M04-rc13^{commit}'\n")}, "tag M04-rc13 not found; the lead tags it"),
             ({"add": (128, "", "fatal: '/x' already exists\n")}, "git worktree add exited 128"),
-            ({"head": ok("deadbeef\n")}, "is not at M04-rc9"),
+            ({"head": ok("deadbeef\n")}, "is not at M04-rc13"),
             ({"engine": (1, "", "")}, "just engine exited 1"),
             ({"identity": (1, "", "security: SecKeychainSearchCopyNext\n")}, "security find-identity exited 1"),
             ({}, "found 0"),
@@ -1418,7 +1481,7 @@ class BuildAndInstall(Base):
                 self.fails(["e1", "--worktree", self.rc], fake, needle)
                 self.assertEqual([r for r in fake.log if r.argv[:2] == ["just", "build-own-mac"]], [])
 
-    def test_e1_builds_rc9_and_retries_with_new_attempt_names(self):
+    def test_e1_builds_rc11_and_retries_with_new_attempt_names(self):
         self.pin()
         output = Path(self.home) / ".wgex-own-mac" / "out"
         for attempt in ("A", "C"):
@@ -1434,7 +1497,7 @@ class BuildAndInstall(Base):
             retried.rules.append((("/usr/bin/codesign", "-dv"),
                                   (0, "", codesign_text(authority=identity[1]))))
             self.passes(["e1", "--worktree", self.rc, "--attempts", "C", "D"], retried)
-            self.assertEqual(retried.log[0].argv[-1], "M04-rc9^{commit}")
+            self.assertEqual(retried.log[0].argv[-1], "M04-rc13^{commit}")
             self.assertEqual([r.argv for r in retried.log if r.argv[:2] == ["just", "build-own-mac"]],
                              [["just", "build-own-mac", "C"], ["just", "build-own-mac", "D"],
                               ["just", "build-own-mac", "compare", "C", "D"]])
@@ -1722,14 +1785,16 @@ class ProbeFallbacks(Base):
             answers = {u: NO_ROUTE for u in C.PROBE_URLS}
             answers[url] = http("2001:db8:99::1")
             self.fails(["s2", "--vps6", "none"], probe_fake(v6=answers), "2001:db8:99::1 although IPv6 must be blocked")
-        # any reply over IPv6 at all (exit 0) is IPv6 reaching out, address or not
+        # A successful reply without an address cannot demonstrate a blocked connection.
         answers = {u: NO_ROUTE for u in C.PROBE_URLS}
         answers[IDENT] = http(CHALLENGE, "403")
         self.fails(["s2", "--vps6", "none"], probe_fake(v6=answers), "exited 0 with no address")
-        # 15 Nov, full tunnel: `curl -6 https://ifconfig.me/ip` exits 0 and prints an IPv4 address; S2 fails
+        # IPv4-only replies are inconclusive. They cannot mask a later native IPv6 reply.
         fake = probe_fake(v6={ME: http(VPS4), IDENT: NO_ROUTE, IPME: NO_ROUTE})
-        text = self.fails(["s2", "--vps6", "none"], fake, "exited 0 with no address")
-        self.assertIn("%s exit 0 HTTP 200 body '%s" % (ME, VPS4), text)
+        text = self.passes(["s2", "--vps6", "none"], fake)
+        self.assertIn("S2 not proven on this link", text)
+        mixed = probe_fake(v6={ME: http(VPS4), IDENT: http("2001:db8:99::1"), IPME: NO_ROUTE})
+        self.fails(["s2", "--vps6", "none"], mixed, "2001:db8:99::1 although IPv6 must be blocked")
         # VPS6 set: VPS6 from the second service passes, any other IPv6 address fails as a leak
         self.passes(["s2", "--vps6", VPS6], probe_fake(v6={ME: NO_ROUTE, IDENT: http(VPS6)}))
         self.fails(["s2", "--vps6", VPS6], probe_fake(v6={ME: NO_ROUTE, IDENT: http("2001:db8:99::1")}), "a leak")
@@ -1750,6 +1815,31 @@ class ProbeFallbacks(Base):
                         self.assertIn("S2 printed '',", text)  # no accepted measurement
                         self.assertEqual(self.urls(fake, 6), list(C.PROBE_URLS))
 
+    def test_s2_with_a_vps6_address_needs_ipv6_egress_there(self):
+        # M04-T48: S9's full import with FULL_VPS6 set to an address once passed with no IPv6 egress at all.
+        args = ["s2", "--vps6", VPS6]
+        offline = {url: NO_ROUTE for url in C.PROBE_URLS}
+        self.fails(args, probe_fake(v6=offline), "could not measure")
+        self.passes(args, probe_fake(v6={ME: NO_ROUTE, IDENT: http(VPS6)}))
+        self.fails(args, probe_fake(v6={ME: http("2001:db8:99::1")}), "a leak")
+        self.passes(["s2", "--vps6", "none"], probe_fake(v6=offline))
+        with contextlib.redirect_stderr(io.StringIO()):  # the loose flag is gone: a usage error, no probe
+            self.assertEqual(C.main(["s2", "--vps6", VPS6, "--allow-unreachable"], runner=probe_fake(v6=offline),
+                                    out=io.StringIO()), 2)
+
+    def test_s2_with_a_vps6_address_fails_on_an_earlier_foreign_ipv6_body(self):
+        # M04-T50: a failed transfer that returned an ISP IPv6 address, then VPS6 from a later service, is a leak.
+        for rc in (18, 28):
+            with self.subTest(rc=rc):
+                answers = {ME: (rc, http("2001:db8:99::1")[1], "curl: transfer failed\n"), IDENT: http(VPS6)}
+                fake = probe_fake(v6=answers)
+                text = self.fails(["s2", "--vps6", VPS6], fake, "2001:db8:99::1, not VPS6 %s: a leak" % VPS6)
+                self.assertIn("%s exit %d" % (ME, rc), text)
+                self.assertEqual(self.urls(fake, 6), [ME, IDENT])
+        # a failed transfer of VPS6 itself before the accepted VPS6 reply is no leak
+        failed_vps6 = (28, http(VPS6)[1], "curl: transfer failed\n")
+        self.passes(["s2", "--vps6", VPS6], probe_fake(v6={ME: failed_vps6, IDENT: http(VPS6)}))
+
     def test_s2_reachability_and_accepted_measurements_stay_separate(self):
         for rc in (18, 28):
             with self.subTest(rc=rc):
@@ -1757,7 +1847,7 @@ class ProbeFallbacks(Base):
                 # A later accepted reply cannot erase the earlier reachability evidence.
                 answers = {ME: failed, IDENT: http(VPS6)}
                 self.fails(["s2", "--vps6", "none"], probe_fake(v6=answers), "2001:db8:99::1 although")
-                self.passes(["s2", "--vps6", VPS6], probe_fake(v6=answers))
+                self.fails(["s2", "--vps6", VPS6], probe_fake(v6=answers), "2001:db8:99::1, not VPS6")
                 # An expected IPv6 body with a failed transfer cannot certify VPS6 either.
                 answers = {u: (rc, http(VPS6)[1], "curl: transfer failed\n") for u in C.PROBE_URLS}
                 self.fails(["s2", "--vps6", VPS6], probe_fake(v6=answers), "could not measure")

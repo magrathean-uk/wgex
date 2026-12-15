@@ -127,19 +127,19 @@
             #expect(status.word == want.0)
             #expect(status.detail == want.1)
             #expect(status.buttonTitle == want.2)
-            #expect(status.buttonEnabled == (state != .unknown))
+            #expect(status.buttonEnabled)
             #expect(status.extra == expectedExtra(state))
             // One mapping: the menu's Status line says the same word.
             #expect(MacMenuPresentation(model: model).rows.first?.title == "Status: \(status.word)")
         }
 
-        @Test func `stale reports read Unknown on every page with the button disabled`() throws {
+        @Test func `stale reports permit deactivating the active tunnel`() throws {
             let model = try shell()
             model.tick(at: date.addingTimeInterval(30))
             for index in 0 ... 1 {
                 let status = page(model, index).status
                 #expect(status.word == "Unknown")
-                #expect(!status.buttonEnabled)
+                #expect(status.buttonEnabled == (index == 0))
                 #expect(status.extra == .serviceNotAnswering)
             }
             #expect(page(model).groups.first?.id == "addresses")
@@ -153,9 +153,46 @@
             let pending = page(model, 1).status
             #expect(pending.word == "Activating…")
             #expect(pending.detail == model.pendingActionText)
-            #expect(!pending.buttonEnabled)
+            #expect(pending.buttonTitle == "Deactivate")
+            #expect(pending.buttonEnabled)
             #expect(page(model).status.detail == nil)
             #expect(model.sidebarState(cabin) == "Activating…")
+        }
+
+        @Test func `active DNS-free profile shows the system resolver and allows deactivation`() throws {
+            var profile = try home()
+            profile.interface.dns = []
+            let model = try shell(.active, profiles: [profile])
+            #expect(page(model).status.buttonTitle == "Deactivate")
+            #expect(page(model).status.buttonEnabled)
+            #expect(value(page(model), "dns") == "System resolver")
+        }
+
+        @Test(arguments: [
+            (SystemDNSRoute?.some(.tunnel), "System resolver, through the tunnel"),
+            (.some(.outsideTunnel), "System resolver, outside the tunnel"),
+            (nil, "System resolver"),
+        ])
+        func `DNS-free page names the reported system resolver route`(_ route: SystemDNSRoute?, _ want: String) throws {
+            var profile = try home()
+            profile.interface.dns = []
+            var reported = status(.active, active: profile.id)
+            reported.systemDNSRoute = route
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [profile], status: reported, now: date,
+            )
+            #expect(value(page(model), "dns") == want)
+        }
+
+        @Test func `a profile with DNS has no system resolver row`() throws {
+            var reported = status(.active, active: try home().id)
+            reported.systemDNSRoute = .tunnel
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [try home()], status: reported, now: date,
+            )
+            #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
         }
 
         @Test func `the sign-in offer follows the sign-in window setting`() throws {

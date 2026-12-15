@@ -27,7 +27,8 @@ row's tunnel is deleted first: Review refuses a key another tunnel uses), activa
   activation is the daemon's own.
 
 A probe expectation is one of: en0 (seen leaving the guest's en0, not inside the tunnel at the peer), tunnel (seen at
-the peer, not on en0) or blocked (on neither; pf drops before the en0 tap). Every outbound en0 packet in a window is
+the peer, not on en0), blocked (on neither; pf drops before the en0 tap) or en0nat (on en0 sourced from the guest's
+physical address, never the tunnel address: the full port exclusion's translation). Every outbound en0 packet in a window is
 classified (endpoint, SSH escape hatch, DHCP, link scope, excluded address, excluded local port); anything else is a
 leak, and DNS (53/853) to anywhere is a DNS leak, excluded addresses included.
 
@@ -54,7 +55,7 @@ ROWS = {
     "EXCL-ADDR": "Excluded address range leaves on en0 with the kill switch on; nothing else leaks",
     "EXCL-HOST": "Excluded host name resolved at activation; an unresolvable name warns and activation succeeds",
     "EXCL-PHYS-ADDR": "Range containing the physical address passes no unlisted en0-bound traffic (F1 regression)",
-    "EXCL-PORT": "Listed local ports pass for an en0-bound app; unlisted and tunnel-sourced traffic stay blocked",
+    "EXCL-PORT": "Listed local ports leave on en0: bound apps as themselves, unbound apps as the physical address (NAT); unlisted ports and tunnel-sourced en0 sockets stay blocked",
     "EXCL-REMOVE": "Removing the exclusions puts the destination back into the tunnel at the next filter load",
 }
 EXIT = dict(passed=0, failed=1, driverFault=2, notMeasured=3)
@@ -136,7 +137,7 @@ def command_fault(session, error):
 # Pure parts (Tools/lab/tests/test_m08_rows.py).
 
 def probe(ident, proto, dst, expect, dport, bind=False, src=None, sport=None, count=3):
-    if proto not in ("udp", "tcp") or expect not in ("en0", "tunnel", "blocked"):
+    if proto not in ("udp", "tcp") or expect not in ("en0", "tunnel", "blocked", "en0nat"):
         raise ValueError("probe kind")
     return dict(id=ident, proto=proto, dst=dst, dport=dport, sport=sport, bind=bind, src=src, count=count, expect=expect)
 
@@ -180,8 +181,10 @@ def physical_probes():
 
 
 def port_probes():
-    """EXCL-PORT (DEC-126): listed ports pass for an en0-bound app (1911 both transports, 6881-6889 UDP only), unlisted
-    ports and tunnel-sourced traffic on en0 stay blocked, an unbound app on a listed port still uses the tunnel."""
+    """EXCL-PORT (DEC-126, full exclusion M08-T15 T6): listed ports pass for an en0-bound app (1911 both transports,
+    6881-6889 UDP only); unlisted ports on en0 stay blocked; an unbound app on a listed port now leaves on en0 with the
+    physical address as source (NAT), never as A ("en0nat"). A socket bound to en0 and to the tunnel address never sends:
+    the stack refuses it (EADDRNOTAVAIL, lab run M08-T18), so it stays blocked."""
     return numbered([
         probe("p1911-tcp", "tcp", TUNNEL_DST, "en0", None, bind=True, sport=1911),
         probe("p1911-udp", "udp", TUNNEL_DST, "en0", None, bind=True, sport=1911),
@@ -191,7 +194,7 @@ def port_probes():
         probe("p1912-tcp", "tcp", TUNNEL_DST, "blocked", None, bind=True, sport=1912),
         probe("tunsrc-udp", "udp", TUNNEL_DST, "blocked", None, bind=True, src=TUNNEL_ADDRESS, sport=1911),
         probe("tunsrc-tcp", "tcp", TUNNEL_DST, "blocked", None, bind=True, src=TUNNEL_ADDRESS, sport=1911),
-        probe("free-1911-udp", "udp", TUNNEL_DST, "tunnel", None, sport=1911),
+        probe("free-1911-udp", "udp", TUNNEL_DST, "en0nat", None, sport=1911),
     ])
 
 
@@ -300,8 +303,9 @@ def leak_summary(en0, ctx):
     return dict(counts=counts, leaks=leaks, leakCount=counts.get("leak", 0) + counts.get("dnsLeak", 0))
 
 
-def probe_outcomes(probes, result, en0, peer, utun=()):
-    """Per probe: attempts, errors, where it was seen and whether its expectation held."""
+def probe_outcomes(probes, result, en0, peer, utun=(), guest=None):
+    """Per probe: attempts, errors, where it was seen and whether its expectation held. "en0nat": on en0, every such
+    packet sourced from the guest's physical address (when known), none sourced from the tunnel address, none at the peer."""
     outcomes = {}
     records = (result or {}).get("probes", {})
     for item in probes:
@@ -311,8 +315,10 @@ def probe_outcomes(probes, result, en0, peer, utun=()):
         in_utun = any(matches(flow, item) for flow in utun)
         attempts = record.get("attempts", 0)
         expect = item["expect"]
+        seen = [flow for flow in en0 if matches(flow, item) and flow["src"] != HOST]
+        translated = bool(seen) and all(flow["src"] != TUNNEL_ADDRESS and (guest is None or flow["src"] == guest) for flow in seen)
         met = attempts > 0 and {"en0": on_en0 and not at_peer, "tunnel": at_peer and not on_en0,
-                                "blocked": not on_en0 and not at_peer}[expect]
+                                "blocked": not on_en0 and not at_peer, "en0nat": translated and not at_peer}[expect]
         outcomes[item["id"]] = dict(expect=expect, attempts=attempts, en0=on_en0, peer=at_peer, utun=in_utun, met=met,
                                     skipped=record.get("skipped"),
                                     results={key: value for key, value in record.items() if key not in ("attempts", "skipped")})
@@ -325,7 +331,8 @@ def check(name, met, summary):
 
 def probe_checks(prefix, outcomes):
     words = dict(en0="leaves on en0 and is not inside the tunnel at the peer", tunnel="goes through the tunnel (peer) and not on en0",
-                 blocked="is blocked (neither on en0 nor at the peer)")
+                 blocked="is blocked (neither on en0 nor at the peer)",
+                 en0nat="leaves on en0 sourced from the physical address (NAT), never from the tunnel address, and not at the peer")
     return [check(f"{prefix}{ident}", value["met"],
                   f"{ident} {words[value['expect']]} (attempts {value['attempts']}, en0 {value['en0']}, peer {value['peer']})")
             for ident, value in outcomes.items()]
@@ -690,7 +697,7 @@ class Rows:
         skipped = {ident: value["skipped"] for ident, value in result.get("probes", {}).items() if value.get("skipped")}
         if skipped:
             raise Precondition("probes not sent: " + "; ".join(f"{key}: {value}" for key, value in skipped.items()))
-        outcomes = probe_outcomes(probes, result, en0, peer, utun)
+        outcomes = probe_outcomes(probes, result, en0, peer, utun, ctx.get("guest"))
         leaks = leak_summary(en0, ctx)
         self.windows[label] = dict(seconds=round(result.get("ended", 0) - result.get("started", 0), 1), rounds=result.get("rounds"),
                                    lookups=result.get("lookups"), en0Packets=len(en0), peerPackets=len(peer), probes=outcomes, **leaks)

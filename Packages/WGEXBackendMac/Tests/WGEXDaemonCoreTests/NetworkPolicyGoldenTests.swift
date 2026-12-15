@@ -30,7 +30,7 @@ private struct NetworkPolicyGoldenTests {
         #expect(try pf == (NetworkPortHarness.fixture("NetworkPolicyGoldens/\(policy.rawValue).pf")))
         #expect(pf.split(separator: "\n").last == "block drop quick all")
         if policy == .allowOutside {
-            let dns = try #require(pf.range(of: "port 853")), pass = try #require(pf.range(of: "on en0 inet6 all keep state"))
+            let dns = try #require(pf.range(of: "port 853")), pass = try #require(pf.range(of: "on en0 inet6 all flags S/SA keep state"))
             #expect(dns.lowerBound < pass.lowerBound)
         }
     }

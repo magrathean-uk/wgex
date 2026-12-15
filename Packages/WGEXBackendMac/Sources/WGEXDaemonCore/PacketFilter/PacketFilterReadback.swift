@@ -6,8 +6,50 @@ import WGEXDaemonProtocol
 
 /// Conservative parsing: unknown tokens, rules, changed ordering and missing counters fail closed.
 public enum PacketFilterReadback {
+    /// Filter read-back (`-sr`) against the rendered text's filter section.
     public static func matches(_ actual: String, rendered: String) -> Bool {
-        canonical(actual) == canonical(rendered)
+        canonical(actual) == canonicalFilter(rendered)
+    }
+
+    /// Translation read-back (`-sn`) against the rendered text's nat section; an empty section expects an empty ruleset.
+    public static func matchesNAT(_ actual: String, rendered: String) -> Bool {
+        canonical(actual) == canonicalNAT(rendered)
+    }
+
+    /// The filter section only: what `-sr` and `-vsr` print, and what the canary measurement compares.
+    package static func canonicalFilter(_ text: String) -> [String] {
+        canonical(text).filter { !isNAT($0) }
+    }
+
+    package static func canonicalNAT(_ text: String) -> [String] {
+        canonical(text).filter(isNAT)
+    }
+
+    /// The rendered nat section's lines, verbatim; equal sections need no state kill.
+    package static func natSection(_ text: String) -> [Substring] {
+        text.split(separator: "\n").filter { isNAT(String($0)) }
+    }
+
+    /// State lines naming one of the hosts as `host:port`, `host[port]` or the bare host, inside or outside parentheses.
+    package static func stateLines(_ text: String, naming hosts: [String]) -> [Substring] {
+        text.split(separator: "\n").filter { line in
+            line.split(whereSeparator: { $0.isWhitespace || $0 == "(" || $0 == ")" || $0 == "," }).contains { token in
+                hosts.contains { token == $0 || token.hasPrefix($0 + ":") || token.hasPrefix($0 + "[") }
+            }
+        }
+    }
+
+    /// NAT state lines naming one of the hosts (M08-T18 R4): translated (pfctl prints a translated state's other address
+    /// in parentheses) or bound to a translating interface. An untranslated tunnel state also has the tunnel address as
+    /// its source, but it is not a NAT state, and a disconnect leaves inbound ones that `-k` does not kill.
+    package static func natStateLines(_ text: String, naming hosts: [String], interfaces: [String]) -> [Substring] {
+        stateLines(text, naming: hosts).filter { line in
+            line.contains("(") || line.split(whereSeparator: \.isWhitespace).first.map { interfaces.contains(String($0)) } == true
+        }
+    }
+
+    private static func isNAT(_ line: String) -> Bool {
+        line.hasPrefix("nat ")
     }
 
     package static func canonical(_ text: String) -> [String] {
@@ -51,8 +93,23 @@ public enum PacketFilterReadback {
                 value = value.replacingOccurrences(of: "icmp-type \(name)", with: "icmp-type \(number)")
             }
             value = value.replacingOccurrences(of: "code needfrag", with: "code 4")
-            return value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return Self.tagsLast(value.split(whereSeparator: \.isWhitespace).map(String.init)).joined(separator: " ")
         }.filter { !$0.isEmpty }
+    }
+
+    /// pfctl prints `keep state (if-bound) tagged X` for a rule written `tagged X keep state (if-bound)`; the tag
+    /// options move to the end on both sides, keeping their own order.
+    private static func tagsLast(_ words: [String]) -> [String] {
+        var rest: [String] = [], tags: [String] = []
+        var index = 0
+        while index < words.count {
+            if ["tag", "tagged"].contains(words[index]), index + 1 < words.count, words.first != "nat" {
+                tags += words[index ... index + 1]; index += 2
+            } else {
+                rest.append(words[index]); index += 1
+            }
+        }
+        return rest + tags
     }
 
     private static func canonicalCIDR(_ token: String) -> String {
@@ -156,6 +213,14 @@ public enum PacketFilterReadback {
                   words[index + 1] == ":", validToken(String(words[index + 2])) else { return nil }
             return String(words[index + 2])
         })
+    }
+
+    /// The main ruleset's translation anchor (`pfctl -s nat`) that evaluates the daemon's nat ruleset.
+    public static func natAnchorPresent(_ text: String) -> Bool {
+        text.split(separator: "\n").contains { line in
+            let words = line.split(whereSeparator: \.isWhitespace)
+            return Array(words) == ["nat-anchor", "\"com.apple/*\""] || Array(words) == ["nat-anchor", "\"com.apple/*\"", "all"]
+        }
     }
 
     public static func stockAnchorPresent(_ text: String) -> Bool {

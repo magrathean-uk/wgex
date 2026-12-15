@@ -9,6 +9,9 @@ package extension TunnelController {
         if case .idle = phase {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
+            snapshot.unsupportedExclusionPorts = []
+            snapshot.unsupportedIPv6ExclusionPorts = []
+            snapshot.systemDNSRoute = nil
             rotation.awaitingIPv6 = false
         }
         if case .active = phase {
@@ -74,12 +77,20 @@ package extension TunnelController {
                 try await ports.policy.verifyEvaluation()
             }
             guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
+            if case let .connected(tunnel, _) = policy {
+                // A custom pf.conf without the nat-anchor keeps listed ports bound-only; the existing note names them.
+                snapshot.unsupportedExclusionPorts = await ports.policy.portTranslationUnavailable()
+                    ? policyExclusionPorts.map(\.text) : []
+                // IPv6 port exclusion is not supported yet (DEC-189): the status names the ports whose IPv6 stays in.
+                snapshot.unsupportedIPv6ExclusionPorts = await ports.policy.ipv6PortTranslationHeld()
+                    ? policyExclusionPorts.map(\.text) : []
+                snapshot.systemDNSRoute = await connectedSystemDNSRoute(tunnel: tunnel)
+            } else {
+                snapshot.systemDNSRoute = nil
+            }
         } catch {
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
-            setPolicyFailure(error)
-            snapshot.recoveryFailureReason = .blockingPolicyFailed
-            snapshot.protection = .unknown
-            publish()
+            recordApplyFailure(error, policy: policy)
             throw Self.policyFailure(error)
         }
         clearPolicyFailure()
@@ -87,6 +98,52 @@ package extension TunnelController {
             try check(generation)
         }
         recordPolicyVerification()
+    }
+
+    private func recordApplyFailure(_ error: any Error, policy: PacketFilterPolicy) {
+        setPolicyFailure(error)
+        snapshot.recoveryFailureReason = .blockingPolicyFailed
+        snapshot.protection = .unknown
+        if policy == .disconnected {
+            disconnectFailed()
+        } else {
+            publish()
+        }
+    }
+
+    /// A `.disconnected` apply that did not finish (M08-T19 R2 rule 2): the enforcer kept the reference, the pending
+    /// disconnect and the sources, and left (b) or its last load. The controller publishes failed, never idle or a phase
+    /// with the protection unknown, and arms the periodic retry, which applies the failure policy (or the stop) again.
+    /// The startup recovery and the uninstall publish their own failure and own their retry.
+    private func disconnectFailed() {
+        guard !uninstallFenced, !needsRecovery else { publish(); return }
+        if maintenanceState.retryAt == nil {
+            scheduleMaintenanceRetry()
+        }
+        if case .failed = snapshot.phase {
+            publish(); return
+        }
+        transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: .unknown)
+    }
+
+    /// The startup restore's own failure publication (M08-T19b): failed, blocked only as measured, otherwise unknown.
+    /// No retry is armed here: the runtime's startup failure path classifies the error and owns the backoff. Its callers
+    /// are the startup restore and, when the clean-shutdown marker cannot be cleared, the step before it (R1).
+    func publishStartupBlockingFailure(controlID: UUID) async {
+        guard startup.controlID == controlID else { return }
+        let measured = await ports.policy.verification()
+        // A control or an expiry that replaced this restore publishes its own outcome.
+        guard startup.controlID == controlID else { return }
+        let blocked = measured == .blocked && protectionFailureReason == nil
+        let missing = if case .failed(_, _, true) = snapshot.phase {
+            true
+        } else {
+            false
+        }
+        snapshot.recoveryFailureReason = .blockingPolicyFailed
+        snapshot.phase = .failed(missing ? .secretsUnavailable : .backendUnavailable, blockedByPolicy: blocked, needsSecrets: missing)
+        snapshot.protection = blocked ? .blocked : .unknown
+        snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
     }
 
     func verifyNetwork(_ expectation: ProtectionExpectation) async throws {
@@ -99,11 +156,13 @@ package extension TunnelController {
         }
     }
 
+    /// Measures the journalled policy, as the teardown gate allows it (M08-T19b R1): during a pending teardown a journalled
+    /// `.connected` or `.disconnected` is measured, and repaired, as the blocking text, never replayed.
     func verifyPolicy(refresh: Bool = true) async throws {
-        if !refresh, await ports.policy.verification() == Self.expectedVerification(journal.snapshot().pfPolicy) {
+        if !refresh, await ports.policy.verification() == Self.expectedVerification(gatedPolicy(journal.snapshot().pfPolicy)) {
             return
         }
-        let epoch = generation, policy = journal.snapshot().pfPolicy
+        let epoch = generation, policy = gatedPolicy(journal.snapshot().pfPolicy)
         let previousReason = snapshot.recoveryFailureReason
         do {
             try await ports.policy.verifyEvaluation()
@@ -117,8 +176,7 @@ package extension TunnelController {
             let token = try await ports.policy.repairLiveness(existingToken: journal.snapshot().pfToken, failure: error)
             try check(epoch)
             try journal.mutate(generation: generation) { $0.pfToken = token }
-            let policy = journal.snapshot().pfPolicy
-            try await applyPolicy(policy, generation: generation)
+            try await applyGated(journal.snapshot().pfPolicy, generation: generation)
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
             switch await ports.policy.verification() {
@@ -191,6 +249,120 @@ package extension TunnelController {
 
     var failurePolicy: PacketFilterPolicy {
         settings.lockdown ? .lockdown : (intended != nil ? .error : .disconnected)
+    }
+
+    /// The teardown gate (M08-T19b R1, M08-T19c). A stop, a recovery stop or a cutover rollback marks its teardown pending
+    /// in the journal before its first destructive step and clears the mark only once the teardown has finished. While the
+    /// mark stands and its disconnect is unfinished (the journal does not yet hold the verified empty anchor, the reference
+    /// released and no NAT record), that teardown alone may empty the anchor, release the reference or clear the record:
+    /// its own retry removes DNS and routes first and releases after. Nothing is intended meanwhile. The mark is read from
+    /// the journal, so a watchdog, SIGTERM, an undo and the next process all see the same gate.
+    var teardownGateHeld: Bool {
+        guard intended == nil, pendingTeardown != nil else { return false }
+        let document = journal.snapshot()
+        return document.pfPolicy != .disconnected || document.pfToken != nil || document.pfEmptyPending == true
+            || document.pfNATSources?.isEmpty == false
+    }
+
+    /// The one reader of the teardown mark (M08-T19c): this process's copy of a mark whose write failed, else the
+    /// journal's. The copy wins (M08-T19d): it merged the journalled mark when it was made and is dropped by the next write
+    /// that succeeds, so an older journalled mark never masks a newer rollback's.
+    var pendingTeardown: PendingTeardownRecord? {
+        unjournalledTeardown ?? journal.snapshot().pendingTeardown
+    }
+
+    /// The profile of the pending teardown; nil for none and for a legacy journal's, which names no profile: a stop command
+    /// then sees no teardown target, as before the mark, and the startup reconciliation owns that teardown (M08-T19d).
+    var pendingTeardownProfileID: UUID? {
+        pendingTeardown?.profileID
+    }
+
+    /// A legacy journal's teardown (M08-T19d): pending, naming no profile and no trial. Only the startup reconciliation
+    /// finishes it, so its retry is that reconciliation's.
+    var legacyTeardownPending: Bool {
+        guard let mark = pendingTeardown else { return false }
+        return mark.profileID == nil && mark.rollbackOf == nil
+    }
+
+    /// Journals a mark this process holds only, or a legacy journal's (no intent and no mark while resources are owned),
+    /// before the startup reconciliation removes anything (M08-T19d). A failed write keeps the mark in this process, so
+    /// SIGTERM and every gated path hold the blocking text, and fails the recovery, whose retry writes it again.
+    func journalStartupTeardown(_ persisted: DaemonJournalDocument) throws {
+        guard intended == nil, journal.snapshot().pendingTeardown == nil,
+              unjournalledTeardown != nil || !persisted.resources.isEmpty else { return }
+        let record = unjournalledTeardown ?? teardownRecord(nil)
+        do { try journal.mutate(generation: nil) { $0.pendingTeardown = record } }
+        catch {
+            unjournalledTeardown = record
+            throw error
+        }
+        unjournalledTeardown = nil
+    }
+
+    /// The NAT record a finished teardown leaves (M08-T19d): the enforcer shrinks it (after a lockdown stop's DNS removal,
+    /// or again after a disconnect whose post-release shrink failed), and the journal must then hold no record and no
+    /// pending disconnect. Throws otherwise, so the mark stays and the caller's retry shrinks it again.
+    func finishTeardownRecord() async throws {
+        try await ports.policy.finishTeardown()
+        let document = journal.snapshot()
+        guard document.pfNATSources == nil, document.pfEmptyPending != true else { throw DaemonFailure.pfJournal }
+    }
+
+    /// Marks `profileID`'s teardown pending before its first destructive step (M08-T19c): every journalled generation (its
+    /// DNS session and routes) and the NAT record, merged with a mark already pending so a later teardown keeps an earlier
+    /// one's leftovers, and for a rollback its trial. Cancellation, a watchdog or SIGTERM never clear it. Returns false when
+    /// the write failed: the mark then lives in this process only, and the caller holds the blocking text.
+    @discardableResult
+    func markTeardownPending(_ profileID: UUID, rollbackOf trial: UUID? = nil) -> Bool {
+        let record = teardownRecord(profileID, rollbackOf: trial)
+        do {
+            try journal.mutate(generation: nil) { $0.pendingTeardown = record }
+            unjournalledTeardown = nil
+            return true
+        } catch {
+            unjournalledTeardown = record
+            return false
+        }
+    }
+
+    func teardownRecord(_ profileID: UUID?, rollbackOf trial: UUID? = nil) -> PendingTeardownRecord {
+        let document = journal.snapshot(), previous = pendingTeardown
+        let generations = Set(previous?.dnsGenerations ?? []).union(document.resources.map(\.generation)).sorted()
+        let sources = Set(previous?.natSources ?? []).union(document.pfNATSources ?? []).sorted()
+        let interfaces = Set(previous?.natInterfaces ?? []).union(document.pfNATInterfaces ?? []).sorted()
+        return PendingTeardownRecord(
+            profileID: profileID, dnsGenerations: generations, natSources: sources.isEmpty ? nil : sources,
+            natInterfaces: interfaces.isEmpty ? nil : interfaces, rollbackOf: trial ?? previous?.rollbackOf,
+        )
+    }
+
+    /// Clears the mark once its teardown has finished (M08-T19c): DNS and routes removed, the final policy verified, the
+    /// NAT record clean and the reference released. A failed write keeps the mark, and the caller reports failed.
+    func clearTeardownPending() throws {
+        try journal.mutate(generation: nil) { $0.pendingTeardown = nil }
+        unjournalledTeardown = nil
+    }
+
+    /// The policy a path outside the pending teardown may load: while the gate is held, the blocking text in place of the
+    /// empty anchor, and in place of a tunnel pass no intent asks for any more (a journalled `.connected` replayed after the
+    /// engine and routes are gone). Blocking policies pass unchanged.
+    func gatedPolicy(_ policy: PacketFilterPolicy) -> PacketFilterPolicy {
+        guard teardownGateHeld else { return policy }
+        switch policy {
+        case .disconnecting, .error, .lockdown: return policy
+        default: return .disconnecting
+        }
+    }
+
+    /// The one way the failure policy, a settings write, a liveness repair and SIGTERM reach the policy port (M08-T19b R1):
+    /// the stop watchdog, maintenance failures, the secure-install policy, the authorised settings write, `verifyPolicy`'s
+    /// repair and `shutdownCleanly` all apply through the gate. Returns the policy applied; one that differs from `policy`
+    /// means the gate held the blocking text, and the caller publishes failed.
+    @discardableResult
+    func applyGated(_ policy: PacketFilterPolicy, generation: Generation, recovery: Bool = false) async throws -> PacketFilterPolicy {
+        let applied = gatedPolicy(policy)
+        try await applyPolicy(applied, generation: generation, recovery: recovery)
+        return applied
     }
 
     func withdrawCaptiveException() throws {

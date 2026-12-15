@@ -13,7 +13,8 @@ The list (GATE_ALLOWED_NAMES, GATE_ALLOWED_PREFIXES, allowed()):
   CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID           session ids env.zsh derives scratch and builds from (Claude wins);
                                                    identifiers, not credentials; messaging tokens and sockets stay dropped
   WGEX_*                                           the gate's own knobs (check-full's WGEX_GO_RACE_COUNT=1 and
-                                                   WGEX_LAB_BUILD=1, WGEX_FUZZ_SECONDS, WGEX_OFFLINE)
+                                                   WGEX_LAB_BUILD=1, WGEX_FUZZ_SECONDS, WGEX_OFFLINE,
+                                                   WGEX_JOBS: build and test parallelism, default 3, Config/Scripts/lib.sh)
   GOPROXY GOTOOLCHAIN GOSUMDB GOVULNDB             what the offline gate wrapper exports
   CLEAN_DEV_* CLEAN_DEVELOPMENT_* DEVCACHE         every routing name env.zsh pins (prefixes, so a name it adds is covered)
 GOFLAGS is not on the list: the gate cannot tell a wrapper's GOFLAGS from a caller's. Engine builds and Config/Scripts/test.sh

@@ -42,7 +42,7 @@
                 case .settings: TVSettingsScreen(settings: $settings, flags: $flags)
                 case .pairing, .sas, .expired, .overwrite, .completed:
                     TVPairingScreen(model: TVPairingModel(receiver: TVFakePairingReceiver(value: TVPairingSnapshot(
-                        payload: "wgex-pair://v1/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                        payload: "wgex-pair://v2/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                         stage: pairingStage,
                         sas: screen == .sas ? "482917" : nil, attempts: screen == .sas ? 1 : 0,
                     ))))

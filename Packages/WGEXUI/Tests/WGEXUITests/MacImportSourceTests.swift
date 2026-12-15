@@ -181,6 +181,69 @@
             #expect(app.importReviews.count == 2)
         }
 
+        @Test func `a malformed file gives a next step without echoing its contents`() throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let marker = "SECRETMARKER-not-a-config"
+            let file = root.appendingPathComponent("bad.conf")
+            try Data("[Interface]\nPrivateKey = \(marker)\nbogus line \(marker)\n".utf8).write(to: file)
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root)
+            app.importURLs([file])
+            let review = try #require(app.importReviews.first)
+            #expect(!review.canImport)
+            #expect(MacImportGuidance.needsNextStep(review))
+            let shown = MacTunnelProblems.lines(review.diagnostics) + [MacImportGuidance.nextStep]
+            #expect(!shown.joined(separator: " ").contains(marker))
+            #expect(app.shell.profiles.isEmpty)
+        }
+
+        @Test func `editable name errors point to the field without replacing a valid file`() throws {
+            let review = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            for name in ["", String(repeating: "a", count: 129), "bad\nname"] {
+                review.name = name
+                #expect(review.nameHasError)
+                #expect(!MacImportGuidance.needsNextStep(review))
+                #expect(!review.canImport)
+            }
+            review.name = "Home"
+            #expect(!review.nameHasError)
+            #expect(review.canImport)
+        }
+
+        @Test func `batch file errors offer file guidance including alongside a name error`() throws {
+            let bad = ImportReviewModel(parseError: ConfigParseError.invalidUTF8, name: "Bad")
+            let other = ImportReviewModel(parseError: ConfigParseError.invalidUTF8, name: "Other")
+            let editable = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            editable.name = ""
+            #expect(!MacImportGuidance.needsNextStep([editable]))
+            #expect(MacImportGuidance.needsNextStep([bad, other]))
+            #expect(MacImportGuidance.needsNextStep([editable, bad]))
+            var parsed = try EditorFixtures.parsed()
+            parsed.profile.interface.addresses = []
+            let mixed = ImportReviewModel(parsed: consume parsed)
+            mixed.name = ""
+            #expect(mixed.nameHasError)
+            #expect(MacImportGuidance.needsNextStep(mixed))
+        }
+
+        @Test func `an unreadable file explains the next step and cancel leaves the list unchanged`() throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let zip = root.appendingPathComponent("broken.zip")
+            try Data(repeating: 0, count: 64).write(to: zip)
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root)
+            let before = app.shell.profiles.count
+            app.importURLs([zip])
+            let message = try #require(app.importErrorMessage)
+            #expect(message.contains(MacStrings.importSourceAction))
+            app.cancelImport()
+            #expect(app.importReviews.isEmpty)
+            #expect(!app.importing)
+            #expect(app.shell.profiles.count == before)
+        }
+
         /// Two stored `.conf` entries holding one comment line each; the second payload's first byte is flipped when asked.
         private nonisolated static func twoConfigurations(corruptSecond: Bool) -> Data {
             let body = Array("# fixture\n".utf8)

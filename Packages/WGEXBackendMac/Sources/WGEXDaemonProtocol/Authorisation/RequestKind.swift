@@ -56,4 +56,6 @@ public enum RequestKind: String, Codable, Sendable, Hashable, CaseIterable {
     case disarmOnDemand
     /// ``Request/reportWiFiNetwork(_:)``.
     case reportWiFiNetwork
+    /// ``Request/quiesceForUnregister(seconds:)``.
+    case quiesceForUnregister
 }

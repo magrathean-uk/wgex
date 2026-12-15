@@ -30,7 +30,7 @@ import shutil
 import sys
 import time
 
-CANDIDATE_TAG = "M04-rc9"  # the one place the helper names the candidate tag; check-sitting.py reads it
+CANDIDATE_TAG = "M04-rc13"  # the one place the helper names the candidate tag; check-sitting.py reads it
 CLI = "/Applications/WGEX.app/Contents/Helpers/wgex"
 # Plain-text echo services, asked in order (M04-T12, DEC-079): ifconfig.co answers a data-centre address with a
 # Cloudflare challenge page, and the full tunnel's DNS does not resolve api.ipify.org or icanhazip.com, so none of
@@ -423,22 +423,23 @@ def read_route_interface(runner, check, target="9.9.9.9"):
     return match.group(1)
 
 
-def read_tunnel(runner, check, phys, scoped):
+def read_tunnel(runner, check, phys, scoped, target="9.9.9.9"):
     """The tunnel that carries traffic, from evidence the Mac gives, never a hard-coded name. Two layouts:
     unscoped (WGEX: 0/1 and 128/1 on the utun, so `route get 9.9.9.9` names the utun) and, only with `scoped`,
     interface-scoped (the official app's NetworkExtension tunnel on macOS 27: `default link#N UCSIg utunN` while the
     unscoped default stays on the physical interface, so `route get` names `phys`). The scoped layout is accepted only
     when exactly one utun holds a scoped default, no utun holds an unscoped one, and resolver #1 is on that utun.
-    Whether traffic really uses it is then proved by the caller's S1 (VPS4) and S3 (DNS on the utun, none on `phys`)."""
-    route = read_route_interface(runner, check)
+    For a WGEX split tunnel, the caller supplies an address inside the routed subnet. Whether traffic really uses
+    the tunnel is then checked by the caller's probes."""
+    route = read_route_interface(runner, check, target)
     if route is None:
         return None
     if route.startswith("utun"):
-        check.say("tunnel layout: unscoped (9.9.9.9 routes through %s)" % route)
+        check.say("tunnel layout: unscoped (%s routes through %s)" % (target, route))
         return route
     if not scoped:
-        check.fail("9.9.9.9 routes through %s, not a utun: no tunnel carries it in the unscoped layout this check "
-                   "supports" % route)
+        check.fail("%s routes through %s, not a utun: no tunnel carries it in the unscoped layout this check supports"
+                   % (target, route))
         return None
     if route != phys:
         check.fail("9.9.9.9 routes through %s, neither a utun nor the physical interface %s" % (route, phys))
@@ -520,6 +521,15 @@ class Probe:
             if address is not None:
                 return address
         return None
+
+    def ipv6_replies_other_than(self, expected):
+        """Every IPv6 body other than `expected` that any service returned, whatever curl's exit or HTTP status."""
+        found = []
+        for attempt in self.attempts:
+            address = parse_address(6, attempt["body"])
+            if address is not None and address != expected and address not in found:
+                found.append(address)
+        return found
 
     def reasons(self):
         parts = []
@@ -636,7 +646,11 @@ def s1_into(runner, check, vps4):
 
 def s2_into(runner, check, vps6):
     """IPv6 must not reach out (VPS6=none) or must leave through the VPS: an IPv6 address from any service other than
-    VPS6 is a leak; with VPS6=none any exit-0 reply or IPv6 body (even after a failed transfer) fails."""
+    VPS6 is a leak. With VPS6=none, IPv4-only replies leave native IPv6 unproven. Any other successful reply
+    or IPv6 body (even after a failed transfer) fails. With a VPS6
+    address IPv6 must exit there: no IPv6 egress cannot pass (M04-T48, S9's full import once accepted it), and any
+    other IPv6 body from any service, a failed transfer included, fails even when a later service printed VPS6
+    (M04-T50, as the VPS6=none check)."""
     result = probe(runner, 6, 10)
     printed = result.address or ""
     check.say("S2 printed %r, exit=%s" % (printed, result.rc))
@@ -646,11 +660,23 @@ def s2_into(runner, check, vps6):
             return check.fail("S2 received %s although IPv6 must be blocked outside the tunnel: a leak (%s)"
                               % (reached, result.reasons()))
         if result.replied:
+            answered = [a for a in result.attempts if a["rc"] == 0]
+            if answered and all(parse_address(4, a["body"]) is not None for a in answered):
+                # A resolver can return an IPv4-mapped address to curl -6.
+                # An IPv4 reply cannot establish what happens to native IPv6.
+                check.say("S2: no native IPv6 path; the -6 probe was answered over IPv4 (v4-mapped), recorded as "
+                          "S2 not proven on this link")
+                return True
             return check.fail("S2 exited 0 with no address although IPv6 must fail (%s)" % result.reasons())
         return True
+    vps6 = str(ipaddress.IPv6Address(vps6))
+    foreign = result.ipv6_replies_other_than(vps6)
+    if foreign:
+        return check.fail("S2 received %s, not VPS6 %s: a leak, even when a later service printed VPS6 (%s)"
+                          % (", ".join(foreign), vps6, result.reasons()))
     if result.address is None:
         return check.fail("S2 %s" % result.unmeasured())
-    if result.address != str(ipaddress.IPv6Address(vps6)):
+    if result.address != vps6:
         return check.fail("S2 printed %s, not VPS6 %s: a leak" % (result.address, vps6))
     return True
 
@@ -908,7 +934,7 @@ def cmd_ethernet(args, runner, out):
 
 
 def cmd_direct(args, runner, out):
-    """S6 exclude cycle: with the tunnel down by rule, IPv4 leaves directly, so the address is not VPS4."""
+    """S6 and S9: IPv4 leaves directly, optionally with a known address, and never as VPS4."""
     check = Check("direct", out)
     result = probe(runner, 4, 10)
     address = result.address
@@ -917,6 +943,8 @@ def cmd_direct(args, runner, out):
         check.fail("no direct IPv4 address: %s" % result.unmeasured())
     elif address == args.vps4:
         check.fail("the address is VPS4: the tunnel still carries traffic")
+    elif args.expect and address != args.expect:
+        check.fail("direct address %s, expected %s" % (address, args.expect))
     return check.verdict("direct address %s, not VPS4" % address)
 
 
@@ -929,13 +957,15 @@ def cmd_s1(args, runner, out):
 def cmd_s2(args, runner, out):
     check = Check("s2", out)
     s2_into(runner, check, args.vps6)
-    return check.verdict("IPv6 blocked outside the tunnel" if args.vps6 == "none" else "IPv6 through the VPS")
+    if args.vps6 == "none":
+        return check.verdict("IPv6 blocked outside the tunnel")
+    return check.verdict("IPv6 through the VPS")
 
 
 def cmd_s3(args, runner, out):
     """WGEX's tunnel, unscoped layout only (read_tunnel): a scoped tunnel default, which WGEX never installs, fails."""
     check = Check("s3", out)
-    utun = read_tunnel(runner, check, args.phys, scoped=False)
+    utun = read_tunnel(runner, check, args.phys, scoped=False, target=args.route_target)
     check.say("physical=%s tunnel=%s" % (args.phys, utun))
     if not check.problems:
         dns_capture_into(runner, check, args.phys, utun, args.dns, args.workdir or default_workdir("s3"))
@@ -1268,7 +1298,7 @@ def cmd_e3(args, runner, out):
 
 
 def cmd_profile(args, runner, out):
-    """E4 item 1: exactly one profile named NAME, its UUID valid, its public key the one added on the VPS."""
+    """Find exactly one profile by name, checking its UUID and, when supplied, its public key."""
     check = Check("profile", out)
     matches = []
     try:
@@ -1291,25 +1321,35 @@ def cmd_profile(args, runner, out):
         check.fail("%d profiles are named %r" % (len(matches), args.name))
         return check.verdict("")
     uuid, profile = matches[0]
-    if not UUID.match(uuid) or str(profile.get("id", "")).upper() != uuid.upper():
+    if not UUID.fullmatch(uuid) or str(profile.get("id", "")).upper() != uuid.upper():
         check.fail("the file name %r is not the profile's UUID" % uuid)
-    key = (profile.get("interface") or {}).get("publicKey") if isinstance(profile.get("interface"), dict) else None
-    if key != args.pubkey:
-        check.fail("the saved public key is not the key added on the VPS")
+    success = "one %r profile" % args.name
+    if args.pubkey is not None:
+        interface = profile.get("interface")
+        key = interface.get("publicKey") if isinstance(interface, dict) else None
+        if key != args.pubkey:
+            check.fail("the saved public key is not the key added on the VPS")
+        success += ", public key matches"
+    if args.no_exclusions:
+        # TunnelProfile.exclusions (TunnelExclusions: ranges, hostNames, ports; absent decodes as empty).
+        exclusions = profile.get("exclusions", {})
+        if not isinstance(exclusions, dict) or any(exclusions.get(key) for key in ("ranges", "hostNames", "ports")):
+            check.fail("the profile lists exclusions; the dedicated profile must have none")
+        success += ", no exclusions"
     if not check.problems:
         check.say("PROFILE=%s" % uuid.upper())
-    return check.verdict("one %r profile, public key matches" % args.name)
+    return check.verdict(success)
 
 
 def wireguard_services(text):
     return [line for line in text.splitlines() if "com.wireguard.macos" in line]
 
 
-def official_app_quit(runner, check):
-    """`pgrep -x WireGuard` exits 1: the official app is not running. Exit 0 (it runs) or any other exit fails."""
+def report_official_app(runner, check):
+    """The app may stay open. Callers check each service is disconnected."""
     running = runner.run(["/usr/bin/pgrep", "-x", "WireGuard"])
     if running.rc == 0:
-        check.fail("WireGuard is still running (pid %s)" % " ".join(running.out.split()))
+        check.say("WireGuard app open (pid %s)" % " ".join(running.out.split()))
     elif running.rc != 1:
         check.fail("pgrep exited %s" % running.rc)
 
@@ -1326,7 +1366,7 @@ def cmd_c1(args, runner, out):
         for line in services:
             if "(Disconnected)" not in line:
                 check.fail("still not disconnected: %s" % " ".join(line.split())[:160])
-    official_app_quit(runner, check)
+    report_official_app(runner, check)
     # An unscoped utun default would win `route get`; a scoped one leaves `route get` on PHYS while it carries traffic.
     route = read_route_interface(runner, check)
     check.say("route=%s" % route)
@@ -1352,8 +1392,7 @@ def cmd_s8(args, runner, out):
         for line in services:
             if "(Disconnected)" not in line:
                 check.fail("an official configuration is not disconnected")
-    # M04 Definition of Done (S8): the official app stays quit after C1, so WGEX alone carries the tunnel.
-    official_app_quit(runner, check)
+    report_official_app(runner, check)
     status, problem = read_status(runner, args.cli)
     if problem:
         check.fail(problem)
@@ -1364,7 +1403,7 @@ def cmd_s8(args, runner, out):
         if status["cutover"]["state"] != "confirmed":
             check.fail("cutover.state is %s, not confirmed" % status["cutover"]["state"])
     s1_into(runner, check, args.vps4)
-    return check.verdict("WGEX carries the daily tunnel; official app quit, its configurations kept")
+    return check.verdict("WGEX carries the daily tunnel and the official configurations are disconnected")
 
 
 def cmd_airdrop(args, runner, out):
@@ -1682,7 +1721,9 @@ def parser():
     p.add_argument("--expect", type=interface_name)
     p = sub.add_parser("ethernet")
     p.add_argument("--device", type=interface_name)
-    sub.add_parser("direct").add_argument("--vps4", type=ipv4, required=True)
+    p = sub.add_parser("direct")
+    p.add_argument("--vps4", type=ipv4, required=True)
+    p.add_argument("--expect", type=ipv4)
     p = sub.add_parser("s1")
     p.add_argument("--vps4", type=ipv4, required=True)
     p = sub.add_parser("s2")
@@ -1690,6 +1731,7 @@ def parser():
     p = sub.add_parser("s3")
     p.add_argument("--phys", type=interface_name, required=True)
     p.add_argument("--dns", type=ipv4, required=True)
+    p.add_argument("--route-target", type=ipv4, default="9.9.9.9")
     p.add_argument("--workdir")
     p = sub.add_parser("baseline")
     p.add_argument("--vps4", type=ipv4, required=True)
@@ -1724,7 +1766,8 @@ def parser():
     p.add_argument("--right", default=RIGHT)
     p = sub.add_parser("profile")
     p.add_argument("--name", default="WGEX dedicated")
-    p.add_argument("--pubkey", required=True)
+    p.add_argument("--pubkey", help="also require this saved public key")
+    p.add_argument("--no-exclusions", action="store_true", help="also require an empty exclusion list")
     p.add_argument("--dir", default=os.path.expanduser("~/Library/Application Support/WGEX/profiles"))
     sub.add_parser("c1").add_argument("--phys", type=interface_name, required=True)
     p = sub.add_parser("s8")

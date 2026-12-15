@@ -39,6 +39,18 @@ public struct PolicyLivenessAdapter: DaemonPolicyManaging {
         await policy.verification()
     }
 
+    public func portTranslationUnavailable() async -> Bool {
+        await policy.portTranslationUnavailable()
+    }
+
+    public func ipv6PortTranslationHeld() async -> Bool {
+        await policy.ipv6PortTranslationHeld()
+    }
+
+    public func finishTeardown() async throws {
+        try await policy.finishTeardown()
+    }
+
     public func verifyEvaluation() async throws {
         try await policy.verifyEvaluation()
     }

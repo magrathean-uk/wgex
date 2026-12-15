@@ -106,6 +106,7 @@
             )
             let shell = MacShellModel(dependencies: dependencies)
             configureProfileAccess(access, shell: shell)
+            reregisterOnConnection(shell: shell, repository: repository, daemon: daemon)
             relay.armedWithSSIDList = { [weak shell] in
                 guard let shell, let armed = shell.armedProfile else { return false }
                 return armed.onDemand.requiresSSID
@@ -318,5 +319,34 @@
                 ))
             }
         #endif
+    }
+
+    private extension MacAppComposition {
+        /// M04-T34 (bug A): saved tunnels the service lost (an uninstall that kept them, then a reinstall) are installed again
+        /// each time the service is connected and verified. A profile transaction in flight defers the pass to its end. The
+        /// pass is tied to the connection whose install it verified: a reconnect ends it, and the next verified one runs it.
+        static func reregisterOnConnection(
+            shell: MacShellModel, repository: MacProfileRepository, daemon: MacDaemonComposition,
+        ) {
+            shell.daemonHooks.daemonReady = { await registerMissing(repository: repository, daemon: daemon) }
+            // Read by Register Again when the service cannot grant its unregister lease (M04-T34, M04-T37).
+            shell.daemonHooks.currentStatus = {
+                guard case let .status(status) = try await daemon.client.request(.status) else { throw DaemonError.malformedMessage }
+                return status
+            }
+        }
+
+        /// One pass, run while no profile transaction is in flight. A transaction that begins while the pass verifies its
+        /// connection defers the pass to its end again; it is never dropped.
+        static func registerMissing(repository: MacProfileRepository, daemon: MacDaemonComposition) async {
+            await repository.whenIdle {
+                guard let connection = try? await daemon.verifiedConnection() else { return }
+                do {
+                    try await repository.registerMissing { try await daemon.installMissing($0, onConnection: connection) }
+                } catch MacWorkflowError.operationInProgress {
+                    await registerMissing(repository: repository, daemon: daemon)
+                } catch { /* The next verified connection tries again. */ }
+            }
+        }
     }
 #endif

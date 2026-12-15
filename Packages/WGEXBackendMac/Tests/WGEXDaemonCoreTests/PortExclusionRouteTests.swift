@@ -126,15 +126,120 @@ private struct PortExclusionRouteTests {
         await stack.controller.cancelBackgroundWork()
     }
 
+    /// M04-T43 (lab repro Tools/lab/repro/routed-endpoint.sh): a full tunnel with no listed ports whose
+    /// endpoint is reached through the router, not on link. The engine's sockets are bound to en0, so after installRoutes
+    /// its sends to the endpoint had no route (EHOSTUNREACH before pf): the first exchange went out, then nothing.
     @Test
-    func `without ports the full tunnel owns no scoped half and an en0-bound socket still has no route`() async throws {
+    func `a full tunnel without ports gives the engine's en0-bound socket a route to an endpoint behind the router`() async throws {
         let stack = try await ModelStack()
-        try await Self.fullTunnel(stack, ports: [])
+        var profile = stack.host.profile
+        profile.interface.addresses = try [IPAddressRange("10.77.0.2/24")]
+        profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/0")]
+        profile.protection.ipv6Policy = .blockOutside
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+        let generation = try await stack.start()
+        #expect(await stack.controller.status.phase == .active(generation))
+        // The endpoint (peer.example.test answers 198.51.100.7) is off the en0 link 192.0.2.0/24. Fails before the fix.
+        #expect(try stack.model.boundSend(to: "198.51.100.7", interfaceIndex: 4) == 0)
+        let scoped = Set(stack.model.owned.filter { $0.scope == 4 }.map(Self.key))
+        #expect(scoped == ["192.0.2.1/host@4", "0.0.0.0/1@4", "128.0.0.0/1@4"])
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.portRoutes == true)
+        try await stack.controller.stop(profileID: stack.host.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(stack.model.owned.isEmpty)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `a split tunnel that does not cover its endpoint and lists no ports owns no scoped half`() async throws {
+        let stack = try await ModelStack()
+        var profile = stack.host.profile
+        profile.interface.addresses = try [IPAddressRange("10.77.0.2/24")]
+        profile.peers[0].allowedIPs = try [IPAddressRange("10.77.0.0/24")]
+        profile.protection.ipv6Policy = .allowOutside
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
         _ = try await stack.start()
-        #expect(try stack.model.boundSend(to: "203.0.113.9", interfaceIndex: 4) == ENETUNREACH)
-        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@4", "0.0.0.0/1@0", "128.0.0.0/1@0"])
+        #expect(try stack.model.boundSend(to: "198.51.100.7", interfaceIndex: 4) == 0)
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@4", "10.77.0.0/24@0"])
         #expect(stack.journal.snapshot().resources.first?.canaryRoute?.portRoutes == false)
         await stack.controller.cancelBackgroundWork()
+    }
+
+    /// M04-T43 review: an endpoint refresh adopts new resolver answers, so it recomputes the scoped halves the way the
+    /// underlay change does. `answer` is the endpoint at start, `moved` the re-resolved one.
+    private static func refreshed(
+        _ stack: ModelStack, allowedIPs: [String], answer: String, moved: String,
+    ) async throws -> (adds: Int, deletes: Int) {
+        var profile = stack.host.profile
+        profile.interface.addresses = try [IPAddressRange("10.77.0.2/24")]
+        profile.peers[0].allowedIPs = try allowedIPs.map(IPAddressRange.init)
+        profile.protection.ipv6Policy = allowedIPs.contains("0.0.0.0/0") ? .blockOutside : .allowOutside
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+        await stack.host.ports.setAnswers([answer])
+        let generation = try await stack.start()
+        let before = stack.model.requests.count
+        await stack.host.ports.setAnswers([moved])
+        try await stack.controller.refreshEndpoints(generation: generation)
+        let sent = stack.model.requests.dropFirst(before)
+        return (
+            sent.filter { $0.type == RouteOperation.add.rawValue }.count,
+            sent.filter { $0.type == RouteOperation.delete.rawValue }.count,
+        )
+    }
+
+    private static func scoped(_ stack: ModelStack) -> Set<String> {
+        Set(stack.model.owned.filter { $0.scope == 4 }.map(key))
+    }
+
+    @Test
+    func `a split tunnel whose re-resolved endpoint moves under its allowed IPs gains the scoped halves`() async throws {
+        let stack = try await ModelStack()
+        let sent = try await Self.refreshed(
+            stack, allowedIPs: ["10.77.0.0/24", "203.0.113.0/24"], answer: "198.51.100.7", moved: "203.0.113.9",
+        )
+        #expect(Self.scoped(stack) == ["192.0.2.1/host@4", "0.0.0.0/1@4", "128.0.0.0/1@4"])
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.portRoutes == true)
+        // Install before remove: the canary stays in place and only the two halves are added.
+        #expect(sent.adds == 2 && sent.deletes == 0)
+        #expect(try stack.model.boundSend(to: "203.0.113.9", interfaceIndex: 4) == 0)
+        try await stack.controller.stop(profileID: stack.host.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(stack.model.owned.isEmpty)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `a split tunnel whose re-resolved endpoint moves out of its allowed IPs loses the scoped halves`() async throws {
+        let stack = try await ModelStack()
+        _ = try await Self.refreshed(
+            stack, allowedIPs: ["10.77.0.0/24", "203.0.113.0/24"], answer: "203.0.113.9", moved: "198.51.100.7",
+        )
+        #expect(Self.scoped(stack) == ["192.0.2.1/host@4"])
+        #expect(stack.journal.snapshot().resources.first?.canaryRoute?.portRoutes == false)
+        #expect(try stack.model.boundSend(to: "198.51.100.7", interfaceIndex: 4) == 0)
+        try await stack.controller.stop(profileID: stack.host.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(stack.model.owned.isEmpty)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `a full tunnel keeps the scoped halves when its endpoint is re-resolved`() async throws {
+        let stack = try await ModelStack()
+        let sent = try await Self.refreshed(stack, allowedIPs: ["0.0.0.0/0"], answer: "198.51.100.7", moved: "203.0.113.9")
+        #expect(Self.scoped(stack) == ["192.0.2.1/host@4", "0.0.0.0/1@4", "128.0.0.0/1@4"])
+        #expect(sent.adds == 0 && sent.deletes == 0)
+        #expect(try stack.model.boundSend(to: "203.0.113.9", interfaceIndex: 4) == 0)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `an endpoint refresh with unchanged candidates touches no route`() async throws {
+        for allowedIPs in [["0.0.0.0/0"], ["10.77.0.0/24"]] {
+            let stack = try await ModelStack()
+            let owned = { Set(stack.model.owned.map(Self.key)) }
+            let sent = try await Self.refreshed(stack, allowedIPs: allowedIPs, answer: "198.51.100.7", moved: "198.51.100.7")
+            #expect(sent.adds == 0 && sent.deletes == 0)
+            #expect(owned().contains("0.0.0.0/1@4") == (allowedIPs == ["0.0.0.0/0"]))
+            await stack.controller.cancelBackgroundWork()
+        }
     }
 
     @Test

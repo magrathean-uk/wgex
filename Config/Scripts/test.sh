@@ -40,7 +40,7 @@ package_test() { # package_test <name>
     scratch="$(build_root)/spm/lab"
     flags+=(-Xswiftc -DWGEX_LAB_BUILD)
   fi
-  WGEX_ENGINE_TEST_SUPPORT="$test_support" swift test --package-path "Packages/$1" --scratch-path "$scratch" \
+  WGEX_ENGINE_TEST_SUPPORT="$test_support" swift test -j "$WGEX_JOBS" --package-path "Packages/$1" --scratch-path "$scratch" \
     --cache-path "$(dependency_cache)/swiftpm" ${flags[@]+"${flags[@]}"}
 }
 
@@ -52,12 +52,13 @@ ensure_project() {
 }
 
 xcode() { # xcode <action> <scheme> <destination> [extra...]
-  local action="$1" scheme="$2" destination="$3" codes label
+  local action="$1" scheme="$2" destination="$3" codes label workers=()
   shift 3
   label="$scheme-$action"
   # Output is filtered (no environment dumps, M1-23); the status is xcodebuild's own, never the filter's.
   set +e
-  xcodebuild "$action" -project WGEX.xcodeproj -scheme "$scheme" -configuration Debug \
+  [[ "$action" != test* ]] || workers=(-parallel-testing-worker-count "$WGEX_JOBS")
+  xcodebuild "$action" -jobs "$WGEX_JOBS" ${workers[@]+"${workers[@]}"} -project WGEX.xcodeproj -scheme "$scheme" -configuration Debug \
     -destination "$destination" -derivedDataPath "$(derived_data)" "$@" 2>&1 | xcodebuild_filter "$label"
   codes=("${PIPESTATUS[@]}")
   set -e
@@ -89,20 +90,20 @@ case "$what" in
     echo "test: every package passed"
     ;;
   tsan)
-    WGEX_ENGINE_TEST_SUPPORT=1 WGEX_ENGINE_CYCLES=100 swift test --package-path Packages/WGEXEngine \
+    WGEX_ENGINE_TEST_SUPPORT=1 WGEX_ENGINE_CYCLES=100 swift test -j "$WGEX_JOBS" --package-path Packages/WGEXEngine \
       --scratch-path "$(build_root)/spm/engine-tsan" --cache-path "$(dependency_cache)/swiftpm" \
       --sanitize thread -Xswiftc -enable-actor-data-race-checks
     ;;
   engine)
-    (cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go run -tags wgextest ./cmd/wgex-engine-test)
+    (cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go run -p "$WGEX_JOBS" -tags wgextest ./cmd/wgex-engine-test)
     ;;
   go-race)
     race_flags=(-race)
     [[ "${WGEX_GO_RACE_COUNT:-}" != 1 ]] || race_flags+=(-count=1)
-    (cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go test "${race_flags[@]}" ./...)
+    (cd Engine/go && GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off go test -p "$WGEX_JOBS" "${race_flags[@]}" ./...)
     peer_proxy="${GOPROXY:-https://proxy.golang.org,direct}"
     [[ "${WGEX_OFFLINE:-0}" != 1 ]] || peer_proxy=off
-    (cd Tools/testpeer && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY="$peer_proxy" go test "${race_flags[@]}" ./...)
+    (cd Tools/testpeer && GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY="$peer_proxy" go test -p "$WGEX_JOBS" "${race_flags[@]}" ./...)
     ;;
   fuzz)
     bash Tools/fuzz/run.sh

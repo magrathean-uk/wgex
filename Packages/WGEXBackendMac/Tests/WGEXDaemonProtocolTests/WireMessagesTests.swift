@@ -36,6 +36,7 @@ private struct WireMessagesTests {
         .armOnDemand(profileID: profileID, hasSecrets: true),
         .disarmOnDemand(profileID: profileID),
         .reportWiFiNetwork(WiFiObservation(interfaceName: "en0", reading: .ssid("Home"), observedAtContinuous: 12)),
+        .quiesceForUnregister(seconds: 15),
     ]
 
     @Test(arguments: requests)
@@ -52,6 +53,40 @@ private struct WireMessagesTests {
         var previous = Envelope(body: .status)
         previous.protocolVersion = 6
         #expect(throws: DaemonError.unsupportedProtocolVersion(6)) { _ = try Envelope.decode(previous.encoded()) }
+    }
+
+    /// The envelope as protocol 8 wrote it before M04-T37, without the trial condition.
+    private struct EnvelopeBeforeTrialGuard: Codable, Equatable {
+        var protocolVersion: Int
+        var requestID: UUID
+        var authorization: Data?
+        var expectedGeneration: Generation?
+        var body: Request
+    }
+
+    /// M04-T37: the trial condition is additive. It round-trips when set; an envelope without it (the CLI, an older client)
+    /// decodes as unconditional at the same protocol version; an older daemon decodes an envelope that carries it.
+    @Test
+    func `the trial condition is an optional field at protocol eight`() throws {
+        let stop = Request.stopCurrent(reason: .userRequested)
+        let guarded = Envelope(unlessCutoverArmed: true, body: stop)
+        #expect(try Envelope.decode(guarded.encoded()) == guarded)
+        #expect(try Envelope.decode(guarded.encoded()).unlessCutoverArmed == true)
+        let older = EnvelopeBeforeTrialGuard(
+            protocolVersion: Envelope.currentProtocolVersion, requestID: UUID(), authorization: nil, expectedGeneration: nil, body: stop,
+        )
+        let decoded = try Envelope.decode(WireCodec.encode(older))
+        #expect(decoded.unlessCutoverArmed == nil)
+        #expect(decoded.body == stop && decoded.requestID == older.requestID)
+        let read = try WireCodec.decode(EnvelopeBeforeTrialGuard.self, from: guarded.encoded())
+        #expect(read.body == stop && read.protocolVersion == 8)
+        #expect(try Envelope.decode(Envelope(body: stop).encoded()).unlessCutoverArmed == nil)
+        // Fix round 1: End Trial's trial name is optional in the same way; the older envelope reads as unnamed.
+        let trial = UUID()
+        let named = Envelope(onlyCutoverTrial: trial, body: .abortCutover)
+        #expect(try Envelope.decode(named.encoded()).onlyCutoverTrial == trial)
+        #expect(decoded.onlyCutoverTrial == nil)
+        #expect(try WireCodec.decode(EnvelopeBeforeTrialGuard.self, from: named.encoded()).body == .abortCutover)
     }
 
     @Test

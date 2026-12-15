@@ -24,6 +24,7 @@ private enum Driver {
         let watchdog = Watchdog(reproducers: reproducers)
         watchdog.start()
         let (seeds, fixtureKey) = try makeSeeds(root)
+        let controls = try PairingSeeds.controls(root)
         var registered = SecretScanner()
         try fixtureKey.rawValue.withUnsafeBytes { raw in
             let key = try SecretBytes(copying: raw)
@@ -42,7 +43,7 @@ private enum Driver {
         var random = SeededRandom(seed: seed)
         for target in targets {
             try campaign.runTarget(
-                target, vectors: seeds[target] ?? [], stats: stats, fixtureKey: fixtureKey,
+                target, vectors: seeds[target] ?? [], controls: controls[target] ?? [], stats: stats, fixtureKey: fixtureKey,
                 seconds: seconds, random: &random,
             )
         }
@@ -61,6 +62,7 @@ private enum Driver {
                 name: "replay-\(file.name)",
                 operation: "replay",
                 bytes: file.bytes,
+                mustReject: file.name.contains("negative-control-accepted"),
                 mustAccept: file.name.contains("positive-control-rejected"),
                 save: false,
             )
@@ -75,18 +77,17 @@ private enum Driver {
             name: "Fuzz fixture", createdAt: Date(timeIntervalSince1970: 0),
         )
         let profile = try Array(ProfileDocument(profile: fixtureProfile).encoded())
-        let pairing = try Array(PairingMessage(.ack, []).encoded())
         let fixture = try String(contentsOf: root.appendingPathComponent("Tests/Fixtures/keys/server.pub"), encoding: .utf8)
         guard let encodedKey = fixture.split(separator: "\n").first(where: { !$0.hasPrefix("#") && !$0.isEmpty })
         else { throw DriverError.arguments }
         let publicKey = try PublicKey(base64: String(encodedKey))
-        let invitation = try PairingInvitation(sessionID: "00000000-0000-4000-8000-000000000000", publicKey: publicKey.rawValue)
         let zipSeeds = try fixtures(root.appendingPathComponent("Tests/Fixtures/fuzz/zip"), extension: "zip")
+        let pairing = try PairingSeeds.messages(); let qr = try PairingSeeds.invitations()
         return ([
             "parser": configurations, "original": configurations, "stats": [stats],
             "endpoint": [Array("[2001:db8::1]:51820".utf8), Array("peer.example.test:443".utf8)],
             "cidr": [Array("192.0.2.7/24".utf8), Array("2001:db8::7/64".utf8)],
-            "profile": [profile], "pairing": [pairing], "qr": [Array(PairingQRCodec.encode(invitation).utf8)],
+            "profile": [profile], "pairing": pairing, "qr": qr,
             "redactor": redactionSeeds(publicKey), "zip": zipSeeds,
         ], publicKey)
     }
@@ -134,7 +135,7 @@ private enum Driver {
         }
 
         mutating func runTarget(
-            _ target: String, vectors: [[UInt8]], stats: [UInt8], fixtureKey: PublicKey,
+            _ target: String, vectors: [[UInt8]], controls: [[UInt8]] = [], stats: [UInt8], fixtureKey: PublicKey,
             seconds: Double, random: inout SeededRandom,
         ) throws {
             guard !vectors.isEmpty else { throw DriverError.arguments }
@@ -151,8 +152,14 @@ private enum Driver {
                 )
                 index += 1
             }
+            // Negative controls (other versions, wrong sizes) must be rejected unmutated, then join the mutation pool.
+            for (number, bytes) in controls.enumerated() {
+                try run(target: target, name: "control-\(number)", operation: "seed", bytes: bytes, mustReject: true)
+                index += 1
+            }
+            let pool = vectors + controls
             repeat {
-                let seedBytes = vectors[random.index(vectors.count)]
+                let seedBytes = pool[random.index(pool.count)]
                 let (bytes, operation) = Mutator.mutateStack(
                     seedBytes, first: index % Mutator.names.count, fixtureKey: fixtureKey, random: &random,
                 )
@@ -199,6 +206,9 @@ private enum Driver {
             }
             if mustAccept, result == "rejected" {
                 result = "positive-control-rejected"
+            }
+            if mustReject, result == "accepted" {
+                result = "negative-control-accepted"
             }
             if best > Driver.deadlineNanoseconds {
                 result = "deadline-exceeded"

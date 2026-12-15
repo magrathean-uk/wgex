@@ -39,6 +39,8 @@ public extension DaemonFailure {
         case .subscriptionLimit: .subscriptionLimit
         case .onDemandNotConfigured: .onDemandNotConfigured
         case .uninstallFailed: .uninstallFailed
+        case .cutoverArmed: .cutoverArmed
+        case .cutoverTrialChanged: .cutoverTrialChanged
         case let .tunnel(error): classify(error)
         }
     }

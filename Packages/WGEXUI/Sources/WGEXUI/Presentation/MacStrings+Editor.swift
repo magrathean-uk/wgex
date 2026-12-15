@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import WGEXCore
 
 /// WireGuard fields, peer editing, key controls and validation feedback.
 public nonisolated extension MacStrings {
     /// Copy used in Mac import review and Mac Settings.
     static let dns = "DNS"
+    /// DNS-free profile: the system resolver, with its route only when the daemon reports one.
+    static let dnsSystemResolver = "System resolver"
+    static let dnsSystemResolverThroughTunnel = "System resolver, through the tunnel"
+    static let dnsSystemResolverOutsideTunnel = "System resolver, outside the tunnel"
+
+    /// The DNS value for a DNS-free profile from the daemon's reported route; no evidence makes no claim either way.
+    static func dnsRoute(_ route: SystemDNSRoute?) -> String {
+        switch route {
+        case .tunnel: dnsSystemResolverThroughTunnel
+        case .outsideTunnel: dnsSystemResolverOutsideTunnel
+        case nil: dnsSystemResolver
+        }
+    }
+
     /// Copy used in the Mac details grid and Mac Settings.
     static let mtu = "MTU"
     /// Copy used in Mac import review and the shared profile editor string facade.
@@ -71,6 +86,23 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared profile editor string facade.
     static let replacingThisKeyChangesThe = "Replacing this key changes the public key. Update the server before activating the tunnel."
     /// Copy used in the shared profile editor string facade.
+    static let newLink = "Set up a new link"
+    static let existingServer = "Use an existing server"
+    static let copyPSK = "Copy PSK"
+    static let generatePSK = "Generate new PSK"
+    static func removedPeerPSK(_ key: String) -> String {
+        "PSK removed for peer: \(key)"
+    }
+
+    static func suppliedPeerPSK(_ key: String) -> String {
+        "Imported PSK replaces any saved PSK for peer: \(key)"
+    }
+
+    static func serverPeerPublicKey(_ key: String) -> String {
+        "Server peer public key: \(key)"
+    }
+
+    static let pskGuidance = "Set this same key on the server’s peer for this device."
     static let addPeer = "Add peer"
     /// Copy used in the shared profile editor string facade.
     static let removePeer = "Remove peer"

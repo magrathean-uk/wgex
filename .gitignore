@@ -27,3 +27,32 @@ Config/host-uuid.local
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Local development records, design assets and test output
+/.plan/
+/Tests/Reports/
+/Design/*
+!/Design/.gitkeep
+!/Design/mac-v2/
+/Design/mac-v2/uploads/
+/Design/mac-v2/screenshots/
+/fuzz/
+/.clean-development.json
+/CLAUDE.md
+/.claude/
+/.codex/
+/.env
+/.env.local
+*.log
+
+# Local signing and tunnel configuration
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.key
+*.pem
+*.conf
+!Tests/Fixtures/**/*.key
+!Tests/Fixtures/**/*.conf
+!Tools/testpeer/testdata/server.key

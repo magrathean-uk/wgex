@@ -91,7 +91,7 @@
         }
 
         private var bitmap: CGImage? {
-            guard payload.hasPrefix("wgex-pair://v1/") else { return nil }
+            guard payload.hasPrefix("wgex-pair://v2/") else { return nil }
             let filter = CIFilter.qrCodeGenerator()
             filter.message = Data(payload.utf8); filter.correctionLevel = "M"
             guard let output = filter.outputImage else { return nil }

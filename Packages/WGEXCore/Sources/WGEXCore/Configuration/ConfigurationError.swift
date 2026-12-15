@@ -33,4 +33,5 @@ public enum KeyError: Error, Sendable, Hashable {
     case invalidEncoding
     case buffer(SecretBytesError)
     case derivationFailed
+    case randomSourceFailed
 }

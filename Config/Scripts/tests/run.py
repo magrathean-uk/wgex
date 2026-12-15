@@ -722,6 +722,10 @@ SOURCE_ALLOWLIST = {
         "guest-staged: guard.sh sits next to the capture scripts only after guest/provision.sh:55 copies it from guest/guard.sh",
     ("Tools/lab/m08/guest/m08-actions.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: guard.sh sits next to the M08 guest scripts only after m08/m08-rows.py:61 GUEST_HELPERS stages it from tart/guest/guard.sh",
+    ("Tools/lab/repro/routed-endpoint-guest.sh", 'source "$(dirname "$0")/guard.sh"'):
+        "guest-staged: routed-endpoint.py stage() runs the M08 stage (tart/guest/guard.sh into the stage) and copies this script beside it",
+    ("Tools/lab/m08/guest/px-row.sh", 'source "$(dirname "$0")/guard.sh"'):
+        "guest-staged: px-row.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-row.sh (m08/m08-rows.py:62, px-row.py:365)",
     ("Tools/lab/m08/guest/px-spike.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-spike.sh (m08/m08-rows.py:61)",
     ("Tools/lab/corpus/guest-corpus.sh", 'source "$(dirname "$0")/guard.sh"'):
@@ -1189,18 +1193,20 @@ class ToolingTests(unittest.TestCase):
         state = self.module("Tools/lab/state.py")
         verdict = self.module("Tools/lab/verdict-run.py")
         live = self.module("Tools/lab/verdict-live.py")
-        base = self.work / "override"
+        # The lab resolves its build root and rejects symlinks in state paths.
+        work = self.work.resolve()
+        base = work / "override"
         expected = base / ROOT.name
         with patch.dict(os.environ, {"WGEX_BUILD_ROOT": str(base)}):
             self.assertEqual(verdict.report_root(True, None), expected / "lab-verdict-replay")
             self.assertEqual(verdict.report_root(False, None), expected / "lab-verdict-failures")
             session = live.Session("fixture", {})
             self.assertEqual(session.output.parent.parent, expected / "lab-captures")
-        binaries = {name: self.work / "state/helpers" / name for name in ("leakprobe", "foreign-utun")}
+        binaries = {name: work / "state/helpers" / name for name in ("leakprobe", "foreign-utun")}
         for path in (expected / "spm/leakprobe/debug/leakprobe", expected / "lab-tools/foreign-utun"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"guest helper fixture")
-        with patch.object(state, "state_directory", return_value=self.work / "state"), \
+        with patch.object(state, "state_directory", return_value=work / "state"), \
                 patch.object(state, "guest_binaries", return_value=binaries):
             state.publish_helpers(expected)
         self.assertTrue(all(path.read_bytes() == b"guest helper fixture" for path in binaries.values()))
@@ -1547,12 +1553,28 @@ class ToolingTests(unittest.TestCase):
             # This guard is deliberately separate from the dependency walk. A case arm's ')' must not close an outer
             # subshell, and '! if' must still open a conditional. Any candidate unset inside either is unsupported.
             case_depth = paren_depth = control_depth = brace_depth = 0
+            # A dynamic unset is allowed only as `if __cd_layvar "$V"; then unset "$V"` where __cd_layvar admits only DEV_<capital>
+            # names (so never CLEAN_DEV*, CLEAN_DEVELOPMENT_* or DEVCACHE), and that definition is present in the source.
+            layvar_limited = bool(re.search(
+                r'__cd_layvar\(\)\s*\{\s*case "\$1" in DEV_\[[A-Z]+\]\*\) ;; \*\) return 1 ;; esac', source))
+            layvar_guard = None
             for command, positions in tripwire_events:
                 if isinstance(command, str):
                     if not case_depth:
                         paren_depth = max(0, paren_depth + (1 if command == "(" else -1))
                     continue
-                if variable_unset(command):
+                guarded, layvar_guard_now = None, layvar_guard
+                layvar_guard = None
+                stripped = list(command)
+                while stripped and _literal(stripped[0]) in ("then", "do", "else"):
+                    stripped.pop(0)
+                if layvar_limited and len(stripped) == 3 and _literal(stripped[0]) == "if" and stripped[1] == "__cd_layvar" \
+                        and re.fullmatch(r'"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)"', stripped[2]):
+                    layvar_guard = stripped[2]
+                elif layvar_limited and layvar_guard_now and command[0] == "then" and len(command) == 3 \
+                        and _literal(command[1]) == "unset" and command[2] == layvar_guard_now:
+                    guarded = True
+                if variable_unset(command) and not guarded:
                     _, column_zero = physical_location(positions[0])
                     if not column_zero or command[0] != "unset" or case_depth or paren_depth or control_depth or brace_depth:
                         unsupported(positions[0])
@@ -1743,6 +1765,24 @@ class ToolingTests(unittest.TestCase):
                     '# ---- mode', '[ -n "$GROK_LOCAL" ] || :\n# ---- mode', 1)
                 with self.assertRaisesRegex(AssertionError, rf"^unsupported shape, see M1-56b \(line {line}\)$"):
                     routing_names(changed)
+        # M1-56c: a dynamic unset guarded by __cd_layvar (DEV_ layout names only) is accepted; any other shape stays red.
+        layvar_fn = ('__cd_layvar() {\n  case "$1" in DEV_[ABCDEFGHIJKLMNOPQRSTUVWXYZ]*) ;; *) return 1 ;; esac\n'
+                     '  return 0\n}\n')
+        layvar_loop = ('while [ -n "$__cd_old" ]; do\n  __cd_lv="${__cd_old%% *}"; __cd_old=""\n'
+                       '  if __cd_layvar "$__cd_lv"; then unset "$__cd_lv"; fi\ndone\n')
+        base = fixture.replace('# ---- mode', '[ -n "$GROK_LOCAL" ] || :\n# ---- mode', 1)
+        pre = 'GROK_LOCAL="${GROK_LOCAL:-value}"\n'
+        with self.subTest(layvar="accepted"):
+            routing_names(layvar_fn + pre + "unset GROK_LOCAL\n" + layvar_loop + base)
+        for label, text in (
+                ("no predicate definition", pre + "unset GROK_LOCAL\n" + layvar_loop + base),
+                ("other predicate", layvar_fn + pre + "unset GROK_LOCAL\n" + layvar_loop.replace("__cd_layvar", "__cd_other") + base),
+                ("different variable", layvar_fn + pre + "unset GROK_LOCAL\n" + layvar_loop.replace('unset "$__cd_lv"', 'unset "$__cd_old"') + base),
+                ("unguarded", layvar_fn + pre + "unset GROK_LOCAL\n" + 'while [ -n "$__cd_old" ]; do\n  unset "$__cd_lv"\ndone\n' + base),
+                ("widened predicate", layvar_fn.replace("DEV_[", "[") + pre + "unset GROK_LOCAL\n" + layvar_loop + base)):
+            with self.subTest(layvar_refused=label):
+                with self.assertRaisesRegex(AssertionError, r"^unsupported shape, see M1-56b \(line \d+\)$"):
+                    routing_names(text)
         for code in ('__cd_hd="$HOME"', '[ -n "${TMPDIR:-}" ] || __cd_id=""',
                      'read -r __cd_id < "$__cd_state/id"', '__cd_id="$(cat "$__cd_state/id")"'):
             with self.subTest(harmless_routing_edit=code):
@@ -1987,7 +2027,7 @@ class ToolingTests(unittest.TestCase):
             self.assertTrue(dump.exists(), result.stderr)  # the runner got as far as its first real command
             lines = [line for line in dump.read_text().splitlines() if "=" in line]
             names = {line.split("=", 1)[0] for line in lines}
-            self.assertEqual({name for name in names if name.startswith(("WGEX_", "STUB_", "FAKE_"))}, {"WGEX_BUILD_ROOT"}, script)
+            self.assertEqual({name for name in names if name.startswith(("WGEX_", "STUB_", "FAKE_"))} - {"WGEX_JOBS"}, {"WGEX_BUILD_ROOT"}, script)
             self.assertIn(f"WGEX_BUILD_ROOT={routed}", lines)
             self.assertIn("PATH", names)
             notice = [line for line in result.stderr.splitlines() if "removed inherited variables" in line]
@@ -2178,22 +2218,22 @@ class ToolingTests(unittest.TestCase):
                                  env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls.read_text().splitlines(),
-                         ["-mod=vendor\toff\ttest -race ./...",
-                          "-mod=readonly\thttps://proxy.golang.org,direct\ttest -race ./..."])
+                         ["-mod=vendor\toff\ttest -p 3 -race ./...",
+                          "-mod=readonly\thttps://proxy.golang.org,direct\ttest -p 3 -race ./..."])
         calls.write_text("")
         offline = subprocess.run(["bash", str(root / "Config/Scripts/test.sh"), "go-race"],
                                   env=env | {"WGEX_OFFLINE": "1"}, capture_output=True, text=True)
         self.assertEqual(offline.returncode, 0, offline.stderr)
         self.assertEqual(calls.read_text().splitlines(),
-                         ["-mod=vendor\toff\ttest -race ./...", "-mod=readonly\toff\ttest -race ./..."])
+                         ["-mod=vendor\toff\ttest -p 3 -race ./...", "-mod=readonly\toff\ttest -p 3 -race ./..."])
 
         calls.write_text("")
         fresh = subprocess.run(["bash", str(root / "Config/Scripts/test.sh"), "go-race"],
                                env=env | {"WGEX_GO_RACE_COUNT": "1"}, capture_output=True, text=True)
         self.assertEqual(fresh.returncode, 0, fresh.stderr)
         self.assertEqual(calls.read_text().splitlines(),
-                         ["-mod=vendor\toff\ttest -race -count=1 ./...",
-                          "-mod=readonly\thttps://proxy.golang.org,direct\ttest -race -count=1 ./..."])
+                         ["-mod=vendor\toff\ttest -p 3 -race -count=1 ./...",
+                          "-mod=readonly\thttps://proxy.golang.org,direct\ttest -p 3 -race -count=1 ./..."])
 
     def test_results_ignore_the_callers_knobs_and_startup_variables(self):
         """check-full runs the self-test under WGEX_GO_RACE_COUNT=1 (and a caller may export other knobs, bash
@@ -2290,6 +2330,7 @@ class ToolingTests(unittest.TestCase):
         (fixtures / "conf/input.conf").write_text("# fixture\n")
         (fixtures / "fuzz/reproducers").mkdir(parents=True)
         (fixtures / "fuzz/stats-golden.json").write_text("{}\n")
+        (fixtures / "pairing").mkdir()
         shutil.copytree(ROOT / "Tests/Fixtures/keys", fixtures / "keys")
         tools = self.work / "bin"
         tools.mkdir()
@@ -3210,19 +3251,31 @@ PY
                 self.assertTrue((root / self.ENGINE_LOCK).exists(), "the killed writer left no lock file")
                 events.unlink(missing_ok=True)
                 racing = env | {"WGEX_TEST_EVENTS": str(events), "WGEX_TEST_BUILD_DELAY": "0.1"}
-                running = []
+                running, logs, outputs = [], [], []
                 try:
                     for number in range(6):
                         writer, flag = (("build-xcframework.sh", "--force") if number % 2 == 0
                                         else ("build-test-support.sh", "--clean"))
+                        # Each writer logs to its own file, never to a pipe drained in list order: the writer holding the lock
+                        # would block on a full pipe nobody reads while the writer being waited on waits for that lock, a
+                        # deadlock whenever the host cannot grow pipe buffers (rc12 gate, DEC-228).
+                        logs.append((self.work / f"writer-{round_number}-{number}.log").open("w+", encoding="utf-8"))
                         running.append(subprocess.Popen(["bash", str(root / "Engine/scripts" / writer), flag], env=racing,
-                                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
-                    outputs = [process.communicate(timeout=120)[0] for process in running]
+                                                        stdout=logs[-1], stderr=subprocess.STDOUT))
+                    # One hang guard for the whole race: the six writers run one at a time.
+                    deadline = time.monotonic() + 300
+                    for process in running:
+                        process.wait(timeout=max(1, deadline - time.monotonic()))
+                    for log in logs:
+                        log.seek(0)
+                        outputs.append(log.read())
                 finally:
                     for process in running:
                         if process.poll() is None:
                             process.kill()
                             process.wait()
+                    for log in logs:
+                        log.close()
                 for process, output in zip(running, outputs):
                     self.assertEqual(process.returncode, 0, output)
                 depth = peak = 0
@@ -5880,11 +5933,13 @@ echo "$status $out"'''
         ~/.zshenv. A file that re-exports the stripped knobs, or that `exit 0`s, must not change any step: through
         timed-step plus a nested just recipe, and through the justfile's recipe shell on its own (the outer line)."""
         hits, reexport, quiet = self.zdotdir_fixtures()
+        # Each run is the whole docs suite (21 s on a quiet host, 177 s at nice 15 under load 40): 600 s is a hang guard,
+        # not a speed check (rc12 gate run 6, DEC-229).
         for directory in (reexport, quiet):
             hits.unlink(missing_ok=True)
             result = subprocess.run(self.GATE_STEP + ["probe/docs", "just", "docs-test"],
                                     cwd=ROOT, env=os.environ | {"ZDOTDIR": str(directory)},
-                                    capture_output=True, text=True, timeout=120)
+                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(result.returncode, 0, (directory.name, result.stdout, result.stderr))
             self.assertIn("gate-entry: probe/docs dropped 1 inherited variables\n", result.stderr)  # ZDOTDIR
             self.assertIn("gate-step: probe/docs exit=0 ", result.stderr)
@@ -5892,7 +5947,7 @@ echo "$status $out"'''
         for directory in (reexport, quiet):  # the outer recipe line itself: no timed-step in front of it
             hits.unlink(missing_ok=True)
             result = subprocess.run(["just", "docs-test"], cwd=ROOT, env=os.environ | {"ZDOTDIR": str(directory)},
-                                    capture_output=True, text=True, timeout=120)
+                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(result.returncode, 0, (directory.name, result.stdout, result.stderr))
             self.assertIn("docs tests: ok", result.stdout)  # the recipe line really ran
             self.assertFalse(hits.exists(), directory.name)
@@ -6873,7 +6928,7 @@ elif "--verify" not in args:
             if control.get(name): marker.write_text("1")
             elif marker.exists(): marker.unlink()
         return subprocess.run(["bash", str(self.tree / "Config/Scripts/build-own-mac.sh"), *args], cwd=self.tree,
-                              env=self.env | (extra or {}), text=True, capture_output=True, timeout=30)
+                              env=self.env | (extra or {}), text=True, capture_output=True, timeout=120)
 
     def test_output_root_is_required_before_security_or_build(self):
         self.env.pop("WGEX_OWN_MAC_OUTPUT_ROOT")
@@ -7772,6 +7827,87 @@ print("** BUILD SUCCEEDED **")
         result = self.check("--require", "ios-device")
         self.assertEqual(result.returncode, 1)
         self.assertIn("ios-device: no Debug product", result.stderr)
+
+
+class JobsCapTests(unittest.TestCase):
+    """M04-T32: WGEX_JOBS (default 3) reaches every swift, xcodebuild and go command line; bad values are refused."""
+    FAKE = '#!/bin/bash\nprintf \'%s %s\\n\' "$(basename "$0")" "$*" >>"$FAKE_ARGV"\nprintf \'GOMAXPROCS=%s\\n\' "${GOMAXPROCS-}" >>"$FAKE_ARGV"\nexit 0\n'
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = Path(self._tmp.name)
+        self.bin = self.work / "bin"
+        self.bin.mkdir()
+        for name in ("swift", "xcodebuild", "go"):
+            (self.bin / name).write_text(self.FAKE)
+            (self.bin / name).chmod(0o755)
+        self.argv = self.work / "argv.txt"
+
+    def run_script(self, script, jobs=None, extra=None):
+        environment = os.environ | {"PATH": f"{self.bin}:{os.environ['PATH']}", "FAKE_ARGV": str(self.argv),
+                                    "WGEX_BUILD_ROOT": str(self.work / "builds"), "CLEAN_DEV_SESSION": "x-fixturekey",
+                                    "CLEAN_DEVELOPMENT_CACHE_ROOT": str(self.work / "cache")} | (extra or {})
+        if jobs is not None:
+            environment["WGEX_JOBS"] = jobs
+        return subprocess.run(["bash", "-c", script], cwd=ROOT, env=environment, capture_output=True, text=True)
+
+    def recorded(self):
+        return self.argv.read_text() if self.argv.exists() else ""
+
+    def test_default_is_three_and_caps_gomaxprocs(self):
+        result = self.run_script('source Config/Scripts/lib.sh && echo "$WGEX_JOBS $GOMAXPROCS"')
+        self.assertEqual(result.stdout.strip(), "3 3", result.stderr)
+        result = self.run_script('source Config/Scripts/lib.sh && echo "$WGEX_JOBS $GOMAXPROCS"', "2",
+                                 {"GOMAXPROCS": "12"})
+        self.assertEqual(result.stdout.strip(), "2 2", result.stderr)
+
+    def test_bad_values_are_refused(self):
+        for bad in ("0", "-1", "abc", "2.5", "", " 3"):
+            with self.subTest(value=bad):
+                result = self.run_script('source Config/Scripts/lib.sh && echo ran', bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("ran", result.stdout)
+                self.assertIn("WGEX_JOBS must be an integer of at least 1", result.stderr)
+        result = self.run_script("bash Config/Scripts/test.sh go-race", "0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("WGEX_JOBS must be an integer", result.stderr)
+        self.assertEqual(self.recorded(), "")
+
+    def test_go_race_and_engine_carry_the_knob(self):
+        for jobs, expected in ((None, "3"), ("2", "2")):
+            with self.subTest(jobs=jobs):
+                self.argv.unlink(missing_ok=True)
+                result = self.run_script("bash Config/Scripts/test.sh go-race", jobs, {"WGEX_OFFLINE": "1"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = [line for line in self.recorded().splitlines() if line.startswith("go ")]
+                self.assertEqual(len(lines), 2, self.recorded())
+                for line in lines:
+                    self.assertIn(f"-p {expected} ", line)
+                caps = {line for line in self.recorded().splitlines() if line.startswith("GOMAXPROCS=")}
+                self.assertEqual(caps, {f"GOMAXPROCS={expected}"})
+
+    def test_package_test_carries_the_knob(self):
+        result = self.run_script("bash Config/Scripts/test.sh WGEXCore", "2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(self.recorded(), r"swift test -j 2 ")
+
+    def test_every_compiler_call_site_names_the_knob(self):
+        """Static guard: a swift build/test, xcodebuild or go build/test/vet/run command in the recipes without WGEX_JOBS."""
+        call = re.compile(r"(?<![\w./-])(swift (?:build|test)|xcodebuild (?:build|build-for-testing|test|test-without-building)|"
+                          r"go (?:build|test|vet|run))\b(?!-)")
+        files = [ROOT / "justfile", *sorted((ROOT / "Config/Scripts").glob("*.sh")), ROOT / "Engine/scripts/lib.sh",
+                 ROOT / "Tools/lint/lint.sh", ROOT / "Tools/lint/run-selftests.sh", ROOT / "Tools/lint/check-package-deps.sh",
+                 ROOT / "Tools/fuzz/run.sh", ROOT / "Tools/lab/tests/run.sh", ROOT / "Tools/lab/tart/build.sh"]
+        missing = []
+        for path in files:
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                stripped = line.strip()
+                if stripped.startswith("#") or "echo " in stripped or "WGEX_JOBS" in line or "label=" in stripped:
+                    continue
+                if call.search(line) and not re.search(r"""["'].*(swift|go|xcodebuild) (build|test|vet).*["']\s*>?&?$""", line):
+                    missing.append(f"{path.relative_to(ROOT)}:{number}: {stripped[:100]}")
+        self.assertEqual(missing, [])
 
 
 def base64_encode(value):

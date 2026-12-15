@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import pipe_input
 
 ROOT = Path(__file__).resolve().parents[3]
 LAB = ROOT / "Tools/lab"
@@ -194,7 +195,7 @@ class CorpusGuestRosettaTests(unittest.TestCase):
             f"{stamp} Df WGEXDaemon[301:1] [x:daemon] Daemon listening; recovering",
             "2026-11-09 01:02:02.999 Df WGEXDaemon[301:1] [x:daemon] pf: token released",
         ]
-        count = lambda body: subprocess.run(["perl", "-e", program, "2026-11-09 01:02:03.000"], input=body.encode(), capture_output=True, check=True).stdout
+        count = lambda body: pipe_input.run(["perl", "-e", program, "2026-11-09 01:02:03.000"], input=body.encode(), capture_output=True, check=True).stdout
         self.assertEqual(count(lines[0] + "\n"), b"0", "the connected state repeated")
         self.assertEqual(count("\n".join(lines) + "\n"), b"5", "idle, unknown, pf, recovery and recovery start; the earlier line is skipped")
 
@@ -255,7 +256,7 @@ XPC_LINES = [
 
 
 def attempt(*args, data=b""):
-    return subprocess.run(["perl", str(LAB / "corpus/attempt.pl"), *args], input=data, capture_output=True, timeout=30, check=False)
+    return pipe_input.run(["perl", str(LAB / "corpus/attempt.pl"), *args], input=data, capture_output=True, timeout=30, check=False)
 
 
 class CorpusEvidenceTests(unittest.TestCase):

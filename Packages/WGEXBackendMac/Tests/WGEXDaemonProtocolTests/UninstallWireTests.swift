@@ -46,6 +46,17 @@ private struct UninstallWireTests {
     }
 
     @Test
+    func `the relaunched flag round-trips, and a daemon that never sends it decodes as false`() throws {
+        let relaunched = UninstallProgress(completed: true, purgeState: false, pendingStep: nil, relaunched: true)
+        #expect(try WireCodec.decode(UninstallProgress.self, from: WireCodec.encode(relaunched)) == relaunched)
+        struct Older: Encodable {
+            var completed = true, purgeState = true
+        }
+        let decoded = try WireCodec.decode(UninstallProgress.self, from: WireCodec.encode(Older()))
+        #expect(decoded == UninstallProgress(completed: true, purgeState: true, pendingStep: nil, relaunched: false))
+    }
+
+    @Test
     func `uninstall needs the admin right and is admitted while recovering`() async throws {
         let service = DispatcherService()
         for admin in [false, true] {

@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
+
+	"github.com/magrathean-uk/wgex/engine/internal/testnet"
 )
 
 // fakeInner delivers datagrams pushed with inject and records sends.
@@ -177,9 +179,9 @@ func TestSwitchBindRejectsForeignEndpoint(t *testing.T) {
 }
 
 func TestUDPLoopbackBoundToInterface(t *testing.T) {
-	lo, err := net.InterfaceByName("lo0")
+	lo, err := testnet.Loopback4()
 	if err != nil {
-		t.Skip("no lo0")
+		t.Skip(err)
 	}
 	for _, idx := range []uint32{0, uint32(lo.Index)} {
 		u := NewUDP(idx, idx)

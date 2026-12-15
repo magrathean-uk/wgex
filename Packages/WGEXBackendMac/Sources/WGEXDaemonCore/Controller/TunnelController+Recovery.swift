@@ -185,15 +185,23 @@ public extension TunnelController {
             }
         }
         let current = journal.snapshot().pfPolicy
-        let policy: PacketFilterPolicy = startup.secureInstallRegressed ? failurePolicy
+        let requested: PacketFilterPolicy = startup.secureInstallRegressed ? failurePolicy
             : (intended == nil ? (settings.lockdown ? .lockdown : .disconnected) : current)
+        // Through the teardown gate (M08-T19b R1): lockdown off during a pending stop or rollback keeps its blocking text.
+        let policy = gatedPolicy(requested)
         if policy != .disconnected {
             try await acquireToken(generation)
         }
-        try await applyPolicy(policy, generation: generation)
+        try await applyGated(policy, generation: generation)
         if policy == .disconnected, let token = journal.snapshot().pfToken {
             try await ports.policy.releaseToken(token)
             try journal.mutate(generation: generation) { $0.pfToken = nil }
+        }
+        if policy != requested {
+            // The settings are committed; the disconnect stays the pending teardown's, so the stop's failure stands.
+            let measured: ProtectionState = await ports.policy.verification() == .blocked ? .blocked : .unknown
+            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: measured)
+            return true
         }
         snapshot.protection = policy == .disconnected ? .unprotected : (policy == .lockdown ? .blocked : snapshot.protection)
         publish()
@@ -238,10 +246,26 @@ public extension TunnelController {
         let controlID = startup.controlID
         await drainLifecycle()
         guard startup.controlID == controlID else { throw CancellationError() }
-        try journal.mutate(generation: nil) { $0.cleanShutdownAt = nil }
+        do { try journal.mutate(generation: nil) { $0.cleanShutdownAt = nil } }
+        catch {
+            // The restore never ran (M08-T19b R1): failed is published before the startup fence opens on this outcome too.
+            needsRecovery = true
+            await publishStartupBlockingFailure(controlID: controlID)
+            throw error
+        }
         needsRecovery = true
         startup.failurePublishedFor = nil
-        let task = Task { [self] in try await ensureStartupProtection() }
+        let task = Task { [self] in
+            do { try await ensureStartupProtection() }
+            catch {
+                // The restore did not prove the anchor (M08-T19b): failed is published before the startup fence opens on
+                // this outcome, never the idle snapshot with the protection unknown. Classification follows later.
+                if !(error is CancellationError) {
+                    await publishStartupBlockingFailure(controlID: controlID)
+                }
+                throw error
+            }
+        }
         operation = task
         let slot = operationID
         defer {
@@ -307,7 +331,9 @@ public extension TunnelController {
         try await boundedResult(task)
     }
 
-    /// SIGTERM preserves persistent intent and its token. No orderly marker is written before policy completion.
+    /// SIGTERM preserves persistent intent and its token. No orderly marker is written before policy completion. A pending
+    /// teardown keeps its blocking text and the reference through the teardown gate (M08-T19b R1): the next process's
+    /// recovery removes the resources first and releases after.
     func shutdownCleanly() async throws {
         startup.controlID = UUID()
         acceptingRequests = false
@@ -317,11 +343,12 @@ public extension TunnelController {
         }
         operation = nil
         let keep = intended != nil || settings.lockdown
+        let held = !keep && teardownGateHeld
         let current = await ports.policy.current()
-        if keep || requiresStartupProtection || current != .disconnected {
-            try await applyPolicy(keep ? .error : .disconnected, generation: generation, recovery: true)
+        if keep || held || requiresStartupProtection || current != .disconnected {
+            try await applyGated(keep ? .error : .disconnected, generation: generation, recovery: true)
         }
-        if keep {
+        if keep || held {
             try await acquireToken(generation)
         } else if let token = journal.snapshot().pfToken {
             try await ports.policy.releaseToken(token)
@@ -370,27 +397,30 @@ package extension TunnelController {
         return epoch
     }
 
+    /// A failed blocking load or resource removal here is the ordinary stop's failure too (M08-T19 R2, R2b): that stop
+    /// then keeps its blocking text and the reference, publishes failed with the measured protection and arms the retry,
+    /// instead of publishing failed and unknown over the empty anchor it has just verified. The resources were removed
+    /// without a proven blocking cover when this load failed, so the stop must not report success even if its own
+    /// blocking step later loads the same policy; the caller sees the failure and the retry runs the teardown again.
     private func finishRecoveryStop(profileID: UUID, epoch: Generation, deletesSecrets: Bool) async throws {
-        var failed = false
+        // M08-T19c: the mark is journalled before the blocking load and the resource removal below. M08-T19d: a mark held
+        // in this process only (its write failed) removes nothing here, and the stop fails and arms its retry.
+        let marked = markTeardownPending(profileID); var failed = !marked
         transition(.stopping(epoch, reason: .userRequested), protection: .unknown)
         do {
             try withdrawCaptiveException()
             try await applyPolicy(settings.lockdown ? .lockdown : .disconnecting, generation: epoch)
         } catch { failed = true }
         // Persisted resources are removed only after identity-aware inspection.
-        for resource in journal.snapshot().resources {
+        for resource in journal.snapshot().resources where marked {
             do {
                 try await removeOwnedResources(resource) { try check(epoch) }
                 try journal.mutate(generation: epoch) { $0.resources.removeAll { $0.generation == resource.generation } }
             } catch { failed = true }
         }
-        try await performStop(profileID: profileID, reason: .userRequested, explicit: deletesSecrets, generation: epoch)
-        if failed {
-            pendingTeardownProfileID = profileID
-            snapshot.recoveryFailureReason = .reconciliationFailed
-            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: .unknown)
-            throw DaemonFailure.controllerOperationFailed
-        }
+        try await performStop(
+            profileID: profileID, reason: .userRequested, explicit: deletesSecrets, generation: epoch, failedBefore: failed,
+        )
     }
 
     func setRecoverySettings(_ requested: MacGlobalSettings, uid: UInt32?) async throws {
@@ -466,6 +496,8 @@ package extension TunnelController {
         let value = journal.snapshot()
         return intended != nil || value.intent != nil || settings.lockdown || value.settings.lockdown
             || value.pfPolicy != .disconnected || value.pfToken != nil || value.pfEnableAttempted != nil
+            // Translation states or an unfinished disconnect of a previous process (M08-T19).
+            || value.pfNATSources?.isEmpty == false || value.pfEmptyPending == true
     }
 
     func ensureStartupProtection() async throws {
@@ -555,7 +587,7 @@ package extension TunnelController {
         let epoch = generation
         let task = Task { [self] in
             try withdrawCaptiveException()
-            try await applyPolicy(failurePolicy, generation: epoch)
+            try await applyGated(failurePolicy, generation: epoch)
             try check(epoch)
             snapshot.protection = .unknown; snapshot.recoveryFailureReason = .secureInstallRequired; publish()
         }

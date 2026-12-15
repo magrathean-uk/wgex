@@ -17,7 +17,7 @@ public protocol PairingBrowsing: Sendable {
 
 public enum PairingBonjourMetadata {
     public static var txtRecord: NWTXTRecord {
-        NWTXTRecord(["v": "1"])
+        NWTXTRecord(["v": "2"])
     }
 
     public static func accepts(_ record: NWTXTRecord) -> Bool {

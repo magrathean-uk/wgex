@@ -160,7 +160,7 @@ private struct PacketFilterEnforcerTests {
     }
 
     @Test
-    func `token is durable before first load and released only after empty readback`() async throws {
+    func `token is durable before first load and released after the verified empty load`() async throws {
         let journal = PFMemoryJournal()
         let recording = PFScriptedSystem(journal: journal)
         let enforcer = try make(journal: journal, system: recording)
@@ -173,7 +173,15 @@ private struct PacketFilterEnforcerTests {
         try await enforcer.apply(.disconnected)
         #expect(journal.readToken() == nil)
         #expect(await enforcer.verificationStatus == .unprotected)
-        #expect(await recording.calls.last == ["-X", "99"])
+        // M08-T19 R2 (DEC-165) rule 1: the reference is released last, only after the empty commit was read back empty,
+        // so blocking text that is loaded is always enforced.
+        let after = await recording.calls
+        let release = try #require(after.lastIndex(of: ["-X", "99"]))
+        let empty = try #require(after.lastIndex(of: ["-o", "none", "-a", "com.apple/wgex", "-f", "-"]))
+        let readBack = try #require(after.lastIndex(of: ["-a", "com.apple/wgex", "-sr"]))
+        #expect(empty < readBack)
+        #expect(readBack < release)
+        #expect(await recording.loaded.isEmpty)
         #expect(await enforcer.current() == .disconnected)
     }
 
@@ -232,6 +240,57 @@ private struct PacketFilterEnforcerTests {
     }
 }
 
+private extension PacketFilterEnforcerTests {
+    private static let directIPv4 = "pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)"
+
+    @Test(arguments: [
+        ([["198.51.100.0/24"]], true),
+        ([["::/0"]], true),
+        ([["0.0.0.0/1"], ["192.0.0.0/2"]], true),
+        ([["0.0.0.0/0"]], false),
+        ([["0.0.0.0/1"], ["128.0.0.0/1"]], false),
+        ([["0.0.0.0/1"], ["128.0.0.0/2", "192.0.0.0/2"]], false),
+    ])
+    func `all peers AllowedIPs decide whether IPv4 can go direct`(routeCase: ([[String]], Bool)) async throws {
+        let (peerRoutes, split) = routeCase
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(journal: journal, system: system)
+        var profile = try ControllerHarness.makeProfile()
+        let template = profile.peers[0]
+        profile.peers = try peerRoutes.map { routes in
+            var peer = template
+            peer.allowedIPs = try routes.map(IPAddressRange.init)
+            return peer
+        }
+        try await enforcer.configureProfile(profile)
+        try await enforcer.setModifiers(.init(
+            allowLAN: false, captiveWindow: nil, consoleUID: 501,
+            underlay: .init(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"]),
+        ))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        #expect(await system.loaded.contains(Self.directIPv4) == split)
+        await system.setCanary(1)
+        _ = try await enforcer.verifyCanary(after: 0)
+        #expect(await enforcer.verificationStatus == .protected)
+    }
+
+    @Test
+    func `withdrawing split IPv4 also clears its interface states`() async throws {
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(journal: journal, system: system)
+        let context = try PFContext(underlay: PFInterface("en0"), consoleUID: 501)
+        try await enforcer.configure(context: context, modifiers: PFModifiers(allowOutsideIPv4: true))
+        try await enforcer.apply(.connecting(resolvers: [], endpoints: []))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        #expect(await system.loaded.contains(Self.directIPv4))
+        let kill = ["-i", "en0", "-F", "states"]
+        #expect(await system.calls.filter { $0 == kill }.count == 1)
+        try await enforcer.apply(.disconnecting)
+        #expect(await !(system.loaded.contains(Self.directIPv4)))
+        #expect(await system.calls.filter { $0 == kill }.count == 2)
+    }
+}
+
 private struct PacketFilterLifecycleTests {
     private func make(_ journal: PFMemoryJournal, _ recording: PFScriptedSystem) throws -> PolicyEnforcer {
         try PolicyEnforcer(
@@ -270,7 +329,9 @@ private struct PacketFilterLifecycleTests {
         await recording.setFailRelease()
         await #expect(throws: DaemonFailure.portSystem(code: 3)) { try await enforcer.apply(.disconnected) }
         #expect(journal.readToken() == "99")
-        #expect(await enforcer.current() == .lockdown)
+        // M08-T19: the release comes before the empty load, so the anchor keeps the blocking text.
+        #expect(await enforcer.current() == .error)
+        #expect(await !recording.loaded.isEmpty)
         #expect(await enforcer.verificationStatus == .unknown)
     }
 }

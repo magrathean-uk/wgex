@@ -6,7 +6,7 @@ exported. The step's environment is the allowlist in Config/Scripts/knobs.py (PA
 LANG, LC_*, CODEX_THREAD_ID, CLAUDE_CODE_SESSION_ID, WGEX_*, the wrapper's Go variables and the CLEAN_DEV routing names),
 the one the tooling self-test applies to itself too; every other inherited variable is dropped, and only a count is printed (the --enter
 COMMAND line names them as well; a value is never printed). WGEX_* is on the list: those are the gate's own knobs (check-full's
-WGEX_GO_RACE_COUNT=1 and WGEX_LAB_BUILD=1, WGEX_FUZZ_SECONDS, WGEX_DOCS_*) and must reach their steps.
+WGEX_GO_RACE_COUNT=1 and WGEX_LAB_BUILD=1, WGEX_FUZZ_SECONDS, WGEX_DOCS_*, WGEX_JOBS: the 3-core cap on every compiler command) and must reach their steps.
 
     timed-step.py LABEL COMMAND...    run COMMAND, then print "gate-step: LABEL exit=N seconds=S"
     timed-step.py --enter COMMAND...  refuse a caller's JUST_* execution variable, then strip and run COMMAND with no timing

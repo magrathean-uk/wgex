@@ -7,6 +7,8 @@ import WGEXPairing
 import WGEXUI
 
 /// Public WGEXPairing adapter. No transport is opened until the pairing screen starts it on a device.
+/// Protocol v2 in QR mode only for now: manual-mode selection, rotation feedback and the revision-bound store
+/// belong to the TV pairing UI slice (H9).
 @MainActor
 internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
     private let app: TVAppModel
@@ -24,7 +26,7 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
         let advertiser = BonjourAdvertiser(name: "WGEX Apple TV") { [weak self] transport in
             await self?.receive(transport)
         }
-        let session = try PairingSession(sink: self, advertiser: advertiser)
+        let session = try PairingSession(mode: .qr, sink: self, advertiser: advertiser)
         self.session = session
         try await session.advertise()
         return await snapshot()
@@ -45,7 +47,7 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
                     switch await session.state {
                     case .awaitingConfirmation:
                         try await Task.sleep(for: .milliseconds(100))
-                    case .awaitingHello, .awaitingCommitAck, .awaitingContext, .awaitingSASCommit,
+                    case .awaitingHello, .awaitingKeyCommitAck, .awaitingEncapsulation, .awaitingSASCommit,
                          .awaitingSASReveal, .awaitingSenderConfirmation, .awaitingProfile:
                         try await session.advance()
                     default: return
@@ -72,7 +74,7 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
             }
         }
         return await TVPairingSnapshot(
-            payload: PairingQRCodec.encode(session.invitation),
+            payload: session.qrText ?? "",
             stage: stage,
             sas: session.shortAuthenticationString,
             attempts: session.attempts,

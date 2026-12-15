@@ -59,7 +59,8 @@ else
 fi
 
 if [[ -f Engine/go/go.mod ]]; then
-  step "go vet" bash -c 'cd Engine/go && go vet ./...'
+  # shellcheck disable=SC2016 # expanded by the inner bash, where lib.sh exported WGEX_JOBS
+  step "go vet" bash -c 'cd Engine/go && go vet -p "$WGEX_JOBS" ./...'
   step staticcheck bash -c 'cd Engine/go && staticcheck ./...'
   step govulncheck bash Tools/lint/check-go-vulnerabilities.sh
 else

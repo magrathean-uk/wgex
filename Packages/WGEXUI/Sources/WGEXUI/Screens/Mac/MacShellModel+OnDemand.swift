@@ -198,6 +198,11 @@
         func setOnDemand(_ armed: Bool, for profile: TunnelProfile) async {
             // An incomplete tunnel (DEC-088) is never installed, so it is never armed.
             guard canChangeOnDemand, !armed || isOnDemandConfigured(profile) && canActivate(profile) else { return }
+            // Disarming the running tunnel stops it, which ends an armed cutover trial (M04-T34): the sheet, the window and the
+            // menu all ask here first. M04-T37: a trial armed since the last report is the service's refusal of the disarm.
+            if !armed, activeProfileID == profile.id {
+                guard await admitsReportedTrial(), canChangeOnDemand else { return }
+            }
             pendingAction = armed ? .arming(profile.id) : .disarming(profile.id)
             defer { pendingAction = nil }
             await perform {
@@ -205,7 +210,11 @@
                     try await self.backend.install(profile)
                     try await self.operations.armOnDemand(profile)
                 } else {
-                    try await self.operations.disarmOnDemand(profile.id)
+                    let guarded = self.daemonHooks.disarmOnDemandUnlessTrial.map { disarm in { try await disarm(profile.id) } }
+                    let disarmed = try await self.stopAskingAboutTrial(applies: false, guarded: guarded) {
+                        try await self.operations.disarmOnDemand(profile.id)
+                    }
+                    guard disarmed else { return }
                 }
                 try? await self.daemonHooks.refreshStatus?()
             }

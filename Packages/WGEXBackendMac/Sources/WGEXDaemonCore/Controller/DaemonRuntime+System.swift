@@ -158,7 +158,7 @@
             registry: registry, secureInstall: secureInstall, journal: storage.journal, secrets: store,
             ports: network.ports(engineFactory: engineFactory, journal: storage.journal),
             underlay: UnderlaySnapshot(v4: nil, v6: nil, resolvers: [], interfaceNames: []), diagnostics: diagnostics, underlayMTU: 1500,
-            interfaces: SystemInterfaceClassifier(),
+            interfaces: SystemInterfaceClassifier(), executableIdentity: DaemonExecutableIdentity.current(),
         )
         return SystemRuntimeBackend(controller: controller, registry: registry, diagnostics: diagnostics)
     }

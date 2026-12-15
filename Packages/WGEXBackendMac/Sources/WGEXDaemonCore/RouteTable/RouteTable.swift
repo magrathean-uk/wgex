@@ -42,9 +42,16 @@ public protocol DaemonRouteProgramming: Sendable {
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure)
     /// Reports currently observed owned routes.
     func ownedRoutes() async -> [RouteSpec]
+    /// The interface the kernel selects for an unscoped packet to `address` (an RTM_GET host lookup); nil when the
+    /// lookup fails or the port cannot ask the kernel. The evidence for the system DNS route claim (dnsfree review).
+    func selectedInterface(for address: String) async -> String?
 }
 
 public extension DaemonRouteProgramming {
+    func selectedInterface(for _: String) async -> String? {
+        nil
+    }
+
     func removeCanaryRoute(of _: Generation) async throws(DaemonFailure) {
         throw .portNotOwned
     }
@@ -347,6 +354,16 @@ public actor RouteTable: OwnedRouteInspecting {
 }
 
 public extension RouteTable {
+    func selectedInterface(for address: String) async -> String? {
+        guard let range = try? IPAddressRange(address), range.prefixLength == range.bytes.count * 8,
+              let sequence = try? sequences.next(),
+              let request = try? RouteMessageCodec.lookup(range, sequence: sequence, pid: pid),
+              let reply = try? await kernel.exchange(request),
+              RouteMessageCodec.isReply(reply, operation: .get, sequence: sequence, pid: pid), reply.error == 0
+        else { return nil }
+        return RouteMessageCodec.interfaceName(reply)
+    }
+
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure) {
         guard !routes.isEmpty else { return }
         let cleanup = Task { try await self.removeTransaction(of: generation, canaryOnly: false, only: Set(routes)) }
@@ -404,7 +421,7 @@ private extension RouteTable {
         #if WGEX_LAB_BUILD
             if let code = (error as? DaemonFailure)?.systemStatus {
                 let kind: DaemonDiagnostics.RouteKind = if canary?.routes.contains(route) == true {
-                    .canary
+                    route == canary?.route ? .canary : .underlayIPv4
                 } else {
                     route.destination.contains(":") ? .tunnelIPv6 : .tunnelIPv4
                 }

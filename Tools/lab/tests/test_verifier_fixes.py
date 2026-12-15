@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+import pipe_input
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -50,12 +51,12 @@ class VerifierRegressions(unittest.TestCase):
             data = json.loads((Path(directory) / "M5.1-01/verdict.json").read_text())
             self.assertIn("pfTranscriptDigest:references-table", data["inputHashes"])
             self.assertTrue(data["familiesCovered"])
-            result = subprocess.run(["gitleaks", "stdin", "--no-banner", "--redact", "--config", str(ROOT / ".gitleaks.toml")],
+            result = pipe_input.run(["gitleaks", "stdin", "--no-banner", "--redact", "--config", str(ROOT / ".gitleaks.toml")],
                                     input=json.dumps(data).encode(), capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, "sample verdict must pass gitleaks")
             digest = hashlib.sha256(b"fixture replay digest").hexdigest()
             bad = {"pfTranscript:references-with-" + "token": digest}
-            rejected = subprocess.run(["gitleaks", "stdin", "--no-banner", "--redact", "--config", str(ROOT / ".gitleaks.toml")],
+            rejected = pipe_input.run(["gitleaks", "stdin", "--no-banner", "--redact", "--config", str(ROOT / ".gitleaks.toml")],
                                       input=json.dumps(bad).encode(), capture_output=True, check=False)
             self.assertEqual(rejected.returncode, 1, "regression sample must reproduce the old detector shape")
 

@@ -45,7 +45,8 @@
 ### 3.3 Apps
 - Keychain with `ThisDeviceOnly`, no sync; Mac app carries the restricted entitlements with embedded profiles.
 - Import pipeline: size and type guards, bounded ZIP reader, parser diagnostics, review screen, no auto-follow of QR URLs, no execution; Open-In routes to review.
-- Pairing: QR-authenticated key or commit-then-reveal with a mutually confirmed 6-digit exporter-derived SAS before sealing; no session id in Bonjour TXT; attempts counted after the SAS stage; no system URL scheme; ≤ 64 KiB; single-use 120 s sessions.
+- Pairing (protocol v2 only, ADR-022): hybrid post-quantum HPKE (X-Wing: ML-KEM-768 with X25519) so a recorded pairing exchange stays confidential against a future quantum attacker; QR pins the TV key by digest, manual mode uses commit-then-reveal; in both modes the same six digits are compared and accepted on both devices before sealing; nonce commitments stop SAS steering; role-bound confirmations and a transcript-bound receipt; the version is pinned by the scan or the local manual choice, with no negotiation or fallback and v1 rejected; no session ID in Bonjour TXT; attempts counted after the SAS stage; one invitation per HPKE context; 15 s pre-authentication window; no system URL scheme; ≤ 64 KiB; 120 s lifetime. A lost receipt is an unknown outcome, never a resend.
+- Preshared keys: a new link gets a freshly generated 256-bit PSK by default and the guidance to set it on the server's peer; existing links, imports and paired copies keep their exact PSK state. A PSK adds protection for recorded WireGuard traffic only while it stays secret, so exports, configuration QR codes and paired copies carry the same custody as the private key.
 - Mac app validates the daemon's identity before sending secrets; shows explicit states for unapproved, missing, mismatched, downgraded and insecure-install.
 - No analytics, no crash SDK; network use limited to tunnel, pairing, Sparkle.
 - Live Activity never shows a protection colour when stale; profile name hidden by default on the Lock Screen.
@@ -81,7 +82,7 @@ Private by default; public only phase names, error codes, interface names, gener
 - Secret scan of logs, journal, diagnostics bundle, envelope bytes (raw, base64, hex), `ps -E`, environment during a full connect/disconnect/update cycle → zero hits.
 - Parser, ZIP and VLESS-framing fuzzing → no crash, no hang > 50 ms.
 - Leak harness verdicts (`05-test-strategy.md` §6) for every protection state transition, including DNS to the LAN gateway with Allow LAN on, UDP from source port 68 to an external host while blocked, tunnel-range traffic while the tunnel is down, pre-existing connections at connect time, captive window during and after, update handoff, daemon crash with the app quit.
-- Pairing MITM harness; attempt exhaustion by a third device; Safari-launched `wgex-pair://` is ignored.
+- Pairing MITM harness on v2 (substituted keys in both modes, a relay with both HPKE contexts over the whole attempt budget, late SAS nonce substitution, a one-byte change to every frame); recorded v1 sessions rejected at both actors; attempt exhaustion by a third device; Safari-launched `wgex-pair://` is ignored; pairing and QR fuzzing with v1, version and size negative controls.
 - `govulncheck`, licence scan, SBOM diff, public-prose denylist per release.
 
 ## 7. Residual risks (accepted, documented in README)
@@ -93,3 +94,4 @@ Private by default; public only phase names, error codes, interface names, gener
 5. iOS `includeAllNetworks` update lockout and update-time leak (Apple bugs).
 6. Daemon store secrets rely on FileVault at rest.
 7. Logout without Lockdown is unprotected.
+8. Pairing authenticity rests on the user comparing six digits (a relay wins with probability 10^-6 per attempt, three attempts per session) or on the physical QR scan; CryptoKit's X-Wing implementation is trusted for the hybrid key exchange, and Swift cannot guarantee that every transient copy of key material is wiped.

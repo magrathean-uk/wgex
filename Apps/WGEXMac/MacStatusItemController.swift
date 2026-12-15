@@ -27,6 +27,10 @@
                 model?.uiWork?.visibility(visible, surface: "menu")
             }, perform: { [weak self] in self?.perform($0) })
             self.controller = controller
+            // The menu, the window and deletion all ask through this before ending an armed cutover trial (M04-T34).
+            model.shell.confirmEndingTrial = { deadline in Self.confirmEndingTrial(until: deadline) }
+            // Register Again when the service answers neither its lease nor a status read (M04-T37 fix round 1).
+            model.shell.confirmRegisterAgainUnreached = { Self.confirmRegisterAgainUnreached() }
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.menu = controller.menu
             self.item = item
@@ -74,6 +78,36 @@
         private func showMain() {
             model.requestWindow(.manageTunnels)
             activate()
+        }
+
+        /// M04-T34 (rc9 sitting): ending an armed cutover trial rolls the network back without the tunnel. Return
+        /// keeps the trial (the default button); only a click on End Trial ends it.
+        private static func confirmEndingTrial(until deadline: Date?) -> Bool {
+            NSApplication.shared.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = MacStrings.endTrialTitle
+            alert.informativeText = MacStrings.endTrialWarning(until: deadline)
+            alert.addButton(withTitle: MacStrings.endTrialKeep)
+            let end = alert.addButton(withTitle: MacStrings.endTrialConfirm)
+            end.hasDestructiveAction = true
+            end.keyEquivalent = ""
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+
+        /// M04-T37 fix round 1: WGEX cannot tell whether a cutover trial is armed, and registering again would roll one back.
+        /// Return cancels (the default button); only a click on Register Again proceeds.
+        private static func confirmRegisterAgainUnreached() -> Bool {
+            NSApplication.shared.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = MacStrings.registerAgainUnreachedTitle
+            alert.informativeText = MacStrings.registerAgainUnreachedWarning
+            alert.addButton(withTitle: MacStrings.cancel)
+            let register = alert.addButton(withTitle: MacStrings.registerAgain)
+            register.hasDestructiveAction = true
+            register.keyEquivalent = ""
+            return alert.runModal() == .alertSecondButtonReturn
         }
 
         private func confirmSignIn() {

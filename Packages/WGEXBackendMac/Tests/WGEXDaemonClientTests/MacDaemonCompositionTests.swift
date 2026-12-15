@@ -41,7 +41,8 @@ private struct MacDaemonCompositionTests {
         await dispatcher.publish(.status(status), profileID: service.id)
         #expect(await updates.next()?.phase == status.phase)
         #expect(try await app.secureInstall() == .verified)
-        #expect(await transport.requests.count == 4)
+        let requests = await transport.requests
+        #expect(requests.suffix(2) == [.secureInstallStatus, .statusTelemetry])
         await app.client.disconnect()
         #expect(await connections.next() == .disconnected(lastError: nil))
     }

@@ -26,13 +26,14 @@ public nonisolated extension MacStrings {
     ]
 
     private static let editorCatalogue: [String] = [
-        dns, mtu, name, addresses, endpoint,
+        dns, dnsSystemResolver, dnsSystemResolverThroughTunnel, dnsSystemResolverOutsideTunnel, mtu, name, addresses, endpoint,
         interface, listenPort, allowedIPs, publicKey,
         profileEditor, privateKey, presharedKey, searchDomains, peers,
         persistentKeepaliveSeconds, keepaliveValidation, ipv6Policy, tunnelIPv6, blockIPv6OutsideTheTunnel,
         allowIPv6OutsideTheTunnel, ipv6OutsideTunnelConsequence, dnsPolicy, allDNSThroughTheTunnel, splitDNS, systemDNS,
         dnsMatchDomains, macOSOptions, save, discardChanges, yourUnsavedProfileChangesWill,
-        keepEditing, generateKeypair, replacingThisKeyChangesThe, addPeer, removePeer,
+        keepEditing, generateKeypair, replacingThisKeyChangesThe, newLink, existingServer, copyPSK, generatePSK, pskGuidance, addPeer,
+        removePeer,
         movePeerUp, movePeerDown, excludePrivateNetworksRemovesR, errors, warnings,
         theProfileCouldNotBeSavedCheck, aKeypairCouldNotBeGeneratedTry, saveUnavailableUntilErrorsAre, updateKey, newKeyBase64,
         removePresharedKey, valid, address, allowedIP, remove,
@@ -202,5 +203,7 @@ public nonisolated extension MacStrings {
         menuBlocked,
         menuSignInOpen, menuServiceUnavailable, menuWaiting, menuActivating, menuReconnecting, menuTrafficBlocked, menuNotProtected,
         menuInterface, menuAddress, menuIPv6Address, menuHandshake, menuKillSwitch, menuKillSwitchOn,
+        endTrialTitle, endTrialKeep, endTrialConfirm, trialRunning, trialChanged, registerAgainUnreachedTitle,
+        registerAgainUnreachedWarning,
     ]
 }

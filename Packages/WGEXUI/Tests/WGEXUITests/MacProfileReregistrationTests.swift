@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+
+#if os(macOS)
+    import Foundation
+    import Testing
+    import WGEXCore
+    import WGEXProfileStore
+    import WGEXTesting
+    import WGEXUI
+
+    /// M04-T34 (bug A, rc9 sitting): after an uninstall that kept the tunnels, the reinstalled service knew none of them, and
+    /// `up` and `cutover start` failed profileNotFound until each tunnel was saved again.
+    @MainActor
+    private struct MacProfileReregistrationTests {
+        @Test
+        func `complete tunnels the service lost are installed again and keep their keys`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            // The app's store admits incomplete tunnels (DEC-088), so the registration's own completeness check is what
+            // keeps the empty one from the daemon.
+            let store = ProfileStore(container: root, admitsIncomplete: true)
+            let secrets = InMemorySecretStore()
+            let saving = MacProfileRepository(container: root, store: store, secrets: secrets)
+            let first = try EditorFixtures.parsed()
+            let second = try EditorFixtures.parsed()
+            let kept = try await saving.save(first.profile, secrets: first.secrets, previous: nil)
+            let lost = try await saving.save(second.profile, secrets: second.secrets, previous: nil)
+            let empty = TunnelProfile(name: "Empty")
+            try await store.save(empty)
+            let keys = try await Self.keyCount(secrets, [kept, lost])
+            #expect(try await store.list().contains { $0.id == empty.id })
+
+            let repository = MacProfileRepository(container: root, store: store, secrets: secrets)
+            var asked: [UUID] = []
+            let sent = try await repository.registerMissing { profile in
+                asked.append(profile.id)
+                return profile.id != kept.id
+            }
+            #expect(sent == [lost.id])
+            #expect(Set(asked) == [kept.id, lost.id])
+            #expect(!asked.contains(empty.id))
+            #expect(try await Self.keyCount(secrets, [kept, lost]) == keys)
+            #expect(keys > 0)
+
+            // A service that refuses one query or install leaves the rest to go ahead, and the next connection tries again.
+            let again = try await repository.registerMissing { profile in
+                if profile.id == kept.id {
+                    throw TunnelError.busy
+                }
+                return true
+            }
+            #expect(again == [lost.id])
+        }
+
+        /// M04-T34 review: a verified reconnect during a save dropped the pass, and the lost tunnels stayed missing until
+        /// another connection. The pass waits for the transaction's end instead.
+        @Test
+        func `a pass asked for during a transaction runs when it ends`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            var release: CheckedContinuation<Void, Never>?
+            // A deletion held at its status check stands for any transaction in flight.
+            let repository = MacProfileRepository(
+                container: root, store: ProfileStore(container: root, admitsIncomplete: true), secrets: InMemorySecretStore(),
+                checkDeletion: { _ in
+                    await withCheckedContinuation { release = $0 }
+                    throw TunnelError.busy
+                },
+            )
+            let deleting = Task { try? await repository.delete(TunnelProfile(name: "Gone")) }
+            for _ in 0 ..< 5000 where release == nil {
+                await Task.yield()
+            }
+            #expect(repository.isBusy)
+            var passes = 0
+            await repository.whenIdle { passes += 1 }
+            #expect(passes == 0)
+            try #require(release).resume()
+            await deleting.value
+            for _ in 0 ..< 5000 where passes == 0 {
+                await Task.yield()
+            }
+            #expect(passes == 1)
+            await repository.whenIdle { passes += 1 }
+            #expect(passes == 2)
+        }
+
+        @Test
+        func `a verified install on each connection asks the app to install missing tunnels`() async {
+            let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false))
+            var ready = 0
+            model.daemonHooks.secureInstallStatus = { .needsAttention(.bundleWritable) }
+            model.daemonHooks.daemonReady = { ready += 1 }
+            model.receiveConnection(.connected(daemonBuild: 1))
+            await model.refreshSecureInstall()
+            #expect(ready == 0)
+            model.daemonHooks.secureInstallStatus = { .verified }
+            await model.refreshSecureInstall()
+            #expect(ready >= 1)
+        }
+
+        private static func keyCount(_ store: InMemorySecretStore, _ profiles: [TunnelProfile]) async throws -> Int {
+            var count = 0
+            for profile in profiles {
+                guard case let .daemonStore(id) = profile.secrets.privateKey else { continue }
+                if try await store.exists(SecretID(profileID: profile.id, kind: .privateKey, id: id)) {
+                    count += 1
+                }
+            }
+            return count
+        }
+    }
+#endif

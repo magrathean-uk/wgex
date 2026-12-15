@@ -55,6 +55,36 @@ private struct KeyTests {
     }
 
     @Test
+    func `generated preshared keys are distinct and encode canonically`() throws {
+        let first = try PresharedKey.generate()
+        let second = try PresharedKey.generate()
+        var raw = try SecretBytes(zeroedCount: 32)
+        var other = try SecretBytes(zeroedCount: 32)
+        var base64 = try SecretBytes(zeroedCount: 44)
+        try first.encode(into: &raw)
+        try second.encode(into: &other)
+        let distinct = !raw.constantTimeEquals(other)
+        #expect(distinct)
+        #expect(raw.withUnsafeBytes { $0.contains { $0 != 0 } })
+        try first.encode(into: &base64, encoding: .base64)
+        let decoded = try PresharedKey(parsing: base64, encoding: .base64)
+        try decoded.encode(into: &other)
+        let roundTrips = raw.constantTimeEquals(other)
+        #expect(roundTrips)
+        #expect(base64.withUnsafeBytes { $0[43] == 61 })
+    }
+
+    @Test
+    func `random source failure and zero output are rejected`() throws {
+        #expect(throws: KeyError.randomSourceFailed) { _ = try PresharedKey.generate { _ in false } }
+        #expect(throws: KeyError.randomSourceFailed) { _ = try PresharedKey.generate { _ in true } }
+        let key = try PresharedKey.generate { buffer in buffer[0] = 1; return true }
+        var raw = try SecretBytes(zeroedCount: 32)
+        try key.encode(into: &raw)
+        #expect(raw.withUnsafeBytes { $0[0] == 1 && $0.dropFirst().allSatisfy { $0 == 0 } })
+    }
+
+    @Test
     func `private and preshared key codecs stay in wiped containers`() throws {
         let raw = try Self.secret(Self.alice)
         let key = try PrivateKey(parsing: raw)

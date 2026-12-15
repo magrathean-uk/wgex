@@ -280,8 +280,9 @@ public actor ProfileRegistry {
     }
 
     public static func validate(_ registration: DaemonProfile) throws {
-        // Imported text belongs to the app; even a signed caller must not persist it in daemon state.
-        guard registration.profile.original == nil,
+        // Imported text belongs to the app; even a signed caller must not persist it in daemon state. The reserved id is the
+        // journal's legacy teardown mark, so a profile under it would lose its stop retry (M08-T19e).
+        guard registration.profile.original == nil, registration.profile.id != TunnelProfile.reservedID,
               !registration.profile.validate().contains(where: { $0.severity == .error })
         else { throw DaemonFailure.registryInvalidProfile }
         let references = references(registration.profile).map(\.0)

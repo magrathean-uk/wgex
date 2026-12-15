@@ -55,6 +55,29 @@ private struct AuthorisationTableTests {
         }
     }
 
+    /// M04-T38 (REV-M04-T37 Medium): the unregister lease is the app's or the console user's, and the owner's (the
+    /// protection owner's). With no protection owner every peer is the owner, so a signed peer that is neither the app nor
+    /// the console user can neither take nor renew it, and cannot keep another user's cutover starts refused.
+    @Test
+    func `the unregister lease is the app's or the console user's`() {
+        func decide(_ caller: uid_t, owner: uid_t?, console: Bool, app: Bool) -> AuthorisationDecision {
+            AuthorisationTable.decide(
+                request: .quiesceForUnregister(seconds: 15), callerUID: caller, isConsoleUser: console, hasAdminRight: false,
+                ownerUID: owner, isAppClient: app,
+            )
+        }
+        for owner in [nil, Self.owner] as [uid_t?] {
+            #expect(decide(Self.owner, owner: owner, console: true, app: false) == .allow)
+            #expect(decide(Self.owner, owner: owner, console: false, app: true) == .allow)
+            #expect(decide(Self.owner, owner: owner, console: false, app: false) == .deny(.notConsoleUser))
+        }
+        #expect(decide(Self.other, owner: nil, console: false, app: false) == .deny(.notConsoleUser))
+        #expect(decide(0, owner: nil, console: false, app: false) == .deny(.notConsoleUser))
+        #expect(decide(Self.other, owner: nil, console: true, app: false) == .allow)
+        #expect(decide(Self.other, owner: Self.owner, console: true, app: true) == .deny(.notOwner))
+        #expect(decide(0, owner: Self.owner, console: true, app: false) == .deny(.notOwner))
+    }
+
     @Test
     func `start needs owner and console user, or root`() {
         let start = Request.startIntent(profileID: Self.profile, transport: nil, hasSecrets: true)

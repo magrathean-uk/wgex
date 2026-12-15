@@ -267,6 +267,11 @@ public extension DaemonFailure {
         .uninstallFailed: .init(
             .uninstallFailed(step: .admission), .backendUnavailable, "uninstallFailed", 19, "UnknownError", "withheld",
         ),
+        .cutoverArmed: .init(
+            .cutoverArmed(deadline: Date(timeIntervalSince1970: 0), trial: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))),
+            .busy, "cutoverArmed", 13, "UnknownError", "withheld",
+        ),
+        .cutoverTrialChanged: .init(.cutoverTrialChanged, .busy, "cutoverTrialChanged", 13, "UnknownError", "withheld"),
         .startupNoPrimaryInterface: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .startupProfileUnavailable: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .startupMultipleBootProfiles: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),

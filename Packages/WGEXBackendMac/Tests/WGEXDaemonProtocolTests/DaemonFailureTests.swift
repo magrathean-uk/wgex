@@ -436,6 +436,11 @@ private extension DaemonFailureGoldenTests {
             .uninstallFailed, 870, .uninstallFailed(step: .admission), .backendUnavailable,
             "uninstallFailed", 19, "UnknownError", "withheld",
         ),
+        .init(
+            .cutoverArmed, 880, .cutoverArmed(deadline: Date(timeIntervalSince1970: 0), trial: Self.profileID), .busy,
+            "cutoverArmed", 13, "UnknownError", "withheld",
+        ),
+        .init(.cutoverTrialChanged, 881, .cutoverTrialChanged, .busy, "cutoverTrialChanged", 13, "UnknownError", "withheld"),
         .init(.startupNoPrimaryInterface, 601, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .init(.startupProfileUnavailable, 602, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .init(.startupMultipleBootProfiles, 603, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),

@@ -130,8 +130,8 @@ public final class TVFakePairingReceiver: TVPairingReceiving {
 
     public func start() async throws -> TVPairingSnapshot {
         stopped = false
-        if value.payload.hasPrefix("wgex-pair://v1/"), let key = value.payload.split(separator: "/").last {
-            value.payload = "wgex-pair://v1/\(UUID().uuidString.lowercased())/\(key)"
+        if value.payload.hasPrefix("wgex-pair://v2/"), let key = value.payload.split(separator: "/").last {
+            value.payload = "wgex-pair://v2/\(UUID().uuidString.lowercased())/\(key)"
         }
         return value
     }

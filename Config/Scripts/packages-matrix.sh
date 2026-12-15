@@ -74,7 +74,7 @@ for name in "${packages[@]}"; do
     echo "packages-matrix: $name [$scheme] -> $destination"
     label="package-$name-${destination#generic/platform=}"
     set +e
-    (cd "$dir" && xcodebuild build -scheme "$scheme" -configuration Debug \
+    (cd "$dir" && xcodebuild build -jobs "$WGEX_JOBS" -scheme "$scheme" -configuration Debug \
       -destination "$destination" -derivedDataPath "$(derived_data)" -quiet) 2>&1 | xcodebuild_filter "$label"
     codes=("${PIPESTATUS[@]}")
     set -e

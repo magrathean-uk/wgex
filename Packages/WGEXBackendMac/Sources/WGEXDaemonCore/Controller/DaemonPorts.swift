@@ -39,6 +39,8 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     public let v4: UInt32?
     public let v6: UInt32?
     public let resolvers: [String]
+    /// Supplemental service resolvers, scoped to their physical interfaces, for system DNS policy only.
+    public let supplementalResolvers: [String]
     public let interfaceNames: [String]
     public let interfaceV4Name: String?
     public let interfaceV6Name: String?
@@ -48,6 +50,15 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     public let ipv6DefaultRouteAvailable: Bool
     /// Router from the primary IPv4 service; used only for the blocked TEST-NET canary.
     public let ipv4Router: String?
+    /// The primary IPv4 service's first address: the port translation's target, so a same-subnet renumbering is a change
+    /// that re-applies the policy and kills the old translation states (M08-T19).
+    public private(set) var ipv4Address: String?
+    /// The primary IPv6 service's router (State:/Network/Global/IPv6), usually link-local, without its scope: the IPv6
+    /// port translation's `route-to` next hop on the IPv6 underlay (M08-T20).
+    public private(set) var ipv6Router: String?
+    /// The primary IPv6 service's preferred global address: the NAT66 target, a literal because `(en0)` may pick a
+    /// link-local or deprecated address (M08-T15 section 1, IPv6). A change re-renders the nat section (M08-T20).
+    public private(set) var ipv6NATAddress: String?
     /// A missing family still binds to the available physical interface, so an attempt can fail without looping into utun.
     public var socketV4: UInt32? {
         v4 ?? v6
@@ -60,13 +71,24 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     public init(
         v4: UInt32?, v6: UInt32?, resolvers: [String], interfaceNames: [String],
         interfaceV4Name: String? = nil, interfaceV6Name: String? = nil, lanSubnets: [IPAddressRange] = [],
-        ipv6DefaultRouteAvailable: Bool? = nil, ipv4Router: String? = nil,
+        ipv6DefaultRouteAvailable: Bool? = nil, ipv4Router: String? = nil, ipv4Address: String? = nil,
+        ipv6Router: String? = nil, ipv6NATAddress: String? = nil, supplementalResolvers: [String] = [],
     ) {
-        self.ipv4Router = ipv4Router
-        self.v4 = v4; self.v6 = v6; self.resolvers = resolvers; self.interfaceNames = interfaceNames
+        self.ipv4Router = ipv4Router; self.ipv4Address = ipv4Address
+        self.ipv6Router = ipv6Router; self.ipv6NATAddress = ipv6NATAddress
+        self.v4 = v4; self.v6 = v6; self.resolvers = resolvers; self.supplementalResolvers = supplementalResolvers; self.interfaceNames = interfaceNames
         self.interfaceV4Name = interfaceV4Name; self.interfaceV6Name = interfaceV6Name
         self.lanSubnets = Array(Set(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network))).sorted()
         self.ipv6DefaultRouteAvailable = ipv6DefaultRouteAvailable ?? (v6 != nil)
+    }
+
+    /// The same snapshot with the translation targets of `other`: the primary IPv4 address (M08-T19 R1) and the IPv6
+    /// router and NAT address (M08-T20). They matter only to the port translation, so a change of nothing else is told
+    /// apart and a tunnel with no listed ports handles it as on main.
+    public func replacingTranslationTargets(from other: UnderlaySnapshot) -> UnderlaySnapshot {
+        var next = self
+        next.ipv4Address = other.ipv4Address; next.ipv6Router = other.ipv6Router; next.ipv6NATAddress = other.ipv6NATAddress
+        return next
     }
 }
 
@@ -102,9 +124,30 @@ public protocol DaemonPolicyManaging: Sendable {
     func configureProfile(_ profile: TunnelProfile) async throws
     /// Repairs an owned enable reference; ports without repair support fail closed.
     func repairLiveness(existingToken: String?, failure: any Error) async throws -> String
+    /// True when listed ports cannot be translated for unbound apps (no nat-anchor in the main ruleset, M08-T18).
+    func portTranslationUnavailable() async -> Bool
+    /// True when listed ports would be translated for IPv6 too, but IPv6 port exclusion is not supported yet, so their
+    /// IPv6 traffic stays in the tunnel (M08-T20, DEC-189).
+    func ipv6PortTranslationHeld() async -> Bool
+    /// The teardown that kept the NAT record past a lockdown load has removed DNS and finished (M08-T19c): the record may
+    /// shrink to the clean ledger. After a disconnect whose own shrink failed, the record shrinks here too (M08-T19d).
+    func finishTeardown() async throws
 }
 
 public extension DaemonPolicyManaging {
+    /// Ports without the translation never report it missing.
+    func portTranslationUnavailable() async -> Bool {
+        false
+    }
+
+    /// Ports without the translation hold nothing back.
+    func ipv6PortTranslationHeld() async -> Bool {
+        false
+    }
+
+    /// Ports without the translation keep no NAT record.
+    func finishTeardown() async throws {}
+
     /// A policy port without token-repair support cannot report repaired protection.
     func repairLiveness(existingToken _: String?, failure: any Error) async throws -> String {
         throw failure

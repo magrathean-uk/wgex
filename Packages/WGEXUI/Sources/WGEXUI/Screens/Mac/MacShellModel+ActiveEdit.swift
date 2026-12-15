@@ -36,6 +36,8 @@
             do { requestedProfileID = profile.id; try await backend.start(profile.id, transport: nil) }
             catch { started = false; reportError(error) }
             connectionRequestInFlight = false
+            // A user stop owns the pending action and must also prevent re-arming.
+            guard requestedProfileID == profile.id else { return }
             pendingAction = nil
             guard rearming, isOnDemandConfigured(profile) else { return }
             pendingAction = .arming(profile.id)

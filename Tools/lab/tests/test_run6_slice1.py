@@ -70,8 +70,9 @@ class SplitProfileLeakRuleTests(unittest.TestCase):
             self.assertFalse(V.split_tunnel(V.PROFILE_ALLOWED_IPS[name]), name)
             self.assertEqual(V.tunnel_scope(name)["underlayDestinations"], [])
         self.assertFalse(V.split_tunnel(["0.0.0.0/0"]))
-        self.assertFalse(V.split_tunnel(["::/1", "8000::/1"]))
-        self.assertTrue(V.split_tunnel(["0.0.0.0/1"]))
+        self.assertFalse(V.split_tunnel(["0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/2"]))
+        self.assertTrue(V.split_tunnel(["::/1", "8000::/1"]))
+        self.assertTrue(V.split_tunnel(["0.0.0.0/1", "::/0"]))
 
     def test_split_protected_window_expects_underlay_receipts_and_full_tunnel_stays_strict(self):
         for name in SPLIT:

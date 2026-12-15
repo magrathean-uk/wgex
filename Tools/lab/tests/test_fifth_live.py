@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 import test_live_replay as replay
 import test_peer_setup as peer
 from test_prepare_failures import catalogue_with_dependency
+import pipe_input
 
 ROOT, LIVE = replay.ROOT, replay.LIVE
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -345,7 +346,7 @@ class DeadlineLogTailTests(unittest.TestCase):
 
     def tail(self, source):
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
-            result = subprocess.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
+            result = pipe_input.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, "stream fixture sanitizer failed")
             return (Path(directory) / "daemon-log-tail").read_bytes(), (Path(directory) / "daemon-log-count").read_bytes()
 

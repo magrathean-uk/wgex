@@ -31,6 +31,28 @@
             #expect(try await rig.app.profileStore.load(original.id).onDemand == MacActiveEditRig.rule)
         }
 
+        @Test(arguments: [true, false]) func `deactivate during an edit restart does not rearm on demand`(menu: Bool) async throws {
+            let rig = MacActiveEditRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let original = try await rig.saved(armed: true)
+            try await rig.backend.install(original)
+            rig.backend.scriptStart([
+                .init(phase: .preparing(Generation(rawValue: 5)), protection: .blocked, delay: .milliseconds(400)),
+                .init(phase: .active(Generation(rawValue: 5)), protection: .protected),
+            ])
+            let restart = Task { await rig.app.shell.restartRunningTunnel(original, rearming: true) }
+            for _ in 0 ..< 10000 where !rig.backend.calls.contains(.start(original.id, transport: nil)) {
+                await Task.yield()
+            }
+            try #require(rig.backend.calls.contains(.start(original.id, transport: nil)))
+            // Keep the stale armed report while the daemon is processing the restart.
+            if menu { await rig.app.shell.toggleMenuTunnel(original.id) }
+            else { await rig.app.shell.toggleConnection() }
+            await restart.value
+            #expect(rig.startups.arms.isEmpty)
+            #expect(rig.backend.calls.contains(.stop(original.id)))
+        }
+
         @Test func `an edit that removes the rule of the armed running profile restarts it without arming`() async throws {
             let rig = MacActiveEditRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }

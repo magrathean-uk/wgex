@@ -34,7 +34,7 @@ public struct UnderlayMonitorModel: Sendable {
 
     /// Only configd primary entities choose the interface. NWPath is a secondary change/reachability signal.
     public static func snapshot(
-        ipv4: [String: String], ipv6: [String: String], indexes: [String: UInt32], resolvers: [String], lanSubnets: [IPAddressRange] = [],
+        ipv4: [String: String], ipv6: [String: String], indexes: [String: UInt32], resolvers: [String], lanSubnets: [IPAddressRange] = [], supplementalResolvers: [String] = [],
     ) -> UnderlaySnapshot {
         let name4 = ipv4["PrimaryInterface"], name6 = ipv6["PrimaryInterface"]
         func index(_ name: String?) -> UInt32? {
@@ -42,12 +42,17 @@ public struct UnderlayMonitorModel: Sendable {
             return value
         }
         let router = ipv6["Router"].flatMap { $0.split(separator: "%").first }.flatMap { try? IPAddressRange(String($0)) }
+        let routes6 = index(name6) != nil && router?.isIPv6 == true && router?.bytes.contains(where: { $0 != 0 }) == true
         return UnderlaySnapshot(
             v4: index(name4), v6: index(name6), resolvers: resolvers,
             interfaceNames: Array(Set([name4, name6].compactMap(\.self))).sorted(),
             interfaceV4Name: index(name4) == nil ? nil : name4, interfaceV6Name: index(name6) == nil ? nil : name6, lanSubnets: lanSubnets,
-            ipv6DefaultRouteAvailable: index(name6) != nil && router?.isIPv6 == true && router?.bytes.contains(where: { $0 != 0 }) == true,
-            ipv4Router: ipv4["Router"],
+            ipv6DefaultRouteAvailable: routes6,
+            ipv4Router: ipv4["Router"], ipv4Address: ipv4["Address"],
+            // M08-T20: the IPv6 translation's next hop and target, only with an IPv6 default router on the primary service.
+            ipv6Router: routes6 ? router?.address : nil,
+            ipv6NATAddress: routes6 ? ipv6["NATAddress"].flatMap { try? IPAddressRange($0) }.flatMap { $0.isIPv6 ? $0.address : nil } : nil,
+            supplementalResolvers: supplementalResolvers,
         )
     }
 }

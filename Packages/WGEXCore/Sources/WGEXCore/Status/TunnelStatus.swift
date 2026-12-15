@@ -36,6 +36,14 @@ public enum ProtectionNote: Int, Codable, Sendable, Hashable {
     case canaryFailed = 4
 }
 
+/// Where a DNS-free profile's system resolvers are reached, from the routes and resolvers the daemon allowed at connect.
+public enum SystemDNSRoute: String, Codable, Sendable, Hashable {
+    /// Every system resolver is routed into the tunnel.
+    case tunnel
+    /// Every system resolver is routed outside the tunnel (LAN, excluded or outside AllowedIPs).
+    case outsideTunnel
+}
+
 /// Why a trial was reverted; fixed public categories never include adapter descriptions.
 public enum CutoverRollbackReason: String, Codable, Sendable, Hashable {
     /// Awake-time confirmation window elapsed.
@@ -172,6 +180,9 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var protectionNote: ProtectionNote?
     /// Mac cutover trial; absent on other backends and legacy snapshots.
     public var cutover: CutoverState?
+    /// M04-T37 fix round 1: the trial `cutover` reports, so the app's End Trial names the trial its prompt shows; nil with
+    /// no trial, on other backends and from older daemons.
+    public var cutoverTrialID: UUID?
     /// Fixed rollback step names, including recovered transient failures.
     public var cutoverRollbackFailures: [String] = []
     /// Mac on-demand state; nil from backends without on-demand.
@@ -181,9 +192,15 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     /// Port exclusions this backend ignores (NetworkExtension devices, DEC-126), canonical text; shown with
     /// `UserStrings.exclusionPortsUnsupported`. Empty on the Mac, which applies them.
     public var unsupportedExclusionPorts: [String] = []
+    /// Port exclusions whose IPv6 traffic stays in the tunnel because IPv6 port exclusion is not supported yet on the Mac
+    /// (M08-T20, DEC-189), canonical text; their IPv4 traffic is excluded. Empty elsewhere.
+    public var unsupportedIPv6ExclusionPorts: [String] = []
     /// Address and host-name exclusions this backend does not apply because Force all traffic is on (iPhone and iPad,
     /// M08-R01 F2), canonical text; shown with `UserStrings.exclusionsForceAllTraffic`. Empty elsewhere.
     public var forceAllIgnoredExclusions: [String] = []
+    /// Route of the system resolvers for a connected DNS-free profile; nil when DNS is configured, nothing is connected,
+    /// or the evidence is mixed or missing (then no claim either way).
+    public var systemDNSRoute: SystemDNSRoute?
     /// Most recent events, oldest first, at most ``recentEventLimit``.
     public private(set) var recentEvents: [TunnelEvent]
 
@@ -219,11 +236,14 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
             protectionNote: container.decodeIfPresent(Int.self, forKey: .protectionNote).flatMap(ProtectionNote.init(rawValue:)),
         )
         cutover = try container.decodeIfPresent(CutoverState.self, forKey: .cutover)
+        cutoverTrialID = try container.decodeIfPresent(UUID.self, forKey: .cutoverTrialID)
         cutoverRollbackFailures = try container.decodeIfPresent([String].self, forKey: .cutoverRollbackFailures) ?? []
         onDemand = try container.decodeIfPresent(OnDemandStatus.self, forKey: .onDemand)
         unresolvedExclusions = try container.decodeIfPresent([String].self, forKey: .unresolvedExclusions) ?? []
         unsupportedExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedExclusionPorts) ?? []
+        unsupportedIPv6ExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedIPv6ExclusionPorts) ?? []
         forceAllIgnoredExclusions = try container.decodeIfPresent([String].self, forKey: .forceAllIgnoredExclusions) ?? []
+        systemDNSRoute = try container.decodeIfPresent(String.self, forKey: .systemDNSRoute).flatMap(SystemDNSRoute.init(rawValue:))
         sequence = try container.decodeIfPresent(UInt64.self, forKey: .sequence) ?? 0
         activeProfileID = try container.decodeIfPresent(UUID.self, forKey: .activeProfileID)
         measuredAt = try container.decodeIfPresent(Date.self, forKey: .measuredAt)
@@ -284,8 +304,10 @@ public extension TunnelStatus {
             .policyEnforcing &&
             recoveryFailureReason == other.recoveryFailureReason && recentEvents == other.recentEvents &&
             protectionNote == other.protectionNote &&
-            cutover == other.cutover && cutoverRollbackFailures == other.cutoverRollbackFailures && onDemand == other.onDemand &&
+            cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&
+            cutoverRollbackFailures == other.cutoverRollbackFailures && onDemand == other.onDemand &&
             unresolvedExclusions == other.unresolvedExclusions && unsupportedExclusionPorts == other.unsupportedExclusionPorts &&
-            forceAllIgnoredExclusions == other.forceAllIgnoredExclusions
+            unsupportedIPv6ExclusionPorts == other.unsupportedIPv6ExclusionPorts &&
+            forceAllIgnoredExclusions == other.forceAllIgnoredExclusions && systemDNSRoute == other.systemDNSRoute
     }
 }

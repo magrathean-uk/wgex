@@ -147,11 +147,11 @@ public actor DaemonDispatcher: XPCDaemonTransport {
             try await validateRecoveryRequest(envelope.body)
         }
         try await holdForFirstPublication(envelope.body)
-        if case let .stopCurrent(reason) = envelope.body {
-            guard let active = await service.activeProfileID() else { return .ok }
-            envelope.body = .stop(profileID: active, reason: reason)
-        }
+        let sent = envelope.body.kind
+        guard try await routeStopCurrent(&envelope, callerUID: connection.peer.uid) else { return .ok }
         var context = try await authorise(envelope, connection: connection, build: build)
+        context.sentAs = sent == envelope.body.kind ? nil : sent
+        Self.attachTrialConditions(of: envelope, to: &context)
         guard connections[id] != nil else { throw DaemonError.disconnected }
         if case let .subscribeEvents(includeLogs) = envelope.body {
             try subscribe(id, includeLogs: includeLogs)
@@ -229,7 +229,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         } else {
             switch envelope.body {
             case .status, .statusTelemetry, .protectionReasons, .statistics, .openCaptiveWindow, .extendCaptiveWindow, .setGlobalSettings,
-                 .confirmCutover, .abortCutover:
+                 .confirmCutover, .abortCutover, .quiesceForUnregister:
                 await service.protectionOwnerUID()
             default: connection.peer.uid
             }
@@ -277,6 +277,31 @@ public actor DaemonDispatcher: XPCDaemonTransport {
             return await .status(service.qualifyStatus(status, profileID: service.activeProfileID()).status)
         }
         return reply
+    }
+}
+
+private extension DaemonDispatcher {
+    /// M04-T37: the envelope's trial conditions (``Envelope/unlessCutoverArmed``, ``Envelope/onlyCutoverTrial``) for the
+    /// service.
+    static func attachTrialConditions(of envelope: Envelope, to context: inout DaemonRequestContext) {
+        context.unlessCutoverArmed = envelope.unlessCutoverArmed == true
+        context.onlyCutoverTrial = envelope.onlyCutoverTrial
+    }
+
+    /// `stopCurrent` is routed, and authorised, as a stop of the active profile; false when none is active (nothing to stop).
+    /// The context keeps the request the client sent, for the log (M04-T34). M04-T37 fix round 1: with nothing to stop, a
+    /// trial armed before its start reserved the intent still refuses the app's guarded stop (`refuseIdleStopWhileTrialArmed`),
+    /// so the app asks instead of reporting a stop that never happened.
+    func routeStopCurrent(_ envelope: inout Envelope, callerUID: uid_t) async throws -> Bool {
+        guard case let .stopCurrent(reason) = envelope.body else { return true }
+        guard let active = await service.activeProfileID() else {
+            if envelope.unlessCutoverArmed == true {
+                try await service.refuseIdleStopWhileTrialArmed(callerUID: callerUID)
+            }
+            return false
+        }
+        envelope.body = .stop(profileID: active, reason: reason)
+        return true
     }
 }
 

@@ -569,4 +569,39 @@
             #expect(log.all.allSatisfy { !$0.hasSuffix(".register") })
         }
     }
+
+    /// GUI keep-data proof, 2 Dec 2026: defect A (a reinstall offered Finish uninstalling), B (Not Now kept finish mode).
+    @MainActor @Suite(.timeLimit(.minutes(1)))
+    private struct MacUninstallReinstallTests {
+        @Test
+        func `a restarted daemon still offers to finish removal`() async throws {
+            let rig = try await UninstallRig.make(held: .init(completed: true, purgeState: false, pendingStep: nil, relaunched: false))
+            await rig.app.start()
+            await rig.app.uninstallCheck?.value
+            #expect(rig.uninstall.finishOffered && rig.uninstall.finishing)
+            #expect(rig.log.all.allSatisfy { !$0.hasSuffix("register") })
+        }
+
+        @Test(arguments: [false, true])
+        func `a reinstalled daemon does not offer to finish removal`(purge: Bool) async throws {
+            let rig = try await UninstallRig.make(held: .init(completed: true, purgeState: purge, pendingStep: nil, relaunched: true))
+            await rig.app.start()
+            await rig.app.uninstallCheck?.value
+            #expect(!rig.uninstall.finishOffered && !rig.uninstall.finishing)
+        }
+
+        @Test
+        func `Not Now on a finish offer leaves a later Uninstall WGEX... as the full keep or purge uninstall`() async throws {
+            let rig = try await UninstallRig.make(held: UninstallProgress(completed: false, purgeState: true, pendingStep: .daemonSecrets))
+            await rig.uninstall.checkAtLaunch()
+            #expect(rig.uninstall.finishOffered && rig.uninstall.finishing)
+            rig.uninstall.dismissOffer()
+            #expect(!rig.uninstall.finishOffered && !rig.uninstall.finishing && !rig.uninstall.removeProfilesAndSettings)
+            #expect(rig.uninstall.phase == .idle && rig.uninstall.canChoosePurge && rig.uninstall.needsAdministrator)
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .finished && rig.log.count("authorise") == 1 && rig.log.count("daemon.uninstall(false)") == 1)
+            #expect(rig.log.all.filter { $0.hasSuffix("register") } == ["daemonService.unregister", "loginItem.unregister"])
+            #expect(try await rig.profilesOnDisk() == [rig.profile.id]) // Keep data: the box stayed off.
+        }
+    }
 #endif

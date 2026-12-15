@@ -19,11 +19,11 @@ trap 'rm -rf "$pending"' EXIT
 # every pending vector or finding only inside this test's temporary directory.
 campaign_root="$pending/fixtures"
 mkdir -p "$campaign_root/Tests/Fixtures"
-cp -R "$root/Tests/Fixtures/conf" "$root/Tests/Fixtures/fuzz" "$root/Tests/Fixtures/keys" "$campaign_root/Tests/Fixtures/"
+cp -R "$root/Tests/Fixtures/conf" "$root/Tests/Fixtures/fuzz" "$root/Tests/Fixtures/keys" "$root/Tests/Fixtures/pairing" "$campaign_root/Tests/Fixtures/"
 
 # Release build: the 50 ms deadline is meaningful only for optimised code.
-swift build -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" >&2
-binary="$(swift build -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" --show-bin-path)/swift-fuzz"
+swift build -j "$WGEX_JOBS" -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" >&2
+binary="$(swift build -j "$WGEX_JOBS" -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" --show-bin-path)/swift-fuzz"
 
 [[ "$seconds" =~ ^[0-9]+$ ]] || {
   echo 'seconds must be a non-negative integer' >&2

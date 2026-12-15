@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+import pipe_input
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -40,7 +41,7 @@ def error_policy_first(observation):
 
 
 def run_exec_filter(data):
-    return subprocess.run(["perl", str(GUEST / "pf-execs.pl"), "282"], input=data, capture_output=True, check=False)
+    return pipe_input.run(["perl", str(GUEST / "pf-execs.pl"), "282"], input=data, capture_output=True, check=False)
 
 
 class RowTests(unittest.TestCase):
@@ -186,14 +187,14 @@ class GuardTests(unittest.TestCase):
         token = "123456789"
         status = dict(sequence=2, measuredAt="2001-01-01T00:00:01Z", journalPolicy={"error": {}}, ownerPFToken=token,
                       phase="failed", protection="blocked")
-        result = subprocess.run(["perl", str(GUEST / "gap-status.pl"), "1001", "200",
+        result = pipe_input.run(["perl", str(GUEST / "gap-status.pl"), "1001", "200",
                                  "200 pfctl " + token + " 0 days 00:00:00", "Status: Enabled"],
                                 input=json.dumps(status).encode(), capture_output=True, check=True)
         value = json.loads(result.stdout)
         self.assertTrue(V.GAP_ROWS.telemetry(value))
         self.assertNotIn(token.encode(), result.stdout)
         status.pop("ownerPFToken")
-        result = subprocess.run(["perl", str(GUEST / "gap-status.pl"), "1001", "200", "", "Status: Enabled"],
+        result = pipe_input.run(["perl", str(GUEST / "gap-status.pl"), "1001", "200", "", "Status: Enabled"],
                                 input=json.dumps(status).encode(), capture_output=True, check=True)
         self.assertFalse(V.GAP_ROWS.telemetry(json.loads(result.stdout)))
 
@@ -213,7 +214,7 @@ class GuardTests(unittest.TestCase):
                     record, journalPolicy={record["journalPolicy"]: {}}, ownerPFToken=token, phase="failed",
                     activeProfileID="00000000-0000-0000-0000-000000000001", measuredAtContinuous=12.5, operationInFlight=False)
             references = f"{sample['pid']} pfctl {token} 0 days 00:00:00" if sample["referenceCount"] == 1 else ""
-            result = subprocess.run(["perl", str(GUEST / "gap-status.pl"), str(sample["at"]), str(sample["pid"]), references,
+            result = pipe_input.run(["perl", str(GUEST / "gap-status.pl"), str(sample["at"]), str(sample["pid"]), references,
                                      "Status: Enabled" if sample["pfEnabled"] else "Status: Disabled"],
                                     input=json.dumps(status).encode(), capture_output=True, check=True)
             for secret in tokens.values():
@@ -241,7 +242,7 @@ class GuardTests(unittest.TestCase):
                                          ("/sbin/pfctl", 77, ["pfctl", "-i", "en0", "-F", "states"]),
                                          ("/bin/echo", 282, ["withheld"])):
             events.append(dict(event=dict(exec=dict(target=dict(executable=dict(path=executable), ppid=parent), args=args))))
-        result = subprocess.run(["perl", str(GUEST / "pf-execs.pl"), "282"],
+        result = pipe_input.run(["perl", str(GUEST / "pf-execs.pl"), "282"],
                                 input="\n".join(json.dumps(e) for e in events).encode(), capture_output=True, check=True)
         values = [json.loads(line) for line in result.stdout.splitlines() if b"arguments" in line]
         self.assertEqual([v["arguments"] for v in values], [["-i", "en0", "-F", "states"], ["-F", "states"]])
@@ -283,7 +284,7 @@ class GuardTests(unittest.TestCase):
         for name, data in cases.items():
             with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
                 diagnostic = Path(tmp) / "pf-execs.err"
-                result = subprocess.run(["perl", str(GUEST / "pf-execs.pl"), "282", str(diagnostic)], input=data,
+                result = pipe_input.run(["perl", str(GUEST / "pf-execs.pl"), "282", str(diagnostic)], input=data,
                                         capture_output=True, check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(result.stderr.decode().strip(), fixed)
@@ -292,7 +293,7 @@ class GuardTests(unittest.TestCase):
                     self.assertNotIn(marker.encode(), leaked)
                     self.assertNotIn(b"hunter2", leaked)
         # An argument the filter cannot accept still fails with only the fixed words.
-        result = subprocess.run(["perl", str(GUEST / "pf-execs.pl"), "not-a-pid-" + marker], input=b"",
+        result = pipe_input.run(["perl", str(GUEST / "pf-execs.pl"), "not-a-pid-" + marker], input=b"",
                                 capture_output=True, check=False)
         self.assertEqual((result.returncode, result.stderr), (1, b"daemon PID required\n"))
 
@@ -586,7 +587,7 @@ class DetectionWindowTests(unittest.TestCase):
         status = json.dumps({"ownerPFToken": "123", "sequence": 5, "measuredAt": "2001-01-01T00:00:00Z", "journalPolicy": "connected",
                              "protection": "protected", "phase": "active"})
         def run(rules):
-            out = subprocess.run(["perl", str(GUEST / "gap-status.pl"), "1000.5", "200", "1 x 123 3 days", "Status: Enabled", rules],
+            out = pipe_input.run(["perl", str(GUEST / "gap-status.pl"), "1000.5", "200", "1 x 123 3 days", "Status: Enabled", rules],
                                  input=status, capture_output=True, text=True, check=True).stdout
             return json.loads(out)
         first, second, empty = run("block drop quick all"), run("block drop quick all\npass out"), run("")

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 import test_live_replay as replay
+import pipe_input
 
 ROOT, LIVE = replay.ROOT, replay.LIVE
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -176,7 +177,7 @@ class OwnershipAllowlistTests(unittest.TestCase):
     def tail(self, lines):
         source = b"Filtering the log data\n" + b"".join(PREFIX + line.encode() + b"\n" for line in lines)
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
-            result = subprocess.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
+            result = pipe_input.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, "stream fixture sanitizer failed")
             return [line.split(" ", 2)[2] for line in (Path(directory) / "daemon-log-tail").read_text().splitlines()]
 

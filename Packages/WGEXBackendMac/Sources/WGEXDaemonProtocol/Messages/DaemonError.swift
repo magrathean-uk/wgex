@@ -50,6 +50,15 @@ public enum DaemonError: Error, Codable, Sendable, Hashable {
     /// refuses a mutating request while an uninstall is in progress or done. No adapter detail crosses the wire. Additive
     /// Codable case; the protocol stays at version 8.
     case uninstallFailed(step: UninstallStep)
+    /// M04-T37: a request sent "unless a cutover trial is armed" (``Envelope/unlessCutoverArmed``, or the unregister lease
+    /// ``Request/quiesceForUnregister(seconds:)``) was refused because a trial is armed; nothing changed. `deadline` is the
+    /// trial's advisory wall-clock deadline, for the app's prompt, and `trial` its identifier, which End Trial names
+    /// (``Envelope/onlyCutoverTrial``). Additive Codable case; the protocol stays at version 8.
+    case cutoverArmed(deadline: Date, trial: UUID)
+    /// M04-T37 fix round 1: an `abortCutover` that names a trial (``Envelope/onlyCutoverTrial``) found it confirmed,
+    /// replaced by a newer trial, or gone; nothing changed. The app refreshes and does not retry. Additive Codable case; the
+    /// protocol stays at version 8.
+    case cutoverTrialChanged
     /// A tunnel error.
     case tunnel(TunnelError)
 }
@@ -90,8 +99,23 @@ public struct UninstallProgress: Codable, Sendable, Hashable {
     public var purgeState: Bool
     /// The first step still owed; nil once completed.
     public var pendingStep: UninstallStep?
+    /// Completed, and this daemon launch came after it: the service was registered again (a reinstall) or restarted. The
+    /// app then finishes setting up rather than offering to finish the uninstall. Absent from older daemons: false.
+    public var relaunched: Bool
 
-    public init(completed: Bool, purgeState: Bool, pendingStep: UninstallStep?) {
-        self.completed = completed; self.purgeState = purgeState; self.pendingStep = pendingStep
+    public init(completed: Bool, purgeState: Bool, pendingStep: UninstallStep?, relaunched: Bool = false) {
+        self.completed = completed; self.purgeState = purgeState; self.pendingStep = pendingStep; self.relaunched = relaunched
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case completed, purgeState, pendingStep, relaunched
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        completed = try container.decode(Bool.self, forKey: .completed)
+        purgeState = try container.decode(Bool.self, forKey: .purgeState)
+        pendingStep = try container.decodeIfPresent(UninstallStep.self, forKey: .pendingStep)
+        relaunched = try container.decodeIfPresent(Bool.self, forKey: .relaunched) ?? false
     }
 }

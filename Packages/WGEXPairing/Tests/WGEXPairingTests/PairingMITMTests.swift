@@ -5,226 +5,273 @@ import Synchronization
 import Testing
 @testable import WGEXPairing
 
+/// One tamper fixture: which mode, which direction, and the zero-based frame on that link whose last byte flips.
+private struct PairingTamperCase: Sendable, CustomTestStringConvertible {
+    let mode: PairingMode
+    let towardTV: Bool
+    let frame: Int
+
+    var testDescription: String {
+        "\(mode == .qr ? "qr" : "manual") \(towardTV ? "sender to TV" : "TV to sender") frame \(frame)"
+    }
+
+    /// Frames each side sends in a complete exchange: manual adds the key commitment round.
+    static let all: [Self] = [PairingMode.qr, .manual].flatMap { mode in
+        let toTV = mode == .manual ? 7 : 6 // hello, [ack], encapsulation, SAS commit, SAS reveal, confirm, sealed
+        let toSender = mode == .manual ? 6 : 5 // [key commit], reveal, SAS commit, SAS reveal, confirm, receipt
+        return (0 ..< toTV).map { Self(mode: mode, towardTV: true, frame: $0) }
+            + (0 ..< toSender).map { Self(mode: mode, towardTV: false, frame: $0) }
+    }
+
+    var isReceipt: Bool {
+        !towardTV && frame == (mode == .manual ? 5 : 4)
+    }
+}
+
+/// Flips the last byte of the n-th frame a link carries and passes every other frame unchanged.
+private final class FrameFlipper: Sendable {
+    private let target: Int
+    private let seen = Mutex(0)
+
+    init(target: Int) {
+        self.target = target
+    }
+
+    var hook: InMemoryPairingTransport.Hook {
+        { [self] frame in
+            let index = seen.withLock { value in defer { value += 1 }; return value }
+            guard index == target else { return .pass }
+            var altered = frame; altered[altered.count - 1] ^= 0x01
+            return .substitute(altered)
+        }
+    }
+}
+
+/// Fixed attacker keys, so substitution fixtures are the same on every run.
+private enum AttackerKeys {
+    static func publicKey(_ byte: UInt8) throws -> Data {
+        try XWingMLKEM768X25519.PrivateKey(seedRepresentation: Data(repeating: byte, count: 32), publicKey: nil)
+            .publicKey.hpkeRepresentation(kem: PairingProtocol.kem)
+    }
+}
+
+/// Defensive regression for pairing v2: a substituted key, a relay with its own contexts, a late nonce, or any
+/// altered frame cannot reach a stored profile, and a relay gets at most three random six-digit comparisons.
+@Suite(.timeLimit(.minutes(1)))
 private struct PairingMITMTests {
     @Test
-    func `RT23 substituted QR key cannot authenticate the TV`() async throws {
-        let rig = try PairingRig.make(manual: false)
-        let replacement = try PairingInvitation(
-            sessionID: rig.tv.invitation.sessionID,
-            publicKey: Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation,
-        )
-        let attackerQR = try PairingQRCodec.decode(PairingQRCodec.encode(replacement))
-        let sender = PairingSender(invitation: attackerQR, clock: rig.clock)
+    func `a QR made for an attacker key cannot authenticate the genuine TV`() async throws {
+        let rig = try await PairingRig.make()
+        let pending = await rig.tv.invitation
+        let forged = try PairingInvitation(sessionID: pending.sessionID, publicKey: AttackerKeys.publicKey(0xA5))
+        let attackerQR = try PairingQRCodec.decode(PairingQRCodec.encode(forged.pin))
+        let sender = PairingSender(pin: attackerQR, clock: rig.clock)
         try await rig.tv.start(transport: rig.tvWire); try await sender.start(transport: rig.senderWire)
         try await rig.tv.advance()
         await expectPairingError(.authenticationFailed) { try await sender.advance() }
-        #expect(await rig.tv.attempts == 0); #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel()
+        await expectPairingError(.closed) { try await rig.tv.advance() }
+        #expect(await sender.retainsKeyMaterial == false)
+        #expect(await rig.tv.invitation == pending); #expect(await rig.tv.attempts == 0)
+        #expect(await rig.sink.stores == 0)
+        await rig.cancel(); await sender.cancel()
     }
 
     @Test
-    func `RT23 reveal substitution fails the commitment before SAS`() async throws {
-        let rig = try PairingRig.make()
-        let falseKey = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation
-        await rig.tvWire.setHook { frame in
-            guard let message = try? PairingMessage.decode(PairingFrame.decode(frame)), message.kind == .reveal,
-                  let altered = try? PairingMessage(.reveal, [message.fields[0], falseKey, message.fields[2]]),
-                  let replacement = try? PairingFrame.encode(altered.encoded()) else { return .pass }
-            return .substitute(replacement)
-        }
-        try await rig.start(); try await rig.tv.advance(); try await rig.sender.advance(); try await rig.tv.advance()
+    func `a substituted Reveal key fails the manual key commitment before any encapsulation`() async throws {
+        let rig = try await PairingRig.make(mode: .manual)
+        let pending = await rig.tv.invitation
+        let substitute = try AttackerKeys.publicKey(0x5A)
+        await rig.tvWire.setHook(pairingRewrite(.reveal) { $0[1] = substitute })
+        try await rig.start()
+        try await rig.tv.advance(); try await rig.sender.advance(); try await rig.tv.advance()
         await expectPairingError(.commitmentMismatch) { try await rig.sender.advance() }
-        #expect(await rig.tv.attempts == 0); #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel()
+        #expect(await rig.sender.retainsKeyMaterial == false)
+        await expectPairingError(.closed) { try await rig.tv.advance() }
+        #expect(await rig.tv.invitation == pending); #expect(await rig.tv.attempts == 0)
+        #expect(await rig.sink.stores == 0)
+        await rig.cancel()
     }
 
     @Test
-    func `RT23 replayed commitment fails a fresh attempt reveal`() async throws {
-        let rig = try PairingRig.make()
+    func `a key commitment replayed from an earlier connection fails the fresh Reveal`() async throws {
+        let first = try await PairingRig.make(mode: .manual)
         let recorded = Mutex<Data?>(nil)
-        await rig.tvWire.setHook { frame in
-            if let message = try? PairingMessage.decode(PairingFrame.decode(frame)), message.kind == .commit {
+        await first.tvWire.setHook { frame in
+            if let message = try? PairingMessage.decode(PairingFrame.decode(frame)), message.kind == .keyCommit {
                 recorded.withLock { $0 = frame }
             }
             return .pass
         }
-        try await rig.start(); try await rig.tv.advance()
-        // Fail the connection before SAS, keeping the TV session and its original expiry.
-        try await rig.senderWire.send(PairingMessage(.ack, [Data(repeating: 0, count: 32)]).encoded())
-        await expectPairingError(.unexpectedMessage) { try await rig.tv.advance() }
-        await rig.sender.cancel()
-        let retry = retryRig(rig)
+        try await first.start(); try await first.tv.advance()
+        // Fail the connection before the encapsulation: the invitation stays unspent and keeps its lifetime.
+        try await first.senderWire.send(PairingMessage(.sasCommit, [Data(repeating: 0, count: 32)]).encoded())
+        await expectPairingError(.unexpectedMessage) { try await first.tv.advance() }
+        await first.sender.cancel()
         let replay = try #require(recorded.withLock { $0 })
+        let retry = try await PairingRig.make(tv: first.tv, sink: first.sink, clock: first.clock)
         await retry.tvWire.setHook { frame in
-            guard let message = try? PairingMessage.decode(PairingFrame.decode(frame)), message.kind == .commit else { return .pass }
+            guard let message = try? PairingMessage.decode(PairingFrame.decode(frame)), message.kind == .keyCommit
+            else { return .pass }
             return .substitute(replay)
         }
         try await retry.start(); try await retry.tv.advance(); try await retry.sender.advance(); try await retry.tv.advance()
         await expectPairingError(.commitmentMismatch) { try await retry.sender.advance() }
-        #expect(await rig.tv.attempts == 0); #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel()
+        #expect(await first.tv.attempts == 0); #expect(await first.sink.stores == 0)
+        await retry.cancel()
     }
 
     @Test
-    func `RT23 attempts before SAS do not consume the session budget`() async throws {
-        let rig = try PairingRig.make()
+    func `connections that fail before the SAS do not consume the attempt budget`() async throws {
+        let rig = try await PairingRig.make(mode: .manual)
+        let pending = await rig.tv.invitation
         for _ in 0 ..< 12 {
             let (tvWire, attacker) = InMemoryPairingTransport.pair()
             try await rig.tv.start(transport: tvWire)
-            try await attacker.send(PairingMessage(.ack, []).encoded())
+            try await attacker.send(PairingMessage(.keyCommitAck, []).encoded())
             await expectPairingError(.unexpectedMessage) { try await rig.tv.advance() }
             #expect(await rig.tv.state == .failed); #expect(await rig.tv.attempts == 0)
         }
-        let retry = retryRig(rig)
+        #expect(await rig.tv.invitation == pending)
+        let retry = try await PairingRig.make(tv: rig.tv, sink: rig.sink, clock: rig.clock, advertisement: rig.advertisement)
         try await retry.handshake()
-        #expect(await rig.tv.attempts == 1); #expect(await rig.sink.stored == 0)
+        #expect(await rig.tv.attempts == 1); #expect(await rig.sink.stores == 0)
         #expect(await rig.advertisement.starts == 1)
-        await rig.tv.cancel(); await retry.sender.cancel()
+        await retry.cancel()
     }
 
+    /// A relay runs a real TV towards the sender and a real sender towards the TV, so it holds both HPKE contexts.
+    /// Each leg's six digits come from its own commit-then-reveal exchange; the relay cannot steer either, and the
+    /// TV allows three comparisons in all. A chance match has probability 10^-6 per attempt.
     @Test
-    func `RT23 split HPKE contexts and SAS grinding cannot bypass comparison within three attempts`() async throws {
-        let initial = try PairingRig.make()
-        var attackers: [ActiveMITM] = []
-        for attempt in 1 ... 3 {
-            let rig = retryRig(initial)
-            let attacker = ActiveMITM(invitation: rig.tv.invitation)
-            attackers.append(attacker) // Preserve the adversary's contexts across the complete attempt budget.
-            let sealed = try await attack(rig, sender: rig.sender, attacker: attacker, expectedAttempt: attempt)
-            #expect(!sealed)
-            #expect(await rig.sink.stored == 0)
+    func `a relay with its own contexts gets three random comparisons and no profile`() async throws {
+        let sink = RecordingPairingSink(); let clock = TestPairingClock(); let advertisement = TestAdvertisement()
+        let tv = try PairingSession(mode: .manual, sink: sink, clock: clock, advertiser: advertisement)
+        let relaySink = RecordingPairingSink()
+        for attempt in 1 ... PairingSession.maximumAttempts {
+            // Leg A: the relay's sender against the genuine TV.
+            let towardTV = try await PairingRig.make(tv: tv, sink: sink, clock: clock, advertisement: advertisement)
+            // Leg B: the genuine sender against the relay's TV.
+            let relayTV = try PairingSession(mode: .manual, sink: relaySink, clock: clock)
+            let towardSender = try await PairingRig.make(tv: relayTV, sink: relaySink, clock: clock)
+            try await towardTV.handshake(expectedAttempt: attempt)
+            try await towardSender.handshake()
+            let tvSAS = try #require(await tv.shortAuthenticationString)
+            let senderSAS = try #require(await towardSender.sender.shortAuthenticationString)
+            #expect(tvSAS != senderSAS)
+            // The relay confirms its own leg, so the genuine sender reaches the local comparison ...
+            try await relayTV.confirmSAS(senderSAS, accepted: true); try await towardSender.sender.advance()
+            // ... where the digits the TV shows do not match, and the sender refuses to confirm or seal.
+            await expectPairingError(.sasMismatch) { try await towardSender.sender.confirmSAS(tvSAS, accepted: true) }
+            await expectPairingError(.invalidTransition) {
+                try await towardSender.sender.sendProfile(PairingFixtures.profile())
+            }
+            await expectPairingError(.rejected) { try await tv.confirmSAS(tvSAS, accepted: false) }
+            #expect(await tv.attempts == attempt)
+            await towardTV.sender.cancel(); await relayTV.cancel()
+            #expect(await towardSender.sender.retainsKeyMaterial == false)
         }
-        #expect(attackers.allSatisfy { $0.contextsEstablished && $0.sealedProfiles == 0 })
-        #expect(await initial.tv.state == .exhausted)
-        #expect(await initial.advertisement.stops == 1)
+        #expect(await tv.state == .exhausted); #expect(await tv.retainsKeyMaterial == false)
+        #expect(await advertisement.stops == 1)
+        #expect(await sink.stores == 0); #expect(await relaySink.stores == 0)
         let (wire, peer) = InMemoryPairingTransport.pair()
-        await expectPairingError(.attemptsExhausted) { try await initial.tv.start(transport: wire) }
+        await expectPairingError(.attemptsExhausted) { try await tv.start(transport: wire) }
         await peer.close()
     }
 
-    @Test
-    func `RT23 nonce commitment negative control exposes successful grinding and sealing`() async throws {
-        let rig = try PairingRig.make()
-        let attacker = ActiveMITM(invitation: rig.tv.invitation, lateNonceGrinding: true)
-        let sender = CommitmentProbeSender()
-        let sealed = try await attack(rig, sender: sender, attacker: attacker, expectedAttempt: 1)
-        #expect(attacker.changedCommittedNonce)
-        #expect(sealed)
-        #expect(await rig.sink.stored == 1)
-        // The exact security assertion used above must fail when the final nonce is not bound.
-        withKnownIssue("Negative control deliberately omits the sender's final nonce commitment check") {
-            #expect(!sealed)
-        }
-        await rig.tv.cancel()
-    }
-
-    @Test
-    func `RT23 production sender rejects late nonce substitution before displaying SAS`() async throws {
-        let rig = try PairingRig.make()
-        let attacker = ActiveMITM(invitation: rig.tv.invitation, lateNonceGrinding: true, maximumNonceGuesses: 1)
-        await rig.tvWire.setHook { attacker.fromTV($0) }
-        await rig.senderWire.setHook { attacker.fromSender($0) }
-        try await handshakeToFinalReveal(rig, sender: rig.sender)
-        await expectPairingError(.commitmentMismatch) { try await rig.sender.advance() }
-        #expect(await rig.sender.shortAuthenticationString == nil)
-        #expect(attacker.changedCommittedNonce && attacker.sealedProfiles == 0)
-        #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel(); await rig.sender.cancel()
-    }
-
-    private func handshakeToFinalReveal(_ rig: PairingRig, sender: any MITMSender) async throws {
-        try await rig.tv.start(transport: rig.tvWire); try await sender.start(transport: rig.senderWire)
-        try await rig.tv.advance(); try await sender.advance(); try await rig.tv.advance()
-        try await sender.advance(); try await rig.tv.advance(); try await sender.advance()
-        try await rig.tv.advance(); try await rig.tv.advance()
-    }
-
-    private func attack(_ rig: PairingRig, sender: any MITMSender, attacker: ActiveMITM, expectedAttempt: Int) async throws -> Bool {
-        await rig.tvWire.setHook { attacker.fromTV($0) }
-        await rig.senderWire.setHook { attacker.fromSender($0) }
-        try await handshakeToFinalReveal(rig, sender: sender)
-        try await sender.advance()
-        #expect(await rig.tv.attempts == expectedAttempt)
-        let tvSAS = try #require(await rig.tv.shortAuthenticationString)
-        let senderSAS = try #require(await sender.shortAuthenticationString)
-        let consent = tvSAS == senderSAS
-        if consent {
-            try await rig.tv.confirmSAS(tvSAS, accepted: consent)
-            try await sender.advance()
-            try await sender.confirmSAS(senderSAS, accepted: consent)
+    @Test(arguments: [true, false])
+    func `a late SAS nonce substitution is refused before any digits appear`(towardSender: Bool) async throws {
+        let rig = try await PairingRig.make(mode: .manual)
+        let ground = Data(repeating: 0x33, count: PairingProtocol.nonceLength)
+        await (towardSender ? rig.tvWire : rig.senderWire).setHook(pairingRewrite(.sasReveal) { $0[0] = ground })
+        try await rig.establish()
+        try await rig.sender.advance(); try await rig.tv.advance()
+        if towardSender {
+            // The TV reserved its attempt before its final nonce left; the sender shows nothing.
             try await rig.tv.advance()
-            try await sender.sendProfile(PairingFixtures.profile())
-            try await rig.tv.advance()
+            await expectPairingError(.commitmentMismatch) { try await rig.sender.advance() }
+            #expect(await rig.sender.shortAuthenticationString == nil)
+            #expect(await rig.sender.retainsKeyMaterial == false)
+            #expect(await rig.tv.attempts == 1)
         } else {
-            await expectPairingError(.rejected) { try await rig.tv.confirmSAS(tvSAS, accepted: consent) }
+            await expectPairingError(.commitmentMismatch) { try await rig.tv.advance() }
+            #expect(await rig.tv.shortAuthenticationString == nil)
+            #expect(await rig.tv.attempts == 0)
         }
-        let sealed = attacker.sealedProfiles > 0
-        await sender.cancel()
-        return sealed
+        #expect(await rig.sink.stores == 0)
+        await rig.cancel()
+    }
+
+    /// Both users accept whatever their own screen shows, so only the protocol's bindings stand in the way.
+    @Test(arguments: PairingTamperCase.all)
+    func `any altered frame ends without a stored profile or a reported success`(tamper: PairingTamperCase) async throws {
+        let rig = try await PairingRig.make(mode: tamper.mode)
+        let flipper = FrameFlipper(target: tamper.frame)
+        await (tamper.towardTV ? rig.senderWire : rig.tvWire).setHook(flipper.hook)
+        var failed = false
+        for step in exchange(rig) {
+            do { try await step() } catch { failed = true; break }
+        }
+        #expect(failed)
+        #expect(await rig.sender.state != .completed)
+        #expect(await rig.tv.attempts <= 1)
+        if tamper.isReceipt {
+            // The TV stored an authentic profile; the sender cannot prove it and reports an unknown outcome.
+            #expect(await rig.sink.stores == 1); #expect(await rig.tv.state == .completed)
+            #expect(await rig.sender.state == .outcomeUnknown)
+        } else {
+            #expect(await rig.sink.stores == 0); #expect(await rig.tv.state != .completed)
+        }
+        await rig.cancel()
+        #expect(await rig.tv.retainsKeyMaterial == false); #expect(await rig.sender.retainsKeyMaterial == false)
     }
 
     @Test(arguments: [true, false])
-    func `RT23 transcript alteration and forged confirmation fail before sealing`(alterTranscript: Bool) async throws {
-        let rig = try PairingRig.make(manual: false)
-        let reveals = Mutex(0)
-        await rig.tvWire.setHook { frame in
-            guard let message = try? PairingMessage.decode(PairingFrame.decode(frame)) else { return .pass }
-            var fields = message.fields
-            if alterTranscript, message.kind == .reveal {
-                let first = reveals.withLock { $0 += 1; return $0 == 1 }
-                if first {
-                    fields[2][0] ^= 1
-                }
-            } else if !alterTranscript, message.kind == .sasConfirm {
-                fields[1][0] ^= 1
-            } else {
-                return .pass
-            }
-            guard let replacement = try? PairingFrame.encode(PairingMessage(message.kind, fields).encoded()) else { return .pass }
-            return .substitute(replacement)
-        }
-        try await rig.handshake(expectMatching: false)
-        let sas = try #require(await rig.tv.shortAuthenticationString)
-        try await rig.tv.confirmSAS(sas, accepted: true)
-        await expectPairingError(.authenticationFailed) { try await rig.sender.advance() }
-        #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel()
-    }
-
-    @Test(arguments: [true, false])
-    func `RT23 truncated and oversized wire frames hard close without storing`(oversize: Bool) async throws {
-        let rig = try PairingRig.make()
+    func `truncated and oversized wire frames close without storing`(oversize: Bool) async throws {
+        let rig = try await PairingRig.make()
         await rig.senderWire.setHook { frame in
             .substitute(oversize ? Data([0, 1, 0, 1]) : Data(frame.dropLast()))
         }
         try await rig.start()
         await expectPairingError(oversize ? .frameOverflow : .truncatedFrame) { try await rig.tv.advance() }
-        #expect(await rig.tv.attempts == 0); #expect(await rig.sink.stored == 0)
-        await rig.tv.cancel(); await rig.sender.cancel()
+        #expect(await rig.tv.attempts == 0); #expect(await rig.sink.stores == 0)
+        await rig.cancel()
     }
 
     @Test
-    func `RT23 reordered handshake messages fail the state machine`() async throws {
-        let rig = try PairingRig.make()
+    func `reordered handshake messages fail the state machine`() async throws {
+        let rig = try await PairingRig.make(mode: .manual)
         await rig.senderWire.setHook { _ in .reorder }
-        try await rig.start() // hello is held by the attacker.
-        try await rig.senderWire.send(PairingMessage(.ack, []).encoded()) // ack arrives before hello.
+        try await rig.start() // The Hello is held back.
+        try await rig.senderWire.send(PairingMessage(.keyCommitAck, []).encoded()) // The ack overtakes it.
         await expectPairingError(.unexpectedMessage) { try await rig.tv.advance() }
-        #expect(await rig.sink.stored == 0); #expect(await rig.tv.attempts == 0)
-        await rig.tv.cancel(); await rig.sender.cancel()
+        #expect(await rig.sink.stores == 0); #expect(await rig.tv.attempts == 0)
+        await rig.cancel()
     }
 
-    private func retryRig(_ rig: PairingRig) -> PairingRig {
-        let (tvWire, senderWire) = InMemoryPairingTransport.pair()
-        return PairingRig(
-            tv: rig.tv,
-            sender: PairingSender(clock: rig.clock),
-            tvWire: tvWire,
-            senderWire: senderWire,
-            sink: rig.sink,
-            advertisement: rig.advertisement,
-            clock: rig.clock,
-            manual: true,
-        )
+    /// The complete exchange as individual steps, with each user accepting the digits on their own screen.
+    private func exchange(_ rig: PairingRig) -> [@Sendable () async throws -> Void] {
+        let tv = rig.tv; let sender = rig.sender
+        var steps: [@Sendable () async throws -> Void] = [
+            { try await tv.start(transport: rig.tvWire) }, { try await sender.start(transport: rig.senderWire) },
+            { try await tv.advance() },
+        ]
+        if rig.mode == .manual {
+            steps += [{ try await sender.advance() }, { try await tv.advance() }]
+        }
+        steps += [
+            { try await sender.advance() }, // Reveal, then the encapsulation leaves.
+            { try await tv.advance() }, // Encapsulation, then the TV's SAS commitment.
+            { try await sender.advance() }, // TV commitment, then the sender's commitment and nonce.
+            { try await tv.advance() }, { try await tv.advance() }, // Sender commitment and nonce; the TV's nonce leaves.
+            { try await sender.advance() }, // TV nonce.
+            { let sas = await tv.shortAuthenticationString ?? ""; try await tv.confirmSAS(sas, accepted: true) },
+            { try await sender.advance() }, // TV confirmation.
+            { let sas = await sender.shortAuthenticationString ?? ""; try await sender.confirmSAS(sas, accepted: true) },
+            { try await tv.advance() }, // Sender confirmation.
+            { try await sender.sendProfile(PairingFixtures.profile("multi-peer-split.conf")) },
+            { try await tv.advance() }, // Sealed profile, then store and receipt.
+            { try await sender.advance() }, // Receipt.
+        ]
+        return steps
     }
 }

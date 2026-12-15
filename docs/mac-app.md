@@ -63,6 +63,7 @@ Anything else you might change later lives on an app page.
 
 - **General**: default tunnel, Connect automatically (Never, When I log in, At start-up), show WGEX in the Dock and a notifications switch. The notifications switch is kept with a note that it arrives in a later update.
 - **Protection**: the kill switch state, Lockdown, Allow local network and the Sign-in window length, then what WGEX cannot protect: traffic during a Sign-in window, local traffic when local network is allowed, traffic to a tunnel's [exclusions](protection-semantics.md#tunnel-exclusions), and the time before the disk is unlocked at start-up. The full list of known gaps is in [protection-semantics.md](protection-semantics.md).
+  While a split profile is connected, IPv4 traffic outside its tunnel routes goes directly over the physical network, and DNS stays in the tunnel.
 - **Background Service**: whether it is running, whether macOS has allowed it, and whether the copy in Applications is verified. **Open Login Items Settings…** and **Register Again** are here. **Uninstall WGEX…** sits alone at the foot and lets you choose whether to keep your tunnels.
 - **Log**: Events (time, category, plain sentence) and a Raw log, with **Save Log…** and **Export Diagnostics…**. Newest entries are at the bottom. Diagnostics exports never include private keys.
 - **About**: version and build, the MIT licence, thanks to the WireGuard project, acknowledgements and the WireGuard trademark notice.

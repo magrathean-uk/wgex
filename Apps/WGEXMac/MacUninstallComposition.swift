@@ -47,7 +47,9 @@
                 },
                 pending: {
                     guard permitted, let progress = try? await client.statusTelemetry().uninstall else { return nil }
-                    return MacPendingUninstall(completed: progress.completed, purgeState: progress.purgeState)
+                    return MacPendingUninstall(
+                        completed: progress.completed, purgeState: progress.purgeState, relaunched: progress.relaunched,
+                    )
                 },
                 quit: quit,
             )

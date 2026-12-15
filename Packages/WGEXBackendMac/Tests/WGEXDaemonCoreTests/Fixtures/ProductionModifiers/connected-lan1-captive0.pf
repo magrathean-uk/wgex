@@ -48,4 +48,5 @@ pass quick on en0 inet from any to 224.0.0.0/24 no state
 pass quick on en0 inet from any to 255.255.255.255 no state
 pass quick on en0 inet6 from any to fe80::/10 no state
 pass quick on en0 inet6 from any to ff02::/16 no state
+pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)
 block drop quick all

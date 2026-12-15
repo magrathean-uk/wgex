@@ -39,6 +39,12 @@ extension TunnelController: DaemonService {
     /// Authentication/console/admin checks belong to DaemonDispatcher. Registry methods recheck ownership.
     public func handle(_ request: Request, context: DaemonRequestContext, secrets: consuming SecretBundle?) async -> Reply {
         do {
+            // M04-T37: before any await, so no trial can be armed between this check and the request's admission. Fix round
+            // 1: and none is armed until the guarded request ends, since its awaits below (a disarm's durable write, a stop's
+            // on-demand override) are past the check.
+            try refuseWhileTrialArmed(request, context: context)
+            let holdsArming = holdArmingIfGuarded(context)
+            defer { releaseArming(holdsArming) }
             try requireUninstallAdmission(request.kind)
             if case let .uninstall(purgeState) = request {
                 // Admitted while recovering and after a failed step, so a retry resumes (M05-T07).
@@ -64,6 +70,9 @@ extension TunnelController: DaemonService {
                 return try await manualStart(id, transport: transport, context: context, payload: Self.pendingSecrets(consume secrets))
             case let .setStartBeforeLoginIntent(id, enabled):
                 return try await changeBootIntent(id, enabled: enabled, context: context, payload: Self.pendingSecrets(consume secrets))
+            case let .quiesceForUnregister(seconds):
+                try quiesceForUnregister(seconds: seconds)
+                return .ok
             default:
                 return try await handlePublic(request, context: context)
             }
@@ -116,6 +125,47 @@ extension TunnelController: DaemonService {
         }
     }
 
+    /// M04-T37: an app request that would stop an armed trial's tunnel carries "unless a trial is armed"
+    /// (`DaemonRequestContext.unlessCutoverArmed`). While a trial is armed it is refused here with `cutoverArmed`, with no
+    /// state change, and logged with the name of the request the client sent; the app then asks the user (Keep Trial is the
+    /// default). A request naming another profile cannot stop the trial and passes. Without the condition (the CLI, older
+    /// clients) nothing changes.
+    private func refuseWhileTrialArmed(_ request: Request, context: DaemonRequestContext) throws {
+        guard context.unlessCutoverArmed, let trial = journal.snapshot().cutover, case let .armed(deadline) = trial.state else {
+            return
+        }
+        if let id = request.profileID, id != trial.profileID {
+            return
+        }
+        operationLog("cutover kept: \((context.sentAs ?? request.kind).rawValue) refused while the trial is armed")
+        throw DaemonError.cutoverArmed(deadline: deadline, trial: trial.id)
+    }
+
+    /// M04-T37 fix round 1: a guarded request holds trial arming off from its check to its end (`startCutover` is refused
+    /// meanwhile). True when it holds, for `releaseArming`.
+    private func holdArmingIfGuarded(_ context: DaemonRequestContext) -> Bool {
+        guard context.unlessCutoverArmed else { return false }
+        cutover.guardedRequests += 1
+        return true
+    }
+
+    private func releaseArming(_ held: Bool) {
+        if held {
+            cutover.guardedRequests -= 1
+        }
+    }
+
+    /// M04-T37 fix round 1: the dispatcher found nothing for the app's guarded `stopCurrent` to stop. A trial `callerUID`
+    /// owns that is armed in the journal (its start has yet to reserve the intent) still refuses it, so the app asks. Another
+    /// user's trial is neither disclosed nor stoppable by this caller: the reply stays `.ok`.
+    public func refuseIdleStopWhileTrialArmed(callerUID: uid_t) throws {
+        guard let trial = journal.snapshot().cutover, case let .armed(deadline) = trial.state, trial.ownerUID == callerUID else {
+            return
+        }
+        operationLog("cutover kept: stopCurrent refused while the trial is armed")
+        throw DaemonError.cutoverArmed(deadline: deadline, trial: trial.id)
+    }
+
     private func validateCutoverControl(_ request: Request) throws {
         if journal.snapshot().cutover?.rollbackPending == true {
             if case let .stop(id, _) = request, id != journal.snapshot().cutover?.profileID {
@@ -164,7 +214,7 @@ extension TunnelController: DaemonService {
                 secrets: bundle, expectedGeneration: context.expectedGeneration, appSecrets: context.appSecrets,
             ))
         case .confirmCutover: try await confirmCutover(connectionUID: context.peer.uid)
-        case .abortCutover: try await abortCutover(connectionUID: context.peer.uid)
+        case .abortCutover: try await abortCutover(connectionUID: context.peer.uid, onlyTrial: context.onlyCutoverTrial)
         default: throw DaemonError.malformedMessage
         }
         return .ok
@@ -177,7 +227,7 @@ extension TunnelController: DaemonService {
             try await removeRegisteredProfile(id, purge: purge, context: context)
         case let .stop(id, reason):
             if cutoverNeedsRollback, journal.snapshot().cutover?.profileID == id {
-                try await abortCutover(connectionUID: context.peer.uid)
+                try await abortCutover(connectionUID: context.peer.uid, via: context.sentAs ?? .stop)
                 return .ok
             }
             // A manual disconnect and its on-demand override run under one admission (ADR-030 rule 3).
@@ -201,7 +251,7 @@ extension TunnelController: DaemonService {
 
     private func stopCurrentIfNeeded(reason: StopReason, uid: UInt32) async throws {
         if cutoverNeedsRollback {
-            try await abortCutover(connectionUID: uid)
+            try await abortCutover(connectionUID: uid, via: .stopCurrent)
             return
         }
         // The current profile is resolved at admission, before any await.
@@ -231,22 +281,13 @@ extension TunnelController: DaemonService {
 
     private func handleRead(_ request: Request, context: DaemonRequestContext) async throws -> Reply {
         switch request {
-        case .secureInstallStatus: return await .secureInstall(secureInstall.status())
+        case .secureInstallStatus:
+            let report = await secureInstall.status()
+            return .secureInstall(report)
         case .performSecureInstall:
             let report = await secureInstall.perform()
             if report.state == .verified {
-                // The fresh install that ends a completed uninstall (M05-T07); when it re-entered the runtime's startup
-                // sequence, that sequence owns the retry (M05-T18).
-                let resumed = try await clearUninstallAfterFreshInstall()
-                try await requireSecureInstall()
-                if resumed {
-                    return .secureInstall(report)
-                }
-                if needsRecovery || startup.reconciliationPending {
-                    requestStartupRetry()
-                } else {
-                    Task { try? await tick() }
-                }
+                try await secureInstallVerified()
             }
             return .secureInstall(report)
         case .status: return .status(snapshot)
@@ -263,6 +304,21 @@ extension TunnelController: DaemonService {
             let visible = context.visibleProfileIDs.intersection(options.profileIDs)
             return try await .diagnostics(diagnostics.bundle(options, visibleProfileIDs: visible))
         default: throw DaemonError.malformedMessage
+        }
+    }
+
+    /// The fresh install that ends a completed uninstall (M05-T07); when it re-entered the runtime's startup sequence, that
+    /// sequence owns the retry (M05-T18).
+    private func secureInstallVerified() async throws {
+        let resumed = try await clearUninstallAfterFreshInstall()
+        try await requireSecureInstall()
+        if resumed {
+            return
+        }
+        if needsRecovery || startup.reconciliationPending {
+            requestStartupRetry()
+        } else {
+            Task { try? await tick() }
         }
     }
 

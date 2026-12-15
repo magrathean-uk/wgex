@@ -2,6 +2,11 @@
 import Foundation
 import WGEXCore
 
+/// Whether a blank peer provisions a new link or uses a server's existing configuration.
+public enum PeerLinkIntent: Hashable, Sendable {
+    case newLink, existingServer
+}
+
 /// Stable peer identity survives public key edits and reorder operations.
 public struct PeerEditorDraft: Identifiable, Hashable {
     public let id: UUID
@@ -9,16 +14,17 @@ public struct PeerEditorDraft: Identifiable, Hashable {
     public var endpoint: String
     public var allowedIPs: AllowedIPsModel
     public var keepalive: String
+    public var linkIntent: PeerLinkIntent
     package var presharedReference: SecretRef?
 
     public init(id: UUID = UUID()) {
-        self.id = id; publicKey = ""; endpoint = ""; allowedIPs = AllowedIPsModel(); keepalive = ""
+        self.id = id; publicKey = ""; endpoint = ""; allowedIPs = AllowedIPsModel(); keepalive = ""; linkIntent = .newLink
     }
 
     package init(peer: PeerConfiguration, reference: SecretRef?) {
         id = UUID(); publicKey = peer.publicKey.base64; endpoint = peer.endpoint?.stringRepresentation ?? ""
         allowedIPs = AllowedIPsModel(peer.allowedIPs.map(\.stringRepresentation))
-        keepalive = peer.persistentKeepalive.map(String.init) ?? ""; presharedReference = reference
+        keepalive = peer.persistentKeepalive.map(String.init) ?? ""; presharedReference = reference; linkIntent = .existingServer
     }
 }
 

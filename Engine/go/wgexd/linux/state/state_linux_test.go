@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+package state
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+func newStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "state")
+	s, e := Open(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, p
+}
+func TestStateAndOwnerIsolation(t *testing.T) {
+	s, p := newStore(t)
+	c := context.Background()
+	fixture := []byte("synthetic encrypted bundle")
+	if len(fixture) == 0 {
+		t.Fatal("empty fixture")
+	}
+	if e := s.Write(c, "journal.json", fixture); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.PutSecret(c, "uid:1000", "key", fixture); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := s.Read(c, "journal.json"); e != nil || !bytes.Equal(got, fixture) {
+		t.Fatalf("read %q %v", got, e)
+	}
+	if got, e := s.GetSecret(c, "uid:1001", "key"); e != nil || got != nil {
+		t.Fatalf("owner isolation %q %v", got, e)
+	}
+	if got, e := s.GetSecret(c, "uid:1000", "key"); e != nil || !bytes.Equal(got, fixture) {
+		t.Fatalf("secret %q %v", got, e)
+	}
+	for _, d := range []string{p, filepath.Join(p, "records"), filepath.Join(p, "secrets")} {
+		st, e := os.Stat(d)
+		if e != nil || st.Mode().Perm() != 0700 {
+			t.Fatalf("directory %s %v %v", d, st, e)
+		}
+	}
+	entries, e := os.ReadDir(filepath.Join(p, "secrets"))
+	if e != nil || len(entries) != 1 {
+		t.Fatalf("entries %v %v", entries, e)
+	}
+	st, e := entries[0].Info()
+	if e != nil || st.Mode().Perm() != 0600 {
+		t.Fatalf("file mode %v %v", st, e)
+	}
+	if e = s.DeleteSecret(c, "uid:1001", "key"); e != nil {
+		t.Fatal(e)
+	}
+	if got, _ := s.GetSecret(c, "uid:1000", "key"); !bytes.Equal(got, fixture) {
+		t.Fatal("other owner deleted secret")
+	}
+	if e = s.DeleteSecret(c, "uid:1000", "key"); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.Delete(c, "journal.json"); e != nil {
+		t.Fatal(e)
+	}
+	if got, e := s.Read(c, "journal.json"); e != nil || got != nil {
+		t.Fatalf("deleted %q %v", got, e)
+	}
+}
+func TestUnsafePaths(t *testing.T) {
+	s, p := newStore(t)
+	c := context.Background()
+	for _, n := range []string{"", ".", "..", "../escape", "a/b", ".wgex-tmp-x"} {
+		if e := s.Write(c, n, []byte("fixture")); !errors.Is(e, ErrUnsafe) {
+			t.Fatalf("%q: %v", n, e)
+		}
+	}
+	target := filepath.Join(t.TempDir(), "target")
+	if e := os.WriteFile(target, []byte("untouched"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	link := filepath.Join(p, "records", "link")
+	if e := os.Symlink(target, link); e != nil {
+		t.Fatal(e)
+	}
+	for _, fn := range []func() error{func() error { _, e := s.Read(c, "link"); return e }, func() error { return s.Write(c, "link", []byte("replacement")) }, func() error { return s.Delete(c, "link") }} {
+		if e := fn(); !errors.Is(e, ErrUnsafe) {
+			t.Fatalf("symlink: %v", e)
+		}
+	}
+	if got, _ := os.ReadFile(target); string(got) != "untouched" {
+		t.Fatal("symlink target changed")
+	}
+	if _, e := Open(filepath.Join(p, "records", "link", "child")); e == nil {
+		t.Fatal("followed parent symlink")
+	}
+	if e := os.WriteFile(filepath.Join(p, "records", "wide"), []byte("fixture"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.Read(c, "wide"); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("permissions %v", e)
+	}
+	if e := os.Link(target, filepath.Join(p, "records", "hard")); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Write(c, "hard", []byte("x")); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("hard link %v", e)
+	}
+	if os.Geteuid() == 0 {
+		f := filepath.Join(p, "records", "wrong-owner")
+		if e := os.WriteFile(f, []byte("fixture"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(f, 1, -1); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := s.Read(c, "wrong-owner"); !errors.Is(e, ErrUnsafe) {
+			t.Fatalf("owner %v", e)
+		}
+	}
+}
+func TestCrashAndAtomicReplacement(t *testing.T) {
+	s, p := newStore(t)
+	c := context.Background()
+	old := bytes.Repeat([]byte("old"), 1024)
+	next := bytes.Repeat([]byte("new"), 1024)
+	if e := s.Write(c, "journal", old); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(p, "records", ".wgex-tmp-interrupted"), next, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.Close(); e != nil {
+		t.Fatal(e)
+	}
+	s, e := Open(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if got, e := s.Read(c, "journal"); e != nil || !bytes.Equal(got, old) {
+		t.Fatalf("recovery %v", e)
+	}
+	cancelled, cancel := context.WithCancel(c)
+	cancel()
+	if e = s.Write(cancelled, "journal", next); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
+	}
+	if got, _ := s.Read(c, "journal"); !bytes.Equal(got, old) {
+		t.Fatal("cancel changed state")
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if e := s.Write(c, "journal", next); e != nil {
+					t.Error(e)
+				}
+				b, e := s.Read(c, "journal")
+				if e != nil || !(bytes.Equal(b, old) || bytes.Equal(b, next)) {
+					t.Errorf("partial read %v", e)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
+	base := t.TempDir()
+	p := filepath.Join(base, "bad")
+	if e := os.Mkdir(p, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("mode %v", e)
+	}
+	if os.Geteuid() == 0 {
+		if e := os.Chmod(p, 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(p, 1, -1); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
+			t.Fatalf("owner %v", e)
+		}
+	}
+}

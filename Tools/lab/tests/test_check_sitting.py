@@ -255,7 +255,7 @@ class OrderCheck(unittest.TestCase):
 
     def test_candidate_tag_match_passes_and_mismatch_fails(self):
         tag = CS.helper_tag()
-        self.assertEqual(tag, "M04-rc9")
+        self.assertEqual(tag, "M04-rc13")
         self.assertEqual(CS.tag_problems("build the tag %s here" % tag, tag), [])
         self.assertEqual(CS.tag_problems("no tag", tag), [])
         self.assertEqual(len(CS.tag_problems("build the tag M04-rc here", tag)), 1)

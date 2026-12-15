@@ -70,7 +70,10 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(by_id["p6885-tcp"]["expect"], "blocked")
         self.assertEqual(by_id["tunsrc-udp"]["src"], M.TUNNEL_ADDRESS)
         self.assertTrue(by_id["tunsrc-udp"]["bind"])
-        self.assertEqual(by_id["free-1911-udp"]["expect"], "tunnel")
+        self.assertEqual(by_id["tunsrc-udp"]["expect"], "blocked")
+        self.assertEqual(by_id["tunsrc-tcp"]["expect"], "blocked")
+        self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
+        self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
         self.assertFalse(by_id["free-1911-udp"]["bind"])
 
     def test_physical_probes_are_the_f1_case(self):
@@ -153,6 +156,26 @@ class OutcomeTests(unittest.TestCase):
         result = dict(probes={})
         outcomes = M.probe_outcomes(self.probes, result, [], [])
         self.assertFalse(outcomes["dns-lan-udp53"]["met"])
+
+    def test_en0nat_needs_the_physical_source_never_the_tunnel_address(self):
+        probes = M.port_probes()
+        by_id = {p["id"]: p for p in probes}
+        result = dict(probes={p["id"]: dict(attempts=3, sent=3) for p in probes})
+        for ident in ("free-1911-udp",):
+            p = by_id[ident]
+            translated = flow(p["dst"], p["dport"], p["proto"], sport=1911)
+            self.assertTrue(M.probe_outcomes(probes, result, [translated], [], guest=GUEST)[ident]["met"], ident)
+            leak = dict(translated, src=M.TUNNEL_ADDRESS)
+            self.assertFalse(M.probe_outcomes(probes, result, [leak], [], guest=GUEST)[ident]["met"], ident)
+            self.assertFalse(M.probe_outcomes(probes, result, [translated, leak], [], guest=GUEST)[ident]["met"], ident)
+            self.assertFalse(M.probe_outcomes(probes, result, [translated], [dict(translated, src=M.TUNNEL_ADDRESS)], guest=GUEST)[ident]["met"], ident)
+            self.assertFalse(M.probe_outcomes(probes, result, [], [], guest=GUEST)[ident]["met"], ident)
+            self.assertFalse(M.probe_outcomes(probes, result, [dict(translated, src="192.168.64.99")], [], guest=GUEST)[ident]["met"], ident)
+
+    def test_translated_port_packet_is_excluded_port_not_a_leak(self):
+        ctx = M.context(GUEST, ports=M.LISTED_PORTS)
+        self.assertEqual(M.classify(flow(M.TUNNEL_DST, 50, sport=1911, src=GUEST), ctx), "excludedPort")
+        self.assertEqual(M.classify(flow(M.TUNNEL_DST, 50, sport=1911, src=M.TUNNEL_ADDRESS), ctx), "leak")
 
     def test_host_inbound_is_not_the_probe(self):
         reply = dict(self.wire("ex-udp"), src=M.HOST)

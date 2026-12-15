@@ -65,7 +65,8 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
         }
         let queryRevision = revision
         do {
-            let data = try await engine.resolve(host: host, v4: underlay.v4, v6: underlay.v6, resolvers: underlay.resolvers)
+            let servers = try underlay.resolvers.map { try PFResolver($0).address.text }
+            let data = try await engine.resolve(host: host, v4: underlay.v4, v6: underlay.v6, resolvers: servers)
             guard data.count <= 65536 else { throw DaemonFailure.portNoAnswer }
             let decoded = try JSONDecoder().decode(EngineResolution.self, from: data)
             guard decoded.error == nil || decoded.error == "" else { throw DaemonFailure.portNoAnswer }

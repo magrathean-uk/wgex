@@ -36,6 +36,14 @@ public struct CutoverRecord: Codable, Sendable, Hashable {
     package var awakeDeadline: Duration {
         Duration(secondsComponent: awakeDeadlineSeconds, attosecondsComponent: awakeDeadlineAttoseconds)
     }
+
+    /// The trial is armed: neither confirmed nor rolled back.
+    package var isArmed: Bool {
+        if case .armed = state {
+            return true
+        }
+        return false
+    }
 }
 
 public enum DaemonStep: String, Codable, Sendable, CaseIterable {
@@ -171,6 +179,14 @@ public struct DaemonJournalDocument: Codable, Sendable, Hashable {
     public var pfTokenPID: Int32?
     /// Durable before the child may execute pfctl -E.
     public var pfEnableAttempted: PFEnableAttempt?
+    /// Tunnel addresses whose port translation states may remain (M08-T19); absent in older journals.
+    public var pfNATSources: [String]?
+    /// The interfaces those sources translated on (M08-T19 R1); absent in older journals.
+    public var pfNATInterfaces: [String]?
+    /// A disconnect has not yet verified its empty load (M08-T19); absent in older journals.
+    public var pfEmptyPending: Bool?
+    /// Resolvers whose system-resolver exception states may remain (dnsfree review High 1); absent in older journals.
+    public var pfDNSDestinations: [String]?
     /// Set only after orderly shutdown policy completion, cleared at startup.
     public var cleanShutdownAt: Date?
     public var resources: [GenerationResources] = []
@@ -182,16 +198,87 @@ public struct DaemonJournalDocument: Codable, Sendable, Hashable {
     /// The uninstall marker (M05-T07): written first by `uninstall(purgeState:)` and kept after it completes, so the daemon
     /// stays inert at every later launch until a fresh secure install clears it. Absent in journals that never saw one.
     public var uninstall: UninstallRecord?
+    /// The teardown in progress (M08-T19c): written before a stop, a recovery stop or a cutover rollback takes its first
+    /// destructive step, cleared only once that teardown has finished. Journals written before M08-T19c have no key, which
+    /// decodes as nil: no teardown pending.
+    public var pendingTeardown: PendingTeardownRecord?
     public init() {}
 }
 
+/// The durable "teardown pending" marker (M08-T19c), the one record the teardown gate reads in this process and the next.
+public struct PendingTeardownRecord: Codable, Sendable, Hashable {
+    /// The id a legacy mark journals (M08-T19d): the RFC 9562 Max UUID, whose version and variant bits no generated (version
+    /// 4) profile id carries and which registration refuses (M08-T19e). A reader from before M08-T19d, which requires the
+    /// field, decodes it as an id no profile has.
+    public static let legacyProfileID = TunnelProfile.reservedID
+
+    /// The profile being torn down; nil for the teardown a journal from before M08-T19c left (no intent, resources still
+    /// owned), which names no profile (M08-T19d): it is journalled as `legacyProfileID` and read back as nil, so it is
+    /// never a stop or retry target.
+    public var profileID: UUID? {
+        get { journalledProfileID == Self.legacyProfileID ? nil : journalledProfileID }
+        set { journalledProfileID = newValue ?? Self.legacyProfileID }
+    }
+
+    /// The field as journalled, never absent (M08-T19d).
+    private var journalledProfileID: UUID
+    /// The generations whose DNS session (and routes) the teardown removes, sorted and unique.
+    public var dnsGenerations: [Generation]
+    /// The port translation record to clean up, as journalled when the teardown began (and kept by any later marking).
+    public var natSources: [String]?
+    /// The interfaces those sources translated on.
+    public var natInterfaces: [String]?
+    /// The cutover trial this teardown rolls back; nil for a stop.
+    public var rollbackOf: UUID?
+
+    /// Creates a marker; the controller builds it from the journal when a teardown begins.
+    public init(
+        profileID: UUID?, dnsGenerations: [Generation], natSources: [String]? = nil, natInterfaces: [String]? = nil,
+        rollbackOf: UUID? = nil,
+    ) {
+        journalledProfileID = profileID ?? Self.legacyProfileID; self.dnsGenerations = dnsGenerations
+        self.natSources = natSources; self.natInterfaces = natInterfaces; self.rollbackOf = rollbackOf
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case journalledProfileID = "profileID"
+        case dnsGenerations, natSources, natInterfaces, rollbackOf
+    }
+}
+
 /// The durable uninstall marker: the steps done so far, in order, so a retry or the next launch resumes after them.
+/// File identity of the daemon image, captured when its process starts.
+public struct DaemonExecutableIdentity: Codable, Sendable, Hashable {
+    public let path: String
+    public let device: UInt64
+    public let inode: UInt64
+    public let created: Date
+    public let modified: Date
+
+    public static func current() -> Self? {
+        guard let url = Bundle.main.executableURL else { return nil }
+        return file(at: url)
+    }
+
+    package static func file(at executable: URL) -> Self? {
+        let url = executable.resolvingSymlinksInPath()
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let device = (attributes[.systemNumber] as? NSNumber)?.uint64Value,
+              let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+              let created = attributes[.creationDate] as? Date,
+              let modified = attributes[.modificationDate] as? Date else { return nil }
+        return Self(path: url.path, device: device, inode: inode, created: created, modified: modified)
+    }
+}
+
 public struct UninstallRecord: Codable, Sendable, Hashable {
-    /// The journal and state directory go too; once asked for, a later uninstall never drops it.
+    /// Whether this confirmed uninstall removes the remaining daemon state files.
     public var purgeState: Bool
     public var finished: [UninstallStep]
     /// Every step is done.
     public var completed: Bool
+    /// Missing on older journals or when file identity could not be read; never evidence of reinstall.
+    public var executableIdentity: DaemonExecutableIdentity?
 
     public init(purgeState: Bool, finished: [UninstallStep] = [], completed: Bool = false) {
         self.purgeState = purgeState; self.finished = finished; self.completed = completed
@@ -340,7 +427,10 @@ public final class DaemonJournal: DaemonJournalling {
         old.uninstall != next.uninstall || old.settings != next.settings || old.resources != next.resources
             || old.pfPolicy != next.pfPolicy || old.pfToken != next.pfToken
             || old.pfBootSession != next.pfBootSession || old.pfTokenPID != next.pfTokenPID || old.pfEnableAttempted != next
-            .pfEnableAttempted || old.cutover != next.cutover
+            .pfEnableAttempted || old.cutover != next.cutover || old.pfNATSources != next.pfNATSources
+            || old.pfNATInterfaces != next.pfNATInterfaces || old.pfEmptyPending != next.pfEmptyPending
+            || old.pfDNSDestinations != next.pfDNSDestinations
+            || old.pendingTeardown != next.pendingTeardown
     }
 
     /// Rare transitions whose whole document must be readable from the checkpoint file alone (offline recovery).

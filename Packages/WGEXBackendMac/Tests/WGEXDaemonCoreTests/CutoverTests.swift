@@ -9,10 +9,7 @@ import WGEXDaemonProtocol
 private struct CutoverTests {
     private func arm(_ harness: ControllerHarness) async throws {
         try await harness.install()
-        _ = try await harness.controller.startCutover(
-            profileID: harness.profile.id, connectionUID: ControllerHarness.uid,
-            confirmWithin: 60, secrets: ControllerHarness.bundle(),
-        )
+        try await startTrial(harness)
     }
 
     @Test
@@ -353,5 +350,131 @@ private extension CutoverTests {
         try await controller.abortCutover(connectionUID: ControllerHarness.uid)
         #expect(await controller.status.protection == .unprotected)
         #expect(try DaemonJournal(directory: harness.directory).snapshot().cutover?.rollbackPending == false)
+    }
+}
+
+private extension CutoverTests {
+    /// M04-T34 (rc9 sitting): the app's stop of the trial's profile ended the trial as an abort and the daemon logged nothing,
+    /// so the sitting could not tell who rolled it back. The request and the rollback are now on the operation log. Sent
+    /// through the dispatcher, which routes `stopCurrent` as a stop of the active profile: the log still names the request
+    /// the client sent.
+    @Test(arguments: [false, true])
+    func `a stop that ends the trial logs its request and the rollback`(_ current: Bool) async throws {
+        let sink = OperationLogSink()
+        let harness = try ControllerHarness(operationLog: sink.append)
+        try await arm(harness)
+        let dispatcher = DaemonDispatcher(
+            service: harness.controller, daemonVersion: "test", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }),
+        )
+        let app = InMemoryXPCTransport(daemon: dispatcher, peer: .init(
+            uid: ControllerHarness.uid, pid: 11, auditSessionID: 1, codeSigningVerdict: .requirementSatisfied,
+        ))
+        try await app.connect(callbacks: .init())
+        func call(_ request: Request) async throws -> Reply {
+            try await WireCodec.decode(Reply.self, from: app.send(Envelope(body: request).encoded(), secrets: nil))
+        }
+        _ = try await call(.hello(clientVersion: "test", clientBuild: 10))
+        let request: Request = current ? .stopCurrent(reason: .userRequested)
+            : .stop(profileID: harness.profile.id, reason: .userRequested)
+        #expect(try await call(request) == .ok)
+        await app.invalidate()
+        try await assertRolledBack(harness, reason: .aborted)
+        #expect(sink.lines.filter { $0.hasPrefix("cutover ") } == [
+            "cutover abort via " + (current ? "stopCurrent" : "stop"),
+            "cutover rollback begin reason=aborted",
+            "cutover rollback end reason=aborted complete",
+        ])
+    }
+
+    /// M04-T37 (DEC-186): the app's stop carries "unless a trial is armed", so a trial the CLI armed after the app last
+    /// looked is refused by the daemon on its own queue: the typed error, the trial left armed and protected, the refusal
+    /// logged with the request the client sent. Without the condition (the CLI, older clients) the same stop still ends it.
+    @Test(arguments: [false, true])
+    func `a guarded stop is refused while a trial is armed and an unguarded one still ends it`(_ current: Bool) async throws {
+        let sink = OperationLogSink()
+        let harness = try ControllerHarness(operationLog: sink.append)
+        try await arm(harness)
+        let trial = try #require(harness.journal.snapshot().cutover?.id)
+        let refused = Reply.error(.cutoverArmed(deadline: harness.clock.wallNow.addingTimeInterval(60), trial: trial))
+        let app = try await connectedApp(harness)
+        let stop: Request = current ? .stopCurrent(reason: .userRequested)
+            : .stop(profileID: harness.profile.id, reason: .userRequested)
+        #expect(try await send(app, stop, unlessCutoverArmed: true) == refused)
+        #expect(try await send(app, .disarmOnDemand(profileID: harness.profile.id), unlessCutoverArmed: true) == refused)
+        #expect(await harness.controller.status.cutover == .armed(deadline: harness.clock.wallNow.addingTimeInterval(60)))
+        #expect(await harness.controller.status.protection == .protected)
+        #expect(harness.journal.snapshot().intent?.profileID == harness.profile.id)
+        #expect(sink.lines.filter { $0.hasPrefix("cutover ") } == [
+            "cutover kept: " + (current ? "stopCurrent" : "stop") + " refused while the trial is armed",
+            "cutover kept: disarmOnDemand refused while the trial is armed",
+        ])
+        #expect(try await send(app, stop) == .ok)
+        await app.invalidate()
+        try await assertRolledBack(harness, reason: .aborted)
+    }
+
+    /// M04-T37: with no trial armed the guarded stop is the ordinary stop (the healthy path does not drift).
+    @Test
+    func `a guarded stop with no trial armed stops as before`() async throws {
+        let harness = try ControllerHarness()
+        try await harness.install()
+        _ = try await harness.start()
+        let app = try await connectedApp(harness)
+        #expect(try await send(app, .stopCurrent(reason: .userRequested), unlessCutoverArmed: true) == .ok)
+        await app.invalidate()
+        #expect(await harness.controller.status.phase == .idle)
+        #expect(harness.journal.snapshot().intent == nil)
+    }
+
+    /// M04-T37: Register Again asks for the unregister lease first. It is refused while a trial is armed; once granted a
+    /// cutover start is refused until the lease lapses, and then a trial arms again.
+    @Test
+    func `the unregister lease is refused while armed, refuses a cutover start while held and lapses`() async throws {
+        let sink = OperationLogSink()
+        let harness = try ControllerHarness(operationLog: sink.append)
+        try await arm(harness)
+        let app = try await connectedApp(harness)
+        let deadline = harness.clock.wallNow.addingTimeInterval(60)
+        let trial = try #require(harness.journal.snapshot().cutover?.id)
+        #expect(try await send(app, .quiesceForUnregister(seconds: 15)) == .error(.cutoverArmed(deadline: deadline, trial: trial)))
+        #expect(await harness.controller.status.cutover == .armed(deadline: deadline))
+        try await harness.controller.abortCutover(connectionUID: ControllerHarness.uid)
+        #expect(try await send(app, .quiesceForUnregister(seconds: 15)) == .ok)
+        #expect(try await send(app, .quiesceForUnregister(seconds: 61)) == .error(.malformedMessage))
+        await #expect(throws: DaemonFailure(code: .slotRefused)) { try await self.startTrial(harness) }
+        #expect(harness.journal.snapshot().cutover?.state == .rolledBack(reason: .aborted))
+        #expect(sink.lines.contains("cutover start refused: unregister lease held"))
+        harness.clock.advance(.seconds(15))
+        try await startTrial(harness)
+        #expect(await harness.controller.status.cutover == .armed(deadline: harness.clock.wallNow.addingTimeInterval(60)))
+        await app.invalidate()
+        try await harness.controller.abortCutover(connectionUID: ControllerHarness.uid)
+    }
+
+    private func startTrial(_ harness: ControllerHarness) async throws {
+        _ = try await harness.controller.startCutover(
+            profileID: harness.profile.id, connectionUID: ControllerHarness.uid,
+            confirmWithin: 60, secrets: ControllerHarness.bundle(),
+        )
+    }
+
+    /// The app's connection: requests reach the controller through the dispatcher, as from the app.
+    private func connectedApp(_ harness: ControllerHarness) async throws -> InMemoryXPCTransport {
+        let dispatcher = DaemonDispatcher(
+            service: harness.controller, daemonVersion: "test", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }),
+        )
+        let app = InMemoryXPCTransport(daemon: dispatcher, peer: .init(
+            uid: ControllerHarness.uid, pid: 11, auditSessionID: 1, codeSigningVerdict: .requirementSatisfied,
+        ))
+        try await app.connect(callbacks: .init())
+        _ = try await send(app, .hello(clientVersion: "test", clientBuild: 10))
+        return app
+    }
+
+    private func send(_ app: InMemoryXPCTransport, _ request: Request, unlessCutoverArmed: Bool? = nil) async throws -> Reply {
+        let envelope = Envelope(unlessCutoverArmed: unlessCutoverArmed, body: request)
+        return try await WireCodec.decode(Reply.self, from: app.send(envelope.encoded(), secrets: nil))
     }
 }

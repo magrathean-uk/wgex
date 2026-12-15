@@ -34,7 +34,16 @@
         private let removeProfile: (UUID, Bool) async throws -> Void
         private let checkDeletion: (UUID) async throws -> Void
         private let journalURL: URL
-        private var working = false
+        private var working = false {
+            didSet {
+                guard !working, let pass = deferredPass else { return }
+                deferredPass = nil
+                Task { [weak self] in await self?.whenIdle(pass) }
+            }
+        }
+
+        /// The pass asked for while a transaction was in flight; it runs when that transaction ends (M04-T34).
+        private var deferredPass: (@MainActor () async -> Void)?
         /// An in-flight transaction owns the store until its commit or rollback finishes.
         public var isBusy: Bool {
             working
@@ -360,6 +369,40 @@
                 }
                 journal.unregistering.removeAll { $0 == id }
             }
+        }
+    }
+
+    public extension MacProfileRepository {
+        /// M04-T34 (bug A): the daemon learns a tunnel only from a save, so after an uninstall that kept the tunnels a
+        /// reinstalled daemon knew none of them, and `up` and `cutover start` failed profileNotFound until each was saved again.
+        /// Offers every complete saved tunnel to `install`, which sends it only when the daemon does not have it and says
+        /// whether it did: the secret references are bound again, and no key is written, replaced or deleted. A tunnel being
+        /// deleted is left alone. One tunnel's failure does not stop the rest; it is tried again on the next connection.
+        /// Returns the ids sent.
+        @discardableResult
+        func registerMissing(install: (TunnelProfile) async throws -> Bool) async throws -> [UUID] {
+            guard !working else { throw MacWorkflowError.operationInProgress }
+            working = true
+            defer { working = false }
+            let journal = try readJournal()
+            let deleting = Set((journal.deleting + journal.failedDeletions).map(\.id))
+            var sent: [UUID] = []
+            for profile in try await store.list() where profile.isComplete && !deleting.contains(profile.id) {
+                do {
+                    if try await install(profile) {
+                        sent.append(profile.id)
+                    }
+                } catch { /* Left for the next connection; a save installs it as before. */ }
+            }
+            return sent
+        }
+
+        /// Runs `pass` now, or when the transaction in flight ends: a pass asked for during one is deferred, never dropped
+        /// (M04-T34 review: a verified reconnect during a save left the lost tunnels missing). A later pass replaces a
+        /// deferred one.
+        func whenIdle(_ pass: @escaping @MainActor () async -> Void) async {
+            guard working else { await pass(); return }
+            deferredPass = pass
         }
     }
 #endif

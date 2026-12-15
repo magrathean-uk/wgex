@@ -26,11 +26,14 @@ private struct StatusTests {
             recentEvents: [],
         )
         status.record(TunnelEvent(date: Date(timeIntervalSince1970: 5), kind: .failed(.timedOut), generation: generation))
+        status.cutover = .armed(deadline: Date(timeIntervalSince1970: 2000))
+        status.cutoverTrialID = UUID() // M04-T37 fix round 1: End Trial names the reported trial.
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let decoded = try PropertyListDecoder().decode(TunnelStatus.self, from: encoder.encode(status))
         #expect(decoded == status)
         #expect(decoded.phase.generation == generation)
+        #expect(decoded.cutoverTrialID == status.cutoverTrialID)
     }
 
     @Test

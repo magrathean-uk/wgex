@@ -336,7 +336,7 @@ build_slice() {
     export ZERO_AR_DATE=1
     umask 022
     # Fails with "cannot find module providing package" on an unvendored import
-    go build -buildmode=c-archive -trimpath -buildvcs=false -tags "$tags" \
+    go build -p "$WGEX_JOBS" -buildmode=c-archive -trimpath -buildvcs=false -tags "$tags" \
       -ldflags "$ldflags" -o "$out/libwgex.a" ./bridge
   )
   rm -f "$out/libwgex.h"

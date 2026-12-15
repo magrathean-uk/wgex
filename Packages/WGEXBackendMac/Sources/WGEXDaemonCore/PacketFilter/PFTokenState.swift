@@ -27,9 +27,32 @@ public struct PFTokenState: Codable, Sendable, Hashable {
     public var pid: Int32?
     /// An enable whose result has not yet been durably acknowledged.
     public var attempt: PFEnableAttempt?
+    /// Tunnel addresses whose port translation states may still exist (M08-T19): journalled before any load with a nat
+    /// section and cleared once their states are verified clean. A restart kills them right after the blocking
+    /// replacement. Absent in journals written before M08-T19.
+    public var natSources: [String]?
+    /// The interfaces of the nat sections those sources translated on (M08-T19 R1): a restart on another primary interface
+    /// flushes and reads these, not its own. Absent in journals written before it.
+    public var natInterfaces: [String]?
+    /// A disconnect is on its way to the empty anchor and has not verified the empty load (M08-T19): the anchor may still
+    /// hold the blocking text with the reference already released, so a restart recovers before it disconnects again.
+    public var emptyPending: Bool?
+    /// Resolvers the system-resolver exception may pass on the physical link, or whose states may remain (dnsfree review
+    /// High 1): journalled before a load that may install them, killed after a restart's first load. Absent in older journals.
+    public var dnsDestinations: [String]?
     /// Creates ownership state, including legacy or empty records.
-    public init(token: String? = nil, bootSession: UUID? = nil, pid: Int32? = nil, attempt: PFEnableAttempt? = nil) {
+    public init(
+        token: String? = nil, bootSession: UUID? = nil, pid: Int32? = nil, attempt: PFEnableAttempt? = nil,
+        natSources: [String]? = nil, natInterfaces: [String]? = nil, emptyPending: Bool? = nil, dnsDestinations: [String]? = nil,
+    ) {
         self.token = token; self.bootSession = bootSession; self.pid = pid; self.attempt = attempt
+        self.natSources = natSources; self.natInterfaces = natInterfaces; self.emptyPending = emptyPending
+        self.dnsDestinations = dnsDestinations
+    }
+
+    /// The previous process left translation states or an unfinished disconnect to recover.
+    public var needsNATRecovery: Bool {
+        !(natSources ?? []).isEmpty || emptyPending == true
     }
 }
 

@@ -12,6 +12,7 @@ import unittest
 
 import test_live_replay as replay
 import test_run8_rows as run8
+import pipe_input
 
 ROOT, LIVE, V = replay.ROOT, replay.LIVE, replay.V
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -71,7 +72,7 @@ class StatusReducerTests(unittest.TestCase):
     STARTED = "Tue Nov 10 07:00:00 2026"
 
     def reduce(self, status, pid="512", identity=None, started=STARTED, discard=""):
-        result = subprocess.run(["perl", str(GUEST / "od-status.pl"), "1794291790.123", pid, started, identity or self.ID, discard],
+        result = pipe_input.run(["perl", str(GUEST / "od-status.pl"), "1794291790.123", pid, started, identity or self.ID, discard],
                                 input=json.dumps(status), capture_output=True, text=True, check=True)
         return json.loads(result.stdout)
 
@@ -105,7 +106,7 @@ class StatusReducerTests(unittest.TestCase):
         out = self.reduce(dict(phase="rm -rf", protection="whatever", onDemand=dict(armedProfileID="not-a-uuid", network="wifi; x")))
         self.assertEqual((out["phase"], out["protection"]), (None, None))
         self.assertEqual((out["onDemand"]["armed"], out["onDemand"]["network"]), (False, None))
-        empty = subprocess.run(["perl", str(GUEST / "od-status.pl"), "1.0", "512", self.STARTED, self.ID, ""], input="not json",
+        empty = pipe_input.run(["perl", str(GUEST / "od-status.pl"), "1.0", "512", self.STARTED, self.ID, ""], input="not json",
                                capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(empty.stdout)["onDemand"], None)
 

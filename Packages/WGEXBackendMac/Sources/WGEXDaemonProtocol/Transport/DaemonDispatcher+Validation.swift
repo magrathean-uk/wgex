@@ -9,6 +9,7 @@ package extension DaemonDispatcher {
              .stopCurrent, .abortCutover,
              .removeProfile, .disarmOnDemand,
              .installProfile, .installProfileCAS, .profileRevision,
+             .quiesceForUnregister, // Only adds a refusal (M04-T37); Register Again is a way out of a stuck service.
              .uninstall: return // Uninstall is also the way out of a recovery that cannot finish (M05-T07).
         case .setStartBeforeLoginIntent(_, false): return
         case let .setGlobalSettings(requested):

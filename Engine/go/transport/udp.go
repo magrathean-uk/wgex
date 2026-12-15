@@ -20,15 +20,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const socketBufferSize = 7 << 20
 
 // UDP is the udp inner transport: one unconnected socket per family, each
-// bound to the underlay interface with IP_BOUND_IF / IPV6_BOUND_IF when an
-// interface index is set (0 = unbound).
+// bound to the underlay interface (internal/sockbind) when an interface index
+// is set (0 = unbound).
 type UDP struct {
 	mu     sync.Mutex
 	ifV4   uint32
@@ -79,21 +77,7 @@ func boundListenConfig(ifindex uint32) *net.ListenConfig {
 		Control: func(network, _ string, c syscall.RawConn) error {
 			var opErr error
 			err := c.Control(func(fd uintptr) {
-				_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, socketBufferSize)
-				_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_SNDBUF, socketBufferSize)
-				if network == "udp6" {
-					if opErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1); opErr != nil {
-						return
-					}
-				}
-				if ifindex == 0 {
-					return
-				}
-				if network == "udp6" {
-					opErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, int(ifindex))
-				} else {
-					opErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, int(ifindex))
-				}
+				opErr = controlUDP(fd, network, ifindex)
 			})
 			if err != nil {
 				return err
@@ -139,7 +123,7 @@ func (u *UDP) Open(uport uint16, r *Receiver) (uint16, error) {
 			port = int(uport)
 		}
 		c6, port, err = listenUDP("udp6", port, u.ifV6)
-		if uport == 0 && c4 != nil && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
+		if uport == 0 && c4 != nil && addressInUse(err) && tries < 100 {
 			c4.Close()
 			continue
 		}
@@ -158,21 +142,25 @@ func (u *UDP) Open(uport uint16, r *Receiver) (uint16, error) {
 		return 0, syscall.EAFNOSUPPORT
 	}
 	u.c4, u.c6 = c4, c6
-	for _, c := range []*net.UDPConn{c4, c6} {
+	for _, entry := range []struct {
+		c       *net.UDPConn
+		ifindex uint32
+	}{{c4, u.ifV4}, {c6, u.ifV6}} {
+		c := entry.c
 		if c == nil {
 			continue
 		}
 		u.wg.Add(1)
-		go u.read(c, r)
+		go u.read(c, r, entry.ifindex)
 	}
 	return uint16(port), nil
 }
 
-func (u *UDP) read(c *net.UDPConn, r *Receiver) {
+func (u *UDP) read(c *net.UDPConn, r *Receiver, ifindex uint32) {
 	defer u.wg.Done()
 	for {
 		p := r.Get()
-		n, from, err := c.ReadFromUDPAddrPort(p.Buf[:])
+		n, from, accepted, err := readUDP(c, p.Buf[:], ifindex)
 		if err != nil {
 			r.Put(p)
 			if errors.Is(err, net.ErrClosed) {
@@ -184,6 +172,10 @@ func (u *UDP) read(c *net.UDPConn, r *Receiver) {
 				return
 			case <-time.After(10 * time.Millisecond):
 			}
+			continue
+		}
+		if !accepted {
+			r.Put(p)
 			continue
 		}
 		p.N = n

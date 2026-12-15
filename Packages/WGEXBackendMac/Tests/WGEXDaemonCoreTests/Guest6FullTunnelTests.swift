@@ -252,7 +252,7 @@ private struct Guest6FullTunnelTests {
     /// step and the stop's unmeasured blocking step; a withheld undo failure is logged as a typed one.
     @Suite(.timeLimit(.minutes(1)))
     private struct Guest6FullTunnelLabTests {
-        enum Failure: CaseIterable, Sendable { case canary, tunnelRoute }
+        enum Failure: CaseIterable, Sendable { case canary, tunnelRoute, underlayRoute }
 
         @Test(arguments: Failure.allCases)
         func `M1-19 Lab lines name the failed full-tunnel start step`(_ failure: Failure) async throws {
@@ -261,7 +261,10 @@ private struct Guest6FullTunnelTests {
             switch failure {
             case .canary: try stack.model.removeAddress(IPAddressRange("192.0.2.10/24"), from: "en0")
             case .tunnelRoute:
-                try stack.model.failAdds(of: "128.0.0.0", error: ENETUNREACH)
+                try stack.model.failAdds(of: "128.0.0.0", error: ENETUNREACH, scoped: false)
+                await stack.policy.failProbesAfterRouteFailure(.max)
+            case .underlayRoute:
+                try stack.model.failAdds(of: "128.0.0.0", error: ENETUNREACH, scoped: true)
                 await stack.policy.failProbesAfterRouteFailure(.max)
             }
             let lines = Mutex<[String]>([])
@@ -275,6 +278,10 @@ private struct Guest6FullTunnelTests {
             case .canary:
                 #expect(output.contains("route install failed, route: canary code: 51"))
                 #expect(!output.contains { $0.hasPrefix("undo failed") || $0.hasPrefix("stop failed") })
+            case .underlayRoute:
+                #expect(output.contains("route install failed, route: underlay ipv4 code: 51"))
+                #expect(output.contains("undo failed at step: blocking"))
+                #expect(output.contains("stop failed at step: stopBlocking"))
             case .tunnelRoute:
                 #expect(output.contains("route install failed, route: tunnel ipv4 code: 51"))
                 #expect(output.contains("undo failed at step: blocking"))

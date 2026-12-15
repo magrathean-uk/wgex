@@ -44,7 +44,15 @@ private struct ControllerRecoveryTests {
             try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         }
         #expect(harness.journal.snapshot().pendingSecretDeletions.isEmpty)
-        #expect(await harness.controller.status.protection == .unknown)
+        // M08-T19 R2 (DEC-165) rule 2: the incomplete teardown publishes failed with the measured protection. The empty
+        // anchor was committed and read back before the secret step failed, so the measurement is unprotected, the
+        // reference is already released, and the periodic retry is armed.
+        #expect(await harness.controller.status.phase == .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false))
+        #expect(await harness.controller.status.protection == .unprotected)
+        #expect(await harness.ports.policy == .disconnected)
+        #expect(harness.journal.snapshot().pfToken == nil)
+        #expect(await harness.controller.pendingTeardownProfileID == harness.profile.id)
+        #expect(await harness.controller.maintenanceState.retryAt != nil)
         await #expect(throws: (any Error).self) { _ = try await harness.store.loadBundle(profileID: harness.profile.id) }
         await harness.controller.cancelBackgroundWork()
         let replacement = try harness.replacementController()

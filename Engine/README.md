@@ -19,7 +19,8 @@ imports as the Clang module `CWGEXEngine`.
 | `go/cabi/` | C-facing layer shared by the bridge and test support: handle registry (the only global), process settings, `wgex_create_params` decoding, callback trampolines |
 | `go/engine/` | `Engine` (device, tun, SwitchBind, UAPI validation, public statistics, health events, callback dispatcher) and the memory governor |
 | `go/transport/` | `SwitchBind`, the only `conn.Bind` given to `device.NewDevice`, and the `udp` inner transport |
-| `go/tun/` | tun_kind 0 (NE utun descriptor), 1 (packet descriptor), 2 (root `utun` creation) and the iOS/tvOS utun descriptor scan |
+| `go/tun/` | tun_kind 0 (NE utun descriptor, Apple only), 1 (packet descriptor, darwin and Linux), 2 (root `utun` on macOS, `/dev/net/tun` on Linux, Wintun on Windows) and the iOS/tvOS utun descriptor scan |
+| `go/internal/sockbind/` | Per-OS interface binding for engine and resolver sockets: `IP_BOUND_IF`/`IPV6_BOUND_IF` (darwin, ios), `SO_BINDTODEVICE` (Linux), `IP_UNICAST_IF`/`IPV6_UNICAST_IF` (Windows) |
 | `go/resolver/` | UnderlayResolver DNS client behind `wgex_resolve` |
 | `go/internal/abicheck/` | Header-versus-`//export` comparison used by the bridge and test-support tests |
 | `go/testsupport/` | `//go:build wgextest` only: `wgex_test_*` exports (netstack pairs, packet-descriptor echo), header `wgex_test.h`, module `CWGEXEngineTest` |
@@ -38,7 +39,7 @@ differ, and every packaged slice exports exactly those 18 symbols.
 | Function | Behaviour |
 |---|---|
 | `wgex_configure_process` | Memory limit, GC percent, queue profile (256-deep queues and pools under `GOOS=ios`; constants on macOS). Applied at once, only before the first `wgex_create`; an identical repeat returns `WGEX_OK`, different values or a call after a create return `WGEX_ESTATE`. |
-| `wgex_create` | `tun_kind` 0: NE utun descriptor through `tun.CreateTUNFromFile`, `mtu` must be 0 (`WGEX_EINVAL` otherwise). 1: packet descriptor (`tun/packetfd.go`). 2: `tun.CreateTUN` (root; not exercised by tests). The descriptor is duplicated and set non-blocking; the caller keeps its own. `transport_json` NULL or `{"kind":"udp"}`; anything else `WGEX_EINVAL`. The device starts down. |
+| `wgex_create` | `tun_kind` 0: NE utun descriptor through `tun.CreateTUNFromFile`, `mtu` must be 0 (`WGEX_EINVAL` otherwise). 1: packet descriptor (`tun/packetfd_unix.go`). 2: `tun.CreateTUN` (root; not exercised by tests). The descriptor is duplicated and set non-blocking; the caller keeps its own. `transport_json` NULL or `{"kind":"udp"}`; anything else `WGEX_EINVAL`. The device starts down. |
 | `wgex_set_config` | Full replace: the document must contain `private_key`, `listen_port`, `replace_peers=true` and only known keys (`WGEX_EINVAL` before wireguard-go sees it). Read through a `bytes.Reader` over the caller's memory, never a Go string in WGEX code. On an `IpcSetOperation` failure the last good document is re-applied (`WGEX_ECONFIG`, device running); with no good document, or if re-applying fails, the device is closed and only `wgex_destroy` remains useful. The engine's copy of the last good document is wiped when superseded and on destroy. |
 | `wgex_update_endpoints` | Only `public_key`, `update_only=true` (directly after each key) and one literal `endpoint`; sessions are kept. |
 | `wgex_up`, `wgex_down` | `device.Up` / `device.Down`. |
@@ -50,7 +51,7 @@ differ, and every packaged slice exports exactly those 18 symbols.
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
 | `wgex_free_os_memory` | `debug.FreeOSMemory`. |
-| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound with `IP_BOUND_IF` / `IPV6_BOUND_IF` (0 = unbound), 2 s per attempt, servers tried in order. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
+| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
@@ -239,12 +240,34 @@ go vet ./... && staticcheck ./... && govulncheck ./...   # also with -tags wgext
 | RT-12 | `engine`: a bump stuck in its retry wait (bad interface index) is cancelled by destroy well inside 100 ms. |
 | RT-07 | `engine`: statistics of a live engine with private and preshared keys contain neither; `FuzzPublicStatsNoSecrets` fuzzes the `IpcGet` parser. |
 | RT-03 (Go) | `engine`: three rejected documents (bad allowed IP, port in use, keepalive out of range) restore the previous configuration and the pair keeps passing traffic. |
-| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to `lo0` keeps traffic flowing. |
+| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to the loopback interface keeps traffic flowing. |
 | Health | Tracker unit tests; live pairs emit `handshakeCompleted` and `rx`; a vanished peer yields `txWithoutRx` windows 1 and 2. |
 | Callbacks | Destroy drains in-flight callbacks; destroy from inside a Go or C callback does not deadlock. |
 | P1-19 | Packet-descriptor echo through a socketpair; two engines over packet descriptors carry IP packets; tun_kind 0 with non-zero MTU returns `WGEX_EINVAL`. |
-| Resolver | Loopback DNS stub: A/AAAA, TCP fallback on truncation, NXDOMAIN/NODATA/SERVFAIL, silent-server fallback, `lo0`-bound and bad-index sockets, malformed responses (fuzzed). |
+| Resolver | Loopback DNS stub: A/AAAA, TCP fallback on truncation, NXDOMAIN/NODATA/SERVFAIL, silent-server fallback, loopback-bound and bad-index sockets, malformed responses (fuzzed). |
 | ABI | Header versus `//export` names for both headers; `nm` of every packaged slice in the evidence. |
+| P01 portable | `engine/e2e_test.go`: two engines on netstack tuns over real loopback UDP, handshake, then ICMP and UDP echo in both directions; runs unchanged on macOS, Linux and Windows. |
+
+### Linux and Windows (P01)
+
+The same suites run on Linux and Windows with nothing beyond Go installed;
+`internal/testkeys` generates run-time identities where the fixture keys are
+not present (build boxes never receive `*.key` files). Without a C compiler
+cgo is off and `bridge/`, `cabi/` and `testsupport/` (the C ABI) are skipped;
+everything else builds and passes. Linux with a C compiler builds and tests
+the C ABI as well, including `-race`, `-tags wgextest` and `-tags wgexcabitest`.
+
+```sh
+cd Engine/go
+go vet ./...
+go test ./...
+```
+
+Darwin only, by nature: tun_kind 0 (a NetworkExtension utun descriptor) and
+the utun descriptor scan behind `wgex_find_utun_fd`. tun_kind 1 (packet
+descriptor) has no Windows form, as Windows has no datagram socketpairs.
+tun_kind 2 on Linux and Windows needs CAP_NET_ADMIN or administrator rights
+(and `wintun.dll`), so it is validated but not created in tests.
 
 ## Linking
 

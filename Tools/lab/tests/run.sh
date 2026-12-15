@@ -22,11 +22,15 @@ if ((${#removed[@]})); then
 fi
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
+# macOS can supply /var/.../ with a trailing slash. Use the physical path for
+# fixture state so checks against resolved output paths agree.
+TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+export TMPDIR
 # shellcheck source=Config/Scripts/lib.sh
 source "$root/Config/Scripts/lib.sh"
 configure_caches
 build="$(build_root)"
-swift test --package-path Tools/leakprobe --scratch-path "$build/spm/leakprobe" --cache-path "$(dependency_cache)/swiftpm"
+swift test -j "$WGEX_JOBS" --package-path Tools/leakprobe --scratch-path "$build/spm/leakprobe" --cache-path "$(dependency_cache)/swiftpm"
 mkdir -p "$build/lab-tools"
 xcrun --sdk macosx clang -mmacosx-version-min=26.0 -std=c11 -D WGEX_LAB_BUILD -Wall -Wextra -Werror Tools/lab/tart/guest/foreign-utun.c -o "$build/lab-tools/foreign-utun"
 # The fixture refuses on this host (no root, no hypervisor) before it opens any control socket, and its guard checks

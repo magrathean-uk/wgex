@@ -161,7 +161,10 @@ private struct UninstallTests {
         #expect(harness.trace.calls.dropFirst(mark).allSatisfy { call in !Self.networkCalls.contains { call.hasPrefix($0) } })
         let second = CompositionFixture(harness: harness, controller: relaunched)
         try await second.connect()
-        #expect(try await Self.telemetry(second).uninstall == UninstallProgress(completed: true, purgeState: false, pendingStep: nil))
+        // A restart is not evidence of a fresh registration.
+        #expect(try await Self.telemetry(second).uninstall == UninstallProgress(
+            completed: true, purgeState: false, pendingStep: nil, relaunched: false,
+        ))
         #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(
             .uninstallFailed(step: .admission),
         ))
@@ -176,6 +179,8 @@ private struct UninstallTests {
     func `a crash mid-uninstall is refused at the next launch and the retry resumes and finishes`() async throws {
         let fixture = try await Self.active()
         let harness = fixture.harness
+        var settings = MacGlobalSettings.defaults; settings.allowLAN = true
+        #expect(try await fixture.call(.setGlobalSettings(settings)) == .ok)
         await Self.failOnce(.daemonSecrets, in: harness.controller)
         #expect(try await fixture.call(.uninstall(purgeState: true)) == .error(.uninstallFailed(step: .daemonSecrets)))
         let mark = harness.trace.calls.count
@@ -195,8 +200,9 @@ private struct UninstallTests {
         #expect(try await second.call(.performSecureInstall) == .error(.uninstallFailed(step: .admission)))
         #expect(try await second.call(.uninstall(purgeState: false)) == .ok)
         let record = try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall
-        #expect(record?.completed == true && record?.purgeState == true) // The purge asked first is never dropped.
-        #expect(Self.stateFiles(harness) == ["journal.json"] || Self.stateFiles(harness) == ["journal.json", "journal.log"])
+        #expect(record?.completed == true && record?.purgeState == false)
+        #expect(!record!.finished.contains(.purgeState))
+        #expect(harness.journal.snapshot().settings.allowLAN)
     }
 
     @Test
@@ -456,5 +462,127 @@ private struct UninstallKeyStore: TunnelSecretStoring {
             throw next
         }
         try await base.removeWrappingKey()
+    }
+}
+
+/// The GUI keep-data proof's defect A (2 Dec 2026): which launch a verified Secure Install read ends the fence in.
+private struct UninstallReinstallTests {
+    /// A status read is not evidence of a new registration.
+    @Test
+    func `a restart remains fenced after verified status until an explicit Secure Install`() async throws {
+        let fixture = try await UninstallTests.active()
+        let harness = fixture.harness
+        #expect(try await fixture.call(.uninstall(purgeState: false)) == .ok)
+        let relaunched = try harness.replacementController()
+        let second = CompositionFixture(harness: harness, controller: relaunched)
+        try await second.connect()
+        #expect(try await UninstallTests.telemetry(second).uninstall == UninstallProgress(
+            completed: true, purgeState: false, pendingStep: nil, relaunched: false,
+        ))
+        guard case let .secureInstall(report) = try await second.call(.secureInstallStatus), report.state == .verified else {
+            throw HostTestError.injected
+        }
+        #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall != nil)
+        #expect(try await UninstallTests.telemetry(second).uninstall?.completed == true)
+        #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(.uninstallFailed(step: .admission)))
+        guard case .secureInstall = try await second.call(.performSecureInstall) else { throw HostTestError.injected }
+        #expect(try await UninstallTests.telemetry(second).uninstall == nil)
+        #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
+    }
+
+    @Test
+    func `replacing a file with the same bytes and timestamps changes its identity`() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archiveFile = root.appendingPathComponent("original")
+        let installed = root.appendingPathComponent("daemon")
+        try Data("same build".utf8).write(to: archiveFile)
+        try FileManager.default.copyItem(at: archiveFile, to: installed)
+        let first = try #require(DaemonExecutableIdentity.file(at: installed))
+        // Keep the old inode allocated, as when replacing an installed application bundle.
+        try FileManager.default.moveItem(at: installed, to: root.appendingPathComponent("old"))
+        try FileManager.default.copyItem(at: archiveFile, to: installed)
+        let second = try #require(DaemonExecutableIdentity.file(at: installed))
+        #expect(first != second)
+        #expect(first == DaemonExecutableIdentity.file(at: root.appendingPathComponent("old")).map {
+            DaemonExecutableIdentity(path: first.path, device: $0.device, inode: $0.inode, created: $0.created, modified: $0.modified)
+        })
+    }
+
+    @Test(arguments: [false, true])
+    func `a replaced executable clears a completed keep or purge marker`(purge: Bool) async throws {
+        let old = DaemonExecutableIdentity(path: "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon", device: 1, inode: 10,
+                                           created: Date(timeIntervalSince1970: 1), modified: Date(timeIntervalSince1970: 1))
+        let replacement = DaemonExecutableIdentity(path: old.path, device: 1, inode: 11, created: old.created, modified: old.modified)
+        let harness = try ControllerHarness(executableIdentity: old)
+        let first = CompositionFixture(harness: harness)
+        try await first.connect()
+        #expect(try await first.call(.uninstall(purgeState: purge)) == .ok)
+        #expect(harness.journal.snapshot().uninstall?.executableIdentity == old)
+        let restarted = try harness.replacementController(executableIdentity: old)
+        #expect(await restarted.uninstallFenced)
+        #expect(await restarted.uninstallProgress?.relaunched == false)
+        let reinstalled = try harness.replacementController(executableIdentity: replacement)
+        #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall == nil)
+        #expect(await !reinstalled.uninstallFenced)
+        #expect(await reinstalled.uninstallProgress == UninstallProgress(completed: true, purgeState: purge, pendingStep: nil, relaunched: true))
+        let second = CompositionFixture(harness: harness, controller: reinstalled)
+        try await second.connect()
+        #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
+    }
+
+    /// The CLI's uninstall: the daemon that ran it stays fenced through a verified read, so the app can still finish it.
+    @Test
+    func `the daemon that ran the uninstall stays fenced through a verified Secure Install read`() async throws {
+        let fixture = try await UninstallTests.active()
+        let harness = fixture.harness
+        #expect(try await fixture.call(.uninstall(purgeState: false)) == .ok)
+        guard case .secureInstall = try await fixture.call(.secureInstallStatus) else { throw HostTestError.injected }
+        #expect(try await UninstallTests.telemetry(fixture).uninstall == UninstallProgress(
+            completed: true, purgeState: false, pendingStep: nil, relaunched: false,
+        ))
+        #expect(try await fixture.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(
+            .uninstallFailed(step: .admission),
+        ))
+    }
+
+    /// A relaunch whose install still needs attention (the wrapping key went with the uninstall) stays fenced until the
+    /// Secure Install perform; one interrupted part-way stays fenced whatever the install reads.
+    @Test
+    func `a relaunch stays fenced while Secure Install needs attention or the uninstall is unfinished`() async throws {
+        let fixture = try await UninstallTests.active()
+        let harness = fixture.harness
+        #expect(try await fixture.call(.uninstall(purgeState: false)) == .ok)
+        let unverified = try harness.replacementController(secureInstall: KeyMissingSecureInstall())
+        let second = CompositionFixture(harness: harness, controller: unverified)
+        try await second.connect()
+        guard case let .secureInstall(report) = try await second.call(.secureInstallStatus),
+              report.state == .needsAttention(.wrappingKeyUnavailable) else { throw HostTestError.injected }
+        #expect(try await UninstallTests.telemetry(second).uninstall?.completed == true)
+        #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(
+            .uninstallFailed(step: .admission),
+        ))
+
+        let crashed = try await UninstallTests.active()
+        await UninstallTests.failOnce(.daemonSecrets, in: crashed.harness.controller)
+        #expect(try await crashed.call(.uninstall(purgeState: false)) == .error(.uninstallFailed(step: .daemonSecrets)))
+        let third = try CompositionFixture(harness: crashed.harness, controller: crashed.harness.replacementController())
+        try await third.connect()
+        guard case .secureInstall = try await third.call(.secureInstallStatus) else { throw HostTestError.injected }
+        #expect(try await UninstallTests.telemetry(third).uninstall?.pendingStep == .daemonSecrets)
+    }
+}
+
+/// A relaunched daemon whose wrapping key went with the uninstall: the install reads as needing Secure Install.
+private struct KeyMissingSecureInstall: SecureInstallChecking {
+    func status() -> SecureInstallReport {
+        var report = VerifiedSecureInstall().status()
+        report.state = .needsAttention(.wrappingKeyUnavailable)
+        return report
+    }
+
+    func perform() -> SecureInstallReport {
+        status()
     }
 }

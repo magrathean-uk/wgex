@@ -36,8 +36,12 @@ public actor DaemonClient: TunnelBackend {
     package var stopped = false
     package var epoch = 0
     private var connectionTask: Task<HelloReply, any Error>?
+    /// M04-T38: the in-flight `connectionTask` takes connection setup's status read (`observing`).
+    private var connectionTaskObserves = false
     package var reconnectTask: Task<Void, Never>?
     package var pendingIntent = UUID()
+    /// M04-T37 fix round 1: the unregister lease the daemon last granted, on the connection that granted it.
+    package var unregisterLease: UnregisterLease?
     package var surfaceVisible = true
     package var stalenessTask: Task<Void, Never>?
     private var eventPump: OrderedEventPump?
@@ -82,12 +86,21 @@ public actor DaemonClient: TunnelBackend {
 
     /// `observing: false` leaves the first status read to the caller, so connection setup spends no sequence number the caller
     /// would never see (DEC-011, M03-T01).
+    /// M04-T38: a caller that takes no status read (the app's guarded stop) waits for an in-flight observing attempt (a
+    /// reconnect) but never inherits its failure: when it failed, and the client was not stopped, the caller connects on its
+    /// own, so a failed status read never stops a request the daemon can serve.
     package func connect(observing: Bool) async throws -> HelloReply {
-        if connected, let lastHello {
-            return lastHello
-        }
-        if let connectionTask {
-            return try await connectionTask.value
+        while true {
+            if connected, let lastHello {
+                return lastHello
+            }
+            guard let inFlight = connectionTask else { break }
+            guard !observing, connectionTaskObserves else { return try await inFlight.value }
+            do { return try await inFlight.value } catch where !stopped {
+                if connectionTask == inFlight {
+                    connectionTask = nil
+                }
+            }
         }
         stopped = false
         labLog("connecting")
@@ -95,14 +108,16 @@ public actor DaemonClient: TunnelBackend {
         let attemptEpoch = epoch
         let task = Task { try await self.establish(epoch: attemptEpoch, observing: observing) }
         connectionTask = task
+        connectionTaskObserves = observing
+        // Only this attempt's own state: a caller that replaced a failed attempt (above), or a later epoch, owns its own.
         defer {
-            if epoch == attemptEpoch {
+            if connectionTask == task {
                 connectionTask = nil
             }
         }
         do { return try await task.value }
         catch {
-            if epoch == attemptEpoch {
+            if connectionTask == task {
                 publishConnection(.disconnected(lastError: DaemonConnectionFailure(error)))
             }
             throw error
@@ -133,8 +148,12 @@ public actor DaemonClient: TunnelBackend {
 
     package func exchange(
         _ request: Request, authorization: Data? = nil, expectedGeneration: Generation? = nil, secrets: Data? = nil,
+        unlessCutoverArmed: Bool = false, onlyCutoverTrial: UUID? = nil,
     ) async throws -> Reply {
-        let envelope = try Envelope(authorization: authorization, expectedGeneration: expectedGeneration, body: request).encoded()
+        let envelope = try Envelope(
+            authorization: authorization, expectedGeneration: expectedGeneration,
+            unlessCutoverArmed: unlessCutoverArmed ? true : nil, onlyCutoverTrial: onlyCutoverTrial, body: request,
+        ).encoded()
         let requestEpoch = epoch
         let reply: Reply
         do { reply = try await WireCodec.decode(Reply.self, from: transport.send(envelope, secrets: secrets)) }
@@ -155,6 +174,16 @@ public actor DaemonClient: TunnelBackend {
 
     /// Conflicts require explicit refreshRevision; unknown outcomes refresh before a later save.
     public func install(_ profile: TunnelProfile) async throws(TunnelError) {
+        let document = daemonDocument(profile)
+        do {
+            try await installDocument(document)
+            daemonDocuments[profile.id] = document
+        } catch DaemonError.tunnel(.revisionConflict) {
+            conflictedProfiles.insert(profile.id); throw .revisionConflict
+        } catch { throw Self.map(error) }
+    }
+
+    private func daemonDocument(_ profile: TunnelProfile) -> TunnelProfile {
         var document = profile
         let bindings = secretReferences[profile.id]
         document.secrets = SecretReferences(
@@ -175,12 +204,7 @@ public actor DaemonClient: TunnelBackend {
             }),
         )
         document.original = nil
-        do {
-            try await installDocument(document)
-            daemonDocuments[profile.id] = document
-        } catch DaemonError.tunnel(.revisionConflict) {
-            conflictedProfiles.insert(profile.id); throw .revisionConflict
-        } catch { throw Self.map(error) }
+        return document
     }
 
     public func remove(_ id: UUID, purgeSecrets: Bool) async throws(TunnelError) {
@@ -452,5 +476,120 @@ public extension DaemonClient {
             .setStartBeforeLoginIntent(profileID: id, enabled: enabled),
             secrets: secrets.isEmpty ? nil : secrets,
         ) else { throw DaemonError.malformedMessage }
+    }
+}
+
+/// M04-T37: the app's requests that would end an armed cutover trial. The daemon refuses them with
+/// `DaemonError.cutoverArmed` while a trial is armed, with no state change, and the app then asks the user. The CLI never
+/// sends them: its stops stay unconditional.
+public extension DaemonClient {
+    /// Stops the current intent unless a cutover trial is armed.
+    func stopCurrentUnlessCutoverArmed() async throws {
+        pendingIntent = UUID()
+        try await readyForGuardedRequest()
+        _ = try await exchange(.stopCurrent(reason: .userRequested), unlessCutoverArmed: true)
+    }
+
+    /// Disarms on-demand, stopping the profile if it is intended, unless a cutover trial is armed for it.
+    func disarmOnDemandUnlessCutoverArmed(_ id: UUID) async throws {
+        try await readyForGuardedRequest()
+        guard case .ok = try await exchange(.disarmOnDemand(profileID: id), unlessCutoverArmed: true) else {
+            throw DaemonError.malformedMessage
+        }
+    }
+
+    /// Before the app unregisters the daemon (Register Again): refused while a trial is armed; once granted, a cutover start
+    /// is refused for `seconds` or until this daemon exits. Sent only on a live connection: a daemon this client cannot
+    /// reach answers `disconnected`, and the app then reads status. An older daemon answers `malformedMessage`. The grant is
+    /// kept with its connection for ``holdsUnregisterLease()``.
+    func quiesceForUnregister(seconds: Int = 15) async throws {
+        guard connected else { throw DaemonError.disconnected }
+        unregisterLease = nil
+        let connection = epoch
+        // Measured before the request: the daemon's lease ends no earlier than this.
+        let ends = clock.now() + TimeInterval(seconds)
+        guard case .ok = try await exchange(.quiesceForUnregister(seconds: seconds), on: connection) else {
+            throw DaemonError.malformedMessage
+        }
+        unregisterLease = UnregisterLease(connection: connection, seconds: seconds, ends: ends)
+    }
+
+    /// M04-T37 fix round 1: just before the unregister. True only while the lease is still held by the daemon that granted
+    /// it: unexpired, on the same connection (no restart or reconnect since), and renewed there now, which a trial armed
+    /// since would refuse. False means ask for the lease again.
+    func holdsUnregisterLease() async -> Bool {
+        guard let lease = unregisterLease, connected, epoch == lease.connection, clock.now() < lease.ends else { return false }
+        do { try await quiesceForUnregister(seconds: lease.seconds) } catch { return false }
+        return unregisterLease?.connection == lease.connection
+    }
+
+    /// Ends the armed trial `trial` explicitly (`abortCutover` naming it), after the user chose End Trial on it. The daemon
+    /// refuses with `cutoverTrialChanged` when that trial was confirmed, replaced or is gone.
+    func endCutoverTrial(_ trial: UUID) async throws {
+        pendingIntent = UUID()
+        try await readyForGuardedRequest()
+        guard case .ok = try await exchange(.abortCutover, onlyCutoverTrial: trial) else { throw DaemonError.malformedMessage }
+    }
+
+    /// M04-T37 fix round 1: the app's guarded requests connect without connection setup's status read, so a failed read
+    /// never stops a Disconnect or Cancel the daemon could serve; the daemon itself refuses them while a trial is armed.
+    /// M04-T38: nor does the failed read of an observing reconnect in flight; the request connects on its own after it.
+    private func readyForGuardedRequest() async throws {
+        if !connected {
+            _ = try await connect(observing: false)
+        }
+        try await ready()
+    }
+}
+
+/// M04-T37 fix round 1: an unregister lease the daemon granted on one connection (``DaemonClient/epoch``).
+package struct UnregisterLease: Sendable, Equatable {
+    package let connection: Int
+    package let seconds: Int
+    /// The client clock's end of the lease, measured before the request was sent.
+    package let ends: TimeInterval
+}
+
+/// M04-T34: the recovery install after a reinstall, tied to one verified connection.
+public extension DaemonClient {
+    /// M04-T34 (a reinstall after an uninstall that kept the tunnels): sends `profile` only while the daemon has no
+    /// registration of it, and only on `connection` (see `verifiedConnection`). Nothing here reconnects and the install
+    /// expects no revision, so neither a replacement daemon nor a registration installed meanwhile is ever written. True
+    /// when it was installed; false when the daemon has it.
+    func installMissing(_ profile: TunnelProfile, onConnection connection: Int) async throws -> Bool {
+        guard case let .profileRevision(current) = try await exchange(.profileRevision(profile.id), on: connection) else {
+            throw DaemonError.malformedMessage
+        }
+        guard current == nil else { return false }
+        // A cached revision of the registration the daemon lost would turn the next save into a conflict.
+        revisions[profile.id] = nil; conflictedProfiles.remove(profile.id)
+        let document = daemonDocument(profile)
+        switch try await exchange(.installProfileCAS(document, expectedRevision: nil), on: connection) {
+        case let .profileRevision(revision?):
+            revisions[profile.id] = revision
+            daemonDocuments[profile.id] = document
+            return true
+        case .profileRevisionConflict: return false // Installed meanwhile; it is left as it is.
+        default: throw DaemonError.malformedMessage
+        }
+    }
+
+    /// M04-T34: reads the secure install on the current connection only. The connection it verified, or nil when the
+    /// daemon is not connected or not verified; a recovery pass is tied to it.
+    func verifiedConnection() async throws -> Int? {
+        guard connected else { return nil }
+        let connection = epoch
+        guard case let .secureInstall(report) = try await exchange(.secureInstallStatus, on: connection) else {
+            throw DaemonError.malformedMessage
+        }
+        return report.state == .verified ? connection : nil
+    }
+
+    /// One exchange on `connection`, never on a reconnected one.
+    private func exchange(_ request: Request, on connection: Int) async throws -> Reply {
+        guard connected, epoch == connection else { throw DaemonError.disconnected }
+        let reply = try await exchange(request)
+        guard connected, epoch == connection else { throw DaemonError.disconnected }
+        return reply
     }
 }

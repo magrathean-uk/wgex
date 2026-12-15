@@ -31,6 +31,7 @@
                     throw error
                 }
                 if self.secureInstall == .verified {
+                    await self.daemonHooks.daemonReady?()
                     await self.completeOnboarding()
                 }
             }
@@ -174,6 +175,13 @@
         /// Stops the tunnel being deleted (an armed one is disarmed, which also stops it) and waits for the service to report
         /// it idle. False, with the reason in `operationMessage`, when it could not be stopped in time.
         private func deactivateBeforeDeletion(_ profile: TunnelProfile, wait: MacIdleWait) async -> Bool {
+            // The stop below ends an armed cutover trial (M04-T34), so it is asked first; one armed since the last report is
+            // the service's refusal of the disarm or the stop (M04-T37).
+            let stopping = status.phase.generation != nil || connectionRequestInFlight
+            if stopping, await !admitsReportedTrial() {
+                operationMessage = operationMessage ?? MacStrings.trialRunning
+                return false
+            }
             busy = true
             operationMessage = nil
             requestedProfileID = nil
@@ -181,13 +189,24 @@
             defer { pendingAction = nil; busy = false }
             do {
                 if isOnDemandArmed(profile.id) {
-                    try await operations.disarmOnDemand(profile.id)
+                    let guarded = daemonHooks.disarmOnDemandUnlessTrial.map { disarm in { try await disarm(profile.id) } }
+                    guard try await stopAskingAboutTrial(applies: false, guarded: guarded, unguarded: {
+                        try await self.operations.disarmOnDemand(profile.id)
+                    }) else {
+                        operationMessage = operationMessage ?? MacStrings.trialRunning
+                        return false
+                    }
                 }
-                if status.phase.generation != nil || connectionRequestInFlight {
-                    if let stop = daemonHooks.stopCurrent {
-                        try await stop()
-                    } else {
-                        try await backend.stop(profile.id)
+                if stopping {
+                    guard try await stopAskingAboutTrial(applies: false, guarded: daemonHooks.stopCurrentUnlessTrial, unguarded: {
+                        if let stop = self.daemonHooks.stopCurrent {
+                            try await stop()
+                        } else {
+                            try await self.backend.stop(profile.id)
+                        }
+                    }) else {
+                        operationMessage = operationMessage ?? MacStrings.trialRunning
+                        return false
                     }
                 }
             } catch {

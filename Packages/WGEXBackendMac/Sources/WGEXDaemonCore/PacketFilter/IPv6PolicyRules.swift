@@ -6,7 +6,7 @@ package enum IPv6PolicyRules {
     package static func underlays(_ rules: [PFRule], primary: PFInterface, ipv6: PFInterface?) -> [PFRule] {
         guard let ipv6, ipv6 != primary else { return rules }
         return rules.flatMap { original in
-            guard original.interface == primary, original.family != .ipv4 else { return [original] }
+            guard !original.preserveInterface, original.interface == primary, original.family != .ipv4 else { return [original] }
             var v6 = original; v6.interface = ipv6; v6.family = .ipv6
             // An interface-address selector follows the rule to the IPv6 underlay.
             if v6.source == .interfaceAddress(primary) {

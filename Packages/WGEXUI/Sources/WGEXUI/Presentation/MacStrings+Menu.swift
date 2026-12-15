@@ -26,6 +26,13 @@ public nonisolated extension MacStrings {
     static let menuHandshake = "Handshake"
     static let menuKillSwitch = "Kill Switch"
     static let menuKillSwitchOn = "On"
+    static let endTrialTitle = "End the Cutover Trial?"
+    static let endTrialKeep = "Keep Trial"
+    static let endTrialConfirm = "End Trial"
+    static let trialRunning = "A cutover trial is running. Keep this tunnel with wgex cutover confirm, or end the trial with wgex cutover abort."
+    static let trialChanged = "The cutover trial changed before it could be ended, so nothing was stopped. Check its state, then try again."
+    static let registerAgainUnreachedTitle = "Register WGEX Again?"
+    static let registerAgainUnreachedWarning = "WGEX cannot reach its service. If a cutover trial is armed, registering again rolls it back."
 
     static func menuStatus(_ value: String) -> String {
         "Status: \(value)"
@@ -33,6 +40,18 @@ public nonisolated extension MacStrings {
 
     static func menuUnprotected(_ remaining: TimeInterval) -> String {
         "Unprotected for \(UIFormat.countdown(remaining))"
+    }
+
+    /// The armed trial's line under the status line (M04-T34).
+    static func menuCutoverTrial(until deadline: Date) -> String {
+        "Cutover trial: confirm by \(deadline.formatted(date: .omitted, time: .shortened))"
+    }
+
+    /// Why ending the trial is asked first: the rollback restores the network from before the trial, without the tunnel.
+    static func endTrialWarning(until deadline: Date?) -> String {
+        let window = deadline.map { " until \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+        return "This tunnel is on trial\(window). Ending the trial now rolls the network back to how it was before the trial: "
+            + "the tunnel goes down and traffic leaves without it. To keep the tunnel, run wgex cutover confirm."
     }
 
     static func menuDetail(_ label: String, _ value: String) -> String {

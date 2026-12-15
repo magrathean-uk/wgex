@@ -52,6 +52,27 @@ private struct ProfileRegistryTests {
         }
     }
 
+    @Test
+    func `registration refuses the reserved legacy mark id before storing anything`() async throws {
+        let harness = try ControllerHarness()
+        let reserved = harness.profile.importedCopy(id: TunnelProfile.reservedID, macOptions: harness.profile.macOptions)
+        #expect(PendingTeardownRecord(profileID: reserved.id, dnsGenerations: []).profileID == nil)
+        await #expect(throws: DaemonFailure.registryInvalidProfile) {
+            try await harness.registry.installProfile(reserved, expectedRevision: nil, connectionUID: ControllerHarness.uid)
+        }
+        #expect(try harness.directory.directory("profiles").filenames().isEmpty)
+    }
+
+    @Test
+    func `an ordinary profile still registers beside the reserved id refusal`() async throws {
+        let harness = try ControllerHarness()
+        let revision = try await harness.registry.installProfile(
+            harness.profile, expectedRevision: nil, connectionUID: ControllerHarness.uid,
+        )
+        #expect(revision == 1)
+        #expect(try await harness.registry.profile(harness.profile.id, connectionUID: ControllerHarness.uid).revision == 1)
+    }
+
     @Test(arguments: [false, true])
     func `removal retires profile before optional secret purge`(purge: Bool) async throws {
         let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()

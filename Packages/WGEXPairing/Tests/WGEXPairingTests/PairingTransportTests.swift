@@ -16,13 +16,13 @@ private struct PairingTransportTests {
 
     @Test
     func `drop and delay cannot keep an expired session alive`() async throws {
-        let rig = try PairingRig.make()
+        let rig = try await PairingRig.make()
         await rig.senderWire.setHook { _ in .drop }
         try await rig.start()
         let blocked = Task { try await rig.tv.advance() }
         rig.clock.advance(by: .seconds(120))
         await expectPairingError(.expired) { try await blocked.value }
-        #expect(await rig.sink.stored == 0); #expect(await rig.advertisement.stops == 1)
+        #expect(await rig.sink.stores == 0); #expect(await rig.advertisement.stops == 1)
     }
 
     @Test
@@ -43,6 +43,21 @@ private struct PairingTransportTests {
         await expectPairingError(.closed) { _ = try await fourth.receive() }
     }
 
+    @Test(arguments: [65535, 65536, 65537])
+    func `frame cap boundary and overflow closes endpoint`(length: Int) async throws {
+        let body = Data(repeating: 42, count: length)
+        let (first, second) = InMemoryPairingTransport.pair()
+        if length <= 65536 {
+            #expect(try PairingFrame.decode(PairingFrame.encode(body)) == body)
+            try await first.send(body); #expect(try await second.receive() == body)
+        } else {
+            await expectPairingError(.frameOverflow) { try await first.send(body) }
+            await expectPairingError(.closed) { try await first.send(Data([1])) }
+            await expectPairingError(.closed) { _ = try await second.receive() }
+        }
+        await first.close()
+    }
+
     @Test
     func `task cancellation unblocks transport receive`() async throws {
         let (first, second) = InMemoryPairingTransport.pair()
@@ -55,13 +70,13 @@ private struct PairingTransportTests {
 
     @Test
     func `cancelling a pending actor operation produces a typed error`() async throws {
-        let rig = try PairingRig.make()
+        let rig = try await PairingRig.make()
         try await rig.tv.start(transport: rig.tvWire)
         let pending = Task { try await rig.tv.advance() }
         pending.cancel()
         await expectPairingError(.cancelled) { try await pending.value }
         #expect(await rig.tv.state == .cancelled)
-        #expect(await rig.sink.stored == 0)
+        #expect(await rig.sink.stores == 0)
         await rig.tv.cancel()
     }
 

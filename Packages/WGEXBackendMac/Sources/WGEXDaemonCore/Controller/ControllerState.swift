@@ -91,6 +91,13 @@ internal struct PendingBootStart {
 /// Launch identity retained by a live cutover across recovery.
 internal struct CutoverBookkeeping {
     internal let launchID: UUID = .init()
+    /// M04-T37: the end (operation clock) of the unregister lease `quiesceForUnregister` granted; `startCutover` is refused
+    /// until then. In this process only, so a restart never inherits it.
+    internal var unregisterLeaseEnds: Duration?
+    /// M04-T37 fix round 1: requests sent "unless a cutover trial is armed" in flight. Each passed its trial check, so a
+    /// trial is not armed under it until it ends (`startCutover` is refused meanwhile). In this process only: a restart ends
+    /// the requests too.
+    internal var guardedRequests = 0
 }
 
 /// A bounded startup stage ran out of its own budget. The controller has already published the measured state and

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+package controller
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
+)
+
+type maintenanceRebinder struct{ f *lifecycleFake }
+
+func (b maintenanceRebinder) Rebind(_ context.Context, _ ports.Resource, _, _ uint32) error {
+	return b.f.call("engine:rebind")
+}
+func maintenanceFixture(t *testing.T) (*Lifecycle, *Loop, *lifecycleFake, *Maintenance, MaintenanceRequest) {
+	t.Helper()
+	c, l, f, start := fixtureLifecycle(t)
+	if err := c.Start(context.Background(), start); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewMaintenance(c, maintenanceRebinder{f})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := *c.active
+	return c, l, f, m, MaintenanceRequest{Fence: r.Fence, Satisfied: true, InterfaceV4: 1, Routes: r.Routes, Resolver: r.Resolver, Filter: r.Filter}
+}
+func TestMaintenanceRebindAndReadback(t *testing.T) {
+	c, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	if err := m.Rebind(context.Background(), q, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Protected() {
+		t.Fatal("not protected")
+	}
+	p, due := m.Status()
+	if p != MaintenanceProtected || !due.IsZero() {
+		t.Fatal(p, due)
+	}
+	if !containsOrder(calls(f), []string{"journal:maintenance-block", "filter:block", "filter:observe", "journal:maintenance-rebind", "engine:rebind", "journal:maintenance-routes", "routes:apply", "journal:maintenance-resolver", "resolver:apply", "journal:maintenance-filter", "filter:apply", "journal:maintenance-verify", "engine:observe", "routes:observe", "resolver:observe", "filter:observe-connected"}) {
+		t.Fatal(calls(f))
+	}
+}
+func TestMaintenanceFailureRetryAndClassification(t *testing.T) {
+	for _, step := range []string{"engine:rebind", "routes:apply", "resolver:apply", "filter:apply", "engine:observe", "routes:observe", "resolver:observe", "filter:observe-connected"} {
+		t.Run(step, func(t *testing.T) {
+			c, l, f, m, q := maintenanceFixture(t)
+			defer l.Close()
+			f.fail = step
+			now := time.Unix(100, 0)
+			if err := m.Rebind(context.Background(), q, now); err == nil {
+				t.Fatal("missing error")
+			}
+			p, due := m.Status()
+			if c.Protected() || p != MaintenanceBlocked || !due.Equal(now.Add(5*time.Second)) {
+				t.Fatal(p, due)
+			}
+			if ran, err := m.Retry(context.Background(), now); ran || err != nil {
+				t.Fatal(ran, err)
+			}
+			f.fail = ""
+			if ran, err := m.Retry(context.Background(), due); !ran || err != nil {
+				t.Fatal(ran, err)
+			}
+			if !c.Protected() {
+				t.Fatal("retry did not restore protection")
+			}
+		})
+	}
+}
+func TestMaintenanceUnknownAndBackoff(t *testing.T) {
+	c, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	f.fail = "filter:observe"
+	now := time.Unix(100, 0)
+	for _, delay := range []time.Duration{5, 15, 60, 60} {
+		if err := m.Rebind(context.Background(), q, now); err == nil {
+			t.Fatal("missing error")
+		}
+		p, d := m.Status()
+		if p != MaintenanceUnknown || c.Protected() || !d.Equal(now.Add(delay*time.Second)) {
+			t.Fatal(p, d)
+		}
+		now = d
+	}
+}
+func TestMaintenanceUnavailableAndStale(t *testing.T) {
+	c, l, _, m, q := maintenanceFixture(t)
+	defer l.Close()
+	q.Satisfied = false
+	if err := m.Rebind(context.Background(), q, time.Now()); !errors.Is(err, ErrUnderlayUnavailable) {
+		t.Fatal(err)
+	}
+	if c.Protected() {
+		t.Fatal("protected on lost path")
+	}
+	q.Fence.Generation++
+	if err := m.Rebind(context.Background(), q, time.Now()); !errors.Is(err, ErrLifecycleStale) {
+		t.Fatal(err)
+	}
+}
+func TestMaintenanceCancelledEffect(t *testing.T) {
+	c, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	f.block = "engine:rebind"
+	f.started = make(chan struct{})
+	f.resume = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- m.Rebind(ctx, q, time.Now()) }()
+	<-f.started
+	cancel()
+	close(f.resume)
+	if err := <-result; err == nil {
+		t.Fatal("cancelled rebind succeeded")
+	}
+	if c.Protected() {
+		t.Fatal("cancelled rebind protected")
+	}
+	if containsOrder(calls(f), []string{"journal:maintenance-routes"}) {
+		t.Fatal("continued after cancellation")
+	}
+}
+
+func TestMaintenanceGenerationAdvance(t *testing.T) {
+	c, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	f.block = "engine:rebind"
+	f.started = make(chan struct{})
+	f.resume = make(chan struct{})
+	result := make(chan error, 1)
+	go func() { result <- m.Rebind(context.Background(), q, time.Now()) }()
+	<-f.started
+	if err := l.Do(context.Background(), func(s *Lane) { _, _ = s.Advance() }); err != nil {
+		t.Fatal(err)
+	}
+	close(f.resume)
+	if err := <-result; !errors.Is(err, ErrLifecycleStale) {
+		t.Fatal(err)
+	}
+	p, due := m.Status()
+	if c.Protected() || p != MaintenanceUnknown || !due.IsZero() {
+		t.Fatal(p, due)
+	}
+	if containsOrder(calls(f), []string{"journal:maintenance-routes"}) {
+		t.Fatal("stale operation continued")
+	}
+}

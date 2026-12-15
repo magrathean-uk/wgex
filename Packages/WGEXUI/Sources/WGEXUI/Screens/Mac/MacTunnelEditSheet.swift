@@ -149,8 +149,10 @@
         private var footer: some View {
             HStack(spacing: 8) {
                 if !session.isActive {
-                    Button(MacStrings.addServer) { model.addPeer() }
-                        .wgexControl(.editor, "addPeer", label: MacStrings.addServer).lineLimit(1)
+                    Button(MacStrings.newLink) { model.addPeer() }
+                        .wgexControl(.editor, "addPeer", label: MacStrings.newLink).lineLimit(1)
+                    Button(MacStrings.existingServer) { model.addPeer(intent: .existingServer) }
+                        .wgexControl(.editor, "addExistingPeer", label: MacStrings.existingServer).lineLimit(1)
                     Button(MacStrings.editAsText, action: showText)
                         .wgexControl(.editor, "editAsText", label: MacStrings.editAsText).lineLimit(1)
                         .disabled(!model.canEditAsText)
@@ -305,6 +307,8 @@
     package struct MacServerSection: View {
         @Bindable package var model: ProfileEditorModel
         package let peerID: UUID
+        @State private var copier = SecretCopyController()
+        @State private var confirmsPSKRotation = false
         /// Shown as "Server 1", "Server 2" when the tunnel has more than one server.
         package let number: Int?
 
@@ -340,8 +344,22 @@
                             commit: { try model.setPresharedKey($0, peerID: peerID) },
                         )
                     }
+                    if peer.wrappedValue.presharedReference != nil {
+                        Text(MacStrings.pskGuidance).font(.caption).foregroundStyle(MacDesign.label2)
+                        Text(MacStrings.serverPeerPublicKey(model.publicKey.base64)).font(.caption.monospaced()).textSelection(.enabled)
+                    }
                     HStack {
+                        Button(MacStrings.generatePSK) {
+                            if peer.wrappedValue.presharedReference != nil {
+                                confirmsPSKRotation = true
+                            } else {
+                                model.rotatePresharedKey(peerID: peerID)
+                            }
+                        }
+                        .wgexControl(.editor, "generatePSK", label: MacStrings.generatePSK)
                         if peer.wrappedValue.presharedReference != nil {
+                            Button(MacStrings.copyPSK) { copier.copy(model.presharedKeyForField(peerID: peerID)) }
+                                .wgexControl(.editor, "copyPSK", label: MacStrings.copyPSK)
                             Button(EditorStrings.clearPSK) { model.removePresharedKey(peerID: peerID) }
                                 .wgexControl(.editor, "clearPSK", label: EditorStrings.clearPSK).lineLimit(1)
                         }
@@ -351,6 +369,13 @@
                             // The destructive look has no fill: its text ends on the field column's right edge.
                             .padding(.trailing, -MacFieldRowMetrics.unfilledButtonInset)
                     }
+                }
+                .confirmationDialog(
+                    "The server must also receive the new preshared key, or this link will stop working.",
+                    isPresented: $confirmsPSKRotation, titleVisibility: .visible,
+                ) {
+                    Button(MacStrings.generatePSK) { model.rotatePresharedKey(peerID: peerID) }
+                    Button(MacStrings.cancel, role: .cancel) {}
                 }
             }
         }

@@ -16,6 +16,8 @@ internal struct UninstallRun {
     /// The newest underlay event seen while fenced, recorded with no policy work and applied when a fresh install clears
     /// the marker, so the next start binds the real interface (M05-T16).
     internal var underlay: UnderlayEvent?
+    /// Transient setup hint after a verified replacement, with no durable uninstall fence.
+    internal var reinstalled: UninstallProgress?
 }
 
 package extension TunnelController {
@@ -31,7 +33,15 @@ package extension TunnelController {
 
     /// The uninstall state `status` reports; nil when none was requested.
     var uninstallProgress: UninstallProgress? {
-        journal.snapshot().uninstall?.progress
+        reportedUninstall(journal.snapshot().uninstall)
+    }
+
+    /// `record` as `status` reports it, with whether this launch came after its completion.
+    func reportedUninstall(_ record: UninstallRecord?) -> UninstallProgress? {
+        if let record { return record.progress }
+        guard var progress = uninstallRun.reinstalled else { return nil }
+        progress.relaunched = true
+        return progress
     }
 
     /// Refuses every mutating request while the fence is up, with `uninstallFailed(.admission)`. A secure install is the
@@ -98,7 +108,7 @@ package extension TunnelController {
     func clearUninstallAfterFreshInstall() async throws -> Bool {
         guard let record = journal.snapshot().uninstall, record.completed, uninstallRun.task == nil else { return false }
         try journal.mutate(generation: nil) { $0.uninstall = nil }
-        uninstallRun.fenced = false
+        uninstallRun.fenced = false; uninstallRun.reinstalled = nil
         acceptingRequests = true
         publish()
         if let event = uninstallRun.underlay {
@@ -150,6 +160,7 @@ private extension TunnelController {
     /// what it applied; work that would enter the slot later meets the fence (`requireNoUninstall`).
     func beginUninstall(purgeState: Bool) async throws {
         uninstallRun.fenced = true
+        uninstallRun.reinstalled = nil
         acceptingRequests = false
         admissions.revokeAll(
             [.start, .manualStart, .cutover, .restart, .onDemandStart, .arm, .install, .bootEnable], DaemonFailure.uninstall(.admission),
@@ -162,8 +173,9 @@ private extension TunnelController {
             try await uninstallRun.stepHook?(.admission)
             try journal.mutate(generation: nil) { document in
                 var record = document.uninstall ?? UninstallRecord(purgeState: purgeState)
-                if purgeState, !record.purgeState {
-                    record.purgeState = true; record.completed = false
+                record.executableIdentity = executableIdentity
+                if record.purgeState != purgeState {
+                    record.purgeState = purgeState; record.completed = false
                 }
                 if !record.finished.contains(.admission) {
                     record.finished.insert(.admission, at: 0)
@@ -204,9 +216,10 @@ private extension TunnelController {
     /// and a bundle deletion there would run, and could fail, before the release. The storage steps after the release remove
     /// every secret and bundle.
     func uninstallStopTunnel() async throws {
-        try await rollbackCutoverForUninstall()
+        // M08-T19d: the trial rolled back here keeps its teardown mark; the uninstall's own steps finish that teardown.
+        let rolledBack = try await rollbackCutoverForUninstall()
         var target = intended.map { (id: $0.profileID, uid: $0.ownerUID) }
-        if target == nil, let id = pendingTeardownProfileID, let uid = try await registry.ownerUID(for: id) {
+        if target == nil, !rolledBack, let id = pendingTeardownProfileID, let uid = try await registry.ownerUID(for: id) {
             target = (id, uid)
         }
         guard let target else { return }
@@ -228,7 +241,6 @@ private extension TunnelController {
         try journal.mutate(generation: nil) {
             $0.intent = nil; $0.settings = cleared; $0.captiveWindow = nil; $0.cutover = nil; $0.loginSuspended = nil
         }
-        pendingTeardownProfileID = nil
     }
 
     func uninstallRemoveRoutes() async throws {
@@ -240,13 +252,33 @@ private extension TunnelController {
         try journal.mutate(generation: nil) { $0.resources = [] }
     }
 
+    /// The stop step finished any teardown it found; the uninstall's own steps, under its fence, remove what is left (DNS
+    /// first) before the empty policy and the release. A teardown mark left (the uninstall's rollback keeps its own, or a
+    /// stop with no registered profile) goes only here, with the release, once the empty policy step has read the anchor
+    /// back empty with its NAT clean-up verified (M08-T19d).
     func uninstallReleaseReference() async throws {
+        // M08-T19d: an uninstall resumed with its teardown mark still pending (the next process, after a failed post-release
+        // NAT shrink) has an enforcer that has not read the empty anchor back: the empty policy, with its NAT clean-up
+        // verified, loads again before the release. The uninstall that just ran its empty policy step has, and runs nothing
+        // more; nor does one whose mark is gone.
+        if pendingTeardown != nil, await ports.policy.verification() != .unprotected {
+            try await applyPolicy(.disconnected, generation: generation, recovery: true)
+        }
         if let token = journal.snapshot().pfToken {
             try await ports.policy.releaseToken(token)
         }
-        try journal.mutate(generation: nil) {
-            $0.pfToken = nil; $0.pfBootSession = nil; $0.pfTokenPID = nil; $0.pfEnableAttempted = nil
+        // M08-T19d: a NAT record the disconnect could not shrink after its release keeps the mark; the step fails, and the
+        // uninstall's retry shrinks it before the mark goes.
+        if pendingTeardown != nil {
+            try journal.mutate(generation: nil) {
+                $0.pfToken = nil; $0.pfBootSession = nil; $0.pfTokenPID = nil; $0.pfEnableAttempted = nil
+            }
+            try await finishTeardownRecord()
         }
+        try journal.mutate(generation: nil) {
+            $0.pfToken = nil; $0.pfBootSession = nil; $0.pfTokenPID = nil; $0.pfEnableAttempted = nil; $0.pendingTeardown = nil
+        }
+        unjournalledTeardown = nil
     }
 
     /// Every other state file goes; the journal keeps its generation (the fence for late continuations) and the marker.
@@ -273,7 +305,7 @@ private extension TunnelController {
         settings = journal.snapshot().settings
         needsRecovery = false
         startup.reconciliationPending = false; startup.secureInstallRegressed = false; startup.installWasVerified = false
-        pendingTeardownProfileID = nil; lastProfileID = nil; policyProfileID = nil; protectionFailureReason = nil
+        unjournalledTeardown = nil; lastProfileID = nil; policyProfileID = nil; policyProfile = nil; protectionFailureReason = nil
         snapshot = .idle
         publish()
     }

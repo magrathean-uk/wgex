@@ -113,7 +113,7 @@ internal extension AppModel {
         var profile = TunnelProfile(name: "New tunnel")
         profile.onDemand = onDemand
         profile.protection = protection
-        let model = ProfileEditorModel(profile: profile, featureFlags: featureFlags)
+        let model = ProfileEditorModel(profile: profile, featureFlags: featureFlags, isScratch: true)
         model.generateKeypair()
         guard !model.actionFailed else { operationMessage = "A key pair could not be generated. Try again."; return }
         editor = model

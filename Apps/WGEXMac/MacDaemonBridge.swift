@@ -26,7 +26,11 @@
             preservingCopy: Bool = false, _ action: () async throws -> Value,
         ) async throws -> Value {
             do { return try await action() }
-            catch {
+            catch let DaemonError.cutoverArmed(deadline, trial) {
+                throw MacTrialArmedRefusal(deadline: deadline, trial: trial)
+            } catch DaemonError.cutoverTrialChanged {
+                throw MacTrialChangedRefusal()
+            } catch {
                 #if WGEX_LAB_BUILD
                     // The copy adapter selects fixed catalogue text; no reflected type or payload reaches logs.
                     let label = MacAppErrorCopy.resolve(error).title
@@ -40,6 +44,15 @@
                 }
                 throw (error as? DaemonError)?.tunnelError ?? error
             }
+        }
+
+        /// M04-T37: the service's refusal of a request sent "unless a cutover trial is armed" becomes the shell's typed
+        /// refusal, so the shell asks, and its refusal of an End Trial whose trial changed becomes the shell's, so the shell
+        /// refreshes; every other error passes unchanged.
+        public static func trialGuarded<Value>(_ action: () async throws -> Value) async throws -> Value {
+            do { return try await action() }
+            catch let DaemonError.cutoverArmed(deadline, trial) { throw MacTrialArmedRefusal(deadline: deadline, trial: trial) }
+            catch DaemonError.cutoverTrialChanged { throw MacTrialChangedRefusal() }
         }
 
         /// Installs read-only measurement and cancellation paths without opening XPC.
@@ -65,6 +78,16 @@
             shell.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
             shell.daemonHooks.refreshStatus = { try await daemon.client.refreshStatus() }
             shell.daemonHooks.stopCurrent = { try await daemon.client.stopCurrent() }
+            // M04-T37: the service refuses these while a cutover trial is armed, and the shell then asks (Keep Trial default).
+            shell.daemonHooks.stopCurrentUnlessTrial = {
+                try await trialGuarded { try await daemon.client.stopCurrentUnlessCutoverArmed() }
+            }
+            shell.daemonHooks.disarmOnDemandUnlessTrial = { id in
+                try await mapDaemonError(preservingCopy: true) { try await daemon.client.disarmOnDemandUnlessCutoverArmed(id) }
+            }
+            shell.daemonHooks.quiesceForUnregister = { try await trialGuarded { try await daemon.client.quiesceForUnregister() } }
+            shell.daemonHooks.unregisterLeaseHeld = { await daemon.client.holdsUnregisterLease() }
+            shell.daemonHooks.endTrial = { trial in try await trialGuarded { try await daemon.client.endCutoverTrial(trial) } }
             shell.daemonHooks.secureInstallStatus = { try await daemon.secureInstallStatus() }
             shell.daemonHooks.visibility = { visible in Task { await daemon.client.setSurfaceVisible(visible) } }
         }

@@ -13,6 +13,7 @@ import subprocess
 import unittest
 
 import test_run8_rows as run8
+import pipe_input
 
 ROOT, V = run8.ROOT, run8.V
 FIXTURES = ROOT / "Tools/lab/tests/fixtures/restart"
@@ -201,7 +202,7 @@ class GuestShapeTests(unittest.TestCase):
     def test_the_guest_filter_writes_each_status_line_with_its_pid_and_nothing_else(self):
         block = self.SCRIPT[self.SCRIPT.index("  boot-observe)"):self.SCRIPT.index("  anchor-rules)")]
         program = re.search(r"perl -ne '([^']+)'", block)[1]
-        out = subprocess.run(["perl", "-ne", program], input=self.LOG, capture_output=True, text=True, check=True).stdout.splitlines()
+        out = pipe_input.run(["perl", "-ne", program], input=self.LOG, capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(out, ["2026-10-31 04:48:32.312 status: phase=active protection=protected reason=none pid=282",
                                "2026-10-31 04:48:52.341 status: phase=idle protection=unknown reason=none pid=336",
                                "2026-10-31 04:49:59.033 status: phase=failed protection=unknown reason=backendUnavailable pid=336",

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+//go:build cgo
+
 // Package cabi is the C-facing layer shared by the bridge (package main) and
 // the test-support exports: the handle registry, process settings, C struct
 // decoding and the callback trampolines. The bridge's //export functions are

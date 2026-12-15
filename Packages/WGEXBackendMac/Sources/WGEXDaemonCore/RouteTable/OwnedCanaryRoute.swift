@@ -4,7 +4,8 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 /// The scoped underlay routes the daemon owns on the physical interface, all through its IPv4 router: the blocked
-/// evaluation destination (the canary), and for a tunnel that lists local ports (DEC-126) the two scoped /1 halves.
+/// evaluation destination (the canary), and for a tunnel that lists local ports (DEC-126) or whose routes cover an IPv4
+/// endpoint (M04-T43, the engine's own bound sockets) the two scoped /1 halves.
 /// Never an endpoint escape: a scoped route is used only by a socket bound to that interface (IP_BOUND_IF), never by
 /// unbound traffic, and the packet filter still decides what such a socket may send.
 public struct OwnedCanaryRoute: Codable, Sendable, Hashable {
@@ -20,7 +21,7 @@ public struct OwnedCanaryRoute: Codable, Sendable, Hashable {
         RouteSpec(destination: "192.0.2.1", prefixLength: 32, interfaceName: identity.name)
     }
 
-    /// The scoped halves, empty unless `portRoutes`.
+    /// The scoped halves, empty unless `portRoutes` (the journal key keeps its M08-T12 name).
     public var scopedHalves: [RouteSpec] {
         portRoutes ? ["0.0.0.0", "128.0.0.0"].map { RouteSpec(destination: $0, prefixLength: 1, interfaceName: identity.name) } : []
     }

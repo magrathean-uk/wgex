@@ -12,11 +12,30 @@ import WGEXPolicy
 extension TunnelController {
     package func commitReconciliation() {
         needsRecovery = false; startup.reconciliationPending = false
-        if journal.snapshot().resources.isEmpty, journal.snapshot().pendingSecretDeletions.isEmpty {
-            pendingTeardownProfileID = nil
+        // The reconciliation removed every journalled resource (DNS first) and loaded the final policy: a pending teardown
+        // has finished (M08-T19c). A failed clear keeps the mark and publishes failed over the measured policy (M08-T19d).
+        // A profile's mark is cleared by the periodic retry's stop; a legacy journal's names no profile to stop, so this
+        // reconciliation stays pending and runs again on the startup backoff, which neither a lockdown change nor a
+        // restart disarms, and finishes it (the final policy for the settings then current, the NAT record, the clear).
+        var clearFailed = false, legacy = false
+        if journal.snapshot().resources.isEmpty, journal.snapshot().pendingSecretDeletions.isEmpty, pendingTeardown != nil {
+            do { try clearTeardownPending() } catch {
+                clearFailed = true; legacy = legacyTeardownPending
+                if !legacy {
+                    scheduleMaintenanceRetry()
+                }
+            }
         }
         startup.tickRetryAt = nil; startup.tickRetryAttempt = 0
-        snapshot.recoveryFailureReason = nil; publish()
+        if clearFailed {
+            if legacy {
+                startup.reconciliationPending = true; startup.tickRetryAt = clock.now + .seconds(5); startup.tickRetryAttempt = 1
+            }
+            snapshot.recoveryFailureReason = .reconciliationFailed
+            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: snapshot.protection)
+        } else {
+            snapshot.recoveryFailureReason = nil; publish()
+        }
         scheduleOnDemand(onDemand.startupEvaluated ? .recoveryEnded : .daemonStart)
         onDemand.startupEvaluated = true
         scheduleReleaseReplay()
@@ -87,6 +106,11 @@ extension TunnelController {
             engines.removeValue(forKey: generation)
         }
         try requireStartupStage(controlID)
+        // M08-T19d: a journal from before M08-T19c can own resources and the reference with no intent and no mark. The
+        // mark is journalled first, so a watchdog during the inspection holds the blocking text instead of emptying the
+        // anchor and releasing before the resources are proven gone; a failed write keeps it in this process (SIGTERM
+        // holds the blocking text) and fails the recovery before any removal.
+        try journalStartupTeardown(persisted)
         noteStepBegin(.inspectReality)
         try entry(.inspectReality, .willApply, generation: generation)
         for resource in persisted.resources {
@@ -160,6 +184,18 @@ extension TunnelController {
                 try await ports.policy.releaseToken(token)
                 try requireStartupStage(controlID)
                 try journal.mutate(generation: generation) { $0.pfToken = nil }
+            }
+            // M08-T19d: a recovered teardown's NAT record, which the disconnect could not shrink after its release, shrinks
+            // here before `commitReconciliation` clears the mark; a record left fails the recovery, whose retry shrinks it.
+            if final == .disconnected, pendingTeardown != nil {
+                try await finishTeardownRecord()
+                try requireStartupStage(controlID)
+            }
+            // M08-T19d: under lockdown the recovered teardown's NAT record shrinks here, the resources removed and the
+            // lockdown text verified, before `commitReconciliation` clears the mark; a failed shrink fails the recovery.
+            if final == .lockdown, pendingTeardown != nil {
+                try await ports.policy.finishTeardown()
+                try requireStartupStage(controlID)
             }
             transition(.idle, protection: settings.lockdown ? .blocked : .unprotected)
         }

@@ -18,6 +18,7 @@ import unittest
 
 import test_run8_rows as run8
 import test_restart_timeline as restart
+import pipe_input
 
 ROOT, V, LIVE = run8.ROOT, run8.V, run8.LIVE
 FIXTURES = ROOT / "Tools/lab/tests/fixtures/restart"
@@ -357,7 +358,7 @@ class GuestFilterTests(unittest.TestCase):
     PROGRAM = re.search(r"perl -ne '([^']+)'", BLOCK)[1]
 
     def filtered(self, text):
-        return subprocess.run(["perl", "-ne", self.PROGRAM], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
+        return pipe_input.run(["perl", "-ne", self.PROGRAM], input=text, capture_output=True, text=True, check=True).stdout.splitlines()
 
     def test_all_33_run8g_status_lines_are_extracted_with_the_right_pids(self):
         pids = []

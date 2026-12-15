@@ -6,6 +6,25 @@ WGEX_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Read-only metadata queries must not opportunistically refresh the real index.
 export GIT_OPTIONAL_LOCKS=0
 
+# WGEX_JOBS: the one parallelism knob (default 3) for every compiler-driving command (machine rule, 22 Nov 2026: a heavy
+# job uses at most 3 cores). wgex_jobs_init validates it (an integer of at least 1, else refused),
+# exports the normalised value and caps GOMAXPROCS to it, so go processes started from here never use more cores.
+#   swift build/test -j "$WGEX_JOBS"   xcodebuild -jobs "$WGEX_JOBS"   go build/test/vet -p "$WGEX_JOBS"
+wgex_jobs_init() {
+  local value="${WGEX_JOBS-3}"
+  if [[ ! "$value" =~ ^[0-9]+$ ]] || ((10#$value < 1)); then
+    printf 'WGEX_JOBS must be an integer of at least 1 (got "%s")\n' "$value" >&2
+    return 1
+  fi
+  WGEX_JOBS=$((10#$value))
+  export WGEX_JOBS
+  if [[ ! "${GOMAXPROCS-}" =~ ^[0-9]+$ ]] || ((10#${GOMAXPROCS} > WGEX_JOBS)) || ((10#${GOMAXPROCS} < 1)); then
+    GOMAXPROCS="$WGEX_JOBS"
+  fi
+  export GOMAXPROCS
+}
+wgex_jobs_init || exit 1
+
 # build_root: isolated output for this checkout, including on non-managed hosts.
 build_root() {
   python3 -I -B "$WGEX_ROOT/Config/Scripts/build_root.py" "$WGEX_ROOT"

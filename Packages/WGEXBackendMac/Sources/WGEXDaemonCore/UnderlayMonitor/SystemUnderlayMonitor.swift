@@ -68,7 +68,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
     #if os(macOS)
         private func emit(satisfied: Bool?) {
             do {
-                let event = try Self.read(satisfied: satisfied)
+                let event = try Self.read(satisfied: satisfied, ignoring: ownedDNSKeys())
                 // Yield only changed primary/path snapshots; periodic liveness runs independently.
                 if model.receive(event) {
                     sink?.yield(event)
@@ -85,7 +85,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
     #endif
 
     /// Reads a current snapshot from the system.
-    public static func read(satisfied: Bool? = nil) throws -> UnderlayEvent {
+    public static func read(satisfied: Bool? = nil, ignoring ownedDNS: Set<String> = []) throws -> UnderlayEvent {
         #if os(macOS)
             #if WGEX_LAB_BUILD
                 guard LabGuard.isLabHost() else { throw DaemonFailure.hostLabRequired }
@@ -95,9 +95,21 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 let names = [v4["PrimaryInterface"], v6["PrimaryInterface"]].compactMap(\.self)
                 let indexes = Dictionary(names.map { ($0, if_nametoindex($0)) }, uniquingKeysWith: { first, _ in first })
                 let services = Set([v4["PrimaryService"], v6["PrimaryService"]].compactMap(\.self))
-                let resolvers = services.sorted().flatMap { service -> [String] in
-                    let fields = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(service)/DNS" as CFString) as? [String: Any]
-                    return fields?["ServerAddresses"] as? [String] ?? []
+                let keys = (SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/DNS" as CFString) as? [String] ?? [])
+                    .filter { SystemConfigurationNotifications.isRelevant($0, ignoring: ownedDNS) }
+                var resolvers: [String] = [], supplementalResolvers: [String] = []
+                for key in keys.sorted() {
+                    let parts = key.split(separator: "/")
+                    guard parts.count == 5 else { continue }
+                    let service = String(parts[3])
+                    let fields = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:]
+                    let interface = ["IPv4", "IPv6"].compactMap { family -> String? in
+                        let entity = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(service)/\(family)" as CFString) as? [String: Any]
+                        return entity?["InterfaceName"] as? String
+                    }.first
+                    let primary = services.contains(service)
+                    let addresses = UnderlayMonitorModel.resolverAddresses(fields, primary: primary, interface: interface)
+                    if primary { resolvers += addresses } else { supplementalResolvers += addresses }
                 }
                 let subnets = UnderlayStoreReader.subnets(store, v4: v4, v6: v6)
                 let snapshot = UnderlayMonitorModel.snapshot(
@@ -105,7 +117,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                     ipv6: v6,
                     indexes: indexes,
                     resolvers: resolvers,
-                    lanSubnets: subnets,
+                    lanSubnets: subnets, supplementalResolvers: supplementalResolvers,
                 )
                 var mtu: UInt16 = 1500
                 var list: UnsafeMutablePointer<ifaddrs>?
@@ -143,6 +155,13 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 let key = "State:/Network/Service/\(service)/IPv4"
                 let value = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any]
                 primary["Router"] = value?["Router"] as? String
+                primary["Address"] = (value?["Addresses"] as? [String])?.first
+            }
+            if family == "IPv6", let service = primary["PrimaryService"] {
+                let key = "State:/Network/Service/\(service)/IPv6"
+                primary["NATAddress"] = UnderlayMonitorModel.ipv6NATAddress(
+                    SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:],
+                )
             }
             return primary
         }
@@ -171,3 +190,43 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
         }
     }
 #endif
+
+/// The IPv6 port translation's NAT66 target (M08-T20, M08-T15 section 1).
+package extension UnderlayMonitorModel {
+    /// Address flags configd copies from the kernel (`IN6_IFF_*`, netinet6/in6_var.h) that rule an address out: anycast,
+    /// tentative, duplicated, detached, deprecated, optimistic and CLAT46.
+    static let unusableIPv6Flags = 0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0010 | 0x0200 | 0x1000
+    /// `IN6_IFF_TEMPORARY`: a privacy address rotates, so a stable one is preferred.
+    static let temporaryIPv6Flag = 0x0080
+
+    /// The preferred global address of a `State:/Network/Service/<id>/IPv6` entity (`Addresses` with their `Flags`): a
+    /// global unicast address (2000::/3) whose flags allow it as a source, a stable one before a temporary one, in
+    /// configd's order otherwise. Nil when none, and nil without one flag word per address: Apple's publisher may omit
+    /// `Flags`, and an address that may be deprecated is never the target (M08-T20 R1). A unique-local or link-local
+    /// underlay has no public route for the translated source, so it leaves translation off.
+    static func ipv6NATAddress(_ entity: [String: Any]) -> String? {
+        let addresses = entity["Addresses"] as? [String] ?? []
+        guard let flags = entity["Flags"] as? [Int], flags.count == addresses.count else { return nil }
+        let candidates = zip(addresses, flags).compactMap { text, flag -> (rank: Int, address: String)? in
+            guard !text.contains("/"), !text.contains("%"), flag & unusableIPv6Flags == 0,
+                  let address = try? IPAddressRange(text), address.isIPv6, address.bytes[0] & 0xE0 == 0x20 else { return nil }
+            return (flag & temporaryIPv6Flag != 0 ? 1 : 0, address.address)
+        }
+        return candidates.enumerated().min { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }?.element.address
+    }
+}
+
+package extension UnderlayMonitorModel {
+    /// Only supplemental DNS from non-primary services participates. Attach a known service interface to its addresses.
+    static func resolverAddresses(_ fields: [String: Any], primary: Bool, interface: String?) -> [String] {
+        if !primary {
+            guard !(fields["SupplementalMatchDomains"] as? [String] ?? []).isEmpty,
+                  let interface, !interface.hasPrefix("utun"), !interface.hasPrefix("lo"),
+                  (try? PFInterface(interface)) != nil else { return [] }
+        }
+        return (fields["ServerAddresses"] as? [String] ?? []).map { address in
+            guard !primary, !address.contains("%"), let interface, (try? PFInterface(interface)) != nil else { return address }
+            return "\(address)%\(interface)"
+        }
+    }
+}

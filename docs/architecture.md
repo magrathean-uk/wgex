@@ -39,7 +39,7 @@ Networking ownership is always in the privileged or extension process. UI proces
 
 | Package → product | Depends on | Platforms | Isolation default | Contents |
 |---|---|---|---|---|
-| `WGEXCore` | Foundation, CryptoKit, Network (value types only) | all | nonisolated | Models, validation, `.conf` codec, UAPI codec, keys, `SecretBytes`, stats DTO, policy types, error taxonomy, `TunnelBackend` protocol, `BuildIdentifiers` (generated), `FeatureFlags` |
+| `WGEXCore` | Foundation, CryptoKit, Network (value types only), Synchronization, Security (preshared keys only) | all | nonisolated | Models, validation, `.conf` codec, UAPI codec, keys, `SecretBytes`, stats DTO, policy types, error taxonomy, `TunnelBackend` protocol, `BuildIdentifiers` (generated), `FeatureFlags` |
 | `WGEXProfileStore` | WGEXCore | all | nonisolated | Profile documents, Keychain and daemon secret stores behind `SecretStore`, journal, migrations, import pipeline, bounded ZIP reader |
 | `WGEXAppComposition` | WGEXCore, WGEXProfileStore | all | nonisolated | Shared profile/secret commit, rollback, editor key reload, retirement and copying; iOS persistent references and tvOS SecretID identities |
 | `WGEXPolicy` | WGEXCore | all | nonisolated | Health evaluator, failover engine, on-demand compiler, captive-window model; pure |
@@ -50,14 +50,14 @@ Networking ownership is always in the privileged or extension process. UI proces
 | `WGEXBackendMac` → `WGEXDaemonCore` | WGEXDaemonProtocol, WGEXEngineInterface, WGEXProfileStore, WGEXPolicy, WGEXCore, SystemConfiguration, `CWGEXSysShim` | macOS | nonisolated | `TunnelController`, `UTunDevice`, `RouteTable`, `DNSConfigurator`, `PacketFilter`, `UnderlayMonitor`, `UnderlayResolver` bridge, `Journal`, `DaemonSecretStore`, `ProfileRegistry`, `PowerMonitor`, `LoginSessionMonitor`, `LabGuard`, `ProtectionVerifier` |
 | `WGEXBackendNE` → `WGEXNEClient` | WGEXCore, WGEXPolicy, WGEXProfileStore, NetworkExtension | iOS, tvOS | nonisolated | `NEManagerClient: TunnelBackend`, `ProtocolConfigurationBuilder`, manager/session/factory protocols |
 | `WGEXBackendNE` → `WGEXNEProvider` | WGEXCore, WGEXPolicy, WGEXProfileStore, WGEXEngineInterface, NetworkExtension | iOS, tvOS | nonisolated | `ProviderController`, `NESettingsGenerator`, `PhysicalEndpointResolver` (`ProviderEndpointResolving`), path monitor, provider message handling |
-| `WGEXPairing` | WGEXCore, Network, CryptoKit | all | nonisolated | Session, QR codec, framing, HPKE, commitment, SAS, state machines, Bonjour advertiser/browser |
+| `WGEXPairing` | WGEXCore, Network, CryptoKit | all | nonisolated | Pairing v2: X-Wing HPKE, compact QR codec, framing, commitments, SAS, state machines, Bonjour advertiser/browser |
 | `WGEXUI` | WGEXCore, WGEXPolicy, SwiftUI | all | MainActor | Tokens, components, view models; builds for macOS, iOS and tvOS in `just check` (`#if !os(tvOS)` around reorder support) |
 | `WGEXActivityShared` | WGEXCore, ActivityKit | iOS | nonisolated | `TunnelActivityAttributes` shared by the app and the Live Activity extension |
 | `WGEXDiagnostics` | WGEXCore | all | nonisolated | Log categories, ring buffer, redactor, bundle builder (stored-zip writer) |
 | `WGEXTesting` | WGEXCore, WGEXPolicy, WGEXEngineInterface | all | nonisolated | `FakeTunnelBackend`, `FakeEngine: EngineControlling`, `FakeServiceController`, `FaultInjector`, `FakeClock`, fixtures, secret scanner |
 | `WGEXUITesting` | WGEXCore, WGEXUI, WGEXTesting | all | MainActor | Preview fakes, screenshot harness helpers |
 
-Rules: `WGEXCore` imports no Apple framework beyond Foundation, CryptoKit and Network value types. Nothing in a `Backend` package imports SwiftUI. Apps and the CLI link client products only; providers and the daemon link `WGEXEngine`. Provider-linked packages set `APPLICATION_EXTENSION_API_ONLY = YES`. Apps link `WGEXTesting` in Debug only (`#if DEBUG`, config-scoped dependency) for launch-argument fakes. Every package has a Swift Testing target. `Tools/lint/check-package-deps.sh` enforces this table.
+`WGEXCore` limits the Security import to `Packages/WGEXCore/Sources/WGEXCore/Secrets/PresharedKey.swift`, where `SecRandomCopyBytes` fills the key buffer. Nothing in a `Backend` package imports SwiftUI. Apps and the CLI link client products only; providers and the daemon link `WGEXEngine`. Provider-linked packages set `APPLICATION_EXTENSION_API_ONLY = YES`. Apps link `WGEXTesting` in Debug only (`#if DEBUG`, config-scoped dependency) for launch-argument fakes. Every package has a Swift Testing target. `Tools/lint/check-package-deps.sh` enforces this table.
 
 `CWGEXSysShim` is a tiny C target (MIT, our own) exporting plain functions for the function-like ioctl macros Swift cannot import: `wgex_sioc_aifaddr`, `wgex_sioc_aifaddr_in6`, `wgex_sioc_sifmtu`. The utun descriptor scan on iOS/tvOS is done in Go (`wgex_find_utun_fd`) because `<sys/kern_control.h>` is absent from the iOS and tvOS SDKs.
 
@@ -344,11 +344,13 @@ Engine/go/
   bridge/                     package main (required by -buildmode=c-archive); //export wgex_*; wgex.h (module CWGEXEngine)
   engine/                     package engine: Engine (device, tun, SwitchBind, stats, events), memgov
   engine/stats.go             public stats from device.IpcGet, filtered → JSON
-  tun/darwin_fd.go            tun_kind 0: tun.CreateTUNFromFile on an NE utun descriptor (mtu 0)
-  tun/packetfd.go             tun_kind 1: SOCK_DGRAM socketpair end, one raw IP packet per datagram, no AF header (tests and packetFlow fallback)
-  tun/darwin_create.go        tun_kind 2: root-only utun creation
-  tun/findfd_ios.go           wgex_find_utun_fd: descriptor scan with unix.IoctlCtlInfo (GOOS=ios)
-  resolver/                   UnderlayResolver: DNS client over sockets bound with IP_BOUND_IF/IPV6_BOUND_IF (A/AAAA, TCP fallback, DoH fallback to a pinned IP optional)
+  tun/utunfd_darwin.go        tun_kind 0: tun.CreateTUNFromFile on an NE utun descriptor (mtu 0); Apple platforms only
+  tun/packetfd_unix.go        tun_kind 1: SOCK_DGRAM socketpair end, one raw IP packet per datagram, no AF header (tests and packetFlow fallback); darwin and Linux
+  tun/create_darwin.go        tun_kind 2: root-only utun creation
+  tun/create_portable.go      tun_kind 2 on Linux (/dev/net/tun, CAP_NET_ADMIN) and Windows (Wintun, administrator) via tun.CreateTUN
+  tun/findfd_ios.go           wgex_find_utun_fd: descriptor scan with unix.IoctlCtlInfo (GOOS=ios); -1 elsewhere
+  internal/sockbind/          per-OS interface binding: IP_BOUND_IF/IPV6_BOUND_IF (darwin, ios), SO_BINDTODEVICE (Linux), IP_UNICAST_IF/IPV6_UNICAST_IF (Windows)
+  resolver/                   UnderlayResolver: DNS client over sockets bound to the underlay with internal/sockbind (A/AAAA, TCP fallback, DoH fallback to a pinned IP optional)
   transport/switchbind.go     SwitchBind: the only conn.Bind ever given to device.NewDevice (§8.2)
   transport/udp/              inner transport: one unconnected socket per family, bound to the underlay interface via a Control hook (copy of StdNetBind + Control)
   transport/vless/            inner transport: stream carrier adapter with VLESS framing
@@ -356,6 +358,8 @@ Engine/go/
   testsupport/                //go:build wgextest: netstack pairs, wgex_test_* exports; built only into WGEXEngineTest.xcframework (macOS slice) for Swift tests
   cmd/wgex-engine-test/       Go-side integration binary
 ```
+
+Portability (P01, 2 Dec 2026): every package except `Engine/go/bridge`, `Engine/go/cabi` and `Engine/go/testsupport` (the C ABI, which needs cgo) builds and passes `go test` on darwin, Linux and Windows with no C compiler; on Linux with a C compiler the C ABI packages build and pass too. The rootless end-to-end proof is `Engine/go/engine/e2e_test.go`: two engines on gVisor netstack TUNs over real loopback UDP, handshake plus ICMP and UDP echo both ways.
 
 Build flags in `build-xcframework.sh`: `GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off`, `-trimpath`, `-ldflags "-w -X main.appVersion=… -X main.build=… -X main.scriptSHA=…"` plus `-macos=26.0 -macsdk=27.0` on the macOS slice (ADR-002 amendment); `verify-slices.sh` checks every archive member including `go.o`. Production archives must contain no `_wgex_test_` symbols and no `gvisor.dev` module (`go version -m`).
 
@@ -574,28 +578,34 @@ ZIP import permits at most 1,024 entries including ignored files and directories
 
 ## 11. Pairing (`WGEXPairing`)
 
-Two modes. **QR mode** (iPhone/iPad sender): the QR authenticates the TV's key. **Manual mode** (Mac or no camera): commit-then-reveal with a mutually confirmed short authentication string before anything secret is sent.
+Protocol version 2 is the only LAN version (ADR-022). Hybrid post-quantum HPKE, suite `XWingMLKEM768X25519_SHA256_AES_GCM_256`, base mode. **QR mode**: the scanned code pins the TV's key by digest. **Manual mode** (no camera, or chosen on both devices): commit-then-reveal of the TV's key. Both modes compare the same six digits on both screens before anything secret is sent.
 
 ```
 TV                                                        Sender
- session {sid, X25519 ephemeral pk_TV, expiry 120 s}
- advertise _wgex-pair._tcp TXT{v=1}            (no sid)
- QR: wgex-pair://v1/<sid>/<pk_TV b64url>       (QR mode)
-                                                           QR mode: scan; manual mode: pick the TV from the Bonjour list
-                                                           connect (NWConnection TCP), hello{sid?, pk_S ephemeral, version}
- manual mode: commit = SHA256(pk_TV ‖ nonce_TV)  → sender; sender replies ack
- manual mode: reveal pk_TV, nonce_TV            → sender verifies the commitment
- both: ctx = HPKE.Sender/Recipient(.Curve25519_SHA256_ChachaPoly, info = "wgex-pair v1" ‖ sid ‖ pk_TV ‖ pk_S)
- both: SAS = decimal(exportSecret(context: "wgex-sas v1" ‖ transcript, 8 bytes))[0..<6]
- both display SAS; manual mode: user confirms on TV AND on sender before sealing; QR mode: TV asks "Accept profile from <sender>? (SAS shown)"
-                                                           seal(profile JSON incl. secrets, aad = sid)  ≤ 64 KiB
- open; validate with the standard parser; ask before overwriting; store; ack
- stop advertising; close
+ invitation {sid, ephemeral X-Wing key pk_TV (1,216 B)}; lifetime 120 s, 3 attempts
+ advertise _wgex-pair._tcp TXT{v=2}             (no sid)
+ QR: wgex-pair://v2/<sid>/<b64url SHA-256(record("wgex-pair-qr v2", 2, sid, pk_TV))>   (95 bytes)
+                                                           QR: scan; manual: pick the TV from the Bonjour list
+                                                           connect (TCP), Hello{mode, sid (QR) or empty, nonce_C}
+ manual: KeyCommit{sid, H(binding ‖ transcript ‖ pk_TV ‖ challenge)} → sender; sender → KeyCommitAck
+ Reveal{sid, pk_TV, challenge}                  → QR: digest must match the scan; manual: commitment must open
+                                                           Encapsulation{enc (1,120 B)}, info = binding ‖ suite ‖ roles ‖ H(transcript through Reveal)
+ TV spends the invitation; commits to nonce_TV  → SASCommit
+                                                           SASCommit, SASReveal{nonce_S}
+ TV checks the commitment, counts the attempt   → SASReveal{nonce_TV}
+ both: SAS = unbiased 6 digits from exportSecret("wgex-pair-sas v2", binding ‖ transcript)
+ TV user accepts                                → Confirm(TV)
+                                                           verify; sender user accepts → Confirm(sender)
+                                                           SealedProfile{seal(wg-quick, aad = binding ‖ transcript)}  ≤ 65,514 B plaintext
+ open; standard parser; overwrite review; store → Receipt(transcript through SealedProfile)
+                                                           verified receipt = completed; otherwise outcome unknown
 ```
 
-**Amendment (25 October 2026, pending ratification at the transport security review).** After the HPKE context is set up, the sender acknowledges the encapsulated key and both sides exchange nonce commitments before either displays the SAS, so an attacker cannot grind the SAS offline; the `info` binding and the SAS exporter formula are unchanged. Sealed plaintext is capped at 65 514 bytes so the ciphertext fits the 64 KiB frame.
+Every message is `version 2 | kind | UInt32 length-prefixed fields` of exact sizes inside the 4-byte frame (64 KiB ceiling); the decoder rejects any other version first and depends only on the bytes, and each actor names the one kind it accepts next. The transcript is SHA-256 over a mode-specific v2 domain prefix and every framed message. The binding (version, mode, session ID) and separate exporter labels give distinct SAS, confirmation and receipt keys. Code: `Packages/WGEXPairing/Sources/WGEXPairing/PairingProtocol.swift` (wire format), `Packages/WGEXPairing/Sources/WGEXPairing/PairingCrypto.swift` (transcript and derivations), `Packages/WGEXPairing/Sources/WGEXPairing/PairingSession.swift` (TV) and `Packages/WGEXPairing/Sources/WGEXPairing/PairingSender.swift` (sender).
 
-Attempts are counted after the SAS stage (3 per session); a third device cannot exhaust them without reaching the SAS. No system URL scheme is registered; `wgex-pair://` payloads are accepted only from the in-app scanner. A MITM test harness (substituted `pk_TV`, SAS grinding) must fail in P5-29. The TV's fallback when pairing is impossible (client isolation, LAN blocked by the sender's kill switch) is **paste import** via the Continuity Keyboard (P5-31); the sender checks LAN reachability first and explains blockers ("Allow LAN is off", "Force all traffic is blocking your local network").
+Each invitation serves one HPKE context: an accepted encapsulation spends it and drops its private key, and any later failure rotates to a fresh session ID, key and QR under the same lifetime and attempt budget, so the old QR stops working. One connection runs at a time; a connection without an encapsulation within 15 seconds is closed and the pending QR stays valid. Attempts are counted when the TV reveals its SAS nonce (3 per session); stray, malformed, v1 or wrong-mode connections cost nothing and a third device cannot exhaust the budget without reaching the SAS. After the sealed profile leaves, the sender never resends: a lost or invalid receipt is reported as an unknown outcome, resolved by the TV's profile list or its overwrite prompt on the next attempt. No system URL scheme is registered; `wgex-pair://` text is accepted only from the in-app scanner. Version 1 has no code path; recorded v1 sessions (`Tests/Fixtures/pairing/v1/`) are rejection fixtures for the tests and the fuzz campaign.
+
+No shipping app offers a sender yet (the Mac action is removed; the iPhone sender follows the Apple TV backend work); the TV receiver adapter runs QR mode. The TV's fallback when pairing is impossible (client isolation, LAN blocked by the sender's kill switch, an older WGEX on either side) is **paste import** via the Continuity Keyboard (P5-31) or a confirmed configuration export through the standard import review; the sender checks LAN reachability first and explains blockers ("Allow LAN is off", "Force all traffic is blocking your local network"). Pairing carries each peer's preshared key, or its absence, byte for byte; per-link PSK provisioning is described in ADR-022.
 
 ## 12. CLI (`wgex`)
 

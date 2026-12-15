@@ -33,6 +33,25 @@ private struct SecretCopyControllerTests {
     }
 
     @Test
+    func `macOS still clears after the editor closes`() async throws {
+        let clock = FakeClock()
+        var pasteboard: FakeSecretPasteboard? = FakeSecretPasteboard()
+        weak let observed = pasteboard
+        var copier: SecretCopyController? = try controller(.mac, #require(pasteboard), clock)
+        copier?.copy(placeholder)
+        let clear = copier?.scheduledClear
+        await clock.waitForSleepers(1)
+        copier = nil
+        pasteboard = nil
+        let held = observed
+        #expect(held != nil)
+        clock.advance(by: .seconds(60))
+        await clear?.value
+        #expect(held?.contents == nil)
+        #expect(held?.clearCount == 1)
+    }
+
+    @Test
     func `macOS leaves a newer copy alone`() async {
         let pasteboard = FakeSecretPasteboard()
         let clock = FakeClock()

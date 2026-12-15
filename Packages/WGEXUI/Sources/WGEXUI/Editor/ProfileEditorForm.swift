@@ -4,7 +4,7 @@ import WGEXCore
 
 /// Native shared editor. The owner performs storage; this view never installs a tunnel.
 public struct ProfileEditorForm: View {
-    @Bindable private var model: ProfileEditorModel
+    @Bindable package var model: ProfileEditorModel
     private let onSave: (TunnelProfile, borrowing ParsedSecrets) async throws -> Void
     private let onCancel: () -> Void
     private let errorCopy: (any Error) -> String
@@ -13,6 +13,9 @@ public struct ProfileEditorForm: View {
     @State private var saveFailure: String?
     @State private var confirmsGeneration = false
     @State private var confirmsForceAll = false
+    @State package var pskToRotate: UUID?
+    @State package var confirmsPSKRotation = false
+    @State private var confirmsServerPSK = false
     @State private var copier = SecretCopyController()
     #if os(iOS)
         /// The List's width, from which the cards' side inset on iPad follows.
@@ -58,6 +61,31 @@ public struct ProfileEditorForm: View {
             .confirmationDialog(EditorStrings.generateWarning, isPresented: $confirmsGeneration, titleVisibility: .visible) {
                 Button(EditorStrings.generate) { model.generateKeypair() }.wgexControl(.editor, "generate", label: EditorStrings.generate)
                 Button(EditorStrings.cancel, role: .cancel) {}.wgexControl(.editor, "cancel", label: EditorStrings.cancel)
+            }
+            .confirmationDialog(
+                "The server must also receive the new preshared key, or this link will stop working.",
+                isPresented: $confirmsPSKRotation,
+                titleVisibility: .visible,
+            ) {
+                Button(EditorStrings.generatePSK) {
+                    if let id = pskToRotate {
+                        model.rotatePresharedKey(peerID: id)
+                    }
+                    pskToRotate = nil
+                }
+                Button(EditorStrings.cancel, role: .cancel) { pskToRotate = nil }
+            }
+            .confirmationDialog(
+                "Has the server received the preshared key for every new link?",
+                isPresented: $confirmsServerPSK, titleVisibility: .visible,
+            ) {
+                Button("Server has the keys") { persist() }
+                Button("Save with on-demand off") {
+                    model.iosOnDemand = IOSOnDemandForm()
+                    model.draft.onDemand = .off
+                    persist()
+                }
+                Button(EditorStrings.cancel, role: .cancel) {}
             }
             .sheet(isPresented: $confirmsForceAll) {
                 WarningSheet(content: .forceAllTraffic) {
@@ -149,7 +177,11 @@ public struct ProfileEditorForm: View {
             #else
                 ForEach($model.draft.peers) { $peer in peerFields($peer) }
             #endif
-            Button(EditorStrings.addPeer) { model.addPeer() }.wgexControl(.editor, "addPeer", label: EditorStrings.addPeer)
+            Button(EditorStrings.addPeer) { model.addPeer(intent: .existingServer) }.wgexControl(
+                .editor,
+                "addPeer",
+                label: EditorStrings.addPeer,
+            )
             EditorFieldBadge(model: model, field: .peers)
         }
     }
@@ -498,6 +530,16 @@ private extension ProfileEditorForm {
     }
 
     private func save() {
+        if model.isScratch, model.iosOnDemand.isEnabled,
+           model.draft.peers.contains(where: { $0.linkIntent == .newLink && $0.presharedReference != nil })
+        {
+            confirmsServerPSK = true
+        } else {
+            persist()
+        }
+    }
+
+    private func persist() {
         Task {
             do { try await model.save(using: onSave); saveFailure = nil }
             catch { saveFailure = errorCopy(error) }
@@ -526,9 +568,13 @@ private extension ProfileEditorForm {
                 IOSGroupHeading(EditorStrings.peers).iosGridHeader()
             }
             Section {
-                Button(EditorStrings.addPeer) { model.addPeer() }.wgexControl(.editor, "addPeer", label: EditorStrings.addPeer)
+                Button(EditorStrings.newLink) { model.addPeer() }.wgexControl(.editor, "addPeer", label: EditorStrings.newLink)
                     .buttonStyle(.iosRowAction)
-                    .iosCardRow(.only)
+                    .iosCardRow(.first)
+                Button(EditorStrings.existingServer) { model.addPeer(intent: .existingServer) }
+                    .wgexControl(.editor, "addExistingPeer", label: EditorStrings.existingServer)
+                    .buttonStyle(.iosRowAction)
+                    .iosCardRow(.last)
             }
         }
 
@@ -539,11 +585,16 @@ private extension ProfileEditorForm {
                 field(EditorStrings.publicKey, text: peer.publicKey, target: .publicKey(id), monospaced: true)
                 SecretField(
                     EditorStrings.presharedKey, copier: copier, onCommit: { try model.setPresharedKey($0, peerID: id) },
-                    moreActions: peer.wrappedValue.presharedReference == nil ? nil : AnyView(clearPSKButton(id)),
+                    moreActions: AnyView(pskActions(id, hasKey: peer.wrappedValue.presharedReference != nil)),
                 ) {
                     model.presharedKeyForField(peerID: id)
                 }
+                .id(model.keyResetRevision)
                 EditorFieldBadge(model: model, field: .presharedKey(id)).iosRowKind(.caption)
+                if peer.wrappedValue.linkIntent == .newLink, peer.wrappedValue.presharedReference != nil {
+                    EditorMessage(EditorStrings.pskGuidance, tone: .note)
+                    EditorMessage("Server peer public key: \(model.publicKey.base64)", tone: .note)
+                }
                 EndpointField(
                     EditorStrings.endpoint,
                     text: peer.endpoint,
@@ -574,14 +625,6 @@ private extension ProfileEditorForm {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(EditorStrings.peer((model.draft.peers.firstIndex { $0.id == id } ?? 0) + 1))
-        }
-
-        func clearPSKButton(_ id: UUID) -> some View {
-            Button(EditorStrings.clearPSK) { model.removePresharedKey(peerID: id) }.wgexControl(
-                .editor,
-                "clearPSK",
-                label: EditorStrings.clearPSK,
-            )
         }
     }
 #endif

@@ -9,6 +9,7 @@
 | Unknown | Verification failed, canary not hit, pf disabled, stock anchor missing, secure install pending | Settings pending | Settings pending |
 
 Known gaps: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; tunnel exclusions (below); interim admin-to-root exposure before secure install.
+On macOS, a connected split profile sends IPv4 traffic outside its tunnel routes directly over the physical network and keeps DNS in the tunnel.
 
 ## Tunnel exclusions
 
@@ -23,13 +24,16 @@ A tunnel can list addresses, CIDR ranges (IPv4 and IPv6) and host names whose tr
 
 ### Local ports (macOS)
 
-A tunnel can also list local ports, for an app that binds itself to the physical network interface, such as a torrent client set to use `en0` and listening on port 1911. Entries are a port (`1911`, TCP and UDP), a port with a protocol (`1911/tcp`, `51413/udp`) or an inclusive range (`6881-6889/udp`).
+A tunnel can also list local ports, for an app such as a torrent client listening on port 1911. Entries are a port (`1911`, TCP and UDP), a port with a protocol (`1911/tcp`, `6881/udp`) or an inclusive range (`6881-6889/udp`). A local port is the Mac's own end of the connection: traffic sent from that port and traffic arriving for it.
 
-- **Bind the app to the interface.** WGEX does not redirect anything: it adds no address translation for ports. In the app, choose the physical interface (for example `en0`, Wi-Fi or Ethernet) as its network interface; an app that is not bound to it keeps sending through the tunnel, where the kill switch still applies.
+- **Any app, bound or not (IPv4).** While the tunnel is connected, IPv4 traffic from a listed port leaves on the physical network with the Mac's own address, whether or not the app is bound to the physical interface. The packet filter sends it to the router of the physical network and translates its source address; replies come back the same way. If that translation is missing, the traffic is blocked; it never leaves with the tunnel address.
+- **What stays in the tunnel:** destinations that exist only inside the tunnel (its own network and its DNS servers) and DNS (ports 53 and 853), even from a listed port.
+- **IPv6 stays in the tunnel for now.** IPv6 port exclusion is not supported yet: IPv6 traffic from a listed port goes through the tunnel like any other traffic, so it is neither excluded nor leaked; only an app that binds itself to the physical interface uses it outside the tunnel, as below. The tunnel's status names the ports held back this way; their IPv4 traffic is still excluded.
+- **Custom packet filter configuration.** The translation needs the stock `nat-anchor "com.apple/*"` line in `/etc/pf.conf`. Without it only apps bound to the physical interface use the listed ports outside the tunnel, and the tunnel's status names the ports.
 - **Routes (IPv4 only).** An app bound to the physical interface has no route of its own while a tunnel holds the default route. So while a tunnel with listed ports is up, the daemon adds two IPv4 routes (`0.0.0.0/1` and `128.0.0.0/1`) on the physical interface through its router, and removes them when the tunnel goes down or the ports are removed. That lets a bound app reach the network under a full tunnel.
 - **IPv6 has no such route yet.** On an IPv6 full tunnel, a bound app on a listed port cannot reach IPv6 destinations.
-- **What passes:** while the kill switch is on, the packet filter passes the listed ports and protocols on the physical interface, outbound from that interface's own addresses and inbound to them, IPv4 and IPv6, in every blocking state of that tunnel. Nothing sent from the tunnel address passes there, DNS (ports 53 and 853) stays blocked, and the passes keep no state, so removing a port or switching tunnel withdraws them at once.
-- **Limits:** up to 16 port entries, ports 1 to 65535, at most 1024 ports per range, and never the tunnel's own listen port.
+- **What passes:** while the kill switch is on, the packet filter passes the listed ports and protocols on the physical interface, outbound from that interface's own addresses and inbound to them, IPv4 and IPv6, in every blocking state of that tunnel. Nothing sent from the tunnel address passes there untranslated, DNS (ports 53 and 853) stays blocked, and removing a port or switching tunnel withdraws the passes at once.
+- **Limits:** up to 16 port entries, ports 1 to 49151 (49152 to 65535 is the range apps use for ordinary connections and is refused), at most 1024 ports per range, and never the tunnel's own listen port.
 - **iPhone, iPad and Apple TV:** port exclusions are not supported. Port entries are kept in the tunnel but ignored, and the tunnel's status says they are not supported on this device.
 
 ### In configuration files

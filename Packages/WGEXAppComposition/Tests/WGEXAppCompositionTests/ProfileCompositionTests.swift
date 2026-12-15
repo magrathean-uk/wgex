@@ -6,10 +6,10 @@ import WGEXAppComposition
 import WGEXCore
 import WGEXProfileStore
 
-private enum Scheme: CaseIterable, Sendable {
+package enum Scheme: CaseIterable, Sendable {
     case keychain, identity
 
-    func composition(_ store: FakeSecrets) -> ProfileComposition {
+    package func composition(_ store: any PersistentReferenceSecretStore) -> ProfileComposition {
         ProfileComposition(strategy: self == .keychain ? .persistentReferences(store) : .identities(store))
     }
 }
@@ -17,9 +17,9 @@ private enum Scheme: CaseIterable, Sendable {
 private enum WriteFailure: Error { case refused }
 
 @Suite(.timeLimit(.minutes(1)))
-private struct ProfileCompositionTests {
+package struct ProfileCompositionTests {
     @Test(arguments: Scheme.allCases)
-    func `round trip`(_ scheme: Scheme) async throws {
+    package func `round trip`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -41,7 +41,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `failed document write rolls back`(_ scheme: Scheme) async throws {
+    package func `failed document write rolls back`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -56,7 +56,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `delete after relaunch`(_ scheme: Scheme) async throws {
+    package func `delete after relaunch`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -73,7 +73,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `delete already missing`(_ scheme: Scheme) async throws {
+    package func `delete already missing`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -86,7 +86,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `editor reloads from store`(_ scheme: Scheme) async throws {
+    package func `editor reloads from store`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -106,14 +106,14 @@ private struct ProfileCompositionTests {
     }
 
     @Test
-    func `copied secrets own their buffers`() throws {
+    package func `copied secrets own their buffers`() throws {
         let parsed = try fixture()
         let copy = try ProfileComposition.copySecrets(parsed.secrets)
         try expectSameKeys(copy, parsed.profile, parsed.secrets, parsed.profile)
     }
 
     @Test(arguments: Scheme.allCases)
-    func `failed edit preserves previous keys`(_ scheme: Scheme) async throws {
+    package func `failed edit preserves previous keys`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -139,7 +139,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `failed install restores document and keys`(_ scheme: Scheme) async throws {
+    package func `failed install restores document and keys`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -158,7 +158,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `refused edit preserves platform rollback order`(_ scheme: Scheme) async throws {
+    package func `refused edit preserves platform rollback order`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let trace = Mutex<[String]>([])
@@ -208,7 +208,7 @@ private struct ProfileCompositionTests {
     }
 
     @Test(arguments: Scheme.allCases)
-    func `best effort retirement still attempts other keys`(_ scheme: Scheme) async throws {
+    package func `best effort retirement still attempts other keys`(_ scheme: Scheme) async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let secrets = FakeSecrets()
@@ -223,7 +223,7 @@ private struct ProfileCompositionTests {
         #expect(secrets.count == 1)
     }
 
-    private func fixture() throws -> ParsedConfiguration {
+    package func fixture() throws -> ParsedConfiguration {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         var bytes = try Array(Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/conf/single-peer-full-tunnel.conf")))
@@ -233,7 +233,7 @@ private struct ProfileCompositionTests {
         return parsed
     }
 
-    private func temporaryDirectory() -> URL {
+    package func temporaryDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("wgex-composition-\(UUID().uuidString)")
     }
 

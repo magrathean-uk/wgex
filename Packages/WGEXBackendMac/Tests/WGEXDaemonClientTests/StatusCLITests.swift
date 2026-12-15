@@ -50,6 +50,15 @@ private struct StatusCLITests {
     }
 
     @Test
+    func `a reinstalled daemon points to setup`() async throws {
+        let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: false, pendingStep: nil, relaunched: true))
+        let uninstall = try #require(await jsonFields(cli.run(["status", "--json"]))["uninstall"] as? [String: Any])
+        #expect(uninstall["relaunched"] as? Bool == true)
+        #expect(await cli.run(["status"]).output == "idle (unprotected)\nservice reinstalled; open WGEX to finish setting up\n")
+        await client.disconnect()
+    }
+
+    @Test
     func `a completed purge uninstall says purge`() async throws {
         let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: true, pendingStep: nil))
         let json = await cli.run(["status", "--json"])

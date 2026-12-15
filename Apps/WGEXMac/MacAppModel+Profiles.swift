@@ -164,7 +164,7 @@
             let running = replacing.map(shell.isRunningTunnel) ?? false
             let armed = running && replacing.map(shell.isOnDemandArmed) == true
             let previous = shell.profiles.first { $0.id == (replacing ?? profile.id) }
-            var saved = importedProfile(profile, replacing: replacing, keepingRulesOf: running ? previous : nil)
+            var saved = try importedProfile(profile, replacing: replacing, keepingRulesOf: running ? previous : nil)
             let packed = try MacImportKeyPack(profile: profile, secrets: secrets)
             importSaving = true
             importErrorMessage = nil
@@ -220,7 +220,7 @@
                 review.confirm { profile, secrets in
                     var profile = profile
                     profile.name = MacImportNaming.unique(profile.name, among: known)
-                    let saved = importedProfile(profile, replacing: nil, keepingRulesOf: nil)
+                    let saved = try importedProfile(profile, replacing: nil, keepingRulesOf: nil)
                     try staged.append((review, saved, MacImportKeyPack(profile: profile, secrets: secrets)))
                     known.append(saved)
                 }
@@ -261,13 +261,16 @@
         /// app's tunnel configuration, so its `modify` keeps them: a file without rules that replaces the running profile keeps
         /// that profile's rules, and an armed profile stays armed across the restart. A file carries no startup options and an
         /// import never runs the startup transaction, so the replaced profile's options are kept: the saved document then
-        /// agrees with the login item and the daemon's boot intent, which the replacement leaves as they were.
+        /// agrees with the login item and the daemon's boot intent, which the replacement leaves as they were. The reserved id
+        /// is refused before anything is saved (M08-T19e).
         // swiftformat:disable:next redundantInternal
         internal func importedProfile(
             _ profile: TunnelProfile, replacing: UUID?, keepingRulesOf running: TunnelProfile?,
-        ) -> TunnelProfile {
-            let replaced = replacing.flatMap { id in shell.profiles.first { $0.id == id } }
-            var saved = profile.importedCopy(id: replacing ?? profile.id, macOptions: replaced?.macOptions ?? profile.macOptions)
+        ) throws -> TunnelProfile {
+            let id = replacing ?? profile.id
+            guard id != TunnelProfile.reservedID else { throw TunnelError.invalidConfiguration(.invalidProfile) }
+            let replaced = replacing.flatMap { old in shell.profiles.first { $0.id == old } }
+            var saved = profile.importedCopy(id: id, macOptions: replaced?.macOptions ?? profile.macOptions)
             if let running, !shell.isOnDemandConfigured(saved) {
                 saved.onDemand = running.onDemand
             }

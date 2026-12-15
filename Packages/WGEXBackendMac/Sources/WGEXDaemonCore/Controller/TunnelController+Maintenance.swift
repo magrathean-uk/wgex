@@ -26,7 +26,7 @@ extension TunnelController {
         #else
             var measurement = StatusMeasurement(status: status, ownerUID: owner, journalPolicy: JournalPolicyName(document.pfPolicy))
         #endif
-        measurement.uninstall = document.uninstall?.progress
+        measurement.uninstall = reportedUninstall(document.uninstall)
         return measurement
     }
 
@@ -149,12 +149,16 @@ extension TunnelController {
             rotation.indices = resolved.mapValues { _ in 0 }; rotation.handshakePeers = []
         }
         try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: generation)
+        // New answers can move an endpoint under or out of the tunnel's routes: the scoped halves follow before the engine
+        // sends to them (M04-T43 review); unchanged candidates touch no route.
+        try await followEndpointRoutes(registration.profile, generation: generation)
         if changed || retrying {
             do { try await engine.updateEndpoints(selectedEndpoints) }
             catch {
                 if generation == self.generation, error == .config {
                     rotation.candidates = previousCandidates; rotation.indices = previousIndices
                     rotation.handshakePeers = previousPeers; rotation.hosts = previousHosts
+                    try? await followEndpointRoutes(registration.profile, generation: generation)
                 }
                 throw error
             }
@@ -176,6 +180,12 @@ extension TunnelController {
             transition(.reasserting(generation, reason: .endpointRotation), protection: .blocked)
         }
         rotation.attemptStarted = clock.now; rotation.retryTask = nil
+    }
+
+    /// The scoped halves for the current candidates on the same canary (`reconcileUnderlayRoutes`), once routes exist.
+    private func followEndpointRoutes(_ profile: TunnelProfile, generation: Generation) async throws {
+        guard let identity = resource(generation).identity else { return }
+        try await reconcileUnderlayRoutes(profile, identity: identity, underlayChanged: false, epoch: generation)
     }
 
     public func pathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {
@@ -368,8 +378,10 @@ package extension TunnelController {
     func operationExpired(id: UUID) async -> Bool {
         guard operation != nil, operationID == id else { return false }
         operationLog("operation expired, last step=\(lastStep?.rawValue ?? "none")")
+        // A stop marks its teardown when it begins (M08-T19c); one that expired before it began (still waiting for the
+        // operation it replaced) is marked here, so the expiry below holds its blocking text too.
         if let stoppingProfile, stoppingProfile.generation == generation {
-            pendingTeardownProfileID = stoppingProfile.id
+            markTeardownPending(stoppingProfile.id)
         }
         needsRecovery = true
         abandonedGenerations.insert(generation)
@@ -381,7 +393,8 @@ package extension TunnelController {
         startup.expiredControlID = startup.controlID
         startup.controlID = UUID()
         snapshot.recoveryFailureReason = .reconciliationFailed
-        let blocking = intended != nil || settings.lockdown
+        // A stop that expires with its teardown pending (DNS removal outstanding) holds its blocking text (M08-T19b R1).
+        let blocking = intended != nil || settings.lockdown || teardownGateHeld
         // Every fence above is already in place, so this read can suspend safely. Protection is claimed `blocked` from a
         // measurement only: the interim status never says `unknown` while pf measures blocked, and never says `blocked`
         // when it does not.
@@ -401,7 +414,7 @@ package extension TunnelController {
             emergencyGeneration = epoch
             try withdrawCaptiveException()
             snapshot.recoveryFailureReason = .reconciliationFailed
-            try await applyPolicy(failurePolicy, generation: epoch)
+            try await applyGated(failurePolicy, generation: epoch)
             guard epoch == generation else { return true }
             measuredBlocked = false
             if blocking {
@@ -429,13 +442,14 @@ package extension TunnelController {
         let note = snapshot.protectionNote ?? .verificationFailed
         do {
             try withdrawCaptiveException()
-            try await applyPolicy(failurePolicy, generation: epoch)
+            // Through the teardown gate (M08-T19b R1): a pending stop or rollback keeps its blocking text.
+            let policy = try await applyGated(failurePolicy, generation: epoch)
             guard epoch == generation else { return }
             snapshot.recoveryFailureReason = reason
             snapshot.protectionNote = note
             transition(
                 .failed(.backendUnavailable, blockedByPolicy: intended != nil || settings.lockdown, needsSecrets: false),
-                protection: failurePolicy == .disconnected ? .unprotected : .blocked,
+                protection: policy == .disconnected ? .unprotected : .blocked,
             )
         } catch {
             guard epoch == generation else { return }
@@ -450,77 +464,6 @@ package extension TunnelController {
         let delay = [5, 15, 60][min(maintenanceState.retryAttempt, 2)]
         maintenanceState.retryAttempt = min(maintenanceState.retryAttempt + 1, 3)
         maintenanceState.retryAt = clock.now + .seconds(delay)
-    }
-
-    func retryMaintenanceIfDue() async throws -> Bool {
-        guard let due = maintenanceState.retryAt else { return false }
-        guard clock.now >= due else { return true }
-        let rollbackPending = journal.snapshot().cutover?.rollbackPending == true
-        if engines[generation] == nil, let intent = intended, appliedPathSatisfied, !rollbackPending {
-            try await restartFailedIntent(intent)
-            return true
-        }
-        try await maintenance { controller, epoch in
-            guard controller.appliedPathSatisfied else { throw DaemonFailure.controllerOperationFailed }
-            if let engine = controller.engines[epoch], let identity = controller.resource(epoch).identity {
-                if let intent = controller.intended {
-                    let registration = try await controller.registry.profile(intent.profileID, connectionUID: intent.ownerUID)
-                    try controller.check(epoch)
-                    try await controller.configureChangedUnderlay(registration.profile, identity: identity)
-                }
-                let resources = controller.resource(epoch)
-                try await controller.applyPolicy(.connecting(
-                    resolvers: controller.underlay.resolvers,
-                    endpoints: controller.endpointAddresses,
-                ), generation: epoch)
-                controller.transition(.reasserting(epoch, reason: .pathChanged), protection: .blocked)
-                try await controller.ports.routes.install(resources.routes, generation: epoch)
-                try controller.check(epoch)
-                if let dns = resources.dns {
-                    try await controller.ports.dns.apply(dns, generation: epoch)
-                }
-                try controller.check(epoch)
-                try await controller.applyPolicy(.connected(
-                    interfaceName: identity.name,
-                    endpoints: controller.endpointAddresses,
-                ), generation: epoch)
-                try await controller.verifyOffActor(.init(
-                    resources: resources,
-                    policy: controller.journal.snapshot().pfPolicy,
-                    engine: engine,
-                ))
-                try controller.check(epoch)
-                if controller.snapshot.protectionNote == .verificationFailed || controller.snapshot.protectionNote == .canaryFailed {
-                    controller.snapshot.protectionNote = nil
-                }
-                controller.transition(.active(epoch), protection: .protected)
-            } else {
-                try await controller.applyPolicy(controller.failurePolicy, generation: epoch)
-                controller.snapshot.recoveryFailureReason = nil
-                controller.transition(.idle, protection: controller.failurePolicy == .disconnected ? .unprotected : .blocked)
-            }
-            controller.maintenanceState.retryAt = nil
-            controller.snapshot.recoveryFailureReason = nil
-        }
-        return true
-    }
-
-    private func restartFailedIntent(_ intent: TunnelIntent) async throws {
-        // A failed start has already rolled back its generation. Re-drive the persisted
-        // intent through the normal start path, including resolution, resource fencing and secrets.
-        let epoch = generation
-        await ports.resolver.invalidate()
-        guard generation == epoch, intended == intent, operation == nil else { return }
-        maintenanceState.retryAt = nil
-        transition(.reasserting(generation, reason: .pathChanged), protection: snapshot.protection)
-        do {
-            _ = try await restart(intent, expectedGeneration: epoch)
-        } catch {
-            if generation == epoch, intended == intent, maintenanceState.retryAt == nil {
-                scheduleMaintenanceRetry()
-            }
-            throw error
-        }
     }
 
     func retryStartupOnTick() async throws {

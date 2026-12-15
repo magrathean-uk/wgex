@@ -64,6 +64,15 @@
         /// DEC-088: tunnels saved without an address or a server cannot be activated, armed or chosen for start-up. The Mac app
         /// turns this on with the store opt-in that admits such tunnels; shell fixtures and previews that never save leave it off.
         public var refusesIncompleteTunnels = false
+        /// M04-T34: asked before an app action ends an armed cutover trial (the daemon turns a stop of the trial into its
+        /// rollback); true ends it. The app installs a dialog whose default keeps the trial. Unset (previews, tests): the
+        /// action is refused and the CLI commands are named instead.
+        @ObservationIgnored public var confirmEndingTrial: (@MainActor (_ deadline: Date?) async -> Bool)?
+        /// M04-T37 fix round 1: Register Again when WGEX can reach its service for neither the unregister lease nor a status
+        /// read, so cannot tell whether a trial is armed; true registers again. M04-T38: also when a granted lease could not
+        /// be renewed or asked for again, or End Trial did not end the trial a read showed. The app installs a dialog whose
+        /// default cancels. Unset (previews, tests): refused, with the warning shown.
+        @ObservationIgnored public var confirmRegisterAgainUnreached: (@MainActor () async -> Bool)?
 
         public init(
             dependencies: MacShellDependencies,
@@ -158,26 +167,15 @@
             }
         }
 
-        public func toggleConnection() async {
-            guard !hostGuarded else { return }
-            // A profile with an on-demand rule arms and disarms (ADR-030 section 6 rule 1) instead of starting by hand.
-            if await performOnDemandControl(windowPrimaryControl) {
-                return
-            }
-            switch detailPresentation.action {
-            case .disconnect, .cancel: await disconnectActiveProfile()
-            case .checkAgain: await checkStatusAgain()
-            case .endCaptiveWindow: await closeCaptiveWindow()
-            case .connect, .reconnect: await startSelectedProfile()
-            }
-        }
-
+        /// The trial the last report shows has been asked about; one armed since is the service's refusal (M04-T37).
         private func disconnectActiveProfile() async {
             requestedProfileID = nil
             pendingAction = .disconnecting
             defer { pendingAction = nil }
             do {
-                try await stopActiveProfile()
+                _ = try await stopAskingAboutTrial(applies: false, guarded: daemonHooks.stopCurrentUnlessTrial) {
+                    try await self.stopActiveProfile()
+                }
             } catch { reportError(error) }
         }
 
@@ -209,12 +207,16 @@
             defer { connectionRequestInFlight = false; pendingAction = nil }
             await perform {
                 self.requestedProfileID = profile.id
+                // The callers asked about the trial the last report shows; one armed since is the service's refusal (M04-T37).
                 if let active = self.activeProfileID, active != profile.id {
-                    if let stop = self.daemonHooks.stopCurrent {
-                        try await stop()
-                    } else {
-                        try await self.backend.stop(active)
+                    let stopped = try await self.stopAskingAboutTrial(applies: false, guarded: self.daemonHooks.stopCurrentUnlessTrial) {
+                        if let stop = self.daemonHooks.stopCurrent {
+                            try await stop()
+                        } else {
+                            try await self.backend.stop(active)
+                        }
                     }
+                    guard stopped else { return }
                 }
                 try await self.backend.install(profile)
                 // Cancel may have arrived while installation was awaiting XPC.
@@ -235,6 +237,11 @@
 
         public func reregisterService() async {
             guard !hostGuarded else { operationMessage = MacShellCopy.hostGuard; return }
+            // Unregistering stops the running service, and its replacement rolls an armed cutover trial back at startup
+            // (M04-T34 review), so a trial is asked about first; the dialog's default keeps it. M04-T37: the service's
+            // unregister lease closes the window between that check and the unregister; fix round 1: it is confirmed still
+            // held just before the unregister, and asked for again when it lapsed or the service restarted.
+            guard await admitsUnregisterNow() else { return }
             await perform {
                 try await self.service.unregister()
                 self.receiveService(.notRegistered)
@@ -312,17 +319,69 @@
     }
 
     public extension MacShellModel {
+        func toggleConnection() async {
+            guard !hostGuarded else { return }
+            if case let .connecting(id) = pendingAction, id == selectedProfileID {
+                guard await admitsReportedTrial() else { return }
+                await disconnectActiveProfile()
+                return
+            }
+            // A profile with an on-demand rule arms and disarms (ADR-030 section 6 rule 1) instead of starting by hand.
+            if await performOnDemandControl(windowPrimaryControl) {
+                return
+            }
+            switch detailPresentation.action {
+            case .disconnect, .cancel:
+                // No status read first (REV-M04-T34b): the service refuses the stop while a trial is armed (M04-T37), so a
+                // tunnel that is not in a trial can always be stopped.
+                guard await admitsReportedTrial() else { return }
+                await disconnectActiveProfile()
+            case .checkAgain: await checkStatusAgain()
+            case .endCaptiveWindow: await closeCaptiveWindow()
+            case .connect, .reconnect:
+                // Starting another tunnel stops the active one first, which ends a trial.
+                if let active = activeProfileID, active != selectedProfileID {
+                    guard await admitsReportedTrial() else { return }
+                }
+                await startSelectedProfile()
+            }
+        }
+
+        /// M04-T34 (rc9 sitting): one activation of the menu row ended an armed trial and the network went back to the state
+        /// before it, without the tunnel. Every app action that would stop the trial's tunnel asks first; the dialog's default
+        /// keeps the trial. True when no trial is armed, or the user chose to end it.
+        package func admitsEndingTrial() async -> Bool {
+            await admitsEndingTrial(reported: status.cutover)
+        }
+
+        /// As above for a trial state read now (a fresh reply or the service's refusal), never the last report: a fresh reply
+        /// without a trial is not replaced by an older armed report (REV-M04-T34b).
+        package func admitsEndingTrial(reported: CutoverState?) async -> Bool {
+            guard case let .armed(deadline) = reported else { return true }
+            guard let confirm = confirmEndingTrial else {
+                operationMessage = MacStrings.trialRunning
+                return false
+            }
+            return await confirm(deadline)
+        }
+
         /// Standard menu rows toggle the named tunnel, independently of the window's selection.
         func toggleMenuTunnel(_ id: UUID) async {
-            guard !hostGuarded, !busy, pendingAction == nil,
-                  ![ProtectionVerdict.unknown, .stale].contains(presentation.verdict),
-                  let profile = profiles.first(where: { $0.id == id }) else { return }
-            if activeProfileID == id {
-                if isOnDemandArmed(id) {
-                    await setOnDemand(false, for: profile)
-                } else {
-                    await disconnectActiveProfile()
-                }
+            guard !hostGuarded, let profile = profiles.first(where: { $0.id == id }) else { return }
+            let stopping = activeProfileID == id || pendingAction == .connecting(id)
+            let cancellingStart = pendingAction == .connecting(id)
+            guard (!busy && pendingAction == nil) || cancellingStart,
+                  stopping || ![ProtectionVerdict.unknown, .stale].contains(presentation.verdict) else { return }
+            // Disarming asks itself before it stops the trial's tunnel.
+            if !cancellingStart, activeProfileID == id, isOnDemandArmed(id) {
+                await setOnDemand(false, for: profile)
+                return
+            }
+            // Disconnecting the trial's tunnel, or starting another one (which stops it first), ends the trial; one armed since
+            // the last report is the service's refusal of the stop (M04-T37).
+            guard await admitsReportedTrial(), ((!busy && pendingAction == nil) || pendingAction == .connecting(id)) else { return }
+            if stopping {
+                await disconnectActiveProfile()
             } else {
                 selectByAction(profile.id)
                 await startSelectedProfile(fromMenu: true)

@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import test_live_replay as replay
+import pipe_input
 
 ROOT, LIVE, V = replay.ROOT, replay.LIVE, replay.V
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -498,7 +499,7 @@ class ParserTests(unittest.TestCase):
     def test_the_log_tail_keeps_a_typed_captive_request_failure(self):
         source = b"Filtering the log data\n" + (b"2026-10-30 10:00:00.000000-0700 0x1 Default 0x0 1 0 WGEXDaemon: [lab] " + TYPED.encode() + b"\n")
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
-            result = subprocess.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
+            result = pipe_input.run(["perl", str(GUEST / "daemon-log-tail.pl"), directory], input=source, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0)
             self.assertIn(TYPED, (Path(directory) / "daemon-log-tail").read_text())
 

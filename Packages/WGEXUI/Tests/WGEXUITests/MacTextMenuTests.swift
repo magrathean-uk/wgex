@@ -110,8 +110,9 @@
             #expect(items.last?.keyEquivalentModifierMask == .command)
             let tunnels = items.filter { ["Home", "Cabin"].contains($0.title) }
             #expect(tunnels.map(\.title) == ["Home", "Cabin"])
-            #expect(tunnels.first?.state == (state == .inactive || state == .unknown ? .off : .on))
-            #expect(tunnels.allSatisfy(\.isEnabled) == (state != .unknown))
+            #expect(tunnels.first?.state == (state == .inactive ? .off : .on))
+            #expect(tunnels.first?.isEnabled == true)
+            #expect(tunnels.last?.isEnabled == (state != .unknown))
             let details = items.filter { $0.indentationLevel == 1 }
             #expect(details.count == (state == .active ? 10 : state == .activating || state == .reconnecting ? 2 : 0))
             #expect(details.allSatisfy { !$0.isEnabled && $0.action == nil })
@@ -156,11 +157,31 @@
             model.profiles[0].interface.dns = []
             model.profiles[0].interface.mtu = nil
             let rows = MacMenuPresentation(model: model).rows
-            #expect(!rows.contains { ["ipv6", "dns", "mtu"].contains($0.id) })
+            #expect(!rows.contains { ["ipv6", "mtu"].contains($0.id) })
+            #expect(rows.contains { $0.title == "DNS: System resolver" })
             #expect(rows.contains { $0.title == "Address: 10.8.0.2, 10.8.0.3" })
             #expect(rows.contains { $0.title == "Endpoint: Unavailable" })
             #expect(rows.contains { $0.title == "Download: Unavailable (Unavailable)" })
             #expect(!rows.contains { $0.title.contains("saved.example") })
+        }
+
+        @Test(arguments: [
+            (SystemDNSRoute.tunnel, "DNS: System resolver, through the tunnel"),
+            (.outsideTunnel, "DNS: System resolver, outside the tunnel"),
+        ])
+        func `DNS-free menu details name the reported system resolver route`(_ route: SystemDNSRoute, _ want: String) throws {
+            var dnsFree = try profile()
+            dnsFree.interface.dns = []
+            var status = TunnelStatus(phase: phase(.active), protection: .protected, transport: nil, health: .idle, recentEvents: [])
+            status.activeProfileID = dnsFree.id
+            status.measuredAt = date
+            status.systemDNSRoute = route
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [dnsFree], status: status, now: date,
+            )
+            let rows = MacMenuPresentation(model: model).rows.filter { $0.indentation == 1 }
+            #expect(rows.filter { $0.id == "dns" }.map(\.title) == [want])
         }
 
         @Test func `refresh timer updates the open menu in place and stops on close`() throws {
@@ -189,7 +210,8 @@
             now = date.addingTimeInterval(30)
             fire?()
             #expect(controller.menu.items.first?.title == "Status: Unknown")
-            #expect(!controller.menu.items.contains { $0.indentationLevel == 1 || $0.state == .on })
+            #expect(!controller.menu.items.contains { $0.indentationLevel == 1 })
+            #expect(controller.menu.items.first { $0.title == "Home" }?.state == .on)
             controller.menuDidClose(controller.menu)
             #expect(cancelled == 1)
             #expect(visibility == [true, false])
@@ -253,7 +275,7 @@
             }
         }
 
-        @Test func `native item dispatch rejects disabled and newly unknown tunnels`() throws {
+        @Test func `native item dispatch permits the active tunnel when reporting becomes unknown`() throws {
             _ = NSApplication.shared
             let model = try shell()
             var commands: [MacMenuPresentation.Command] = []
@@ -263,7 +285,15 @@
             #expect(commands == [.tunnel(model.profiles[0].id)])
             model.receiveConnection(.disconnected(lastError: nil))
             controller.menu.performActionForItem(at: index)
-            #expect(commands.count == 1)
+            #expect(commands.count == 2)
+        }
+
+        @Test func `unknown active tunnel can be stopped from the menu`() async throws {
+            let backend = FakeTunnelBackend()
+            let model = try shell(.unknown, backend: backend)
+            let id = model.profiles[0].id
+            await model.toggleMenuTunnel(id)
+            #expect(backend.calls.contains(.stop(id)))
         }
 
         @Test func `an unticked on demand tunnel is explicitly activated by the standard menu`() async throws {
@@ -294,7 +324,275 @@
             model.receiveConnection(.disconnected(lastError: nil))
             let count = backend.calls.count
             await model.toggleMenuTunnel(first.id)
-            #expect(backend.calls.count == count)
+            #expect(backend.calls.count == count + 1)
+            #expect(backend.calls.last == .stop(first.id))
+        }
+
+        /// M04-T34 (rc9 sitting): one activation of the trial's menu row stopped its tunnel, which the daemon turns into the
+        /// trial's rollback, and traffic left without the tunnel. The trial is shown, and only an explicit End Trial ends it.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `one menu activation does not end an armed cutover trial`(_ answer: Bool?) async throws {
+            let backend = FakeTunnelBackend()
+            let deadline = date.addingTimeInterval(600)
+            let model = try shell(backend: backend)
+            var armed = model.status
+            armed.cutover = .armed(deadline: deadline)
+            model.receive(armed, at: date)
+            let first = model.profiles[0]
+            let second = model.profiles[1]
+            model.daemonHooks.stopCurrent = { try await backend.stop(first.id) }
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            let rows = MacMenuPresentation(model: model).rows
+            #expect(rows.map(\.id).prefix(2) == ["status", "trial"])
+            #expect(rows.first { $0.id == "trial" }?.command == nil)
+            await model.toggleMenuTunnel(first.id)
+            await model.toggleMenuTunnel(second.id)
+            await model.toggleActiveConnection()
+            switch answer {
+            case nil:
+                #expect(asked.isEmpty)
+                #expect(model.operationMessage == MacStrings.trialRunning)
+            case false?:
+                #expect(asked == [deadline, deadline, deadline])
+                #expect(model.operationMessage == nil)
+            case true?:
+                #expect(asked.first == deadline)
+            }
+            #expect(backend.calls.contains(.stop(first.id)) == (answer == true))
+            #expect(backend.calls.contains(.start(second.id, transport: nil)) == (answer == true))
+        }
+
+        /// M04-T34 review: Register Again unregistered the running service while a trial was armed, and the replacement
+        /// service rolled the trial back at startup. It asks first; the dialog's default keeps the trial.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `register again asks before it ends an armed cutover trial`(_ answer: Bool?) async throws {
+            let deadline = date.addingTimeInterval(600)
+            var status = try shell().status
+            status.cutover = .armed(deadline: deadline)
+            let service = FakeServiceController(initial: .enabled)
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [profile()], status: status, now: date,
+            )
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            await model.reregisterService()
+            #expect(asked == (answer == nil ? [] : [deadline]))
+            #expect(service.calls.contains(.unregister) == (answer == true))
+            #expect(model.operationMessage == (answer == nil ? MacStrings.trialRunning : nil))
+        }
+
+        /// M04-T34 review: the CLI armed a trial while the window's Activate still awaited its report, and Cancel stopped
+        /// the trial without asking. M04-T37: the service refuses the guarded stop while a trial is armed, and the window asks
+        /// then; End Trial ends the trial explicitly and the guarded stop is sent again. The unguarded stop is never used.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `cancel asks when the service refuses the stop for a trial armed since the last report`(_ answer: Bool?) async throws {
+            let deadline = date.addingTimeInterval(600)
+            let trial = UUID()
+            let model = try shell(.activating)
+            var armed = true
+            var guardedStops = 0
+            var unguardedStops = 0
+            var ended: [UUID] = []
+            model.daemonHooks.stopCurrent = { unguardedStops += 1 }
+            model.daemonHooks.stopCurrentUnlessTrial = {
+                guardedStops += 1
+                if armed {
+                    throw MacTrialArmedRefusal(deadline: deadline, trial: trial)
+                }
+            }
+            model.daemonHooks.endTrial = { ended.append($0); armed = false }
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            #expect(model.status.cutover == nil)
+            await model.toggleActiveConnection()
+            #expect(asked == (answer == nil ? [] : [deadline]))
+            #expect(ended == (answer == true ? [trial] : []))
+            #expect(guardedStops == (answer == true ? 2 : 1))
+            #expect(unguardedStops == 0)
+            #expect(model.operationMessage == (answer == nil ? MacStrings.trialRunning : nil))
+            #expect(model.pendingAction == nil)
+        }
+
+        /// REV-M04-T34b: a status read that failed suppressed Disconnect and Cancel. With the service's guard no read comes
+        /// first, so a tunnel that is not in a trial is always stopped, without a prompt.
+        @Test(arguments: [false, true])
+        func `disconnect and cancel stop a tunnel that is not in a trial when the status read fails`(_ activating: Bool) async throws {
+            let model = try shell(activating ? .activating : .active)
+            var guardedStops = 0
+            model.daemonHooks.currentStatus = { throw TunnelError.backendUnavailable }
+            model.daemonHooks.stopCurrentUnlessTrial = { guardedStops += 1 }
+            model.daemonHooks.endTrial = { _ in Issue.record("a trial was ended") }
+            model.confirmEndingTrial = { _ in
+                Issue.record("asked without a trial")
+                return false
+            }
+            await model.toggleActiveConnection()
+            #expect(guardedStops == 1)
+            #expect(model.operationMessage == nil)
+        }
+
+        /// M04-T37: Register Again asks the service for its unregister lease first. While a trial is armed it is refused and
+        /// the prompt appears, though the last report shows no trial; End Trial ends the trial explicitly, the lease is asked
+        /// again, and only then is the service unregistered.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `register again asks when the service refuses its unregister lease`(_ answer: Bool?) async throws {
+            let deadline = date.addingTimeInterval(600)
+            let service = FakeServiceController(initial: .enabled)
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [profile()], status: shell().status, now: date,
+            )
+            let trial = UUID()
+            var armed = true
+            var leases = 0
+            var ended: [UUID] = []
+            model.daemonHooks.quiesceForUnregister = {
+                leases += 1
+                if armed {
+                    throw MacTrialArmedRefusal(deadline: deadline, trial: trial)
+                }
+            }
+            model.daemonHooks.endTrial = { ended.append($0); armed = false }
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            await model.reregisterService()
+            #expect(asked == (answer == nil ? [] : [deadline]))
+            #expect(ended == (answer == true ? [trial] : []))
+            #expect(leases == (answer == true ? 2 : 1))
+            #expect(service.calls.contains(.unregister) == (answer == true))
+        }
+
+        /// M04-T37: a service that cannot grant the lease (an older build, one not connected) leaves a fresh read to decide,
+        /// and a fresh reply without a trial is never replaced by an older armed report (REV-M04-T34b Low). A trial the
+        /// fresh read shows is asked about and ended by the name it reports.
+        @Test
+        func `register again without the lease follows a fresh read before the last report`() async throws {
+            let deadline = date.addingTimeInterval(600)
+            var reported = try shell().status
+            reported.cutover = .armed(deadline: deadline)
+            let fresh = try shell().status
+            let service = FakeServiceController(initial: .enabled)
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [profile()], status: reported, now: date,
+            )
+            model.daemonHooks.quiesceForUnregister = { throw TunnelError.backendUnavailable }
+            var ended: [UUID] = []
+            model.daemonHooks.endTrial = { ended.append($0) }
+            model.daemonHooks.currentStatus = { fresh }
+            var asked: [Date?] = []
+            model.confirmEndingTrial = { asked.append($0); return true }
+            await model.reregisterService()
+            #expect(asked.isEmpty)
+            #expect(service.calls.filter { $0 == .unregister }.count == 1)
+            let trial = UUID()
+            var armed = fresh
+            armed.cutover = .armed(deadline: deadline)
+            armed.cutoverTrialID = trial
+            model.daemonHooks.currentStatus = { armed }
+            await model.reregisterService()
+            #expect(asked == [deadline])
+            #expect(ended == [trial])
+            #expect(service.calls.filter { $0 == .unregister }.count == 2)
+        }
+
+        /// M04-T37 fix round 1 (REV-M04-T37 Blocker): neither the lease nor a status read answers, and the last report shows
+        /// no trial. WGEX cannot know whether one is armed, so it asks explicitly (Cancel is the default) and never falls
+        /// back to the last report; Register Again stays possible as the repair path.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `register again asks explicitly when the service answers neither the lease nor a read`(_ answer: Bool?) async throws {
+            let service = FakeServiceController(initial: .enabled)
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [profile()], status: shell().status, now: date,
+            )
+            #expect(model.status.cutover == nil)
+            model.daemonHooks.quiesceForUnregister = { throw TunnelError.backendUnavailable }
+            model.daemonHooks.endTrial = { _ in Issue.record("a trial was ended") }
+            model.daemonHooks.currentStatus = { throw TunnelError.backendUnavailable }
+            model.confirmEndingTrial = { _ in
+                Issue.record("asked about a trial no read showed")
+                return true
+            }
+            var asked = 0
+            if let answer {
+                model.confirmRegisterAgainUnreached = { asked += 1; return answer }
+            }
+            await model.reregisterService()
+            #expect(asked == (answer == nil ? 0 : 1))
+            #expect(service.calls.contains(.unregister) == (answer == true))
+            #expect(model.operationMessage == (answer == nil ? MacStrings.registerAgainUnreachedWarning : nil))
+        }
+
+        /// M04-T37 fix round 1 (REV-M04-T37 Medium): the lease is confirmed still held just before the unregister. A lease
+        /// that lapsed, or a service that restarted, since it was granted is asked for again; one never held again stops
+        /// Register Again with the busy copy and nothing unregistered.
+        @Test(arguments: [false, true])
+        func `register again asks for the lease again when it is no longer held`(_ heldOnRetry: Bool) async throws {
+            let service = FakeServiceController(initial: .enabled)
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [profile()], status: shell().status, now: date,
+            )
+            var leases = 0
+            var checks = 0
+            model.daemonHooks.quiesceForUnregister = { leases += 1 }
+            model.daemonHooks.unregisterLeaseHeld = {
+                checks += 1
+                return heldOnRetry && checks > 1
+            }
+            model.daemonHooks.endTrial = { _ in Issue.record("a trial was ended") }
+            await model.reregisterService()
+            #expect(leases == (heldOnRetry ? 2 : 3))
+            #expect(service.calls.filter { $0 == .unregister }.count == (heldOnRetry ? 1 : 0))
+            #expect(model.operationMessage == (heldOnRetry ? nil : MacErrorCopy(.busy, protection: model.status.protection).message))
+        }
+
+        /// M04-T37 fix round 1 (REV-M04-T37 Blocker): End Trial names the trial the prompt showed, from the last report or
+        /// the service's refusal. When the service refuses because that trial was confirmed, replaced or is gone, the status
+        /// is refreshed, the user told, and nothing is sent again.
+        @Test(arguments: [false, true])
+        func `end trial names the trial shown and a changed trial is never retried`(_ reported: Bool) async throws {
+            let deadline = date.addingTimeInterval(600)
+            let trial = UUID()
+            var status = try shell(.active).status
+            if reported {
+                status.cutover = .armed(deadline: deadline)
+                status.cutoverTrialID = trial
+            }
+            let model = try MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [profile()], status: status, now: date,
+            )
+            var guardedStops = 0
+            var refreshes = 0
+            var ended: [UUID] = []
+            model.daemonHooks.stopCurrentUnlessTrial = {
+                guardedStops += 1
+                throw MacTrialArmedRefusal(deadline: deadline, trial: trial)
+            }
+            model.daemonHooks.refreshStatus = { refreshes += 1 }
+            model.daemonHooks.endTrial = { id in
+                ended.append(id)
+                throw MacTrialChangedRefusal()
+            }
+            model.confirmEndingTrial = { _ in true }
+            await model.toggleActiveConnection()
+            #expect(ended == [trial])
+            #expect(guardedStops == (reported ? 0 : 1))
+            #expect(refreshes == 1)
+            #expect(model.operationMessage == MacStrings.trialChanged)
+            #expect(model.pendingAction == nil)
         }
     }
 #endif

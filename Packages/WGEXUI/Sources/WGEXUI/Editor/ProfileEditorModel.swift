@@ -29,6 +29,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// DEC-088, Mac only: a new or still incomplete tunnel saves with a name and a key alone; a missing address or server
     /// is then a warning that blocks activation, not saving. Off (iPhone, iPad, TV) keeps the full `validate()` gate.
     public let allowsIncomplete: Bool
+    public let isScratch: Bool
 
     @ObservationIgnored package let sourceProfile: TunnelProfile
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
@@ -58,12 +59,13 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         featureFlags: FeatureFlags = .defaults,
         publicKeysInUse: Set<PublicKey> = [],
         allowsIncomplete: Bool = false,
+        isScratch: Bool = false,
     ) {
         let initial = ProfileEditorDraft(profile)
         sourceProfile = profile; draft = initial; initialDraft = initial
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
         publicKey = profile.interface.publicKey; self.featureFlags = featureFlags; self.publicKeysInUse = publicKeysInUse
-        self.allowsIncomplete = allowsIncomplete
+        self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
     }
 
     public convenience init(
@@ -192,8 +194,44 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         _ = secretRevision; return presharedKeys[peerID]?.fieldText()
     }
 
-    public func addPeer() {
-        draft.peers.append(PeerEditorDraft())
+    public func addPeer(intent: PeerLinkIntent = .newLink) {
+        do { try addPeer(intent: intent, generate: { try PresharedKey.generate() }); actionFailed = false }
+        catch { actionFailed = true }
+    }
+
+    /// The generator is injectable inside the package so failures leave the draft untouched.
+    package func addPeer(intent: PeerLinkIntent, generate: () throws -> PresharedKey) throws {
+        var peer = PeerEditorDraft()
+        peer.linkIntent = intent
+        if intent == .newLink {
+            let key = try generate()
+            var bytes = try SecretBytes(zeroedCount: 32)
+            try key.encode(into: &bytes)
+            peer.presharedReference = .daemonStore(id: UUID())
+            presharedKeys[peer.id] = EditorSecret(consume bytes)
+            secretRevision += 1
+        }
+        draft.peers.append(peer)
+    }
+
+    /// Replaces a peer's key only after a complete new value has been generated.
+    public func rotatePresharedKey(peerID: UUID) {
+        guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
+        do {
+            let key = try PresharedKey.generate()
+            var bytes = try SecretBytes(zeroedCount: 32)
+            try key.encode(into: &bytes)
+            presharedKeys[peerID] = EditorSecret(consume bytes)
+            draft.peers[index].presharedReference = .daemonStore(id: UUID())
+            keyErrors.remove(.presharedKey(peerID)); secretRevision += 1; keyResetRevision += 1; actionFailed = false
+        } catch { actionFailed = true }
+    }
+
+    /// Choose the existing-server path without retaining a generated value.
+    public func useExistingServer(peerID: UUID) {
+        guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
+        draft.peers[index].linkIntent = .existingServer
+        removePresharedKey(peerID: peerID)
     }
 
     public func removePeer(id: UUID) {
@@ -214,10 +252,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public func allTraffic(peerID: UUID) {
         guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
         draft.peers[index].allowedIPs.setAllTraffic()
-    }
-
-    public func excludePrivateNetworks(peerID: UUID) {
-        setPrivateNetworksExcluded(true, peerID: peerID)
     }
 
     /// Turns a peer's "Exclude private networks" control on or off with the draft's DNS servers (DEC-020).
@@ -250,11 +284,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
             }
         }
         return try ParsedSecrets(bytes: consume packed, references: references)
-    }
-
-    /// Whether `text` is a base64 WireGuard key (32 bytes), checked without touching the draft or its key errors.
-    package static func isKeyText(_ text: borrowing SecretBytes) -> Bool {
-        (try? PresharedKey(parsing: text, encoding: .base64)) != nil
     }
 
     package func hasPresharedKey(_ id: UUID) -> Bool {
@@ -325,6 +354,7 @@ public extension ProfileEditorModel {
             next.peers = try profile.peers.map { peer in
                 let existing = draft.peers.first { $0.publicKey == peer.publicKey.base64 }
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
+                item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64
                 item.endpoint = peer.endpoint?.stringRepresentation ?? ""
                 item.allowedIPs = AllowedIPsModel(peer.allowedIPs.map(\.stringRepresentation))

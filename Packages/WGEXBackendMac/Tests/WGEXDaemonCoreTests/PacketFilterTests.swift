@@ -10,6 +10,92 @@ import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
 
 private struct PacketFilterTests {
+    @Test(
+        arguments: PFPhase.allCases.flatMap { phase in [false, true].map { (phase, $0) } },
+        [IPv6Policy.tunnel, .blockOutside, .allowOutside],
+    )
+    func `split IPv4 only adds an underlay pass during the connected phase`(
+        phaseAndCaptive: (PFPhase, Bool), ipv6Policy: IPv6Policy,
+    ) throws {
+        let (phase, captive) = phaseAndCaptive
+        let context = try Self.context()
+        let baseline = try PacketFilterRenderer.render(
+            phase: phase, modifiers: PFModifiers(captiveWindow: captive, ipv6Policy: ipv6Policy), context: context,
+        )
+        let split = try PacketFilterRenderer.render(
+            phase: phase,
+            modifiers: PFModifiers(captiveWindow: captive, ipv6Policy: ipv6Policy, allowOutsideIPv4: true),
+            context: context,
+        )
+        let pass = "pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)\n"
+        guard phase == .connected, !captive else {
+            #expect(split == baseline)
+            return
+        }
+        #expect(split == baseline.replacingOccurrences(of: "block drop quick all\n", with: pass + "block drop quick all\n"))
+        let lines = split.split(separator: "\n")
+        let direct = try #require(lines.firstIndex(of: Substring(pass.dropLast())))
+        for proto in ["tcp", "udp"] {
+            for port in [53, 853] {
+                let dns = try #require(lines.firstIndex(of: "block drop out quick proto \(proto) from any to any port \(port)"))
+                #expect(dns < direct)
+            }
+        }
+        let tunnel = try #require(lines.firstIndex { $0.hasPrefix("block drop out quick on en0 inet from any to <wgex_") })
+        #expect(tunnel < direct)
+        #expect(!PacketFilterReadback.matches(baseline, rendered: split))
+    }
+
+    @Test(arguments: [PFPhase.connected, .connecting, .error])
+    func `system DNS passes only while connected for explicitly DNS-free profiles`(phase: PFPhase) throws {
+        let resolver = try PFAddress("192.168.20.1")
+        let context = try PFContext(
+            underlay: PFInterface("en0"), tunnel: PFInterface("utun7"), resolvers: [resolver],
+            useSystemDNS: true, consoleUID: 501,
+        )
+        let rules = try PacketFilterRenderer.rules(phase: phase, modifiers: PFModifiers(), context: context)
+        for proto in [PFRule.ProtocolName.tcp, .udp] {
+            for port: UInt16 in [53, 853] {
+                let block = try #require(rules.firstIndex { $0.action == .block && $0.proto == proto && $0.destinationPort == port })
+                for interface in [try PFInterface("en0"), try PFInterface("utun7")] {
+                    let pass = rules.firstIndex { $0.action == .pass && $0.interface == interface && $0.proto == proto && $0.destinationPort == port && $0.uid == nil && $0.destination == .literal(resolver.text) }
+                    if phase == .connected { #expect(try #require(pass) < block) }
+                    else { #expect(pass == nil) }
+                }
+            }
+        }
+    }
+
+    @Test
+    func `stateful passes without a protocol match pfctl read-back for both families`() throws {
+        let rules = try PacketFilterRenderer.rules(
+            phase: .connected, modifiers: PFModifiers(ipv6Policy: .allowOutside, allowOutsideIPv4: true),
+            context: Self.context(),
+        )
+        let rendered = rules.filter { $0.keepState && $0.proto == nil }
+            .map(PacketFilterRenderer.render).joined(separator: "\n")
+        // Expected pfctl -vsr text based on the stateful defaults in macOS pf.conf(5).
+        let readback = """
+        @24 pass out quick on en0 inet6 all flags S/SA keep state
+          [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+        @25 pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)
+          [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
+        """
+        #expect(PacketFilterReadback.matches(readback, rendered: rendered))
+    }
+
+    @Test(arguments: [PFCanaryFamily.ipv6, .loopback])
+    func `split IPv4 requires an IPv4 underlay`(canary: PFCanaryFamily) throws {
+        let context = try Self.context()
+        let baseline = try PacketFilterRenderer.render(
+            phase: .connected, modifiers: PFModifiers(canary: canary), context: context,
+        )
+        let split = try PacketFilterRenderer.render(
+            phase: .connected, modifiers: PFModifiers(canary: canary, allowOutsideIPv4: true), context: context,
+        )
+        #expect(split == baseline)
+    }
+
     @Test
     func `verbose rules provide canonical rule text and counters together`() {
         let rendered = "block drop out quick proto udp from any to 192.0.2.1 port 9 label \"wgex-canary\"\nblock drop quick all\n"

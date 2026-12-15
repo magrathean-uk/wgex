@@ -17,6 +17,14 @@ retried twice to filter scheduling noise; a two-second watchdog saves a hanging 
 retain at most 100,000 samples per target. Reproducers and seeds use repository fixture identities
 only; the mutator inserts invalid key tokens rather than generating cryptographic keys.
 
+Pairing seeds are protocol v2 only: one valid LAN message of every kind (including the largest sealed
+profile) and two compact QR invitations, built from a fixed public X-Wing seed. Pairing and QR also run
+negative controls that must be rejected unmutated and then join the mutation pool: the recorded v1
+sessions and QR from `../../pairing/v1/`, other version bytes, fields one byte short or long, a
+non-canonical X-Wing key, and altered QR versions, lengths, padding and case. Accepted pairing and QR
+inputs must re-encode to exactly their input bytes. A control that is accepted is saved as
+`<target>-negative-control-accepted-<vector>.bin` and must be rejected during replay.
+
 ZIP seeds in `../zip/` cover stored and deflate entries with traversal-shaped display names;
 entries never touch disk. The `.conf` corpus includes repeated lists and ignored Apple directives.
 

@@ -18,15 +18,31 @@ public struct Envelope: Codable, Sendable, Hashable {
     public var authorization: Data?
     /// Optional generation fence for mutations (wire v2). Nil denotes a fresh user intent.
     public var expectedGeneration: Generation?
+    /// M04-T37: "unless a cutover trial is armed". The app sets it on a request that would stop an armed trial's tunnel (a
+    /// stop, a disarm); while a trial is armed the daemon refuses such a request with
+    /// ``DaemonError/cutoverArmed(deadline:trial:)`` and changes nothing. Nil (the CLI, older clients) is unconditional.
+    /// Additive optional field: the protocol stays at version 8, an older envelope decodes with nil and an older daemon
+    /// ignores it.
+    public var unlessCutoverArmed: Bool?
+    /// M04-T37 fix round 1: the trial an `abortCutover` is for. The app's End Trial names the trial its prompt showed; the
+    /// daemon aborts only that trial while it is armed, and refuses with ``DaemonError/cutoverTrialChanged`` when it was
+    /// confirmed, replaced or is gone. Nil (the CLI, older clients) aborts whatever trial there is. Additive optional field,
+    /// as above.
+    public var onlyCutoverTrial: UUID?
     /// The request.
     public var body: Request
 
     /// Creates an envelope at the current protocol version.
-    public init(requestID: UUID = UUID(), authorization: Data? = nil, expectedGeneration: Generation? = nil, body: Request) {
+    public init(
+        requestID: UUID = UUID(), authorization: Data? = nil, expectedGeneration: Generation? = nil,
+        unlessCutoverArmed: Bool? = nil, onlyCutoverTrial: UUID? = nil, body: Request,
+    ) {
         protocolVersion = Self.currentProtocolVersion
         self.requestID = requestID
         self.authorization = authorization
         self.expectedGeneration = expectedGeneration
+        self.unlessCutoverArmed = unlessCutoverArmed
+        self.onlyCutoverTrial = onlyCutoverTrial
         self.body = body
     }
 

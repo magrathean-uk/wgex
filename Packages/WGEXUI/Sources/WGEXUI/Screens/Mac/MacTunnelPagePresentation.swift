@@ -63,7 +63,10 @@
                     Row("transfer", MacStrings.downloadAndUpload, MacStrings.unavailable),
                 ]))
             }
-            let addresses = TunnelPageRows.addresses(profile, routes: routes)
+            var addresses = TunnelPageRows.addresses(profile, routes: routes)
+            if up, profile.interface.dns.isEmpty {
+                addresses.append(Row("dns", MacStrings.dns, MacStrings.dnsRoute(model.status.systemDNSRoute)))
+            }
             if !addresses.isEmpty {
                 groups.append(Group(id: "addresses", title: MacStrings.addresses, rows: addresses))
             }
@@ -102,10 +105,12 @@
             }
             let ownsState = model.activeProfileID == nil || model.activeProfileID == profile.id || state == .unknown
             let showsApp = state != .inactive && ownsState
-            let activates = model.activeProfileID != profile.id
+            let activates = model.activeProfileID != profile.id && model.pendingAction != .connecting(profile.id)
             // DEC-088: a tunnel saved without an address or a server blocks only Activate; the page says why under the status row.
-            let enabled = state != .unknown && !model.busy && model.pendingAction == nil && !model.hostGuarded
-                && (!activates || model.canActivate(profile))
+            let canCancelStart = model.pendingAction == .connecting(profile.id)
+            let enabled = !model.hostGuarded && (activates
+                ? state != .unknown && !model.busy && model.pendingAction == nil && model.canActivate(profile)
+                : ((!model.busy && model.pendingAction == nil) || canCancelStart))
             return Status(
                 state: state,
                 word: state.word(now: model.now),

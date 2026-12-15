@@ -56,6 +56,8 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         var failDeletes = false
         var reachability = false
         var failingAdds: [[UInt8]: Int32] = [:]
+        /// Destinations whose failing add applies only to scoped (true) or unscoped (false) entries.
+        var failingAddScoped: [[UInt8]: Bool] = [:]
         var failingDeletes: [[UInt8]: Int32] = [:]
         var failedAdds = 0
         var primaryScope: UInt16?
@@ -231,7 +233,8 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
     }
 
     private static func add(_ entry: Entry, to state: inout State) -> Int32 {
-        if let error = state.failingAdds[entry.destination] {
+        let appliesToScope = state.failingAddScoped[entry.destination].map { $0 == (entry.scope != 0) } ?? true
+        if let error = state.failingAdds[entry.destination], appliesToScope {
             return error
         }
         if state.reachability, let error = unreachable(entry, in: state) {
@@ -339,10 +342,14 @@ package extension DarwinRouteKernelModel {
         state.withLock { $0.primaryScope = index }
     }
 
-    /// Makes every later RTM_ADD of `destination` fail synchronously with `error`.
-    func failAdds(of destination: String, error: Int32) throws {
+    /// Makes every later RTM_ADD of `destination` fail synchronously with `error`; `scoped` limits it to interface-scoped
+    /// (true) or unscoped (false) entries, nil fails both.
+    func failAdds(of destination: String, error: Int32, scoped: Bool? = nil) throws {
         let bytes = try IPAddressRange(destination).bytes
-        state.withLock { $0.failingAdds[bytes] = error }
+        state.withLock {
+            $0.failingAdds[bytes] = error
+            $0.failingAddScoped[bytes] = scoped
+        }
     }
 
     /// Makes every later RTM_DELETE of `destination` fail synchronously with `error`; nil lets them through again.

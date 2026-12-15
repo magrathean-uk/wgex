@@ -52,6 +52,7 @@ private struct CLITests {
         #expect(fields["measuredAtContinuous"] is Double)
         #expect(fields["verifiedAt"] is NSNull)
         #expect(fields["verifiedAtContinuous"] is NSNull)
+        #expect(fields["systemDNSRoute"] is NSNull)
         #expect(fields["policyEnforcing"] as? Bool == false)
         #expect(fields["operationInFlight"] as? Bool == false)
         await client.disconnect()

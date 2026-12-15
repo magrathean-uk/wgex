@@ -216,9 +216,10 @@ run_refuse 'unknown suites refused' 'unknown suite' bash "$base/run-tests.sh" --
 run_refuse 'reset needs explicit consent' 'explicit reset-btm' bash "$base/lab.sh" --dry-run reset-btm
 run_ok 'explicit remote reset wrapper' bash "$base/lab.sh" --dry-run reset-btm --yes-reset
 contains 'reset is invoked over SSH' 'reset-btm.sh'
-run_refuse 'pcaps cannot land in repository' 'outside.*repository' env CLEAN_DEV_BUILDS="$base" bash "$base/fetch-pcaps.sh" --dry-run
+# Exercise the fallback path even when the caller set the higher-priority build root.
+run_refuse 'pcaps cannot land in repository' 'outside.*repository' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS="$base" bash "$base/fetch-pcaps.sh" --dry-run
 # Safe output for this test is a simulated external path; no directory is made.
-run_ok 'pcap fetch is guest scp only' env CLEAN_DEV_BUILDS=/tmp bash "$base/fetch-pcaps.sh" --dry-run
+run_ok 'pcap fetch is guest scp only' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/tmp bash "$base/fetch-pcaps.sh" --dry-run
 contains 'pcap fetch uses scp' 'scp -F /dev/null'
 contains 'capture stops inside guest before fetch' 'capture/stop-capture.sh'
 run_ok 'pcap override uses checkout-scoped manual captures' env WGEX_BUILD_ROOT="$work/builds" bash "$base/fetch-pcaps.sh" --dry-run
@@ -631,6 +632,7 @@ pipefail_status() {
   ) >/dev/null 2>&1 || status=$?
   printf '%s' "$status"
 }
+# shellcheck disable=SC2337 # This negative control must reproduce the pipefail race.
 old_grep() { sigpipe_producer | grep -q 'domain.*m1-10.wgex.test'; }
 new_grep() {
   local dns

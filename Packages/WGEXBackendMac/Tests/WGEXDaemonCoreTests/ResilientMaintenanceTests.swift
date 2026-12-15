@@ -87,8 +87,15 @@ private struct ResilientMaintenanceTests {
         #expect(harness.trace.calls.contains("secrets.delete"))
         #expect(harness.trace.calls.contains("dns.remove"))
         #expect(harness.trace.calls.contains("routes.remove"))
-        #expect(await harness.ports.policy == .disconnected)
-        #expect(await harness.controller.status.protection == .unknown)
+        // M08-T19 R2: a step that failed before the final policy keeps the stop's blocking text and its reference; the
+        // final policy is the empty anchor only when every earlier step succeeded. Either way the stop publishes failed
+        // with the measured protection (never unknown over a verified anchor) and arms the periodic retry.
+        let beforeFinal: Set<DaemonStep> = [.stopBlocking, .removeDNS, .removeRoutes, .engineDown, .engineShutdown]
+        #expect(await harness.ports.policy == (beforeFinal.contains(step) ? .disconnecting : .disconnected))
+        let status = await harness.controller.status
+        guard case .failed = status.phase else { Issue.record("\(step): \(status.phase)"); return }
+        #expect(status.protection == (beforeFinal.contains(step) ? .blocked : .unprotected))
+        #expect(await harness.controller.maintenanceState.retryAt != nil)
         #expect(await harness.controller.status.recoveryFailureReason?.rawValue == 6)
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         #expect(await harness.controller.status.phase == .idle)
@@ -105,8 +112,12 @@ private struct ResilientMaintenanceTests {
         #expect(await harness.controller.engines.isEmpty)
         #expect(harness.trace.calls.contains("engine.shutdown"))
         #expect(harness.trace.calls.contains("secrets.delete"))
-        #expect(harness.trace.calls.contains("pf.disconnected"))
-        #expect(await harness.controller.status.protection == .unknown)
+        // A failed step before the final policy never moves to the empty anchor (M08-T19 R2): the final step reloads the
+        // stop's blocking policy, which is measured blocked; a failed empty load or release stays failed and unknown.
+        let finalFailed = point == "pf.disconnected" || point == "pf.release"
+        #expect(harness.trace.calls.contains("pf.disconnected") == finalFailed)
+        #expect(await harness.controller.status.protection == (finalFailed ? .unknown : .blocked))
+        #expect(await harness.controller.maintenanceState.retryAt != nil)
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         #expect(await harness.controller.status.protection == .unprotected)
     }

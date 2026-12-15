@@ -7,6 +7,14 @@ set -euo pipefail
 umask 077
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 cd "$root"
+# WGEX_JOBS: the 3-core cap on the compiler (same rule as Config/Scripts/lib.sh wgex_jobs_init; this script sources no library).
+WGEX_JOBS="${WGEX_JOBS-3}"
+if [[ ! "$WGEX_JOBS" =~ ^[0-9]+$ ]] || ((10#$WGEX_JOBS < 1)); then
+  printf 'WGEX_JOBS must be an integer of at least 1 (got "%s")\n' "$WGEX_JOBS" >&2
+  exit 1
+fi
+WGEX_JOBS=$((10#$WGEX_JOBS))
+export WGEX_JOBS
 base=com.magrathean.WGEXApp
 fail() {
   echo "build-own-mac: $*" >&2
@@ -154,7 +162,7 @@ except (OSError, ValueError, AssertionError):
 # before Xcode, and must not inherit redirects or build-setting overrides.
 while IFS= read -r name; do
   case "$name" in
-    PATH | HOME | TMPDIR | DEVCACHE | DEVELOPER_DIR | LANG | LC_* | CLEAN_DEV_* | CLEAN_DEVELOPMENT_* | CODEX_THREAD_ID | CLAUDE_CODE_SESSION_ID | WGEX_BUILD_ROOT | WGEX_OWN_MAC_OUTPUT_ROOT | WGEX_OWN_MAC_IDENTITY_SHA1 | WGEX_OWN_MAC_PROFILE_UUID | WGEX_OWN_MAC_BUILD_NUMBER | WGEX_OWN_MAC_PROFILE) ;;
+    PATH | HOME | TMPDIR | DEVCACHE | DEVELOPER_DIR | LANG | LC_* | CLEAN_DEV_* | CLEAN_DEVELOPMENT_* | CODEX_THREAD_ID | CLAUDE_CODE_SESSION_ID | WGEX_BUILD_ROOT | WGEX_JOBS | WGEX_OWN_MAC_OUTPUT_ROOT | WGEX_OWN_MAC_IDENTITY_SHA1 | WGEX_OWN_MAC_PROFILE_UUID | WGEX_OWN_MAC_BUILD_NUMBER | WGEX_OWN_MAC_PROFILE) ;;
     *) unset "$name" || fail "could not drop inherited $name" ;;
   esac
 done < <(compgen -e)
@@ -257,7 +265,7 @@ child = {key: value for key, value in os.environ.items()
          if key in names or key.startswith(("LC_", "CLEAN_DEV_", "CLEAN_DEVELOPMENT_"))}
 child["WGEX_OWN_MAC_SIGNING"] = "1"
 child["WGEX_OWN_MAC_BUILD"] = "1"
-os.execvpe("xcodebuild", ["xcodebuild", *sys.argv[1:]], child)' build -project WGEX.xcodeproj -scheme WGEX-Mac -configuration Release \
+os.execvpe("xcodebuild", ["xcodebuild", *sys.argv[1:]], child)' build -jobs "$WGEX_JOBS" -project WGEX.xcodeproj -scheme WGEX-Mac -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$attempt/derived-data" \
   -xcconfig Config/OwnMacRelease.xcconfig -disableAutomaticPackageResolution \
   "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) WGEX_OWN_MAC_BUILD" \

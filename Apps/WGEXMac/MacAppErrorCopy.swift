@@ -61,7 +61,8 @@
                 }
             case .disconnected, .uninstallFailed: MacErrorCopy(.service)
             case .onDemandNotConfigured: MacErrorCopy(.onDemandNotConfigured)
-            case .busy, .rateLimited, .staleGeneration, .subscriptionLimit: MacErrorCopy(.busy)
+            // The shell asks about the trial instead (M04-T37); the copy is only a fallback.
+            case .busy, .cutoverArmed, .cutoverTrialChanged, .rateLimited, .staleGeneration, .subscriptionLimit: MacErrorCopy(.busy)
             case .profileNotFound, .secretsUnavailable, .anotherTunnelActive, .recovering, .multipleBootProfiles, .tunnel:
                 MacErrorCopy(tunnel: error.tunnelError)
             }

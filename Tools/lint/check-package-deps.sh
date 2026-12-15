@@ -7,7 +7,8 @@
 #   - each regular target's dependency closure equals the table's;
 #   - client products (WGEXDaemonClient, WGEXNEClient) never reach WGEXEngine;
 #   - no SwiftUI import outside WGEXUI and WGEXUITesting, and WGEXCore imports
-#     only Foundation, CryptoKit, Network and Synchronization;
+#     only Foundation, CryptoKit, Network and Synchronization, with Security
+#     limited to the preshared key generator;
 #   - Swift 6 mode with the four upcoming features; MainActor default
 #     isolation only in WGEXUI and WGEXUITesting; strict memory safety in
 #     the WGEXEngine package;
@@ -122,6 +123,8 @@ i=0
 for manifest in ${manifests[@]+"${manifests[@]}"}; do
   dir="$(dirname "$manifest")"
   printf '%s\n' "$dir" >"$work/$i.dir"
+  # At most WGEX_JOBS manifests compile at once (bash 3.2 has no wait -n).
+  while (($(jobs -rp | wc -l) >= WGEX_JOBS)); do sleep 0.1; done
   (
     if swift package --package-path "$dir" --scratch-path "$work/scratch-$i" dump-package >"$work/$i.json" 2>"$work/$i.err"; then
       : >"$work/$i.ok"
@@ -258,9 +261,11 @@ def check_imports(where, name, directory):
         if "SwiftUI" in modules and name not in SWIFTUI_ALLOWED:
             fail(where, f"imports SwiftUI ({relative}); only WGEXUI and WGEXUITesting may")
         if name == "WGEXCore":
-            extra = sorted(set(modules) - CORE_IMPORTS)
+            # SecRandomCopyBytes fills the preshared key buffer directly.
+            allowed = CORE_IMPORTS | {"Security"} if relative == "Secrets/PresharedKey.swift" else CORE_IMPORTS
+            extra = sorted(set(modules) - allowed)
             if extra:
-                fail(where, f"WGEXCore imports {', '.join(extra)} ({relative}); allowed: {', '.join(sorted(CORE_IMPORTS))}")
+                fail(where, f"WGEXCore imports {', '.join(extra)} ({relative}); allowed: {', '.join(sorted(allowed))}")
 
 
 seen_packages = set()

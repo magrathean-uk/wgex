@@ -34,6 +34,7 @@ package final class ControllerHarness: Sendable {
         portsTransform: (@Sendable (DaemonPorts) -> DaemonPorts)? = nil,
         interfaces: any NetworkInterfaceClassifying = StaticInterfaceClassifier(),
         secretsTransform: (@Sendable (any TunnelSecretStoring) -> any TunnelSecretStoring)? = nil,
+        executableIdentity: DaemonExecutableIdentity? = nil,
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
         directory = try StateDirectory(root: root)
@@ -62,7 +63,7 @@ package final class ControllerHarness: Sendable {
             underlay: underlay,
             clock: clock,
             steps: gate, diagnostics: diagnostics, operationClock: watchdogClock ?? clock,
-            operationLog: operationLog, interfaces: interfaces,
+            operationLog: operationLog, interfaces: interfaces, executableIdentity: executableIdentity,
         )
     }
 
@@ -83,8 +84,13 @@ package final class ControllerHarness: Sendable {
         portsTransform: (@Sendable (DaemonPorts) -> DaemonPorts)? = nil,
         interfaces: any NetworkInterfaceClassifying = StaticInterfaceClassifier(),
         repositoryTransform: (@Sendable (any ProfileRepository) -> any ProfileRepository)? = nil,
+        policyFactory: (@Sendable (DaemonJournal) throws -> any DaemonPolicyManaging)? = nil,
+        underlay: UnderlaySnapshot = ControllerHarness.underlay,
+        journalTransform: (@Sendable (DaemonJournal) -> any DaemonJournalling)? = nil,
+        executableIdentity: DaemonExecutableIdentity? = nil,
     ) throws -> TunnelController {
         let reopened = try StateDirectory(root: root)
+        let reopenedJournal = try DaemonJournal(directory: reopened)
         let freshStore = try DaemonSecretStore(directory: reopened, keyProvider: InMemoryDaemonKeyProvider(key: Self.wrappingKey()))
         let repository = try DirectoryProfileRepository(directory: reopened)
         let freshRegistry = ProfileRegistry(
@@ -92,23 +98,23 @@ package final class ControllerHarness: Sendable {
             secrets: freshStore,
             bundles: freshStore,
         )
-        let seams = DaemonPorts(
+        let seams = try DaemonPorts(
             engineFactory: ports,
             routes: ports,
             dns: ports,
-            policy: ports,
+            policy: policyFactory?(reopenedJournal) ?? ports,
             resolver: ports,
             device: ports,
             verifier: ports,
             reality: ports,
         )
-        return try TunnelController(
+        return TunnelController(
             registry: freshRegistry, secureInstall: secureInstall,
-            journal: DaemonJournal(directory: reopened),
+            journal: journalTransform?(reopenedJournal) ?? reopenedJournal,
             secrets: freshStore,
             ports: portsTransform?(seams) ?? seams,
-            underlay: Self.underlay,
-            clock: clock, steps: steps, operationClock: operationClock ?? clock, operationLog: operationLog, interfaces: interfaces,
+            underlay: underlay,
+            clock: clock, steps: steps, operationClock: operationClock ?? clock, operationLog: operationLog, interfaces: interfaces, executableIdentity: executableIdentity,
         )
     }
 

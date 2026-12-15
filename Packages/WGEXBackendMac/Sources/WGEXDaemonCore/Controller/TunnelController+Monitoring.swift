@@ -22,7 +22,7 @@ public extension TunnelController {
             }
         }
         try await requireSecureInstall()
-        if let event, try await applyUnderlay(event) {
+        if let event, try await applyUnderlay(event, trigger: trigger) {
             return
         }
         guard await liveness.shouldVerify(
@@ -54,7 +54,7 @@ public extension TunnelController {
         }
     }
 
-    private func applyUnderlay(_ event: UnderlayEvent) async throws -> Bool {
+    private func applyUnderlay(_ event: UnderlayEvent, trigger: ProtectionTrigger) async throws -> Bool {
         await drainLifecycle()
         let restored = restoresUnderlay(event)
         underlayMTU = event.mtu
@@ -62,6 +62,18 @@ public extension TunnelController {
             maintenanceState.retryAttempt = 0; maintenanceState.retryAt = min(due, clock.now)
         }
         guard event.snapshot != underlay || event.mtu != appliedUnderlayMTU || event.satisfied != appliedPathSatisfied else { return false }
+        // The addresses and the IPv6 router matter only to the port translation (M08-T19 R1, M08-T20): without listed
+        // ports a change of only these is recorded and nothing else runs, as before they joined the snapshot. Recording
+        // it keeps the ledger's comparison true for a later start with listed ports (R2 rule 4). M08-T19d: the observation
+        // is deduplicated there, as the monitor drops an unchanged snapshot, so it never reaches the PF, route and DNS
+        // checks; a route notification batched with it still verifies, as it would with the same snapshot, and so does the
+        // monitor's retry after a failed read, whose recovery would otherwise publish the cached protection unverified.
+        if policyExclusionPorts.isEmpty, event.snapshot.replacingTranslationTargets(from: underlay) == underlay,
+           event.mtu == appliedUnderlayMTU, event.satisfied == appliedPathSatisfied
+        {
+            underlay = event.snapshot
+            return trigger != .route && protectionFailureReason != Self.monitorFailureMessage
+        }
         appliedUnderlayMTU = event.mtu; appliedPathSatisfied = event.satisfied
         defer { scheduleOnDemand(.underlay) }
         try await pathChanged(event.snapshot, satisfied: event.satisfied)

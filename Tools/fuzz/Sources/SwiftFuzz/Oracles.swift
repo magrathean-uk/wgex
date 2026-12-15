@@ -45,11 +45,14 @@ package enum Oracles {
 
     private static func inspect(_ parsed: borrowing ParsedConfiguration) throws -> String {
         let text = parsed.original.text
+        // A key the file also names as a public key (a user pasting the private key into a `PublicKey =` line) is public
+        // by definition: the importer keeps public key fields verbatim, so its base64 form is not a leak.
+        let publicKeys = Set([parsed.profile.interface.publicKey.base64] + parsed.profile.peers.map(\.publicKey.base64))
         for reference in parsed.secrets.references.keys {
             let leaked = try parsed.secrets.withKey(reference) { raw in
                 let base64 = Data(raw).base64EncodedString()
                 let hex = raw.map { String(format: "%02x", $0) }.joined()
-                return text.contains(base64) || text.lowercased().contains(hex)
+                return (text.contains(base64) && !publicKeys.contains(base64)) || text.lowercased().contains(hex)
             }
             if leaked {
                 return "secret-in-public-original"
@@ -80,7 +83,8 @@ package enum Oracles {
                 let comparable = TunnelProfile(
                     id: first.id, name: second.name, interface: second.interface, peers: second.peers,
                     secrets: first.secrets, transport: first.transport, protection: second.protection,
-                    onDemand: second.onDemand, macOptions: second.macOptions, original: first.original,
+                    onDemand: second.onDemand, macOptions: second.macOptions, exclusions: second.exclusions,
+                    original: first.original,
                     createdAt: first.createdAt, updatedAt: first.updatedAt,
                 )
                 guard first == comparable else { return "roundtrip-profile-mismatch" }
@@ -114,17 +118,27 @@ package enum Oracles {
                 let value = try JSONDecoder().decode(ProfileDocument.self, from: Data(bytes))
                 return try JSONDecoder().decode(ProfileDocument.self, from: value.encoded(
                 )) == value ? "accepted" : "roundtrip-profile-mismatch"
-            case "pairing":
-                let value = try PairingMessage.decode(Data(bytes))
-                return try PairingMessage.decode(value.encoded()) == value ? "accepted" : "roundtrip-pairing-mismatch"
-            case "qr":
-                let value = try PairingQRCodec.decode(String(decoding: bytes, as: UTF8.self))
-                return try PairingQRCodec.decode(PairingQRCodec.encode(value)) == value ? "accepted" : "roundtrip-qr-mismatch"
+            case "pairing": return try pairing(bytes)
+            case "qr": return try qr(bytes)
             case "redactor": return redactor(bytes, registered: registered)
             case "zip": return try archive(bytes)
             default: return "unknown-target"
             }
         } catch { return "rejected" }
+    }
+
+    /// The v2 encoding is canonical: an accepted message re-encodes to exactly its input bytes.
+    private static func pairing(_ bytes: [UInt8]) throws -> String {
+        let value = try PairingMessage.decode(Data(bytes))
+        guard try value.encoded() == Data(bytes) else { return "roundtrip-pairing-noncanonical" }
+        return try PairingMessage.decode(value.encoded()) == value ? "accepted" : "roundtrip-pairing-mismatch"
+    }
+
+    /// An accepted QR re-encodes to exactly the scanned bytes.
+    private static func qr(_ bytes: [UInt8]) throws -> String {
+        let value = try PairingQRCodec.decode(String(decoding: bytes, as: UTF8.self))
+        guard Array(PairingQRCodec.encode(value).utf8) == bytes else { return "roundtrip-qr-noncanonical" }
+        return try PairingQRCodec.decode(PairingQRCodec.encode(value)) == value ? "accepted" : "roundtrip-qr-mismatch"
     }
 
     /// Exact registration is an independent oracle even if key-shape recognition misses the input.

@@ -41,4 +41,5 @@ pass quick on en0 inet6 proto icmp6 from :: to ff02::/16 icmp6-type 136 no state
 pass in quick on en0 inet proto icmp from 198.51.100.8 to any icmp-type 3 code 4 no state
 pass in quick on en0 inet6 proto icmp6 from 2001:db8::8 to any icmp6-type 2 no state
 block drop out quick on en0 inet from any to <wgex_045190130243153191141153>
+pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)
 block drop quick all

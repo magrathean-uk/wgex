@@ -138,6 +138,24 @@ private struct ImportReviewTests {
     }
 
     @Test
+    func `replacement review identifies removed and supplied PSKs by peer`() throws {
+        var parsed = try EditorFixtures.parsed()
+        let supplied = parsed.profile.peers[0].publicKey
+        parsed.profile.peers[0].hasPresharedKey = true
+        let removed = try PublicKey(rawValue: Data(repeating: 75, count: 32))
+        var previous = parsed.profile
+        previous.peers.append(PeerConfiguration(publicKey: removed, hasPresharedKey: true, allowedIPs: []))
+        let model = ImportReviewModel(parsed: consume parsed, existingProfiles: [previous])
+        #expect(model.replacementPSKChanges.removed.isEmpty)
+        #expect(model.replacementPSKChanges.supplied.isEmpty)
+        model.setReplacing(true)
+        #expect(model.replacementPSKChanges.removed == [removed])
+        #expect(model.replacementPSKChanges.supplied == [supplied])
+        model.setReplacing(false)
+        #expect(model.replacementPSKChanges.removed.isEmpty)
+    }
+
+    @Test
     func `parser errors can be reviewed without inventing a valid profile`() {
         let error = ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .limitExceeded)])
         let model = ImportReviewModel(parseError: error, name: "Home")

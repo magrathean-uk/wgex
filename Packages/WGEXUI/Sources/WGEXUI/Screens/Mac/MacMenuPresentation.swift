@@ -27,6 +27,10 @@
             let unknown = verdict == .unknown || verdict == .stale
             let state = model.tunnelState.word(now: model.now)
             rows.append(Row(id: "status", title: MacStrings.menuStatus(state)))
+            // M04-T34: an armed cutover trial is shown, so a row click is not mistaken for an ordinary disconnect.
+            if !unknown, case let .armed(deadline) = model.status.cutover {
+                rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline)))
+            }
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
             if unknown {
                 rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
@@ -40,12 +44,14 @@
             }
             divider("tunnels")
             for profile in model.profiles {
-                let ticked = !unknown && verdict != .inactive && state != MacStrings.inactive && profile.id == model.activeProfileID
+                let stopping = profile.id == model.activeProfileID || model.pendingAction == .connecting(profile.id)
+                let ticked = stopping && (unknown || verdict != .inactive && state != MacStrings.inactive)
                 rows.append(Row(
                     id: profile.id.uuidString,
                     title: profile.name,
                     command: .tunnel(profile.id),
-                    enabled: !unknown && available,
+                    enabled: !model.hostGuarded && (stopping
+                        ? (available || model.pendingAction == .connecting(profile.id)) : (!unknown && available)),
                     checked: ticked,
                 ))
                 if ticked, verdict == .protected {
@@ -89,6 +95,8 @@
             }
             if !profile.interface.dns.isEmpty {
                 detail("dns", MacStrings.dns, profile.interface.dns.map(\.stringRepresentation).joined(separator: ", "))
+            } else {
+                detail("dns", MacStrings.dns, MacStrings.dnsRoute(model.status.systemDNSRoute))
             }
             if profile.peers.contains(where: { $0.endpoint != nil }) || sample?.peers.contains(where: { $0.endpoint != nil }) == true {
                 detail("endpoint", MacStrings.endpoint, MacLiveTunnelValues.liveEndpoint(profile, sample: sample))

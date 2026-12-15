@@ -103,14 +103,14 @@ private struct Guest5DNSAndStatusTests {
     }
 
     @Test
-    func `D10 DNS less status includes its own additive protection note`() async throws {
+    func `DNS free status stays protected without an unverified note`() async throws {
         let h = try ControllerHarness()
         var profile = h.profile; profile.interface.dns = []
         _ = try await h.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
         _ = try await h.start()
         let qualified = await h.controller.qualifyStatus(h.controller.status, profileID: profile.id)
-        #expect(qualified.status.protection == .unknown)
-        #expect(qualified.status.protectionNote?.rawValue == 2)
+        #expect(qualified.status.protection == .protected)
+        #expect(qualified.status.protectionNote == nil)
         await h.controller.cancelBackgroundWork()
     }
 }

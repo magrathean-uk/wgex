@@ -255,6 +255,16 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         routeItems.values.flatMap(\.self)
     }
 
+    /// The interface the fake kernel's route lookup selects per address; nil (no evidence) unless a test sets one.
+    package var selectedInterfaces: [String: String] = [:]
+    package func setSelectedInterface(_ name: String?, for address: String) {
+        selectedInterfaces[address] = name
+    }
+
+    package func selectedInterface(for address: String) async -> String? {
+        selectedInterfaces[address]
+    }
+
     package func apply(_ configuration: DNSConfiguration, generation: Generation) async throws(DaemonFailure) {
         dnsItems[generation] = configuration; try call("dns.apply")
         do { try await suspension?.adapterCall(.installDNS, generation: generation) } catch { throw .portSystem(code: 5) }

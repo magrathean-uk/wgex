@@ -110,22 +110,7 @@
                 Text(MacStrings.reviewTunnelTitle).font(MacDesign.heading).lineLimit(1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        VStack(spacing: 0) {
-                            MacSheetRow(MacStrings.name) {
-                                TextField(MacStrings.name, text: $review.name).labelsHidden().multilineTextAlignment(.trailing)
-                                    .textFieldStyle(.plain).lineLimit(1)
-                                    .wgexControl(.importReview, "name", label: MacStrings.name)
-                            }
-                            Divider().padding(.leading, 12)
-                            valueRow(MacStrings.server, value: server(review.profile))
-                                .wgexAX(.importReview, "endpoint", label: MacStrings.server)
-                            Divider().padding(.leading, 12)
-                            valueRow(MacStrings.tunnelAddress, value: addresses(review.profile))
-                                .wgexAX(.importReview, "addresses", label: MacStrings.tunnelAddress)
-                            Divider().padding(.leading, 12)
-                            valueRow(MacStrings.routes, value: MacTunnelProblems.routes(review.profile))
-                                .wgexAX(.importReview, "routes", label: MacStrings.routes)
-                        }.macCard(padding: 0)
+                        reviewDetails(review)
                         if review.showsIPv6PolicyChoice {
                             ImportIPv6PolicyPicker(model: review).padding(12).macCard(padding: 0)
                         }
@@ -133,6 +118,14 @@
                             duplicateChoice(review)
                         }
                         problems(MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty))
+                        if review.nameHasError {
+                            Text(MacImportGuidance.nameStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if MacImportGuidance.needsNextStep(review) {
+                            Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         if review.actionFailed {
                             Text(MacStrings.importCouldNotBeCompletedTry).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         }
@@ -156,6 +149,26 @@
             }
         }
 
+        private func reviewDetails(_ review: ImportReviewModel) -> some View {
+            @Bindable var review = review
+            return VStack(spacing: 0) {
+                MacSheetRow(MacStrings.name) {
+                    TextField(MacStrings.name, text: $review.name).labelsHidden().multilineTextAlignment(.trailing)
+                        .textFieldStyle(.plain).lineLimit(1)
+                        .wgexControl(.importReview, "name", label: MacStrings.name)
+                }
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.server, value: server(review.profile))
+                    .wgexAX(.importReview, "endpoint", label: MacStrings.server)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.tunnelAddress, value: addresses(review.profile))
+                    .wgexAX(.importReview, "addresses", label: MacStrings.tunnelAddress)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.routes, value: MacTunnelProblems.routes(review.profile))
+                    .wgexAX(.importReview, "routes", label: MacStrings.routes)
+            }.macCard(padding: 0)
+        }
+
         private func duplicateChoice(_ review: ImportReviewModel) -> some View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(MacStrings.matchingTunnelExists).font(.body.weight(.semibold))
@@ -165,6 +178,14 @@
                     Text(MacStrings.keepBoth).tag(false); Text(MacStrings.replace).tag(true)
                 }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden()
                     .onChange(of: replace) { _, now in review.setReplacing(now) }
+                if replace {
+                    ForEach(review.replacementPSKChanges.removed, id: \.self) { key in
+                        Text(MacStrings.removedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
+                    }
+                    ForEach(review.replacementPSKChanges.supplied, id: \.self) { key in
+                        Text(MacStrings.suppliedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
+                    }
+                }
                 if review.keyInUseElsewhere {
                     Text(MacStrings.usingTheSamePrivateKeyOnTwo).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
                 }
@@ -192,6 +213,10 @@
                 if !leftOut.isEmpty {
                     Text(MacStrings.leftOutWithErrors(leftOut.joined(separator: ", "))).font(MacDesign.small)
                         .foregroundStyle(MacDesign.label2).fixedSize(horizontal: false, vertical: true)
+                }
+                if MacImportGuidance.needsNextStep(reviews) {
+                    Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let errorMessage {
                     Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
@@ -286,6 +311,22 @@
                 }
                 try confirm(profile, secrets, activate, replacement)
             }
+        }
+    }
+
+    /// The next step for a configuration that cannot be added. Fixed words only: never the file's own text or values.
+    public enum MacImportGuidance {
+        public static let nextStep = "This configuration cannot be added. Cancel, then choose a corrected .conf file."
+
+        public static let nameStep = "Enter a valid name in the Name field."
+
+        /// True when an error remains after correcting the editable name.
+        public static func needsNextStep(_ review: ImportReviewModel) -> Bool {
+            !review.sourceErrors.isEmpty
+        }
+
+        public static func needsNextStep(_ reviews: [ImportReviewModel]) -> Bool {
+            reviews.contains { needsNextStep($0) }
         }
     }
 

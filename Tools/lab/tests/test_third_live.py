@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import test_live_replay as replay
+import pipe_input
 
 LIVE, ROOT = replay.LIVE, replay.ROOT
 
@@ -155,7 +156,7 @@ class ThirdLiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
             source = b"Filtering the log data\n" + b"start failed, type: DaemonPortError case: system code: 5\n" * 60
             source += b"password = <omitted>\narbitrary user payload must be omitted\n"
-            result = subprocess.run(["perl", str(helper), directory], input=source, capture_output=True, check=False)
+            result = pipe_input.run(["perl", str(helper), directory], input=source, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, "stream fixture sanitizer failed")
             lines = (Path(directory) / "daemon-log-tail").read_text().splitlines()
             self.assertEqual(len(lines), 50)
@@ -173,7 +174,7 @@ class ThirdLiveTests(unittest.TestCase):
                 b"2026-10-27 09:30:38.502 WGEXDaemon: status: phase=Active protection=secret reason=x\n"
                 b"2026-10-27 09:30:38.503 WGEXDaemon: verifier: leaked key AAAA\n"
             )
-            result = subprocess.run(["perl", str(helper), directory], input=source, capture_output=True, check=False)
+            result = pipe_input.run(["perl", str(helper), directory], input=source, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0)
             lines = (Path(directory) / "daemon-log-tail").read_text().splitlines()
             self.assertEqual(

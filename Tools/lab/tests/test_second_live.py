@@ -12,6 +12,7 @@ from unittest.mock import patch
 import test_live_replay as replay
 import test_peer_setup as peer
 from test_prepare_failures import catalogue_with_dependency
+import pipe_input
 
 ROOT, LIVE = replay.ROOT, replay.LIVE
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -114,7 +115,7 @@ class SecondLiveTests(unittest.TestCase):
         self.assertEqual(power_collect.count("""--predicate 'process == "WGEXDaemon"'"""), 1)
         self.assertEqual(boot_observe.count("""--predicate 'process == "WGEX"'"""), 1)
         self.assertEqual(boot_observe.count("""--predicate 'process == "WGEXDaemon"'"""), 1)
-        counter = subprocess.run(["awk", "-f", str(GUEST / "daemon-log-count.awk"), "-v", "output=/dev/stdout"],
+        counter = pipe_input.run(["awk", "-f", str(GUEST / "daemon-log-count.awk"), "-v", "output=/dev/stdout"],
                                  input=b"Filtering the log data\naction event\n", capture_output=True, check=True)
         self.assertIn(b"events=1; rawMessagesOmitted=1", counter.stdout)
         self.assertNotIn(b"action event", counter.stdout)

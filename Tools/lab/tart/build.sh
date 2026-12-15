@@ -31,7 +31,7 @@ fi
 set +e
 # Command-line conditions also reach local Swift package targets.
 # shellcheck disable=SC2016 # literal Xcode inherited setting
-lab_mutate xcodebuild build -project WGEX.xcodeproj -scheme WGEX-Mac \
+lab_mutate xcodebuild build -jobs "$WGEX_JOBS" -project WGEX.xcodeproj -scheme WGEX-Mac \
   -configuration Lab -destination 'generic/platform=macOS' \
   -derivedDataPath "$output" -disableAutomaticPackageResolution \
   -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \

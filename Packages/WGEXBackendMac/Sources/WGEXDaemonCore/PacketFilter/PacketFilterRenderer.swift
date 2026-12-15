@@ -48,16 +48,81 @@ public enum PacketFilterRenderer {
         builder.dns(phase: phase)
         builder.dhcpAndNDP()
         builder.exclusions()
-        builder.exclusionPorts()
+        builder.exclusionPorts(phase: phase)
         builder.pmtuAndTunnelRanges()
         builder.ipv6AndAppleServices(phase: phase)
         builder.windowsAndLAN()
+        if let physical = PFPolicyModel.splitIPv4Underlay(phase: phase, modifiers: modifiers, context: context) {
+            builder.add(.pass, .outbound, on: physical, family: .ipv4, from: .interfaceAddress(physical), state: true)
+            builder.rules[builder.rules.count - 1].ifBound = true
+        }
         builder.add(.block)
         return IPv6PolicyRules.underlays(builder.rules, primary: context.underlay, ipv6: modifiers.ipv6Underlay)
     }
 
+    /// The listed-port translation in force for this phase, or nil: connected (not captive) with a tunnel, an IPv4
+    /// underlay, listed ports and the translation values. The nat rules and their route-to passes are emitted together
+    /// or not at all, so route-to never runs without NAT (fail closed).
+    /// The system resolvers a connected DNS-free profile passes on the physical link on ports 53 and 853 (useSystemDNS). An
+    /// IPv6 resolver gets no physical pass while "Block IPv6 outside the tunnel" is on (dnsfree review High 2); it keeps
+    /// the tunnel pass. The enforcer kills the states of every resolver a later load drops from this list.
+    package static func systemDNSUnderlayResolvers(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFResolver] {
+        guard phase == .connected, !modifiers.captiveWindow, context.useSystemDNS else { return [] }
+        let resolvers = context.scopedResolvers.isEmpty ? context.resolvers.map { PFResolver(address: $0, interface: nil) } : context.scopedResolvers
+        return resolvers.filter { !($0.address.isIPv6 && modifiers.ipv6Policy == .blockOutside) }.map {
+            PFResolver(address: $0.address, interface: $0.interface ?? ($0.address.isIPv6 ? (modifiers.ipv6Underlay ?? context.underlay) : context.underlay))
+        }
+    }
+
+    package static func activePortNAT(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> PFPortNAT? {
+        guard phase == .connected, !modifiers.captiveWindow, context.tunnel != nil, modifiers.canary == .ipv4,
+              !modifiers.exclusionPorts.isEmpty, let nat = modifiers.portNAT else { return nil }
+        return nat
+    }
+
+    /// The IPv6 translation in force and its underlay (M08-T20): the same phase conditions as IPv4 on any physical
+    /// underlay (not the loopback canary), with the IPv6 values, on `ipv6Underlay` or else the primary interface.
+    package static func activePortNAT6(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> (PFPortNAT, PFInterface)? {
+        guard phase == .connected, !modifiers.captiveWindow, context.tunnel != nil, modifiers.canary != .loopback,
+              !modifiers.exclusionPorts.isEmpty, let nat = modifiers.portNAT6 else { return nil }
+        return (nat, modifiers.ipv6Underlay ?? context.underlay)
+    }
+
+    /// The anchor's nat ruleset: one rule per tunnel address, entry and transport, sorted by port so skip steps apply;
+    /// IPv4 first, then IPv6 on its underlay (M08-T20).
+    public static func natRules(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFNATRule] {
+        var translations: [(PFPortNAT, PFInterface)] = []
+        if let nat = activePortNAT(phase: phase, modifiers: modifiers, context: context) {
+            translations.append((nat, context.underlay))
+        }
+        if let pair = activePortNAT6(phase: phase, modifiers: modifiers, context: context) {
+            translations.append(pair)
+        }
+        return translations.flatMap { nat, physical in
+            portSelectors(modifiers.exclusionPorts).flatMap { proto, lower, upper in
+                nat.addresses.map { address in
+                    PFNATRule(
+                        interface: physical, proto: proto, source: address, port: lower, portEnd: upper,
+                        tag: PFPortNAT.tag, target: nat.target,
+                    )
+                }
+            }
+        }
+    }
+
+    /// (transport, lower, upper) per entry and transport, by port then transport (TCP first).
+    package static func portSelectors(_ entries: [PortExclusion]) -> [(PFRule.ProtocolName, UInt16, UInt16)] {
+        entries.flatMap { entry in
+            entry.transports.map { ($0 == .tcp ? PFRule.ProtocolName.tcp : .udp, entry.lower, entry.upper) }
+        }.sorted { ($0.1, $0.2, $0.0.rawValue) < ($1.1, $1.2, $1.0.rawValue) }
+    }
+
+    /// Text order is table, nat, filter: pfctl requires translation before filtering. One load replaces both rulesets.
     public static func render(phase: PFPhase, modifiers: PFModifiers, context: PFContext) throws -> String {
         var lines = try rules(phase: phase, modifiers: modifiers, context: context).map(render)
+        if !lines.isEmpty {
+            lines.insert(contentsOf: natRules(phase: phase, modifiers: modifiers, context: context).map(render), at: 0)
+        }
         if !lines.isEmpty, !context.tunnelRanges.isEmpty {
             let ranges = context.tunnelRanges.map(\.stringRepresentation).joined(separator: ", ")
             lines.insert("table <\(tunnelTable(context))> const { \(ranges) }", at: 0)
@@ -72,6 +137,13 @@ public enum PacketFilterRenderer {
         return "wgex_" + digest
     }
 
+    public static func render(_ rule: PFNATRule) -> String {
+        let interface = rule.interface.name
+        let family = rule.target == nil ? "inet" : "inet6", target = rule.target?.text ?? "(\(interface):0)"
+        return "nat on \(interface) \(family) proto \(rule.proto.rawValue) from \(rule.source.text) port "
+            + "\(portText(rule.port, rule.portEnd)) to any tag \(rule.tag) -> \(target) static-port"
+    }
+
     public static func render(_ rule: PFRule) -> String {
         var parts = [rule.action.rawValue]
         if let direction = rule.direction {
@@ -81,8 +153,11 @@ public enum PacketFilterRenderer {
         if let interface = rule.interface {
             parts += ["on", interface.name]
         }
-        if let tunnel = rule.routeTo {
-            parts += ["route-to", "(\(tunnel.name))"]
+        if let target = rule.routeTo {
+            parts += ["route-to", "(" + ([target.name] + [rule.routeToGateway?.text].compactMap(\.self)).joined(separator: " ") + ")"]
+        }
+        if let target = rule.replyTo {
+            parts += ["reply-to", "(" + ([target.name] + [rule.replyToGateway?.text].compactMap(\.self)).joined(separator: " ") + ")"]
         }
         if let family = rule.family {
             parts.append(family.rawValue)
@@ -128,11 +203,17 @@ public enum PacketFilterRenderer {
                 parts += ["code", "4"]
             }
         }
+        if rule.action == .pass, rule.keepState, rule.proto == nil || rule.proto == .tcp {
+            parts += ["flags", "S/SA"]
+        }
+        if let tag = rule.tag {
+            parts += ["tag", tag]
+        }
+        if let tagged = rule.tagged {
+            parts += ["tagged", tagged]
+        }
         if rule.action == .pass {
-            if rule.keepState, rule.proto == .tcp {
-                parts += ["flags", "S/SA"]
-            }
-            parts.append(rule.keepState ? "keep state" : "no state")
+            parts.append(rule.keepState ? (rule.ifBound ? "keep state (if-bound)" : "keep state") : "no state")
         }
         if let label = rule.label {
             parts += ["label", "\"\(label)\""]
@@ -178,11 +259,23 @@ private struct PFRuleBuilder {
         }
         try add(on: PFInterface("lo0"))
         if phase == .connected, !modifiers.captiveWindow, let tunnel = context.tunnel {
+            if let nat = PacketFilterRenderer.activePortNAT(phase: phase, modifiers: modifiers, context: context) {
+                portRedirects(nat, via: underlay, tunnel: tunnel)
+            }
+            if case let (nat, physical)? = PacketFilterRenderer.activePortNAT6(phase: phase, modifiers: modifiers, context: context) {
+                portRedirects(nat, via: physical, tunnel: tunnel)
+            }
             add(.pass, .outbound, on: tunnel); add(.pass, .inbound, on: tunnel)
         }
         // Before endpoint or LAN passes, including on a documentation subnet.
         if modifiers.canary != .loopback {
             addCanary()
+        }
+        if let nat = PacketFilterRenderer.activePortNAT(phase: phase, modifiers: modifiers, context: context) {
+            translatedSection(nat, on: underlay)
+        }
+        if case let (nat, physical)? = PacketFilterRenderer.activePortNAT6(phase: phase, modifiers: modifiers, context: context) {
+            translatedSection(nat, on: physical)
         }
         if phase == .connecting || phase == .connected, !modifiers.captiveWindow {
             for endpoint in context.endpoints {
@@ -227,6 +320,7 @@ private struct PFRuleBuilder {
                     state: true,
                     label: "wgex-resolver",
                 )
+                systemDNS(resolver, proto: proto, phase: phase)
                 if modifiers.captiveWindow {
                     // System DNS may be emitted by mDNSResponder rather than the console uid.
                     add(.pass, .outbound, on: underlay, proto: proto, to: .literal(resolver.text), port: 53, state: true)
@@ -244,6 +338,23 @@ private struct PFRuleBuilder {
         for proto in [PFRule.ProtocolName.tcp, .udp] {
             for port: UInt16 in [53, 853] {
                 add(.block, .outbound, proto: proto, port: port)
+            }
+        }
+    }
+
+    /// The system-resolver exception of a connected DNS-free profile: ports 53 and 853 on the tunnel, and on the link
+    /// unless the resolver is IPv6 and IPv6 outside the tunnel is blocked (`systemDNSUnderlayResolvers`).
+    mutating func systemDNS(_ resolver: PFAddress, proto: PFRule.ProtocolName, phase: PFPhase) {
+        guard phase == .connected, !modifiers.captiveWindow, context.useSystemDNS else { return }
+        let physical = PacketFilterRenderer.systemDNSUnderlayResolvers(phase: phase, modifiers: modifiers, context: context)
+            .filter { $0.address == resolver }
+        for port: UInt16 in [53, 853] {
+            for pair in physical {
+                add(.pass, .outbound, on: pair.interface, proto: proto, to: .literal(resolver.text), port: port, state: true)
+                rules[rules.count - 1].preserveInterface = true
+            }
+            if let tunnel = context.tunnel {
+                add(.pass, .outbound, on: tunnel, proto: proto, to: .literal(resolver.text), port: port, state: true)
             }
         }
     }
@@ -323,43 +434,6 @@ private struct PFRuleBuilder {
         }
     }
 
-    /// Excluded local ports (DEC-126) for apps that bind to the physical interface: outbound from that interface's own
-    /// addresses and inbound to them, per family and transport, without state like the LAN and exclusion passes. No state
-    /// means removing a port, switching tunnel or losing the intended tunnel revokes the pass on the next load; the
-    /// enforcer flushes states only on interface changes, so a keep-state pass could outlive its exclusion. A packet
-    /// sourced from the tunnel address never matches `(underlay)`, so it stays blocked on the physical interface. Same
-    /// position as the address exclusions: after the DNS blocks, before the tunnel-range and outside-IPv6 blocks.
-    mutating func exclusionPorts() {
-        guard modifiers.canary != .loopback else { return }
-        for family in [PFRule.Family.ipv4, .ipv6] {
-            for entry in modifiers.exclusionPorts {
-                for transport in entry.transports {
-                    let proto: PFRule.ProtocolName = transport == .tcp ? .tcp : .udp
-                    add(
-                        .pass,
-                        .outbound,
-                        on: underlay,
-                        family: family,
-                        proto: proto,
-                        from: .interfaceAddress(underlay),
-                        sourcePort: entry.lower,
-                    )
-                    rules[rules.count - 1].sourcePortEnd = entry.upper
-                    add(
-                        .pass,
-                        .inbound,
-                        on: underlay,
-                        family: family,
-                        proto: proto,
-                        to: .interfaceAddress(underlay),
-                        port: entry.lower,
-                    )
-                    rules[rules.count - 1].destinationPortEnd = entry.upper
-                }
-            }
-        }
-    }
-
     mutating func pmtuAndTunnelRanges() {
         for address in Set(context.endpoints.map(\.address)).sorted() {
             add(
@@ -416,6 +490,124 @@ private struct PFRuleBuilder {
         if modifiers.ipv6Policy == .allowOutside, !modifiers.captiveWindow {
             add(.pass, .outbound, on: underlay, family: .ipv6, state: true)
         }
+    }
+}
+
+/// The local-port passes (DEC-126) and the listed-port translation's filter rules (M08-T18).
+private extension PFRuleBuilder {
+    /// Excluded local ports (DEC-126) for apps that bind to the physical interface: outbound from that interface's own
+    /// addresses and inbound to them, per family and transport, without state like the LAN and exclusion passes. No state
+    /// means removing a port, switching tunnel or losing the intended tunnel revokes the pass on the next load; the
+    /// enforcer flushes states only on interface changes, so a keep-state pass could outlive its exclusion. A packet
+    /// sourced from the tunnel address never matches `(underlay)`, so it stays blocked on the physical interface. Same
+    /// position as the address exclusions: after the DNS blocks, before the tunnel-range and outside-IPv6 blocks.
+    mutating func exclusionPorts(phase: PFPhase) {
+        guard modifiers.canary != .loopback else { return }
+        for family in [PFRule.Family.ipv4, .ipv6] {
+            for entry in modifiers.exclusionPorts {
+                for transport in entry.transports {
+                    let proto: PFRule.ProtocolName = transport == .tcp ? .tcp : .udp
+                    add(
+                        .pass,
+                        .outbound,
+                        on: underlay,
+                        family: family,
+                        proto: proto,
+                        from: .interfaceAddress(underlay),
+                        sourcePort: entry.lower,
+                    )
+                    rules[rules.count - 1].sourcePortEnd = entry.upper
+                    add(
+                        .pass,
+                        .inbound,
+                        on: underlay,
+                        family: family,
+                        proto: proto,
+                        to: .interfaceAddress(underlay),
+                        port: entry.lower,
+                    )
+                    rules[rules.count - 1].destinationPortEnd = entry.upper
+                }
+            }
+        }
+    }
+
+    /// Block A (M08-T15 section 1), immediately before the tunnel pass, without state so the next load revokes it: a
+    /// listed port's packets into the tunnel network, to the tunnel DNS and to DNS ports stay in the tunnel; the rest is
+    /// routed to the physical router, where the nat rule translates it. Packets the stack already sourced from the
+    /// physical address (strong-ES replies of an accepted connection) are sent back out the same way. The keeps apply to
+    /// both sources, so a physical-sourced packet to a tunnel destination is never redirected onto the LAN (M08-T18 R1).
+    /// One block per family: IPv6 uses the tunnel's IPv6 sources, the IPv6 underlay and its router (M08-T20).
+    mutating func portRedirects(_ nat: PFPortNAT, via physical: PFInterface, tunnel: PFInterface) {
+        let family = nat.family
+        let keeps = nat.networks.map(\.stringRepresentation)
+            + context.tunnelDNS.filter { $0.isIPv6 == (family == .ipv6) }.map(\.text)
+        let sources = nat.addresses.map { PFRule.Address.literal($0.text) } + [.interfaceAddress(physical)]
+        for (proto, lower, upper) in PacketFilterRenderer.portSelectors(modifiers.exclusionPorts) {
+            for source in sources {
+                for destination in keeps {
+                    add(
+                        .pass,
+                        .outbound,
+                        on: tunnel,
+                        family: family,
+                        proto: proto,
+                        from: source,
+                        sourcePort: lower,
+                        to: .literal(destination),
+                    )
+                    rules[rules.count - 1].sourcePortEnd = upper
+                }
+                for port: UInt16 in [53, 853] {
+                    add(.pass, .outbound, on: tunnel, family: family, proto: proto, from: source, sourcePort: lower, port: port)
+                    rules[rules.count - 1].sourcePortEnd = upper
+                }
+                add(.pass, .outbound, on: tunnel, family: family, proto: proto, from: source, sourcePort: lower)
+                rules[rules.count - 1].sourcePortEnd = upper
+                rules[rules.count - 1].routeTo = physical
+                rules[rules.count - 1].routeToGateway = nat.router
+            }
+        }
+    }
+
+    /// Block B (DEC-139 variant v1), right after the canary and before every other pass on the physical interface: a
+    /// translated (tagged) packet is decided here and nowhere else (M08-T18 R1). Tagged packets to DNS ports and to the
+    /// tunnel's own destinations are dropped, the listed ports pass stateful and bound to the physical interface (so the
+    /// state never matches the same flow on the tunnel) with replies delivered through lo0, and any other tagged packet
+    /// is dropped. No address-exclusion, endpoint or bound-port pass can therefore create a floating NAT state. The IPv6
+    /// block follows the IPv4 one on the IPv6 underlay, with replies to `::1` (M08-T20).
+    mutating func translatedSection(_ nat: PFPortNAT, on physical: PFInterface) {
+        let family = nat.family
+        for proto in [PFRule.ProtocolName.tcp, .udp] {
+            for port: UInt16 in [53, 853] {
+                add(.block, .outbound, on: physical, family: family, proto: proto, port: port)
+                rules[rules.count - 1].tagged = PFPortNAT.tag
+            }
+        }
+        let keeps = nat.networks.map(\.stringRepresentation)
+            + context.tunnelDNS.filter { $0.isIPv6 == (family == .ipv6) }.map(\.text)
+        for destination in keeps {
+            add(.block, .outbound, on: physical, family: family, to: .literal(destination))
+            rules[rules.count - 1].tagged = PFPortNAT.tag
+        }
+        for (proto, lower, upper) in PacketFilterRenderer.portSelectors(modifiers.exclusionPorts) {
+            add(
+                .pass,
+                .outbound,
+                on: physical,
+                family: family,
+                proto: proto,
+                from: .interfaceAddress(physical),
+                sourcePort: lower,
+                state: true,
+            )
+            var rule = rules.removeLast()
+            rule.sourcePortEnd = upper; rule.tagged = PFPortNAT.tag; rule.ifBound = true
+            rule.replyTo = try? PFInterface("lo0"); rule.replyToGateway = try? PFAddress(nat.replyTo)
+            rules.append(rule)
+        }
+        add(.block, .outbound, on: physical, family: family)
+        rules[rules.count - 1].tagged = PFPortNAT.tag
     }
 }
 

@@ -140,7 +140,7 @@ private struct TVRootView: View {
     private func openPairing() {
         if model.usesTemporaryStore {
             pairing = TVPairingModel(receiver: TVFakePairingReceiver(value: TVPairingSnapshot(
-                payload: "wgex-pair://v1/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                payload: "wgex-pair://v2/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             )))
         } else {
             pairing = TVPairingModel(receiver: TVPairingAdapter(app: model))

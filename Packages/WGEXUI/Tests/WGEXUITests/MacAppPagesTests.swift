@@ -55,7 +55,7 @@
                 (MacStrings.signInWindowNote, "How long protection pauses for a Wi-Fi sign-in page."),
                 (MacStrings.whatWGEXCannotProtect, "What WGEX cannot protect"),
                 (MacStrings.limitSignInWindow, "During a sign-in window, traffic is unprotected."),
-                (MacStrings.limitLocalNetwork, "Local traffic, when allowed, and traffic to exclusions bypass the tunnel."),
+                (MacStrings.limitLocalNetwork, "IPv4 outside split routes, allowed LAN traffic and exclusions go direct."),
                 (MacStrings.limitBeforeUnlock, "Before the disk is unlocked at start-up, WGEX is not running."),
                 // Background Service
                 (MacStrings.serviceFact, "Service"),

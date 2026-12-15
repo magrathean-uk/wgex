@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import pipe_input
 
 ROOT = Path(__file__).resolve().parents[3]
 LAB = ROOT / "Tools/lab"
@@ -80,7 +81,7 @@ class AuthdLines(unittest.TestCase):
     """The guest filter keeps only allowlisted authd phrases of the engines that named the WGEX right."""
 
     def filter(self, text, right=RIGHT):
-        return subprocess.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), right], input=text.encode(),
+        return pipe_input.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), right], input=text.encode(),
                               capture_output=True, timeout=30, check=False)
 
     def test_keeps_the_right_engines_allowlisted_lines(self):
@@ -531,7 +532,7 @@ class AuthdLines27(unittest.TestCase):
     """Live run 7 (macOS 27.2): the engine's earlier lines name the rule, and the right appears first in the Failed line."""
 
     def test_two_passes_keep_the_engines_earlier_lines(self):
-        result = subprocess.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=AUTHD_27.format(right=RIGHT).encode(),
+        result = pipe_input.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=AUTHD_27.format(right=RIGHT).encode(),
                                 capture_output=True, timeout=30, check=False)
         lines = result.stdout.decode().splitlines()
         self.assertEqual(lines[-1], "authd-lines: kept=8 engines=37,43")
@@ -541,7 +542,7 @@ class AuthdLines27(unittest.TestCase):
         self.assertNotIn("engine 44", kept)
         self.assertNotIn("evaluates", kept)
         doubled = "".join(line + "\n" + line + "\n" for line in AUTHD_27.format(right=RIGHT).splitlines())
-        again = subprocess.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=doubled.encode(),
+        again = pipe_input.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=doubled.encode(),
                                capture_output=True, timeout=30, check=False).stdout.decode().splitlines()
         self.assertEqual(again, lines)
         engines, cancelled = AUTH.sheet_evidence(lines)
@@ -561,7 +562,7 @@ class SheetShown(unittest.TestCase):
         run = script[script.index("        self.press(SECURE_INSTALL)"):script.index("    def try_press")]
         self.assertLess(run.index('self.act("agent-cancel")'), run.index("self.fail_closed(agent)"))
         self.assertNotIn("authd-log", run)
-        lines = subprocess.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=AUTHD_27.format(right=RIGHT).encode(),
+        lines = pipe_input.run(["perl", str(LAB / "tart/guest/authd-lines.pl"), RIGHT], input=AUTHD_27.format(right=RIGHT).encode(),
                                capture_output=True, timeout=30, check=False).stdout.decode().splitlines()
         engines, _ = AUTH.sheet_evidence(lines)
         self.assertIs(AUTH.sheet_shown("agent=running windows=1", engines)["met"], True)

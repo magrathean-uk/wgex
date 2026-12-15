@@ -4,7 +4,7 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 public extension TunnelController {
-    /// A profile without DNS may carry tunnel traffic but cannot support a tunnel-DNS protection claim.
+    /// DNS-free profiles leave DNS unchanged; configured tunnel DNS still needs applied evidence.
     /// Applying this at the XPC boundary covers status replies and every pushed heartbeat without
     /// changing the controller's blocking policy or the unrelated lifecycle implementation.
     func qualifyStatus(_ status: TunnelStatus, profileID: UUID?) async -> QualifiedDaemonStatus {
@@ -13,6 +13,7 @@ public extension TunnelController {
         guard let id else {
             if status.protection == .protected {
                 var unknown = status; unknown.protection = .unknown; unknown.protectionNote = .dnsUnverified
+                unknown.systemDNSRoute = nil
                 return QualifiedDaemonStatus(status: unknown, reasons: [.dnsUnverified])
             }
             return QualifiedDaemonStatus(status: status, reasons: [])
@@ -22,10 +23,11 @@ public extension TunnelController {
             $0.generation == epoch && $0.dnsKey != nil && $0.dns?.servers.isEmpty == false
         }
         let requiresAppliedDNS = status.protection == .protected
-        guard generation == epoch, configuredDNS == true,
-              !requiresAppliedDNS || (intended?.profileID == id && appliedDNS)
+        guard generation == epoch, let configuredDNS,
+              !requiresAppliedDNS || (intended?.profileID == id && (configuredDNS == appliedDNS))
         else {
             var qualified = status
+            qualified.systemDNSRoute = nil // Unverified DNS makes no route claim either.
             if qualified.protectionNote == nil {
                 qualified.protectionNote = .dnsUnverified
             }

@@ -175,6 +175,27 @@
             #expect(calls.disarmed == [profile.id])
         }
 
+        /// M04-T34 review: turning On-Demand off in the sheet (its toggle sets it here) for the trial's running tunnel stopped
+        /// the tunnel, and so ended the armed cutover trial, without the trial prompt.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `disarming the trial's running tunnel asks before it ends the trial`(_ answer: Bool?) async {
+            let profile = profile()
+            let calls = OnDemandCalls()
+            let model = shell(profiles: [profile], calls: calls)
+            let deadline = Date().addingTimeInterval(600)
+            var armed = status(armed: profile.id, activated: true, active: profile.id, decision: .connect)
+            armed.cutover = .armed(deadline: deadline)
+            model.receive(armed, at: Date())
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            await model.setOnDemand(false, for: profile)
+            #expect(asked == (answer == nil ? [] : [deadline]))
+            #expect(calls.disarmed == (answer == true ? [profile.id] : []))
+            #expect(model.pendingAction == nil)
+        }
+
         @Test
         func `a profile without a rule is never sent for arming`() async {
             let plain = profile("Plain", policy: .off)
@@ -461,6 +482,66 @@
             case .armOnDemand where refuse: return try WireCodec.encode(Reply.error(.onDemandNotConfigured))
             default: return try WireCodec.encode(Reply.ok)
             }
+        }
+    }
+
+    private extension MacOnDemandShellTests {
+        /// M04-T37: the CLI armed a trial on the profile after the app last heard from the service. The service refuses the
+        /// guarded disarm and the prompt appears; Keep Trial sends nothing more, End Trial ends the trial explicitly and the
+        /// guarded disarm is sent again. The unguarded disarm is never used with the guard.
+        @Test(arguments: [nil, false, true] as [Bool?])
+        func `a disarm the service refuses for an armed trial asks before it ends the trial`(_ answer: Bool?) async {
+            let profile = profile()
+            let calls = OnDemandCalls()
+            let model = shell(profiles: [profile], calls: calls)
+            model.receive(status(armed: profile.id, activated: true, active: profile.id, decision: .connect), at: Date())
+            let deadline = Date().addingTimeInterval(600)
+            let trial = UUID()
+            var armed = true
+            var guarded: [UUID] = []
+            var ended: [UUID] = []
+            model.daemonHooks.disarmOnDemandUnlessTrial = { id in
+                guarded.append(id)
+                if armed {
+                    throw MacTrialArmedRefusal(deadline: deadline, trial: trial)
+                }
+            }
+            model.daemonHooks.endTrial = { ended.append($0); armed = false }
+            var asked: [Date?] = []
+            if let answer {
+                model.confirmEndingTrial = { asked.append($0); return answer }
+            }
+            await model.setOnDemand(false, for: profile)
+            #expect(asked == (answer == nil ? [] : [deadline]))
+            #expect(ended == (answer == true ? [trial] : []))
+            #expect(guarded == (answer == true ? [profile.id, profile.id] : [profile.id]))
+            #expect(calls.disarmed.isEmpty)
+            #expect(model.operationMessage == (answer == nil ? MacStrings.trialRunning : nil))
+            #expect(model.pendingAction == nil)
+        }
+
+        /// M04-T37: the app adapter turns the service's typed refusal into the shell's, on both mapping paths, and leaves
+        /// every other error as it was.
+        @Test
+        func `the daemon's trial refusal reaches the shell as its typed refusal`() async {
+            let deadline = Date(timeIntervalSince1970: 1_800_000_600)
+            let trial = UUID()
+            await #expect(throws: MacTrialArmedRefusal(deadline: deadline, trial: trial)) {
+                try await MacDaemonBridge.trialGuarded { throw DaemonError.cutoverArmed(deadline: deadline, trial: trial) }
+            }
+            await #expect(throws: MacTrialArmedRefusal(deadline: deadline, trial: trial)) {
+                try await MacDaemonBridge.mapDaemonError(preservingCopy: true) {
+                    throw DaemonError.cutoverArmed(deadline: deadline, trial: trial)
+                }
+            }
+            // Fix round 1: End Trial's refusal of a changed trial reaches the shell as its own typed refusal.
+            await #expect(throws: MacTrialChangedRefusal()) {
+                try await MacDaemonBridge.trialGuarded { throw DaemonError.cutoverTrialChanged }
+            }
+            await #expect(throws: MacTrialChangedRefusal()) {
+                try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { throw DaemonError.cutoverTrialChanged }
+            }
+            await #expect(throws: DaemonError.busy) { try await MacDaemonBridge.trialGuarded { throw DaemonError.busy } }
         }
     }
 #endif

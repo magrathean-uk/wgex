@@ -7,6 +7,7 @@ import json
 import re
 import shlex
 import subprocess
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 import test_live_replay as replay
 import test_run8_rows as run8
+import pipe_input
 
 ROOT, LIVE, V = replay.ROOT, replay.LIVE, replay.V
 GUEST = ROOT / "Tools/lab/tart/guest"
@@ -594,7 +596,7 @@ class PowerWakeGuestScriptTests(unittest.TestCase):
             "2026-11-02 10:07:21.380 Df  other[11:1] [x:y] status: phase=active protection=protected reason=none",
             "2026-11-02 10:07:22.000 Df  WGEXDaemon[282:4a1] [com.magrathean.WGEXApp.lab:daemon] status: phase=active protection=protected reason=none",
         ]) + "\n"
-        run = lambda program: subprocess.run(["perl", "-ne", program], input=log, capture_output=True, text=True, timeout=20, check=True).stdout.splitlines()
+        run = lambda program: pipe_input.run(["perl", "-ne", program], input=log, capture_output=True, text=True, timeout=20, check=True).stdout.splitlines()
         self.assertEqual(run(programs[0]), ["2026-11-02 10:05:11.123 lab power inject sleep pid=282", "2026-11-02 10:07:21.321 lab power inject wake pid=282"])
         self.assertEqual([line for line in run(programs[1]) if "status: " in line], ["2026-11-02 10:07:21.360 status: phase=reasserting protection=blocked reason=wake pid=282",
                                             "2026-11-02 10:07:22.000 status: phase=active protection=protected reason=none pid=282"])
@@ -606,8 +608,12 @@ class PowerWakeGuestScriptTests(unittest.TestCase):
         line = ("2026-11-02 10:07:22.000 Df  WGEXDaemon[282:4a1] [com.magrathean.WGEXApp.lab:daemon] "
                 "status: phase=active protection=protected reason=none\n")
         for count in (0, 200, 207):
-            with self.subTest(count=count):
-                result = subprocess.run(["perl", "-ne", programs[1]], input=line * count,
+            # The input goes through a file, never a pipe: past 16 KB in and out, a select-driven write can block for good
+            # when the host cannot grow pipe buffers, and the timeout never fires (rc12 gate run 4, DEC-229).
+            with self.subTest(count=count), tempfile.TemporaryFile("w+") as source:
+                source.write(line * count)
+                source.seek(0)
+                result = subprocess.run(["perl", "-ne", programs[1]], stdin=source,
                                         capture_output=True, text=True, timeout=20, check=True).stdout.splitlines()
                 self.assertEqual(sum("status: " in line for line in result), min(count, 200))
                 self.assertIn(f"statuslinesdropped={max(0, count - 200)}", result)

@@ -2,7 +2,8 @@
 
 // Package resolver is the UnderlayResolver's DNS client (02-architecture
 // §7.5): A and AAAA queries over UDP with TCP fallback, sent from sockets bound
-// to the underlay interface with IP_BOUND_IF / IPV6_BOUND_IF so resolution
+// to the underlay interface (IP_BOUND_IF / IPV6_BOUND_IF on Apple platforms,
+// see internal/sockbind for the others) so resolution
 // works while blocking policies are in place and never depends on
 // mDNSResponder. Caching and persistence belong to the caller.
 package resolver
@@ -22,8 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/magrathean-uk/wgex/engine/internal/sockbind"
 	"golang.org/x/net/dns/dnsmessage"
-	"golang.org/x/sys/unix"
 )
 
 // DefaultAttemptTimeout bounds each query attempt (one server, one protocol).
@@ -265,11 +266,7 @@ func dialer(ifindex uint32, timeout time.Duration) *net.Dialer {
 			}
 			var opErr error
 			err := c.Control(func(fd uintptr) {
-				if strings.HasSuffix(network, "6") {
-					opErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, int(ifindex))
-				} else {
-					opErr = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, int(ifindex))
-				}
+				opErr = sockbind.Bind(fd, strings.HasSuffix(network, "6"), ifindex)
 			})
 			if err != nil {
 				return err

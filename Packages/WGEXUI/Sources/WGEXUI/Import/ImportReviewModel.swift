@@ -88,6 +88,17 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         }?.id
     }
 
+    /// Public peer identities whose saved PSKs will be removed or replaced by this import.
+    public var replacementPSKChanges: (removed: [PublicKey], supplied: [PublicKey]) {
+        guard parsed != nil, let replacingID, let previous = existingProfiles.first(where: { $0.id == replacingID }) else {
+            return ([], [])
+        }
+        let supplied = profile.peers.filter(\.hasPresharedKey).map(\.publicKey)
+        let suppliedSet = Set(supplied)
+        let removed = previous.peers.filter { $0.hasPresharedKey && !suppliedSet.contains($0.publicKey) }.map(\.publicKey)
+        return (removed, supplied)
+    }
+
     /// Marks the candidate as the tunnel being replaced (or clears it), so its own key is not a duplicate.
     public func setReplacing(_ replacing: Bool) {
         replacingID = replacing ? replacementCandidate : nil
@@ -103,6 +114,23 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         let validation = profile.validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacingID }.map(\.interface.publicKey)))
         var seen = Set<ConfigDiagnostic>()
         return (sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired } + validation).filter { seen.insert($0).inserted }
+    }
+
+    /// Errors that remain when the editable name is replaced with a valid one.
+    public var sourceErrors: [ConfigDiagnostic] {
+        guard parsed != nil else { return sourceDiagnostics.filter { $0.severity == .error } }
+        var sourceProfile = profile
+        sourceProfile.name = "Review"
+        let validation = sourceProfile
+            .validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacingID }.map(\.interface.publicKey)))
+        return (sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired } + validation).filter { $0.severity == .error }
+    }
+
+    /// Whether changing the editable name can remove a current validation error.
+    public var nameHasError: Bool {
+        guard parsed != nil else { return false }
+        let baseline = Set(TunnelProfile(name: "Review").validate())
+        return TunnelProfile(name: name).validate().contains { $0.severity == .error && !baseline.contains($0) }
     }
 
     public var errors: [ConfigDiagnostic] {

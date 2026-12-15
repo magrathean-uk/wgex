@@ -34,7 +34,9 @@ public actor TunnelController {
     }
 
     internal var lastProfileID: UUID?
-    internal var pendingTeardownProfileID: UUID?
+    /// The teardown marker whose journal write failed (M08-T19c), kept here until a write succeeds; `pendingTeardown`
+    /// reads it before the journal (M08-T19d).
+    internal var unjournalledTeardown: PendingTeardownRecord?
     internal var stoppingProfile: (id: UUID, generation: Generation)?
     /// Stop commands between their reservation and their end; a start waits for them (`awaitStopInFlight`).
     internal var stopsInFlight = 0 {
@@ -96,6 +98,8 @@ public actor TunnelController {
     internal var intended: TunnelIntent?
     /// The profile whose tunnel ranges the policy port last accepted in this process (M1-20).
     internal var policyProfileID: UUID?
+    /// The profile `policyProfileID` names, kept for the system DNS route of a DNS-free profile.
+    internal var policyProfile: TunnelProfile?
     internal var operation: Task<Void, any Error>? {
         didSet { operationID = UUID(); lastStep = nil; operationStartedAt = operationClock.now }
     }
@@ -134,6 +138,7 @@ public actor TunnelController {
     internal var onDemand = OnDemandCoordinator()
     /// Uninstall (M05-T07): the in-memory fence, raised before the durable marker, and the running uninstall.
     internal var uninstallRun = UninstallRun()
+    internal let executableIdentity: DaemonExecutableIdentity?
     internal let interfaces: any NetworkInterfaceClassifying
 
     /// Creates the mutation owner. The watchdog uses an awake-time clock; tests may inject that clock independently.
@@ -148,9 +153,11 @@ public actor TunnelController {
         operationClock: any DaemonClock? = nil,
         operationLog: (@Sendable (String) -> Void)? = nil,
         interfaces: any NetworkInterfaceClassifying = StaticInterfaceClassifier(),
+        executableIdentity: DaemonExecutableIdentity? = nil,
     ) {
         self.registry = registry; self.journal = journal; self.secrets = secrets; self.ports = ports
         self.interfaces = interfaces
+        self.executableIdentity = executableIdentity
         self.diagnostics = diagnostics
         self.secureInstall = secureInstall
         self.liveness = liveness
@@ -158,7 +165,20 @@ public actor TunnelController {
         self.underlay = underlay; self.clock = clock; self.steps = steps
         self.operationClock = operationClock ?? SuspendingDaemonClock()
         self.operationLog = operationLog ?? { DaemonDiagnostics.operationTiming($0) }
-        let document = journal.snapshot()
+        var document = journal.snapshot()
+        var reinstallProgress: UninstallProgress?
+        // A restarted process has the same image. A replacement bundle has a new filesystem identity,
+        // even when copied from the same archive. A failed write or missing evidence keeps the fence.
+        if let record = document.uninstall, record.completed,
+           let old = record.executableIdentity, let executableIdentity, old != executableIdentity {
+            do {
+                try journal.mutate(generation: nil) { $0.uninstall = nil }
+                document = journal.snapshot()
+                reinstallProgress = record.progress
+            } catch {
+                // Keep the durable uninstall fence if the journal cannot be updated.
+            }
+        }
         previousShutdownWasClean = document.cleanShutdownAt != nil
         lastProfileID = document.intent?.profileID
         generation = document.generation; intended = document.intent; settings = document.settings
@@ -169,6 +189,7 @@ public actor TunnelController {
             snapshot.protection = .unknown
         }
         // An uninstall marker keeps this launch inert: no startup restore, and mutating requests refused (M05-T07).
+        uninstallRun.reinstalled = reinstallProgress
         uninstallRun.fenced = document.uninstall != nil
         acceptingRequests = document.uninstall == nil
     }

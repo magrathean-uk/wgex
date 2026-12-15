@@ -103,7 +103,25 @@ private struct ResilienceSafetyTests {
             try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         }
         #expect(await harness.controller.engines.isEmpty)
-        #expect(await harness.controller.status.protection == .unknown)
+        // M08-T19 R2 (DEC-165) rule 2: the incomplete stop publishes failed (never idle) and arms the retry. A step
+        // before the empty commit keeps the stop's blocking text with the reference held, measured blocked; a failed
+        // empty commit leaves an unproven anchor (unknown); a failed release keeps the reference over the verified empty
+        // anchor.
+        #expect(await harness.controller.status.phase == .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false))
+        #expect(await harness.controller.pendingTeardownProfileID == harness.profile.id)
+        #expect(await harness.controller.maintenanceState.retryAt != nil)
+        switch point {
+        case "pf.disconnecting", "reality.inspect", "engine.down":
+            #expect(await harness.controller.status.protection == .blocked)
+            #expect(await harness.ports.policy == .disconnecting)
+            #expect(harness.journal.snapshot().pfToken != nil)
+        case "pf.disconnected":
+            #expect(await harness.controller.status.protection == .unknown)
+            #expect(harness.journal.snapshot().pfToken != nil)
+        default:
+            #expect(await harness.ports.policy == .disconnected)
+            #expect(harness.journal.snapshot().pfToken != nil)
+        }
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         #expect(await harness.controller.status.phase == .idle)
         #expect(await harness.controller.status.protection == .unprotected)
@@ -117,7 +135,12 @@ private struct ResilienceSafetyTests {
         harness.trace.fail(at: "engine.down")
         let first = try await fixture.call(.stopCurrent(reason: .userRequested))
         #expect(first != .ok)
-        #expect(await harness.controller.status.protection == .unknown)
+        // M08-T19 R2 (DEC-165) rule 2: the failed engine step keeps the blocking text and the reference; failed, blocked.
+        #expect(await harness.controller.status.phase == .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false))
+        #expect(await harness.controller.status.protection == .blocked)
+        #expect(await harness.ports.policy == .disconnecting)
+        #expect(harness.journal.snapshot().pfToken != nil)
+        #expect(await harness.controller.maintenanceState.retryAt != nil)
         #expect(try await fixture.call(.stopCurrent(reason: .userRequested)) == .ok)
         #expect(await harness.controller.status.protection == .unprotected)
     }

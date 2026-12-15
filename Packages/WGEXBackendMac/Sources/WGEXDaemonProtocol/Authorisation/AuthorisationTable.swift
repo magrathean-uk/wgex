@@ -46,6 +46,11 @@ public enum AuthorisationTable {
         .armOnDemand: .ownerAndConsoleUserOrRoot,
         .disarmOnDemand: .owner,
         .reportWiFiNetwork: .consoleUserApp,
+        // M04-T37: as a stop of the protected tunnel; the owner is the protection owner, as for the cutover requests.
+        // M04-T38: and only the app or the console user, who alone send Register Again; with no protection owner every
+        // peer is the owner, and a signed non-app peer outside the console session could otherwise keep renewing the lease
+        // and so keep another user's cutover starts refused.
+        .quiesceForUnregister: .ownerAndAppOrConsoleUser,
     ]
 
     /// Decides a request.
@@ -93,8 +98,8 @@ public enum AuthorisationTable {
             return caller.adminRight()
         case .adminRightAndNewerClient:
             return caller.adminRight(clientIsNewer: clientIsNewer)
-        case .consoleUserApp:
-            return caller.consoleUserApp(isAppClient)
+        case .consoleUserApp, .ownerAndAppOrConsoleUser:
+            return caller.appRule(rule, isAppClient: isAppClient)
         case .globalSettings:
             guard case let .setGlobalSettings(requested) = request,
                   !loosens(from: currentSettings, to: requested)
@@ -133,10 +138,15 @@ private struct Caller {
         return isConsoleUser ? .allow : .deny(.notConsoleUser)
     }
 
-    /// The app's signing identifier first, then the console session; root gets no exemption.
-    func consoleUserApp(_ isAppClient: Bool) -> AuthorisationDecision {
-        guard isAppClient else { return .deny(.notAppClient) }
-        return isConsoleUser ? .allow : .deny(.notConsoleUser)
+    /// `consoleUserApp`: the app's signing identifier first, then the console session. `ownerAndAppOrConsoleUser` (M04-T38):
+    /// the owner, then the app or the console user. Root gets no exemption from either.
+    func appRule(_ rule: AuthorisationRule, isAppClient: Bool) -> AuthorisationDecision {
+        guard rule == .ownerAndAppOrConsoleUser else {
+            guard isAppClient else { return .deny(.notAppClient) }
+            return isConsoleUser ? .allow : .deny(.notConsoleUser)
+        }
+        guard isOwner else { return .deny(.notOwner) }
+        return isAppClient || isConsoleUser ? .allow : .deny(.notConsoleUser)
     }
 
     func adminRight(clientIsNewer: Bool = true) -> AuthorisationDecision {

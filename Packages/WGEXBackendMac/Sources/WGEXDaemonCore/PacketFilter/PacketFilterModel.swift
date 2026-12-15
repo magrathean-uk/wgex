@@ -37,6 +37,25 @@ public struct PFAddress: Sendable, Hashable, Comparable {
     }
 }
 
+/// A resolver's optional interface scope is kept separate from its literal address for pf.
+public struct PFResolver: Sendable, Hashable {
+    let address: PFAddress
+    let interface: PFInterface?
+
+    init(_ text: String) throws {
+        let parts = text.split(separator: "%", omittingEmptySubsequences: false)
+        guard parts.count <= 2, let first = parts.first else { throw DaemonFailure.pfInvalidInput("resolver scope") }
+        address = try PFAddress(String(first))
+        if parts.count == 2 {
+            interface = try PFInterface(String(parts[1]))
+        } else { interface = nil }
+    }
+
+    init(address: PFAddress, interface: PFInterface?) {
+        self.address = address; self.interface = interface
+    }
+}
+
 public struct PFEndpoint: Sendable, Hashable, Comparable {
     public enum Transport: String, Sendable, Hashable { case udp, tcp }
     public let address: PFAddress
@@ -102,6 +121,8 @@ public struct PFModifiers: Sendable, Equatable {
     public let allowLAN: Bool
     public let captiveWindow: Bool
     public let ipv6Policy: IPv6Policy
+    /// The profile's peer routes leave some IPv4 destinations outside the tunnel (DEC-225).
+    public let allowOutsideIPv4: Bool
     public let appleServices: AppleServiceRouteTo?
     public let ipv6Underlay: PFInterface?
     /// The intended tunnel's excluded destinations (DEC-087): canonical, sorted, never a default route. Passed on the
@@ -110,21 +131,111 @@ public struct PFModifiers: Sendable, Equatable {
     /// The intended tunnel's excluded local ports (DEC-126), sorted and deduplicated: passed on the physical interface
     /// only to and from that interface's own addresses, for apps bound to it.
     public let exclusionPorts: [PortExclusion]
+    /// IPv4 translation of the listed ports for any app (M08-T18, DEC-131): rendered only while connected, outside a
+    /// captive window, on an IPv4 underlay; nil keeps the DEC-126 bound-only form.
+    public let portNAT: PFPortNAT?
+    /// IPv6 translation of the listed ports (M08-T20): rendered under the same conditions on the IPv6 underlay
+    /// (`ipv6Underlay`, else the primary), only with an IPv6 router and NAT address; nil keeps IPv6 listed-port traffic
+    /// of unbound apps in the tunnel.
+    public let portNAT6: PFPortNAT?
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
         appleServices: AppleServiceRouteTo? = nil,
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
-        exclusionPorts: [PortExclusion] = [],
+        exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
+        allowOutsideIPv4: Bool = false,
     ) {
         self.canary = canary
+        self.portNAT = portNAT; self.portNAT6 = portNAT6
         self.exclusions = Array(Set(exclusions.filter { $0.prefixLength > 0 }.map(\.network))).sorted()
         self.exclusionPorts = Array(Set(exclusionPorts)).sorted()
         self.allowLAN = allowLAN
         self.captiveWindow = captiveWindow
+        self.allowOutsideIPv4 = allowOutsideIPv4
         self.ipv6Policy = ipv6Policy; self.appleServices = appleServices
         self.ipv6Underlay = ipv6Underlay
     }
+}
+
+/// The values of one family's port translation (M08-T15 section 1): the tunnel's own addresses of that family (the NAT
+/// sources), their Address networks (kept in the tunnel) and the physical interface's on-link router, which `route-to`
+/// needs as a literal next hop. The tunnel and physical interfaces come from the context.
+public struct PFPortNAT: Sendable, Equatable {
+    /// Tag set by the nat rule and required by the stateful pass, so only translated packets create state.
+    public static let tag = "WGEX_PX"
+    /// Where the stateful pass sends the replies: `net.inet.ip.check_interface=1` drops a reply addressed to the tunnel
+    /// address that arrives on the physical interface, while lo0 accepts any local address (DEC-139, variant v1).
+    public static let replyGateway = "127.0.0.1"
+    /// The IPv6 form of `replyGateway` (`net.inet6.ip6.check_interface=1` applies the same way, M08-T16 round 3).
+    public static let replyGateway6 = "::1"
+    public let addresses: [PFAddress]
+    public let networks: [IPAddressRange]
+    public let router: PFAddress
+    /// The IPv6 translation's target literal, the underlay's preferred global address (M08-T20); nil for IPv4, whose
+    /// nat rule names `(U:0)`.
+    public let target: PFAddress?
+
+    public var family: PFRule.Family {
+        target == nil ? .ipv4 : .ipv6
+    }
+
+    /// The pass that keeps the translated flow's state delivers its replies through lo0 to this next hop.
+    public var replyTo: String {
+        family == .ipv6 ? Self.replyGateway6 : Self.replyGateway
+    }
+
+    /// Nil without an IPv4 tunnel address or an IPv4 router literal: listed-port traffic then stays in the tunnel.
+    public init?(addresses: [IPAddressRange], router: String?) {
+        let v4 = addresses.filter { !$0.isIPv6 }
+        guard let router, let gateway = try? PFAddress(router), !gateway.isIPv6, !v4.isEmpty,
+              let hosts = try? v4.map({ try PFAddress($0.address) })
+        else { return nil }
+        self.addresses = Array(Set(hosts)).sorted()
+        networks = Array(Set(v4.map(\.network))).sorted()
+        self.router = gateway; target = nil
+    }
+
+    /// The IPv6 translation of `profile` on `underlay` (M08-T20): only with an IPv6 default router on the primary IPv6
+    /// service, an IPv6 underlay interface, its router and NAT address; otherwise IPv6 listed ports stay in the tunnel.
+    public static func ipv6(_ profile: TunnelProfile?, underlay: UnderlaySnapshot) -> PFPortNAT? {
+        guard underlay.ipv6DefaultRouteAvailable, underlay.interfaceV6Name != nil else { return nil }
+        return PFPortNAT(ipv6Sources: ipv6Sources(profile), router: underlay.ipv6Router, target: underlay.ipv6NATAddress)
+    }
+
+    /// The tunnel's IPv6 sources (M08-T20): the profile's own IPv6 addresses only. The placeholder the daemon assigns
+    /// when the profile routes IPv6 without one (`TunnelController.ipv6RouteAddress`) is never a source, so such a
+    /// tunnel gets no IPv6 translation and its listed IPv6 traffic stays in the tunnel (M08-T20 R1).
+    public static func ipv6Sources(_ profile: TunnelProfile?) -> [IPAddressRange] {
+        profile?.interface.addresses.filter(\.isIPv6) ?? []
+    }
+
+    /// The IPv6 translation (M08-T20): nil without an IPv6 tunnel source, an IPv6 router literal or a global unicast
+    /// (2000::/3) NAT address, so IPv6 listed-port traffic then stays in the tunnel (not blocked, not leaked).
+    public init?(ipv6Sources addresses: [IPAddressRange], router: String?, target: String?) {
+        let v6 = addresses.filter(\.isIPv6)
+        guard let router, let gateway = try? PFAddress(router), gateway.isIPv6,
+              let target, let literal = try? PFAddress(target), literal.isIPv6, literal.range.bytes[0] & 0xE0 == 0x20, !v6.isEmpty,
+              let hosts = try? v6.map({ try PFAddress($0.address) })
+        else { return nil }
+        self.addresses = Array(Set(hosts)).sorted()
+        networks = Array(Set(v6.map(\.network))).sorted()
+        self.router = gateway; self.target = literal
+    }
+}
+
+/// One translation rule of the anchor's nat ruleset: `nat on U inet proto P from A port N to any tag T -> (U:0)
+/// static-port`, or for IPv6 `nat on U6 inet6 ... -> T6 static-port` with the literal target (M08-T20). The port is
+/// kept, so peers see the physical address with the listed port.
+public struct PFNATRule: Sendable, Equatable {
+    public let interface: PFInterface
+    public let proto: PFRule.ProtocolName
+    public let source: PFAddress
+    public let port: UInt16
+    public let portEnd: UInt16
+    public let tag: String
+    /// The IPv6 target literal; nil translates to `(U:0)` (IPv4).
+    public var target: PFAddress?
 }
 
 /// Values supplied by the underlay/controller, never discovered by the renderer.
@@ -133,8 +244,10 @@ public struct PFContext: Sendable {
     public let tunnel: PFInterface?
     public let endpoints: [PFEndpoint]
     public let resolvers: [PFAddress]
+    package let scopedResolvers: [PFResolver]
     public let tunnelDNS: [PFAddress]
     public let lanTunnelDNS: [PFAddress]
+    public let useSystemDNS: Bool
     public let lanSubnets: [IPAddressRange]
     public let tunnelRanges: [IPAddressRange]
     public let consoleUID: UInt32
@@ -146,7 +259,8 @@ public struct PFContext: Sendable {
     public init(
         underlay: PFInterface, tunnel: PFInterface? = nil, endpoints: [PFEndpoint] = [],
         resolvers: [PFAddress] = [], tunnelDNS: [PFAddress] = [], lanTunnelDNS: [PFAddress] = [],
-        lanSubnets: [IPAddressRange] = [], tunnelRanges: [IPAddressRange] = [], consoleUID: UInt32,
+        lanSubnets: [IPAddressRange] = [], tunnelRanges: [IPAddressRange] = [], useSystemDNS: Bool = false, consoleUID: UInt32,
+        scopedResolvers: [PFResolver] = [],
     ) throws {
         guard lanSubnets.allSatisfy({ $0.networkPrefixLength > 0 }),
               lanTunnelDNS.allSatisfy({ address in lanSubnets.contains { $0.contains(address.range) } })
@@ -154,8 +268,12 @@ public struct PFContext: Sendable {
         self.underlay = underlay; self.tunnel = tunnel
         self.endpoints = Array(Set(endpoints)).sorted()
         self.resolvers = Array(Set(resolvers)).sorted()
+        self.scopedResolvers = Array(Set(scopedResolvers)).sorted {
+            ($0.address.text, $0.interface?.name ?? "") < ($1.address.text, $1.interface?.name ?? "")
+        }
         self.tunnelDNS = Array(Set(tunnelDNS)).sorted()
         self.lanTunnelDNS = Array(Set(lanTunnelDNS)).sorted()
+        self.useSystemDNS = useSystemDNS
         self.lanSubnets = Array(Set(lanSubnets.map(\.network))).sorted()
         self.tunnelRanges = Array(Set(tunnelRanges.filter { $0.networkPrefixLength > 0 }.map(\.network) + tunnelDNS.map(\.range))).sorted()
         self.consoleUID = consoleUID
@@ -186,6 +304,8 @@ public struct PFRule: Sendable, Equatable {
     public let action: Action
     public var direction: Direction?
     public var interface: PFInterface?
+    /// Explicitly scoped resolver rules must not be copied to another underlay.
+    package var preserveInterface = false
     public var family: Family?
     public var proto: ProtocolName?
     public var source: Address = .any
@@ -200,6 +320,16 @@ public struct PFRule: Sendable, Equatable {
     public var keepState = false
     public var label: String?
     public var routeTo: PFInterface?
+    /// Next hop of `routeTo`, rendered `route-to (en0 192.168.64.1)`; nil renders `route-to (utun4)`.
+    public var routeToGateway: PFAddress?
+    /// `reply-to (lo0 127.0.0.1)`: where the replies matching this rule's state are delivered.
+    public var replyTo: PFInterface?
+    public var replyToGateway: PFAddress?
+    /// `tag X` marks matching packets; `tagged X` matches only packets carrying the tag.
+    public var tag: String?
+    public var tagged: String?
+    /// `keep state (if-bound)`: the state matches only on this rule's interface.
+    public var ifBound = false
 
     package init(_ action: Action) {
         self.action = action

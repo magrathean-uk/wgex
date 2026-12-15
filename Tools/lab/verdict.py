@@ -32,16 +32,13 @@ UNDERLAY_HOST = "192.168.64.1"
 RELAY_ENDPOINT = "192.168.64.1"
 # A relay endpoint on any other address would be a separate host on the LAN and is never exempt.
 UNDERLAY_DESTINATIONS = [UNDERLAY_HOST]
-FULL_TUNNEL_HALVES = (("0.0.0.0/1", "128.0.0.0/1"), ("::/1", "8000::/1"))
 
 
 def split_tunnel(allowed_ips):
-    """True when AllowedIPs cover neither 0/1+128/1 nor ::/1+8000::/1: the profile routes only some destinations."""
-    networks = [ipaddress.ip_network(value, strict=False) for value in allowed_ips]
-    def covered(half):
-        half = ipaddress.ip_network(half)
-        return any(network.version == half.version and half.subnet_of(network) for network in networks)
-    return not any(all(covered(half) for half in pair) for pair in FULL_TUNNEL_HALVES)
+    """True when the merged IPv4 AllowedIPs leave any IPv4 destinations outside the tunnel."""
+    networks = (ipaddress.ip_network(value, strict=False) for value in allowed_ips)
+    ipv4 = (network for network in networks if network.version == 4)
+    return ipaddress.IPv4Network("0.0.0.0/0") not in ipaddress.collapse_addresses(ipv4)
 
 
 def tunnel_scope(variant):

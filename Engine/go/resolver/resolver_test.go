@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/magrathean-uk/wgex/engine/internal/testnet"
 )
 
 // stub is a loopback DNS server on one port for UDP and TCP.
@@ -199,13 +201,13 @@ func TestResolveFallsBackToNextServer(t *testing.T) {
 }
 
 func TestResolveBoundToLoopbackInterface(t *testing.T) {
-	lo, err := net.InterfaceByName("lo0")
+	lo, err := testnet.Loopback4()
 	if err != nil {
-		t.Skip("no lo0")
+		t.Skip(err)
 	}
 	s := newStub(t)
 	if r := resolveJSON(t, "relay.example", int32(lo.Index), s.addr.String()); r.Error != "" || len(r.A) != 2 {
-		t.Fatalf("bound to lo0: %+v", r)
+		t.Fatalf("bound to %s: %+v", lo.Name, r)
 	}
 	if r := resolveJSON(t, "relay.example", 999999, s.addr.String()); r.Error != ErrFailed {
 		t.Fatalf("bound to a missing interface: %+v", r)

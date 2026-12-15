@@ -247,6 +247,39 @@
             observation.cancel()
             await client.disconnect()
         }
+
+        @Test
+        func `deactivate during edit restart defeats a late start and does not rearm`() async throws {
+            var profile = TunnelProfile(name: "Armed fixture")
+            profile.onDemand = .interfaces(.wifiOrEthernet(.anySSID))
+            let transport = ShellTransport(active: profile.id)
+            await transport.delayStartUntilReleased()
+            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let arms = Mutex(0)
+            let model = MacShellModel(
+                dependencies: .init(
+                    backend: client, service: FakeServiceController(initial: .enabled), simulated: false,
+                    operations: .init(armOnDemand: { _ in arms.withLock { $0 += 1 } }),
+                ), profiles: [profile],
+            )
+            model.daemonHooks.stopCurrent = { try await client.stopCurrent() }
+            _ = try await client.connect()
+            model.receiveConnection(.connected(daemonBuild: 10))
+            var active = TunnelStatus.idle
+            active.phase = .active(Generation(rawValue: 1)); active.protection = .protected
+            active.activeProfileID = profile.id; active.measuredAt = Date()
+            model.receive(active, at: Date())
+            let restarting = Task { await model.restartRunningTunnel(profile, rearming: true) }
+            while await !transport.startPending { await Task.yield() }
+            await model.toggleMenuTunnel(profile.id)
+            #expect(await transport.requests.contains(.stopCurrent(reason: .userRequested)))
+            try await transport.releaseLateStart()
+            await restarting.value
+            #expect(await transport.activeProfile == nil)
+            #expect(await transport.requests.contains(.stop(profileID: profile.id, reason: .userRequested)))
+            #expect(arms.withLock { $0 } == 0)
+            await client.disconnect()
+        }
     }
 
     private actor ShellTransport: XPCTransport {
@@ -277,6 +310,16 @@
 
         private var measurementAge: TimeInterval = 0
         private var start: CheckedContinuation<Data, any Error>?
+        private var lateStart = false
+        private var lateStartID: UUID?
+        var startPending: Bool { start != nil }
+        var activeProfile: UUID? { active }
+        func delayStartUntilReleased() { lateStart = true }
+        func releaseLateStart() throws {
+            active = lateStartID
+            try start?.resume(returning: WireCodec.encode(Reply.started(Generation(rawValue: 2))))
+            start = nil
+        }
         private(set) var requests: [Request] = []
         init(active: UUID? = nil) {
             self.active = active
@@ -341,6 +384,10 @@
                 return try await withCheckedThrowingContinuation { installation = $0 }
             case .installProfileCAS: return try WireCodec.encode(Reply.profileRevision(1))
             case let .startIntent(id, _, _):
+                if lateStart {
+                    lateStartID = id
+                    return try await withCheckedThrowingContinuation { start = $0 }
+                }
                 active = id
                 verifiedAt = Date(); verifiedAtContinuous = XPCClock.continuousSeconds
                 let event = try WireCodec.encode(Event.status(status(pending: true)))
@@ -352,7 +399,12 @@
             case .stopCurrent:
                 active = nil
                 try installation?.resume(returning: WireCodec.encode(Reply.profileRevision(1))); installation = nil
-                try start?.resume(returning: WireCodec.encode(Reply.error(.tunnel(.cancelled)))); start = nil
+                if !lateStart {
+                    try start?.resume(returning: WireCodec.encode(Reply.error(.tunnel(.cancelled)))); start = nil
+                }
+                return try WireCodec.encode(Reply.ok)
+            case .stop:
+                active = nil
                 return try WireCodec.encode(Reply.ok)
             default: return try WireCodec.encode(Reply.ok)
             }

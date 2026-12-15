@@ -16,9 +16,38 @@ package final class PFMemoryJournal: PFTokenJournalling {
         value.withLock { $0 }
     }
 
+    /// Like the daemon journal, an ownership write leaves the translation recovery record as it is (M08-T19).
     package func writeState(_ state: PFTokenState) throws {
         guard !failWrite else { throw DaemonFailure.pfJournal }
-        value.withLock { $0 = state }
+        value.withLock {
+            let natSources = $0.natSources, natInterfaces = $0.natInterfaces, emptyPending = $0.emptyPending
+            let dnsDestinations = $0.dnsDestinations
+            $0 = state; $0.natSources = natSources; $0.natInterfaces = natInterfaces; $0.emptyPending = emptyPending
+            $0.dnsDestinations = dnsDestinations
+        }
+    }
+
+    package func writeNATRecovery(sources: [String], interfaces: [String], emptyPending: Bool) throws {
+        guard !failWrite else { throw DaemonFailure.pfJournal }
+        value.withLock {
+            $0.natSources = sources.isEmpty ? nil : sources; $0.natInterfaces = interfaces.isEmpty ? nil : interfaces
+            $0.emptyPending = emptyPending ? true : nil
+        }
+    }
+
+    package func writeDNSRecovery(destinations: [String]) throws {
+        guard !failWrite else { throw DaemonFailure.pfJournal }
+        value.withLock { $0.dnsDestinations = destinations.isEmpty ? nil : destinations }
+    }
+
+    /// A previous process's system-resolver record.
+    package func seedDNSRecovery(_ destinations: [String]?) {
+        value.withLock { $0.dnsDestinations = destinations }
+    }
+
+    /// A previous process's recovery record.
+    package func seedRecovery(sources: [String]?, emptyPending: Bool? = nil) {
+        value.withLock { $0.natSources = sources; $0.emptyPending = emptyPending }
     }
 
     package func readToken() -> String? {
@@ -45,6 +74,12 @@ package actor PFScriptedSystem: PacketFilterSystem {
     private var failEndpoints = false
     private var badTable = false
     private var ownedReference = true
+    private var killFailures = 0
+    /// The next `count` state kills (`-k`) fail.
+    package func failKills(_ count: Int) {
+        killFailures = count
+    }
+
     package func failEndpointLoad() {
         failEndpoints = true
     }
@@ -137,6 +172,10 @@ package actor PFScriptedSystem: PacketFilterSystem {
         }
         if timeoutLoad, arguments.contains("-f"), !arguments.contains("-n") {
             timeoutLoad = false; throw DaemonFailure.pfDeadline
+        }
+        if arguments.first == "-k", killFailures > 0 {
+            killFailures -= 1
+            return PFCommandResult(status: 1, stderr: "pfctl: DIOCKILLSTATES: Device busy")
         }
         if arguments == ["-s", "References"] {
             return try referenceResult()

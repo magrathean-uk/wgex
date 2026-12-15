@@ -50,6 +50,21 @@ public struct MacDaemonComposition: Sendable {
         await client.setSecretReferences(references, for: profile.id)
     }
 
+    /// M04-T34: the connection whose secure install the daemon reports verified, read on it alone; nil when there is none.
+    /// A recovery pass is tied to it, so a reconnect between the check and an install never reaches a replacement daemon.
+    public func verifiedConnection() async throws -> Int? {
+        try checkGuard()
+        return try await client.verifiedConnection()
+    }
+
+    /// M04-T34: installs a saved tunnel the daemon lost, binding its secret references as a save does, only while the daemon
+    /// still lacks it and only on `connection`. A registration installed meanwhile is never overwritten. True when sent.
+    public func installMissing(_ profile: TunnelProfile, onConnection connection: Int) async throws -> Bool {
+        try checkGuard()
+        try await registerSecretReferences(profile)
+        return try await client.installMissing(profile, onConnection: connection)
+    }
+
     @discardableResult
     public func refreshDaemon() async throws -> Bool {
         try checkGuard()
@@ -60,7 +75,11 @@ public struct MacDaemonComposition: Sendable {
     /// Queries install evidence without requesting an administrative grant.
     public func secureInstallStatus() async throws -> SecureInstallState {
         try checkGuard()
-        return try await Self.installState(client.secureInstallStatus())
+        let report = try await client.secureInstallStatus()
+        if report.state == .verified, (try? await client.statusTelemetry().uninstall).map({ $0.completed && !$0.relaunched }) == true {
+            return .needsAttention(.serviceNotVerified)
+        }
+        return Self.installState(report)
     }
 
     public func secureInstall() async throws -> SecureInstallState {
@@ -68,11 +87,15 @@ public struct MacDaemonComposition: Sendable {
         let initial = try await client.secureInstallStatus()
         // Ownership, ACL, mode and wrapping-key faults are repairable; never raise an admin prompt for a
         // bundle outside /Applications or one whose identity the daemon rejected.
-        guard case let .needsAttention(reason) = initial.state,
-              [.notRootOwned, .bundleWritable, .aclWritable, .wrappingKeyUnavailable, .wrappingKeyRepairFailed].contains(reason)
-        else {
-            return Self.installState(initial)
+        let repairable: Bool
+        if case let .needsAttention(reason) = initial.state {
+            repairable = [.notRootOwned, .bundleWritable, .aclWritable, .wrappingKeyUnavailable, .wrappingKeyRepairFailed].contains(reason)
+        } else if initial.state == .verified {
+            repairable = (try? await client.statusTelemetry().uninstall).map({ $0.completed && !$0.relaunched }) == true
+        } else {
+            repairable = false
         }
+        guard repairable else { return Self.installState(initial) }
         // The grant stays alive until the daemon has verified the external form and replied.
         let grant = try await authorizeSecureInstall()
         let repaired = try await client.performSecureInstall(authorization: grant.externalForm)

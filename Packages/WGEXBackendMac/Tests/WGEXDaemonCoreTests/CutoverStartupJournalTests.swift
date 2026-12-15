@@ -45,7 +45,10 @@ private struct CutoverStartupJournalTests {
         #expect(journal.snapshot().cutover?.state == trial.state)
         #expect(journal.snapshot().cutover?.rollbackPending == false)
         #expect(journal.snapshot().intent?.profileID == harness.profile.id)
-        #expect(await controller.status.protection != .blocked)
+        // M08-T19d: with every journal write failing, the rollback's teardown mark lives in this process only, so it
+        // removes nothing and holds the blocking text: the status says what was measured, never unprotected.
+        #expect(await [.blocked, .unknown].contains(controller.status.protection))
+        #expect(await !harness.ports.dnsItems.isEmpty, "nothing removed on a mark the journal never took")
         let offset = harness.trace.calls.count
         journal.failWrites(false)
         if prepareFirst {

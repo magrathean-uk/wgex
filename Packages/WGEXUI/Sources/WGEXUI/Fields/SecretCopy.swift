@@ -169,13 +169,13 @@ public final class SecretCopyController {
         if policy.mechanism == .scheduledClear {
             let clock = clock
             let lifetime = policy.lifetime
-            scheduledClear = Task { [weak pasteboard] in
+            scheduledClear = Task { [pasteboard] in
                 do {
                     try await clock.sleep(for: lifetime)
                 } catch {
                     return
                 }
-                if let pasteboard, pasteboard.changeCount == token {
+                if pasteboard.changeCount == token {
                     pasteboard.clearContents()
                 }
             }

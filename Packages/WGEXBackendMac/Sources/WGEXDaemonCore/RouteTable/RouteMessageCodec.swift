@@ -71,6 +71,32 @@ public enum RouteMessageCodec {
         return Data(bytes)
     }
 
+    /// An RTM_GET host lookup for `address` with RTA_DST and an empty RTA_IFP, as `route -n get` sends it: the kernel
+    /// answers with the route an unscoped packet to that address selects and names its interface in RTA_IFP.
+    package static func lookup(_ address: IPAddressRange, sequence: Int32, pid: Int32) throws -> Data {
+        guard sequence > 0, address.prefixLength == address.bytes.count * 8 else { throw DaemonFailure.routeInvalidRoute }
+        var bytes = [UInt8](repeating: 0, count: headerLength)
+        bytes[2] = 5; bytes[3] = RouteOperation.get.rawValue
+        put(0x805, at: 8, into: &bytes) // UP | HOST | STATIC
+        put(0x11, at: 12, into: &bytes) // RTA_DST | RTA_IFP
+        put(UInt32(bitPattern: pid), at: 16, into: &bytes)
+        put(UInt32(bitPattern: sequence), at: 20, into: &bytes)
+        bytes += sockaddr(address.bytes, ipv6: address.isIPv6)
+        var link = [UInt8](repeating: 0, count: 20)
+        link[0] = 20; link[1] = 18
+        bytes += link
+        put(UInt32(bytes.count), at: 0, count: 2, into: &bytes)
+        return Data(bytes)
+    }
+
+    /// The interface name in a reply's RTA_IFP (sockaddr_dl: sdl_nlen at byte 5, the name from byte 8).
+    package static func interfaceName(_ message: RouteMessage) -> String? {
+        guard let link = message.addresses[4], link.count >= 8, link[1] == 18 else { return nil }
+        let length = Int(link[5])
+        guard length > 0, link.count >= 8 + length else { return nil }
+        return String(bytes: link[8 ..< 8 + length], encoding: .utf8)
+    }
+
     /// The only destinations a gatewayed (scoped underlay) route may have: the canary host and the two IPv4 /1 halves.
     package static func scopedUnderlay(_ range: IPAddressRange) -> Bool {
         !range.isIPv6 && ((range.address == "192.0.2.1" && range.prefixLength == 32)

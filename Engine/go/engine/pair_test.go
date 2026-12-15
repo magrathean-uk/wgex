@@ -4,9 +4,10 @@ package engine
 
 import (
 	"fmt"
-	"net"
 	"testing"
 	"time"
+
+	"github.com/magrathean-uk/wgex/engine/internal/testnet"
 )
 
 func TestPairTrafficAndHealthEvents(t *testing.T) {
@@ -191,9 +192,9 @@ func TestSetConfigErrorRestoresPrevious(t *testing.T) {
 func TestBumpSocketsRebindsToLoopback(t *testing.T) {
 	p := newPair(t, fastOptions(), "")
 	mustGet(t, p.a, p.b)
-	lo, err := net.InterfaceByName("lo0")
+	lo, err := testnet.Loopback4()
 	if err != nil {
-		t.Skip("no lo0")
+		t.Skip(err)
 	}
 	if err := p.a.e.BumpSockets(uint32(lo.Index), uint32(lo.Index)); err != nil {
 		t.Fatal(err)

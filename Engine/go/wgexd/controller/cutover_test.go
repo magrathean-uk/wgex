@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+package controller
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+type cutStore struct {
+	mu   sync.Mutex
+	r    *CutoverRecord
+	fail bool
+}
+
+func (s *cutStore) Load(context.Context) (*CutoverRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.r == nil {
+		return nil, nil
+	}
+	r := *s.r
+	return &r, nil
+}
+func (s *cutStore) Save(_ context.Context, r CutoverRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errors.New("write")
+	}
+	s.r = &r
+	return nil
+}
+
+type cutClock struct {
+	mu  sync.Mutex
+	now time.Duration
+}
+
+func (c *cutClock) Now() time.Duration                               { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *cutClock) WallNow() time.Time                               { return time.Unix(1000, 0) }
+func (c *cutClock) Sleep(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
+func (c *cutClock) advance(d time.Duration)                          { c.mu.Lock(); c.now += d; c.mu.Unlock() }
+
+type cutEffects struct {
+	mu            sync.Mutex
+	starts, stops int
+	fail          bool
+}
+
+func (e *cutEffects) Start(ctx context.Context, _ CutoverRecord) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.starts++
+	return ctx.Err()
+}
+func (e *cutEffects) Stop(context.Context, CutoverRecord) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stops++
+	if e.fail {
+		return errors.New("stop")
+	}
+	return nil
+}
+func fixture(t *testing.T) (*Cutover, *cutStore, *cutClock, *cutEffects) {
+	t.Helper()
+	s := &cutStore{}
+	cl := &cutClock{}
+	e := &cutEffects{}
+	c, err := NewCutover(context.Background(), s, cl, e, "launch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, s, cl, e
+}
+func arm(t *testing.T, c *Cutover, id string) {
+	t.Helper()
+	if err := c.Start(context.Background(), id, "profile", 42, 60*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCutoverConfirmAndAbortFence(t *testing.T) {
+	c, _, _, e := fixture(t)
+	arm(t, c, "one")
+	if !errors.Is(c.Confirm(context.Background(), 3), ErrCutoverOwner) {
+		t.Fatal("owner")
+	}
+	if err := c.Confirm(context.Background(), 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Confirm(context.Background(), 42); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(c.Abort(context.Background(), 42, "one"), ErrCutoverChanged) {
+		t.Fatal("confirmed fence")
+	}
+	if err := c.Abort(context.Background(), 42, ""); err != nil {
+		t.Fatal(err)
+	}
+	if e.stops != 1 || c.Snapshot().State != CutoverRolledBack {
+		t.Fatal("rollback")
+	}
+}
+func TestCutoverDeadlineAndStaleTimer(t *testing.T) {
+	c, _, cl, e := fixture(t)
+	arm(t, c, "one")
+	cl.advance(60 * time.Second)
+	if !errors.Is(c.Confirm(context.Background(), 42), ErrCutoverTimeout) {
+		t.Fatal("deadline")
+	}
+	if e.stops != 1 {
+		t.Fatal("stop")
+	}
+	arm(t, c, "two")
+	if err := c.Expire(context.Background(), "one"); err != nil {
+		t.Fatal(err)
+	}
+	if c.Snapshot().ID != "two" || e.stops != 1 {
+		t.Fatal("stale timer")
+	}
+	_ = c.Abort(context.Background(), 42, "")
+}
+func TestCutoverRecoveryAndRetry(t *testing.T) {
+	c, s, cl, e := fixture(t)
+	arm(t, c, "one")
+	e.fail = true
+	if err := c.Abort(context.Background(), 42, ""); err == nil {
+		t.Fatal("expected failure")
+	}
+	if !c.Snapshot().RollbackPending {
+		t.Fatal("pending")
+	}
+	e.fail = false
+	c2, err := NewCutover(context.Background(), s, cl, e, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c2.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c2.Snapshot().RollbackPending || c2.Snapshot().Reason != CutoverAborted {
+		t.Fatal("retry")
+	}
+}
+func TestCutoverLeaseGuardAndWriteFailure(t *testing.T) {
+	c, s, cl, e := fixture(t)
+	release, err := c.Guard()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(c.Start(context.Background(), "a", "p", 1, 60*time.Second), ErrCutoverRefused) {
+		t.Fatal("guard")
+	}
+	release()
+	release()
+	if err = c.Quiesce(1); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(c.Start(context.Background(), "a", "p", 1, 60*time.Second), ErrCutoverRefused) {
+		t.Fatal("lease")
+	}
+	cl.advance(time.Second)
+	s.fail = true
+	if c.Start(context.Background(), "a", "p", 1, 60*time.Second) == nil || e.starts != 0 {
+		t.Fatal("write ahead")
+	}
+	s.fail = false
+	arm(t, c, "a")
+	s.fail = true
+	if c.Abort(context.Background(), 42, "") == nil || e.stops != 0 || !c.Snapshot().RollbackPending {
+		t.Fatal("rollback intent")
+	}
+	s.fail = false
+	if err = c.Abort(context.Background(), 42, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestCutoverRestartArmed(t *testing.T) {
+	c, s, cl, e := fixture(t)
+	arm(t, c, "one")
+	c2, err := NewCutover(context.Background(), s, cl, e, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c2.Reconcile(context.Background()); err != nil || c2.Snapshot().Reason != CutoverRestart {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.timerCancel()
+	c.mu.Unlock()
+}

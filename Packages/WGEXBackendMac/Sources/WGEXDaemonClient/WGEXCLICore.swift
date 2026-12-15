@@ -377,6 +377,8 @@ extension WGEXCLICore {
         let status = publication.status
         var fields: [String: Any] = ["phase": Self.phase(status.phase), "protection": Self.protection(status.protection)]
         fields["protectionNote"] = Self.protectionNote(status.protectionNote) ?? NSNull() as Any
+        // DNS-free profiles: where the system resolvers are routed (tunnel, outsideTunnel), null with no claim.
+        fields["systemDNSRoute"] = status.systemDNSRoute?.rawValue ?? NSNull() as Any
         fields["sequence"] = status.sequence
         fields["activeProfileID"] = status.activeProfileID?.uuidString ?? NSNull() as Any
         fields["measuredAt"] = status.measuredAt.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull() as Any
@@ -391,7 +393,7 @@ extension WGEXCLICore {
         fields["uninstall"] = publication.uninstall.map { progress in
             [
                 "completed": progress.completed, "purgeState": progress.purgeState,
-                "pendingStep": progress.pendingStep?.rawValue ?? NSNull() as Any,
+                "pendingStep": progress.pendingStep?.rawValue ?? NSNull() as Any, "relaunched": progress.relaunched,
             ] as [String: Any]
         } ?? NSNull() as Any
         if let reason = status.recoveryFailureReason {
@@ -450,14 +452,6 @@ extension WGEXCLICore {
         case nil: fields["decision"] = NSNull()
         }
         return fields
-    }
-
-    /// The uninstall the daemon holds (M05-T14): completed, or in progress with the step still owed.
-    private static func uninstallText(_ uninstall: UninstallProgress) -> String {
-        let purge = uninstall.purgeState ? " (purge)" : ""
-        guard !uninstall.completed else { return "uninstall: completed\(purge); the service is uninstalled; \(uninstallNext)\n" }
-        let step = uninstall.pendingStep.map { "; step \($0.rawValue) pending" } ?? ""
-        return "uninstall: in progress\(purge)\(step); run wgex uninstall again to resume\n"
     }
 
     private static func onDemandText(_ status: OnDemandStatus) -> String {
@@ -543,7 +537,6 @@ public extension DaemonClient {
 
 extension WGEXCLICore {
     private static let uninstallQuestion = "Uninstall WGEX? This stops the tunnel and turns the kill switch off"
-    private static let uninstallNext = "open WGEX to finish removing the background service and login item"
 
     /// `wgex uninstall [--purge] [--yes]`: confirms, takes the admin right (M05-T07), then runs the daemon's uninstall. Nothing
     /// reaches the daemon, and no admin prompt appears, before the confirmation. `--purge` removes the daemon's own state only;

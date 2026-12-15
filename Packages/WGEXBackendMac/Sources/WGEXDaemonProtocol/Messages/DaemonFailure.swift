@@ -185,6 +185,12 @@ public struct DaemonFailure: Error, Sendable, Equatable, CustomStringConvertible
         case onDemandNotConfigured = 860
         /// Uninstall step failure or refusal (`DaemonError.uninstallFailed`, M05-T07); never renumber or reuse.
         case uninstallFailed = 870
+        /// A request sent "unless a cutover trial is armed" refused while one is (`DaemonError.cutoverArmed`, M04-T37); never
+        /// renumber or reuse.
+        case cutoverArmed = 880
+        /// An `abortCutover` naming a trial that is no longer the armed one (`DaemonError.cutoverTrialChanged`, M04-T37);
+        /// never renumber or reuse.
+        case cutoverTrialChanged = 881
         /// startupNoPrimaryInterface; never renumber or reuse.
         case startupNoPrimaryInterface = 601
         /// startupProfileUnavailable; never renumber or reuse.

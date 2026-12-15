@@ -67,6 +67,11 @@ public enum Request: Codable, Sendable, Hashable {
     case disarmOnDemand(profileID: UUID)
     /// The app's Wi-Fi reading for the daemon's on-demand evaluation; never logged, held in memory only.
     case reportWiFiNetwork(WiFiObservation)
+    /// M04-T37: asked by the app before it unregisters the daemon (Register Again), whose replacement would roll an armed
+    /// trial back. Refused with ``DaemonError/cutoverArmed(deadline:trial:)`` while a trial is armed; once granted, `startCutover`
+    /// is refused for `seconds` (1 to 60) or until this daemon process ends. Never persisted. Additive case; the protocol
+    /// stays at version 8 (an older daemon cannot decode it and answers `malformedMessage`).
+    case quiesceForUnregister(seconds: Int)
 
     /// The request's row in the authorisation table.
     public var kind: RequestKind {
@@ -101,6 +106,7 @@ public enum Request: Codable, Sendable, Hashable {
         case .armOnDemand: .armOnDemand
         case .disarmOnDemand: .disarmOnDemand
         case .reportWiFiNetwork: .reportWiFiNetwork
+        case .quiesceForUnregister: .quiesceForUnregister
         }
     }
 }

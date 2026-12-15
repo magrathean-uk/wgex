@@ -20,4 +20,6 @@ public enum AuthorisationRule: Sendable, Hashable {
     case globalSettings
     /// Console user and the app's signing identifier (not the CLI); root gets no exemption (ADR-030).
     case consoleUserApp
+    /// M04-T38: owner uid, and the app's signing identifier or the console user; root gets no exemption.
+    case ownerAndAppOrConsoleUser
 }

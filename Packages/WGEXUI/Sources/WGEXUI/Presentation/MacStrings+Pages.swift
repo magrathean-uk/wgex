@@ -28,7 +28,7 @@ public nonisolated extension MacStrings {
     /// First limit.
     static let limitSignInWindow = "During a sign-in window, traffic is unprotected."
     /// Second limit.
-    static let limitLocalNetwork = "Local traffic, when allowed, and traffic to exclusions bypass the tunnel."
+    static let limitLocalNetwork = "IPv4 outside split routes, allowed LAN traffic and exclusions go direct."
     /// Third limit.
     static let limitBeforeUnlock = "Before the disk is unlocked at start-up, WGEX is not running."
 

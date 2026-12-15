@@ -125,7 +125,7 @@ extension TunnelController {
             guard profile.transport.candidates.allSatisfy({ $0.spec == .udp }) else { throw DaemonFailure.controllerInvalidConfiguration }
             snapshot.transport = profile.transport.candidates.first?.id
             try await ports.policy.configureProfile(profile)
-            policyProfileID = profile.id
+            policyProfileID = profile.id; policyProfile = profile
             exclusionState = ExclusionResolutionState(
                 profileID: profile.id, literal: profile.exclusions.effectiveRanges(), ports: profile.exclusions.ports,
             )
@@ -359,10 +359,11 @@ extension TunnelController {
         try check(generation); try entry(.configureInterface, .didApply, generation: generation)
 
         try await checkpoint(.installRoutes, generation: generation)
-        resources.canaryRoute = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(Self.needsPortRoutes(profile))
+        resources.canaryRoute = try await ports.routes.canaryRoute(underlay: underlay)?
+            .withPortRoutes(needsScopedHalves(profile, routes: tunnelRoutes))
         // The scoped canary route goes in before the tunnel's routes: a later route failure must never leave the /1
         // routes without it, because the bound evaluation probe then has no route and blocking cannot be measured
-        // (M1-19 D14, D15). The scoped halves for listed ports (DEC-126) follow it.
+        // (M1-19 D14, D15). The scoped halves (listed ports, DEC-126; covered endpoints, M04-T43) follow it.
         resources.routes = (resources.canaryRoute?.routes ?? []) + tunnelRoutes
         try updateResource(resources, generation: generation)
         try await ports.routes.install(resources.routes, generation: generation)
@@ -377,10 +378,27 @@ extension TunnelController {
         try check(generation); try entry(.installDNS, .didApply, generation: generation)
     }
 
-    /// A profile that lists local ports (DEC-126) gets the scoped /1 halves on the physical interface, so an app bound to
-    /// it has a route there under the tunnel's routes (M08-T12); the packet filter passes only the listed ports.
-    package static func needsPortRoutes(_ profile: TunnelProfile) -> Bool {
-        !profile.exclusions.ports.isEmpty
+    /// The scoped /1 halves on the physical interface go in for a profile that lists local ports (DEC-126), so an app
+    /// bound to that interface has a route there under the tunnel's routes (M08-T12; the packet filter passes only the
+    /// listed ports), and for a tunnel whose own routes cover an IPv4 endpoint (M04-T43). The engine's sockets are bound
+    /// to the physical interface, and under the tunnel's routes XNU finds no route for a bound socket unless one is scoped
+    /// to that interface (M1-05 D4): an endpoint behind the router (not on link) got the connect's first exchange out,
+    /// sent before installRoutes, and nothing after (EHOSTUNREACH before pf). Unbound traffic never uses a scoped route,
+    /// so this is no endpoint escape.
+    package static func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec], endpoints: [Endpoint]) -> Bool {
+        if !profile.exclusions.ports.isEmpty {
+            return true
+        }
+        let covering = routes.compactMap { try? IPAddressRange("\($0.destination)/\($0.prefixLength)") }.filter { !$0.isIPv6 }
+        return endpoints.contains { endpoint in
+            guard let address = try? IPAddressRange(endpoint.host), !address.isIPv6 else { return false }
+            return covering.contains { $0.contains(address) }
+        }
+    }
+
+    /// `needsScopedHalves` for the resolved endpoints of the current start.
+    package func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec]) -> Bool {
+        Self.needsScopedHalves(profile, routes: routes, endpoints: rotation.candidates.values.flatMap(\.self))
     }
 
     /// The IPv6 host address a utun carries when its profile routes IPv6 but has no IPv6 address: the same unique-local
@@ -400,23 +418,7 @@ extension TunnelController {
         // The maintenance epoch is taken before the first await, so every resumption below is fenced against it.
         let epoch = generation
         // The tunnel transports both families even when its physical endpoint uses only IPv4.
-        var resources = resource(epoch)
-        if journal.snapshot().captiveWindow == nil {
-            let next = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(Self.needsPortRoutes(profile))
-            try check(epoch)
-            if next != resources.canaryRoute {
-                try await ports.routes.removeCanaryRoute(of: epoch)
-                try check(epoch)
-                if let old = resources.canaryRoute {
-                    resources.routes.removeAll(where: old.routes.contains)
-                }
-                resources.routes += next?.routes ?? []
-                resources.canaryRoute = next
-                try updateResource(resources, generation: epoch)
-                try await ports.routes.install(next?.routes ?? [], generation: epoch)
-                try check(epoch)
-            }
-        }
+        let resources = try await reconcileUnderlayRoutes(profile, identity: identity, underlayChanged: true, epoch: epoch)
         try await configureOffActor(
             identity: identity, addresses: resources.addresses,
             mtu: UnderlayMonitorModel.mtu(override: profile.interface.mtu, underlay: underlayMTU, carrier: false), generation: epoch,
@@ -427,6 +429,51 @@ extension TunnelController {
             try await ports.dns.apply(dns, generation: epoch)
             try check(epoch)
         }
+    }
+
+    /// Brings the owned underlay routes (the canary and its scoped halves) to what the underlay and the resolved endpoints
+    /// need now, for an underlay change (`underlayChanged`: the canary is re-read from the underlay) and for an endpoint
+    /// refresh (the same canary, the halves recomputed for the new candidates, M04-T43 review). Nothing changes, and no
+    /// route is touched, while the record already matches or a captive window holds the routes. Gaining the halves on the
+    /// same canary journals them and adds them with the canary left in place, so the engine's bound socket is never without
+    /// a route. Any other change (a new canary, or dropping the halves) keeps the remove-then-install order: the route port
+    /// removes the canary record's routes only together, so the canary cannot stay while its halves go.
+    @discardableResult
+    internal func reconcileUnderlayRoutes(
+        _ profile: TunnelProfile, identity: TunnelIdentity, underlayChanged: Bool, epoch: Generation,
+    ) async throws -> GenerationResources {
+        var resources = resource(epoch)
+        guard journal.snapshot().captiveWindow == nil else { return resources }
+        let tunnelRoutes = Self.routes(profile, interfaceName: identity.name, excluding: exclusionRanges(for: profile))
+        let halves = needsScopedHalves(profile, routes: tunnelRoutes)
+        let next: OwnedCanaryRoute?
+        if underlayChanged {
+            next = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(halves)
+            try check(epoch)
+        } else {
+            next = resources.canaryRoute?.withPortRoutes(halves)
+        }
+        guard next != resources.canaryRoute else { return resources }
+        if let old = resources.canaryRoute, let next, !old.portRoutes, next == old.withPortRoutes(true) {
+            let at = resources.routes.firstIndex(of: old.route).map { $0 + 1 } ?? resources.routes.endIndex
+            resources.routes.insert(contentsOf: next.scopedHalves.filter { !resources.routes.contains($0) }, at: at)
+            resources.canaryRoute = next
+            try updateResource(resources, generation: epoch)
+            try await ports.routes.install(next.scopedHalves, generation: epoch)
+            try check(epoch)
+            return resources
+        }
+        try await ports.routes.removeCanaryRoute(of: epoch)
+        try check(epoch)
+        if let old = resources.canaryRoute {
+            resources.routes.removeAll(where: old.routes.contains)
+        }
+        resources.routes += next?.routes ?? []
+        resources.canaryRoute = next
+        try updateResource(resources, generation: epoch)
+        try await ports.routes.install(next?.routes ?? [], generation: epoch)
+        try check(epoch)
+        return resources
     }
 
     /// The interface configure, off the actor (see `OffActor`); the caller re-checks its generation on return.
@@ -451,136 +498,5 @@ extension TunnelController {
             searchDomains: profile.interface.searchDomains,
             matchDomains: domains,
         )
-    }
-}
-
-package extension TunnelController {
-    func performStop(profileID: UUID, reason: StopReason, explicit: Bool, generation: Generation) async throws {
-        try check(generation)
-        stoppingProfile = (profileID, generation)
-        defer {
-            if stoppingProfile?.generation == generation {
-                stoppingProfile = nil
-            }
-        }
-        var failed = false
-        do { try withdrawCaptiveException() } catch { failed = true }
-        transition(.stopping(generation, reason: reason), protection: .unknown)
-        failed = await stopStep(.stopBlocking, generation: generation) {
-            try await self.acquireToken(generation)
-            let measured = try await self.applyStopBlocking(generation)
-            self.transition(.stopping(generation, reason: reason), protection: measured ? .blocked : .unknown)
-        } || failed
-        failed = await stopResources(generation) || failed
-        failed = await finishStop(profileID: profileID, explicit: explicit, generation: generation) || failed
-        try check(generation)
-        maintenanceState.retryAt = nil; maintenanceState.retryAttempt = 0
-        if failed {
-            pendingTeardownProfileID = profileID
-            snapshot.recoveryFailureReason = .reconciliationFailed
-            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: .unknown)
-            throw DaemonFailure.controllerOperationFailed
-        }
-        pendingTeardownProfileID = nil
-        needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure()
-        transition(.idle, protection: failurePolicy == .disconnected ? .unprotected : .blocked)
-    }
-
-    /// Loads the teardown's blocking policy. A canary failure leaves those rules loaded but unmeasured: after a failed
-    /// full-tunnel start the tunnel's /1 routes can remain without the scoped canary route, so the bound probe has no
-    /// route (M1-19 D15). Teardown then continues and the measured final policy decides the stop's result.
-    private func applyStopBlocking(_ generation: Generation) async throws -> Bool {
-        do {
-            try await applyPolicy(settings.lockdown ? .lockdown : (intended != nil ? .error : .disconnecting), generation: generation)
-            return true
-        } catch let failure as DaemonFailure where failure.kind == .pfCanaryFailed {
-            #if WGEX_LAB_BUILD
-                DaemonDiagnostics.stepFailed(.stop, step: .stopBlocking)
-            #endif
-            return false
-        }
-    }
-
-    private func stopStep(_ step: DaemonStep, generation: Generation, action: () async throws -> Void) async -> Bool {
-        guard generation == self.generation else { return true }
-        var failed = false
-        do { try await checkpoint(step, generation: generation) } catch { failed = true }
-        guard generation == self.generation else { return true }
-        // A journal/checkpoint error must not skip the actual teardown action.
-        do { try await action(); try check(generation); try entry(step, .didApply, generation: generation) }
-        catch { failed = true }
-        return failed
-    }
-
-    private func stopResources(_ generation: Generation) async -> Bool {
-        var failed = await removeStopNetworking(generation)
-        let retired = engines
-        failed = await stopStep(.engineDown, generation: generation) {
-            var error: any Error?
-            for engine in retired.values {
-                do { try await engine.down() } catch EngineError.deviceClosed { /* Already down. */ }
-                catch let cause { error = cause }
-            }
-            if let error {
-                throw error
-            }
-        } || failed
-        failed = await stopStep(.engineShutdown, generation: generation) {
-            for engine in retired.values {
-                await engine.shutdown()
-            }
-            for key in retired.keys {
-                self.engines.removeValue(forKey: key)
-            }
-        } || failed
-        if !failed {
-            do { try journal.mutate(generation: generation) { $0.resources = [] } } catch { failed = true }
-        }
-        return failed
-    }
-
-    private func removeStopNetworking(_ generation: Generation) async -> Bool {
-        let resources = journal.snapshot().resources
-        var failed = await stopStep(.removeDNS, generation: generation) {
-            var error: any Error?
-            for resource in resources {
-                do { try await self.ports.dns.remove(generation: resource.generation) } catch let cause { error = cause }
-            }
-            if let error {
-                throw error
-            }
-        }
-        failed = await stopStep(.removeRoutes, generation: generation) {
-            var error: any Error?
-            for resource in resources {
-                do { try await self.ports.routes.removeRoutes(of: resource.generation) } catch let cause { error = cause }
-            }
-            if let error {
-                throw error
-            }
-        } || failed
-        return failed
-    }
-
-    private func finishStop(profileID: UUID, explicit: Bool, generation: Generation) async -> Bool {
-        let final = failurePolicy
-        var failed = await stopStep(.finalPolicy, generation: generation) {
-            try await self.applyPolicy(final, generation: generation)
-        }
-        failed = await stopStep(.releaseToken, generation: generation) {
-            if final == .disconnected, let token = self.journal.snapshot().pfToken {
-                try await self.ports.policy.releaseToken(token)
-                try self.journal.mutate(generation: generation) { $0.pfToken = nil; $0.pfBootSession = nil; $0.pfTokenPID = nil }
-            }
-        } || failed
-        // Section 7.4 forbids state kills on disconnect. Preserve the replay checkpoint only.
-        failed = await stopStep(.stopKillStates, generation: generation) {} || failed
-        failed = await stopStep(.deleteSecrets, generation: generation) {
-            if explicit {
-                try await self.deletePendingSecrets(profileID, generation: generation)
-            }
-        } || failed
-        rotation.candidates = [:]; rotation.hosts = [:]; rotation.indices = [:]; rotation.handshakePeers = []; rotation.attemptStarted = nil
-        return failed
     }
 }

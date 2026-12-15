@@ -72,4 +72,43 @@ private struct ExportModelTests {
         let equal = output.bytes.constantTimeEquals(expected.bytes)
         #expect(equal)
     }
+
+    @Test(arguments: [ExportModel.Purpose.file, .qr])
+    func `mixed peer PSKs survive confirmed export and reimport`(_ purpose: ExportModel.Purpose) throws {
+        let parsed = try EditorFixtures.parsed("server-two-peers")
+        let originalKey = try #require(parsed.profile.secrets.presharedKeys[parsed.profile.peers[0].publicKey])
+        let originalBytes = try parsed.secrets.withKey(originalKey) { Array($0) }
+        let publicKeys = parsed.profile.peers.map(\.publicKey)
+        let model = ExportModel(parsed: consume parsed)
+        let leaked = try EditorFixtures.containsSecret(model.shareableText)
+        #expect(!leaked)
+        #expect(model.shareableText.contains("$WGEX_SECRET:"))
+        model.request(purpose); model.confirm()
+        let output = try purpose == .file ? model.confirmedFileText() : model.confirmedQRPayload()
+        var bytes = output.bytes.withUnsafeBytes { Array($0) }
+        let imported = try parseWgQuick(&bytes)
+        #expect(imported.profile.peers.map(\.publicKey) == publicKeys)
+        let importedKey = try #require(imported.profile.secrets.presharedKeys[publicKeys[0]])
+        #expect(try imported.secrets.withKey(importedKey) { Array($0) } == originalBytes)
+        #expect(imported.profile.secrets.presharedKeys[publicKeys[1]] == nil)
+    }
+
+    @Test
+    func `rotating a PSK invalidates retained original for file export`() throws {
+        let parsed = try EditorFixtures.parsed("server-two-peers")
+        let editor = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
+        let peerID = editor.draft.peers[0].id
+        let oldKey = try #require(editor.presharedKeyForField(peerID: peerID))
+        editor.rotatePresharedKey(peerID: peerID)
+        let newKey = try #require(editor.presharedKeyForField(peerID: peerID))
+        let profile = try editor.validatedProfile()
+        #expect(profile.original == nil)
+        let secrets = try editor.makeSecrets()
+        let model = ExportModel(profile: profile, secrets: consume secrets)
+        model.request(.file); model.confirm()
+        let output = try model.confirmedFileText()
+        let text = output.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        #expect(text.contains("PresharedKey = \(newKey)"))
+        #expect(!text.contains(oldKey))
+    }
 }

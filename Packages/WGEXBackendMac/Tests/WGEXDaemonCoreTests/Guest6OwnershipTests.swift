@@ -19,7 +19,9 @@ private struct Guest6OwnershipTests {
         #expect(await stack.controller.status.phase == .active(stack.journal.snapshot().generation))
         let recorded = try #require(stack.journal.snapshot().resources.first?.identity)
         #expect(recorded == stack.model.identity(named: "utun9"))
-        #expect(stack.model.owned.count == 5)
+        // The canary, the tunnel's four /1 routes and, since M04-T43, the two en0-scoped halves: the fixture's endpoint
+        // (198.51.100.7) is behind the router and inside the tunnel's 0.0.0.0/0.
+        #expect(stack.model.owned.count == 7)
         // A later path change re-applies the MTU and moves ifi_lastchange again. M1-18: the stamp is no part of the
         // identity, so nothing is adopted and the recorded identity stays the kernel's (was `!= recorded` in M1-17).
         try await stack.controller.configureChangedUnderlay(stack.host.profile, identity: recorded)

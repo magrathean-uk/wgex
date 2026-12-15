@@ -148,7 +148,7 @@ func createTUN(p Params) (wgtun.Device, error) {
 		if p.TunName == "" || p.MTU <= 0 {
 			return nil, errorf(EINVAL, "tun_kind 2 needs tun_name and mtu")
 		}
-		d, err := etun.CreateUTun(p.TunName, p.MTU)
+		d, err := etun.CreateKernelTUN(p.TunName, p.MTU)
 		return d, wrap(ETUN, err)
 	}
 	return nil, errorf(EINVAL, "unknown tun_kind %d", p.TunKind)

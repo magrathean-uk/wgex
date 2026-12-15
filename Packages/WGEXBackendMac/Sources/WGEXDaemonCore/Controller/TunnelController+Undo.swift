@@ -54,7 +54,8 @@ package extension TunnelController {
         }
         try journal.mutate(generation: nil) { $0.resources.removeAll { $0.generation == generation } }
         if intended == nil, !settings.lockdown {
-            try await applyPolicy(.disconnected, generation: generation, recovery: true)
+            // Through the teardown gate (M08-T19c): an older stop's teardown still pending keeps its blocking text.
+            try await applyGated(.disconnected, generation: generation, recovery: true)
             if unmeasured {
                 snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
             }
