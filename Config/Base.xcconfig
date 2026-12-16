@@ -11,7 +11,7 @@ WGEX_TEAM = ABCDE12345
 #include? "Local.xcconfig"
 WGEX_MAC_APP_GROUP = group.$(WGEX_BUNDLE_ID_BASE)
 
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 2026.12.0
 CURRENT_PROJECT_VERSION = 1
 
 // Signing defaults once provisioning exists (P0-10). Signing-AdHoc.xcconfig
