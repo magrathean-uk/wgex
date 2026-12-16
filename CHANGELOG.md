@@ -3,9 +3,13 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+and versions are calendar versions (`YYYY.M.N`).
 
 ## [Unreleased]
+
+## [2026.12.0] - 16 December 2026
+
+First tagged pre-alpha, on calendar version numbering.
 
 ### 26 October 2026
 
