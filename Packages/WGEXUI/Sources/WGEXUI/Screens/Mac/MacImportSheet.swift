@@ -54,6 +54,9 @@
         private let dropProfiles: ([URL]) -> Bool
         private let saving: Bool
         private let errorMessage: String?
+        private let session: ImportSession
+        private let moveToTrash: () -> Void
+        private let keepFiles: () -> Void
         private let confirm: (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void
         private let confirmAll: ([ImportReviewModel]) -> Void
         @State private var selection = MacImportSelection()
@@ -70,31 +73,47 @@
             dropProfiles: @escaping ([URL]) -> Bool = { _ in false },
             saving: Bool = false,
             errorMessage: String? = nil,
+            session: ImportSession = ImportSession(),
+            moveToTrash: @escaping () -> Void = {},
+            keepFiles: @escaping () -> Void = {},
             confirm: @escaping (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void = { _, _, _, _ in },
             confirmAll: @escaping ([ImportReviewModel]) -> Void = { _ in },
         ) {
             self.reviews = reviews.isEmpty ? review.map { [$0] } ?? [] : reviews
             self.chooseFile = chooseFile; self.paste = paste; self.createEmpty = createEmpty; self.cancel = cancel
             self.dropProfiles = dropProfiles; self.saving = saving; self.errorMessage = errorMessage
+            self.session = session; self.moveToTrash = moveToTrash; self.keepFiles = keepFiles
             self.confirm = confirm; self.confirmAll = confirmAll
         }
 
         public var body: some View {
             Group {
-                if reviews.count > 1 {
+                if session.showsTrashScreen {
+                    trashOfferContent
+                } else if reviews.count > 1 {
                     listContent
                 } else if let review = reviews.first {
                     reviewContent(review)
+                } else if session.isPreparing {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(MacStrings.addATunnelTitle).font(MacDesign.heading).lineLimit(1)
+                        preparationFooter
+                        HStack { cancelButton; Spacer() }
+                    }
                 } else {
-                    MacAddTunnelView(
-                        chooseFile: chooseFile, paste: paste, createEmpty: createEmpty, dismiss: cancel, message: errorMessage,
-                    )
+                    VStack(alignment: .leading, spacing: 12) {
+                        MacAddTunnelView(
+                            chooseFile: chooseFile, paste: paste, createEmpty: createEmpty, dismiss: cancel,
+                            message: errorMessage,
+                        )
+                        skippedList
+                    }
                 }
             }
             .disabled(saving)
             .interactiveDismissDisabled(saving)
             .dropDestination(for: URL.self) { urls, _ in
-                guard !urls.isEmpty else { return false }
+                guard !urls.isEmpty, !saving else { return false }
                 return dropProfiles(urls)
             }
             .buttonStyle(.macSecondary)
@@ -113,6 +132,7 @@
             @Bindable var review = review
             return VStack(alignment: .leading, spacing: 14) {
                 Text(MacStrings.reviewTunnelTitle).font(MacDesign.heading).lineLimit(1)
+                // Variable content scrolls; the status and the buttons below it never leave the sheet.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         reviewDetails(review)
@@ -131,15 +151,18 @@
                             Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if review.actionFailed {
-                            Text(MacStrings.importCouldNotBeCompletedTry).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        }
+                        skippedList
                     }
                 }.frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true)
-                if let errorMessage {
-                    Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .wgexAX(.importReview, "errorMessage", label: errorMessage)
+                VStack(alignment: .leading, spacing: 6) {
+                    alreadyAdded
+                    singleStatus(review)
+                    if let errorMessage, review.saveState != .failed(errorMessage) {
+                        Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .wgexAX(.importReview, "errorMessage", label: errorMessage)
+                    }
+                    preparationFooter
                 }
                 HStack {
                     cancelButton
@@ -148,17 +171,117 @@
                     if let plain = actions.plain {
                         Button(plain) { accept(review, activate: false) }
                             .wgexControl(.importReview, "importLabel", label: plain)
-                            .disabled(!review.canImport).lineLimit(1)
+                            .disabled(!review.canImport || session.isPreparing).lineLimit(1)
                     }
                     Button(actions.primary) { accept(review, activate: actions.activates) }
                         .wgexControl(.importReview, "importAndConnect", label: actions.primary)
-                        .buttonStyle(.macPrimary).disabled(!review.canImport).keyboardShortcut(.defaultAction).lineLimit(1)
+                        .buttonStyle(.macPrimary).disabled(!review.canImport || session.isPreparing)
+                        .keyboardShortcut(.defaultAction).lineLimit(1)
+                }
+            }
+        }
+
+        /// Ready, saving, failed or added: the four states of one review, each in its own words.
+        @ViewBuilder private func singleStatus(_ review: ImportReviewModel) -> some View {
+            switch review.saveState {
+            case .saving:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(ImportCopy.saving).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                }
+                .accessibilityElement(children: .combine).wgexAX(.importReview, "status", label: ImportCopy.saving)
+            case let .failed(reason):
+                Text(verbatim: "\(reason) \(ImportCopy.retry)").font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .wgexAX(.importReview, "status", label: reason)
+            case .saved:
+                Text(ImportCopy.saved).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .wgexAX(.importReview, "status", label: ImportCopy.saved)
+            case .idle:
+                if review.canImport {
+                    Text(ImportCopy.ready).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .wgexAX(.importReview, "status", label: ImportCopy.ready)
+                }
+            }
+        }
+
+        /// What an earlier Add in this sheet already saved, so a failure on the last item never hides it.
+        @ViewBuilder private var alreadyAdded: some View {
+            if !session.addedNames.isEmpty {
+                Text(ImportCopy.addedNames(session.addedNames)).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true).lineLimit(3)
+            }
+        }
+
+        /// Files or items that produced no review, each with its reason.
+        @ViewBuilder private var skippedList: some View {
+            if !session.skipped.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ImportCopy.skippedTitle).font(.body.weight(.semibold))
+                    ForEach(session.skipped) { item in
+                        Text(verbatim: "\(item.name): \(item.reason)").font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(12).macCard(padding: 0)
+                .accessibilityElement(children: .combine)
+                .wgexAX(.importReview, "skipped", label: ImportCopy.skippedTitle)
+            }
+        }
+
+        /// Progress while files are read; Cancel stays in the button row.
+        @ViewBuilder private var preparationFooter: some View {
+            if let progress = session.progress {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                    Text(ImportCopy.reading(min(progress.done + 1, progress.total), of: progress.total)).font(MacDesign.small)
+                        .foregroundStyle(MacDesign.label2)
+                }
+                .accessibilityElement(children: .combine)
+                .wgexAX(.importReview, "progress", label: ImportCopy.preparing)
+            }
+        }
+
+        /// After a successful import from a file: the file still holds the keys in plain text, so ask. Nothing moves until
+        /// Move to Trash is clicked, and it goes to the Trash, never deleted.
+        private var trashOfferContent: some View {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(ImportCopy.trashTitle).font(MacDesign.heading).lineLimit(1)
+                ForEach(session.trashOffers) { source in
+                    Text(ImportCopy.trashBody(source.name)).fixedSize(horizontal: false, vertical: true)
+                }
+                if session.trashFailed {
+                    Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(session.notices, id: \.self) { notice in
+                    Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                skippedList
+                // No default action: a Return meant for Add must never land on Move to Trash. Escape keeps the file.
+                HStack {
+                    if session.trashOffers.isEmpty {
+                        Spacer()
+                        Button(ImportCopy.done, action: keepFiles)
+                            .wgexControl(.importReview, "keepFile", label: ImportCopy.done)
+                            .keyboardShortcut(.cancelAction).lineLimit(1)
+                    } else {
+                        Button(ImportCopy.keepFile, action: keepFiles)
+                            .wgexControl(.importReview, "keepFile", label: ImportCopy.keepFile)
+                            .keyboardShortcut(.cancelAction).lineLimit(1)
+                        Spacer()
+                        Button(ImportCopy.moveToTrash, action: moveToTrash)
+                            .wgexControl(.importReview, "moveToTrash", label: ImportCopy.moveToTrash)
+                            .buttonStyle(.macPrimary).lineLimit(1)
+                    }
                 }
             }
         }
 
         private func reviewDetails(_ review: ImportReviewModel) -> some View {
             @Bindable var review = review
+            let summary = review.summary
             return VStack(spacing: 0) {
                 MacSheetRow(MacStrings.name) {
                     TextField(MacStrings.name, text: $review.name).labelsHidden().multilineTextAlignment(.trailing)
@@ -166,14 +289,23 @@
                         .wgexControl(.importReview, "name", label: MacStrings.name)
                 }
                 Divider().padding(.leading, 12)
+                valueRow(ImportCopy.rowDestination, value: summary.destination)
+                    .wgexAX(.importReview, "destination", label: ImportCopy.rowDestination)
+                Divider().padding(.leading, 12)
                 valueRow(MacStrings.server, value: server(review.profile))
                     .wgexAX(.importReview, "endpoint", label: MacStrings.server)
                 Divider().padding(.leading, 12)
-                valueRow(MacStrings.tunnelAddress, value: addresses(review.profile))
+                valueRow(ImportCopy.rowPeers, value: summary.servers)
+                    .wgexAX(.importReview, "peers", label: ImportCopy.rowPeers)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.tunnelAddress, value: summary.addresses)
                     .wgexAX(.importReview, "addresses", label: MacStrings.tunnelAddress)
                 Divider().padding(.leading, 12)
-                valueRow(MacStrings.routes, value: MacTunnelProblems.routes(review.profile))
+                valueRow(MacStrings.routes, value: summary.routes)
                     .wgexAX(.importReview, "routes", label: MacStrings.routes)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.dns, value: summary.dns)
+                    .wgexAX(.importReview, "dnsServers", label: MacStrings.dns)
             }.macCard(padding: 0)
         }
 
@@ -207,33 +339,43 @@
         // MARK: Several configurations
 
         private var listContent: some View {
-            let leftOut = reviews.filter { !$0.canImport }.map(\.name)
             let ticked = selection.ticked(in: reviews)
             let addTitle = selection.buttonTitle(in: reviews)
+            let blocked = reviews.count { !$0.canImport && $0.saveState != .saving }
             return VStack(alignment: .leading, spacing: 14) {
                 Text(MacStrings.reviewTunnelsTitle).font(MacDesign.heading).lineLimit(1)
+                // Rows, not-read items and guidance scroll together; the totals and the buttons below stay in view.
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(reviews.enumerated()), id: \.offset) { index, review in
-                            if index > 0 {
-                                Divider().padding(.leading, 12)
+                    VStack(alignment: .leading, spacing: 12) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(reviews) { review in
+                                if review !== reviews.first {
+                                    Divider().padding(.leading, 12)
+                                }
+                                listRow(review, index: reviews.firstIndex { $0 === review } ?? 0)
                             }
-                            listRow(review, index: index)
+                        }.macCard(padding: 0)
+                        skippedList
+                        if MacImportGuidance.needsNextStep(reviews) {
+                            Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    }.macCard(padding: 0)
+                    }
                 }.frame(maxHeight: 360).fixedSize(horizontal: false, vertical: true)
-                if !leftOut.isEmpty {
-                    Text(MacStrings.leftOutWithErrors(leftOut.joined(separator: ", "))).font(MacDesign.small)
-                        .foregroundStyle(MacDesign.label2).fixedSize(horizontal: false, vertical: true)
-                }
-                if MacImportGuidance.needsNextStep(reviews) {
-                    Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let errorMessage {
-                    Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .wgexAX(.importReview, "errorMessage", label: errorMessage)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(ImportCopy.totals(
+                        ready: reviews.count(where: \.canImport), blocked: blocked, skipped: session.skipped.count,
+                        added: session.addedNames.count,
+                    ))
+                    .font(MacDesign.small).foregroundStyle(MacDesign.label2).fixedSize(horizontal: false, vertical: true)
+                    .wgexAX(.importReview, "totals", label: ImportCopy.ready)
+                    alreadyAdded
+                    if let errorMessage {
+                        Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .wgexAX(.importReview, "errorMessage", label: errorMessage)
+                    }
+                    preparationFooter
                 }
                 HStack {
                     cancelButton
@@ -241,15 +383,15 @@
                     Button(addTitle) { confirmAll(ticked) }
                         .wgexControl(.importReview, "addAll", label: addTitle)
                         .buttonStyle(.macPrimary).keyboardShortcut(.defaultAction).lineLimit(1)
-                        .disabled(ticked.isEmpty)
+                        .disabled(ticked.isEmpty || session.isPreparing)
                 }
             }
             .onChange(of: reviews.map(ObjectIdentifier.init)) { selection.prune(to: reviews) }
         }
 
-        /// One tunnel of the list: a tick (none for a tunnel with errors), the name, the server, and why it cannot be added.
+        /// One tunnel of the list: a tick (none for a tunnel with errors), the name, the server, and its state: ready, why it
+        /// cannot be added, saving, or why its save failed. A disclosure shows the summary and every warning before adding.
         private func listRow(_ review: ImportReviewModel, index: Int) -> some View {
-            let first = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty).first
             let endpoint = MacImportSelection.endpoint(review)
             return HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Toggle(review.name, isOn: Binding(
@@ -265,16 +407,48 @@
                         Text(endpoint).lineLimit(1).truncationMode(.middle).foregroundStyle(MacDesign.label2)
                             .wgexAX(.importReview, "itemEndpoint", label: endpoint, item: String(index))
                     }
-                    Text(first ?? MacStrings.readyToAdd).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .lineLimit(2)
+                    Text(rowStatus(review)).font(MacDesign.small).foregroundStyle(MacDesign.label2).lineLimit(2)
+                    rowDetails(review)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                // The combined row's label is the name alone, so the server is its value, as on the one-tunnel review's rows.
+                // The row's label is the name alone, so the server is its value, as on the one-tunnel review's rows.
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(review.name)
                 .accessibilityValue(endpoint)
                 .wgexAX(.importReview, "item", label: review.name, item: String(index))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
+        }
+
+        private func rowStatus(_ review: ImportReviewModel) -> String {
+            switch review.saveState {
+            case .saving: return ImportCopy.saving
+            case let .failed(reason): return reason
+            case .saved: return ImportCopy.saved
+            case .idle:
+                let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty)
+                guard let first = lines.first else { return MacStrings.readyToAdd }
+                // A tunnel with warnings only can be added; say so, with the count, before the details.
+                return review.canImport ? "\(first) (\(lines.count) to review)" : first
+            }
+        }
+
+        /// Native disclosure: summary rows and all problem lines for the row, so a warning can be read before adding.
+        private func rowDetails(_ review: ImportReviewModel) -> some View {
+            let summary = review.summary
+            let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty)
+            return DisclosureGroup(ImportCopy.details) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: "\(ImportCopy.rowDestination): \(summary.destination)")
+                    Text(verbatim: "\(ImportCopy.rowPeers): \(summary.servers)")
+                    Text(verbatim: "\(MacStrings.routes): \(summary.routes)").lineLimit(2).truncationMode(.middle)
+                    Text(verbatim: "\(MacStrings.dns): \(summary.dns)").lineLimit(2).truncationMode(.middle)
+                    ForEach(lines, id: \.self) { Text($0) }
+                }
+                .font(MacDesign.small).foregroundStyle(MacDesign.label2).frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            }
+            .font(MacDesign.small)
         }
 
         // MARK: Parts

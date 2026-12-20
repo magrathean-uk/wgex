@@ -70,7 +70,7 @@ public nonisolated extension MacStrings {
         aMatchingProfileAlreadyExists, duplicate, keepBoth,
         replace, usingTheSamePrivateKeyOnTwo, importCouldNotBeCompletedTry,
         importFromFile, theProfileCouldNotBeImported, reviewImportTitle, importAndConnectAction,
-        duplicateProfiles, aProfileWithThisNameAlready, thisPublicKeyIsAlready, postUpHooksAreNotSupportedAnd,
+        duplicateProfiles, aProfileWithThisNameAlready, thisPublicKeyIsAlready,
         theConfigurationIsNotValidUTF8,
         importUnavailableUntilErrors,
     ]

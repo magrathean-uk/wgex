@@ -168,6 +168,8 @@
             let packed = try MacImportKeyPack(profile: profile, secrets: secrets)
             importSaving = true
             importErrorMessage = nil
+            let reviewed = importReviews.first
+            reviewed?.markSaving()
             return Task {
                 defer { importSaving = false }
                 do {
@@ -183,13 +185,16 @@
                         shell.profiles.append(saved)
                     }
                     shell.selectByAction(saved.id)
+                    if let reviewed {
+                        importDidAdd(reviewed, as: saved.name, id: saved.id)
+                    }
                     if !importReviews.isEmpty {
                         importReviews.removeFirst()
                     }
                     for review in importReviews {
                         review.existingProfiles = shell.profiles
                     }
-                    if importReviews.isEmpty {
+                    if importReviews.isEmpty, !offerTrashForAddedSources() {
                         importing = false
                     }
                     if running {
@@ -199,6 +204,7 @@
                     }
                 } catch {
                     importErrorMessage = MacAppErrorCopy.resolve(error).message
+                    reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
                     shell.reportError(error)
                 }
             }
@@ -215,6 +221,7 @@
             guard shell.canSelectProfile, !importSaving else { return nil }
             var staged: [(ImportReviewModel, TunnelProfile, MacImportKeyPack)] = []
             var known = shell.profiles
+            let atStart = importReviews
             let chosen = importReviews.filter { review in selected?.contains { $0 === review } ?? true }
             for review in chosen where review.canImport && !shell.profiles.contains(where: { $0.id == review.profile.id }) {
                 review.confirm { profile, secrets in
@@ -228,6 +235,9 @@
             guard !staged.isEmpty else { return nil }
             importSaving = true
             importErrorMessage = nil
+            for (review, _, _) in staged {
+                review.markSaving()
+            }
             return Task {
                 defer { importSaving = false }
                 for (review, profile, pack) in staged {
@@ -240,9 +250,11 @@
                             shell.profiles.append(saved)
                         }
                         shell.selectByAction(saved.id)
+                        importDidAdd(review, as: saved.name, id: saved.id)
                         importReviews.removeAll { $0 === review }
                     } catch {
                         importErrorMessage = MacAppErrorCopy.resolve(error).message
+                        review.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
                         shell.reportError(error)
                     }
                 }
@@ -251,8 +263,11 @@
                 }
                 // Only reviews with errors or unticked ones left: the list named them and they are not added.
                 if !importReviews.contains(where: { review in review.canImport && chosen.contains { $0 === review } }) {
-                    importReviews = []
-                    importing = false
+                    // The unticked and blocked ones go with the sheet; nothing added since the save began is touched.
+                    importReviews.removeAll { review in atStart.contains { $0 === review } }
+                    if !offerTrashForAddedSources() {
+                        importing = false
+                    }
                 }
             }
         }

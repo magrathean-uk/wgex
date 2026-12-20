@@ -29,6 +29,10 @@
         public internal(set) var importErrorMessage: String?
         public internal(set) var importSaving = false
         public var importReviews: [ImportReviewModel] = []
+        /// Unread items, what was already added, the files behind the reviews and preparation progress (no keys).
+        public internal(set) var importSession = ImportSession()
+        /// Moves one file to the Trash, never deletes it. A test seam; only ever called after the user's click.
+        @ObservationIgnored var trashItem: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
         /// Create Empty Tunnel was chosen in the Add sheet; the editor opens once that sheet has gone.
         public internal(set) var pendingEmptyTunnel = false
         /// A setup step 3 action waiting for the setup sheet to go; the main window then runs it (never a sheet on a sheet).

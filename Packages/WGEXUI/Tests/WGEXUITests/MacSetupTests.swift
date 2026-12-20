@@ -151,7 +151,7 @@
             #expect(model.selectedProfileID == office.id)
         }
 
-        @Test func `step 3 actions wait for the setup sheet to go and then run in the window`() {
+        @Test func `step 3 actions wait for the setup sheet to go and then run in the window`() async {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
@@ -170,6 +170,7 @@
             #expect(!app.importing)
             app.setupSheetDismissed()
             #expect(app.importing)
+            await app.importSession.task?.value
             #expect(app.importReviews.count == 1)
             // Not Now leaves nothing pending: the dismissal opens nothing.
             app.cancelImport()

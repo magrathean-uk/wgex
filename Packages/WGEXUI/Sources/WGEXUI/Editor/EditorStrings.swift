@@ -80,7 +80,10 @@ public nonisolated enum EditorStrings {
     public static let duplicates = MacStrings.duplicateProfiles
     public static let duplicateName = MacStrings.aProfileWithThisNameAlready
     public static let duplicateKey = MacStrings.thisPublicKeyIsAlready
-    public static let hookWarning = MacStrings.postUpHooksAreNotSupportedAnd
+    /// One line per outcome a hook directive can have on import; the diagnostic above it names the line itself.
+    public static let hookRetainedNotRun = "Hook commands in this configuration are kept with the tunnel, but WGEX never runs them."
+    public static let hookRemovedKeyMaterial = "Hook lines that contained key material were removed. They were not saved with the tunnel and will not run."
+    public static let hookRemovedEmpty = "Empty hook directives were removed. There was nothing to run."
     public static let invalidUTF8 = MacStrings.theConfigurationIsNotValidUTF8
     public static let importBlocked = MacStrings.importUnavailableUntilErrors
     public static let export = MacStrings.exportProfile

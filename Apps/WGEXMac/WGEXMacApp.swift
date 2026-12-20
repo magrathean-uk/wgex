@@ -132,10 +132,10 @@ private struct MacMainScene: View {
         .onChange(of: model.shell.preferences.hideDockIcon) { model.applyDock() }
         .dropDestination(for: URL.self) { urls, _ in
             model.routeWindow(.importTunnel)
-            model.importURLs(urls)
-            return !urls.isEmpty
+            model.startImport(urls)
+            return !urls.isEmpty && !model.importSaving
         }
-        .onOpenURL { model.routeWindow(.importTunnel); model.importURLs([$0]) }
+        .onOpenURL { model.routeWindow(.importTunnel); model.openWith([$0]) }
         .task {
             await model.start()
             model.presentInitialOnboarding()
@@ -196,8 +196,9 @@ private struct MacImportScene: View {
             reviews: model.importReviews,
             chooseFile: { model.chooseImportFile() }, paste: model.pasteImport,
             createEmpty: model.createEmptyTunnel, cancel: model.cancelImport,
-            dropProfiles: { urls in model.importURLs(urls); return !urls.isEmpty }, saving: model.importSaving,
+            dropProfiles: { urls in model.startImport(urls); return !urls.isEmpty && !model.importSaving }, saving: model.importSaving,
             errorMessage: model.importErrorMessage,
+            session: model.importSession, moveToTrash: model.moveImportSourcesToTrash, keepFiles: model.keepImportSources,
             confirm: { profile, secrets, connect, replacing in
                 _ = try model.confirmImport(profile, secrets: secrets, connect: connect, replacing: replacing)
             },
