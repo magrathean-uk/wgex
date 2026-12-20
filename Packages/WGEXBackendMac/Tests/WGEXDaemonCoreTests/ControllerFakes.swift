@@ -325,6 +325,15 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         self.modifiers.append(modifiers)
     }
 
+    /// As the enforcer reports it: Lockdown, or the configured profile's kill switch (no profile fails closed), blocks.
+    package func blocksTraffic() async -> Bool {
+        switch policy {
+        case .disconnected, .connected: false
+        case .lockdown: true
+        default: modifiers.last?.lockdown == true || (configuredProfiles.last?.protection.killSwitchInForce ?? true)
+        }
+    }
+
     package var configuredProfiles: [TunnelProfile] = []
     package func configureProfile(_ profile: TunnelProfile) async {
         configuredProfiles.append(profile)

@@ -156,22 +156,32 @@
                     }
                 }
                 Section {
-                    Toggle(PlatformStrings.forceAllTraffic, isOn: Binding(get: { draft?.includeAllNetworks ?? false }, set: {
-                        if $0 {
-                            warning = true
-                        } else {
-                            draft?.includeAllNetworks = false
-                        }
-                    }))
+                    Toggle(
+                        PlatformStrings.forceAllTraffic,
+                        isOn: Binding(get: { draft?.policy.effectiveIOS.includeAllNetworks ?? false }, set: {
+                            if $0 {
+                                warning = true
+                            } else {
+                                draft?.includeAllNetworks = false
+                            }
+                        }),
+                    )
                     .matchedTransitionSource(id: "force", in: transitions)
+                    .disabled(draft?.policy.killSwitchInForce ?? false)
                     .accessibilityIdentifier("wgex.protection.forceAllTraffic")
                 } footer: {
                     Text(PlatformStrings.forceAllTrafficNote)
                 }
                 Section {
-                    Toggle(MacStrings.allowLocalNetwork, isOn: Binding(get: { draft?.excludeLocalNetworks ?? false }, set: {
-                        draft?.excludeLocalNetworks = $0
-                    }))
+                    // With Force all traffic in force (the setting, or the tunnel's kill switch or lockdown) the local network
+                    // is blocked and the toggle shows it, disabled: it is not a choice then.
+                    Toggle(
+                        MacStrings.allowLocalNetwork,
+                        isOn: Binding(get: { draft?.policy.effectiveIOS.excludeLocalNetworks ?? false }, set: {
+                            draft?.excludeLocalNetworks = $0
+                        }),
+                    )
+                    .disabled(draft?.policy.effectiveIOS.includeAllNetworks ?? false)
                     .accessibilityIdentifier("wgex.protection.allowLocalNetwork")
                 } footer: {
                     Text(MacStrings.allowLocalNetworkNote)

@@ -148,7 +148,7 @@ internal extension PolicyEnforcer {
             allowLAN: modifiers.allowLAN, captiveWindow: modifiers.captiveWindow, ipv6Policy: modifiers.ipv6Policy,
             appleServices: modifiers.appleServices, ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary,
             exclusions: modifiers.exclusions, exclusionPorts: modifiers.exclusionPorts, portNAT: modifiers.portNAT,
-            allowOutsideIPv4: modifiers.allowOutsideIPv4,
+            allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
         )
     }
 }

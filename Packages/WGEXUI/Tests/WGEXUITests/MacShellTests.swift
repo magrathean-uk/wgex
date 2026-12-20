@@ -295,7 +295,7 @@
             let model = shell(operations: MacShellOperations(openCaptiveWindow: { duration = $0 }))
             await model.openCaptiveWindow(); #expect(duration == nil)
             model.receive(status(.blocked), at: Self.date)
-            await model.openCaptiveWindow(); #expect(duration == 300)
+            await model.openCaptiveWindow(); #expect(duration == 120)
         }
 
         @Test

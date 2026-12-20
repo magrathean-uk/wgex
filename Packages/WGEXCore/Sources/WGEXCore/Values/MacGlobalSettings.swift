@@ -6,15 +6,16 @@ public struct MacGlobalSettings: Codable, Sendable, Hashable {
     public static let defaults = MacGlobalSettings(
         lockdown: false,
         allowLAN: true,
-        captiveWindowSeconds: 300,
+        captiveWindowSeconds: 120,
         notifications: true,
     )
 
     /// Lockdown (ADR-009).
     public var lockdown: Bool
-    /// Allow the underlay's own subnet while protected; default true.
+    /// Not read by the packet filter any more: a kill switch blocks the local network (owner decision 20 Dec 2026). Kept so
+    /// stored settings still decode.
     public var allowLAN: Bool
-    /// Captive window length; default 300.
+    /// Captive window length; default 120 (two minutes, owner decision 20 Dec 2026).
     public var captiveWindowSeconds: Int
     /// User notifications; default true.
     public var notifications: Bool

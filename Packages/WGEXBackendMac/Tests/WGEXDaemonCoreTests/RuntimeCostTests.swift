@@ -129,14 +129,14 @@ private struct RuntimeCostTests {
         #expect(!early); #expect(ready); #expect(model.deadline == nil)
     }
 
-    @Test(arguments: ["verify", "routes.install", "engine.up"])
-    func `failed connect re-drives durable intent after backoff`(_ fault: String) async throws {
-        let harness = try ControllerHarness()
+    @Test(arguments: ["verify", "routes.install", "engine.up"], [true, false])
+    func `failed connect re-drives durable intent after backoff`(_ fault: String, killSwitch: Bool) async throws {
+        let harness = try ControllerHarness(killSwitch: killSwitch)
         try await harness.install()
         harness.trace.fail(at: fault)
         await #expect(throws: (any Error).self) { _ = try await harness.start() }
         let failed = await harness.controller.currentGeneration
-        #expect(await harness.controller.status.protection == .blocked)
+        #expect(await harness.controller.status.protection == (killSwitch ? .blocked : .unprotected))
         #expect(harness.journal.snapshot().intent != nil)
         harness.clock.advance(.seconds(4))
         try await harness.controller.tick()

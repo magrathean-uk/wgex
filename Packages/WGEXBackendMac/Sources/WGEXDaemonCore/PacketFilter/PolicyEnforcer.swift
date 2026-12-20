@@ -16,6 +16,8 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     internal private(set) var context: PFContext
     private var modifiers: PFModifiers
     internal private(set) var loadedPolicy: PacketFilterPolicy = .disconnected
+    /// The anchor holds the fail-safe block-all text of `loadBlocking`, whatever the modifiers say now.
+    private var loadedFailSafe = false
     private var token: String?
     private var needsReferenceCheck: Bool
     internal let slot = SerialOperationSlot()
@@ -107,6 +109,15 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
 
     public func current() async -> PacketFilterPolicy {
         loadedPolicy
+    }
+
+    /// Whether the loaded text really ends in `block all` (S2): the fail-safe load always does; otherwise the loaded phase
+    /// with the current modifiers decides, so a kill-switch-off failure state, which blocks nothing, reports false.
+    public func blocksTraffic() async -> Bool {
+        if loadedFailSafe { return true }
+        guard loadedPolicy != .disconnected else { return false }
+        guard let (phase, effectiveModifiers, _) = try? model(for: loadedPolicy) else { return true }
+        return PacketFilterRenderer.blocks(phase: phase, modifiers: effectiveModifiers)
     }
 
     public func apply(_ policy: PacketFilterPolicy) async throws(DaemonFailure) {
@@ -317,7 +328,7 @@ private extension PolicyEnforcer {
         guard errors.isEmpty else { return errors }
         labRecordLoaded(text)
         nat.record(text, sources: [])
-        loadedPolicy = .error; loadedCanonical = PacketFilterReadback.canonicalFilter(text); canaryBaseline = 0
+        loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = PacketFilterReadback.canonicalFilter(text); canaryBaseline = 0
         recoveryStep(.rendered)
         if checkingEvaluation {
             errors += await evaluationErrors()
@@ -434,7 +445,11 @@ private extension PolicyEnforcer {
         let splitUnderlay = PFPolicyModel.splitIPv4Underlay(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
         let dns = PacketFilterRenderer.systemDNSUnderlayResolvers(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
         let reloaded = try await loadTransition(text, natSources: natRules.map(\.source), splitIPv4Underlay: splitUnderlay, systemDNS: dns)
-        try await runner.verifyTunnelTable(effectiveContext)
+        // The table is written only when a rule refers to it (kill switch off at `.disconnecting` renders none), so there is
+        // nothing in the kernel to read back for such a text.
+        if text.contains("table <\(PacketFilterRenderer.tunnelTable(effectiveContext))>") {
+            try await runner.verifyTunnelTable(effectiveContext)
+        }
         try await updateStateKills(phase: phase, context: effectiveContext, modifiers: effectiveModifiers, enforcing: true)
         // A reference holds a ruleset that is not blocking (connecting, connected, captive): the disconnect or recovery the
         // record was kept for is over. A blocking phase (the stop's, `.error`, `.lockdown`) keeps it (R2 rule 3).
@@ -496,7 +511,7 @@ private extension PolicyEnforcer {
     }
 
     private func completeApply(_ policy: PacketFilterPolicy, text: String, reloaded: Bool) async throws {
-        loadedPolicy = policy; loadedText = text
+        loadedPolicy = policy; loadedText = text; loadedFailSafe = false
         loadedCanonical = PacketFilterReadback.canonicalFilter(text)
         if reloaded {
             canaryBaseline = 0

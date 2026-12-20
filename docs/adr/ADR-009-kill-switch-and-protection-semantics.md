@@ -12,3 +12,17 @@ Status: Accepted 2026-10-25
 
 The Mac onboarding no longer offers the automatic transport failover step (`Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacPreferences.swift:78`).
 
+
+## Amendment 2026-12-20 (owner decisions, revised after security review)
+
+Supersedes the "always-on blocking while intended-up" and "Allow LAN (default on)" wording above.
+
+- The kill switch is a per-tunnel option. A new tunnel has it off; a profile saved before the option decodes with it on on the Mac (which always blocked) and off on iOS and tvOS (which never did). It is always written, so an explicit off survives.
+- With it on the local network is blocked (macOS pf has no LAN pass, only DHCP, discovery, the endpoint and the profile's own LAN DNS with state; iOS `includeAllNetworks` with `excludeLocalNetworks` off). With it off, a connecting, reasserting or failed tunnel that the user still wants renders the full ruleset without the final `block all`.
+- The global Lockdown always forces blocking, whatever the tunnel's kill switch says; it never renders an IPv6 pass.
+- A full IPv4-only tunnel, decided by AllowedIPs, blocks IPv6 while connected.
+- The sign-in window defaults to two minutes, is clamped to the daemon's limit, warns that traffic is unprotected, and with the kill switch on lets the console user reach the LAN gateway and portal on any TCP port while it is open.
+- Always-on lockdown is a per-tunnel option wired to the Lockdown above. It arms after the tunnel is verified and committed, not during a cutover trial, and the daemon reports Lockdown in its status so the app's cache follows it.
+- `blocked` is claimed only when the loaded rules block.
+
+Details: `docs/protection-semantics.md`, `WORKER-NOTES.md`.

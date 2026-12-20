@@ -101,10 +101,14 @@ public struct PolicyModifiers: Sendable, Hashable {
     public let exclusions: [IPAddressRange]
     /// The intended tunnel's excluded local ports (DEC-126); empty without an intended tunnel.
     public let exclusionPorts: [PortExclusion]
+    /// The global Lockdown is on (ADR-009). It forces every blocking phase to end in `block all`, whatever the configured
+    /// tunnel's own kill switch says.
+    public let lockdown: Bool
     public init(
         allowLAN: Bool, captiveWindow: CaptiveWindowRecord?, consoleUID: UInt32?, underlay: UnderlaySnapshot,
-        exclusions: [IPAddressRange] = [], exclusionPorts: [PortExclusion] = [],
+        exclusions: [IPAddressRange] = [], exclusionPorts: [PortExclusion] = [], lockdown: Bool = false,
     ) {
+        self.lockdown = lockdown
         self.allowLAN = allowLAN; self.captiveWindow = captiveWindow; self.consoleUID = consoleUID; self.underlay = underlay
         self.exclusions = exclusions; self.exclusionPorts = exclusionPorts
     }
@@ -132,6 +136,9 @@ public protocol DaemonPolicyManaging: Sendable {
     /// The teardown that kept the NAT record past a lockdown load has removed DNS and finished (M08-T19c): the record may
     /// shrink to the clean ledger. After a disconnect whose own shrink failed, the record shrinks here too (M08-T19d).
     func finishTeardown() async throws
+    /// Whether the loaded non-connected policy really blocks traffic: false for a kill-switch-off failure state, which
+    /// renders no final `block all` (the fail-safe block-all load always reports true).
+    func blocksTraffic() async -> Bool
 }
 
 public extension DaemonPolicyManaging {
@@ -143,6 +150,11 @@ public extension DaemonPolicyManaging {
     /// Ports without the translation hold nothing back.
     func ipv6PortTranslationHeld() async -> Bool {
         false
+    }
+
+    /// Ports that cannot tell report that the loaded policy blocks (fail closed).
+    func blocksTraffic() async -> Bool {
+        true
     }
 
     /// Ports without the translation keep no NAT record.

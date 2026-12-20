@@ -94,11 +94,11 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
             TunnelPageRow(
                 "forceAllTraffic", PlatformStrings.forceAllTraffic,
-                protection.ios.includeAllNetworks ? MacStrings.killSwitchOn : MacStrings.off, link: .protectionPage,
+                protection.effectiveIOS.includeAllNetworks ? MacStrings.killSwitchOn : MacStrings.off, link: .protectionPage,
             ),
             TunnelPageRow(
                 "localNetwork", MacStrings.localNetwork,
-                protection.ios.excludeLocalNetworks ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed,
+                protection.effectiveIOS.excludeLocalNetworks ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed,
                 link: .protectionPage,
             ),
             TunnelPageRows.exclusionsRow(exclusions),

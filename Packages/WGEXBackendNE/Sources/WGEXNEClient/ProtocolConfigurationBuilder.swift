@@ -30,7 +30,11 @@ public enum ProtocolConfigurationBuilder {
         } else {
             nil
         }
-        let rules = OnDemandCompiler.compile(profile.onDemand, for: platform).rules.map { rule in
+        // Always-on lockdown (iPhone and iPad): the tunnel connects on every interface, whatever the on-demand option says.
+        let compiled = platform == .iOS && profile.protection.alwaysOnLockdown
+            ? [OnDemandRule(interfaceTypeMatch: .any, action: .connect)]
+            : OnDemandCompiler.compile(profile.onDemand, for: platform).rules
+        let rules = compiled.map { rule in
             let interface: ProtocolConfiguration.Rule.Interface = switch rule.interfaceTypeMatch {
             case .any: .any
             case .wifi: .wifi
@@ -44,7 +48,7 @@ public enum ProtocolConfigurationBuilder {
         }
         return ProtocolConfiguration(
             profileID: profile.id, providerBundleIdentifier: identifiers.tunnelExtension, serverAddress: "WGEX",
-            passwordReference: reference, ios: platform == .iOS ? profile.protection.ios : nil,
+            passwordReference: reference, ios: platform == .iOS ? profile.protection.effectiveIOS : nil,
             enforceRoutes: platform == .tvOS ? true : nil, onDemandRules: rules,
         )
     }

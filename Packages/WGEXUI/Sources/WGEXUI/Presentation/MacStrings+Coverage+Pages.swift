@@ -5,7 +5,8 @@ public nonisolated extension MacStrings {
     /// Static copy added by M07-T05, appended to ``catalogue``.
     static let appPagesCatalogue: [String] = [
         showWGEXInTheDock, notifyMeWhenProtectionChanges, quittingDoesNotDisconnectTheTunnel,
-        killSwitchNote, lockdownNote, allowLocalNetworkNote, signInWindow, signInWindowNote, whatWGEXCannotProtect,
+        killSwitchNote, killSwitchLocalNetworkWarning, alwaysOnLockdown, alwaysOnLockdownNote, signInWindowWarning, text2Minutes,
+        lockdownNote, allowLocalNetworkNote, signInWindow, signInWindowNote, whatWGEXCannotProtect,
         limitSignInWindow, limitLocalNetwork, limitBeforeUnlock,
         serviceFact, allowedInSystemSettings, installedInApplications, serviceNotRunning, serviceWaitingForApproval,
         serviceNotRegistered, factYes, factNo, installVerified, installChecking, installNeedsAttention, openLoginItemsSettings,

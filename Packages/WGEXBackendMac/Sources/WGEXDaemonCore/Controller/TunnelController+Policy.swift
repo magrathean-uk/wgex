@@ -5,7 +5,12 @@ import WGEXDaemonProtocol
 import WGEXPolicy
 
 package extension TunnelController {
-    func transition(_ phase: TunnelPhase, protection: ProtectionState) {
+    /// `measured` says the caller already derived `protection` from the enforcer (`measuredBlockingProtection`), which also
+    /// knows the fail-safe block-all load, so the model-based correction below is skipped.
+    func transition(_ phase: TunnelPhase, protection requested: ProtectionState, measured: Bool = false) {
+        // `.blocked` is claimed only while the packet filter really blocks: with the tunnel's kill switch off (and no
+        // Lockdown) the failure states render no blocking rules, so the honest word is unprotected.
+        let protection: ProtectionState = requested == .blocked && !measured && !policyBlocksTraffic ? .unprotected : requested
         if case .idle = phase {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
@@ -66,7 +71,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: Self.isCaptive(policy) ? document.captiveWindow : nil,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
             ))
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
             // Record the target first; a crash must never restore a former tun pass.
@@ -131,7 +136,7 @@ package extension TunnelController {
     /// are the startup restore and, when the clean-shutdown marker cannot be cleared, the step before it (R1).
     func publishStartupBlockingFailure(controlID: UUID) async {
         guard startup.controlID == controlID else { return }
-        let measured = await ports.policy.verification()
+        let measured = await measuredBlockingProtection()
         // A control or an expiry that replaced this restore publishes its own outcome.
         guard startup.controlID == controlID else { return }
         let blocked = measured == .blocked && protectionFailureReason == nil
@@ -142,7 +147,7 @@ package extension TunnelController {
         }
         snapshot.recoveryFailureReason = .blockingPolicyFailed
         snapshot.phase = .failed(missing ? .secretsUnavailable : .backendUnavailable, blockedByPolicy: blocked, needsSecrets: missing)
-        snapshot.protection = blocked ? .blocked : .unknown
+        snapshot.protection = blocked ? .blocked : (measured == .unprotected && protectionFailureReason == nil ? .unprotected : .unknown)
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
     }
 
@@ -181,7 +186,7 @@ package extension TunnelController {
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
             switch await ports.policy.verification() {
             case .protected: snapshot.protection = .protected
-            case .blocked: snapshot.protection = .blocked
+            case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
             case .captiveWindow:
                 if let window = journal.snapshot().captiveWindow {
                     snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
@@ -226,9 +231,23 @@ package extension TunnelController {
     /// crash before `preparing`, a LAN pass would precede no range block and open the underlay LAN, so the setting
     /// applies only to an intent whose profile the port already holds, or to no intent at all.
     var policyAllowsLAN: Bool {
-        guard settings.allowLAN else { return false }
-        guard let profileID = intended?.profileID ?? journal.snapshot().intent?.profileID else { return true }
-        return policyProfileID == profileID
+        // Owner decision 20 Dec 2026: a kill switch blocks the local network and Lockdown allows nothing, so the global
+        // "Allow local network" setting no longer opens the packet filter (the enforcer ignores it too).
+        false
+    }
+
+    /// Whether a blocking policy really blocks (owner decision 20 Dec 2026): Lockdown always does; otherwise only the
+    /// configured profile's kill switch (or lockdown option) does. No configured profile fails closed, as the renderer does.
+    var policyBlocksTraffic: Bool {
+        settings.lockdown || (policyProfile?.protection.killSwitchInForce ?? true)
+    }
+
+    /// The protection a non-connected policy measures as: `.blocked` only when pf measured blocked and the loaded text really
+    /// blocks (the fail-safe load always does), `.unprotected` when it measured a ruleset with no final `block all` (a
+    /// kill-switch-off failure state), `.unknown` otherwise (S2).
+    func measuredBlockingProtection() async -> ProtectionState {
+        guard await ports.policy.verification() == .blocked else { return .unknown }
+        return await ports.policy.blocksTraffic() ? .blocked : .unprotected
     }
 
     static func isCaptive(_ policy: PacketFilterPolicy) -> Bool {
@@ -248,7 +267,26 @@ package extension TunnelController {
     }
 
     var failurePolicy: PacketFilterPolicy {
-        settings.lockdown ? .lockdown : (intended != nil ? .error : .disconnected)
+        if settings.lockdown { return .lockdown }
+        guard intended != nil else { return .disconnected }
+        return givesUpBlocking ? .disconnecting : .error
+    }
+
+    /// A kill-switch-off tunnel that has failed for good: the state waits for the user (the secrets are missing, so no retry
+    /// runs) and the tunnel is not trying to come back. Its failure text would keep blocking the app's DNS (and the tunnel
+    /// ranges and IPv6) for a connection that is not being re-established, so it renders as disconnected: the canary and
+    /// loopback only. While the tunnel is still reconnecting the intent holds and the failure text stays (owner decision,
+    /// 20 Dec 2026). The status words are the unprotected ones, with `blockedByPolicy` false.
+    var givesUpBlocking: Bool {
+        guard !policyBlocksTraffic, case .failed(_, _, true) = snapshot.phase else { return false }
+        return true
+    }
+
+    /// Applies that disconnected-looking text on entering the terminal failed state. A failed apply keeps the failure text,
+    /// which blocks more, never less.
+    func releaseFailureBlocks(generation epoch: Generation) async {
+        guard intended != nil, !settings.lockdown, !policyBlocksTraffic else { return }
+        _ = try? await applyGated(.disconnecting, generation: epoch)
     }
 
     /// The teardown gate (M08-T19b R1, M08-T19c). A stop, a recovery stop or a cutover rollback marks its teardown pending
@@ -381,7 +419,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: journal.snapshot().captiveWindow,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
             ))
             let token = try await ports.policy.acquireToken(existing: journal.snapshot().pfToken)
             // Retain returned token even if superseded while the adapter was suspended.
@@ -417,5 +455,23 @@ public struct DaemonDiagnosticChanges: Sendable {
         case .needsSecrets: return needsSecrets.insert(scope).inserted
         default: return false
         }
+    }
+}
+
+package extension TunnelController {
+    /// A tunnel with the always-on lockdown option arms the daemon's persisted Lockdown (owner decision 20 Dec 2026), after
+    /// the tunnel is verified and committed and never while a cutover trial is armed. The status reports it
+    /// (`TunnelStatus.lockdownActive`) so the app's settings cache learns it. From now
+    /// on, until Lockdown is switched off, nothing leaves this Mac unless a WGEX tunnel is up, across a stop, a logout, a
+    /// reboot and a daemon restart (the startup reconciliation loads the `.lockdown` text from the journalled settings). The
+    /// existing global Lockdown switch is the only way off; turning the option off on a tunnel does not release it.
+    func armAlwaysOnLockdown(for profile: TunnelProfile, generation: Generation) throws {
+        // Never while a cutover trial is armed: Lockdown and an armed trial exclude each other (`setGlobalSettings`).
+        guard profile.protection.alwaysOnLockdown, !settings.lockdown, !cutoverIsArmed,
+              journal.snapshot().cutover?.rollbackPending != true else { return }
+        var armed = settings
+        armed.lockdown = true
+        try journal.mutate(generation: generation) { $0.settings = armed }
+        settings = armed
     }
 }

@@ -192,7 +192,14 @@ private struct ProfileValidator {
         }
         checkExclusionPorts(exclusions.ports)
         // NE ignores excluded routes under includeAllNetworks; a warning, never an error, and the setting stays.
-        if profile.protection.ios.includeAllNetworks, !exclusions.ranges.isEmpty || !exclusions.hostNames.isEmpty {
+        // The kill switch turns Force all traffic on only where NetworkExtension applies it (iOS, iPadOS, tvOS). On the Mac it is
+        // a packet-filter rule that carves exclusions fine, so only the explicitly stored flag warns there.
+        #if os(macOS)
+            let forceAllTraffic = profile.protection.ios.includeAllNetworks
+        #else
+            let forceAllTraffic = profile.protection.effectiveIOS.includeAllNetworks
+        #endif
+        if forceAllTraffic, !exclusions.ranges.isEmpty || !exclusions.hostNames.isEmpty {
             issue(.unsupportedSetting, .warning, message: UserStrings.exclusionsForceAllTrafficWarning)
         }
         if exclusions.ranges.contains(where: { $0.prefixLength == 0 }) {
@@ -214,7 +221,7 @@ private struct ProfileValidator {
             issue(.invalidCIDR, message: UserStrings.exclusionOverlapsTunnel)
         }
         // The Mac plan also carries ::/0 for blockOutside without IPv6 routes (TunnelController.routes).
-        let planned = profile.protection.ipv6Policy == .blockOutside && !routes.contains(where: \.isIPv6) ? routes + [.allIPv6] : routes
+        let planned = profile.routesIPv6DefaultIntoTunnel ? routes + [.allIPv6] : routes
         if TunnelExclusions.carve(planned, excluding: ranges).count > 4096 {
             issue(.limitExceeded, message: UserStrings.exclusionLimit)
         }

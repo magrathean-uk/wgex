@@ -154,6 +154,11 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var operationInFlight = false
     /// Whether the daemon currently enforces a WGEX packet-filter policy.
     public var policyEnforcing = false
+    /// The daemon's global Lockdown is on (its journalled settings), whoever armed it: the Lockdown switch, or a tunnel's
+    /// always-on option. The app's settings cache follows this field, so a later settings change never sends a stale `false`.
+    /// `nil` when the daemon does not report it (a daemon older than the field): the app then leaves its cache alone, as an
+    /// absent key must never read as "Lockdown off".
+    public var lockdownActive: Bool?
     /// Local reporting gap, preserving the original daemon measurement time for copy.
     public var notReportingSince: Date?
     /// Local invalidation marker; no protection claim can be made from this snapshot.
@@ -255,6 +260,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         verificationExpired = try container.decodeIfPresent(Bool.self, forKey: .verificationExpired) ?? false
         operationInFlight = try container.decodeIfPresent(Bool.self, forKey: .operationInFlight) ?? false
         policyEnforcing = try container.decodeIfPresent(Bool.self, forKey: .policyEnforcing) ?? false
+        lockdownActive = try container.decodeIfPresent(Bool.self, forKey: .lockdownActive)
         notReportingSince = try container.decodeIfPresent(Date.self, forKey: .notReportingSince)
         reportingUnavailable = try container.decodeIfPresent(Bool.self, forKey: .reportingUnavailable) ?? false
     }
@@ -301,7 +307,7 @@ public extension TunnelStatus {
     func hasSameState(as other: TunnelStatus) -> Bool {
         phase == other.phase && protection == other.protection && transport == other.transport && health == other.health &&
             activeProfileID == other.activeProfileID && operationInFlight == other.operationInFlight && policyEnforcing == other
-            .policyEnforcing &&
+            .policyEnforcing && lockdownActive == other.lockdownActive &&
             recoveryFailureReason == other.recoveryFailureReason && recentEvents == other.recentEvents &&
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&

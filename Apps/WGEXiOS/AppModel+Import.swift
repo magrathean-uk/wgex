@@ -164,7 +164,7 @@ internal extension AppModel {
         guard let review, review.canImport, !isBusy else { return }
         var prepared: ProfileEditorModel?
         review.confirm { profile, secrets in
-            prepared = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+            prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, featureFlags: featureFlags)
         }
         guard let prepared else { return }
         await commitImport(prepared, connect: false)
@@ -172,7 +172,7 @@ internal extension AppModel {
 
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
-        let prepared = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+        let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, featureFlags: featureFlags)
         // Add and Activate replaces a running connection only after the person has been told which one.
         if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
             stagedSwitch = prepared

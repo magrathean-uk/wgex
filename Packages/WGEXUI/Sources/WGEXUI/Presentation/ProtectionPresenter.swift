@@ -332,3 +332,22 @@ public nonisolated extension ProtectionPresentation {
         }
     }
 }
+
+/// Warnings shown where a protection option is turned on or while it is in force (owner decisions of 20 Dec 2026).
+public nonisolated enum ProtectionWarnings {
+    /// Where the kill switch is turned on: it also blocks the local network. Nil on Apple TV, which cannot enforce one.
+    public static func killSwitchTurnedOn(platform: ProtectionContext.Platform) -> String? {
+        platform == .tvOS ? nil : MacStrings.killSwitchLocalNetworkWarning
+    }
+
+    /// Where always-on lockdown is turned on: no traffic at all unless the tunnel is up, so the local network goes too.
+    /// Nil on Apple TV.
+    public static func alwaysOnLockdownTurnedOn(platform: ProtectionContext.Platform) -> String? {
+        platform == .tvOS ? nil : MacStrings.alwaysOnLockdownNote
+    }
+
+    /// While the sign-in window is open.
+    public static var signInWindowOpen: String {
+        MacStrings.signInWindowWarning
+    }
+}

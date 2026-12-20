@@ -111,7 +111,7 @@
 
         private func expectedExtra(_ state: State) -> MacTunnelPagePresentation.Extra? {
             switch state {
-            case .blocked: .signIn(note: "Opens 5 minutes without protection so you can reach the sign-in page.")
+            case .blocked: .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page.")
             case .signIn: .signInOpen
             case .unknown: .serviceNotAnswering
             default: nil
@@ -214,7 +214,7 @@
             #expect(status.word == "Traffic blocked")
             #expect(status.buttonTitle == "Activate")
             #expect(status.buttonEnabled)
-            #expect(status.extra == .signIn(note: "Opens 5 minutes without protection so you can reach the sign-in page."))
+            #expect(status.extra == .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page."))
             #expect(page(model).groups.first?.id == "addresses")
             #expect(model.killSwitchWord(for: model.profiles[0]) == "Blocking")
         }

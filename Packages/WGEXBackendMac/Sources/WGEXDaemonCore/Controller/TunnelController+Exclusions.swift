@@ -31,7 +31,7 @@ package extension TunnelController {
     /// on the physical interface; no route names the physical gateway, so a gateway change needs no route change.
     static func routes(_ profile: TunnelProfile, interfaceName: String, excluding exclusions: [IPAddressRange] = []) -> [RouteSpec] {
         var ranges = profile.peers.flatMap(\.allowedIPs)
-        if profile.protection.ipv6Policy == .blockOutside, !ranges.contains(where: \.isIPv6) {
+        if profile.routesIPv6DefaultIntoTunnel {
             ranges.append(.allIPv6)
         }
         var routes: [RouteSpec] = []

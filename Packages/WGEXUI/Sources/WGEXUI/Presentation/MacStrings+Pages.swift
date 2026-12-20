@@ -14,7 +14,17 @@ public nonisolated extension MacStrings {
     // MARK: Protection
 
     /// Kill switch state row note.
-    static let killSwitchNote = "Always on while a tunnel is active. Blocks all traffic if the tunnel drops."
+    static let killSwitchNote = "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network."
+    /// Shown where a kill switch is turned on (owner decision 20 Dec 2026).
+    static let killSwitchLocalNetworkWarning = "Printers, NAS and other local devices will be unreachable while this tunnel is active."
+    /// Always-on lockdown option title (advanced, per tunnel, off by default).
+    static let alwaysOnLockdown = "Always-on lockdown"
+    /// Always-on lockdown option note, also the warning shown where it is turned on.
+    static let alwaysOnLockdownNote = "No traffic at all unless this tunnel is up, even after a restart. Printers, NAS and other local devices will be unreachable."
+    /// Shown while the sign-in window is open (owner decision 20 Dec 2026).
+    static let signInWindowWarning = "Your traffic is not protected until the window ends. Use it only to sign in."
+    /// Sign-in window length choice (the default).
+    static let text2Minutes = "2 minutes"
     /// Lockdown switch note.
     static let lockdownNote = "Keeps blocking even after a restart, until a tunnel is up."
     /// Allow local network switch note.

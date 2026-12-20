@@ -138,14 +138,21 @@ public struct PFModifiers: Sendable, Equatable {
     /// (`ipv6Underlay`, else the primary), only with an IPv6 router and NAT address; nil keeps IPv6 listed-port traffic
     /// of unbound apps in the tunnel.
     public let portNAT6: PFPortNAT?
+    /// The tunnel's kill switch (owner decision 20 Dec 2026), with the global Lockdown folded in by `configuredProfile`. On, every
+    /// blocking state ends in `block all` and no local network pass is rendered. Off, no state ends in a final block (the DNS
+    /// blocks, tunnel-range block and IPv6 block still apply while the intent to be connected holds, S3); only
+    /// `.disconnecting` renders just the canary and loopback pass. `.lockdown` always blocks. The default is on: a caller that
+    /// does not know fails closed.
+    public let killSwitch: Bool
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
         appleServices: AppleServiceRouteTo? = nil,
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
         exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
-        allowOutsideIPv4: Bool = false,
+        allowOutsideIPv4: Bool = false, killSwitch: Bool = true,
     ) {
+        self.killSwitch = killSwitch
         self.canary = canary
         self.portNAT = portNAT; self.portNAT6 = portNAT6
         self.exclusions = Array(Set(exclusions.filter { $0.prefixLength > 0 }.map(\.network))).sorted()

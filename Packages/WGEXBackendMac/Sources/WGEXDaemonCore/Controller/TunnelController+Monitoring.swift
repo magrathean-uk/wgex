@@ -212,7 +212,7 @@ public extension TunnelController {
             if case .active = snapshot.phase {
                 snapshot.protection = .protected
             }
-        case .blocked: snapshot.protection = .blocked
+        case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
         case .unprotected: snapshot.protection = .unprotected
         default: break
         }

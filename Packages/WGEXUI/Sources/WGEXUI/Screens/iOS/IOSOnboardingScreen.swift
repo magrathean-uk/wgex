@@ -105,7 +105,7 @@
             case 4:
                 Label("Set on-demand rules with Edit on the tunnel's page.", systemImage: "antenna.radiowaves.left.and.right")
             case 5:
-                LabeledContent("Force all traffic", value: model.protection.ios.includeAllNetworks ? "On" : "Off")
+                LabeledContent("Force all traffic", value: model.protection.effectiveIOS.includeAllNetworks ? "On" : "Off")
                 Button("Read the warning") { warning = true }.buttonStyle(.iosSecondary)
             default:
                 Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised")

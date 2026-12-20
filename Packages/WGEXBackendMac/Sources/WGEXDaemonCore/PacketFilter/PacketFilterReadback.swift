@@ -82,6 +82,9 @@ public enum PacketFilterReadback {
                 return String(token)
             }.joined(separator: " ")
             for (name, number) in [
+                // MLD (S6): pfctl may print either historic name of types 130-132; type 143 has none and prints numerically.
+                ("groupqry", "130"), ("listqry", "130"), ("grouprep", "131"), ("listenrep", "131"),
+                ("groupterm", "132"), ("listendone", "132"),
                 ("routersol", "133"),
                 ("routeradv", "134"),
                 ("neighbrsol", "135"),

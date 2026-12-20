@@ -7,9 +7,12 @@ import WGEXEngineInterface
 import WGEXPolicy
 
 public extension TunnelController {
-    func openCaptiveWindow(seconds: Int, connectionUID: UInt32) async throws {
-        guard (1 ... 3600).contains(seconds), (1 ... 3600).contains(settings.captiveWindowSeconds),
-              seconds <= settings.captiveWindowSeconds else { throw DaemonFailure.controllerInvalidConfiguration }
+    func openCaptiveWindow(seconds requested: Int, connectionUID: UInt32) async throws {
+        guard (1 ... 3600).contains(requested), (1 ... 3600).contains(settings.captiveWindowSeconds)
+        else { throw DaemonFailure.controllerInvalidConfiguration }
+        // The daemon's own limit wins (N3): a longer-lived app cache (an older 300 s default) must not be refused after a
+        // reinstalled daemon came up with the new 120 s default.
+        let seconds = min(requested, settings.captiveWindowSeconds)
         try await requireSecureInstall()
         await drainLifecycle()
         guard !needsRecovery, let intended, intended.ownerUID == connectionUID || connectionUID == 0,

@@ -46,11 +46,11 @@ private struct Guest6CrashRecoveryTests {
         }
         #expect(!steps.contains { $0.arguments == ["-E"] || $0.arguments.first == "-X" })
         try await expectTruthfulStatus(steps, replay: replay)
-        // Once the intended profile reached the port, Allow LAN is honoured behind the profile's tunnel-range block.
+        // Owner decision 20 Dec 2026: the local network is blocked whatever the Allow LAN setting says, so the recovered
+        // anchor holds the profile's tunnel-range block and no LAN pass at all.
         let final = await replay.system.anchor
-        let block = try #require(final.range(of: "block drop out quick on en0 inet from any to <wgex_"))
-        let lan = try #require(final.range(of: "pass quick on en0 inet from 192.168.64.0/24 to 192.168.64.0/24 no state"))
-        #expect(block.lowerBound < lan.lowerBound)
+        #expect(final.contains("block drop out quick on en0 inet from any to <wgex_"))
+        #expect(!final.contains("pass quick on en0 inet from 192.168.64.0/24 to 192.168.64.0/24 no state"))
     }
 
     /// Status reads `unknown` until the recovery anchor's read-back and canary verify it; never blocked before.
@@ -71,12 +71,12 @@ private struct Guest6CrashRecoveryTests {
     }
 
     @Test
-    func `M1-20 lockdown without an intent keeps the Allow LAN setting after recovery`() async throws {
+    func `M1-20 lockdown without an intent allows no local network after recovery`() async throws {
         let replay = try await CrashReplay(.sigkill, lockdownWithoutIntent: true)
         try await replay.run()
         let steps = await replay.system.steps
         #expect(steps.allSatisfy { $0.references == 1 && !$0.anchor.isEmpty })
-        #expect(await replay.system.anchor.contains("pass quick on en0 inet from 192.168.64.0/24 to 192.168.64.0/24 no state"))
+        #expect(await !replay.system.anchor.contains("pass quick on en0 inet from 192.168.64.0/24 to 192.168.64.0/24 no state"))
         #expect(await replay.controller.status.protection == .blocked)
         #expect(await replay.policy.current() == .lockdown)
     }
@@ -87,8 +87,12 @@ private struct Guest6CrashRecoveryTests {
             underlay: PFInterface("en0"), resolvers: [PFAddress("192.168.64.1")],
             lanSubnets: [IPAddressRange("192.168.64.0/24")], consoleUID: 501,
         )
+        // The anchor a pre-change daemon left behind: the renderer no longer emits the LAN pass, so it is added by hand.
         let preFix = try PacketFilterRenderer.render(
             phase: .error, modifiers: PFModifiers(allowLAN: true, canary: .ipv4), context: lanContext,
+        ).replacingOccurrences(
+            of: "block drop quick all\n",
+            with: "pass quick on en0 inet from 192.168.64.0/24 to 192.168.64.0/24 no state\nblock drop quick all\n",
         )
         #expect(try PFAnchorModel.passes(preFix, PFProbe.lab[0]))
         #expect(try PFAnchorModel.passes("", PFProbe.lab[0]))

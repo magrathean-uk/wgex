@@ -30,7 +30,7 @@ public enum NESettingsGenerator {
     /// (`includeAllNetworks`) makes NE ignore excluded routes, so none are emitted and the provider reports them instead
     /// (M08-R01 F2). The user's Force all traffic setting is never changed.
     public static func appliesExclusions(_ profile: TunnelProfile, platform: ProfilePlatform) -> Bool {
-        !(platform == .iOS && profile.protection.ios.includeAllNetworks)
+        !(platform == .iOS && profile.protection.effectiveIOS.includeAllNetworks)
     }
 
     /// The entries NE does not apply, for the status: every port exclusion (DEC-126), and the address and host-name
@@ -57,9 +57,17 @@ public enum NESettingsGenerator {
         var v6 = profile.interface.addresses.filter(\.isIPv6)
         let routes = profile.peers.flatMap(\.allowedIPs)
         var routes6 = routes.filter(\.isIPv6)
-        if v6.isEmpty, profile.protection.ipv6Policy == .blockOutside {
-            v6 = try [IPAddressRange("fdf0:7765:7800::1/128")]
-            routes6 = try [IPAddressRange("::/0")]
+        // A full IPv4-only tunnel (by AllowedIPs, whatever addresses it has) always drops IPv6 (owner decision 20 Dec 2026),
+        // kill switch on or off: `::/0` goes into the tunnel and the engine has no IPv6 peer to carry it, so it is dropped.
+        // With no IPv6 address a placeholder carries the route; with one, the real address does. Only an explicit
+        // `.allowOutside` keeps IPv6 outside the tunnel.
+        if profile.effectiveIPv6Policy == .blockOutside {
+            if v6.isEmpty {
+                v6 = try [IPAddressRange("fdf0:7765:7800::1/128")]
+                routes6 = try [IPAddressRange("::/0")]
+            } else if profile.routesIPv6DefaultIntoTunnel {
+                routes6 += try [IPAddressRange("::/0")]
+            }
         }
         let own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
         let resolved = resolvedExclusions.filter { address in !own.contains { $0.overlaps(address) } }

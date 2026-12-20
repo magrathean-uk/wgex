@@ -217,8 +217,8 @@ public nonisolated struct IOSStatusPresentation: Sendable {
         case let .iosInterfaces(interfaces): onDemandLabel(interfaces)
         }
         return [
-            IOSInfoField(id: "force", title: "Force all traffic", value: policy.ios.includeAllNetworks ? "On" : "Off"),
-            IOSInfoField(id: "lan", title: "Allow local network", value: policy.ios.excludeLocalNetworks ? "On" : "Off"),
+            IOSInfoField(id: "force", title: "Force all traffic", value: policy.effectiveIOS.includeAllNetworks ? "On" : "Off"),
+            IOSInfoField(id: "lan", title: "Allow local network", value: policy.effectiveIOS.excludeLocalNetworks ? "On" : "Off"),
             IOSInfoField(id: "onDemand", title: IOSOnDemandStrings.detailRow, value: demand),
         ]
     }

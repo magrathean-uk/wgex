@@ -47,6 +47,11 @@ public struct CaptiveWindowBanner: View {
                     .font(Typography.body)
                     .monospacedDigit()
                     .contentTransition(reduceMotion ? .opacity : .numericText(countsDown: true))
+                if remaining > 0 {
+                    Text(ProtectionWarnings.signInWindowOpen)
+                        .font(Typography.body)
+                        .foregroundStyle(StateColor.unprotected.color)
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Self.accessibilityLabel(remaining: remaining))
