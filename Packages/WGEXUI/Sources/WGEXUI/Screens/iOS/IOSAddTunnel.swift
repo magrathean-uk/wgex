@@ -157,7 +157,7 @@
                 try model.importReviewed(profile, secrets: secrets, connect: true)
             }, labels: ImportReviewLabels(
                 title: MacStrings.reviewTunnelTitle, add: MacStrings.add, addAndActivate: MacStrings.addAndActivate,
-            ))
+            ), operationMessage: model.operationMessage)
             .id(ObjectIdentifier(review))
             .formStyle(.iosCards)
             .navigationBarTitleDisplayMode(.inline)

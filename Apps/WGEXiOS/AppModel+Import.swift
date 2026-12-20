@@ -167,7 +167,7 @@ internal extension AppModel {
             prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, featureFlags: featureFlags)
         }
         guard let prepared else { return }
-        await commitImport(prepared, connect: false)
+        await commitImport(prepared, connect: false, source: review)
     }
 
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
@@ -176,10 +176,12 @@ internal extension AppModel {
         // Add and Activate replaces a running connection only after the person has been told which one.
         if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
             stagedSwitch = prepared
+            stagedSwitchReview = review
             switchRequest = IOSSwitchRequest(runningName: current.name, incomingName: profile.name)
             return
         }
-        Task { await commitImport(prepared, connect: connect) }
+        let source = review
+        Task { await commitImport(prepared, connect: connect, source: source) }
     }
 
     /// Removes the finished review; later reviews see the profiles saved so far, so name and key clashes follow the review rules.

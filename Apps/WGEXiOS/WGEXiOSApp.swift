@@ -37,6 +37,9 @@ private struct IOSRootView: View {
             if phase == .active, model.profilesUnavailable != nil {
                 Task { await model.loadStoredState() }
             }
+            if phase == .active {
+                Task { await model.checkStatusAgain() }
+            }
         }
         .onChange(of: model.featureFlags) { _, _ in Task { await model.savePreferences() } }
         .onChange(of: model.preferenceSnapshot) { _, _ in Task { await model.savePreferences() } }
