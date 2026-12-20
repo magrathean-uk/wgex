@@ -113,6 +113,24 @@
             stage == .daemon && !finishing && !isWorking
         }
 
+        /// Whether this run will delete tunnels and settings (the box). A finish never deletes the app's tunnels: while the daemon
+        /// step is still to run it only clears the daemon's own state when that was asked, and afterwards nothing is destructive.
+        public var removesProfilesAndSettings: Bool {
+            finishing ? (pendingPurge && stage == .daemon) : removeProfilesAndSettings
+        }
+
+        /// The one confirming button: what it says, how it looks, and whether Return may press it.
+        public var decision: MacUninstallDecision {
+            let removes = removesProfilesAndSettings
+            let kind: MacUninstallDecision.Kind
+            if case .failed = phase {
+                kind = .retry
+            } else {
+                kind = finishing ? .finish : .uninstall
+            }
+            return MacUninstallDecision(kind: kind, removesProfiles: removes)
+        }
+
         /// The daemon step asks for administrator approval only when it still has to run.
         public var needsAdministrator: Bool {
             stage == .daemon
@@ -178,12 +196,55 @@
         /// the administrator step and the daemon's own uninstall, which the daemon skips when it is already complete.
         public func dismissOffer() {
             finishOffered = false
+            // A cancelled destructive choice is not remembered: keeping is the starting point again. Safe because the daemon
+            // adopts the purge flag of the retry.
+            if !finishing, stage == .daemon, !isWorking { removeProfilesAndSettings = false }
             guard finishing, !isWorking else { return }
             finishing = false
             pendingPurge = false
             removeProfilesAndSettings = false
             stage = .daemon
             phase = .idle
+        }
+    }
+
+    /// The confirming action of the uninstall sheet (#41). Keeping profiles is the default and the only decision Return may
+    /// press; removing tunnels and settings is named in the title, drawn as destructive and never the default action.
+    public nonisolated struct MacUninstallDecision: Equatable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            case uninstall, retry, finish
+        }
+
+        public let kind: Kind
+        public let removesProfiles: Bool
+
+        public var title: String {
+            switch (kind, removesProfiles) {
+            case (.uninstall, false): MacStrings.uninstallEllipsis
+            case (.uninstall, true): MacStrings.uninstallAndRemoveTunnelsEllipsis
+            case (.retry, false): MacStrings.tryAgain
+            case (.retry, true): MacStrings.tryAgainAndRemoveTunnels
+            case (.finish, false): MacStrings.finishUninstall
+            case (.finish, true): MacStrings.finishUninstallAndClearServiceData
+            }
+        }
+
+        public var isDestructive: Bool {
+            removesProfiles
+        }
+
+        /// Return presses only the keep-profiles decision.
+        public var triggersOnReturn: Bool {
+            !removesProfiles
+        }
+
+        /// A line under the choice that says what this press will do to tunnels, in words rather than colour alone.
+        public var consequence: String {
+            switch (kind, removesProfiles) {
+            case (.finish, true): MacStrings.finishUninstallConsequenceClear
+            case (_, true): MacStrings.uninstallConsequenceRemove
+            case (_, false): MacStrings.uninstallConsequenceKeep
+            }
         }
     }
 #endif

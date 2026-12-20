@@ -34,29 +34,15 @@
             let step = model.onboardingStep
             VStack(alignment: .leading, spacing: 14) {
                 Text(step.title).font(MacDesign.heading).lineLimit(1)
+                // One builder per step: the migration steps add a case here and a function below, nothing else.
                 switch step {
-                case .welcome:
-                    message(step)
-                    footer { continueButton }
-                case .backgroundService:
-                    message(step)
-                    serviceGroup
-                    footer {
-                        Button(MacStrings.openSystemSettingsEllipsis, action: model.openApproval)
-                            .wgexControl(.onboarding, "openSystemSettings", label: MacStrings.openSystemSettingsEllipsis)
-                            .disabled(model.hostGuarded)
-                            .lineLimit(1).fixedSize()
-                        continueButton
-                    }
-                case .addTunnel:
-                    // The Add a Tunnel content shows its own text; its "Not Now" row shares a line with the dots.
-                    MacAddTunnelView(
-                        chooseFile: addProfile, paste: paste, createEmpty: createEmpty,
-                        dismissTitle: MacStrings.notNow, dismiss: finished, showsHeading: false,
-                    )
-                    .overlay(alignment: Alignment(horizontal: .leading, vertical: .lastTextBaseline)) {
-                        progressDots.alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
-                    }
+                case .welcome: welcomeStep(step)
+                case .backgroundService: serviceStep(step)
+                case .addTunnel: addTunnelStep()
+                }
+                // Feedback sits in the flow above the footer, never over the buttons.
+                if step != .addTunnel, let message = model.operationMessage {
+                    MacToast(message, dismiss: model.dismissMessage)
                 }
             }
             .buttonStyle(.macSecondary)
@@ -68,9 +54,34 @@
             }
             .accessibilityElement(children: .contain)
             .wgexAX(.onboarding, "surface", label: step.title)
-            .overlay(alignment: .bottom) {
+        }
+
+        @ViewBuilder private func welcomeStep(_ step: MacOnboardingStep) -> some View {
+            message(step)
+            footer { continueButton }
+        }
+
+        /// Next step for the service, then the footer: Continue is the default once macOS reports the service running,
+        /// and until then the step's own lead action is (Open Login Items Settings…, Register Again, Finish Update…).
+        @ViewBuilder private func serviceStep(_ step: MacOnboardingStep) -> some View {
+            message(step)
+            serviceGroup
+            footer { continueButton }
+        }
+
+        @ViewBuilder private func addTunnelStep() -> some View {
+            // The Add a Tunnel content shows its own text; its "Not Now" row shares a line with the dots, and its feedback
+            // stays inline below that row.
+            VStack(alignment: .leading, spacing: 10) {
+                MacAddTunnelView(
+                    chooseFile: addProfile, paste: paste, createEmpty: createEmpty,
+                    dismissTitle: MacStrings.notNow, dismiss: finished, showsHeading: false,
+                )
+                .overlay(alignment: Alignment(horizontal: .leading, vertical: .lastTextBaseline)) {
+                    progressDots.alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                }
                 if let message = model.operationMessage {
-                    MacToast(message, dismiss: model.dismissMessage).padding(.bottom, 56).padding(.horizontal, 20)
+                    MacToast(message, dismiss: model.dismissMessage)
                 }
             }
         }
@@ -103,15 +114,18 @@
         private var continueButton: some View {
             Button(MacStrings.continueLabel) { Task { await model.advanceOnboarding() } }
                 .wgexControl(.onboarding, "continue", label: MacStrings.continueLabel)
-                .buttonStyle(.macPrimary).keyboardShortcut(.defaultAction)
+                .buttonStyle(.macPrimary).keyboardShortcut(model.canAdvance ? .defaultAction : nil)
                 .disabled(!model.canAdvance || model.busy)
                 .lineLimit(1).fixedSize()
         }
 
-        /// One grouped row, "Background service", with its state in words; a plain line and Register Again only when
-        /// registration failed or macOS cannot find the service.
+        /// One grouped row, "Background service", with its state in words, then the one next step for that state.
         private var serviceGroup: some View {
             let word = MacOnboardingStep.serviceWord(state: model.serviceState, running: model.daemonRunning)
+            let next = MacAppPagesPresentation.nextStep(
+                state: model.serviceState, running: model.daemonRunning, install: .verified,
+                updateAvailable: model.updateAvailable, needsRegistration: model.setupOffersRegisterAgain,
+            )
             return VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(MacStrings.backgroundService).lineLimit(1)
@@ -128,29 +142,22 @@
                         .fixedSize(horizontal: false, vertical: true)
                         .wgexAX(.onboarding, "registrationProblem", label: problem)
                 }
-                if model.setupOffersRegisterAgain || model.updateAvailable || (model.simulated && model.serviceState == .requiresApproval) {
-                    HStack(spacing: 8) { serviceActions }
+                if !model.canAdvance || next.step == .updatePending {
+                    MacServiceNextStepView(
+                        step: next,
+                        simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,
+                        isBusy: model.busy, isGuarded: model.hostGuarded, primaryIsDefault: !model.canAdvance, inSetup: true, perform: perform,
+                    )
                 }
             }
         }
 
-        @ViewBuilder private var serviceActions: some View {
-            if model.setupOffersRegisterAgain {
-                Button(MacStrings.registerAgain) { Task { await model.registerFromSetup() } }
-                    .wgexControl(.onboarding, "registerBackgroundService", label: MacStrings.registerAgain)
-                    .disabled(model.busy)
-                    .lineLimit(1).fixedSize()
-            }
-            if model.updateAvailable {
-                Button(MacStrings.finishUpdateEllipsis) { Task { await model.finishUpdate() } }
-                    .wgexControl(.service, "finishUpdate", label: MacStrings.finishUpdateEllipsis)
-                    .disabled(model.hostGuarded || model.busy)
-                    .lineLimit(1).fixedSize()
-            }
-            if model.simulated, model.serviceState == .requiresApproval {
-                Button(MacStrings.simulateApproval, action: simulateApproval)
-                    .wgexControl(.onboarding, "simulateApproval", label: MacStrings.simulateApproval)
-                    .lineLimit(1).fixedSize()
+        private func perform(_ action: MacAppPagesPresentation.ServiceAction) {
+            switch action {
+            case .registerAgain: Task { await model.registerFromSetup() }
+            case .openSettings: model.openApproval()
+            case .verifyInstall: break // Setup never reports an install problem; the Background Service page owns it.
+            case .finishUpdate: Task { await model.finishUpdate() }
             }
         }
     }

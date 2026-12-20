@@ -9,7 +9,8 @@ public nonisolated extension MacStrings {
         formattingCatalogue + importCatalogue + onboardingCatalogue + profilesCatalogue + protectionCatalogue + serviceCatalogue +
         workflowCatalogue + sessionCatalogue + tunnelPageCatalogue + settingsCatalogue + shellCatalogue + statusCatalogue +
         transportCatalogue +
-        onDemandCatalogue + tunnelSheetsCatalogue + appPagesCatalogue + setupCatalogue + exclusionsCatalogue + commandsCatalogue
+        onDemandCatalogue + tunnelSheetsCatalogue + appPagesCatalogue + setupCatalogue + exclusionsCatalogue + commandsCatalogue +
+        serviceNextStepCatalogue
 
     private static let aboutCatalogue: [String] = [
         acknowledgementsCouldNotBeLoaded, thanksToWireGuard, version, wireGuardTrademarkDisclaimer, acknowledgements,
