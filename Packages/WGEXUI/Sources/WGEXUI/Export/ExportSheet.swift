@@ -15,7 +15,7 @@ public struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showsConfirmation = false
     @State private var qrView: QRCodeView?
-    @State private var failed = false
+    @State private var outcome: ExportOutcome?
     @State private var confirmedPurpose: ExportModel.Purpose?
     #if os(iOS)
         @State private var document: ConfigurationFile?
@@ -28,21 +28,37 @@ public struct ExportSheet: View {
 
     public var body: some View {
         Form {
-            Section {
-                #if !os(tvOS)
-                    ShareLink(EditorStrings.share, item: model.shareableText)
-                        .wgexControl(.export, "share", label: EditorStrings.share)
-                    Button(EditorStrings.exportFile) { request(.file) }.wgexControl(.export, "exportFile", label: EditorStrings.exportFile)
-                    Button(EditorStrings.qr) { request(.qr) }.wgexControl(.export, "qr", label: EditorStrings.qr)
-                #else
-                    Text(EditorStrings.qrUnavailable)
-                #endif
+            #if !os(tvOS)
+                Section {
+                    ShareLink(ExportCopy.shareTitle, item: model.shareableText)
+                        .wgexControl(.export, "share", label: ExportCopy.shareTitle)
+                } footer: { Text(ExportCopy.shareNote) }
+                Section {
+                    Button(ExportCopy.fileTitle) { request(.file) }
+                        .wgexControl(.export, "exportFile", label: ExportCopy.fileTitle)
+                } footer: { Text(ExportCopy.fileNote) }
+                Section {
+                    Button(ExportCopy.qrTitle) { request(.qr) }
+                        .wgexControl(.export, "qr", label: ExportCopy.qrTitle)
+                } footer: { Text(ExportCopy.qrNote) }
+            #else
+                Section { Text(EditorStrings.qrUnavailable) }
+            #endif
+            if let outcome {
+                Section { outcomeRow(outcome) }
             }
-            if let qrView {
-                Section(EditorStrings.qr) { Text(EditorStrings.qrWarning); qrView }
-            }
-            if failed {
-                Section { Text(EditorStrings.exportFailed) }
+            if let qrView, outcome?.isFailure != true {
+                Section(EditorStrings.qr) {
+                    Text(EditorStrings.qrWarning)
+                    // A dedicated square: the code never shares its space with other content.
+                    qrView
+                        #if os(macOS)
+                        .frame(width: 320, height: 320)
+                        #else
+                        .frame(maxWidth: 360)
+                        #endif
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
         .navigationTitle(EditorStrings.export)
@@ -56,7 +72,7 @@ public struct ExportSheet: View {
         .onDisappear { clear() }
         .onChange(of: scenePhase) {
             _, phase in if phase != .active {
-                qrView = nil; confirmedPurpose = nil; model.cancel()
+                qrView = nil; outcome = nil; confirmedPurpose = nil; model.cancel()
             }
         }
         #if os(iOS)
@@ -67,8 +83,10 @@ public struct ExportSheet: View {
             defaultFilename: model.suggestedFilename,
         ) { result in
             document = nil
-            if case .failure = result {
-                failed = true
+            switch result {
+            case let .success(url): outcome = .fileSaved(name: url.lastPathComponent)
+            case let .failure(error):
+                outcome = (error as? CocoaError)?.code == .userCancelled ? .cancelled : .failed(.generic)
             }
         }
         .onChange(of: showsFileExporter) {
@@ -82,18 +100,19 @@ public struct ExportSheet: View {
     private var confirmation: some View {
         NavigationStack {
             Form {
-                Text(model.pendingPurpose == .qr ? EditorStrings.qrWarning : EditorStrings.exportWarning)
-                Button(model.pendingPurpose == .qr ? EditorStrings.qr : EditorStrings.confirm) { confirm() }
-                    .wgexControl(.export, "confirm", label: model.pendingPurpose == .qr ? EditorStrings.qr : EditorStrings.confirm)
+                let isQR = model.pendingPurpose == .qr
+                Text(isQR ? ExportCopy.qrConfirmMessage : ExportCopy.fileConfirmMessage)
+                Button(isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton) { confirm() }
+                    .wgexControl(.export, "confirm", label: isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton)
                     .buttonStyle(.glassProminent)
-                Button(EditorStrings.cancel, role: .cancel) { model.cancel(); showsConfirmation = false }.wgexControl(
+                Button(EditorStrings.cancel, role: .cancel) { outcome = nil; model.cancel(); showsConfirmation = false }.wgexControl(
                     .export,
                     "cancel",
                     label: EditorStrings
                         .cancel,
                 )
             }
-            .navigationTitle(EditorStrings.confirmExport)
+            .navigationTitle(model.pendingPurpose == .qr ? ExportCopy.qrConfirmTitle : ExportCopy.fileConfirmTitle)
         }
     }
 
@@ -106,29 +125,53 @@ public struct ExportSheet: View {
         model.confirm(); showsConfirmation = false
     }
 
+    @ViewBuilder private func outcomeRow(_ outcome: ExportOutcome) -> some View {
+        Label(outcome.message, systemImage: symbol(outcome))
+            .foregroundStyle(outcome.isFailure ? Color.red : Color.primary)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("wgex.export.outcome")
+    }
+
+    private func symbol(_ outcome: ExportOutcome) -> String {
+        switch outcome {
+        case .qrShown, .fileSaved, .archiveSaved: "checkmark.circle"
+        case .cancelled: "minus.circle"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+
     private func exportAfterDismissal() {
         guard let purpose = confirmedPurpose else { model.cancel(); return }
         confirmedPurpose = nil
         do {
             if purpose == .qr {
-                qrView = try QRCodeView(payload: model.confirmedQRPayload())
+                #if !os(tvOS)
+                    let code = try QRCodeView(payload: model.confirmedQRPayload())
+                    if let failure = code.failure {
+                        qrView = nil; outcome = .failed(failure)
+                    } else {
+                        qrView = code; outcome = .qrShown
+                    }
+                #endif
             } else {
                 #if os(macOS)
                     let panel = NSSavePanel()
                     panel.nameFieldStringValue = model.suggestedFilename
                     panel.allowedContentTypes = [UTType(filenameExtension: "conf") ?? .data]
-                    guard panel.runModal() == .OK, let url = panel.url else { model.cancel(); return }
+                    guard panel.runModal() == .OK, let url = panel.url else { model.cancel(); outcome = .cancelled; return }
                     try model.writeConfirmedFile(to: url)
+                    outcome = .fileSaved(name: url.lastPathComponent)
                 #elseif os(iOS)
+                    // The file exporter reports saved, cancelled or failed.
+                    outcome = nil
                     document = try ConfigurationFile(model.confirmedFileText()); showsFileExporter = true
                 #endif
             }
-            failed = false
-        } catch { failed = true }
+        } catch { outcome = .failed(.generic) }
     }
 
     private func clear() {
-        qrView = nil; confirmedPurpose = nil; model.cancel()
+        qrView = nil; outcome = nil; confirmedPurpose = nil; model.cancel()
         #if os(iOS)
             document = nil
         #endif

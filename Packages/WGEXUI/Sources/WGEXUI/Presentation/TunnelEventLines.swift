@@ -24,10 +24,25 @@ package nonisolated enum TunnelEventLines {
         }
     }
 
-    /// Every held event, oldest first (the newest at the bottom), at most the backend's 32.
+    /// Every held event, oldest first (the newest at the bottom), at most the backend's 32. A line keeps its `id` while
+    /// older events leave the window, so a reader's position and selection survive updates.
     package static func lines(_ events: [TunnelEvent]) -> [Line] {
-        events.suffix(TunnelStatus.recentEventLimit).enumerated().map { index, event in
-            Line(id: index, date: event.date, category: category(event.kind), sentence: EventDescription.describe(event.kind).text)
+        var seen: [Int: Int] = [:]
+        return events.suffix(TunnelStatus.recentEventLimit).map { event in
+            var hasher = Hasher()
+            hasher.combine(event.date)
+            hasher.combine(event.kind)
+            let base = hasher.finalize()
+            // Identical events at one instant are told apart by their order among themselves.
+            let occurrence = seen[base, default: 0]
+            seen[base] = occurrence + 1
+            var identity = Hasher()
+            identity.combine(base)
+            identity.combine(occurrence)
+            return Line(
+                id: identity.finalize(), date: event.date, category: category(event.kind),
+                sentence: EventDescription.describe(event.kind).text,
+            )
         }
     }
 

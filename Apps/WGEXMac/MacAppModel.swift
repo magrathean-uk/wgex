@@ -39,8 +39,17 @@
         /// Asks for the all-tunnels key warning; the archive is only written after the user confirms it.
         public var exportAllConfirming = false
         public internal(set) var exportAllRunning = false
-        /// Fixed copy for a failed all-tunnels export; never a payload or system description.
-        public var exportAllMessage: String?
+        /// What the last all-tunnels export did: saved, cancelled or failed; nil before one and after it was acknowledged.
+        public internal(set) var exportAllOutcome: ExportOutcome?
+        /// Fixed copy for the all-tunnels export's alert (saved or failed); never a payload or system description. A
+        /// cancelled export has nothing to say. Setting nil acknowledges the outcome.
+        public var exportAllMessage: String? {
+            get {
+                guard let exportAllOutcome, exportAllOutcome != .cancelled else { return nil }
+                return exportAllOutcome.message
+            }
+            set { if newValue == nil { exportAllOutcome = nil } }
+        }
         @ObservationIgnored private let persistence: MacPersistence
         #if DEBUG || WGEX_LAB_BUILD
             @ObservationIgnored private let fakeService: FakeServiceController?

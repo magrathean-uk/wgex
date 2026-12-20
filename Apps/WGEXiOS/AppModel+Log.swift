@@ -8,12 +8,37 @@ import WGEXDiagnostics
 
 @MainActor @Observable
 internal final class IOSLogState {
-    internal var text = ""
+    /// The persisted lines as last read. Text is built from them only when something asks for it (the Raw view).
+    internal private(set) var entries: [SharedLogFile.Entry] = []
+    @ObservationIgnored private var renderedText = ""
+    @ObservationIgnored private var renderedCount = -1
+    @ObservationIgnored private var renderedLast: SharedLogFile.Entry?
     @ObservationIgnored internal let file: SharedLogFile
     @ObservationIgnored internal var refreshInterval: Duration = .seconds(1)
 
     internal init(file: SharedLogFile) {
         self.file = file
+    }
+
+    /// Stores a fresh read. Returns false, and publishes nothing, when it equals what is held.
+    @discardableResult
+    internal func update(_ fresh: [SharedLogFile.Entry]) -> Bool {
+        guard fresh != entries else { return false }
+        entries = fresh
+        return true
+    }
+
+    /// The Raw text, formatted at most once per change.
+    internal var text: String {
+        if renderedCount != entries.count || renderedLast != entries.last {
+            let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt)
+            renderedText = entries.map {
+                "\($0.date.formatted(stamp)) [\($0.process.rawValue)] \($0.message)"
+            }.joined(separator: "\n")
+            renderedCount = entries.count
+            renderedLast = entries.last
+        }
+        return renderedText
     }
 }
 
@@ -24,12 +49,10 @@ internal extension AppModel {
 
     /// The view owns this task. Closing it cancels polling; reopening reads the persisted log immediately.
     func watchLog() async {
-        let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt)
         while !Task.isCancelled {
-            let entries = log.file.read()
-            log.text = entries.map {
-                "\($0.date.formatted(stamp)) [\($0.process.rawValue)] \($0.message)"
-            }.joined(separator: "\n")
+            // Reading is cheap; formatting happens only if the Raw view asks for `logText`, and nothing is published when
+            // the file has not changed, so an idle log does not wake the screen.
+            log.update(log.file.read())
             do { try await Task.sleep(for: log.refreshInterval) }
             catch { break }
         }

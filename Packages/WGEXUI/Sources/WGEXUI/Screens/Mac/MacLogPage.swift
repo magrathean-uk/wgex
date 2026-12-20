@@ -12,6 +12,8 @@
         private let model: MacShellModel
         @State private var showsRaw = false
         @State private var log: MacActivityLog
+        @State private var eventsFollow = HistoryFollow()
+        @State private var rawFollow = HistoryFollow()
 
         /// Time between log reads while Raw is shown.
         package static let logRefreshInterval: Duration = .seconds(1)
@@ -41,10 +43,13 @@
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .macCard(padding: 0)
-                Text(MacStrings.logFooter)
-                    .font(MacDesign.caption).foregroundStyle(MacDesign.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(MacStrings.logFooter)
+                    Text(HistoryCopy.note(raw: showsRaw))
+                }
+                .font(MacDesign.caption).foregroundStyle(MacDesign.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
             }
             .padding(MacDesign.Space.page)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -79,19 +84,18 @@
         }
 
         @ViewBuilder private var eventsBody: some View {
-            if lines.isEmpty {
+            let shown = lines
+            if shown.isEmpty {
                 emptyLine(MacStrings.noEventsSinceWGEXStarted)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(lines) { line in eventRow(line).id(line.id) }
+                            ForEach(shown) { line in eventRow(line).id(line.id) }
                         }
                         .padding(.vertical, 6)
                     }
-                    .defaultScrollAnchor(.bottom)
-                    .onAppear { scrollToEnd(proxy, lines.last?.id) }
-                    .onChange(of: model.status.recentEvents) { scrollToEnd(proxy, lines.last?.id) }
+                    .historyFollowing($eventsFollow, proxy: proxy, endID: shown.last?.id ?? 0, token: shown.last?.id ?? 0)
                 }
             }
         }
@@ -101,10 +105,12 @@
                 Text(line.date, format: .dateTime.hour().minute().second())
                     .monospacedDigit().foregroundStyle(MacDesign.textSecondary)
                     .lineLimit(1).fixedSize()
+                // The category keeps its words whole and at least the old column width; the sentence wraps.
                 Text(line.category).fontWeight(.medium).foregroundStyle(MacDesign.accent)
-                    .lineLimit(1).frame(width: 84, alignment: .leading)
-                Text(line.sentence).foregroundStyle(MacDesign.text).lineLimit(1).truncationMode(.tail)
-                Spacer(minLength: 0)
+                    .lineLimit(1).frame(minWidth: 84, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                Text(line.sentence).foregroundStyle(MacDesign.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .font(MacDesign.body)
             .padding(.horizontal, MacDesign.Space.rowHorizontal).padding(.vertical, 3)
@@ -114,42 +120,62 @@
         }
 
         @ViewBuilder private var rawBody: some View {
-            if !log.available, log.buffer.entries.isEmpty {
+            switch log.freshness {
+            case .unavailable:
                 emptyLine(MacStrings.rawLogsAreNotAvailableFromThis)
-            } else if log.buffer.entries.isEmpty {
+            case .empty:
                 emptyLine(MacStrings.noLogLinesYet)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            ForEach(log.buffer.entries) { entry in
-                                Text(MacLogBuffer.render(entry.line))
-                                    .font(.system(.caption, design: .monospaced))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .id(entry.id)
-                            }
-                        }
-                        .textSelection(.enabled)
-                        .padding(.horizontal, MacDesign.Space.rowHorizontal).padding(.vertical, 6)
-                    }
-                    .defaultScrollAnchor(.bottom)
-                    .onAppear { scrollToEnd(proxy, log.buffer.entries.last?.id) }
-                    .onChange(of: log.buffer.entries.last?.id) { scrollToEnd(proxy, log.buffer.entries.last?.id) }
+            case let .retained(updated):
+                VStack(alignment: .leading, spacing: 0) {
+                    retainedBanner(updated)
+                    Divider()
+                    rawLines
                 }
-                .wgexAX(.events, "log", label: MacStrings.rawLog)
+            case .current:
+                rawLines
             }
+        }
+
+        private func retainedBanner(_ updated: Date?) -> some View {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(HistoryCopy.refreshFailedTitle).fontWeight(.medium)
+                    Text(HistoryCopy.retained(updated: updated)).foregroundStyle(MacDesign.textSecondary)
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle")
+            }
+            .font(MacDesign.body)
+            .padding(.horizontal, MacDesign.Space.rowHorizontal).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+
+        private var rawLines: some View {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(log.buffer.entries) { entry in
+                            Text(MacLogBuffer.render(entry.line))
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(entry.id)
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .padding(.horizontal, MacDesign.Space.rowHorizontal).padding(.vertical, 6)
+                }
+                .historyFollowing(
+                    $rawFollow, proxy: proxy, endID: log.buffer.entries.last?.id ?? 0, token: log.buffer.entries.last?.id ?? 0,
+                )
+            }
+            .wgexAX(.events, "log", label: MacStrings.rawLog)
         }
 
         private func emptyLine(_ text: String) -> some View {
             Text(text).foregroundStyle(MacDesign.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(MacDesign.Space.rowHorizontal)
-        }
-
-        private func scrollToEnd(_ proxy: ScrollViewProxy, _ last: some Hashable?) {
-            if let last {
-                proxy.scrollTo(last, anchor: .bottom)
-            }
         }
 
         /// Asks for a .txt destination and writes what the shown tab shows only there.
@@ -159,6 +185,7 @@
             panel.nameFieldStringValue = MacLogFile.suggestedName(at: Date())
             panel.allowedContentTypes = [.plainText]
             panel.canCreateDirectories = true
+            panel.message = HistoryCopy.saveNote(raw: showsRaw)
             guard panel.runModal() == .OK, let url = panel.url else { return }
             do { try MacAppPagesPresentation.saveLog(text, to: url) }
             catch { model.operationMessage = MacStrings.theLogCouldNotBeSaved }

@@ -12,7 +12,7 @@
         /// Opens the key warning. Nothing is read or written until `confirmExportAll()`.
         func requestExportAll() {
             guard !shell.profiles.isEmpty, !exportAllRunning else { return }
-            exportAllMessage = nil; exportAllConfirming = true
+            exportAllOutcome = nil; exportAllConfirming = true
         }
 
         func cancelExportAll() {
@@ -25,7 +25,7 @@
             let panel = NSSavePanel()
             panel.nameFieldStringValue = MacStrings.exportAllFilename
             panel.allowedContentTypes = [.zip]
-            guard panel.runModal() == .OK, let url = panel.url else { return }
+            guard panel.runModal() == .OK, let url = panel.url else { exportAllOutcome = .cancelled; return }
             Task { await exportAll(to: url) }
         }
 
@@ -34,7 +34,7 @@
         func exportAll(to url: URL) async -> Bool {
             guard !exportAllRunning else { return false }
             let profiles = shell.profiles.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            exportAllRunning = true; exportAllMessage = nil
+            exportAllRunning = true; exportAllOutcome = nil
             defer { exportAllRunning = false }
             do {
                 try await MacTunnelArchive.write(names: profiles.map(\.name), to: url) { index in
@@ -44,18 +44,21 @@
                     model.request(.file); model.confirm()
                     return try model.confirmedFileText()
                 }
+                // The archive writer appends .zip when the chosen name lacks it.
+                let written = url.pathExtension.lowercased() == "zip" ? url : url.appendingPathExtension("zip")
+                exportAllOutcome = .archiveSaved(tunnels: profiles.count, name: written.lastPathComponent)
                 return true
             } catch {
-                exportAllMessage = Self.exportAllCopy(error)
+                exportAllOutcome = .failed(Self.exportAllFailure(error))
                 return false
             }
         }
 
-        private static func exportAllCopy(_ error: any Error) -> String {
+        private static func exportAllFailure(_ error: any Error) -> ExportOutcome.Failure {
             switch error as? MacTunnelArchive.Failure {
-            case .tooManyTunnels: MacStrings.exportAllTooMany
-            case .tooLarge: MacStrings.exportAllTooLarge
-            default: MacStrings.theConfigurationCouldNotBe
+            case .tooManyTunnels: .archiveTooManyTunnels
+            case .tooLarge: .archiveTooLarge
+            default: .generic
             }
         }
     }

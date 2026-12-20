@@ -115,12 +115,38 @@
         public private(set) var buffer = MacLogBuffer()
         /// False after a read failed; the view then says the log is unavailable.
         public private(set) var available = true
+        /// When the last read succeeded; nil before the first one.
+        public private(set) var lastUpdated: Date?
+
+        /// What the reader can trust about the lines it shows.
+        public enum Freshness: Equatable, Sendable {
+            /// Read fine, nothing logged yet.
+            case empty
+            /// The first or latest read failed and nothing is held.
+            case unavailable
+            /// The latest read failed; the lines shown are from `updated` (nil if never read) and may be missing newer ones.
+            case retained(updated: Date?)
+            /// The latest read succeeded.
+            case current(updated: Date?)
+        }
+
+        public var freshness: Freshness {
+            switch (available, buffer.entries.isEmpty) {
+            case (true, true): .empty
+            case (false, true): .unavailable
+            case (false, false): .retained(updated: lastUpdated)
+            case (true, false): .current(updated: lastUpdated)
+            }
+        }
+
+        @ObservationIgnored private let now: () -> Date
         @ObservationIgnored private var readInFlight = false
         @ObservationIgnored private let read: (Date?) async throws -> [MacLogLine]
 
         /// `read` is the app's `MacShellOperations.readLog`.
-        public init(read: @escaping (Date?) async throws -> [MacLogLine]) {
+        public init(read: @escaping (Date?) async throws -> [MacLogLine], now: @escaping () -> Date = { Date() }) {
             self.read = read
+            self.now = now
         }
 
         /// One read from the held cursor. Overlapping calls are dropped; a failure keeps the held lines.
@@ -132,6 +158,7 @@
                 let lines = try await read(buffer.cursor)
                 buffer.merge(lines)
                 available = true
+                lastUpdated = now()
             } catch {
                 available = false
             }
