@@ -114,7 +114,7 @@
             #expect(tunnels.first?.isEnabled == true)
             #expect(tunnels.last?.isEnabled == (state != .unknown))
             let details = items.filter { $0.indentationLevel == 1 }
-            #expect(details.count == (state == .active ? 10 : state == .activating || state == .reconnecting ? 2 : 0))
+            #expect(details.count == (state == .active ? 5 : state == .activating || state == .reconnecting ? 3 : 0))
             #expect(details.allSatisfy { !$0.isEnabled && $0.action == nil })
             let action = items.first { $0.identifier?.rawValue == "stateAction" }
             switch state {
@@ -133,9 +133,8 @@
             model.selectedProfileID = model.profiles.last?.id
             let rows = MacMenuPresentation(model: model).rows.filter { $0.indentation == 1 }
             #expect(rows.map(\.title) == [
-                "Interface: utun7", "Address: 10.8.0.2", "IPv6 Address: fd00:8::2", "DNS: 10.8.0.1, fd00:8::1",
-                "Endpoint: 203.0.113.7:51820", "MTU: 1420", "Handshake: 18 s ago",
-                "Download: 1.0 kB/s (3.0 kB)", "Upload: 100 B/s (300 B)", "Kill Switch: On",
+                "Kill Switch: On", "Endpoint: 203.0.113.7:51820", "Handshake: 18 s ago",
+                "Download: 1.0 kB/s (3.0 kB)", "Upload: 100 B/s (300 B)",
             ])
         }
 
@@ -143,7 +142,7 @@
         private func `activating shows the saved endpoint until a measured address arrives`(_ state: State) throws {
             let model = try shell(state)
             #expect(MacMenuPresentation(model: model).rows.filter { $0.indentation == 1 }.map(\.title) ==
-                ["Endpoint: saved.example:51820", "Waiting for the server to answer"])
+                ["Kill Switch: Off", "Endpoint: saved.example:51820", "Waiting for the server to answer"])
             try model.receiveStatistics(sample(model, at: 0, received: 0))
             #expect(MacMenuPresentation(model: model).rows.contains { $0.title == "Endpoint: 203.0.113.7:51820" })
             let empty = try shell(state)
@@ -157,9 +156,8 @@
             model.profiles[0].interface.dns = []
             model.profiles[0].interface.mtu = nil
             let rows = MacMenuPresentation(model: model).rows
-            #expect(!rows.contains { ["ipv6", "mtu"].contains($0.id) })
-            #expect(rows.contains { $0.title == "DNS: System resolver" })
-            #expect(rows.contains { $0.title == "Address: 10.8.0.2, 10.8.0.3" })
+            // Addresses, DNS and MTU are window values; the menu keeps a few measurements.
+            #expect(!rows.contains { $0.title.hasPrefix("DNS") || $0.title.hasPrefix("Address") || $0.title.hasPrefix("MTU") })
             #expect(rows.contains { $0.title == "Endpoint: Unavailable" })
             #expect(rows.contains { $0.title == "Download: Unavailable (Unavailable)" })
             #expect(!rows.contains { $0.title.contains("saved.example") })
@@ -169,7 +167,7 @@
             (SystemDNSRoute.tunnel, "DNS: System resolver, through the tunnel"),
             (.outsideTunnel, "DNS: System resolver, outside the tunnel"),
         ])
-        func `DNS-free menu details name the reported system resolver route`(_ route: SystemDNSRoute, _ want: String) throws {
+        func `DNS-free menu details leave the resolver route to the window`(_ route: SystemDNSRoute, _ want: String) throws {
             var dnsFree = try profile()
             dnsFree.interface.dns = []
             var status = TunnelStatus(phase: phase(.active), protection: .protected, transport: nil, health: .idle, recentEvents: [])
@@ -181,7 +179,7 @@
                 profiles: [dnsFree], status: status, now: date,
             )
             let rows = MacMenuPresentation(model: model).rows.filter { $0.indentation == 1 }
-            #expect(rows.filter { $0.id == "dns" }.map(\.title) == [want])
+            #expect(!rows.contains { $0.title == want || $0.title.hasPrefix("DNS") })
         }
 
         @Test func `refresh timer updates the open menu in place and stops on close`() throws {
@@ -197,7 +195,7 @@
             }, visibility: { visibility.append($0) }, perform: { _ in })
             controller.menuWillOpen(controller.menu)
             controller.menuWillOpen(controller.menu)
-            let item = try #require(controller.menu.items.first { $0.identifier?.rawValue == "download" })
+            let item = try #require(controller.menu.items.first { $0.identifier?.rawValue == "\(model.profiles[0].id.uuidString).download" })
             try model.receiveStatistics(sample(model, at: 0, received: 1000))
             try model.receiveStatistics(sample(model, at: 2, received: 5000))
             now = date.addingTimeInterval(2)

@@ -46,10 +46,13 @@ public struct WGEXMacApp: App {
                 MacAppCommands(model: model, kind: .exportAll)
             }
             CommandMenu(MacStrings.tunnelMenu) {
-                Button(model.shell.designPresentation.action.title) { Task { await model.shell.toggleActiveConnection() } }
+                // One resolved command names the tunnel, the wording, the help and the availability the shortcut runs on.
+                let command = model.shell.tunnelMenuCommand
+                Button(command.title) { Task { await model.shell.toggleActiveConnection() } }
                     .keyboardShortcut("c", modifiers: [.command, .shift])
-                    .disabled(!model.shell.canToggleActiveConnection)
-                    .wgexControl(.main, "connectionCommand", label: model.shell.designPresentation.action.title)
+                    .help(command.help ?? "")
+                    .disabled(!command.enabled)
+                    .wgexControl(.main, "connectionCommand", label: command.title)
             }
             CommandGroup(replacing: .appTermination) {
                 Button(MacStrings.quitWGEX) { model.shell.quit { NSApplication.shared.terminate(nil) } }
@@ -251,7 +254,8 @@ private struct MacAppCommands: View {
             Button(MacStrings.importTunnelsFromFile) {
                 show(.importTunnel); model.chooseImportFile()
             }
-            .keyboardShortcut("i")
+            // ⌘I is the standard Get Info command, so Import takes ⇧⌘I (as Photos does).
+            .keyboardShortcut("i", modifiers: [.command, .shift])
             .wgexControl(.main, "importCommand", label: MacStrings.importTunnelsFromFile)
         case .exportAll:
             Button(MacStrings.exportAllTunnels) { model.requestExportAll(); show(.manageTunnels) }
@@ -272,9 +276,9 @@ private struct MacCancelShortcut: View {
 
     var body: some View {
         if isKey, !model.shell.showsOnboarding, !model.importing, model.editor == nil, model.exportModel == nil,
-           model.shell.designPresentation.action == .cancel
+           model.shell.canCancelOperation
         {
-            Button(UserStrings.cancel) { Task { await model.shell.toggleActiveConnection() } }
+            Button(UserStrings.cancel) { Task { await model.shell.cancelOperation() } }
                 .keyboardShortcut(".", modifiers: .command)
                 .wgexControl(.main, "cancel", label: UserStrings.cancel)
                 .hidden()

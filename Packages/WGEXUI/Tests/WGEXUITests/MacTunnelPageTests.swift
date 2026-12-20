@@ -153,7 +153,8 @@
             let pending = page(model, 1).status
             #expect(pending.word == "Activating…")
             #expect(pending.detail == model.pendingActionText)
-            #expect(pending.buttonTitle == "Deactivate")
+            // The only thing this button can do for a start in flight is cancel it.
+            #expect(pending.buttonTitle == "Cancel")
             #expect(pending.buttonEnabled)
             #expect(page(model).status.detail == nil)
             #expect(model.sidebarState(cabin) == "Activating…")

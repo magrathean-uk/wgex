@@ -105,19 +105,24 @@
             }
             let ownsState = model.activeProfileID == nil || model.activeProfileID == profile.id || state == .unknown
             let showsApp = state != .inactive && ownsState
-            let activates = model.activeProfileID != profile.id && model.pendingAction != .connecting(profile.id)
             // DEC-088: a tunnel saved without an address or a server blocks only Activate; the page says why under the status row.
-            let canCancelStart = model.pendingAction == .connecting(profile.id)
-            let enabled = !model.hostGuarded && (activates
-                ? state != .unknown && !model.busy && model.pendingAction == nil && model.canActivate(profile)
-                : ((!model.busy && model.pendingAction == nil) || canCancelStart))
+            // The button runs the same effect as the menu row: one-off activate or deactivate, cancel for a start in flight, and
+            // disarm-and-deactivate for an armed running tunnel, each with its own wording.
+            let effect = model.tunnelEffect(profile)
+            let enabled = model.canRunTunnelEffect(profile)
+            let buttonTitle = switch effect {
+            case .activate: MacStrings.activate
+            case .deactivate: MacStrings.deactivate
+            case .cancelActivation: MacStrings.cancel
+            case .disableOnDemandAndDeactivate: MacStrings.disableOnDemandAndDeactivate
+            }
             return Status(
                 state: state,
                 word: state.word(now: model.now),
                 detail: detail,
                 reason: showsApp ? model.presentation.recoveryDetail : nil,
                 reporter: showsApp ? model.presentation.reporterDetail : nil,
-                buttonTitle: activates ? MacStrings.activate : MacStrings.deactivate,
+                buttonTitle: buttonTitle,
                 buttonEnabled: enabled,
                 extra: extra(model: model, state: state),
             )

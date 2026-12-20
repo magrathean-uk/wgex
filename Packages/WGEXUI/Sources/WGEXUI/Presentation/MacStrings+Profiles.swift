@@ -6,7 +6,6 @@ import WGEXCore
 /// Tunnel selection, empty states and peer endpoint summaries.
 public nonisolated extension MacStrings {
     /// Copy used in the Mac protection controls.
-    static let defaultTunnel = "Default tunnel"
     /// Copy used in the Mac protection controls.
     static let chooseATunnel = "Choose a tunnel"
     /// Shares the Core tunnels label with other platforms.

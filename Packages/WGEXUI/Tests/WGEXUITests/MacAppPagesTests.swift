@@ -38,7 +38,8 @@
         @Test func `page copy is exactly the SPEC wording`() {
             let expected: [(String, String)] = [
                 // General
-                (MacStrings.defaultTunnel, "Default tunnel"),
+                (MacStrings.selectedTunnel, "Selected tunnel"),
+                (MacStrings.notificationsNotYetAvailable, "Not yet available"),
                 (MacStrings.chooseATunnel, "Choose a tunnel"),
                 (MacStrings.showWGEXInTheDock, "Show WGEX in the Dock"),
                 (MacStrings.notifyMeWhenProtectionChanges, "Notify me when protection changes"),
@@ -119,20 +120,23 @@
                 #expect(!general.contains(marker))
             }
             #expect(general.contains("\"defaultTunnel\""))
-            #expect(general.contains("$model.selectedProfileID"))
+            #expect(general.contains("model.selectionBinding"))
+            #expect(!general.contains("$model.selectedProfileID"))
             #expect(general.contains("MacStrings.notificationDeliveryArrivesInA"))
+            // Deferred delivery is information only: no switch is bound to the stored preference.
+            #expect(!general.contains("Toggle(isOn: model.globalSetting"))
         }
 
         @Test func `each app-wide setting is a control on one app page only`() throws {
             let sources = try Self.pageFiles.map(page).joined()
-            for key in ["lockdown", "allowLAN", "captiveWindowSeconds", "notifications"] {
+            for key in ["lockdown", "allowLAN", "captiveWindowSeconds"] {
                 #expect(sources.components(separatedBy: "globalSetting(\\.\(key))").count == 2, "\(key)")
             }
             let protection = try page("MacProtectionPage.swift")
             for key in ["lockdown", "allowLAN", "captiveWindowSeconds"] {
                 #expect(protection.contains("globalSetting(\\.\(key))"))
             }
-            #expect(try page("MacGeneralPage.swift").contains("globalSetting(\\.notifications)"))
+            #expect(!sources.contains("globalSetting(\\.notifications)"))
             #expect(!sources.contains("revisitSetup"))
             #expect(!sources.contains("MacShellCopy.knownGaps"))
             #expect(!sources.contains("MacStrings.dns"))

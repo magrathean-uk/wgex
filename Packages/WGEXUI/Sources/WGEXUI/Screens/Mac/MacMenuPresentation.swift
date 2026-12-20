@@ -10,7 +10,7 @@
             case tunnel(UUID), signIn, endSignIn, open, manage, importFile, about, quit
         }
 
-        public struct Row {
+        public struct Row: Equatable {
             public let id: String
             public var title: String
             public var command: Command?
@@ -18,7 +18,12 @@
             public var checked = false
             public var indentation = 0
             public var separator = false
+            /// What the row does, or the full text of a shortened title; part of the row's identity when a click is rechecked.
+            public var help: String?
         }
+
+        /// Longest tunnel name or value the menu shows in full; the window and the row's help show the rest.
+        public static let titleLimit = 32
 
         public private(set) var rows: [Row] = []
 
@@ -43,22 +48,42 @@
                 action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)
             }
             divider("tunnels")
+            // One owner: the tunnel the daemon reports as running owns the tick and every measurement. A tunnel being switched
+            // to is only named on its own line, so it never shows the owner's counters or status.
+            let owner = model.activeProfileID
+            var destination: UUID?
+            if case let .connecting(id) = model.pendingAction, id != owner {
+                destination = id
+            }
             for profile in model.profiles {
-                let stopping = profile.id == model.activeProfileID || model.pendingAction == .connecting(profile.id)
-                let ticked = stopping && (unknown || verdict != .inactive && state != MacStrings.inactive)
+                let isOwner = profile.id == owner
+                let isDestination = profile.id == destination
+                let ticked = isOwner && (unknown || verdict != .inactive && state != MacStrings.inactive)
+                let incomplete = !isOwner && !isDestination && !model.canActivate(profile)
+                let name = MacStrings.menuShortened(profile.name, limit: Self.titleLimit)
+                let effectHelp = model.tunnelEffectHelp(profile)
                 rows.append(Row(
                     id: profile.id.uuidString,
-                    title: profile.name,
+                    title: name,
                     command: .tunnel(profile.id),
-                    enabled: !model.hostGuarded && (stopping
+                    enabled: !model.hostGuarded && !incomplete && (isOwner || isDestination
                         ? (available || model.pendingAction == .connecting(profile.id)) : (!unknown && available)),
                     checked: ticked,
+                    help: incomplete ? MacStrings.activationNeedsAddressAndServer
+                        : name == profile.name ? effectHelp : profile.name + "\n" + effectHelp,
                 ))
-                if ticked, verdict == .protected {
+                if incomplete {
+                    rows.append(Row(id: Self.rowID(profile, "needsEditing"), title: MacStrings.menuNeedsEditing, indentation: 1))
+                }
+                if isDestination {
+                    let title = owner == nil ? MacStrings.menuActivating(tunnel: name) : MacStrings.menuSwitching(to: name)
+                    rows.append(Row(id: Self.rowID(profile, "switching"), title: title, indentation: 1))
+                } else if ticked, verdict == .protected {
                     details(profile, model: model)
                 } else if ticked, verdict == .connecting || verdict == .reasserting {
-                    detail("endpoint", MacStrings.endpoint, MacLiveTunnelValues.pendingEndpoint(profile, sample: model.liveSample))
-                    rows.append(Row(id: "waiting", title: MacStrings.menuWaiting, indentation: 1))
+                    killSwitch(profile, model: model)
+                    detail(profile, "endpoint", MacStrings.endpoint, MacLiveTunnelValues.pendingEndpoint(profile, sample: model.liveSample))
+                    rows.append(Row(id: Self.rowID(profile, "waiting"), title: MacStrings.menuWaiting, indentation: 1))
                 }
             }
             divider("management")
@@ -69,6 +94,11 @@
             action("quit", MacStrings.quitWGEX, .quit)
         }
 
+        /// Detail rows belong to one tunnel: their identity says which, so an item never moves between tunnels' groups.
+        private static func rowID(_ profile: TunnelProfile, _ key: String) -> String {
+            "\(profile.id.uuidString).\(key)"
+        }
+
         private mutating func action(_ id: String, _ title: String, _ command: Command, enabled: Bool = true) {
             rows.append(Row(id: id, title: title, command: command, enabled: enabled))
         }
@@ -77,47 +107,40 @@
             rows.append(Row(id: id, title: "", separator: true))
         }
 
-        private mutating func detail(_ id: String, _ label: String, _ value: String) {
-            rows.append(Row(id: id, title: MacStrings.menuDetail(label, value), indentation: 1))
+        private mutating func detail(_ profile: TunnelProfile, _ key: String, _ label: String, _ value: String) {
+            let shown = MacStrings.menuShortened(value, limit: Self.titleLimit)
+            rows.append(Row(
+                id: Self.rowID(profile, key), title: MacStrings.menuDetail(label, shown), indentation: 1,
+                help: shown == value ? nil : value,
+            ))
         }
 
+        /// Whether traffic is blocked or leaking is the most important at-a-glance fact, so the owner always shows it.
+        private mutating func killSwitch(_ profile: TunnelProfile, model: MacShellModel) {
+            detail(profile, "killSwitch", MacStrings.menuKillSwitch, model.killSwitchWord(for: profile))
+        }
+
+        /// A few measurements of the owner. The kill switch comes first; addresses, DNS, MTU and the interface name are in the window.
         private mutating func details(_ profile: TunnelProfile, model: MacShellModel) {
             let sample = model.liveSample
-            detail("interface", MacStrings.menuInterface, sample?.interfaceName ?? MacStrings.unavailable)
-            let addresses = profile.interface.addresses
-            let v4 = addresses.filter { !$0.isIPv6 }.map(\.address)
-            let v6 = addresses.filter(\.isIPv6).map(\.address)
-            if !v4.isEmpty {
-                detail("address", MacStrings.menuAddress, v4.joined(separator: ", "))
-            }
-            if !v6.isEmpty {
-                detail("ipv6", MacStrings.menuIPv6Address, v6.joined(separator: ", "))
-            }
-            if !profile.interface.dns.isEmpty {
-                detail("dns", MacStrings.dns, profile.interface.dns.map(\.stringRepresentation).joined(separator: ", "))
-            } else {
-                detail("dns", MacStrings.dns, MacStrings.dnsRoute(model.status.systemDNSRoute))
-            }
+            killSwitch(profile, model: model)
             if profile.peers.contains(where: { $0.endpoint != nil }) || sample?.peers.contains(where: { $0.endpoint != nil }) == true {
-                detail("endpoint", MacStrings.endpoint, MacLiveTunnelValues.liveEndpoint(profile, sample: sample))
-            }
-            if let mtu = profile.interface.mtu {
-                detail("mtu", MacStrings.mtu, String(mtu))
+                detail(profile, "endpoint", MacStrings.endpoint, MacLiveTunnelValues.liveEndpoint(profile, sample: sample))
             }
             let handshake = MacLiveTunnelValues.handshake(sample)
-            detail("handshake", MacStrings.menuHandshake, handshake.map { UIFormat.ago($0, now: model.now) } ?? MacStrings.unavailable)
+            detail(
+                profile, "handshake", MacStrings.menuHandshake,
+                handshake.map { UIFormat.ago($0, now: model.now) } ?? MacStrings.unavailable,
+            )
             let rates = model.liveRates(sample)
             detail(
-                "download",
-                MacStrings.download,
+                profile, "download", MacStrings.download,
                 MacStrings.menuTransfer(rate: rates?.download, total: MacLiveTunnelValues.total(sample, received: true)),
             )
             detail(
-                "upload",
-                MacStrings.upload,
+                profile, "upload", MacStrings.upload,
                 MacStrings.menuTransfer(rate: rates?.upload, total: MacLiveTunnelValues.total(sample, received: false)),
             )
-            detail("killSwitch", MacStrings.menuKillSwitch, MacStrings.menuKillSwitchOn)
         }
     }
 #endif

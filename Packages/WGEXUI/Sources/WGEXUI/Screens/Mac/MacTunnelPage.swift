@@ -93,6 +93,7 @@
                     .wgexControl(.main, "action", label: status.buttonTitle)
                     .lineLimit(1)
                     .fixedSize()
+                    .help(model.tunnelEffectHelp(profile))
                     .disabled(!status.buttonEnabled)
             }
             .padding(.vertical, 4)
