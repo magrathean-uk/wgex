@@ -13,8 +13,10 @@
             case signIn(note: String)
             /// The sign-in window is open: offer to end it.
             case signInOpen
-            /// Unknown: lead to the Background Service page.
+            /// Unknown and the service does not answer: lead to the Background Service page.
             case serviceNotAnswering
+            /// Unknown although the service answers: what it reports cannot be verified; lead to the same page.
+            case serviceUnverified
         }
 
         public typealias Link = TunnelPageLink
@@ -99,7 +101,12 @@
         // MARK: Status
 
         private static func status(model: MacShellModel, profile: TunnelProfile, state: MacTunnelState) -> Status {
-            var detail = detailLine(model: model, state: state)
+            var detail = state.detailLine(
+                presentation: model.presentation,
+                // A session first seen already running has no observed start: the duration is left out, never shown as a
+                // placeholder (SPEC 2.5, #30).
+                runningFor: state == .active ? model.traffic.startedAt.map { connectedDuration($0, now: model.now) } : nil,
+            )
             if isPending(model, for: profile), let pending = model.pendingActionText {
                 detail = pending
             }
@@ -128,27 +135,14 @@
             )
         }
 
-        private static func detailLine(model: MacShellModel, state: MacTunnelState) -> String? {
-            switch state {
-            case .inactive: nil
-            case .active:
-                // A session first seen already running has no observed start: the line stays and says so (SPEC 2.5).
-                MacStrings.connectedForDuration(
-                    model.traffic.startedAt.map { connectedDuration($0, now: model.now) } ?? MacStrings.unavailable,
-                )
-            case .activating, .reconnecting: MacStrings.menuWaiting
-            case .blocked: MacStrings.trafficBlockedDetail
-            case .signInWindow: MacStrings.menuSignInOpen
-            case .notProtected, .unknown, .other: model.presentation.secondary
-            }
-        }
-
         private static func extra(model: MacShellModel, state: MacTunnelState) -> Extra? {
             switch state {
             case .blocked where model.showsCaptiveButton:
                 .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds)))
             case .signInWindow: .signInOpen
-            case .unknown: .serviceNotAnswering
+            case .unknown:
+                // Answering with unverified information is not the same as no answer (#30).
+                model.status.serviceResponding && !model.presentation.isStale ? .serviceUnverified : .serviceNotAnswering
             default: nil
             }
         }
@@ -181,15 +175,22 @@
 
         private static func traffic(model: MacShellModel, sample: TunnelStatistics?) -> Group {
             let rates = model.liveRates(sample)
+            // Without a fresh sample the last one of this run shows as stale, never as live or as zero (#44).
+            let old = sample == nil ? model.statistics.flatMap { $0.generation == model.status.phase.generation?.rawValue ? $0 : nil } : nil
             return Group(id: "traffic", title: MacStrings.trafficGroup, rows: [
-                Row("download", MacStrings.download, transfer(rates?.download, MacLiveTunnelValues.total(sample, received: true))),
-                Row("upload", MacStrings.upload, transfer(rates?.upload, MacLiveTunnelValues.total(sample, received: false))),
+                Row("download", MacStrings.download, transfer(rates?.download, MacLiveTunnelValues.total(sample, received: true), old, true, model.now)),
+                Row("upload", MacStrings.upload, transfer(rates?.upload, MacLiveTunnelValues.total(sample, received: false), old, false, model.now)),
                 TunnelPageRows.handshakeRow(sample, now: model.now),
             ])
         }
 
-        private static func transfer(_ rate: Double?, _ total: UInt64?) -> String {
-            guard rate != nil || total != nil else { return MacStrings.unavailable }
+        private static func transfer(_ rate: Double?, _ total: UInt64?, _ old: TunnelStatistics?, _ received: Bool, _ now: Date) -> String {
+            guard rate != nil || total != nil else {
+                if let old, let stale = MacLiveTunnelValues.total(old, received: received) {
+                    return UIFormat.staleBytes(stale, since: old.sampledAt, now: now)
+                }
+                return MacStrings.unavailable
+            }
             return MacStrings.rateAndTotal(
                 rate.map(UIFormat.rate) ?? MacStrings.unavailable,
                 total.map(UIFormat.bytes) ?? MacStrings.unavailable,

@@ -125,8 +125,9 @@
                         .wgexControl(.protection, "endCaptiveWindow", label: MacStrings.menuEndSignIn)
                         .lineLimit(1).fixedSize()
                         .disabled(model.busy)
-                case .serviceNotAnswering:
-                    Text(MacStrings.menuServiceUnavailable).lineLimit(1)
+                case .serviceNotAnswering, .serviceUnverified:
+                    Text(extra == .serviceUnverified ? PhaseStrings.serviceAnswersUnverified : MacStrings.menuServiceUnavailable)
+                        .lineLimit(2)
                     Spacer(minLength: 12)
                     Button(MacStrings.openBackgroundService) { model.windowSelection = .settings(.service) }
                         .buttonStyle(.macSecondary)
@@ -171,12 +172,14 @@
             Text(row.value)
                 .font(row.monospaced ? MacDesign.body.monospaced() : MacDesign.body)
                 .monospacedDigit()
-                .lineLimit(1)
+                .lineLimit(row.monospaced ? 1 : 2)
                 .truncationMode(.middle)
+                // The full value on hover for anything shortened or long; masked fields are never rows (#44).
+                .help(row.isInspectable ? row.inspection.joined(separator: "\n") : "")
         }
 
         private func copyButton(_ row: MacTunnelPagePresentation.Row) -> some View {
-            Button(MacStrings.copy) {
+            Button(row.copyActionTitle) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(row.copyValue, forType: .string)
             }
@@ -233,11 +236,11 @@
                     Section(title) {
                         ForEach(items, id: \.self) { item in
                             if identified {
-                                Text(item).monospacedDigit().lineLimit(1)
+                                Text(item).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                                     .contextMenu { copyButton(.init("item", title, item)) }
                                     .wgexAX(.main, "exclusion", label: item, item: item)
                             } else {
-                                Text(item).monospacedDigit().lineLimit(1)
+                                Text(item).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                                     .contextMenu { copyButton(.init("item", title, item)) }
                             }
                         }

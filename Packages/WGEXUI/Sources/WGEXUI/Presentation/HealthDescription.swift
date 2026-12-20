@@ -26,6 +26,18 @@ public nonisolated enum HealthDescription {
         }
     }
 
+    /// A health problem worded to sit beside any protection state ("The peer is not responding (…)"), not as a "Connected, …"
+    /// sentence. Nil when health needs no attention. Never says "Connected", so it cannot contradict a blocked or
+    /// unprotected verdict.
+    public static func attention(for health: TunnelHealth, now: Date) -> String? {
+        switch health.level {
+        case .healthy, .idle: nil
+        case .degraded: PhaseStrings.waitingForThePeer(handshakeClause(health.lastHandshake, now: now))
+        case .unresponsive: PhaseStrings.peerNotResponding(handshakeClause(health.lastHandshake, now: now))
+        case .offline: PhaseStrings.noNetworkAvailable
+        }
+    }
+
     /// Chip for the orb when health needs attention; nil when healthy or idle.
     public static func chip(for health: TunnelHealth) -> OrbChip? {
         switch health.level {
