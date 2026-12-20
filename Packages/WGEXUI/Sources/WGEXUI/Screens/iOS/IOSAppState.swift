@@ -65,12 +65,43 @@
         func deleteProfiles(at offsets: IndexSet) async
         func moveProfiles(from offsets: IndexSet, to destination: Int)
         func openEditor(_ profile: TunnelProfile) async
-        func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) throws
+        /// Saves an edit and returns only when the outcome is known: it throws `EditorSaveRejected` when the edit was not
+        /// saved and `EditorSaveUnconfirmed` when the wait ended before it could say. The editor stays dirty on a throw.
+        func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws
         func closeEditor()
         func savePreferences() async
+        /// Add and Activate while another tunnel runs: set until the person confirms or cancels the switch.
+        var switchRequest: IOSSwitchRequest? { get }
+        /// The saved and started results of the last Add and Activate, until dismissed.
+        var importOutcome: IOSImportOutcome? { get }
+        /// The running tunnel whose saved protection change waits for a restart.
+        var protectionRestartID: UUID? { get }
+        func restartTunnel(_ id: UUID) async
+        func confirmSwitch() async
+        func cancelSwitch()
+        func dismissImportOutcome()
+        /// Saves one tunnel's protection policy, whichever tunnel is selected or running. False when it was not saved.
+        func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
     }
 
     public extension IOSAppState {
+        var switchRequest: IOSSwitchRequest? { nil }
+        var importOutcome: IOSImportOutcome? { nil }
+        var protectionRestartID: UUID? { nil }
+        func restartTunnel(_: UUID) async {}
+        func confirmSwitch() async {}
+        func cancelSwitch() {}
+        func dismissImportOutcome() {}
+        func saveProtection(_: ProtectionPolicy, for _: UUID) async -> Bool { true }
+
+        /// The deletion routes share this: tunnels are deleted by identity, so a reordered or changed list deletes what was named.
+        func deleteProfiles(ids: [UUID]) async {
+            let offsets = IndexSet(profiles.enumerated().filter { ids.contains($0.element.id) }.map(\.offset))
+            if !offsets.isEmpty {
+                await deleteProfiles(at: offsets)
+            }
+        }
+
         /// The switch state: on while the tunnel is up or on its way up.
         func isTunnelOn(_ id: UUID) -> Bool {
             guard activeProfileID == id else { return false }

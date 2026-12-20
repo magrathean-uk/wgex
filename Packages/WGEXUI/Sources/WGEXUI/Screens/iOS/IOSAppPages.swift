@@ -78,24 +78,89 @@
 
     /// Protection (SPEC 8.2 where iOS has the setting): Force all traffic, Allow local network and DNS, each a control on
     /// this page only, then what WGEX cannot protect. iOS has no kill switch, Lockdown or sign-in window setting.
+    /// The page belongs to one tunnel, named at the top and fixed for as long as it is open: its draft is that tunnel's own
+    /// saved policy, so another tunnel running, or a change of the system's selection, never moves it. Save and Cancel
+    /// appear with the first edit; nothing is written before Save.
     public struct IOSProtectionPage<Model: IOSAppState>: View {
         private let model: Model
+        private let profileID: UUID?
+        @State private var draft: IOSProtectionDraft?
+        @State private var saving = false
         @State private var warning = false
+        /// Reports whether the draft has unsaved edits, so the window can ask before leaving the page.
+        private let onDirtyChange: ((Bool) -> Void)?
         @FocusState private var domainsFocused: Bool
         @Namespace private var transitions
 
+        /// Opens on the selected tunnel (else the first), fixed from then on.
         public init(model: Model) {
+            self.init(model: model, profileID: model.selectedProfileID ?? model.profiles.first?.id)
+        }
+
+        public init(model: Model, profileID: UUID?, onDirtyChange: ((Bool) -> Void)? = nil) {
             self.model = model
+            self.profileID = profileID
+            self.onDirtyChange = onDirtyChange
+            _draft = State(initialValue: model.profiles.first { $0.id == profileID }.map(IOSProtectionDraft.init))
         }
 
         public var body: some View {
+            Group {
+                if let current = draft {
+                    form(current)
+                } else {
+                    ContentUnavailableView(
+                        MacStrings.noTunnelsTitle,
+                        systemImage: "network",
+                        description: Text(PlatformStrings.addAConfigurationMadeForThisDevice),
+                    )
+                }
+            }
+            .navigationTitle(MacStrings.protection)
+            .navigationBarBackButtonHidden(draft?.isDirty == true)
+            .toolbar {
+                if draft?.isDirty == true {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(MacStrings.cancel) { draft?.revert() }
+                            .disabled(saving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(MacStrings.save) { save() }
+                            .disabled(saving || model.isBusy)
+                    }
+                }
+            }
+            .onChange(of: draft?.isDirty == true) { _, dirty in onDirtyChange?(dirty) }
+            .onDisappear { onDirtyChange?(false) }
+            // An unedited page follows its tunnel's saved policy (for example after the editor saved it).
+            .onChange(of: model.profiles.first { $0.id == profileID }?.protection) { _, _ in
+                if draft?.isDirty != true, let profile = model.profiles.first(where: { $0.id == profileID }) {
+                    draft = IOSProtectionDraft(profile: profile)
+                }
+            }
+        }
+
+        private func form(_ current: IOSProtectionDraft) -> some View {
             Form {
                 Section {
-                    Toggle(PlatformStrings.forceAllTraffic, isOn: Binding(get: { model.protection.ios.includeAllNetworks }, set: {
+                    LabeledContent(IOSSelectionStrings.protectionTunnel, value: current.profileName)
+                } footer: {
+                    VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
+                        Text(applyNote(current))
+                        if IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: current.profileID) {
+                            Button(IOSSelectionStrings.restartNow) {
+                                Task { await model.restartTunnel(current.profileID) }
+                            }
+                            .disabled(!IOSProtectionDecisions.restartEnabled(isBusy: model.isBusy))
+                        }
+                    }
+                }
+                Section {
+                    Toggle(PlatformStrings.forceAllTraffic, isOn: Binding(get: { draft?.includeAllNetworks ?? false }, set: {
                         if $0 {
                             warning = true
                         } else {
-                            model.protection.ios.includeAllNetworks = false
+                            draft?.includeAllNetworks = false
                         }
                     }))
                     .matchedTransitionSource(id: "force", in: transitions)
@@ -104,20 +169,19 @@
                     Text(PlatformStrings.forceAllTrafficNote)
                 }
                 Section {
-                    Toggle(MacStrings.allowLocalNetwork, isOn: Binding(get: { model.protection.ios.excludeLocalNetworks }, set: {
-                        model.protection.ios.excludeLocalNetworks = $0
+                    Toggle(MacStrings.allowLocalNetwork, isOn: Binding(get: { draft?.excludeLocalNetworks ?? false }, set: {
+                        draft?.excludeLocalNetworks = $0
                     }))
                     .accessibilityIdentifier("wgex.protection.allowLocalNetwork")
                 } footer: {
                     Text(MacStrings.allowLocalNetworkNote)
                 }
                 Section {
-                    dnsRow
-                    if case let .split(domains) = model.protection.dnsPolicy {
-                        TextField(EditorStrings.splitDomains, text: Binding(get: { domains.joined(separator: ", ") }, set: {
-                            model.protection.dnsPolicy = .split(
-                                $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
-                            )
+                    dnsRow(current)
+                    if case .split = current.dnsPolicy {
+                        // The text is kept as typed, so a trailing comma or space survives until the person finishes.
+                        TextField(EditorStrings.splitDomains, text: Binding(get: { draft?.splitText ?? "" }, set: {
+                            draft?.splitText = $0
                         }))
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
                         .focused($domainsFocused)
@@ -126,9 +190,12 @@
                         .iosRowTapArea { domainsFocused = true }
                     }
                 } footer: {
-                    if model.protection.dnsPolicy == .systemDefault {
+                    if current.dnsPolicy == .systemDefault {
                         Text(UserStrings.systemDNSWarning)
                     }
+                }
+                if let message = model.operationMessage {
+                    Section { Text(message).foregroundStyle(IOSDesign.textSecondary) }
                 }
                 Section(MacStrings.whatWGEXCannotProtect) {
                     Text(MacStrings.limitLocalNetwork).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
@@ -136,32 +203,54 @@
                 }
             }
             .formStyle(.iosCards)
-            .navigationTitle(MacStrings.protection)
-            .onDisappear { Task { await model.savePreferences() } }
+            .disabled(saving)
             .sheet(isPresented: $warning) {
                 WarningSheet(content: .forceAllTraffic, onConfirm: {
-                    model.protection.ios.includeAllNetworks = true; warning = false
+                    draft?.includeAllNetworks = true; warning = false
                 }, onCancel: { warning = false })
                     .modifier(ShellZoomTransition(id: "force", namespace: transitions))
             }
         }
 
+        /// Saved preferences are not the active state: a running tunnel keeps what it started with.
+        private func applyNote(_ current: IOSProtectionDraft) -> String {
+            model.protectionRestartID == current.profileID
+                ? IOSSelectionStrings.appliesAfterRestart(current.profileName)
+                : model.isTunnelOn(current.profileID)
+                ? IOSSelectionStrings.appliesNextStartRunning(current.profileName)
+                : IOSSelectionStrings.appliesNextStart(current.profileName)
+        }
+
+        private func save() {
+            guard let current = draft, !saving else { return }
+            saving = true
+            Task {
+                defer { saving = false }
+                if await model.saveProtection(current.committed, for: current.profileID),
+                   let profile = model.profiles.first(where: { $0.id == current.profileID })
+                {
+                    draft = IOSProtectionDraft(profile: profile)
+                }
+            }
+        }
+
         /// The DNS pop-up as a value row: the label on the left, the chosen policy on the right in textSecondary with an
         /// up-down glyph, and the whole row opens the menu of choices.
-        private var dnsRow: some View {
-            Menu {
+        private func dnsRow(_ current: IOSProtectionDraft) -> some View {
+            let name = dnsPolicyName(current)
+            return Menu {
                 Picker(PlatformStrings.dnsPolicy, selection: Binding(
-                    get: { model.protection.dnsPolicy },
-                    set: { model.protection.dnsPolicy = $0 },
+                    get: { draft?.dnsPolicy ?? .tunnelAll },
+                    set: { draft?.dnsPolicy = $0 },
                 )) {
                     Text(EditorStrings.tunnelDNS).tag(DNSPolicy.tunnelAll)
-                    Text(EditorStrings.splitDNS).tag(splitPolicy)
+                    Text(EditorStrings.splitDNS).tag(splitPolicy(current))
                     Text(EditorStrings.systemDNS).tag(DNSPolicy.systemDefault)
                 }
             } label: {
                 LabeledContent(PlatformStrings.dnsPolicy) {
                     HStack(spacing: IOSDesign.Space.micro * 2) {
-                        Text(dnsPolicyName)
+                        Text(name)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(IOSDesign.footer.weight(.semibold))
                             .foregroundStyle(IOSDesign.label3)
@@ -172,7 +261,7 @@
             .menuStyle(.button)
             .buttonStyle(.iosRowAction)
             .accessibilityLabel(Text(PlatformStrings.dnsPolicy))
-            .accessibilityValue(Text(dnsPolicyName))
+            .accessibilityValue(Text(name))
         }
 
         /// The split-domains field's height inside its card row's padding, so the field fills the 44 pt row.
@@ -180,17 +269,17 @@
             IOSDesignScale.minimumTouchHeight - 2 * IOSDesign.Space.rowVertical
         }
 
-        private var dnsPolicyName: String {
-            switch model.protection.dnsPolicy {
+        private func dnsPolicyName(_ current: IOSProtectionDraft) -> String {
+            switch current.dnsPolicy {
             case .tunnelAll: EditorStrings.tunnelDNS
             case .split: EditorStrings.splitDNS
             case .systemDefault: EditorStrings.systemDNS
             }
         }
 
-        private var splitPolicy: DNSPolicy {
-            if case .split = model.protection.dnsPolicy {
-                model.protection.dnsPolicy
+        private func splitPolicy(_ current: IOSProtectionDraft) -> DNSPolicy {
+            if case .split = current.dnsPolicy {
+                current.dnsPolicy
             } else {
                 .split([])
             }

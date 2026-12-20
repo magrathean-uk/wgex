@@ -36,7 +36,7 @@
             editor.iosOnDemand.cellular = false
             editor.iosOnDemand.wifi = false
             let packed = try editor.makeSecrets()
-            try model.saveEditor(editor.validatedProfile(), secrets: packed)
+            try await model.saveEditor(editor.validatedProfile(), secrets: packed)
             try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
             #expect(model.profiles.first { $0.id == home }?.onDemand == .off)
             #expect(model.profiles.first { $0.id == office }?.onDemand == .always(exceptSSIDs: []))
@@ -139,7 +139,7 @@
             let packed = try editor.makeSecrets()
             var expected = try SecretBytes(zeroedCount: 32)
             try packed.withKey(reference) { key in expected.withUnsafeMutableBytes { $0.copyMemory(from: key) } }
-            try model.saveEditor(submitted, secrets: packed)
+            try await model.saveEditor(submitted, secrets: packed)
             try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
             #expect(model.operationMessage == nil)
 
@@ -317,7 +317,7 @@
         /// Deliberately uses the production form callback, including its snapshot and unstructured commit task.
         private func save(_ editor: ProfileEditorModel, in model: AppModel) async throws {
             let packed = try editor.makeSecrets()
-            try model.saveEditor(editor.validatedProfile(), secrets: packed)
+            try await model.saveEditor(editor.validatedProfile(), secrets: packed)
             try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
         }
 

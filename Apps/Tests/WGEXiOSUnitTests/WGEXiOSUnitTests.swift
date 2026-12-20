@@ -8,6 +8,7 @@ import Testing
 @testable import WGEX
 import WGEXCore
 import WGEXProfileStore
+import WGEXUI
 
 @MainActor
 private struct WGEXiOSUnitTests {
@@ -129,7 +130,7 @@ private struct WGEXiOSUnitTests {
             var renamed = try editor.validatedProfile()
             renamed.name = name
             let held = await rig.gate.waiting
-            let edit = Task { await model.commitEdit(renamed, model: editor) }
+            let edit = Task { _ = await model.commitEdit(renamed, model: editor) }
             try await TunnelListSupport.eventually { await rig.gate.waiting == held + 1 }
             #expect(model.applyingProfileID == home.id)
             return edit
@@ -187,7 +188,7 @@ private struct WGEXiOSUnitTests {
             await rig.gate.release(throwing: NEManagerClient.reconnectFailure)
             await edit.value
             #expect(model.applyingProfileID == nil)
-            #expect(model.operationMessage == "The edited tunnel could not reconnect. Retry.")
+            #expect(model.operationMessage == IOSEditFeedback.reconnectFailed("Home"))
             #expect(model.profiles.first?.name == "Home")
             await finish(rig)
         }
@@ -200,12 +201,22 @@ private struct WGEXiOSUnitTests {
             let edit = try await editRunning(rig)
             try await move(rig, to: .idle)
             try await TunnelListSupport.until { model.applyingProfileID == nil }
-            let unconfirmed = "Applying changes could not be confirmed. Check the tunnel status and retry."
+            let unconfirmed = IOSEditFeedback.unconfirmed("Home")
             #expect(model.operationMessage == unconfirmed)
+            // Only the progress ended: the edit is still in flight, so nothing else may write.
+            #expect(model.isBusy)
+            let home = try #require(model.profiles.first).id
+            #expect(await !model.saveProtection(ProtectionPolicy(ipv6Policy: .tunnel), for: home))
+            #expect(model.operationMessage == IOSEditFeedback.busy)
+            await model.deleteProfiles(at: IndexSet(integer: 0))
+            #expect(model.profiles.count == 1)
+            #expect(model.operationMessage?.contains("could not be deleted") == true)
             await rig.gate.release()
             await edit.value
+            #expect(!model.isBusy)
             #expect(model.applyingProfileID == nil)
-            #expect(model.operationMessage == unconfirmed)
+            // The late result is reported too, naming the tunnel and that the edit was saved.
+            #expect(model.operationMessage == IOSEditFeedback.savedAfterWaiting("Home renamed"))
             await finish(rig)
         }
 
@@ -221,7 +232,7 @@ private struct WGEXiOSUnitTests {
             external.activeProfileID = office
             rig.fake.publish(external)
             try await TunnelListSupport.until { model.applyingProfileID == nil }
-            let interrupted = "Applying changes was interrupted. Check the tunnel status and retry."
+            let interrupted = IOSEditFeedback.interrupted("Home")
             #expect(model.operationMessage == interrupted)
             #expect(model.isTunnelOn(office))
             // The backend's install ends as cancelled afterwards; the outcome already shown stays.
@@ -240,7 +251,103 @@ private struct WGEXiOSUnitTests {
             await rig.gate.release(throwing: TunnelError.cancelled)
             await edit.value
             #expect(model.applyingProfileID == nil)
-            #expect(model.operationMessage == "Applying changes was interrupted. Check the tunnel status and retry.")
+            #expect(model.operationMessage == IOSEditFeedback.interrupted("Home"))
+            await finish(rig)
+        }
+
+        @Test
+        func `a failure names the tunnel by its list name and a repository rollback says not saved`() {
+            // Not saved: the list still shows the old name, so the message uses it.
+            #expect(AppModel.editFailureMessage(for: TunnelError.cancelled, name: "Home", rolledBack: false) == IOSEditFeedback.interrupted("Home"))
+            #expect(AppModel.editFailureMessage(for: TunnelError.timedOut, name: "Home", rolledBack: false) == IOSEditFeedback.unconfirmed("Home"))
+            // The repository rolls back every error, so a cancelled or timed-out install is a known "not saved".
+            let notSaved = IOSEditFeedback.notSavedAfterWaiting("Home", reason: IOSEditFeedback.rolledBack)
+            #expect(AppModel.editFailureMessage(for: TunnelError.cancelled, name: "Home", rolledBack: true) == notSaved)
+            #expect(AppModel.editFailureMessage(for: CancellationError(), name: "Home", rolledBack: true) == notSaved)
+            #expect(AppModel.editFailureMessage(for: TunnelError.timedOut, name: "Home", rolledBack: true) == notSaved)
+            // A reconnect failure and plain rejections keep their own text on either path.
+            #expect(AppModel.editFailureMessage(for: NEManagerClient.reconnectFailure, name: "Home", rolledBack: true) == IOSEditFeedback.reconnectFailed("Home"))
+            #expect(AppModel.editFailureMessage(for: TunnelError.backendUnavailable, name: "Home", rolledBack: true) == IOSEditFeedback.notSaved("Home"))
+            #expect(AppModel.editFailureMessage(for: TunnelError.backendUnavailable, name: "Home", rolledBack: false) == IOSEditFeedback.notSaved("Home"))
+        }
+
+        @Test
+        func `a late rejection after the deadline reports that the edit was not saved`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            model.applyDeadline = .milliseconds(300)
+            let edit = try await editRunning(rig)
+            try await TunnelListSupport.until { model.applyingProfileID == nil }
+            #expect(model.operationMessage == IOSEditFeedback.unconfirmed("Home"))
+            await rig.gate.release(throwing: TunnelError.backendUnavailable)
+            await edit.value
+            #expect(!model.isBusy)
+            #expect(model.operationMessage == IOSEditFeedback.notSaved("Home"))
+            #expect(model.profiles.first?.name == "Home")
+            await finish(rig)
+        }
+
+        @Test
+        func `a late cancellation after the deadline keeps the unconfirmed message`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            model.applyDeadline = .milliseconds(300)
+            let edit = try await editRunning(rig)
+            try await TunnelListSupport.until { model.applyingProfileID == nil }
+            await rig.gate.release(throwing: TunnelError.cancelled)
+            await edit.value
+            #expect(!model.isBusy)
+            #expect(model.operationMessage == IOSEditFeedback.unconfirmed("Home"))
+            await finish(rig)
+        }
+
+        @Test
+        func `a protection change on a running tunnel waits for a restart, which installs and starts it again`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            let home = try #require(model.profiles.first).id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.status.phase == .active(Generation(rawValue: 1)) }
+            #expect(await model.saveProtection(ProtectionPolicy(ipv6Policy: .tunnel), for: home))
+            #expect(model.protectionRestartID == home)
+            await rig.gate.open()
+            await model.restartTunnel(home)
+            #expect(model.protectionRestartID == nil)
+            #expect(model.operationMessage == nil)
+            #expect(!model.isBusy)
+            let calls = rig.fake.calls
+            #expect(calls.contains(.stop(home)))
+            #expect(calls.filter { $0 == .start(home, transport: nil) }.count == 2)
+            await finish(rig)
+        }
+
+        @Test
+        func `a restart that cannot stop the tunnel says so and keeps the restart offer`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            let home = try #require(model.profiles.first).id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.status.phase == .active(Generation(rawValue: 1)) }
+            #expect(await model.saveProtection(ProtectionPolicy(ipv6Policy: .tunnel), for: home))
+            rig.fake.faults.arm("stop", error: TunnelError.backendUnavailable)
+            await model.restartTunnel(home)
+            #expect(model.operationMessage == IOSEditFeedback.restartFailed("Home"))
+            #expect(model.protectionRestartID == home)
+            #expect(!model.isBusy)
+            await finish(rig)
+        }
+
+        @Test
+        func `a restart is refused while another change is in progress`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            let home = try #require(model.profiles.first).id
+            let edit = try await editRunning(rig)
+            #expect(model.isBusy)
+            await model.restartTunnel(home)
+            #expect(model.operationMessage == IOSEditFeedback.busy)
+            await rig.gate.release()
+            await edit.value
             await finish(rig)
         }
 

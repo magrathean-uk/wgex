@@ -75,23 +75,19 @@ internal extension AppModel {
         try shellData.write(to: container.appendingPathComponent("ios-shell.json"), options: .atomic)
     }
 
-    static func applyMessage(for error: any Error) -> String {
+    /// The message for a save that threw, naming the tunnel and whether the edit was saved.
+    static func applyMessage(for error: any Error, name: String) -> String {
         switch error {
         case let error as TunnelError where error == NEManagerClient.reconnectFailure:
-            reconnectFailedMessage
+            IOSEditFeedback.reconnectFailed(name)
         case TunnelError.cancelled, is CancellationError:
-            applyInterruptedMessage
+            IOSEditFeedback.interrupted(name)
         case TunnelError.timedOut:
-            applyUnconfirmedMessage
+            IOSEditFeedback.unconfirmed(name)
         default:
-            editSaveFailedMessage
+            IOSEditFeedback.notSaved(name)
         }
     }
-
-    static let reconnectFailedMessage = "The edited tunnel could not reconnect. Retry."
-    static let applyInterruptedMessage = "Applying changes was interrupted. Check the tunnel status and retry."
-    static let applyUnconfirmedMessage = "Applying changes could not be confirmed. Check the tunnel status and retry."
-    static let editSaveFailedMessage = "Profile edits could not be saved. Reopen the editor to try again."
 
     static let onDemandFailedMessage = "On-demand could not be updated for this tunnel. Save it again to retry."
 

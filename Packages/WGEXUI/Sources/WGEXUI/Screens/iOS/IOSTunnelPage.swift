@@ -12,7 +12,7 @@
         private let model: Model
         private let profileID: UUID
         @State private var editing = false
-        @State private var confirmingDelete = false
+        @State private var deletion: IOSDeletionRequest?
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.dismiss) private var dismiss
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -37,18 +37,23 @@
                                 .accessibilityIdentifier("wgex.tunnel.edit")
                         }
                     }
-                    .alert(MacStrings.deleteTunnelTitle(profile.name), isPresented: $confirmingDelete) {
-                        Button(MacStrings.deleteAction, role: .destructive) { delete() }
-                        Button(MacStrings.cancel, role: .cancel) {}
-                    } message: {
-                        Text(model.isTunnelOn(profileID) ? MacStrings.tunnelWillBeDeactivatedFirst(profile.name) : MacStrings
-                            .deleteCannotBeUndone)
+                    // The same named decision as the list's swipe and editing routes.
+                    .iosDeleteDecision(model: model, request: $deletion) {
+                        if !model.profiles.contains(where: { $0.id == profileID }) {
+                            dismiss()
+                        }
                     }
-                } else {
+                } else if model.profiles.isEmpty {
                     ContentUnavailableView(
                         MacStrings.noTunnelsTitle,
                         systemImage: "network",
                         description: Text(PlatformStrings.addAConfigurationMadeForThisDevice),
+                    )
+                } else {
+                    ContentUnavailableView(
+                        IOSSelectionStrings.chooseTitle,
+                        systemImage: "network",
+                        description: Text(IOSSelectionStrings.chooseDescription),
                     )
                 }
             }
@@ -69,7 +74,8 @@
                 activeProfileID: model.activeProfileID,
                 userInitiated: model.userInitiated,
                 statistics: sample,
-                protection: model.protection,
+                // The tunnel's own saved policy, never the shared one, which follows whichever tunnel runs.
+                protection: profile.protection,
                 device: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone,
                 now: now,
             )
@@ -88,7 +94,7 @@
                     }
                 }
                 Section {
-                    Button(role: .destructive) { confirmingDelete = true } label: {
+                    Button(role: .destructive) { requestDelete(profile) } label: {
                         Text(MacStrings.deleteTunnel).frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.iosDestructive)
@@ -138,7 +144,7 @@
                     .buttonStyle(.iosRowLink)
                     .contextMenu { copyButton(row) }
             case .protectionPage:
-                NavigationLink { IOSProtectionPage(model: model) } label: { labelled(row) }
+                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { labelled(row) }
                     .buttonStyle(.iosRowLink)
             case .onDemand:
                 NavigationLink {
@@ -174,13 +180,8 @@
             }
         }
 
-        private func delete() {
-            Task {
-                await model.deleteProfile(profileID)
-                if !model.profiles.contains(where: { $0.id == profileID }) {
-                    dismiss()
-                }
-            }
+        private func requestDelete(_ profile: TunnelProfile) {
+            deletion = IOSDeletionRequest(profiles: [profile], runningIDs: model.isTunnelOn(profile.id) ? [profile.id] : [])
         }
     }
 
@@ -252,7 +253,8 @@
                             let installed = model.profiles.first { $0.id == editor.sourceProfile.id }
                             ProfileEditorForm(
                                 model: editor,
-                                onSave: { profile, secrets in try model.saveEditor(profile, secrets: secrets) },
+                                // The draft is marked saved only when this returns; a throw keeps it dirty with its reason.
+                                onSave: { profile, secrets in try await model.saveEditor(profile, secrets: secrets) },
                                 onCancel: { isPresented = false },
                                 connectedNetwork: installed != nil ? model.connectedNetwork : nil,
                                 title: installed.map { MacStrings.editTunnelTitle($0.name) } ?? MacStrings.newTunnelTitle,
@@ -260,12 +262,14 @@
                             .disabled(model.isBusy)
                             .interactiveDismissDisabled(model.isBusy)
                             .safeAreaInset(edge: .bottom) {
-                                if model.applyingProfileID != nil {
+                                if editor.saveStage.isWorking || model.applyingProfileID != nil {
                                     HStack(spacing: IOSDesign.Space.medium) {
                                         ProgressView()
-                                        Text(PlatformStrings.applyingChanges)
+                                        Text(editor.saveStage.message ?? PlatformStrings.applyingChanges)
                                     }
                                     .font(.footnote).padding().background(.background)
+                                } else if let stage = editor.saveStage.message {
+                                    Text(stage).font(.footnote).padding().background(.background)
                                 } else if let message = model.operationMessage {
                                     Text(message).font(.footnote).padding().background(.background)
                                 }

@@ -26,6 +26,12 @@
         @State private var adding: AddRequest?
         @State private var editing = false
         @State private var chosenFirst = false
+        /// The last tunnel the window showed: Settings > Protection names it on entry and edits it, not whichever tunnel runs.
+        @State private var lastTunnel: UUID?
+        /// The tunnel Settings > Protection was opened for; fixed until the page is opened again.
+        @State private var protectionTarget: UUID?
+        @State private var protectionDirty = false
+        @State private var pendingSelection: IOSPage??
         @Environment(\.horizontalSizeClass) private var sizeClass
 
         public init(model: Model, @ViewBuilder debug: @escaping () -> Debug) {
@@ -35,7 +41,7 @@
 
         public var body: some View {
             NavigationSplitView(preferredCompactColumn: $column) {
-                IOSHomeList(model: model, selection: $selection, marksSelection: sizeClass == .regular) { add(.review) }
+                IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
                     .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
             } detail: {
                 NavigationStack { page(selection) }
@@ -54,13 +60,51 @@
                     add(.review)
                 }
             }
-            .onChange(of: model.profiles.map(\.id), initial: true) { _, ids in
-                if case let .tunnel(id) = selection, !ids.contains(id) {
-                    selection = nil
+            .alert(
+                "Discard Protection Changes?",
+                isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
+            ) {
+                Button(MacStrings.discardChangesAction, role: .destructive) {
+                    if let next = pendingSelection {
+                        protectionDirty = false
+                        selection = next
+                    }
+                    pendingSelection = nil
                 }
+                Button(MacStrings.keepEditingAction, role: .cancel) { pendingSelection = nil }
+            } message: {
+                Text("The unsaved protection changes will be lost.")
+            }
+            .onChange(of: selection) { _, page in
+                if case let .tunnel(id) = page {
+                    lastTunnel = id
+                }
+                if page == .protection {
+                    protectionTarget = currentProtectionTarget
+                }
+            }
+            .onChange(of: model.profiles.map(\.id), initial: true) { old, ids in
+                recoverSelection(old: old, new: ids)
                 chooseFirstPage(ids)
             }
             .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
+        }
+
+        /// The last tunnel shown, else the selection, else the first; read once when Protection opens.
+        private var currentProtectionTarget: UUID? {
+            [lastTunnel, model.selectedProfileID].compactMap(\.self).first { id in model.profiles.contains { $0.id == id } }
+                ?? model.profiles.first?.id
+        }
+
+        /// A tap in the list never discards a dirty protection draft without asking.
+        private var guardedSelection: Binding<IOSPage?> {
+            Binding(get: { selection }, set: { next in
+                if IOSProtectionDecisions.navigation(dirty: protectionDirty, onProtection: selection == .protection, leavesProtection: next != .protection) == .askToDiscard {
+                    pendingSelection = .some(next)
+                } else {
+                    selection = next
+                }
+            })
         }
 
         @ViewBuilder private func page(_ page: IOSPage?) -> some View {
@@ -72,10 +116,13 @@
                         ToolbarItem { NavigationLink("Debug", destination: debug) }
                     }
                 }
-            case .protection: IOSProtectionPage(model: model)
+            case .protection:
+                let target = protectionTarget ?? currentProtectionTarget
+                IOSProtectionPage(model: model, profileID: target) { protectionDirty = $0 }.id(target)
             case .log: IOSLogScreen(model: model)
             case .about: IOSAboutPage(engineVersion: model.engineVersion)
-            case nil:
+            case nil where model.profiles.isEmpty:
+                // The genuine empty state: only an empty list shows it.
                 ContentUnavailableView {
                     Label(MacStrings.noTunnelsTitle, systemImage: "network")
                 } description: {
@@ -83,6 +130,12 @@
                 } actions: {
                     Button(MacStrings.addTunnel) { add(.review) }
                 }
+            case nil:
+                ContentUnavailableView(
+                    IOSSelectionStrings.chooseTitle,
+                    systemImage: "network",
+                    description: Text(IOSSelectionStrings.chooseDescription),
+                )
             }
         }
 
@@ -91,6 +144,18 @@
             guard sizeClass == .regular, !chosenFirst, selection == nil, let first = model.activeProfileID ?? ids.first else { return }
             chosenFirst = true
             selection = .tunnel(first)
+        }
+
+        /// A removed selection moves to the row that took its place on iPad, or invites a choice; compact width returns to
+        /// the list. Only an empty list ends up with the empty state.
+        private func recoverSelection(old: [UUID], new ids: [UUID]) {
+            guard case let .tunnel(removed) = selection, !ids.contains(removed) else { return }
+            if sizeClass == .regular, let next = IOSSelectionRecovery.replacement(removed: removed, oldIDs: old, newIDs: ids) {
+                selection = .tunnel(next)
+            } else {
+                selection = nil
+                column = .sidebar
+            }
         }
 
         private func add(_ source: IOSImportSource) {
@@ -126,6 +191,7 @@
         /// True where the list stays beside the page (iPad). Read from the window: the sidebar column itself is compact.
         let marksSelection: Bool
         let add: () -> Void
+        @State private var deletion: IOSDeletionRequest?
         @Environment(\.dynamicTypeSize) private var typeSize
 
         private let settingsPages: [(page: IOSPage, title: String)] = [
@@ -142,6 +208,14 @@
             .iosCardList()
             .navigationTitle(MacStrings.appName)
             .toolbar { ToolbarItem { EditButton() } }
+            // Swipe and list editing present the same named decision as the detail page's Delete Tunnel.
+            .iosDeleteDecision(model: model, request: $deletion)
+        }
+
+        private func requestDelete(at offsets: IndexSet) {
+            let named = offsets.compactMap { model.profiles.indices.contains($0) ? model.profiles[$0] : nil }
+            guard !named.isEmpty else { return }
+            deletion = IOSDeletionRequest(profiles: named, runningIDs: Set(named.map(\.id).filter { model.isTunnelOn($0) }))
         }
 
         /// The sidebar's open page is marked only where the list stays beside the page (iPad).
@@ -163,7 +237,7 @@
                             selected: isSelected(.tunnel(profile.id)),
                         )
                 }
-                .onDelete { offsets in Task { await model.deleteProfiles(at: offsets) } }
+                .onDelete { requestDelete(at: $0) }
                 .onMove { model.moveProfiles(from: $0, to: $1) }
             } header: {
                 IOSFirstScreenHeading(MacStrings.tunnels).iosListHeader()

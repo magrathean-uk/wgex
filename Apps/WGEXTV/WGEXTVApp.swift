@@ -114,12 +114,14 @@ private struct TVRootView: View {
         })) {
             NavigationStack {
                 if let editor = model.editor {
+                    // Staging only copies the keys; the editor stays dirty until the awaited commit has persisted.
                     ProfileEditorForm(model: editor, onSave: { profile, keys in
                         try model.stageImport(profile, keys: keys, connect: false, applyDefaults: false)
-                        saveRevision += 1
+                        guard await model.finishStagedImport() else {
+                            throw EditorSaveRejected(message: model.message ?? "The profile could not be saved. Review it and try again.")
+                        }
                     }, onCancel: { model.editor = nil })
                         .focusSection()
-                        .task(id: saveRevision) { _ = await model.finishStagedImport() }
                 }
             }
         }

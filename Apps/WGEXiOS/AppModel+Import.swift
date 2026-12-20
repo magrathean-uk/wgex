@@ -107,12 +107,18 @@ internal extension AppModel {
         } catch { operationMessage = IOSImportMessage.badArchive }
     }
 
+    /// What a new tunnel starts with: the onboarding choice before any tunnel exists, otherwise the default. The shared
+    /// `protection` mirrors the selected tunnel, so copying it would hand that tunnel's policy to the new one.
+    private var newTunnelProtection: ProtectionPolicy {
+        profiles.isEmpty ? protection : ProtectionPolicy(ipv6Policy: .tunnel)
+    }
+
     /// An empty editor with a generated key pair; the first save adds the profile.
     func createFromScratch() {
         beginImport()
         var profile = TunnelProfile(name: "New tunnel")
         profile.onDemand = onDemand
-        profile.protection = protection
+        profile.protection = newTunnelProtection
         let model = ProfileEditorModel(profile: profile, featureFlags: featureFlags, isScratch: true)
         model.generateKeypair()
         guard !model.actionFailed else { operationMessage = "A key pair could not be generated. Try again."; return }
@@ -147,6 +153,8 @@ internal extension AppModel {
     }
 
     func cancelImport() {
+        cancelSwitch()
+        importOutcome = nil
         reviewQueue = []
         importDiagnostics = []
         operationMessage = nil
@@ -165,6 +173,12 @@ internal extension AppModel {
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
         let prepared = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+        // Add and Activate replaces a running connection only after the person has been told which one.
+        if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
+            stagedSwitch = prepared
+            switchRequest = IOSSwitchRequest(runningName: current.name, incomingName: profile.name)
+            return
+        }
         Task { await commitImport(prepared, connect: connect) }
     }
 
@@ -191,6 +205,8 @@ internal extension AppModel {
     }
 
     private func beginImport() {
+        cancelSwitch()
+        importOutcome = nil
         reviewQueue = []
         importDiagnostics = []
         operationMessage = nil
@@ -211,7 +227,7 @@ internal extension AppModel {
             let parsed = try parseWgQuick(&bytes, name: name)
             var profile = parsed.profile
             profile.onDemand = onDemand
-            profile.protection = protection
+            profile.protection = newTunnelProtection
             if !profile.interface.addresses.contains(where: \.isIPv6) {
                 profile.protection.ipv6Policy = .blockOutside
             }
