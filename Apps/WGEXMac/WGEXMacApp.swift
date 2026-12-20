@@ -160,14 +160,9 @@ private struct MacMainScene: View {
             }
         })) {
             if let export = model.exportModel {
+                // ExportSheet carries the one Done; dismissing the sheet calls `closeExport` through the binding above.
                 NavigationStack { ExportSheet(model: export) }
                     .frame(width: 520, height: 460)
-                    .toolbar { Button(MacStrings.done, action: model.closeExport).wgexControl(
-                        .export,
-                        "closeSheet",
-                        label: MacStrings.done,
-                    )
-                    }
             }
         }
     }

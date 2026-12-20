@@ -100,7 +100,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .events, id: "wgex.events.timeline", requiredAtLaunch: false),
         Entry(screen: .events, id: "wgex.events.timelineEvent", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.cancel", requiredAtLaunch: false),
-        Entry(screen: .export, id: "wgex.export.closeSheet", requiredAtLaunch: false),
+        Entry(screen: .export, id: "wgex.export.outcome", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.confirm", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.confirmAll", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.done", requiredAtLaunch: false),

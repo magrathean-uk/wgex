@@ -12,10 +12,22 @@
     public struct IOSLogScreen<Model: IOSAppState>: View {
         private let model: Model
         @State private var showsRaw = false
+        @State private var eventsFollow = HistoryFollow()
+        @State private var rawFollow = HistoryFollow()
         @Environment(\.dynamicTypeSize) private var typeSize
 
         public init(model: Model) {
             self.model = model
+        }
+
+        private var eventsToken: Int {
+            lines.last?.id ?? 0
+        }
+
+        /// A cheap stand-in for "the raw text changed"; the text is only read while Raw is open.
+        private var rawToken: String {
+            let text = model.logText
+            return "\(text.utf8.count)|\(text.suffix(64))"
         }
 
         private var lines: [TunnelEventLines.Line] {
@@ -27,16 +39,25 @@
                 List {
                     Section { logRows }
                     Section {} footer: {
-                        Text(PlatformStrings.logFooterIOS)
-                            .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                            .iosListHeader()
-                            .id("latest")
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(PlatformStrings.logFooterIOS)
+                            Text(HistoryCopy.note(raw: showsRaw))
+                        }
+                        .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        .iosListHeader()
+                        .id("latest")
                     }
                 }
                 .iosCardList()
-                .onChange(of: model.logText, initial: true) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
-                .onChange(of: model.status.recentEvents) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
-                .onChange(of: showsRaw) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                // Only the open representation moves the page: a change to the hidden one is neither read nor scrolled to.
+                .historyFollowing(
+                    showsRaw ? $rawFollow : $eventsFollow, proxy: proxy, endID: "latest",
+                    token: showsRaw ? AnyHashable(rawToken) : AnyHashable(eventsToken),
+                )
+                .onChange(of: showsRaw) { _, raw in
+                    if raw { rawFollow.reset() } else { eventsFollow.reset() }
+                    proxy.scrollTo("latest", anchor: .bottom)
+                }
             }
             .navigationTitle(MacStrings.rawLog)
             .toolbar {

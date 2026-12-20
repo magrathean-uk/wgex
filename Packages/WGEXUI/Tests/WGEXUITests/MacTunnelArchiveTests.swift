@@ -69,7 +69,11 @@
             defer { try? FileManager.default.removeItem(at: harness.root) }
             let destination = harness.out.appendingPathComponent("all")
             #expect(await harness.app.exportAll(to: destination))
-            #expect(harness.app.exportAllMessage == nil)
+            // Success is a positive, named outcome, not silence; it says what was written and that keys are inside.
+            #expect(harness.app.exportAllOutcome == .archiveSaved(tunnels: 3, name: "all.zip"))
+            #expect(harness.app.exportAllMessage == "Saved 3 tunnels to all.zip. The archive contains private keys.")
+            harness.app.exportAllMessage = nil
+            #expect(harness.app.exportAllOutcome == nil)
             #expect(!harness.app.exportAllRunning)
             let written = harness.out.appendingPathComponent("all.zip")
             let data = try Data(contentsOf: written)
@@ -154,7 +158,7 @@
             defer { try? FileManager.default.removeItem(at: harness.root) }
             let destination = harness.out.appendingPathComponent("sixty-five.zip")
             #expect(await harness.app.exportAll(to: destination))
-            #expect(harness.app.exportAllMessage == nil)
+            #expect(harness.app.exportAllOutcome?.isFailure == false)
             let read = try MacImportSources.archive(Data(contentsOf: destination))
             #expect(read.count == 65)
             #expect(read.map(\.0) == entries.map(\.0))
@@ -184,9 +188,10 @@
             let missing = harness.out.appendingPathComponent("no-such-directory/x.zip")
             #expect(await !harness.app.exportAll(to: missing))
             #expect(harness.app.exportAllMessage == MacStrings.theConfigurationCouldNotBe)
+            #expect(harness.app.exportAllOutcome == .failed(.generic))
             #expect(!harness.app.exportAllRunning)
             #expect(await harness.app.exportAll(to: harness.out.appendingPathComponent("x.zip")))
-            #expect(harness.app.exportAllMessage == nil)
+            #expect(harness.app.exportAllOutcome?.isFailure == false)
         }
 
         @Test func `export all asks for the key warning only when tunnels exist`() async throws {
