@@ -66,6 +66,24 @@ build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild a
   set -e
   xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}" || return
   echo "build: $scheme -> $(derived_data)/Build/Products/$products"
+  assert_engine_revision "$(derived_data)/Build/Products/$products/WGEX.app"
+}
+
+# The About pages read WGEXEngineRevision from the built app; an empty or unexpanded value fails the build.
+assert_engine_revision() { # assert_engine_revision <app bundle>
+  local app="$1" plist revision
+  for plist in "$app/Contents/Info.plist" "$app/Info.plist"; do
+    [[ -f "$plist" ]] || continue
+    revision="$(plutil -extract WGEXEngineRevision raw -o - "$plist" 2>/dev/null || true)"
+    if [[ ! "$revision" =~ ^[0-9a-f]{12}$ ]]; then
+      echo "build: FAIL $plist has WGEXEngineRevision \"$revision\" (expected 12 hex characters from Engine/go/go.mod)" >&2
+      return 1
+    fi
+    echo "build: ok   WGEXEngineRevision $revision"
+    return 0
+  done
+  echo "build: FAIL no Info.plist found in $app to check WGEXEngineRevision" >&2
+  return 1
 }
 
 case "$platform" in

@@ -7,9 +7,19 @@ import WGEXCore
 import WGEXUI
 
 internal extension AppModel {
-    /// The bundled provider uses this pinned wireguard-go revision (Engine/go/engine/engine.go).
+    /// Revision recorded for the shipped WireGuard engine: the build's `WGEXEngineRevision` Info key (written from
+    /// the wireguard-go pin in `Engine/go/go.mod`), or an explicit "not recorded" when a build has none.
     var engineVersion: String {
-        "b3bc704ef0ee"
+        Self.engineVersion(info: Bundle.main.infoDictionary)
+    }
+
+    static let engineRevisionKey = "WGEXEngineRevision"
+    static let engineRevisionMissing = "Not recorded in this build"
+
+    static func engineVersion(info: [String: Any]?) -> String {
+        let recorded = (info?[engineRevisionKey] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let recorded, !recorded.isEmpty { return recorded }
+        return engineRevisionMissing
     }
 
     /// Keys are loaded one tunnel at a time, only on the explicit export action, and never stored in view state.

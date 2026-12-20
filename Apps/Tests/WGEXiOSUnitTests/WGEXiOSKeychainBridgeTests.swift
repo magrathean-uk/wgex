@@ -336,6 +336,21 @@ private struct WGEXiOSKeychainBridgeTests {
     }
 
     @Test
+    func `backend message tells a fixture, an unavailable simulator and a configured device apart`() {
+        let root = container()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = AppModel(arguments: ["-WGEXFakeBackend"], simulator: true, environment: [:], container: root)
+        #expect(fixture.backendMessage == AppModel.fixtureBackendMessage)
+        #expect(fixture.backendMessage.contains("not a live VPN result"))
+        let simulator = AppModel(arguments: [], simulator: true, environment: [:], container: root)
+        #expect(simulator.backendMessage == AppModel.simulatorUnavailableMessage)
+        let device = AppModel(arguments: [], simulator: false, environment: [:], container: root)
+        #expect(device.backendMessage == AppModel.configuredBackendMessage)
+        #expect(!device.backendMessage.contains("not wired"))
+        #expect(Set([fixture.backendMessage, simulator.backendMessage, device.backendMessage]).count == 3)
+    }
+
+    @Test
     func `simulator without a fake request composes the real path with a clear unavailable state`() async {
         let root = container()
         defer { try? FileManager.default.removeItem(at: root) }

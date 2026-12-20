@@ -172,6 +172,13 @@ private struct IOSSettingsParityTests {
         defer { try? FileManager.default.removeItem(at: model.container) }
         let engine = try String(contentsOf: Self.root.appendingPathComponent("Engine/go/engine/engine.go"), encoding: .utf8)
         #expect(engine.contains("WireGuardCommit = \"\(model.engineVersion)"))
+        let goMod = try String(contentsOf: Self.root.appendingPathComponent("Engine/go/go.mod"), encoding: .utf8)
+        #expect(goMod.contains("-\(model.engineVersion)\n"))
+        #expect(model.engineVersion != AppModel.engineRevisionMissing)
+        let recorded = ["WGEXEngineRevision": "0a1b2c3d4e5f"]
+        #expect(AppModel.engineVersion(info: recorded) == "0a1b2c3d4e5f")
+        #expect(AppModel.engineVersion(info: [:]) == AppModel.engineRevisionMissing)
+        #expect(AppModel.engineVersion(info: nil) == AppModel.engineRevisionMissing)
         let plist = try Data(contentsOf: Self.root.appendingPathComponent("Apps/WGEXiOS/Info.plist"))
         let info = try #require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
         #expect(!(info["NSLocalNetworkUsageDescription"] as? String ?? "").contains("pair"))

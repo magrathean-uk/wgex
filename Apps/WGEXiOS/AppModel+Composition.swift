@@ -33,16 +33,17 @@ internal extension AppModel {
         ))
     }
 
+    static let fixtureBackendMessage = "Fixture backend. Status here is simulated and is not a live VPN result."
+    static let configuredBackendMessage = "Network Extension backend. Status comes from the tunnel on this device."
+
+    /// Names the composition in use: fixture, simulator without a backend, or the configured device client.
     var backendMessage: String {
-        #if DEBUG
-            if usesFakeBackend {
-                return "Simulator / fake backend. No VPN configuration is installed."
-            }
-        #endif
-        return if vpnUnavailableOnSimulator {
+        if usesFakeBackend {
+            Self.fixtureBackendMessage
+        } else if vpnUnavailableOnSimulator {
             Self.simulatorUnavailableMessage
         } else {
-            "Backend not wired. Protection is unknown."
+            Self.configuredBackendMessage
         }
     }
 }
