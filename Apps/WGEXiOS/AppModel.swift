@@ -103,6 +103,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var pendingOnDemandActivation: Set<UUID> = []
     internal var notifications = true
     internal var onboardingComplete = false
+    /// True until one launch has read the stored profiles and preferences; the first-run flow waits instead of asking again.
+    internal private(set) var restorationPending = true
     internal var operationMessage: String?
     /// Set while the stored profiles cannot be trusted (locked Keychain or store, unreadable journal). The list is then not
     /// "empty": it is unknown, saves and deletions are refused and no preference is written until a retry succeeds.
@@ -233,6 +235,7 @@ internal final class AppModel: IOSAppState {
                 await migrateOnDemand(legacyOnDemand, to: legacyProfileID ?? selectedProfileID)
             }
             await retryOnDemandActivations()
+            restorationPending = false
             #if DEBUG || WGEX_LAB_BUILD
                 if let scenario {
                     prepareFixture()

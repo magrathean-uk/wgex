@@ -6,7 +6,7 @@
 
     public struct IOSOnboardingScreen<Model: IOSAppState>: View {
         private let model: Model
-        @State private var step = 1
+        @State private var step = IOSOnboardingStep.welcome
         @State private var importing = false
         @State private var warning = false
         @State private var editing = false
@@ -16,19 +16,21 @@
         }
 
         public var body: some View {
+            if model.restorationPending {
+                IOSRestoringView()
+            } else {
+                content
+            }
+        }
+
+        private var content: some View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: IOSDesign.Space.detail) {
                         stepIndicator
-                        Image(systemName: "network.badge.shield.half.filled")
-                            .font(.system(size: IOSDesign.TypeSize.welcome))
-                            .foregroundStyle(IOSDesign.accent)
-                            .frame(width: 64, height: 64)
-                            .background(IOSDesign.card, in: .rect(cornerRadius: IOSDesign.Radius.card))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
-                                    .strokeBorder(IOSDesign.cardBorder, lineWidth: IOSDesign.Stroke.card)
-                            }
+                        if step.showsMark {
+                            mark
+                        }
                         Text(title).font(.system(size: IOSDesign.TypeSize.welcome, weight: .bold))
                             .foregroundStyle(IOSDesign.text)
                             .accessibilityAddTraits(.isHeader)
@@ -53,7 +55,7 @@
                         editing = true
                     }
                 }) {
-                    IOSAddTunnelSheet(model: model, initialSource: .review, createEmpty: {
+                    IOSAddTunnelSheet(model: model, initialSource: .review, installExplained: true, createEmpty: {
                         model.cancelImport()
                         model.createFromScratch()
                         importing = false
@@ -69,72 +71,84 @@
             .interactiveDismissDisabled()
         }
 
+        private var mark: some View {
+            Image(systemName: "network.badge.shield.half.filled")
+                .font(.system(size: IOSDesign.TypeSize.welcome))
+                .foregroundStyle(IOSDesign.accent)
+                .frame(width: 64, height: 64)
+                .background(IOSDesign.card, in: .rect(cornerRadius: IOSDesign.Radius.card))
+                .overlay {
+                    RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
+                        .strokeBorder(IOSDesign.cardBorder, lineWidth: IOSDesign.Stroke.card)
+                }
+        }
+
         private var stepIndicator: some View {
             HStack(spacing: IOSDesign.Space.small) {
-                ForEach(1 ... 5, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 2).fill(index == step ? IOSDesign.accent : IOSDesign.hairline)
-                        .frame(width: index == step ? 24 : 8, height: 8)
+                ForEach(IOSOnboardingStep.allCases, id: \.self) { item in
+                    RoundedRectangle(cornerRadius: 2).fill(item == step ? IOSDesign.accent : IOSDesign.hairline)
+                        .frame(width: item == step ? 24 : 8, height: 8)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(OnboardingCopy.stepLabel(index: step, count: 5))
+            .accessibilityLabel(OnboardingCopy.stepLabel(index: step.position, count: IOSOnboardingStep.allCases.count))
         }
 
         private var actions: some View {
             VStack(spacing: IOSDesign.Space.medium) {
-                Button(step == 5 ? "Finish setup" : "Continue", action: advance)
+                Button(step.next == nil ? "Finish setup" : "Continue", action: advance)
                     .buttonStyle(.iosPrimary)
-                if step > 1 {
-                    Button("Back") { step -= 1 }.buttonStyle(.iosSecondary)
+                if let previous = step.previous {
+                    Button("Back") { step = previous }.buttonStyle(.iosSecondary)
                 }
             }.frame(maxWidth: .infinity)
         }
 
         @ViewBuilder private var accessory: some View {
             switch step {
-            case 2:
+            case .addTunnel:
                 Button(MacStrings.addTunnel) { importing = true }.buttonStyle(.iosSecondary)
                     .accessibilityIdentifier("wgex.onboarding.addTunnel")
                 Text(model.profiles.isEmpty ? "No tunnels yet. You can add one later." : "Your tunnel is ready.")
-            case 3:
+            case .explainVPN:
                 #if DEBUG
                     Label(model.backendMessage, systemImage: "info.circle")
                 #else
                     Label("Your tunnel uses the iOS VPN configuration.", systemImage: "info.circle")
                 #endif
-            case 4:
+            case .onDemand:
                 Label("Set on-demand rules with Edit on the tunnel's page.", systemImage: "antenna.radiowaves.left.and.right")
-            case 5:
+            case .forceAllTraffic:
                 LabeledContent("Force all traffic", value: model.protection.effectiveIOS.includeAllNetworks ? "On" : "Off")
                 Button("Read the warning") { warning = true }.buttonStyle(.iosSecondary)
-            default:
+            case .welcome:
                 Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised")
             }
         }
 
         private var title: String {
             switch step {
-            case 1: "Your connection. Your server."
-            case 2: "Add your first tunnel"
-            case 3: "Allow a VPN connection"
-            case 4: "Connect on demand"
-            default: "Force all traffic is optional"
+            case .welcome: "Your connection. Your server."
+            case .explainVPN: "Allow a VPN connection"
+            case .addTunnel: "Add your first tunnel"
+            case .onDemand: "Connect on demand"
+            case .forceAllTraffic: "Force all traffic is optional"
             }
         }
 
         private var message: String {
             switch step {
-            case 1: "Import a configuration for your own WireGuard server. Your configuration stays on your device. Only your chosen VPN server receives tunnel traffic. WGEX does not collect analytics."
-            case 2: "Scan QR, choose Files, paste a configuration or import a ZIP."
-            case 3: "Before the first connection, iOS will ask to add a VPN configuration. This lets WGEX route traffic through your server. You can manage it in system Settings. This explanation comes before that permission."
-            case 4: "Each tunnel can connect on its own on cellular, on Wi-Fi, or on chosen Wi-Fi networks. Set this in the tunnel's editor. A hostile network can imitate a listed Wi-Fi name."
-            default: "Force all traffic starts off. It changes routing for system services and can interrupt connectivity during updates, CarPlay, Personal Hotspot and local DNS. Read the warning before enabling it."
+            case .welcome: "Import a configuration for your own WireGuard server. Your configuration stays on your device. Only your chosen VPN server receives tunnel traffic. WGEX does not collect analytics."
+            case .explainVPN: "The first time you save a tunnel, iOS will ask to add a VPN configuration. This lets WGEX route traffic through your server. You confirm it with Face ID, Touch ID or your passcode, and you can manage it in system Settings. Nothing is saved before the next step, and you can skip adding a tunnel for now."
+            case .addTunnel: "Scan QR, choose Files, paste a configuration or import a ZIP. Saving is what makes iOS ask to add the VPN."
+            case .onDemand: "Each tunnel can connect on its own on cellular, on Wi-Fi, or on chosen Wi-Fi networks. Set this in the tunnel's editor. A hostile network can imitate a listed Wi-Fi name."
+            case .forceAllTraffic: "Force all traffic starts off. It changes routing for system services and can interrupt connectivity during updates, CarPlay, Personal Hotspot and local DNS. Read the warning before enabling it."
             }
         }
 
         private func advance() {
-            if step < 5 {
-                step += 1
+            if let next = step.next {
+                step = next
             } else {
                 model.onboardingComplete = true
                 Task { await model.savePreferences() }

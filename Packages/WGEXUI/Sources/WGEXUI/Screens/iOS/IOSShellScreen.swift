@@ -54,12 +54,12 @@
                 IOSAddTunnelSheet(model: model, initialSource: request.source, createEmpty: createEmpty) { adding = nil }
             }
             .iosEditorSheet(model: model, isPresented: $editing)
-            // Open In and the share sheet queue a review while no sheet is up; show it in the Add a Tunnel sheet.
-            .onChange(of: model.review == nil, initial: true) { _, empty in
-                if !empty, adding == nil, !editing, model.onboardingComplete {
-                    add(.review)
-                }
-            }
+            // Open In and the share sheet queue a review, perhaps during onboarding or an edit. It is offered once the
+            // current task ends, so every change that can end one asks again; explicit cancellation clears the queue.
+            .onChange(of: model.review == nil, initial: true) { _, _ in offerPendingReview() }
+            .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
+            .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
+            .onChange(of: editing) { _, _ in offerPendingReview() }
             .alert(
                 "Discard Protection Changes?",
                 isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
@@ -99,7 +99,11 @@
         /// A tap in the list never discards a dirty protection draft without asking.
         private var guardedSelection: Binding<IOSPage?> {
             Binding(get: { selection }, set: { next in
-                if IOSProtectionDecisions.navigation(dirty: protectionDirty, onProtection: selection == .protection, leavesProtection: next != .protection) == .askToDiscard {
+                if IOSProtectionDecisions.navigation(
+                    dirty: protectionDirty,
+                    onProtection: selection == .protection,
+                    leavesProtection: next != .protection,
+                ) == .askToDiscard {
                     pendingSelection = .some(next)
                 } else {
                     selection = next
@@ -155,6 +159,15 @@
             } else {
                 selection = nil
                 column = .sidebar
+            }
+        }
+
+        private func offerPendingReview() {
+            if IOSPendingReviewPlan.shouldOffer(
+                hasReview: model.review != nil, onboardingComplete: model.onboardingComplete,
+                restorationPending: model.restorationPending, addSheetOpen: adding != nil, editorOpen: editing,
+            ) {
+                add(.review)
             }
         }
 
