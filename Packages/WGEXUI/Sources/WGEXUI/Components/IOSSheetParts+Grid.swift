@@ -43,7 +43,9 @@
 
     /// The two columns of the form grid: the label column (112 pt at the default text size, growing with Dynamic Type)
     /// and, 8 pt after it, the field column to the row's end. Every row of a form uses the same lines, so fields start and
-    /// end on one vertical line. Labels stay on one line; at accessibility text sizes the content goes under its label.
+    /// end on one vertical line. Labels stay on one line; at accessibility text sizes, or when the row is too narrow to leave a field 160
+    /// pt of text
+    /// (``IOSFormLayout/stacksLabel(rowWidth:labelColumn:columnGap:fieldInset:)``), the content goes under its label.
     /// The visible label is hidden from accessibility: the control keeps its own label and identifier.
     package struct IOSGridColumns<Label: View, Content: View>: View {
         private let label: Label
@@ -51,6 +53,8 @@
         private let onLabelTap: (() -> Void)?
         @Environment(\.dynamicTypeSize) private var typeSize
         @ScaledMetric(relativeTo: .subheadline) private var labelColumn = IOSDesign.Grid.labelColumn
+        /// The row's own width; zero until measured, when the two columns apply.
+        @State private var rowWidth: CGFloat = 0
 
         package init(onLabelTap: (() -> Void)? = nil, @ViewBuilder label: () -> Label, @ViewBuilder content: () -> Content) {
             self.onLabelTap = onLabelTap
@@ -59,18 +63,22 @@
         }
 
         package var body: some View {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: IOSDesign.Grid.step) {
-                    rowLabel
-                    content
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(alignment: .center, spacing: IOSDesign.Grid.columnGap) {
-                    rowLabel.frame(width: labelColumn, alignment: .leading)
-                    content.frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if typeSize.isAccessibilitySize || IOSFormLayout.stacksLabel(rowWidth: rowWidth, labelColumn: labelColumn) {
+                    VStack(alignment: .leading, spacing: IOSDesign.Grid.step) {
+                        rowLabel
+                        content
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    HStack(alignment: .center, spacing: IOSDesign.Grid.columnGap) {
+                        rowLabel.frame(width: labelColumn, alignment: .leading)
+                        content.frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         }
 
         @ViewBuilder private var rowLabel: some View {
