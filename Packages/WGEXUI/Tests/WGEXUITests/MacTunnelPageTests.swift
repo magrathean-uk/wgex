@@ -98,12 +98,12 @@
 
         private func expected(_ state: State, _ model: MacShellModel) -> (String, String?, String) {
             switch state {
-            case .active: ("Active", "Connected for 3 h 12 min", "Deactivate")
+            case .active: ("Active", "Connected, idle. Running for 3 h 12 min.", "Deactivate")
             case .inactive: ("Inactive", nil, "Activate")
-            case .activating: ("Activating…", "Waiting for the server to answer", "Deactivate")
-            case .reconnecting: ("Reconnecting…", "Waiting for the server to answer", "Deactivate")
-            case .blocked: ("Traffic blocked", "The tunnel is down, so the kill switch is blocking all traffic.", "Deactivate")
-            case .signIn: ("Unprotected for 4:32", "Sign-in window is open", "Deactivate")
+            case .activating: ("Activating…", model.presentation.secondary, "Deactivate")
+            case .reconnecting: ("Reconnecting…", model.presentation.secondary, "Deactivate")
+            case .blocked: ("Traffic blocked", model.presentation.secondary, "Deactivate")
+            case .signIn: ("Unprotected for 4:32", "Unprotected for 4:32 to sign in to this network", "Deactivate")
             case .unknown: ("Unknown", model.presentation.secondary, "Deactivate")
             case .notProtected: ("Not protected", model.presentation.secondary, "Deactivate")
             }
@@ -253,7 +253,9 @@
             #expect(model.traffic.startedAt == nil)
             let active = page(model)
             #expect(active.status.word == "Active")
-            #expect(active.status.detail == "Connected for Unavailable")
+            // The duration is supporting information: with no observed start it is left out, never "Unavailable".
+            #expect(active.status.detail == model.presentation.secondary)
+            #expect(active.status.detail?.contains("Unavailable") == false)
             for id in ["download", "upload", "lastHandshake", "peer.0.address", "interface"] {
                 #expect(value(active, id) == "Unavailable", "\(id)")
             }
@@ -268,7 +270,7 @@
             let active = page(model)
             #expect(value(active, "download") == "500 B/s · 1.1 kB")
             #expect(value(active, "upload") == "100 B/s · 250 B")
-            #expect(value(active, "lastHandshake") == "18 seconds ago")
+            #expect(value(active, "lastHandshake") == "18 s ago")
             #expect(value(active, "peer.0.address") == "203.0.113.7:51820")
             #expect(value(active, "interface") == "utun7")
             // A sample older than 2.5 intervals is no longer live.
@@ -386,6 +388,142 @@
             #expect(page.contains("await model.toggleMenuTunnel(profile.id)"))
             #expect(!page.contains("toggleConnection"))
             #expect(page.contains("model.activationBlocker"))
+        }
+
+        // MARK: Phase, health and recovery (#30)
+
+        private func shell(status: TunnelStatus) throws -> MacShellModel {
+            let profiles = try [home(), cabin]
+            var status = status
+            status.activeProfileID = profiles[0].id
+            status.measuredAt = date
+            return MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: profiles, status: status, now: date,
+            )
+        }
+
+        @Test func `a stopping tunnel looks distinct from settled operation and keeps no protected claim`() throws {
+            var stopping = status(.active, active: nil)
+            stopping.phase = .stopping(generation, reason: .userRequested)
+            let model = try shell(status: stopping)
+            let stopped = page(model).status
+            #expect(stopped.word == PhaseStrings.deactivating)
+            #expect(stopped.word != MacStrings.active)
+            #expect(stopped.detail?.hasPrefix(PhaseStrings.stoppingTheTunnel) == true)
+            #expect(stopped.detail?.contains(PhaseStrings.protectedWhenLastVerified) == true)
+            #expect(model.presentation.primary == PhaseStrings.disconnecting)
+            #expect(model.presentation.action == .disconnect)
+            #expect(model.presentation.healthChip == nil)
+            #expect(stopped.buttonTitle == "Deactivate")
+            #expect(!page(model).groups.map(\.id).contains("traffic"))
+        }
+
+        @Test func `a lost response stays visible beside an unprotected state`() throws {
+            var lost = status(.notProtected, active: nil)
+            lost.health = TunnelHealth(level: .unresponsive, lastHandshake: date.addingTimeInterval(-180), rxRate: 0, txRate: 0)
+            let model = try shell(status: lost)
+            let detail = try #require(page(model).status.detail)
+            #expect(detail.contains(MacStrings.trafficCanLeaveOutsideTheTunnel))
+            #expect(detail.contains(PhaseStrings.peerNotResponding("last handshake 3 min ago")))
+            #expect(model.presentation.healthChip?.title == MacStrings.noResponse)
+        }
+
+        @Test func `an unavailable network stays visible beside a reconnecting state`() throws {
+            var offline = status(.reconnecting, active: nil)
+            offline.health = TunnelHealth(level: .offline, lastHandshake: nil, rxRate: 0, txRate: 0)
+            let detail = try #require(page(shell(status: offline)).status.detail)
+            #expect(detail.contains(MacStrings.wokeFromSleepChecking))
+            #expect(detail.contains(PhaseStrings.noNetworkAvailable))
+        }
+
+        @Test func `the sign-in pause, remaining time and end action appear together`() throws {
+            let status = page(try shell(.signIn)).status
+            #expect(status.word == "Unprotected for 4:32")
+            #expect(status.detail == "Unprotected for 4:32 to sign in to this network")
+            #expect(status.extra == .signInOpen)
+        }
+
+        @Test func `an answering service with unverified information differs from no service`() throws {
+            var answering = status(.unknown, active: nil)
+            answering.serviceResponding = true
+            let verified = page(try shell(status: answering)).status
+            #expect(verified.state == .unknown)
+            #expect(verified.extra == .serviceUnverified)
+
+            let silent = page(try shell(.unknown)).status
+            #expect(silent.extra == .serviceNotAnswering)
+        }
+
+        @Test func `the list word detail and button agree when the selected tunnel is idle`() throws {
+            let model = try shell(.active)
+            let idle = page(model, 1).status
+            #expect(idle.state == .inactive)
+            #expect(idle.word == MacStrings.inactive)
+            #expect(idle.detail == nil)
+            #expect(idle.buttonTitle == MacStrings.activate)
+            #expect(idle.state.sidebarWord == nil)
+        }
+
+        // MARK: Values (#44)
+
+        @Test func `addresses keep their prefixes and long lists stay inspectable in full`() throws {
+            var profile = try home()
+            profile.interface.addresses = try (1 ... 5).map { try IPAddressRange("10.8.0.\($0)/24") }
+            profile.interface.dns = try (1 ... 3).map { try DNSServer("10.8.1.\($0)") }
+            let model = try shell(profiles: [profile])
+            let addresses = try #require(rows(page(model)).first { $0.id == "tunnelAddress" })
+            #expect(addresses.value == "10.8.0.1/24 and 4 more")
+            #expect(addresses.copyValue == "10.8.0.1/24, 10.8.0.2/24, 10.8.0.3/24, 10.8.0.4/24, 10.8.0.5/24")
+            #expect(addresses.entries.count == 5)
+            #expect(addresses.isInspectable)
+            #expect(addresses.copyActionTitle == PhaseStrings.copyFullValue)
+            #expect(rows(page(model)).first { $0.id == "dns" }?.entries == ["10.8.1.1", "10.8.1.2", "10.8.1.3"])
+        }
+
+        @Test func `a short single value copies plainly and a shortened key copies in full`() throws {
+            let model = try shell()
+            let mtu = try #require(rows(page(model)).first { $0.id == "mtu" })
+            #expect(!mtu.isInspectable)
+            #expect(mtu.copyActionTitle == PhaseStrings.copy)
+            let key = try #require(rows(page(model)).first { $0.id == "publicKey" })
+            #expect(key.value.contains("…"))
+            #expect(key.isInspectable)
+            #expect(key.inspection == [key.copyValue])
+            #expect(key.copyActionTitle == PhaseStrings.copyFullValue)
+        }
+
+        @Test func `a saved endpoint never fills the observed address row`() throws {
+            let model = try shell()
+            // Up, with no sample: nothing was measured.
+            #expect(value(page(model), "peer.0.address") == MacStrings.unavailable)
+            #expect(rows(page(model)).first { $0.id == "peer.0.name" }?.label == PhaseStrings.savedName)
+            #expect(rows(page(model)).first { $0.id == "peer.0.name" }?.value == "vpn.example.net")
+        }
+
+        @Test func `a sample without the peer address says not observed and one without a handshake says so`() throws {
+            let model = try shell()
+            let key = try #require(model.profiles.first?.interface.publicKey)
+            let bare = TunnelStatistics(
+                generation: 1, sampledAt: date, interfaceName: "utun7", listenPort: nil,
+                peers: [.init(publicKey: key, endpoint: nil, lastHandshake: nil, rxBytes: 0, txBytes: 0, persistentKeepalive: nil)],
+            )
+            let rows = TunnelPageRows.server(model.profiles[0].peers[0], index: 0, up: true, sample: bare)
+            #expect(rows.first { $0.id == "peer.0.address" }?.value == PhaseStrings.notObservedYet)
+            #expect(TunnelPageRows.handshakeRow(bare, now: date).value == "No handshake yet")
+            #expect(TunnelPageRows.handshakeRow(nil, now: date).value == MacStrings.unavailable)
+            // A measured zero stays a zero.
+            #expect(UIFormat.bytes(0) == "0 B")
+            #expect(UIFormat.rate(0) == "0 B/s")
+        }
+
+        @Test func `a total that is no longer live is labelled stale rather than live or missing`() throws {
+            let model = try shell()
+            let old = try sample(model, at: -60, received: 1_500_000, sent: 84000)
+            model.receiveStatistics(old)
+            let page = page(model)
+            #expect(value(page, "download") == "1.5 MB, last measured 1 min ago")
+            #expect(value(page, "upload") == "84 kB, last measured 1 min ago")
         }
     }
 #endif

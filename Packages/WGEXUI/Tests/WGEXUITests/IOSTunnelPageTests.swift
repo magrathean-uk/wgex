@@ -58,11 +58,12 @@ private struct IOSTunnelPageTests {
         let profile = try home()
         let page = page(profile, status: active(), active: profile.id, statistics: sample(profile), device: .iPad)
         #expect(page.status.word == MacStrings.active)
-        #expect(page.status.detail == nil)
+        // The shared health line is the second line on iPhone and iPad too; no duration, as iOS records no start.
+        #expect(page.status.detail == MacStrings.connectedIdle)
         #expect(page.groups.map(\.id) == ["traffic", "addresses", "server.0", "protection", "advanced"])
         #expect(row(page, "download")?.value == UIFormat.bytes(1_500_000))
         #expect(row(page, "upload")?.value == UIFormat.bytes(84000))
-        #expect(row(page, "lastHandshake")?.value == "18 seconds ago")
+        #expect(row(page, "lastHandshake")?.value == "18 s ago")
         #expect(row(page, "interface")?.value == "utun4")
         #expect(row(page, "publicKey")?.label == PlatformStrings.thisIPadsPublicKey)
         #expect(row(page, "publicKey")?.copyValue == profile.interface.publicKey.base64)
@@ -158,14 +159,15 @@ private struct IOSTunnelPageTests {
             == nil)
     }
 
-    @Test func `connecting says it is waiting for the server`() throws {
+    @Test func `connecting keeps what happens to traffic while waiting`() throws {
         let profile = try home()
         var status = TunnelStatus.idle
         status.phase = .preparing(generation)
         status.protection = .blocked
         let page = page(profile, status: status, active: profile.id)
         #expect(page.status.word == MacStrings.menuActivating)
-        #expect(page.status.detail == MacStrings.menuWaiting)
+        #expect(page.status.detail?.hasPrefix(MacStrings.checkingTheTunnelAndProtection) == true)
+        #expect(page.status.detail?.contains(MacStrings.trafficOutsideTheTunnelIs) == true)
         #expect(!page.groups.map(\.id).contains("traffic"))
     }
 }

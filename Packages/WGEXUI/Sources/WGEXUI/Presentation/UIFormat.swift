@@ -19,6 +19,12 @@ public nonisolated enum UIFormat {
         scaled(Double(count))
     }
 
+    /// "1.5 MB, last measured 40 s ago": a total that is no longer live stays distinct from a live one and from a measured
+    /// "0 B" (#44).
+    public static func staleBytes(_ count: UInt64, since: Date, now: Date) -> String {
+        PhaseStrings.lastMeasured(bytes(count), ago: ago(since, now: now))
+    }
+
     /// "0 s", "18 s", "3 min", "2 h", "4 d"; negative ages count as zero.
     public static func age(_ date: Date, now: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(date)))

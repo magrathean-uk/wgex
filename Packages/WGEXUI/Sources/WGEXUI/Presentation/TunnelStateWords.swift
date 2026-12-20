@@ -16,6 +16,12 @@ public nonisolated enum MacTunnelState: Equatable, Sendable {
     /// The app-wide state from the shared presentation (SPEC 3's mapping), the same on the Mac, iPhone and iPad.
     public init(presentation: ProtectionPresentation, status: TunnelStatus) {
         let verdict = presentation.verdict
+        // A stopping tunnel is not a settled one: it keeps its own word, whatever it last reported (#30). Blocked keeps its
+        // own stopping line, and unknown or stale never claim a settled state.
+        if case .stopping = status.phase, verdict == .protected || verdict == .unprotected || verdict == .unsupported {
+            self = .other(PhaseStrings.deactivating)
+            return
+        }
         switch verdict {
         case .protected: self = .active; return
         case .inactive: self = .inactive; return
@@ -63,6 +69,20 @@ public nonisolated enum MacTunnelState: Equatable, Sendable {
         }
     }
 
+    /// The second line under the word: the current traffic treatment or material health change from the presentation, with
+    /// the running time as supporting information only, and never a placeholder for a missing start (#30). Nil for Inactive.
+    public func detailLine(presentation: ProtectionPresentation, runningFor: String?) -> String? {
+        switch self {
+        case .inactive:
+            return nil
+        case .active:
+            guard let runningFor else { return presentation.secondary.isEmpty ? nil : presentation.secondary }
+            return ProtectionPresentation.joinSentences([presentation.secondary, PhaseStrings.runningFor(runningFor)])
+        case .activating, .reconnecting, .blocked, .signInWindow, .notProtected, .unknown, .other:
+            return presentation.secondary.isEmpty ? nil : presentation.secondary
+        }
+    }
+
     /// The tunnel is up: live rows (traffic, server address, interface) belong on its page.
     public var isUp: Bool {
         switch self {
@@ -90,7 +110,23 @@ package nonisolated enum MacLiveTunnelValues {
         return peers.map { endpointInUse($0, sample: sample) ?? MacStrings.unavailable }.joined(separator: ", ")
     }
 
+    /// Where an endpoint text comes from, so a saved value never passes for an observed one (#44).
+    package enum EndpointSource: Equatable, Sendable {
+        case observed, saved, missing
+    }
+
+    /// The endpoint text with its source: the measured address when the sample has one, else the saved endpoint.
+    package static func labelledEndpoint(_ profile: TunnelProfile, sample: TunnelStatistics?) -> (text: String, source: EndpointSource) {
+        let observed = profile.peers.compactMap { endpointInUse($0, sample: sample) }
+        if observed.count == profile.peers.count, !observed.isEmpty {
+            return (observed.joined(separator: ", "), .observed)
+        }
+        let text = pendingEndpoint(profile, sample: sample)
+        return (text, text == MacStrings.unavailable ? .missing : .saved)
+    }
+
     /// Before the server answers the saved endpoint shows (SPEC 4.3); a measured address replaces it per peer.
+    /// Callers that can say where the text came from use ``labelledEndpoint(_:sample:)``.
     package static func pendingEndpoint(_ profile: TunnelProfile, sample: TunnelStatistics?) -> String {
         let endpoints = profile.peers.compactMap { peer in
             endpointInUse(peer, sample: sample) ?? peer.endpoint.map(EndpointText.format)

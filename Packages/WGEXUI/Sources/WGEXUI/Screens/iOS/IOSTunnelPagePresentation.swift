@@ -42,14 +42,22 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         protection: ProtectionPolicy,
         device: Device,
         now: Date = Date(),
+        report: IOSReportState = .current,
     ) {
         title = profile.name
         let isActive = activeProfileID == profile.id
-        let presentation = IOSStatusPresentation(status: isActive ? status : .idle, userInitiated: userInitiated, now: now)
-        let state = isActive ? MacTunnelState(presentation: presentation.protection, status: status) : .inactive
-        self.status = Status(state: state, word: state.word(now: now), detail: Self.detail(state, presentation: presentation.protection))
-        let up = isActive && state.isUp
-        let sample = up || (isActive && state == .blocked) ? statistics : nil
+        // "Inactive" is a claim: it is made only from a current report, or for a profile that is not the one a known owner
+        // runs. A missing or interrupted report with no owner leaves every page unknown, not idle (#31).
+        let claimsIdle = !isActive && (report == .current || activeProfileID != nil)
+        let presentation = IOSStatusPresentation(
+            status: isActive ? status : .idle, userInitiated: userInitiated, now: now, report: claimsIdle ? .current : report,
+        )
+        let state = claimsIdle ? .inactive : MacTunnelState(presentation: presentation.protection, status: isActive ? status : .idle)
+        self.status = Status(
+            state: state, word: state.word(now: now), detail: state.detailLine(presentation: presentation.protection, runningFor: nil),
+        )
+        let up = isActive && report == .current && state.isUp
+        let sample = up || (isActive && report == .current && state == .blocked) ? statistics : nil
         routes = TunnelPageRows.uniqueRoutes(profile)
         exclusions = profile.exclusions.entries.map(\.text)
         var groups: [TunnelPageGroup] = []
@@ -127,24 +135,17 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         return TunnelPageGroup(id: "advanced", title: MacStrings.advancedGroup, rows: rows)
     }
 
-    private static func detail(_ state: MacTunnelState, presentation: ProtectionPresentation) -> String? {
-        switch state {
-        // iOS records no session start, so "Connected for" is left out rather than shown as Unavailable (SPEC 2.5, E5).
-        case .inactive, .active: nil
-        case .activating, .reconnecting: MacStrings.menuWaiting
-        case .blocked, .signInWindow, .notProtected, .unknown, .other: presentation.secondary.isEmpty ? nil : presentation.secondary
-        }
-    }
-
     /// Bytes across every peer of the sample, never an invented zero.
     private static func total(_ sample: TunnelStatistics?, received: Bool) -> String {
         MacLiveTunnelValues.total(sample, received: received).map(UIFormat.bytes) ?? MacStrings.unavailable
     }
 
     /// The short word after a tunnel's name on the first screen; nil while inactive (SPEC 5.1).
-    public static func listWord(profileID: UUID, status: TunnelStatus, activeProfileID: UUID?, userInitiated: Bool) -> String? {
+    public static func listWord(
+        profileID: UUID, status: TunnelStatus, activeProfileID: UUID?, userInitiated: Bool, report: IOSReportState = .current,
+    ) -> String? {
         guard activeProfileID == profileID else { return nil }
-        let presentation = IOSStatusPresentation(status: status, userInitiated: userInitiated)
+        let presentation = IOSStatusPresentation(status: status, userInitiated: userInitiated, report: report)
         return MacTunnelState(presentation: presentation.protection, status: status).sidebarWord
     }
 }

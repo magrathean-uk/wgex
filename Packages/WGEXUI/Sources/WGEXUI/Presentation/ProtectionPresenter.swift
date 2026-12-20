@@ -21,6 +21,7 @@ public nonisolated extension ProtectionPresentation {
                 secondary = Self.joinSentences([secondary, MacStrings.serviceRecoveringTitle])
                 recoveryDetail = Self.joinSentences([Self.recoveryLine(reason)])
             }
+            applyPhase(status, now: context.now)
         }
         applyReporter(status)
     }
@@ -45,6 +46,35 @@ public nonisolated extension ProtectionPresentation {
             return .reasserting
         case .idle, .active, .captiveWindow, .stopping, .failed:
             return settledVerdict(status.protection, platform: platform)
+        }
+    }
+
+    /// Phase and health shown together with the protection verdict (#30). A stopping tunnel is not a settled one, and a lost
+    /// response or missing network stays visible beside blocked, unprotected, unsupported and reconnecting states.
+    private mutating func applyPhase(_ status: TunnelStatus, now: Date) {
+        switch status.phase {
+        case .stopping:
+            // Blocked keeps its own stopping line; unknown and stale never reach here with a settled claim.
+            guard verdict == .protected || verdict == .unprotected || verdict == .unsupported else { return }
+            let carried = verdict == .protected ? PhaseStrings.protectedWhenLastVerified : secondary
+            primary = PhaseStrings.disconnecting
+            secondary = Self.joinSentences([PhaseStrings.stoppingTheTunnel, carried])
+            ring = .indeterminate
+            colour = .unknown
+            feedback = .none
+            healthChip = nil
+            action = .disconnect
+        case .active, .reasserting:
+            switch verdict {
+            case .blocked, .unprotected, .unsupported, .reasserting:
+                guard let clause = HealthDescription.attention(for: status.health, now: now) else { return }
+                secondary = Self.joinSentences([secondary, clause])
+                healthChip = healthChip ?? HealthDescription.chip(for: status.health)
+            default:
+                return
+            }
+        case .idle, .preparing, .configuring, .captiveWindow, .failed:
+            return
         }
     }
 

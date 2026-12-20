@@ -20,12 +20,38 @@ public nonisolated struct TunnelPageRow: Equatable, Identifiable, Sendable {
     public let copyValue: String
     public var link: TunnelPageLink?
     public var monospaced = false
+    /// Every entry of a summarised list, in full and with prefixes, for expanded detail; empty when the value is one item.
+    public let entries: [String]
+
+    /// Past this many characters a value may not fit on one line and offers full inspection.
+    public static let inspectionLength = 28
 
     package init(
         _ id: String, _ label: String, _ value: String, copy: String? = nil, link: TunnelPageLink? = nil, monospaced: Bool = false,
+        entries: [String] = [],
     ) {
         self.id = id; self.label = label; self.value = value; copyValue = copy ?? value
-        self.link = link; self.monospaced = monospaced
+        self.link = link; self.monospaced = monospaced; self.entries = entries
+    }
+
+    /// The shown value stands for a longer one (a shortened key, a counted list, a list cut to its first entries).
+    public var isAbbreviated: Bool {
+        value != copyValue
+    }
+
+    /// The row offers its full value: abbreviated, or long enough to need a second look. Masked fields are never rows.
+    public var isInspectable: Bool {
+        isAbbreviated || value.count > Self.inspectionLength
+    }
+
+    /// The complete value, one entry per line, for the expanded view and the help text.
+    public var inspection: [String] {
+        entries.isEmpty ? [copyValue] : entries
+    }
+
+    /// "Copy full value" when the copy is more than what shows, so the action says what it puts on the pasteboard.
+    public var copyActionTitle: String {
+        isAbbreviated ? PhaseStrings.copyFullValue : PhaseStrings.copy
     }
 }
 
@@ -67,11 +93,34 @@ package nonisolated enum TunnelPageRows {
         return text + MacStrings.ago
     }
 
+    /// "18 s ago"; "No handshake yet" for a sample that lists none; "Unavailable" without a sample. Ages use the same
+    /// compact units as every other age on screen (#44).
     package static func handshakeRow(_ sample: TunnelStatistics?, now: Date) -> TunnelPageRow {
-        TunnelPageRow(
-            "lastHandshake",
-            MacStrings.lastHandshake,
-            MacLiveTunnelValues.handshake(sample).map { longAgo($0, now: now) } ?? MacStrings.unavailable,
+        let value: String = if let handshake = MacLiveTunnelValues.handshake(sample) {
+            UIFormat.ago(handshake, now: now)
+        } else if sample != nil {
+            noHandshake
+        } else {
+            MacStrings.unavailable
+        }
+        return TunnelPageRow("lastHandshake", MacStrings.lastHandshake, value)
+    }
+
+    /// "No handshake yet", capitalised for a row value.
+    package static var noHandshake: String {
+        MacStrings.noHandshakeYet.prefix(1).uppercased() + MacStrings.noHandshakeYet.dropFirst()
+    }
+
+    /// A list row: up to two entries with their prefixes, then "and N more"; Copy and inspection carry every entry.
+    package static func listRow(
+        _ id: String, _ label: String, _ entries: [String], link: TunnelPageLink? = nil, monospaced: Bool = false,
+    ) -> TunnelPageRow {
+        let shown = entries.count > 2
+            ? PhaseStrings.andMore(entries[0], entries.count - 1)
+            : entries.joined(separator: ", ")
+        return TunnelPageRow(
+            id, label, shown, copy: entries.joined(separator: ", "), link: link, monospaced: monospaced,
+            entries: entries.count > 1 ? entries : [],
         )
     }
 
@@ -83,21 +132,24 @@ package nonisolated enum TunnelPageRows {
     package static func addresses(_ profile: TunnelProfile, routes: [String]) -> [TunnelPageRow] {
         var rows: [TunnelPageRow] = []
         let addresses = profile.interface.addresses
-        let v4 = addresses.filter { !$0.isIPv6 }.map(\.address)
-        let v6 = addresses.filter(\.isIPv6).map(\.address)
+        // Prefixes stay: "10.8.0.2/24" says which network the tunnel address sits in (#44).
+        let v4 = addresses.filter { !$0.isIPv6 }.map(\.stringRepresentation)
+        let v6 = addresses.filter(\.isIPv6).map(\.stringRepresentation)
         if !v4.isEmpty {
-            rows.append(TunnelPageRow("tunnelAddress", MacStrings.tunnelAddress, v4.joined(separator: ", ")))
+            rows.append(listRow("tunnelAddress", MacStrings.tunnelAddress, v4))
         }
         if !v6.isEmpty {
-            rows.append(TunnelPageRow("ipv6Address", MacStrings.ipv6Address, v6.joined(separator: ", ")))
+            rows.append(listRow("ipv6Address", MacStrings.ipv6Address, v6))
         }
         if !profile.interface.dns.isEmpty {
-            rows.append(TunnelPageRow("dns", MacStrings.dns, profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")))
+            rows.append(listRow("dns", MacStrings.dns, profile.interface.dns.map(\.stringRepresentation)))
         }
         if !routes.isEmpty {
             let fullRoute = profile.peers.flatMap(\.allowedIPs).contains { !$0.isIPv6 && $0.networkPrefixLength == 0 }
             let summary = fullRoute ? MacStrings.allTraffic : MacStrings.routeCount(routes.count)
-            rows.append(TunnelPageRow("routes", MacStrings.routes, summary, copy: routes.joined(separator: ", "), link: .routes))
+            rows.append(TunnelPageRow(
+                "routes", MacStrings.routes, summary, copy: routes.joined(separator: ", "), link: .routes, entries: routes,
+            ))
         }
         return rows
     }
@@ -105,11 +157,15 @@ package nonisolated enum TunnelPageRows {
     package static func server(_ peer: PeerConfiguration, index: Int, up: Bool, sample: TunnelStatistics?) -> [TunnelPageRow] {
         var rows: [TunnelPageRow] = []
         if let endpoint = peer.endpoint {
-            rows.append(TunnelPageRow("peer.\(index).name", MacStrings.name, endpoint.host))
+            // The saved host name; the address in use is a separate, observed row.
+            rows.append(TunnelPageRow("peer.\(index).name", PhaseStrings.savedName, endpoint.host))
         }
         if up {
-            let inUse = MacLiveTunnelValues.endpointInUse(peer, sample: sample) ?? MacStrings.unavailable
-            rows.append(TunnelPageRow("peer.\(index).address", MacStrings.address, inUse))
+            // Observed only: a saved endpoint never fills this row. A sample without the peer's address says so; no sample
+            // at all is "Unavailable".
+            let inUse = MacLiveTunnelValues.endpointInUse(peer, sample: sample)
+                ?? (sample == nil ? MacStrings.unavailable : PhaseStrings.notObservedYet)
+            rows.append(TunnelPageRow("peer.\(index).address", PhaseStrings.addressInUse, inUse))
         }
         rows.append(keyRow("peer.\(index).publicKey", MacStrings.publicKey, peer.publicKey))
         if let keepalive = peer.persistentKeepalive, keepalive > 0 {
@@ -123,12 +179,12 @@ package nonisolated enum TunnelPageRows {
         guard !entries.isEmpty else { return TunnelPageRow("exclusions", MacStrings.exclusions, MacStrings.exclusionsNone) }
         return TunnelPageRow(
             "exclusions", MacStrings.exclusions, MacStrings.exclusionCount(entries.count),
-            copy: entries.joined(separator: ", "), link: .exclusions,
+            copy: entries.joined(separator: ", "), link: .exclusions, entries: entries,
         )
     }
 
     package static func keyRow(_ id: String, _ label: String, _ key: PublicKey) -> TunnelPageRow {
-        TunnelPageRow(id, label, shortKey(key.base64), copy: key.base64, monospaced: true)
+        TunnelPageRow(id, label, shortKey(key.base64), copy: key.base64, monospaced: true, entries: [key.base64])
     }
 
     /// "b5XqT0…F2s=": keys are shortened on screen and copied in full (SPEC 5.2).
