@@ -122,7 +122,11 @@
 
         /// Step 2's Register Again, shown after a failed registration or when macOS cannot find the service.
         func registerFromSetup() async {
-            await registerService()
+            // Register Again also shows while the service is registered but starting or awaiting approval: that re-registers.
+            switch MacAppPagesPresentation.registerAgain(for: serviceState) {
+            case .register: await registerService()
+            case .reregister: await reregisterService()
+            }
             setupRegistrationFailed = serviceState == .notRegistered || serviceState == .notFound
         }
 

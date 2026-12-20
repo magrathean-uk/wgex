@@ -5,7 +5,11 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 extension DaemonClient {
-    package func acceptStatus(_ incoming: TunnelStatus) {
+    /// `requestEpoch` is the connection epoch the request was sent on; a reply from an earlier connection is dropped.
+    package func acceptStatus(_ incoming: TunnelStatus, requestEpoch: Int? = nil) {
+        // A reply that outlives its connection cannot revive a claim: nothing ages a status while disconnected, and the
+        // disconnect already published the unavailable snapshot.
+        guard connected, requestEpoch.map({ $0 == epoch }) ?? true else { return }
         // A replay cannot change the evidence attached to an already accepted publication.
         let status = sameInstanceEvidence ? (lastMeasuredStatus.flatMap { $0.sequence == incoming.sequence ? $0 : nil } ?? incoming) :
             incoming
@@ -62,8 +66,9 @@ extension DaemonClient {
 
     /// Requests a daemon measurement; a replayed response retains its original measurement times.
     public func refreshStatus() async throws {
+        let sentEpoch = epoch
         guard case let .status(status) = try await request(.status) else { throw DaemonError.malformedMessage }
-        acceptStatus(status)
+        acceptStatus(status, requestEpoch: sentEpoch)
     }
 
     /// Cancels the daemon's current intent, independent of the app selection or outstanding start.
@@ -127,8 +132,9 @@ public extension DaemonClient {
             _ = try await connect(observing: false)
         }
         try await ready()
+        let sentEpoch = epoch
         let telemetry = try await exchangeTelemetry()
-        acceptStatus(telemetry.status)
+        acceptStatus(telemetry.status, requestEpoch: sentEpoch)
         return telemetry
     }
 }
@@ -195,11 +201,17 @@ public extension DaemonClient {
 }
 
 package extension DaemonClient {
+    /// Replaces the staleness pacing; call before connecting.
+    func useStalenessSleep(_ sleep: @escaping @Sendable (Duration) async throws -> Void) {
+        stalenessSleep = sleep
+    }
+
     func beginStalenessClock() {
         guard stalenessTask == nil else { return }
         stalenessTask = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await ContinuousClock().sleep(for: .seconds(1)) } catch { return }
+                guard let sleep = await self?.stalenessSleep else { return }
+                do { try await sleep(.seconds(1)) } catch { return }
                 await self?.evaluateStaleness()
             }
         }

@@ -201,9 +201,9 @@
             let source = try page("MacBackgroundServicePage.swift")
             #expect(source.contains("case .register: await model.registerService()"))
             #expect(source.contains("case .reregister: await model.reregisterService()"))
-            #expect(source.contains("action: model.openApproval"))
-            #expect(source.contains("if model.simulated, model.serviceState == .requiresApproval"))
-            #expect(source.contains("if model.updateAvailable"))
+            #expect(source.contains("case .openSettings: model.openApproval()"))
+            #expect(source.contains("model.simulated && model.serviceState == .requiresApproval"))
+            #expect(source.contains("updateAvailable: model.updateAvailable"))
             #expect(source.contains("if model.downgradeDetected"))
         }
 

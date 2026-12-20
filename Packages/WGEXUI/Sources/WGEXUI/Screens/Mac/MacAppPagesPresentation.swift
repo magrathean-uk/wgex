@@ -66,6 +66,83 @@
             }
         }
 
+        // MARK: Next step (#41)
+
+        /// The one thing the service page and setup ask of the user now, in priority order.
+        package enum ServiceStep: Equatable, CaseIterable {
+            case registrationNeeded, approvalPending, installAttention, starting, updatePending, registering, ready
+        }
+
+        /// A recovery or maintenance control; the view maps each to its model call.
+        package enum ServiceAction: Hashable {
+            case registerAgain, openSettings, verifyInstall(title: String), finishUpdate
+        }
+
+        /// The state's explanation in one wrapping paragraph, its lead action and the quieter alternatives.
+        package struct NextStep: Equatable {
+            package let step: ServiceStep
+            package let message: String
+            package let primary: ServiceAction?
+            package let alternatives: [ServiceAction]
+        }
+
+        /// `needsRegistration` is true when nothing usable is registered or registration failed (the page and setup decide
+        /// which states count). The readiness gate itself stays `MacShellModel.canAdvance`; this only chooses wording and the
+        /// lead action.
+        package static func nextStep(
+            state: ServiceState, running: Bool, install: SecureInstallState, updateAvailable: Bool, needsRegistration: Bool,
+        ) -> NextStep {
+            let step: ServiceStep
+            if needsRegistration {
+                step = .registrationNeeded
+            } else if state == .requiresApproval {
+                step = .approvalPending
+            } else if case .needsAttention = install {
+                step = .installAttention
+            } else if state == .enabled, !running {
+                step = .starting
+            } else if updateAvailable {
+                step = .updatePending
+            } else if state == .enabled {
+                step = .ready
+            } else {
+                // Not registered or not found without a failed registration: the first registration is still to run or running.
+                step = .registering
+            }
+            let verify: ServiceAction? = install.actionTitle.map { .verifyInstall(title: $0) }
+            let primary: ServiceAction?
+            let message: String
+            switch step {
+            case .registrationNeeded:
+                primary = .registerAgain
+                message = MacStrings.nextStepRegistrationNeeded
+            case .approvalPending:
+                primary = .openSettings
+                message = MacStrings.nextStepApprovalPending
+            case .starting:
+                primary = nil
+                message = MacStrings.nextStepStarting
+            case .installAttention:
+                primary = verify
+                message = install.detail
+            case .updatePending:
+                primary = .finishUpdate
+                message = MacStrings.nextStepUpdatePending
+            case .registering:
+                primary = nil
+                message = MacStrings.nextStepRegistering
+            case .ready:
+                primary = nil
+                message = MacStrings.nextStepReady
+            }
+            // Every control stays reachable: whatever does not lead moves to the quieter group.
+            var candidates: [ServiceAction] = [.openSettings, .registerAgain]
+            if let verify { candidates.append(verify) }
+            if updateAvailable { candidates.append(.finishUpdate) }
+            let alternatives = candidates.filter { $0 != primary }
+            return NextStep(step: step, message: message, primary: primary, alternatives: alternatives)
+        }
+
         /// What Register Again does: a first registration when nothing is registered, otherwise unregister and register.
         package enum RegisterAgain: Equatable {
             case register, reregister

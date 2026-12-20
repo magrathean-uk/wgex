@@ -44,6 +44,8 @@ public actor DaemonClient: TunnelBackend {
     package var unregisterLease: UnregisterLease?
     package var surfaceVisible = true
     package var stalenessTask: Task<Void, Never>?
+    /// One-second pacing of the staleness evaluation; tests replace it so the evaluation runs on injected time.
+    package var stalenessSleep: @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }
     private var eventPump: OrderedEventPump?
     package var lastMeasuredStatus: TunnelStatus?
     package var connectionStartedAt = Date()
