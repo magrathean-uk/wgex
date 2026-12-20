@@ -195,3 +195,169 @@ func TestDeviceFailureEventAndConcurrentObservation(t *testing.T) {
 		}
 	}
 }
+
+const rxJSON = `{"kind":"rx","at":"2026-12-03T10:00:00Z"}`
+
+func closedJSON(reason int32) []byte {
+	b, _ := json.Marshal(map[string]any{"kind": "engine", "event": "deviceClosed", "reason": reason})
+	return b
+}
+func res(gen contract.Generation, id string) ports.Resource {
+	return ports.Resource{Fence: ports.Fence{Owner: "owner", ProfileID: "profile", Generation: gen}, ID: id, Identity: id}
+}
+func drain(a *Adapter) (closed []ports.Resource) {
+	for {
+		select {
+		case ev := <-a.Events():
+			if ev.Name == "deviceClosed" {
+				closed = append(closed, ev.Resource)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func TestTerminalSurvivesFullQueue(t *testing.T) {
+	a := adapter()
+	r := res(7, "one")
+	for i := 0; i < 300; i++ {
+		a.emit(r, engine.EventRx, []byte(rxJSON))
+	}
+	a.emit(r, engine.EventEngine, closedJSON(engine.DeviceClosedTUN))
+	a.emit(r, engine.EventEngine, closedJSON(engine.DeviceClosedTUN)) // duplicate
+	a.emit(r, engine.EventRx, []byte(rxJSON))                         // later ordinary event dropped
+	if len(a.events) != 256 {
+		t.Fatalf("unbounded or short: %d", len(a.events))
+	}
+	got := drain(a)
+	if len(got) != 1 || got[0] != r {
+		t.Fatalf("terminal = %v", got)
+	}
+}
+
+func TestTerminalNotAttributedToReplacement(t *testing.T) {
+	a := adapter()
+	for i := 0; i < 5; i++ {
+		old, next := res(contract.Generation(i+1), "old"), res(contract.Generation(i+2), "new")
+		for j := 0; j < 256; j++ {
+			a.emit(old, engine.EventRx, []byte(rxJSON))
+		}
+		a.emit(old, engine.EventEngine, closedJSON(engine.DeviceClosedConfiguration))
+		a.emit(next, engine.EventRx, []byte(rxJSON)) // replacement running; queue full
+		got := drain(a)
+		if len(got) != 1 || got[0] != old {
+			t.Fatalf("round %d: %v", i, got)
+		}
+	}
+}
+
+func TestSlowConsumerAndConcurrentShutdown(t *testing.T) {
+	a := adapter()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			r := res(contract.Generation(g+1), "r")
+			for i := 0; i < 2000; i++ {
+				a.emit(r, engine.EventRx, []byte(rxJSON))
+			}
+			a.emit(r, engine.EventEngine, closedJSON(engine.DeviceClosedTUN))
+		}(g)
+	}
+	seen := map[contract.Generation]int{}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	finished := false
+	timeout := time.After(10 * time.Second)
+	for !finished || len(a.events) > 0 {
+		select {
+		case ev := <-a.Events():
+			if ev.Name == "deviceClosed" {
+				seen[ev.Resource.Fence.Generation]++
+			}
+			time.Sleep(time.Microsecond) // slow consumer
+		case <-done:
+			finished = true
+			done = nil
+		case <-timeout:
+			t.Fatal("stalled")
+		}
+	}
+	for g := contract.Generation(1); g <= 8; g++ {
+		if seen[g] != 1 {
+			t.Fatalf("generation %d closed %d times", g, seen[g])
+		}
+	}
+}
+
+func TestDeviceClosedWithFullQueueThroughEngine(t *testing.T) {
+	device := newTUN()
+	a := New(func(context.Context, ports.Fence, ports.TunnelConfig) (engine.Params, uint64, error) {
+		return engine.Params{TUN: device}, 42, nil
+	})
+	fence, cfg := fixture()
+	info, err := a.Start(context.Background(), fence, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 300; i++ {
+		a.emit(info.Resource, engine.EventRx, []byte(rxJSON))
+	}
+	_ = device.Close()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case ev := <-a.Events():
+			if ev.Name == "deviceClosed" {
+				if ev.Resource != info.Resource {
+					t.Fatal("wrong resource")
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := a.Stop(ctx, info.Resource); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		case <-timer.C:
+			t.Fatal("terminal event lost")
+		}
+	}
+}
+
+func TestRepeatedReconnects(t *testing.T) {
+	ctx := context.Background()
+	fence, cfg := fixture()
+	for i := 0; i < 5; i++ {
+		device := newTUN()
+		a := New(func(context.Context, ports.Fence, ports.TunnelConfig) (engine.Params, uint64, error) {
+			return engine.Params{TUN: device}, 42, nil
+		})
+		fence.Generation = contract.Generation(i + 1)
+		info, err := a.Start(ctx, fence, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = device.Close()
+		deadline := time.After(5 * time.Second)
+		for ok := false; !ok; {
+			select {
+			case ev := <-a.Events():
+				if ev.Name == "deviceClosed" {
+					if ev.Resource != info.Resource {
+						t.Fatal("wrong generation")
+					}
+					ok = true
+				}
+			case <-deadline:
+				t.Fatal("no terminal event")
+			}
+		}
+		if err := a.Stop(ctx, info.Resource); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

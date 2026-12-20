@@ -21,6 +21,7 @@ import (
 
 var ErrInvalid = errors.New("invalid journal")
 var ErrStaleGeneration = errors.New("stale generation")
+var ErrUncertain = errors.New("journal state uncertain after failed write; recovery required")
 var ErrExhausted = errors.New("journal counter exhausted")
 
 const maxBody = 8*1024*1024 - 36
@@ -422,30 +423,43 @@ type Journal struct {
 	fs    ports.State
 	state State
 	log   []byte
+	// uncertain is set after a failed write that may nevertheless have been
+	// published. Mutations first re-read and adopt the persisted state, and are
+	// refused if that fails, so an acknowledged change is never one replay skips.
+	uncertain bool
 }
 
-func Open(ctx context.Context, fs ports.State, initial Document) (*Journal, error) {
+// load reads and replays the persisted checkpoint and log. A nil checkpoint
+// yields found=false and the caller-supplied initial document.
+func load(ctx context.Context, fs ports.State, initial Document) (s State, log []byte, found bool, e error) {
 	cp, e := fs.Read(ctx, "journal.json")
 	if e != nil {
-		return nil, e
+		return State{}, nil, false, e
 	}
 	var c Checkpoint
 	if cp == nil {
 		c = Checkpoint{clone(initial), 0}
 		if e = validate(c.Document); e != nil {
-			return nil, e
+			return State{}, nil, false, e
 		}
 	} else {
 		c, e = DecodeCheckpoint(cp)
 		if e != nil {
-			return nil, e
+			return State{}, nil, false, e
 		}
 	}
-	log, e := fs.Read(ctx, "journal.log")
+	log, e = fs.Read(ctx, "journal.log")
 	if e != nil {
-		return nil, e
+		return State{}, nil, false, e
 	}
-	s, e := Replay(log, c)
+	s, e = Replay(log, c)
+	if e != nil {
+		return State{}, nil, false, e
+	}
+	return s, log, cp != nil, nil
+}
+func Open(ctx context.Context, fs ports.State, initial Document) (*Journal, error) {
+	s, log, found, e := load(ctx, fs, initial)
 	if e != nil {
 		return nil, e
 	}
@@ -457,7 +471,7 @@ func Open(ctx context.Context, fs ports.State, initial Document) (*Journal, erro
 	}
 	j := &Journal{fs: fs, state: s, log: bytes.Clone(log)}
 	v, _ := uintField(s.Document, "schemaVersion")
-	if cp == nil || v == 1 {
+	if !found || v == 1 {
 		j.state.Document["schemaVersion"] = json.RawMessage(`2`)
 		if e = j.checkpoint(ctx, j.state.Checkpoint); e != nil {
 			return nil, e
@@ -465,12 +479,37 @@ func Open(ctx context.Context, fs ports.State, initial Document) (*Journal, erro
 	}
 	return j, nil
 }
+
+// recover re-reads the persisted state and adopts it. It is used after a write
+// whose outcome is ambiguous (the replacement may have been published even
+// though the call failed), so memory never runs ahead of or behind the files.
+func (j *Journal) recover(ctx context.Context) error {
+	s, log, found, e := load(ctx, j.fs, nil)
+	if e != nil {
+		return e
+	}
+	if !found {
+		return ErrInvalid
+	}
+	if s.LogBytes < len(log) {
+		log = bytes.Clone(log[:s.LogBytes])
+		if e = j.fs.Write(ctx, "journal.log", log); e != nil {
+			return e
+		}
+	}
+	j.state = s
+	j.log = bytes.Clone(log)
+	j.state.LogBytes = len(j.log)
+	j.uncertain = false
+	return nil
+}
 func (j *Journal) checkpoint(ctx context.Context, c Checkpoint) error {
 	data, e := EncodeCheckpoint(c)
 	if e != nil {
 		return e
 	}
 	if e = j.fs.Write(ctx, "journal.json", data); e != nil {
+		j.uncertain = true
 		return e
 	} // A failed log clear is safe: its sequence is covered by the checkpoint.
 	if e = j.fs.Write(ctx, "journal.log", []byte{}); e == nil {
@@ -487,6 +526,11 @@ func (j *Journal) Snapshot() Checkpoint {
 func (j *Journal) Mutate(ctx context.Context, expected *contract.Generation, fn func(Document) error) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.uncertain {
+		if e := j.recover(ctx); e != nil {
+			return fmt.Errorf("%w: %v", ErrUncertain, e)
+		}
+	}
 	old := j.state.Document
 	g, e := uintField(old, "generation")
 	if e != nil {
@@ -542,6 +586,7 @@ func (j *Journal) Mutate(ctx context.Context, expected *contract.Generation, fn 
 		}
 		log := append(bytes.Clone(j.log), frame...)
 		if e = j.fs.Write(ctx, "journal.log", log); e != nil {
+			j.uncertain = true
 			return e
 		}
 		j.log = log

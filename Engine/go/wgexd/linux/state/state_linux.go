@@ -23,6 +23,10 @@ import (
 )
 
 var ErrUnsafe = errors.New("unsafe state path or ownership")
+
+// ErrPublishUncertain means the replacement was renamed into place but the
+// directory sync failed: the new contents may or may not survive a crash.
+var ErrPublishUncertain = errors.New("state published but not durable")
 var ErrClosed = errors.New("state store closed")
 
 type Store struct {
@@ -231,7 +235,10 @@ func (s *Store) write(ctx context.Context, dir int, name string, data []byte) er
 	if err = unix.Renameat(dir, tmp, dir, name); err != nil {
 		return err
 	}
-	return unix.Fsync(dir)
+	if err = unix.Fsync(dir); err != nil {
+		return fmt.Errorf("%w: %v", ErrPublishUncertain, err)
+	}
+	return nil
 }
 func (s *Store) delete(ctx context.Context, dir int, name string) error {
 	if err := ctx.Err(); err != nil {
