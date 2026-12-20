@@ -31,14 +31,17 @@ public enum ZipArchiveReader {
     /// ones were visited, so a caller that must accept an archive whole stages its results until `scan` returns.
     /// The payload is passed `inout` and uniquely owned: a visitor parses and wipes it in place (`parseWgQuick(&bytes)`)
     /// instead of copying it, so no second payload-sized allocation exists. `accounting` measures this when supplied.
+    /// Returns how many entries were neither configurations, directories nor Finder metadata (`__MACOSX/` or `._name` entries that
+    /// really are AppleDouble, by their magic bytes): files the scan skipped, so a caller can tell an archive that held only tunnels from one that held other things too.
+    @discardableResult
     public static func scan(
         _ data: Data, accounting: Accounting? = nil, visit: (String, inout [UInt8]) throws -> Void,
-    ) throws {
+    ) throws -> Int {
         guard data.count <= maximumBytes else { throw Failure.tooLarge }
         guard data.count >= 22 else { throw Failure.invalid }
         let reader = Reader(bytes: data.startIndex == 0 ? data : Data(data))
         let (central, end, count) = try reader.directory()
-        var cursor = central; var total = 0; var found = 0
+        var cursor = central; var total = 0; var found = 0; var other = 0
         var spans: [Range<Int>] = []
         for _ in 0 ..< count {
             let entry = try reader.entry(at: cursor, centralEnd: end, payloadEnd: central)
@@ -49,15 +52,41 @@ public enum ZipArchiveReader {
             if let name = entry.name {
                 var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
                 guard checksum(bytes) == entry.crc else { throw Failure.invalid }
-                let leaf = name.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
-                accounting?.acquire(bytes.count)
-                try visit(String(leaf.dropLast(5)), &bytes)
-                accounting?.release(&bytes)
+                try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
                 found += 1
+            } else if let name = entry.appleDoubleName {
+                var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
+                guard checksum(bytes) == entry.crc else { throw Failure.invalid }
+                if bytes.starts(with: appleDoubleMagic) {
+                    _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+                } else if Reader.isConfName(Data(name.utf8)) {
+                    // Only named like metadata: a real configuration.
+                    guard bytes.count <= maximumEntryBytes else { throw Failure.tooLarge }
+                    try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
+                    found += 1
+                } else {
+                    other += 1
+                }
+            }
+            if entry.other {
+                other += 1
             }
             cursor = entry.next
         }
         guard cursor == end, found > 0 else { throw Failure.invalid }
+        return other
+    }
+
+    /// The first four bytes of an AppleDouble file (`00 05 16 07`), which Finder writes for `._name` entries.
+    private static let appleDoubleMagic: [UInt8] = [0x00, 0x05, 0x16, 0x07]
+
+    private static func visitConfiguration(
+        _ name: String, _ bytes: inout [UInt8], accounting: Accounting?, visit: (String, inout [UInt8]) throws -> Void,
+    ) throws {
+        let leaf = name.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
+        accounting?.acquire(bytes.count)
+        try visit(String(leaf.dropLast(5)), &bytes)
+        accounting?.release(&bytes)
     }
 
     /// Deterministic measurement of what a `scan` holds, for tests. `live` is the decoded payload bytes the reader still
@@ -113,6 +142,10 @@ public enum ZipArchiveReader {
         let payload: Range<Int>
         let span: Range<Int>
         let next: Int
+        /// A file that is not a configuration, a directory or Finder metadata.
+        let other: Bool
+        /// Named like Finder metadata (`__MACOSX/…`, `._name`): only the payload's magic bytes say whether it is.
+        let appleDoubleName: String?
     }
 
     private struct Reader {
@@ -175,7 +208,9 @@ public enum ZipArchiveReader {
             let nameLength = try Int(u16(cursor + 28)), extraLength = try Int(u16(cursor + 30))
             let next = try range(cursor + 46, nameLength + extraLength + Int(u16(cursor + 32)), end: centralEnd).upperBound
             let nameBytes = try bytes[range(cursor + 46, nameLength, end: centralEnd)]
-            let name = try configurationName(nameBytes, size: size)
+            let kind = Self.kind(of: nameBytes)
+            let name = kind == .configuration ? try configurationName(nameBytes, size: size) : nil
+            let candidate = kind == .appleDoubleCandidate ? String(bytes: nameBytes, encoding: .utf8) ?? "" : nil
             try extra(cursor + 46 + nameLength, length: extraLength)
             _ = try range(local, 30, end: payloadEnd)
             guard try u32(local) == 0x0403_4B50, try u16(local + 6) == flags, try u16(local + 8) == method else { throw Failure.invalid }
@@ -196,12 +231,27 @@ public enum ZipArchiveReader {
                 guard try u32(descriptor) == crc, try Int(u32(descriptor + 4)) == packed, try Int(u32(descriptor + 8)) == size
                 else { throw Failure.invalid }
             }
-            return Entry(name: name, size: size, crc: crc, method: method, payload: payload, span: local ..< spanEnd, next: next)
+            return Entry(name: name, size: size, crc: crc, method: method, payload: payload, span: local ..< spanEnd, next: next, other: kind == .other,
+                         appleDoubleName: candidate)
+        }
+
+        enum Kind { case configuration, appleDoubleCandidate, directory, other }
+
+        /// Finder adds `__MACOSX/` and `._name` AppleDouble entries to the archives it makes; their names can end in `.conf`
+        /// but they are not tunnels. A name alone does not make an entry metadata: `scan` checks the AppleDouble magic.
+        static func kind(of bytes: Data) -> Kind {
+            let slash = UInt8(ascii: "/")
+            if bytes.last == slash { return .directory }
+            let leaf = bytes.split(separator: slash, omittingEmptySubsequences: false).last ?? Data()
+            if bytes.starts(with: "__MACOSX/".utf8) || leaf.starts(with: "._".utf8) { return .appleDoubleCandidate }
+            return isConfName(bytes) ? .configuration : .other
+        }
+
+        static func isConfName(_ bytes: Data) -> Bool {
+            bytes.suffix(5).map { (65 ... 90).contains($0) ? $0 + 32 : $0 }.elementsEqual(".conf".utf8)
         }
 
         private func configurationName(_ bytes: Data, size: Int) throws -> String? {
-            let suffix = bytes.suffix(5).map { (65 ... 90).contains($0) ? $0 + 32 : $0 }
-            guard suffix.elementsEqual(".conf".utf8) else { return nil }
             guard let name = String(bytes: bytes, encoding: .utf8) else { throw Failure.invalid }
             guard size <= maximumEntryBytes else { throw Failure.tooLarge }
             return name

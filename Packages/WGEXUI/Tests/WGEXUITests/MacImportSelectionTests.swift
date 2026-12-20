@@ -27,6 +27,9 @@
             await app.confirmAllImports(only: selection.ticked(in: reviews))?.value
             #expect(app.shell.profiles.count == 2)
             #expect(app.importReviews.isEmpty)
+            // The archive was chosen from disk and is fully added, so the sheet stays to offer the Trash.
+            #expect(app.importing && app.importSession.trashOffers.count == 1)
+            app.keepImportSources()
             #expect(!app.importing)
             #expect(try await app.profileStore.list().count == 2)
         }
@@ -72,10 +75,12 @@
             await app.confirmAllImports(only: selection.ticked(in: reviews))?.value
             #expect(app.shell.profiles.map(\.name) == [name])
             #expect(app.importReviews.isEmpty)
+            // The unticked tunnel came from the same archive, so the archive is not offered for the Trash.
+            #expect(app.importSession.trashOffers.isEmpty)
             #expect(!app.importing)
             #expect(try await app.profileStore.list().count == 1)
             let sheet = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
-            #expect(sheet.contains(".disabled(ticked.isEmpty)"))
+            #expect(sheet.contains(".disabled(ticked.isEmpty || session.isPreparing)"))
             #expect(sheet.contains("confirmAll(ticked)"))
         }
 
@@ -103,8 +108,10 @@
             let lines = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
                 .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
             let item = try #require(lines.firstIndex(of: #".wgexAX(.importReview, "item", label: review.name, item: String(index))"#))
-            #expect(lines[item - 2] == ".accessibilityElement(children: .combine)")
-            #expect(lines[item - 1] == ".accessibilityValue(endpoint)", "the combined row carries its server")
+            // The row contains its Details disclosure, so it cannot be one combined element; it still carries its server.
+            #expect(lines[item - 3] == ".accessibilityElement(children: .contain)")
+            #expect(lines[item - 2] == ".accessibilityLabel(review.name)")
+            #expect(lines[item - 1] == ".accessibilityValue(endpoint)", "the row carries its server")
         }
 
         // MARK: Helpers

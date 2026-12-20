@@ -45,8 +45,6 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared profile editor string facade.
     static let thisPublicKeyIsAlready = "This public key is already installed. Activating both tunnels may interrupt either one."
     /// Copy used in the shared profile editor string facade.
-    static let postUpHooksAreNotSupportedAnd = "PostUp hooks are not supported and were removed. Commands in this configuration will not run."
-    /// Copy used in the shared profile editor string facade.
     static let theConfigurationIsNotValidUTF8 = "The configuration is not valid UTF-8 text. Save it as UTF-8 before importing."
     /// Copy used in the shared profile editor string facade.
     static let importUnavailableUntilErrors = "Import unavailable until errors are fixed."

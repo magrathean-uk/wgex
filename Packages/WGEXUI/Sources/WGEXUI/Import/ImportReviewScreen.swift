@@ -20,6 +20,8 @@ public struct ImportReviewLabels: Sendable {
 public struct ImportReviewScreen: View {
     @Bindable private var model: ImportReviewModel
     private let labels: ImportReviewLabels
+    /// The owner's latest operation message (for example why a save failed). Shown with the review, so it is never lost.
+    private let operationMessage: String?
     private let onImport: (TunnelProfile, borrowing ParsedSecrets) throws -> Void
     private let onImportAndConnect: (TunnelProfile, borrowing ParsedSecrets) throws -> Void
 
@@ -28,7 +30,9 @@ public struct ImportReviewScreen: View {
         onImport: @escaping (TunnelProfile, borrowing ParsedSecrets) throws -> Void,
         onImportAndConnect: @escaping (TunnelProfile, borrowing ParsedSecrets) throws -> Void,
         labels: ImportReviewLabels = .standard,
+        operationMessage: String? = nil,
     ) {
+        self.operationMessage = operationMessage
         self.model = model; self.onImport = onImport; self.onImportAndConnect = onImportAndConnect; self.labels = labels
     }
 
@@ -39,6 +43,7 @@ public struct ImportReviewScreen: View {
                 "name",
                 label: EditorStrings.name,
             ) }
+            summarySection
             if model.showsIPv6PolicyChoice {
                 Section(EditorStrings.ipv6) { ImportIPv6PolicyPicker(model: model) }
             }
@@ -48,9 +53,7 @@ public struct ImportReviewScreen: View {
             if !model.warnings.isEmpty {
                 Section(EditorStrings.warnings) {
                     EditorDiagnosticsView(model.warnings)
-                    if model.warnings.contains(where: { $0.code == .ignoredHook }) {
-                        Text(EditorStrings.hookWarning)
-                    }
+                    ForEach(Self.hookLines(for: model.warnings), id: \.self) { Text($0) }
                 }
             }
             if !model.duplicates.isEmpty {
@@ -76,12 +79,49 @@ public struct ImportReviewScreen: View {
                     label: labels.addAndActivate,
                 )
                 .importReviewButton(prominent: true).disabled(!model.canImport)
-                if model.actionFailed {
-                    Text(EditorStrings.importFailed)
-                }
+                statusRow
             }
         }
         .navigationTitle(labels.title)
+    }
+
+    /// The line for each hook outcome present: kept but not run, removed (key material), removed (empty).
+    public static func hookLines(for warnings: [ConfigDiagnostic]) -> [String] {
+        let outcomes = Set(warnings.filter { $0.code == .ignoredHook }.map { $0.hookOutcome ?? .retained })
+        return [
+            outcomes.contains(.retained) ? EditorStrings.hookRetainedNotRun : nil,
+            outcomes.contains(.removedKeyMaterial) ? EditorStrings.hookRemovedKeyMaterial : nil,
+            outcomes.contains(.removedEmpty) ? EditorStrings.hookRemovedEmpty : nil,
+        ].compactMap { $0 }
+    }
+
+    /// The same facts as the Mac review: destination, peers, addresses, routes and DNS.
+    private var summarySection: some View {
+        let summary = model.summary
+        return Section(ImportCopy.summaryTitle) {
+            LabeledContent(ImportCopy.rowDestination, value: summary.destination)
+            LabeledContent(ImportCopy.rowPeers, value: summary.servers)
+            LabeledContent(MacStrings.tunnelAddress, value: summary.addresses)
+            LabeledContent(MacStrings.routes, value: summary.routes)
+            LabeledContent(MacStrings.dns, value: summary.dns)
+        }
+    }
+
+    /// Ready, saving, failed or added, each in its own words; a failure keeps its reason and the owner's message.
+    @ViewBuilder private var statusRow: some View {
+        switch model.saveState {
+        case .saving:
+            HStack { ProgressView(); Text(ImportCopy.saving) }
+        case let .failed(reason):
+            Text("\(reason) \(ImportCopy.retry)")
+        case .saved:
+            Text(ImportCopy.saved)
+        case .idle:
+            if model.canImport { Text(ImportCopy.ready) }
+        }
+        if let operationMessage, model.saveState != .failed(operationMessage) {
+            Text(operationMessage)
+        }
     }
 }
 

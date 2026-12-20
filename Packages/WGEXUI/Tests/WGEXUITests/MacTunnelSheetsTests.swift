@@ -101,7 +101,8 @@
             #expect(!failed.canImport)
             let sheet = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
             // Both Add buttons of the single review, plus the tick-list checkbox of a row with an error (M07-T09).
-            #expect(sheet.components(separatedBy: ".disabled(!review.canImport)").count == 4)
+            // Preparation in progress also holds the single review's two buttons; the tick stays tied to the review alone.
+            #expect(sheet.components(separatedBy: ".disabled(!review.canImport").count == 4)
         }
 
         @Test func `Add All saves the clean reviews and leaves out the ones with errors`() async throws {
