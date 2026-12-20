@@ -126,6 +126,8 @@ internal final class AppModel: IOSAppState {
     /// Add and Activate while another tunnel runs: named for confirmation before anything is saved or stopped.
     internal var switchRequest: IOSSwitchRequest?
     @ObservationIgnored internal var stagedSwitch: ProfileEditorModel?
+    /// The review the staged switch was prepared from, so its save is reported on that review.
+    @ObservationIgnored internal var stagedSwitchReview: ImportReviewModel?
     /// The saved and started results of the last Add and Activate, shown until dismissed.
     internal var importOutcome: IOSImportOutcome?
     internal var importDiagnostics: [ConfigDiagnostic] = []
@@ -146,6 +148,9 @@ internal final class AppModel: IOSAppState {
         private let scenario: FakeScenario?
     #endif
     @ObservationIgnored private var started = false
+    /// Waiting, current or interrupted, from the status loop's own lifecycle (#31).
+    internal private(set) var reportState: IOSReportState = .waiting
+    @ObservationIgnored internal private(set) var lastReportAt: Date?
     private var manualStopRequested = false
     internal var userInitiated: Bool {
         manualStopRequested && status.protection == .unprotected
@@ -293,15 +298,30 @@ internal final class AppModel: IOSAppState {
     }
 
     private func watchBackend() async {
+        // Without a backend nothing is ever reported: the state stays waiting, never a settled connection.
         guard let backend else { return }
+        reportState = .waiting
         for await update in backend.statusUpdates() {
             if Task.isCancelled {
                 break
             }
             receive(update)
+            lastReportAt = Date()
+            reportState = .current
             statusHistory.append(EventDescription.protectionText(update.protection))
             statusHistory = Array(statusHistory.suffix(32))
         }
+        // A stream that ends without cancellation withdraws the last confirmation (#31).
+        if !Task.isCancelled {
+            reportState = .interrupted(lastReport: lastReportAt)
+        }
+    }
+
+    /// The next step after an interruption: the status loop starts again. Does nothing unless the report is interrupted,
+    /// so a second call cannot run a second loop.
+    internal func checkStatusAgain() async {
+        guard case .interrupted = reportState else { return }
+        await watchBackend()
     }
 }
 
@@ -406,19 +426,25 @@ internal extension AppModel {
 
     /// Saves the reviewed profile, then (when asked) starts that profile. Saving and starting are separate outcomes: a failed
     /// start leaves the saved profile in the list and `importOutcome` says what is connected now.
-    func commitImport(_ prepared: ProfileEditorModel, connect: Bool) async {
+    /// `source` is the review being saved: it reports saving, failed (with the reason, kept for a retry) and saved, and
+    /// is removed from the queue only once saved, so an item already added is never submitted again.
+    func commitImport(_ prepared: ProfileEditorModel, connect: Bool, source: ImportReviewModel? = nil) async {
         guard !isBusy else { return }
         isBusy = true
         defer { isBusy = false }
         importOutcome = nil
+        let source = source ?? review
+        source?.markSaving()
         let saved: TunnelProfile
         do {
             let profile = try prepared.validatedProfile()
             saved = try await persist(profile, model: prepared)
         } catch {
-            operationMessage = "The profile could not be saved. Try again."
+            source?.markFailed(Self.importSaveFailed)
+            operationMessage = Self.importSaveFailed
             return
         }
+        source?.markSaved()
         let previous = activeProfileID.flatMap { isTunnelOn($0) ? $0 : nil }.map(profileName)
         // Set before the list changes, so the Add sheet shows the outcome instead of closing on the new row.
         if connect {
@@ -447,6 +473,8 @@ internal extension AppModel {
     }
 
     /// Follows live status for the tunnel an Add and Activate asked to start.
+    static let importSaveFailed = "The profile could not be saved. Try again."
+
     func observeImportOutcome(_ update: TunnelStatus) {
         guard let outcome = importOutcome, outcome.start == .connecting else { return }
         let names = update.activeProfileID.map { $0 == outcome.profileID } ?? (requestedProfileID == outcome.profileID)
@@ -456,17 +484,20 @@ internal extension AppModel {
 
     func confirmSwitch() async {
         guard let prepared = stagedSwitch else { return }
+        let source = stagedSwitchReview
         stagedSwitch = nil
+        stagedSwitchReview = nil
         switchRequest = nil
         guard !isBusy else {
             operationMessage = IOSEditFeedback.busy
             return
         }
-        await commitImport(prepared, connect: true)
+        await commitImport(prepared, connect: true, source: source)
     }
 
     func cancelSwitch() {
         stagedSwitch = nil
+        stagedSwitchReview = nil
         switchRequest = nil
     }
 

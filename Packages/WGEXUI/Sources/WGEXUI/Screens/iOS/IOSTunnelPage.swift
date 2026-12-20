@@ -78,6 +78,7 @@
                 protection: profile.protection,
                 device: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone,
                 now: now,
+                report: model.reportState,
             )
             return Form {
                 statusSection(page.status)
@@ -158,19 +159,31 @@
         }
 
         private func labelled(_ row: TunnelPageRow) -> some View {
-            LabeledContent(row.label) {
-                // One line beside the label; at accessibility text sizes the value sits under the label and may wrap.
-                Text(row.value)
-                    .font(row.monospaced ? IOSDesign.body.monospaced() : IOSDesign.body)
-                    .monospacedDigit()
-                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                    .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                LabeledContent(row.label) {
+                    // One line beside the label; at accessibility text sizes the value sits under the label and may wrap.
+                    Text(row.value)
+                        .font(row.monospaced ? IOSDesign.body.monospaced() : IOSDesign.body)
+                        .monospacedDigit()
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .truncationMode(.middle)
+                }
+                // An abbreviated value is read in full, one entry per line, without leaving the page.
+                if row.isInspectable, row.isAbbreviated {
+                    ForEach(Array(row.inspection.enumerated()), id: \.offset) { _, entry in
+                        Text(entry)
+                            .font(IOSDesign.footer.monospaced())
+                            .foregroundStyle(IOSDesign.textSecondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             .accessibilityValue(row.copyValue)
         }
 
         private func copyButton(_ row: TunnelPageRow) -> some View {
-            Button(MacStrings.copy, systemImage: "doc.on.doc") { UIPasteboard.general.string = row.copyValue }
+            Button(row.copyActionTitle, systemImage: "doc.on.doc") { UIPasteboard.general.string = row.copyValue }
         }
 
         private func edit(_ profile: TunnelProfile) {

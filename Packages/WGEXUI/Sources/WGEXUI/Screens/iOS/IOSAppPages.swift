@@ -5,24 +5,10 @@
     import UIKit
     import WGEXCore
 
-    private struct IOSArchiveShareSheet: UIViewControllerRepresentable {
-        let url: URL
-
-        func makeUIViewController(context _: Context) -> UIActivityViewController {
-            UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        }
-
-        func updateUIViewController(_: UIActivityViewController, context _: Context) {}
-    }
-
     /// General (SPEC 8.1 where iOS has the setting): the zip export of every tunnel and the note that closing the app
     /// leaves the tunnel up. Default tunnel, start-up, Dock and notification settings do not exist on iOS.
     public struct IOSGeneralPage<Model: IOSAppState>: View {
         private let model: Model
-        @State private var exporting = false
-        @State private var sharing = false
-        @State private var exportURL: URL?
-        @State private var exportFailed = false
 
         public init(model: Model) {
             self.model = model
@@ -30,49 +16,13 @@
 
         public var body: some View {
             Form {
-                Section {
-                    Button(PlatformStrings.exportZipArchive) {
-                        exporting = true
-                        exportFailed = false
-                        Task {
-                            defer { exporting = false }
-                            do {
-                                exportURL = try await model.exportArchive()
-                                sharing = true
-                            } catch { exportFailed = true }
-                        }
-                    }
-                    .disabled(exportDisabled)
-                    .opacity(exportDisabled ? 0.45 : 1)
-                    .accessibilityIdentifier("wgex.general.exportArchive")
-                    if exportFailed {
-                        Text(PlatformStrings.archiveCouldNotBeExported).foregroundStyle(IOSDesign.textSecondary)
-                    }
-                } footer: {
-                    Text(PlatformStrings.exportZipArchiveNote)
-                }
+                IOSArchiveExportSection(model: model)
                 Section {} footer: {
                     Text(PlatformStrings.closingDoesNotDeactivateTheTunnel)
                 }
             }
             .formStyle(.iosCards)
             .navigationTitle(MacStrings.general)
-            .sheet(isPresented: $sharing, onDismiss: removeArchive) {
-                if let exportURL {
-                    IOSArchiveShareSheet(url: exportURL)
-                }
-            }
-        }
-
-        private var exportDisabled: Bool {
-            model.profiles.isEmpty || model.isBusy || exporting
-        }
-
-        private func removeArchive() {
-            if let exportURL {
-                try? FileManager.default.removeItem(at: exportURL.deletingLastPathComponent())
-            }
-            exportURL = nil
         }
     }
 

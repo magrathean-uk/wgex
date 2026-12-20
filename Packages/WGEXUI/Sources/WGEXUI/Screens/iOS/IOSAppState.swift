@@ -21,6 +21,10 @@
         var operationMessage: String? { get }
         var isBusy: Bool { get }
         var userInitiated: Bool { get }
+        /// Where the status report stands: waiting for the first one, current, or interrupted (#31).
+        var reportState: IOSReportState { get }
+        /// Asks the status source again after an interruption; the same restart the foreground uses.
+        func checkStatusAgain() async
         var review: ImportReviewModel? { get }
         var importDiagnostics: [ConfigDiagnostic] { get }
         /// Reviews still waiting, the current one included; an archive queues one review per configuration.
@@ -88,6 +92,7 @@
 
     public extension IOSAppState {
         var restorationPending: Bool { false }
+        func checkStatusAgain() async {}
         var switchRequest: IOSSwitchRequest? { nil }
         var importOutcome: IOSImportOutcome? { nil }
         var protectionRestartID: UUID? { nil }
@@ -123,7 +128,15 @@
         }
 
         var statusPresentation: IOSStatusPresentation {
-            IOSStatusPresentation(status: status, userInitiated: userInitiated)
+            IOSStatusPresentation(status: status, userInitiated: userInitiated, report: reportState)
+        }
+
+        /// The one application-level line for a waiting, interrupted or unattributed report; nil when nothing needs saying.
+        var statusNotice: IOSStatusNotice? {
+            IOSStatusPresentation.notice(
+                status: status, report: reportState, activeProfileID: activeProfileID,
+                knownProfileIDs: Set(profiles.map(\.id)), userInitiated: userInitiated,
+            )
         }
 
         var presentation: ProtectionPresentation {

@@ -214,6 +214,7 @@
 
         var body: some View {
             List(selection: $selection) {
+                noticeSection
                 tunnelsSection
                 settingsSection
                 addSection
@@ -234,6 +235,24 @@
         /// The sidebar's open page is marked only where the list stays beside the page (iPad).
         private func isSelected(_ page: IOSPage) -> Bool {
             marksSelection && selection == page
+        }
+
+        /// The condition no tunnel owns, once for the whole app (#31): waiting, interrupted or a failure naming no profile.
+        @ViewBuilder private var noticeSection: some View {
+            if let notice = model.statusNotice {
+                Section {
+                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                        Text(notice.title).font(IOSDesign.body.weight(.semibold))
+                        Text(notice.detail).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("wgex.status.notice")
+                    if notice.action == .checkAgain {
+                        Button("Check Again") { Task { await model.checkStatusAgain() } }
+                            .accessibilityIdentifier("wgex.status.checkAgain")
+                    }
+                }
+            }
         }
 
         private var tunnelsSection: some View {
@@ -263,6 +282,7 @@
             let word = IOSTunnelPagePresentation.listWord(
                 profileID: profile.id, status: model.status,
                 activeProfileID: model.activeProfileID, userInitiated: model.userInitiated,
+                report: model.reportState,
             )
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
