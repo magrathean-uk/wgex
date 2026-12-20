@@ -316,6 +316,17 @@ public final class DaemonJournal: DaemonJournalling {
     private let transactions = NSLock()
     public init(directory: StateDirectory) throws {
         self.directory = directory
+        var (restored, migrate) = try Self.load(directory)
+        state = Mutex(restored)
+        if migrate {
+            restored.logBytes = try self.checkpoint(restored)
+            state.withLock { $0 = restored }
+        }
+    }
+
+    /// The one load path, shared by `init` and in-place recovery: reads journal.json and journal.log, replays, truncates a
+    /// torn tail and compacts. `migrate` is true when the result must be rewritten as a version-2 checkpoint.
+    private static func load(_ directory: StateDirectory) throws -> (state: JournalState, migrate: Bool) {
         let checkpoint: JournalCheckpoint
         let stored = try directory.read("journal.json")
         if let bytes = stored {
@@ -332,12 +343,39 @@ public final class DaemonJournal: DaemonJournalling {
         guard [1, 2].contains(restored.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
         let migrate = stored == nil || checkpoint.document.schemaVersion == 1 || restored.document.schemaVersion == 1
         restored.document.schemaVersion = 2
-        restored.document = Self.compact(restored.document)
-        state = Mutex(restored)
-        if migrate {
-            restored.logBytes = try self.checkpoint(restored)
-            state.withLock { $0 = restored }
+        restored.document = compact(restored.document)
+        return (restored, migrate)
+    }
+
+    /// After a checkpoint write whose outcome is ambiguous, re-reads the files through `load` and adopts them, so the
+    /// mutation that follows builds on what is really durable. Called under `transactions`. When the re-read fails the
+    /// flag stays set and the transaction is refused with an existing failure code; a later attempt re-reads again.
+    private func recoverIfNeeded() throws {
+        let current = state.withLock { $0 }
+        guard current.recoveryRequired, !current.failed else { return }
+        var adopted: JournalState
+        let migrate: Bool
+        do {
+            let stored = try directory.read("journal.json")
+            guard stored != nil else { throw DaemonFailure.stateInvalidDocument }
+            (adopted, migrate) = try Self.load(directory)
+        } catch let failure as DaemonFailure {
+            throw failure.kind == .journalInvalidVersion ? failure : DaemonFailure.stateInvalidDocument
+        } catch {
+            throw DaemonFailure.stateInvalidDocument
         }
+        adopted.recoveryRequired = true
+        state.withLock { $0 = adopted }
+        if migrate {
+            adopted.logBytes = try checkpoint(adopted)
+        }
+        adopted.recoveryRequired = false
+        state.withLock { $0 = adopted }
+    }
+
+    /// The sequence of the newest durable record; cross-language fixtures and tests compare it.
+    package var sequence: UInt64 {
+        state.withLock { $0.sequence }
     }
 
     public func snapshot() -> DaemonJournalDocument {
@@ -346,6 +384,7 @@ public final class DaemonJournal: DaemonJournalling {
 
     public func allocate(intent: TunnelIntent?, deletingSecretsOf: UUID?) throws -> Generation {
         transactions.lock(); defer { transactions.unlock() }
+        try recoverIfNeeded()
         var next = snapshot()
         guard next.generation.rawValue < UInt64.max else { throw DaemonFailure.journalExhausted }
         next.generation = Generation(rawValue: next.generation.rawValue + 1); next.intent = intent
@@ -362,6 +401,7 @@ public final class DaemonJournal: DaemonJournalling {
 
     public func mutate(generation: Generation?, _ body: (inout DaemonJournalDocument) throws -> Void) throws {
         transactions.lock(); defer { transactions.unlock() }
+        try recoverIfNeeded()
         var next = snapshot()
         if let generation, generation != next.generation {
             throw DaemonFailure.journalStaleGeneration
@@ -408,14 +448,34 @@ public final class DaemonJournal: DaemonJournalling {
         }
     }
 
+    /// Writes journal.json. The rename can publish the new name before the directory sync reports failure, so after any
+    /// failure the on-disk file may already cover `value.sequence` while memory still holds the previous sequence. After
+    /// a failure we re-read journal.json; only when it provably is not the checkpoint we tried to write (the old file is
+    /// intact) may the journal carry on. Otherwise (published, unreadable, or undecidable) it sets `recoveryRequired`,
+    /// and the next transaction re-reads journal.json and journal.log (`recoverIfNeeded`) and adopts them before it
+    /// applies its change. Recovery files are never deleted here.
     private func checkpoint(_ value: JournalState) throws -> Int {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        try directory.replace("journal.json", with: encoder.encode(JournalCheckpoint(
-            document: value.document, sequence: value.sequence,
-        )), durable: true)
+        do {
+            try directory.replace("journal.json", with: encoder.encode(JournalCheckpoint(
+                document: value.document, sequence: value.sequence,
+            )), durable: true)
+        } catch {
+            if !publicationExcluded(value) {
+                state.withLock { $0.recoveryRequired = true }
+            }
+            throw error
+        }
         // The checkpoint sequence makes old records harmless if truncation cannot finish.
         do { try directory.truncate("journal.log", to: 0, durable: true); return 0 }
         catch { return value.logBytes }
+    }
+
+    /// True only when journal.json was read back and does not carry the attempted sequence or beyond.
+    private func publicationExcluded(_ value: JournalState) -> Bool {
+        guard let bytes = try? directory.read("journal.json"),
+              let found = try? JSONDecoder().decode(JournalCheckpoint.self, from: bytes) else { return false }
+        return found.sequence < value.sequence
     }
 
     public func purgeStateFiles() throws {

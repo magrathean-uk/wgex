@@ -233,3 +233,54 @@ func TestGoWrittenFixtures(t *testing.T) {
 		}
 	}
 }
+
+// Swift-written, synthetic fixtures (generation bumps, trial and cutover removal, uninstall marker, plain deltas),
+// produced by JournalFixtureTests in WGEXDaemonCoreTests with WGEX_UPDATE_FIXTURES=1. They are named swift-written-*
+// because swift-checkpoint.json and swift-delta.json are the hand-made inputs of TestMacStateFixtures.
+func TestSwiftWrittenFixtures(t *testing.T) {
+	read := func(name string) []byte {
+		b, e := os.ReadFile("testdata/" + name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	log := read("swift-written-journal.bin")
+	c, e := DecodeCheckpoint(bytes.TrimSpace(read("swift-written-checkpoint.json")))
+	if e != nil || len(log) == 0 {
+		t.Fatal(e, len(log))
+	}
+	s, e := Replay(log, c)
+	if e != nil || s.LogBytes != len(log) {
+		t.Fatal(e, s.LogBytes, len(log))
+	}
+	wc, e := DecodeCheckpoint(bytes.TrimSpace(read("swift-written-expected.json")))
+	if e != nil || wc.Sequence != s.Sequence || s.Sequence <= c.Sequence {
+		t.Fatal(e, wc.Sequence, s.Sequence, c.Sequence)
+	}
+	for k, v := range wc.Document {
+		if !jsonEqual(v, s.Document[k]) {
+			t.Fatalf("field %s differs: %s vs %s", k, v, s.Document[k])
+		}
+	}
+	if len(wc.Document) != len(s.Document) {
+		t.Fatal("field set differs")
+	}
+	if len(s.Document["uninstall"]) == 0 {
+		t.Fatal("uninstall marker lost")
+	}
+	// The Go journal opens the Swift files and keeps writing on top of them.
+	fs := &publishThenFail{memory: memory{data: map[string][]byte{"journal.json": bytes.TrimSpace(read("swift-written-checkpoint.json")), "journal.log": log}}, postFail: map[string]int{}}
+	j := mustOpen(t, fs)
+	if j.Snapshot().Sequence != wc.Sequence {
+		t.Fatal(j.Snapshot().Sequence)
+	}
+	if e := j.Mutate(context.Background(), nil, setKey("note", `"go"`)); e != nil || !hasKey(j, "note", `"go"`) {
+		t.Fatal(e)
+	}
+	for i := 1; i < 36; i++ {
+		if ts, e := Replay(log[:len(log)-i], c); e != nil || ts.Sequence != s.Sequence-1 {
+			t.Fatalf("torn %d: %v", i, e)
+		}
+	}
+}
