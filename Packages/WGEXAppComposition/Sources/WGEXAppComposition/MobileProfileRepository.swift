@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
+import Foundation
+import WGEXCore
+import WGEXProfileStore
+
+/// Journalled mobile profile transactions (iOS: Keychain persistent references, one NETunnelProfile manager per profile).
+///
+/// The same idea as the Mac repository: keys are copy-on-write (every save writes fresh Keychain items; the stored document
+/// always points at items it was written with), and each save, on-demand-only edit and deletion is announced in a public-only
+/// journal before its first durable step. `restore()` resolves what a terminated process left: a save whose document reached
+/// the store rolls forward, anything else rolls back and deletes only the orphan new items; a newer revision is never
+/// overwritten. The journal holds public documents, secret identities and opaque persistent references, never key material.
+///
+/// Not used for tvOS (identity strategy, `ProfileComposition.commit`), nor for the fake backend's in-memory store.
+@MainActor
+public final class MobileProfileRepository {
+    /// What the platform backend must do for a profile; on a real device this is the NETunnelProviderManager.
+    public struct Manager {
+        public var install: (TunnelProfile) async throws -> Void
+        public var remove: (UUID) async throws -> Void
+
+        public init(install: @escaping (TunnelProfile) async throws -> Void, remove: @escaping (UUID) async throws -> Void) {
+            self.install = install; self.remove = remove
+        }
+    }
+
+    public enum Failure: Error, Equatable, Sendable {
+        case operationInProgress
+        /// An unfinished earlier save was resolved and the stored document is no longer the revision the caller edited.
+        case revisionChanged
+        /// The transaction journal cannot be read; nothing is changed until it can be.
+        case journalUnreadable
+    }
+
+    /// Why the profile list cannot be trusted. Never shown as an empty list, and nothing is deleted while it holds.
+    public enum Unavailable: Equatable, Sendable {
+        case journalUnreadable, profilesUnreadable, keychainUnavailable
+    }
+
+    /// Work that could not finish yet; each item is retried by the next `restore()`.
+    public struct Pending: Equatable, Sendable {
+        public var saves: [UUID] = []
+        public var deletions: [UUID] = []
+        public var retiringItems = 0
+        public init() {}
+        public var isEmpty: Bool {
+            saves.isEmpty && deletions.isEmpty && retiringItems == 0
+        }
+    }
+
+    public enum Restoration {
+        /// `unreadable` names stored documents that could not be read (kept on disk, never deleted).
+        case ready(profiles: [TunnelProfile], unreadable: [UUID], pending: Pending)
+        case unavailable(Unavailable)
+    }
+
+    /// Test seam: a point at which a test simulates sudden termination.
+    public enum SavePoint: Equatable, Sendable {
+        case intentWritten, keysStored, documentSaved, installed, committed, retired, deletionIntentWritten
+    }
+
+    /// Thrown by the crash hook; the operation is abandoned at once, as a killed process would.
+    public struct SimulatedTermination: Error {
+        public init() {}
+    }
+
+    fileprivate struct Journal: Codable {
+        var pendingSaves: [PendingSave] = []
+        /// Persistent references of superseded items, retired after the commit that replaced them.
+        var retiring: [Data] = []
+        var deleting: [TunnelProfile] = []
+
+        init() {}
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            pendingSaves = try values.decodeIfPresent([PendingSave].self, forKey: .pendingSaves) ?? []
+            retiring = try values.decodeIfPresent([Data].self, forKey: .retiring) ?? []
+            deleting = try values.decodeIfPresent([TunnelProfile].self, forKey: .deleting) ?? []
+        }
+
+        var isEmpty: Bool {
+            pendingSaves.isEmpty && retiring.isEmpty && deleting.isEmpty
+        }
+    }
+
+    fileprivate struct PendingSave: Codable {
+        var profileID: UUID
+        /// Items this save writes, chosen before the first write; unreferenced until the document commits.
+        var newKeys: [SecretID]
+        /// The document before the save (nil for a new profile) and the one this save writes (nil until its keys exist).
+        var previous: TunnelProfile?
+        var saved: TunnelProfile?
+        /// References the committed document no longer holds; retired after the commit.
+        var retired: [Data] = []
+        /// Set once an undo began, so a later launch rolls back instead of forward.
+        var rollingBack = false
+        /// The manager may still hold the failed revision; the next undo reinstalls the previous one (or removes it).
+        var managerPending = false
+    }
+
+    private let store: ProfileStore
+    private let keychain: any PersistentReferenceSecretStore
+    private let composition: ProfileComposition
+    private let journalURL: URL
+    private let crashPoint: ((SavePoint) throws -> Void)?
+    private var working = false
+
+    public init(
+        container: URL, store: ProfileStore, keychain: any PersistentReferenceSecretStore,
+        crashPoint: ((SavePoint) throws -> Void)? = nil,
+    ) {
+        self.store = store; self.keychain = keychain; self.crashPoint = crashPoint
+        composition = ProfileComposition(strategy: .persistentReferences(keychain))
+        journalURL = container.appendingPathComponent("mobile-profile-transactions.json")
+    }
+
+    public var isBusy: Bool {
+        working
+    }
+
+    // MARK: Save
+
+    /// Stores new items, writes the document and installs it; any thrown error (cancellation included) undoes the save. Old
+    /// items retire only after the commit, and a failed retirement stays journalled for `restore()`.
+    public func save(
+        _ profile: TunnelProfile, secrets: borrowing ParsedSecrets, previous: TunnelProfile?, manager: Manager,
+    ) async throws -> TunnelProfile {
+        try begin()
+        defer { working = false }
+        try await settlePending(profile.id, previous: previous, manager: manager)
+        var plan: [SecretRef: SecretID] = [:]
+        for reference in [profile.secrets.privateKey] + Array(profile.secrets.presharedKeys.values) where plan[reference] == nil {
+            let kind: SecretID.Kind = reference == profile.secrets.privateKey ? .privateKey : .presharedKey
+            plan[reference] = SecretID(profileID: profile.id, kind: kind)
+        }
+        var intent = PendingSave(profileID: profile.id, newKeys: plan.values.sorted { $0.account < $1.account }, previous: Self.publicCopy(previous))
+        try record(intent)
+        do {
+            try crashPoint?(.intentWritten)
+            let saved = try await SecretTransaction(strategy: .persistentReferences(keychain), planned: plan)
+                .store(profile, secrets: secrets)
+            intent.saved = Self.publicCopy(saved)
+            intent.retired = Self.retired(previous: previous, saved: saved)
+            try record(intent)
+            try crashPoint?(.keysStored)
+            return try await finish(saved, intent: &intent, previous: previous, manager: manager)
+        } catch {
+            try await abandon(error, intent: intent, previous: previous, manager: manager)
+        }
+    }
+
+    /// An edit of the on-demand options alone: no item is written or retired, so the provider revision is unchanged.
+    public func saveKeepingKeys(_ profile: TunnelProfile, previous: TunnelProfile, manager: Manager) async throws -> TunnelProfile {
+        try begin()
+        defer { working = false }
+        try await settlePending(profile.id, previous: previous, manager: manager)
+        var intent = PendingSave(profileID: profile.id, newKeys: [], previous: Self.publicCopy(previous), saved: Self.publicCopy(profile))
+        try record(intent)
+        do {
+            try crashPoint?(.intentWritten)
+            return try await finish(profile, intent: &intent, previous: previous, manager: manager)
+        } catch {
+            try await abandon(error, intent: intent, previous: previous, manager: manager)
+        }
+    }
+
+    private func finish(
+        _ saved: TunnelProfile, intent: inout PendingSave, previous _: TunnelProfile?, manager: Manager,
+    ) async throws -> TunnelProfile {
+        try await store.save(saved)
+        try crashPoint?(.documentSaved)
+        try await manager.install(saved)
+        try crashPoint?(.installed)
+        // Committed. From here the save reports success whatever happens to the journal or the retirement.
+        await commit(intent)
+        return saved
+    }
+
+    private func abandon(
+        _ error: any Error, intent: PendingSave, previous: TunnelProfile?, manager: Manager,
+    ) async throws -> Never {
+        if error is SimulatedTermination { throw error }
+        // Cancellation must not cut the undo short; a part that fails stays journalled for `restore()`.
+        await Task { await self.rollBack(intent, previous: previous, manager: manager) }.value
+        throw error
+    }
+
+    private func commit(_ intent: PendingSave) async {
+        guard var journal = try? readJournal() else {
+            await retireDirectly(intent.retired)
+            return
+        }
+        complete(intent, in: &journal)
+        guard (try? writeJournal(journal)) != nil else {
+            await retireDirectly(intent.retired)
+            return
+        }
+        guard !journal.retiring.isEmpty else { return }
+        do {
+            try crashPoint?(.committed)
+            try await retire(&journal)
+            try writeJournal(journal)
+        } catch { /* The journal keeps what remains for `restore()`. */ }
+    }
+
+    private func complete(_ intent: PendingSave, in journal: inout Journal) {
+        journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+        journal.retiring.append(contentsOf: intent.retired.filter { !journal.retiring.contains($0) })
+    }
+
+    /// The journal cannot be written; the committed save must still report success, so retirement is attempted at once.
+    private func retireDirectly(_ references: [Data]) async {
+        for reference in references {
+            try? await deleteItem(reference)
+        }
+    }
+
+    // MARK: Delete
+
+    /// The caller has already stopped a tunnel that may be running. The intent is journalled before the manager, the items or
+    /// the document are touched; a failure leaves it for `restore()`, and the document goes last so the references survive.
+    public func delete(_ profile: TunnelProfile, manager: Manager) async throws {
+        try begin()
+        defer { working = false }
+        var journal = try readJournal()
+        let known = journal.pendingSaves.first { $0.profileID == profile.id }
+        if let known {
+            var resolved = journal
+            try await resolve(known, in: &resolved, manager: manager)
+            try writeJournal(resolved)
+            journal = resolved
+        }
+        if !journal.deleting.contains(where: { $0.id == profile.id }) {
+            journal.deleting.append(Self.publicCopy(profile) ?? profile)
+            try writeJournal(journal)
+        }
+        try crashPoint?(.deletionIntentWritten)
+        try await finishDeletion(profile, manager: manager)
+        journal.deleting.removeAll { $0.id == profile.id }
+        try writeJournal(journal)
+    }
+
+    private func finishDeletion(_ profile: TunnelProfile, manager: Manager) async throws {
+        try await removeManager(profile.id, manager)
+        try await composition.deleteSecrets(of: profile)
+        do { try await store.delete(profile.id) }
+        catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
+    }
+
+    // MARK: Restore
+
+    /// Resolves what an earlier process left, then lists the profiles: the visible profile, its manager and its items agree
+    /// before the list is shown. A locked Keychain, an unreadable store or journal is reported as unavailable instead of an
+    /// empty list, and nothing is deleted while it holds. Safe to run again; unfinished work stays pending.
+    public func restore(manager: Manager) async -> Restoration {
+        guard !working else { return .unavailable(.journalUnreadable) }
+        working = true
+        defer { working = false }
+        guard var journal = try? readJournal() else { return .unavailable(.journalUnreadable) }
+        let listed: [TunnelProfile]
+        do { listed = try await store.list() }
+        catch { return .unavailable(.profilesUnreadable) }
+        let unreadable = await store.takeQuarantinedProfiles()
+        if listed.isEmpty, !unreadable.isEmpty { return .unavailable(.profilesUnreadable) }
+        if !(listed.isEmpty && journal.isEmpty), await keychainDenied(listed) { return .unavailable(.keychainUnavailable) }
+        var pending = Pending()
+        for intent in journal.pendingSaves {
+            do { try await resolve(intent, in: &journal, manager: manager) }
+            catch { pending.saves.append(intent.profileID) }
+            try? writeJournal(journal)
+        }
+        for profile in journal.deleting {
+            do {
+                try await finishDeletion(profile, manager: manager)
+                journal.deleting.removeAll { $0.id == profile.id }
+            } catch { pending.deletions.append(profile.id) }
+            try? writeJournal(journal)
+        }
+        try? await retire(&journal)
+        try? writeJournal(journal)
+        pending.retiringItems = journal.retiring.count
+        guard let visible = try? await store.list() else { return .unavailable(.profilesUnreadable) }
+        return .ready(profiles: visible, unreadable: unreadable, pending: pending)
+    }
+
+    /// A locked or denied Keychain answers `.locked`, `.system` or `.unavailable`; a missing item is just a missing key.
+    private func keychainDenied(_ profiles: [TunnelProfile]) async -> Bool {
+        for profile in profiles {
+            guard case let .keychain(reference) = profile.secrets.privateKey else { continue }
+            do { _ = try await keychain.load(persistentReference: reference) }
+            catch SecretStoreError.notFound { continue }
+            catch { return true }
+        }
+        return false
+    }
+
+    /// Profiles whose save or deletion is unfinished.
+    public func pendingProfiles() throws -> [UUID] {
+        let journal = try readJournal()
+        return journal.pendingSaves.map(\.profileID) + journal.deleting.map(\.id)
+    }
+
+    // MARK: Resolution
+
+    /// The stored document decides. The one this save wrote finishes forward; anything else (the previous revision, or a
+    /// newer one) is left as it is and only this save's orphan items go.
+    private func resolve(_ intent: PendingSave, in journal: inout Journal, manager: Manager) async throws {
+        let stored = try await storedDocument(intent.profileID)
+        let wroteIt = Self.wrote(intent, stored)
+        if wroteIt, !intent.rollingBack {
+            if let saved = intent.saved {
+                try await manager.install(saved)
+            }
+            complete(intent, in: &journal)
+        } else {
+            var undoing = intent
+            do { try await undo(&undoing, restoring: nil, manager: manager) }
+            catch {
+                if let index = journal.pendingSaves.firstIndex(where: { $0.profileID == intent.profileID }) {
+                    journal.pendingSaves[index] = undoing
+                }
+                throw error
+            }
+            journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+        }
+    }
+
+    /// The common undo. The document is written only when the stored one is exactly what this save wrote. The manager goes
+    /// back before the new items are deleted, so it never points at an item that is gone. Throws when a part must be retried.
+    private func undo(_ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager) async throws {
+        intent.rollingBack = true
+        let target = restoring ?? intent.previous
+        let wrote = try await Self.wrote(intent, storedDocument(intent.profileID))
+        if wrote {
+            if let target {
+                try await store.save(target)
+            } else {
+                do { try await store.delete(intent.profileID) }
+                catch ProfileStoreError.notFound { /* Already gone. */ }
+            }
+            intent.managerPending = true
+        }
+        let now = try await storedDocument(intent.profileID)
+        if intent.managerPending {
+            if let target {
+                try await manager.install(target)
+            } else {
+                try await removeManager(intent.profileID, manager)
+            }
+            intent.managerPending = false
+        }
+        // Items a surviving (newer) document still references are never deleted, whatever the intent says.
+        let held = Set(now.map(Self.references) ?? [])
+        let added = Set(intent.saved.map(Self.references) ?? []).subtracting(intent.previous.map(Self.references) ?? [])
+        guard held.isDisjoint(with: added) else { return }
+        var failure: (any Error)?
+        for id in intent.newKeys {
+            do { try await keychain.delete(id) }
+            catch SecretStoreError.notFound { /* Already gone. */ }
+            catch { failure = error }
+        }
+        if let failure { throw failure }
+    }
+
+    private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager) async {
+        var intent = intent
+        intent.rollingBack = true
+        // A failure of the document or manager part marks the manager as possibly out of date.
+        if var journal = try? readJournal() {
+            journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+            journal.pendingSaves.append(intent)
+            try? writeJournal(journal)
+        }
+        do { try await undo(&intent, restoring: previous, manager: manager) }
+        catch {
+            if var journal = try? readJournal() {
+                journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+                journal.pendingSaves.append(intent)
+                try? writeJournal(journal)
+            }
+            return
+        }
+        if var journal = try? readJournal() {
+            journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+            try? writeJournal(journal)
+        }
+    }
+
+    /// A new save found an unfinished earlier one for the same profile: it is resolved first, and this save proceeds only when
+    /// that leaves the document the caller based its edit on.
+    private func settlePending(_ id: UUID, previous: TunnelProfile?, manager: Manager) async throws {
+        var journal = try readJournal()
+        if let intent = journal.pendingSaves.first(where: { $0.profileID == id }) {
+            try await resolve(intent, in: &journal, manager: manager)
+            try writeJournal(journal)
+        }
+        if journal.deleting.contains(where: { $0.id == id }) { throw Failure.operationInProgress }
+        let stored = try await storedDocument(id)
+        guard Self.publicCopy(stored) == Self.publicCopy(previous) else { throw Failure.revisionChanged }
+    }
+
+    // MARK: Helpers
+
+    private func begin() throws {
+        guard !working else { throw Failure.operationInProgress }
+        working = true
+    }
+
+    private func removeManager(_ id: UUID, _ manager: Manager) async throws {
+        do { try await manager.remove(id) }
+        catch TunnelError.profileNotFound { /* No manager: nothing to remove. */ }
+    }
+
+    private func retire(_ journal: inout Journal) async throws {
+        var remaining: [Data] = []
+        var failure: (any Error)?
+        for reference in journal.retiring {
+            do {
+                try await deleteItem(reference)
+                try crashPoint?(.retired)
+            } catch {
+                if error is SimulatedTermination { throw error }
+                remaining.append(reference)
+                failure = error
+            }
+        }
+        journal.retiring = remaining
+        if let failure { throw failure }
+    }
+
+    private func deleteItem(_ reference: Data) async throws {
+        do { try await keychain.delete(persistentReference: reference) }
+        catch SecretStoreError.notFound { /* Retirement is idempotent. */ }
+    }
+
+    private func storedDocument(_ id: UUID) async throws -> TunnelProfile? {
+        do { return try await store.load(id) }
+        catch ProfileStoreError.notFound { return nil }
+    }
+
+    private func record(_ intent: PendingSave) throws {
+        var journal = try readJournal()
+        journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+        journal.pendingSaves.append(intent)
+        try writeJournal(journal)
+    }
+
+    private func readJournal() throws -> Journal {
+        guard FileManager.default.fileExists(atPath: journalURL.path) else { return Journal() }
+        do { return try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL)) }
+        catch { throw Failure.journalUnreadable }
+    }
+
+    private func writeJournal(_ journal: Journal) throws {
+        try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+    }
+
+    private static func wrote(_ intent: PendingSave, _ stored: TunnelProfile?) -> Bool {
+        guard let saved = intent.saved, let stored else { return false }
+        return publicCopy(stored) == saved
+    }
+
+    fileprivate static func publicCopy(_ profile: TunnelProfile?) -> TunnelProfile? {
+        guard var profile else { return nil }
+        profile.original = nil
+        return profile
+    }
+
+    private static func references(_ profile: TunnelProfile) -> [Data] {
+        var result: [Data] = []
+        let all = [profile.secrets.privateKey] + Array(profile.secrets.presharedKeys.values)
+            + Array(profile.secrets.carrierCredentials.values)
+        for case let .keychain(reference) in all where !result.contains(reference) {
+            result.append(reference)
+        }
+        return result
+    }
+
+    private static func retired(previous: TunnelProfile?, saved: TunnelProfile) -> [Data] {
+        let kept = Set(references(saved))
+        return (previous.map(references) ?? []).filter { !kept.contains($0) }
+    }
+}

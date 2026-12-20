@@ -3,6 +3,7 @@
 // swiftformat:disable redundantInternal
 import Foundation
 import NetworkExtension
+import WGEXAppComposition
 import WGEXCore
 import WGEXNEClient
 import WGEXProfileStore
@@ -124,6 +125,9 @@ internal extension AppModel {
     /// The document is saved, then installed, as the shared commit orders them; a failed install restores the previous
     /// document and installation. No key item is written or retired.
     func saveKeepingKeys(_ profile: TunnelProfile, previous: TunnelProfile) async throws -> TunnelProfile {
+        if let profileRepository {
+            return try await profileRepository.saveKeepingKeys(profile, previous: previous, manager: profileManager)
+        }
         try await store.save(profile)
         do { try await installProfile(profile) }
         catch {

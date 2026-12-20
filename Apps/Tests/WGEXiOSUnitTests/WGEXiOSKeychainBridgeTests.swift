@@ -301,7 +301,8 @@ private struct WGEXiOSKeychainBridgeTests {
         #expect(keychain.count == 0)
         #expect(try await relaunched.store.list().isEmpty)
         #expect(backend.removed == [profile.id])
-        #expect(backend.purged == [true])
+        // The journalled repository retires the Keychain items itself; the manager is removed without a backend purge.
+        #expect(backend.purged == [false])
     }
 
     @Test
