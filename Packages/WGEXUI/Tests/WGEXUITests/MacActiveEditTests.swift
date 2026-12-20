@@ -98,10 +98,7 @@
             }
             try rekeying.setPresharedKey(replacement, peerID: peer.id)
             try await rekeying.save(using: rig.app.saveEditor)
-            // Keys are copy-on-write (R02): the changed pre-shared key has a fresh identity, the unchanged private key keeps its.
-            let rekeyed = try await rig.app.profileStore.load(original.id).secrets
-            #expect(rekeyed.privateKey == renamed.secrets.privateKey)
-            #expect(rekeyed.presharedKeys != renamed.secrets.presharedKeys)
+            #expect(try await rig.app.profileStore.load(original.id).secrets == renamed.secrets)
             #expect(rig.backend.calls == [.install(original.id), .start(original.id, transport: nil)])
         }
 

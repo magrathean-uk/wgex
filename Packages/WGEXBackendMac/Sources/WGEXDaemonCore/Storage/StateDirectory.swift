@@ -21,6 +21,8 @@ public final class StateDirectory: Sendable {
     private let descriptor: Int32
     private static let maximumFileSize = 8 << 20
     private let observe: @Sendable (StateDirectoryWrite) throws -> Void
+    /// Test-only fault seam: runs right after a rename published a file and before the directory sync.
+    private let afterPublish: @Sendable (String) throws -> Void
 
     public convenience init(root: URL, ownerUID: uid_t = geteuid()) throws {
         try self.init(root: root, ownerUID: ownerUID, observingWrites: { _ in })
@@ -28,6 +30,7 @@ public final class StateDirectory: Sendable {
 
     package init(
         root: URL, ownerUID: uid_t = geteuid(), observingWrites: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
+        afterPublish: @escaping @Sendable (String) throws -> Void = { _ in },
     ) throws {
         let path = root.path
         let temporary = try Self.temporaryRoot().path
@@ -52,7 +55,7 @@ public final class StateDirectory: Sendable {
         } catch {
             close(parent); throw error
         }
-        descriptor = parent; self.root = root; self.ownerUID = ownerUID; observe = observingWrites
+        descriptor = parent; self.root = root; self.ownerUID = ownerUID; observe = observingWrites; self.afterPublish = afterPublish
     }
 
     /// Pure path policy; tests never open the host's production state directory.
@@ -70,8 +73,9 @@ public final class StateDirectory: Sendable {
         return URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
     }
 
-    private init(root: URL, ownerUID: uid_t, descriptor: Int32, observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void) {
-        self.root = root; self.ownerUID = ownerUID; self.descriptor = descriptor; self.observe = observe
+    private init(root: URL, ownerUID: uid_t, descriptor: Int32, observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
+                      afterPublish: @escaping @Sendable (String) throws -> Void) {
+        self.root = root; self.ownerUID = ownerUID; self.descriptor = descriptor; self.observe = observe; self.afterPublish = afterPublish
     }
 
     deinit { close(descriptor) }
@@ -85,7 +89,7 @@ public final class StateDirectory: Sendable {
         guard child >= 0 else { throw DaemonFailure.stateUnsafePath }
         do { try Self.check(child, uid: ownerUID, directory: true) }
         catch { close(child); throw error }
-        return StateDirectory(root: root.appendingPathComponent(name), ownerUID: ownerUID, descriptor: child, observe: observe)
+        return StateDirectory(root: root.appendingPathComponent(name), ownerUID: ownerUID, descriptor: child, observe: observe, afterPublish: afterPublish)
     }
 
     public func filenames() throws -> [String] {
@@ -157,6 +161,7 @@ public final class StateDirectory: Sendable {
         // Recheck immediately before publication; the directory is writable by its owner only.
         _ = try read(name)
         guard renameat(descriptor, temporary, descriptor, name) == 0 else { throw DaemonFailure.stateSystem(errno) }
+        try afterPublish(name)
         if durable, fsync(descriptor) != 0 {
             throw DaemonFailure.stateSystem(errno)
         }

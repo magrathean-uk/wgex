@@ -9,6 +9,8 @@ package struct JournalState: Sendable {
     package var sequence: UInt64
     package var logBytes: Int
     package var failed = false
+    /// A checkpoint may be published on disk although the journal could not confirm it; see `DaemonJournal.checkpoint`.
+    package var recoveryRequired = false
 }
 
 /// Extra checkpoint metadata is ignored by legacy document decoders; the public fields stay at the root.
