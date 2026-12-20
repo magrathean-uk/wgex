@@ -11,6 +11,9 @@ WGEX_TEAM = ABCDE12345
 #include? "Local.xcconfig"
 WGEX_MAC_APP_GROUP = group.$(WGEX_BUNDLE_ID_BASE)
 
+// WGEX_ENGINE_REVISION comes from the git-ignored file that generate-build-identifiers.sh writes from Engine/go/go.mod.
+#include? "Generated/EngineRevision.xcconfig"
+
 MARKETING_VERSION = 2026.12.0
 CURRENT_PROJECT_VERSION = 1
 

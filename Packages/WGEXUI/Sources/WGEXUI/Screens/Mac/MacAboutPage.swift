@@ -29,6 +29,10 @@
                     }
                     .padding(.vertical, 6)
                 }
+                Section {
+                    LabeledContent(PlatformStrings.wireGuardBackend, value: AboutText.engineRevision(Bundle.main.infoDictionary))
+                        .textSelection(.enabled)
+                }
                 if let documentation = MacAppPagesPresentation.documentationURL(Bundle.main.infoDictionary) {
                     Section {
                         Link(destination: documentation) {

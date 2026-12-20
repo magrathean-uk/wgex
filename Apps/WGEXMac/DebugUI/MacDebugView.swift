@@ -14,7 +14,7 @@ import WGEXUI
         public init() {}
         @State private var model = MacAppModel(arguments: ["-WGEXFakeBackend"])
         @State private var fixtureName = "Example · Mac"
-        @State private var selectedState: ProtectionVerdict = .unprotected
+        @State private var selectedScenario: MacFixtureScenario = .unprotected
         public var body: some View {
             NavigationStack {
                 Form {
@@ -22,8 +22,8 @@ import WGEXUI
                         Text("No service registration is performed by this window. All status changes are simulated.")
                         TextField("Fixture name", text: $fixtureName)
                         Button("Load fixture") { Task { await model.loadFixture(name: fixtureName) } }
-                        Picker("Orb state", selection: $selectedState) {
-                            ForEach(ProtectionVerdict.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        Picker("Status scenario", selection: $selectedScenario) {
+                            ForEach(MacFixtureScenario.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                         }
                         Button("Publish fixture state") { publish() }
                         Button("Simulate downgrade detected") { model.shell.reportDowngrade() }
@@ -41,23 +41,8 @@ import WGEXUI
         }
 
         private func publish() {
-            let generation = Generation(rawValue: 1)
-            var status = TunnelStatus.idle
-            switch selectedState {
-            case .protected: status.phase = .active(generation); status.protection = .protected
-            case .connecting: status.phase = .preparing(generation); status.protection = .blocked
-            case .reasserting: status.phase = .reasserting(generation, reason: .wake); status.protection = .blocked
-            case .blocked: status.phase = .failed(.timedOut, blockedByPolicy: true, needsSecrets: false); status.protection = .blocked
-            case .captiveWindow:
-                let expires = Date().addingTimeInterval(300)
-                status.phase = .captiveWindow(generation, expires: expires); status.protection = .captiveWindow(expires: expires)
-            case .unprotected: break
-            // Inactive belongs to profile selection; it has no backend status to publish.
-            case .inactive: return
-            case .unsupported: status.protection = .unsupported
-            case .unknown, .stale: status.protection = .unknown
-            }
-            model.shell.receive(status, at: selectedState == .stale ? Date().addingTimeInterval(-20) : Date())
+            let report = selectedScenario.report(at: Date())
+            model.shell.receive(report.status, at: report.receivedAt)
             model.shell.tick(at: Date())
         }
     }
