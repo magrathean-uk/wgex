@@ -16,6 +16,9 @@
         private var sessionGeneration: Generation?
         private let sampler: MacStatisticsSampler
         private var surfaces = Set<String>()
+        /// Surfaces that declared a live measurement. Sampling needs one of them to be visible too, so a page that appears
+        /// before its window is reported visible still counts. A window that shows only settings never declares one.
+        private var measuring = Set<String>()
         private var preferencesTask: Task<Void, Never>?
         private var savedPreferences: MacPreferences?
         private var writeTask: Task<Bool, Never>?
@@ -44,12 +47,15 @@
                 sample: sample ?? { await shell.sampleStatistics() },
             )
             shell.flushPreferences = { [weak self] in await self?.flushPreferences() }
+            shell.measurementConsumer = { [weak self] shows, surface in self?.measuring(shows, surface: surface) }
         }
 
         /// A window or menu-extra presentation appeared, disappeared or became occluded.
-        public func visibility(_ visible: Bool, surface: String) {
+        /// `measures` is false for a surface that has no live measurement on it yet; `measuring(_:surface:)` changes it.
+        public func visibility(_ visible: Bool, surface: String, measures: Bool = true) {
             if visible {
                 surfaces.insert(surface)
+                if measures { measuring.insert(surface) }
             } else {
                 surfaces.remove(surface)
             }
@@ -58,13 +64,25 @@
             reconcileDisplayTick()
         }
 
+        /// A visible surface starts or stops showing a live measurement (traffic, rates). Hiding the last one stops sampling
+        /// while status expiry and display ages carry on.
+        public func measuring(_ shows: Bool, surface: String) {
+            if shows { measuring.insert(surface) } else { measuring.remove(surface) }
+            reconcileSampling()
+        }
+
+        /// True while any visible surface shows a live measurement.
+        public var isSampling: Bool {
+            !surfaces.isDisjoint(with: measuring)
+        }
+
         /// Status updates change eligibility without starting an idle timer.
         public func reconcileSampling() {
             let active = switch shell.status.phase {
             case .active, .reasserting, .captiveWindow: true
             case .idle, .preparing, .configuring, .stopping, .failed: false
             }
-            sampler.update(visible: !surfaces.isEmpty, active: active)
+            sampler.update(visible: isSampling, active: active)
         }
 
         /// Observes preferences once for the app, including changes made in transient scenes.
@@ -217,6 +235,7 @@
         public func stop() {
             observing = false
             shell.flushPreferences = nil
+            shell.measurementConsumer = nil
             lastReport = nil
             captiveExpiry = nil
             sampler.update(visible: false, active: false)
@@ -226,6 +245,7 @@
             displayTask?.cancel()
             displayTask = nil
             surfaces = []
+            measuring = []
         }
     }
 
@@ -233,6 +253,14 @@
         /// Display ages only while visible; the app coordinator owns semantic deadlines.
         func macStatusTime(_ shell: MacShellModel) -> some View {
             modifier(MacStatusTime(shell: shell))
+        }
+    }
+
+    public extension View {
+        /// Marks the enclosing surface as showing a live measurement while this view is on screen.
+        func macMeasurementConsumer(_ shell: MacShellModel, surface: String) -> some View {
+            onAppear { shell.measurementConsumer?(true, surface) }
+                .onDisappear { shell.measurementConsumer?(false, surface) }
         }
     }
 

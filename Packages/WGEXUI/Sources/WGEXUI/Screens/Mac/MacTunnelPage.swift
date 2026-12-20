@@ -49,6 +49,7 @@
             }
             .formStyle(.macCards(title: page.title))
             .textSelection(.enabled)
+            .macMeasurementConsumer(model, surface: "main")
             .macCaptiveConfirmation(model: model, isPresented: $confirmsCaptiveWindow)
             .sheet(item: $sheet, onDismiss: runAfterSheet) { sheet in
                 switch sheet {

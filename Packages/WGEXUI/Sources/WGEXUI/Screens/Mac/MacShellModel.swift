@@ -59,6 +59,8 @@
         @ObservationIgnored public let service: any ServiceControlling
         @ObservationIgnored package let operations: MacShellOperations
         @ObservationIgnored package var flushPreferences: (() async -> Void)?
+        /// Set by `MacUIWork`: a view showing live traffic declares (or withdraws) itself as a consumer of a surface.
+        @ObservationIgnored package var measurementConsumer: ((Bool, String) -> Void)?
         /// The uninstall sequence shared by Settings > Service and the launch offer to finish one (M05-T10).
         public let uninstall: MacUninstall
         /// DEC-088: tunnels saved without an address or a server cannot be activated, armed or chosen for start-up. The Mac app

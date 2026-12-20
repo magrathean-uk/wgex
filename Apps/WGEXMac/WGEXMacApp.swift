@@ -128,7 +128,7 @@ private struct MacMainScene: View {
             Text(model.exportAllMessage ?? "")
         }
         .macStatusTime(model.shell)
-        .macSurfaceActivity { model.uiWork?.visibility($0, surface: "main") }
+        .macSurfaceActivity { model.uiWork?.visibility($0, surface: "main", measures: false) }
         .onChange(of: model.shell.preferences.hideDockIcon) { model.applyDock() }
         .dropDestination(for: URL.self) { urls, _ in
             model.routeWindow(.importTunnel)
@@ -184,7 +184,7 @@ private struct MacOnboardingSheet: View {
         }, dropProfiles: { urls in
             model.leaveSetup(then: .drop(urls)); return !urls.isEmpty
         }, simulateApproval: model.simulateApproval)
-            .macSurfaceActivity { model.uiWork?.visibility($0, surface: "onboarding") }
+            .macSurfaceActivity { model.uiWork?.visibility($0, surface: "onboarding", measures: false) }
             .task { await model.start() }
     }
 }

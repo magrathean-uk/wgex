@@ -96,18 +96,28 @@ public nonisolated enum MacTunnelState: Equatable, Sendable {
 package nonisolated enum MacLiveTunnelValues {
     /// The address a peer is talking to, as IP:port; nil when the sample has none or only a name.
     package static func endpointInUse(_ peer: PeerConfiguration, sample: TunnelStatistics?) -> String? {
-        guard let endpoint = sample?.peers.first(where: { $0.publicKey == peer.publicKey })?.endpoint,
-              (try? IPAddressRange(endpoint.host)) != nil else { return nil }
-        return EndpointText.format(endpoint)
+        guard let endpoint = sample?.peers.first(where: { $0.publicKey == peer.publicKey })?.endpoint else { return nil }
+        return format(endpoint)
+    }
+
+    private static func format(_ endpoint: Endpoint) -> String? {
+        (try? IPAddressRange(endpoint.host)) != nil ? EndpointText.format(endpoint) : nil
     }
 
     /// Every peer with an endpoint, measured or saved, by its address in use, "Unavailable" where unmeasured.
     package static func liveEndpoint(_ profile: TunnelProfile, sample: TunnelStatistics?) -> String {
+        // One pass over the sample, not one search per saved peer. The first entry for a key wins, as before.
+        var measured: [PublicKey: Endpoint?] = [:]
+        for peer in sample?.peers ?? [] where measured[peer.publicKey] == nil {
+            measured[peer.publicKey] = .some(peer.endpoint)
+        }
         let peers = profile.peers.filter { peer in
-            peer.endpoint != nil || sample?.peers.contains { $0.publicKey == peer.publicKey && $0.endpoint != nil } == true
+            peer.endpoint != nil || (measured[peer.publicKey] ?? nil) != nil
         }
         guard !peers.isEmpty else { return MacStrings.unavailable }
-        return peers.map { endpointInUse($0, sample: sample) ?? MacStrings.unavailable }.joined(separator: ", ")
+        return peers.map { peer in
+            (measured[peer.publicKey] ?? nil).flatMap(format) ?? MacStrings.unavailable
+        }.joined(separator: ", ")
     }
 
     /// Where an endpoint text comes from, so a saved value never passes for an observed one (#44).
