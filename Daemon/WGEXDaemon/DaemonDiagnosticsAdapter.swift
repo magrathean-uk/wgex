@@ -20,10 +20,13 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     private struct ExportState { var available = true; var failures: UInt64 = 0 }
     private let exportState = Mutex(ExportState())
     private let preparation = Mutex<(@Sendable () async throws -> Void)?>(nil)
+    /// Rings live in memory, so a restart empties them; the manifest names this moment so a reader sees the boundary.
+    private let startedAt: Date
 
     /// Sources run only when exporting; tests inject bounded text and never invoke host adapters.
-    public init(sections: @escaping @Sendable () async throws -> [DiagnosticsSection] = { [] }) {
+    public init(sections: @escaping @Sendable () async throws -> [DiagnosticsSection] = { [] }, startedAt: Date = Date()) {
         self.sections = sections
+        self.startedAt = startedAt
     }
 
     /// Preserves the concrete diagnostics boundary for deferred profile registration.
@@ -61,8 +64,11 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
 
     /// Register every installed profile, including other owners, before collecting global system sections.
     public func register(_ profile: TunnelProfile) {
-        redactor.register([profile.name] + profile.interface.dns.map(\.stringRepresentation)
-            + profile.interface.searchDomains + profile.peers.compactMap { $0.endpoint?.host })
+        redactor.register(
+            [profile.name] + profile.interface.dns.map(\.stringRepresentation)
+                + profile.interface.searchDomains + profile.peers.compactMap { $0.endpoint?.host }
+                + profile.hooks.filter { $0.retained && !$0.text.isEmpty }.map(\.text),
+        )
     }
 
     /// Retains only keyed fingerprints; temporary secret exports stay in wiped allocations.
@@ -101,7 +107,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         // Only fixed state vocabulary enters these rings. No request, profile document, UAPI or error text.
         let message: String
         switch event.event {
-        case .status: message = "Tunnel status changed"
+        case let .status(status): message = TunnelStatusSummary.sentence(for: status)
         case .needsSecrets: message = "Open WGEX to reconnect"
         default: return nil
         }
@@ -177,7 +183,12 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// Newest lines last; at most `limit` (capped at 512) and `replyByteBudget`, each message redacted before it is cut to
     /// `replyLineByteLimit`, so the reply always fits one XPC payload.
     public func logs(since: Date?, limit: Int, visibleProfileIDs: Set<UUID>) async throws -> [RedactedLogLine] {
-        let lines = scoped(visibleProfileIDs).flatMap { id, ring in
+        collectLogs(since: since, limit: limit, visibleProfileIDs: visibleProfileIDs).kept
+    }
+
+    /// The bounded reply, and how many matching lines the bounds left out, so an export can say it is partial.
+    private func collectLogs(since: Date?, limit: Int, visibleProfileIDs: Set<UUID>) -> (kept: [RedactedLogLine], omitted: Int) {
+        let all = scoped(visibleProfileIDs).flatMap { id, ring in
             ring.redactedLines(using: redactor).filter { line in since.map { line.date >= $0 } ?? true }.map { line in
                 RedactedLogLine(
                     date: line.date,
@@ -186,14 +197,15 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
                     profileID: id,
                 )
             }
-        }.sorted { $0.date < $1.date }.suffix(max(0, min(limit, 512)))
+        }.sorted { $0.date < $1.date }
+        let lines = all.suffix(max(0, min(limit, 512)))
         var kept: [RedactedLogLine] = [], used = 0
         for line in lines.reversed() {
             used += line.message.utf8.count + Self.replyLineOverhead
             guard used <= Self.replyByteBudget else { break }
             kept.append(line)
         }
-        return kept.reversed()
+        return (Array(kept.reversed()), all.count - kept.count)
     }
 
     public func bundle(_ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>) async throws -> DiagnosticsBundle {
@@ -211,16 +223,23 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         guard exportState.withLock({ $0.available }) else { throw DiagnosticsError.sectionUnavailable }
         // An empty list means every profile the caller owns (DiagnosticsRequest.profileIDs), never none.
         let visible = request.profileIDs.isEmpty ? visibleProfileIDs : visibleProfileIDs.intersection(request.profileIDs)
+        try Task.checkCancellation()
         let filtered = LogRing()
+        var omitted = 0
         if request.includeLogs {
-            for line in try await logs(since: request.since, limit: 512, visibleProfileIDs: visible) {
-                filtered.append(line.message, category: .daemon, date: line.date)
+            let collected = collectLogs(since: request.since, limit: 512, visibleProfileIDs: visible)
+            omitted = collected.omitted
+            for line in collected.kept {
+                // The producer's own category survives, so engine and daemon lines stay distinguishable in the archive.
+                filtered.append(line.message, category: LogCategory(rawValue: line.category) ?? .daemon, date: line.date)
             }
         }
         let source = try await CollectedDaemonSections(sections: sections())
+        try Task.checkCancellation()
         let archive = try DiagnosticsBundleBuilder(redactor: redactor).build(
             rings: request.includeLogs ? [filtered] : [],
             sources: [source],
+            context: DiagnosticsBundleContext(collectorStartedAt: startedAt, omittedLogLines: omitted),
         )
         return DiagnosticsBundle(createdAt: archive.createdAt, archive: archive.archive)
     }
