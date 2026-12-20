@@ -7,11 +7,11 @@ public struct ProfileEditorForm: View {
     @Bindable package var model: ProfileEditorModel
     private let onSave: (TunnelProfile, borrowing ParsedSecrets) async throws -> Void
     private let onCancel: () -> Void
-    private let errorCopy: (any Error) -> String
+    package let errorCopy: (any Error) -> String
     private let connectedNetwork: (() async -> ConnectedNetworkReading)?
-    private let title: String
+    package let title: String
     @State private var confirmsGeneration = false
-    @State private var confirmsForceAll = false
+    @State package var confirmsForceAll = false
     @State package var pskToRotate: UUID?
     @State package var confirmsPSKRotation = false
     @State private var confirmsServerPSK = false
@@ -19,6 +19,10 @@ public struct ProfileEditorForm: View {
     #if os(iOS)
         /// The List's width, from which the cards' side inset on iPad follows.
         @State private var listWidth: CGFloat = 0
+        /// Edit as Text: the buffer and its problems, dropped on every way out of the text view.
+        @State package var textSession = EditorTextSession()
+        @State package var textFailure: String?
+        @Environment(\.scenePhase) private var scenePhase
     #endif
 
     /// The save callback must return only after its profile and secret transaction has completed, and throw when it did not.
@@ -35,7 +39,7 @@ public struct ProfileEditorForm: View {
     }
 
     public var body: some View {
-        container
+        mainContent
             .disabled(model.isSaving)
             .navigationTitle(title)
             .toolbar { toolbar }
@@ -44,9 +48,9 @@ public struct ProfileEditorForm: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(removing: .title)
         #endif
-            .interactiveDismissDisabled(model.isDirty || model.isSaving)
+            .interactiveDismissDisabled(model.isDirty || model.isSaving || isTextEdited)
             .confirmationDialog(EditorStrings.discardWarning, isPresented: $model.showsDiscardConfirmation, titleVisibility: .visible) {
-                Button(EditorStrings.discard, role: .destructive, action: onCancel).wgexControl(
+                Button(EditorStrings.discard, role: .destructive, action: discard).wgexControl(
                     .editor,
                     "discard",
                     label: EditorStrings.discard,
@@ -93,6 +97,29 @@ public struct ProfileEditorForm: View {
             }
     }
 
+    /// The form, or on iPhone and iPad the text view while Edit as Text is open.
+    @ViewBuilder private var mainContent: some View {
+        #if os(iOS)
+            if textSession.isActive {
+                ScrollView { textContainer }
+                    .onChange(of: scenePhase) { if scenePhase != .active { textSession.leave(model) } }
+                    .onDisappear { textSession.close() }
+            } else {
+                container
+            }
+        #else
+            container
+        #endif
+    }
+
+    private var isTextEdited: Bool {
+        #if os(iOS)
+            textSession.isEdited
+        #else
+            false
+        #endif
+    }
+
     /// iOS and iPadOS: the layout C cards on the form grid as a List, so the server rows keep Edit's reordering; labels and
     /// fields in subheadline; switches end on the right line; group headings a step above their cards, 12 pt under the
     /// card before. On iPad the cards stop at the grid's form width, centred, while the List (and its scrolling) keeps the
@@ -124,6 +151,7 @@ public struct ProfileEditorForm: View {
         peersSection
         protectionSection
         #if os(iOS)
+            editorSection(MacStrings.advanced) { lockdownRows }
             IOSOnDemandSection(model: model, connectedNetwork: connectedNetwork)
         #endif
         #if os(macOS)
@@ -136,6 +164,9 @@ public struct ProfileEditorForm: View {
                 EditorFieldBadge(model: model, field: .transport)
             }
         }
+        #if os(iOS)
+            textEntrySection
+        #endif
         diagnosticsSection
     }
 
@@ -235,80 +266,10 @@ public struct ProfileEditorForm: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(EditorStrings.peer((model.draft.peers.firstIndex { $0.id == id } ?? 0) + 1))
     }
-
-    private var protectionSection: some View {
-        editorSection(EditorStrings.protection) {
-            pickerRow(EditorStrings.ipv6) {
-                Picker(EditorStrings.ipv6, selection: $model.draft.protection.ipv6Policy) {
-                    Text(EditorStrings.tunnelIPv6).tag(IPv6Policy.tunnel)
-                    Text(EditorStrings.blockIPv6).tag(IPv6Policy.blockOutside)
-                    Text(EditorStrings.allowIPv6).tag(IPv6Policy.allowOutside)
-                }.wgexControl(.editor, "ipv6", label: EditorStrings.ipv6)
-            }
-            EditorFieldBadge(model: model, field: .ipv6Policy)
-            pickerRow(EditorStrings.dnsPolicy) {
-                Picker(EditorStrings.dnsPolicy, selection: dnsSelection) {
-                    Text(EditorStrings.tunnelDNS).tag(0)
-                    Text(EditorStrings.splitDNS).tag(1)
-                    Text(EditorStrings.systemDNS).tag(2)
-                }.wgexControl(.editor, "dnsPolicy", label: EditorStrings.dnsPolicy)
-            }
-            if case .split = model.draft.protection.dnsPolicy {
-                splitDomainsField
-            }
-            EditorFieldBadge(model: model, field: .dnsPolicy)
-            #if os(iOS)
-                Toggle(EditorStrings.forceAll, isOn: Binding(get: { model.draft.protection.effectiveIOS.includeAllNetworks }, set: {
-                    if $0 {
-                        confirmsForceAll = true
-                    } else {
-                        model.draft.protection.ios.includeAllNetworks = false
-                    }
-                })).wgexControl(.editor, "forceAll", label: EditorStrings.forceAll)
-                // Shows the flags the provider runs with: Force all traffic on (the setting, a kill switch or Lockdown) blocks the
-                // local network, so the switch reads off and is not a choice then.
-                Toggle(EditorStrings.allowLAN, isOn: Binding(
-                    get: { model.draft.protection.effectiveIOS.excludeLocalNetworks },
-                    set: { model.draft.protection.ios.excludeLocalNetworks = $0 },
-                ))
-                .disabled(model.draft.protection.effectiveIOS.includeAllNetworks)
-                .wgexControl(
-                    .editor,
-                    "allowLAN",
-                    label: EditorStrings
-                        .allowLAN,
-                )
-                Toggle(EditorStrings.cellular, isOn: $model.draft.protection.ios.excludeCellularServices).wgexControl(
-                    .editor,
-                    "cellular",
-                    label: EditorStrings
-                        .cellular,
-                )
-                Toggle(EditorStrings.apns, isOn: $model.draft.protection.ios.excludeAPNs).wgexControl(
-                    .editor,
-                    "apns",
-                    label: EditorStrings.apns,
-                )
-                Toggle(EditorStrings.communication, isOn: $model.draft.protection.ios.excludeDeviceCommunication).wgexControl(
-                    .editor,
-                    "communication",
-                    label: EditorStrings.communication,
-                )
-                EditorMessage(EditorStrings.exclusions, tone: .note)
-            #elseif os(tvOS)
-                Toggle(EditorStrings.allowLAN, isOn: $model.draft.protection.tv.allowLAN).wgexControl(
-                    .editor,
-                    "allowLAN",
-                    label: EditorStrings.allowLAN,
-                )
-                Text(UserStrings.tvProtection).font(.caption)
-            #endif
-        }
-    }
 }
 
-private extension ProfileEditorForm {
-    var interfaceSection: some View {
+extension ProfileEditorForm {
+    package var interfaceSection: some View {
         editorSection(EditorStrings.interface) {
             field(EditorStrings.name, text: $model.draft.name, target: .name)
             #if os(iOS)
@@ -346,7 +307,7 @@ private extension ProfileEditorForm {
     }
 
     /// Generate keypair; on iOS its visible title is "Generate" and its accessibility label stays the long one.
-    var generateButton: some View {
+    package var generateButton: some View {
         Button(generateTitle) {
             if model.needsPrivateKey {
                 model.generateKeypair()
@@ -376,7 +337,9 @@ private extension ProfileEditorForm {
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .confirmationAction) {
                 HStack(spacing: IOSDesign.Grid.buttonGap) {
-                    EditButton().buttonStyle(.iosSecondary)
+                    if !textSession.isActive {
+                        EditButton().buttonStyle(.iosSecondary)
+                    }
                     saveButton.buttonStyle(.iosPrimary)
                 }
                 .fixedSize().dynamicTypeSize(...Self.toolbarTypeLimit)
@@ -401,19 +364,36 @@ private extension ProfileEditorForm {
 
     private var cancelButton: some View {
         Button(EditorStrings.cancel) {
-            if model.requestDiscard() {
-                onCancel()
+            if isTextEdited {
+                model.showsDiscardConfirmation = true
+            } else if model.requestDiscard() {
+                discard()
             }
         }.wgexControl(.editor, "cancelChanges", label: EditorStrings.cancel)
     }
 
     private var saveButton: some View {
         Button(EditorStrings.save, action: save).wgexControl(.editor, "save", label: EditorStrings.save)
-            .disabled(!model.canSave || model.isSaving)
+            .disabled(isSaveDisabled)
+    }
+
+    /// In the text view Save validates the text itself, so only an empty buffer blocks it.
+    private var isSaveDisabled: Bool {
+        #if os(iOS)
+            if textSession.isActive { return textSession.text.isEmpty || model.isSaving }
+        #endif
+        return !model.canSave || model.isSaving
+    }
+
+    private func discard() {
+        #if os(iOS)
+            textSession.close()
+        #endif
+        onCancel()
     }
 
     /// The interface's public key: monospaced; on iOS on one line, shortened in the middle, as the Mac shows it.
-    var publicKeyText: some View {
+    package var publicKeyText: some View {
         #if os(iOS)
             Text(model.publicKey.base64).font(IOSDesign.key).lineLimit(1).truncationMode(.middle)
         #else
@@ -422,34 +402,13 @@ private extension ProfileEditorForm {
     }
 
     /// iOS: a pop-up row whose value keeps its own width (the label gives way); elsewhere the picker as it was.
-    func pickerRow(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
+    package func pickerRow(_ title: String, @ViewBuilder picker: () -> some View) -> some View {
         #if os(iOS)
             IOSControlRow { picker().iosMenuPicker() } label: { Text(title) }
         #else
             picker()
         #endif
     }
-
-    #if os(macOS)
-        private var macSection: some View {
-            Section(EditorStrings.macOptions) {
-                Toggle(EditorStrings.boot, isOn: Binding(get: { model.draft.macOptions.startBeforeLogin }, set: {
-                    model.draft.macOptions.startBeforeLogin = $0
-                    if $0 {
-                        model.draft.macOptions.autoConnectAtLogin = false
-                    }
-                })).wgexControl(.editor, "boot", label: EditorStrings.boot)
-                Text(EditorStrings.bootWarning).font(.caption)
-                Text(EditorStrings.fileVault).font(.caption)
-                Toggle(EditorStrings.login, isOn: Binding(get: { model.draft.macOptions.autoConnectAtLogin }, set: {
-                    model.draft.macOptions.autoConnectAtLogin = $0
-                    if $0 {
-                        model.draft.macOptions.startBeforeLogin = false
-                    }
-                })).wgexControl(.editor, "login", label: EditorStrings.login)
-            }
-        }
-    #endif
 
     /// `monospaced` sets a key in monospaced type on iOS; `label` is a shorter visible label (and placeholder) on the iOS
     /// grid, the title staying the accessibility label; `unit` sits at the end of the iOS field box. Other platforms keep
@@ -485,22 +444,9 @@ private extension ProfileEditorForm {
         }
     }
 
-    @ViewBuilder private var splitDomainsField: some View {
-        let field = TextField(EditorStrings.splitDomains, text: splitDomains).wgexControl(
-            .editor,
-            "splitDomains",
-            label: EditorStrings.splitDomains,
-        )
-        #if os(iOS)
-            IOSFieldRow { field } label: { Text(EditorStrings.splitDomains) }
-        #else
-            field
-        #endif
-    }
-
     /// A section of the editor: on iOS a layout C card under a group heading (none when `showsHeader` is false, so an
     /// empty card leaves no heading behind); elsewhere the system section.
-    func editorSection(
+    package func editorSection(
         _ title: String, showsHeader: Bool = true, @ViewBuilder content: () -> some View,
     ) -> some View {
         #if os(iOS)
@@ -516,31 +462,21 @@ private extension ProfileEditorForm {
         #endif
     }
 
-    private var dnsSelection: Binding<Int> {
-        Binding(get: {
-            switch model.draft.protection.dnsPolicy { case .tunnelAll: 0; case .split: 1; case .systemDefault: 2 }
-        }, set: {
-            switch $0 { case 1: model.draft.protection.dnsPolicy = .split([])
-            case 2: model.draft.protection.dnsPolicy = .systemDefault
-            default: model.draft.protection.dnsPolicy = .tunnelAll }
-        })
-    }
-
-    private var splitDomains: Binding<String> {
-        Binding(get: {
-            if case let .split(domains) = model.draft.protection.dnsPolicy {
-                return domains.joined(separator: ", ")
-            }
-            return ""
-        }, set: { model.draft.protection.dnsPolicy = .split(ProfileEditorModel.parts($0)) })
-    }
-
     private func move(_ id: UUID, down: Bool) {
         guard let index = model.draft.peers.firstIndex(where: { $0.id == id }) else { return }
         model.movePeers(from: IndexSet(integer: index), to: down ? index + 2 : index - 1)
     }
 
     private func save() {
+        #if os(iOS)
+            if textSession.isActive {
+                guard textSession.apply(to: model) else { return }
+                guard model.canSave else {
+                    textSession.saveBlocked(model)
+                    return
+                }
+            }
+        #endif
         if model.isScratch, model.iosOnDemand.isEnabled,
            model.draft.peers.contains(where: { $0.linkIntent == .newLink && $0.presharedReference != nil })
         {
@@ -553,7 +489,12 @@ private extension ProfileEditorForm {
     private func persist() {
         Task {
             // The model keeps the stage and the message; a failed or unconfirmed save leaves the draft dirty for a retry.
-            try? await model.save(using: onSave, describing: { ($0 as? any EditorSaveMessage)?.message ?? errorCopy($0) })
+            do {
+                try await model.save(using: onSave, describing: { ($0 as? any EditorSaveMessage)?.message ?? errorCopy($0) })
+                #if os(iOS)
+                    textSession.saved()
+                #endif
+            } catch {}
         }
     }
 }

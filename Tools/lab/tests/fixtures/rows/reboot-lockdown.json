@@ -2,7 +2,6 @@
  "source": "Synthetic, shaped on the manual reboot-with-lockdown pass (T/M1-02/guest.md:15: idle/blocked, one reference, runs 1) and the run 6 slice 4 boot timeline; no guest bytes",
  "pass": {
   "lockdownBeforeReboot": true,
-  "allowLANBeforeReboot": false,
   "statusBeforeReboot": {
    "phase": "idle",
    "protection": "blocked"
@@ -57,28 +56,6 @@
       "lockdownBeforeReboot"
      ],
      false
-    ]
-   ]
-  },
-  {
-   "expectation": "allowLANOffReachedDaemon",
-   "set": [
-    [
-     [
-      "allowLANBeforeReboot"
-     ],
-     true
-    ]
-   ]
-  },
-  {
-   "expectation": "allowLANOffReachedDaemon",
-   "set": [
-    [
-     [
-      "allowLANBeforeReboot"
-     ],
-     null
     ]
    ]
   },

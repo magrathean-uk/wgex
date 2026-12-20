@@ -453,11 +453,10 @@ class AllowLANSecondPressTests(unittest.TestCase):
         self.assertEqual(allow_lan_presses(runner), 1, "pressed only while the toggle read on")
         self.assertFalse(runner.allow_lan)
 
-    def test_reboot_lockdown_still_passes_with_one_press_after_one_read(self):
+    def test_reboot_lockdown_no_longer_presses_allow_local_network(self):
         runner, result = run8.run_row("REBOOT-LOCKDOWN", AllowLANToggleRunner())
-        self.assertEqual(allow_lan_presses(runner), 1)
-        reads = [item for item in steps(result) if "toggleValue" in item]
-        self.assertEqual([(item["toggleBeforePress"], item["toggleValue"]) for item in reads], [(1, True)], "one read before the one press")
+        self.assertEqual(allow_lan_presses(runner), 0)
+        self.assertFalse([item for item in steps(result) if "toggleValue" in item])
 
 
 class CompareAndPressTests(unittest.TestCase):

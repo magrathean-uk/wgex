@@ -344,12 +344,30 @@
             profile
                 .onDemand = try #require(MacOnDemandForm(ethernet: false, wifi: true, match: .except, networks: [.init(name: "Cafe")])
                     .policy)
+            profile.protection.killSwitch = true
             let model = try shell(profiles: [profile])
-            model.preferences.global.allowLAN = false
+            model.preferences.global.allowLAN = true // the global setting no longer drives the row
             let protection = try #require(page(model).groups.first { $0.id == "protection" })
             #expect(protection.rows.map(\.value) == ["On", "Not allowed", "None", "Wi-Fi, except 1 network", "When I log in"])
             #expect(protection.rows.map(\.link) == [.protectionPage, .protectionPage, nil, .onDemand, .startup])
             #expect(MacStartupOption.allCases.map(\.pageWord) == ["Never", "When I log in", "At start-up"])
+        }
+
+        @Test private func `the local network row follows the tunnel's kill switch and lockdown`() throws {
+            var profile = try home()
+            profile.protection.killSwitch = false
+            profile.protection.alwaysOnLockdown = false
+            func word(_ profile: TunnelProfile) throws -> String? {
+                let model = try shell(.inactive, profiles: [profile])
+                model.preferences.global.allowLAN = false // ignored
+                return value(page(model), "localNetwork")
+            }
+            #expect(try word(profile) == "Allowed")
+            profile.protection.killSwitch = true
+            #expect(try word(profile) == "Not allowed")
+            profile.protection.killSwitch = false
+            profile.protection.alwaysOnLockdown = true
+            #expect(try word(profile) == "Not allowed")
         }
 
         @Test private func `the kill switch word follows protection on this tunnel's page`() throws {

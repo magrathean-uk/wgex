@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT
+import WGEXCore
+
+/// What the editor's per-tunnel protection switches show and allow (owner decisions of 20 Dec 2026). Kept apart from the
+/// views so each rule is testable on any platform.
+package extension ProtectionPolicy {
+    /// The kill switch switch reads on while the kill switch or always-on lockdown is on: lockdown implies the kill switch.
+    var killSwitchSwitchIsOn: Bool {
+        killSwitchInForce
+    }
+
+    /// The kill switch is not a choice while lockdown forces it.
+    var killSwitchSwitchIsEditable: Bool {
+        !alwaysOnLockdown
+    }
+
+    /// Sets the kill switch as the person chose; a lockdown that forces it on ignores the choice.
+    mutating func chooseKillSwitch(_ on: Bool) {
+        guard killSwitchSwitchIsEditable else { return }
+        killSwitch = on
+    }
+
+    /// iPhone and iPad: Force all traffic reads on when the setting, the kill switch or lockdown makes the provider run with
+    /// `includeAllNetworks`.
+    var forceAllTrafficSwitchIsOn: Bool {
+        effectiveIOS.includeAllNetworks
+    }
+
+    /// iPhone and iPad: the switch is not a choice while the kill switch or lockdown forces Force all traffic on.
+    var forceAllTrafficSwitchIsEditable: Bool {
+        !killSwitchInForce
+    }
+}
+
+/// The copy beside the switches; nil where the platform cannot enforce the option.
+package enum EditorProtectionCopy {
+    /// Beside the kill switch: it blocks the local network too.
+    package static func killSwitchWarning(platform: ProtectionContext.Platform) -> String? {
+        ProtectionWarnings.killSwitchTurnedOn(platform: platform)
+    }
+
+    /// The one line under always-on lockdown.
+    package static let lockdownSummary = MacStrings.alwaysOnLockdownSummary
+
+    /// Shown under always-on lockdown only while it is on.
+    package static func lockdownWarning(platform: ProtectionContext.Platform) -> String? {
+        ProtectionWarnings.alwaysOnLockdownTurnedOn(platform: platform)
+    }
+}

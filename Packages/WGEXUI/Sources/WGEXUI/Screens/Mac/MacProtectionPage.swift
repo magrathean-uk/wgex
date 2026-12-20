@@ -4,8 +4,9 @@
     import SwiftUI
     import WGEXCore
 
-    /// Protection (SPEC 8.2): the kill switch as a state, Lockdown, Allow local network, the sign-in window length and
-    /// what WGEX cannot protect. Each setting is a control on this page only.
+    /// Protection (SPEC 8.2): the kill switch as a state, Lockdown, the sign-in window length and what WGEX cannot protect.
+    /// Each setting is a control on this page only. There is no "Allow local network" switch: each tunnel's kill switch decides
+    /// whether the local network is blocked (owner decision 20 Dec 2026); the stored value is still decoded.
     package struct MacProtectionPage: View {
         @Bindable private var model: MacShellModel
 
@@ -39,18 +40,6 @@
                     } label: {
                         Text(MacStrings.lockdown).lineLimit(1)
                         Text(MacStrings.lockdownNote)
-                    }
-                    MacControlRow {
-                        Toggle(isOn: model.globalSetting(\.allowLAN)) {
-                            Text(MacStrings.allowLocalNetwork).lineLimit(1)
-                            Text(MacStrings.allowLocalNetworkNote)
-                        }
-                        .toggleStyle(.switch).labelsHidden()
-                        .wgexControl(.protection, "allowLocalNetwork", label: MacStrings.allowLocalNetwork)
-                        .disabled(model.hostGuarded || model.busy)
-                    } label: {
-                        Text(MacStrings.allowLocalNetwork).lineLimit(1)
-                        Text(MacStrings.allowLocalNetworkNote)
                     }
                     MacControlRow {
                         Picker(selection: model.globalSetting(\.captiveWindowSeconds)) {

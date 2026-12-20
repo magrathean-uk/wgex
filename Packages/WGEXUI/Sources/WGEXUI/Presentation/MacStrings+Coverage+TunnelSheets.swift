@@ -12,5 +12,6 @@ public nonisolated extension MacStrings {
         advanced, startUp, generateKeyPair, newKeyPairWarning, tunnelChangesWillBeLost, discardChangesAction, keepEditingAction,
         show, noPresharedKey, textIsNotAConfiguration, deleteCannotBeUndone, deleteAction, addAConfigurationMadeForThisMac,
         orDropAConfFileHere, textChangesDiscarded, keyRowHelp, clipboardHoldsNoKey,
+        showKeys, hideKeys, keysAreHiddenInTheText, textHooksNote,
     ]
 }

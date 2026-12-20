@@ -136,6 +136,13 @@ private struct MacSourceContractTests {
                 try used.insert("wgex.menu." + source[#require(Range(match.range(at: 1), in: source))])
             }
         }
+        // The iPhone Protection page keeps the per-tunnel "Allow local network" identifier; the Mac page no longer has it.
+        let iosPages = try String(
+            contentsOf: root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/iOS/IOSAppPages.swift"), encoding: .utf8,
+        )
+        for match in iosPages.matches(of: /accessibilityIdentifier\("(wgex\.protection\.allowLocalNetwork)"\)/) {
+            used.insert(String(match.output.1))
+        }
         // The AppKit status item sets its identifier in the app target.
         let statusItem = try String(contentsOf: root.appending(path: "Apps/WGEXMac/MacStatusItemController.swift"), encoding: .utf8)
         for match in statusItem.matches(of: /setAccessibilityIdentifier\("([^"\n]+)"\)/) {

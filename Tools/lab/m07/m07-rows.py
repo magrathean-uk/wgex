@@ -1084,30 +1084,10 @@ class Rows:
         self.ensure_service()
         self.open_app()
         self.open_page("protection")
-        before = self.session.guest_action("allow-lan-state", check=False).decode(errors="replace").strip()
-        if before != "allowLAN=false":
-            # Live run 4: the lab state starts with Allow local network on. Turning it off is a tightening change with no
-            # administrator prompt (verdict-live set_allow_lan_off, M1-10q); the row then measures off -> on -> off.
-            self.notes.append(f"Allow local network started {before or 'unreadable'}; turned off first with the page's toggle")
-            try:
-                self.session.set_allow_lan_off()
-            except self.live.RowFailure as error:
-                raise Precondition(f"Allow local network could not be turned off first: {error}"[:300]) from None
-            self.open_page("protection")
+        # The Mac Protection page no longer has an Allow local network switch (the local network follows each tunnel's kill
+        # switch, set in the tunnel editor as wgex.editor.killSwitch), so the old off -> on -> off administrator measurement
+        # is gone; the row only checks the page still shows the kill switch state.
         self.checks.append(check("killSwitchShown", self.shown("wgex.protection.killSwitch"), "the page shows the kill switch state"))
-        self.press("wgex.protection.allowLocalNetwork")
-        lan = lambda: self.session.guest_action("allow-lan-state", check=False).decode(errors="replace").strip() == "allowLAN=true"  # noqa: E731
-        seen, console, on = self.admin(lan)
-        self.checks.append(check("adminSheetShown", seen, f"turning Allow local network on asks for an administrator (console {console})"))
-        self.checks.append(check("settingOn", on, "the daemon's setting reads on after the approval"))
-        toggle = self.read("wgex.protection.allowLocalNetwork")
-        self.checks.append(check("toggleOn", toggle == "1", f"the toggle reads on ({toggle!r})"))
-        self.press("wgex.protection.allowLocalNetwork")
-        off = self.wait("off", 30, lambda: self.session.guest_action("allow-lan-state", check=False).decode(errors="replace").strip() == "allowLAN=false")
-        if not off and self.session.gap_action("agent-state", check=False).strip().startswith(b"agent=running windows=1"):
-            self.notes.append("turning the setting off also asked for an administrator")
-            _, _, off = self.admin(lambda: self.session.guest_action("allow-lan-state", check=False).decode(errors="replace").strip() == "allowLAN=false")
-        self.checks.append(check("settingOff", off, "turning it off again restores the setting"))
 
     def uninstall(self):
         self.ensure_service()

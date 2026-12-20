@@ -17,6 +17,12 @@ public nonisolated extension MacStrings {
     static let killSwitchNote = "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network."
     /// Shown where a kill switch is turned on (owner decision 20 Dec 2026).
     static let killSwitchLocalNetworkWarning = "Printers, NAS and other local devices will be unreachable while this tunnel is active."
+    /// The per-tunnel kill switch option in the editor (owner decision 20 Dec 2026).
+    static let killSwitchOption = "Kill switch: block internet if the tunnel drops"
+    /// The one-line explanation of the always-on lockdown option in the editor.
+    static let alwaysOnLockdownSummary = "No traffic at all unless this tunnel is up, and it survives a restart."
+    /// Editor note under Force all traffic while the kill switch or lockdown forces it on.
+    static let forcedByKillSwitch = "On while the kill switch or always-on lockdown is on."
     /// Always-on lockdown option title (advanced, per tunnel, off by default).
     static let alwaysOnLockdown = "Always-on lockdown"
     /// Always-on lockdown option note, also the warning shown where it is turned on.
