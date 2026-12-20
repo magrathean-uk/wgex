@@ -199,8 +199,8 @@ public extension TunnelController {
         }
         if policy != requested {
             // The settings are committed; the disconnect stays the pending teardown's, so the stop's failure stands.
-            let measured: ProtectionState = await ports.policy.verification() == .blocked ? .blocked : .unknown
-            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: measured)
+            let measured = await measuredBlockingProtection()
+            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: measured, measured: true)
             return true
         }
         snapshot.protection = policy == .disconnected ? .unprotected : (policy == .lockdown ? .blocked : snapshot.protection)
@@ -454,7 +454,10 @@ package extension TunnelController {
         }
         try await ensureStartupProtection()
         clearPolicyFailure()
-        snapshot.protection = requiresStartupProtection ? .blocked : .unprotected; publish()
+        // The measured word, not an assumed one: `ensureStartupProtection` has just published what the loaded text does, and a
+        // kill-switch-off tunnel's failure text blocks nothing.
+        snapshot.protection = requiresStartupProtection ? (await ports.policy.blocksTraffic() ? .blocked : .unprotected) : .unprotected
+        publish()
     }
 
     func classifyStartupFailure(_ error: any Error) -> RecoveryFailureReason {
@@ -506,7 +509,7 @@ package extension TunnelController {
         try check(epoch)
         let current = await ports.policy.current()
         let verified = await ports.policy.verification()
-        if current == .error || current == .lockdown, verified == .blocked {
+        if current == .error || current == .lockdown, verified == .blocked, await ports.policy.blocksTraffic() {
             try await verifyPolicy()
         } else {
             try await applyPolicy(.error, generation: epoch, recovery: true)
@@ -519,8 +522,11 @@ package extension TunnelController {
         try check(epoch)
         recordPolicyVerification()
         clearPolicyFailure()
-        if snapshot.protection != .blocked {
-            snapshot.protection = .blocked; publish()
+        // Honest word: the startup load is the block-all fail-safe, but once the profile is configured the failure policy of a
+        // kill-switch-off tunnel renders no final `block all`.
+        let honest: ProtectionState = await ports.policy.blocksTraffic() ? .blocked : .unprotected
+        if snapshot.protection != honest {
+            snapshot.protection = honest; publish()
         }
     }
 
@@ -534,13 +540,18 @@ package extension TunnelController {
         var cause = reason
         var protection: ProtectionState = .unprotected
         if requiresStartupProtection {
-            do { try await ensureStartupProtection(); protection = .blocked }
+            do { try await ensureStartupProtection(); protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected }
             catch {
                 guard controlID == startup.controlID, !(error is CancellationError) else { throw CancellationError() }
                 cause = .blockingPolicyFailed; protection = .unknown
             }
         }
         guard controlID == startup.controlID else { throw CancellationError() }
+        if missing, protection != .unknown, intended != nil, !settings.lockdown, !policyBlocksTraffic {
+            await releaseFailureBlocks(generation: generation)
+            guard controlID == startup.controlID else { throw CancellationError() }
+            protection = .unprotected
+        }
         snapshot.recoveryFailureReason = cause
         let phase = TunnelPhase.failed(
             missing ? .secretsUnavailable : .backendUnavailable,

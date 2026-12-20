@@ -47,6 +47,10 @@ public struct PolicyLivenessAdapter: DaemonPolicyManaging {
         await policy.ipv6PortTranslationHeld()
     }
 
+    public func blocksTraffic() async -> Bool {
+        await policy.blocksTraffic()
+    }
+
     public func finishTeardown() async throws {
         try await policy.finishTeardown()
     }

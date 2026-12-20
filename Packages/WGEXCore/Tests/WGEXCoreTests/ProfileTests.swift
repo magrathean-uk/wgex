@@ -177,7 +177,7 @@ private struct PolicyTests {
         #expect(MacGlobalSettings.defaults == MacGlobalSettings(
             lockdown: false,
             allowLAN: true,
-            captiveWindowSeconds: 300,
+            captiveWindowSeconds: 120,
             notifications: true,
         ))
         let defaults = FailoverPolicy.defaults()

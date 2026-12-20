@@ -1,0 +1,2 @@
+block drop out quick on en0 inet proto udp from any to 192.0.2.1 port 9 user 0 label "wgex-canary"
+pass quick on lo0 all no state

@@ -17,7 +17,10 @@ package enum PFPolicyModel {
         let dns = try (profile?.interface.dns ?? []).map { try PFAddress($0.stringRepresentation) }
         let allowedIPs = profile?.peers.flatMap(\.allowedIPs) ?? []
         let ranges = (profile?.interface.addresses ?? []) + allowedIPs
-        let ipv6Policy = profile?.protection.ipv6Policy ?? .tunnel
+        let ipv6Policy = profile?.effectiveIPv6Policy ?? .tunnel
+        // Lockdown forces blocking whatever the tunnel's own kill switch says. No profile (recovery before the profile is
+        // configured) fails closed: the kill switch is on.
+        let killSwitch = modifiers.lockdown || (profile?.protection.killSwitchInForce ?? true)
         let allowOutsideIPv4 = profile != nil && !IPAddressRange.merged(allowedIPs.filter { !$0.isIPv6 }).contains(.allIPv4)
         let portNAT = PFPortNAT(addresses: profile?.interface.addresses ?? [], router: modifiers.underlay.ipv4Router)
         let lanDNS = dns.filter { address in
@@ -33,12 +36,13 @@ package enum PFPolicyModel {
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
         )
         return try (nextContext, PFModifiers(
-            allowLAN: modifiers.allowLAN, captiveWindow: modifiers.captiveWindow != nil,
+            // A kill switch blocks the local network (owner decision 20 Dec 2026): the global setting is no longer read.
+            allowLAN: false, captiveWindow: modifiers.captiveWindow != nil,
             ipv6Policy: ipv6Policy,
             ipv6Underlay: modifiers.underlay.interfaceV6Name.map(PFInterface.init),
             canary: PFCanaryFamily.choose(modifiers.underlay), exclusions: modifiers.exclusions,
             exclusionPorts: modifiers.exclusionPorts, portNAT: portNAT, portNAT6: portNAT6,
-            allowOutsideIPv4: allowOutsideIPv4,
+            allowOutsideIPv4: allowOutsideIPv4, killSwitch: killSwitch,
         ))
     }
 
@@ -89,7 +93,7 @@ package enum PFPolicyModel {
             ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary, exclusions: modifiers.exclusions,
             exclusionPorts: modifiers.exclusionPorts, portNAT: natAnchorMissing ? nil : modifiers.portNAT,
             portNAT6: natAnchorMissing ? nil : modifiers.portNAT6,
-            allowOutsideIPv4: modifiers.allowOutsideIPv4,
+            allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
         ), preserveLabContext(effective, original: context))
     }
 }

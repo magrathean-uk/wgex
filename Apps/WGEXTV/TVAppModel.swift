@@ -198,7 +198,7 @@ internal extension TVAppModel {
 
     func acceptPairing(_ parsed: consuming ParsedConfiguration) async throws {
         guard !busy, storageAvailable else { throw TunnelError.cancelled }
-        var profile = settings.applying(to: parsed.profile)
+        var profile = settings.applying(to: parsed.profile.droppingSenderProtection())
         if let existing = profiles.first(where: { $0.interface.publicKey == profile.interface.publicKey }) {
             profile = profile.importedCopy(id: existing.id, macOptions: profile.macOptions)
         }

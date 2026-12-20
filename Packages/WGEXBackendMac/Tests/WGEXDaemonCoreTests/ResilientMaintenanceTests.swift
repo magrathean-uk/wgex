@@ -30,12 +30,14 @@ private struct ResilientMaintenanceTests {
         #expect(await harness.controller.status.protection == (lockdown ? .blocked : .unprotected))
     }
 
-    @Test(arguments: ["pf.canary", "verify", "routes.install", "dns.apply"])
-    func `maintenance failures recover on tick without user action`(_ point: String) async throws {
-        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+    /// Run with the kill switch on and off: off, the failure text blocks nothing, so the word is unprotected, and the retry
+    /// heals the same way.
+    @Test(arguments: ["pf.canary", "verify", "routes.install", "dns.apply"], [true, false])
+    func `maintenance failures recover on tick without user action`(_ point: String, killSwitch: Bool) async throws {
+        let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); let epoch = try await harness.start()
         harness.trace.fail(at: point)
         await #expect(throws: (any Error).self) { try await harness.controller.networkChanged(trigger: .route) }
-        #expect(await harness.controller.status.protection == .blocked)
+        #expect(await harness.controller.status.protection == (killSwitch ? .blocked : .unprotected))
         #expect(await harness.ports.policy == .error)
         harness.clock.advance(.seconds(5))
         var updates = await harness.controller.statusUpdates().makeAsyncIterator()
@@ -102,9 +104,9 @@ private struct ResilientMaintenanceTests {
         #expect(await harness.controller.status.protection == .unprotected)
     }
 
-    @Test(arguments: ["dns.remove", "routes.remove", "engine.down", "pf.disconnecting", "pf.disconnected", "pf.release"])
-    func `port failures do not trap explicit stop`(_ point: String) async throws {
-        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+    @Test(arguments: ["dns.remove", "routes.remove", "engine.down", "pf.disconnecting", "pf.disconnected", "pf.release"], [true, false])
+    func `port failures do not trap explicit stop`(_ point: String, killSwitch: Bool) async throws {
+        let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); _ = try await harness.start()
         harness.trace.fail(at: point)
         await #expect(throws: (any Error).self) {
             try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
@@ -116,7 +118,7 @@ private struct ResilientMaintenanceTests {
         // stop's blocking policy, which is measured blocked; a failed empty load or release stays failed and unknown.
         let finalFailed = point == "pf.disconnected" || point == "pf.release"
         #expect(harness.trace.calls.contains("pf.disconnected") == finalFailed)
-        #expect(await harness.controller.status.protection == (finalFailed ? .unknown : .blocked))
+        #expect(await harness.controller.status.protection == (finalFailed ? .unknown : (killSwitch ? .blocked : .unprotected)))
         #expect(await harness.controller.maintenanceState.retryAt != nil)
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         #expect(await harness.controller.status.protection == .unprotected)

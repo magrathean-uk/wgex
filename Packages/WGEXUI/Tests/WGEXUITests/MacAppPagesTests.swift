@@ -47,7 +47,10 @@
                 (MacStrings.quittingDoesNotDisconnectTheTunnel, "Quitting WGEX does not deactivate the tunnel."),
                 // Protection
                 (MacStrings.killSwitch, "Kill switch"),
-                (MacStrings.killSwitchNote, "Always on while a tunnel is active. Blocks all traffic if the tunnel drops."),
+                (MacStrings.killSwitchNote, "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network."),
+                (MacStrings.killSwitchLocalNetworkWarning, "Printers, NAS and other local devices will be unreachable while this tunnel is active."),
+                (MacStrings.signInWindowWarning, "Your traffic is not protected until the window ends. Use it only to sign in."),
+                (MacStrings.text2Minutes, "2 minutes"),
                 (MacStrings.lockdown, "Lockdown"),
                 (MacStrings.lockdownNote, "Keeps blocking even after a restart, until a tunnel is up."),
                 (MacStrings.allowLocalNetwork, "Allow local network"),

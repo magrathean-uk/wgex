@@ -20,6 +20,15 @@ public enum PacketFilterRenderer {
             throw DaemonFailure.pfInvalidInput("Apple services tunnel")
         }
         var builder = PFRuleBuilder(context: context, modifiers: modifiers)
+        if !blocks(phase: phase, modifiers: modifiers), phase == .disconnecting {
+            // Kill switch off and the user has left the tunnel: nothing is blocked. Only the liveness canary and the loopback
+            // pass remain, so the anchor still proves it is loaded. While the intent to be connected holds (connecting,
+            // reasserting, error, a sign-in window) the full ruleset below renders without its final `block all`, so the DNS,
+            // tunnel-range and IPv6 protections hold through a roam or a wake.
+            builder.addCanary()
+            try builder.add(on: PFInterface("lo0"))
+            return builder.rules
+        }
         #if WGEX_LAB_BUILD
             if let host = context.labEscapeHatch {
                 // Lab escape hatch (26 Oct 2026: a blocked guest stranded the lab twice). The leak verdicts
@@ -56,8 +65,16 @@ public enum PacketFilterRenderer {
             builder.add(.pass, .outbound, on: physical, family: .ipv4, from: .interfaceAddress(physical), state: true)
             builder.rules[builder.rules.count - 1].ifBound = true
         }
-        builder.add(.block)
+        if blocks(phase: phase, modifiers: modifiers) {
+            builder.add(.block)
+        }
         return IPv6PolicyRules.underlays(builder.rules, primary: context.underlay, ipv6: modifiers.ipv6Underlay)
+    }
+
+    /// Whether the ruleset ends in `block all`: the tunnel's kill switch (or the global Lockdown, which the daemon folds into
+    /// it) is on, or the phase is the global lockdown.
+    package static func blocks(phase: PFPhase, modifiers: PFModifiers) -> Bool {
+        modifiers.killSwitch || phase == .lockdown
     }
 
     /// The listed-port translation in force for this phase, or nil: connected (not captive) with a tunnel, an IPv4
@@ -123,7 +140,7 @@ public enum PacketFilterRenderer {
         if !lines.isEmpty {
             lines.insert(contentsOf: natRules(phase: phase, modifiers: modifiers, context: context).map(render), at: 0)
         }
-        if !lines.isEmpty, !context.tunnelRanges.isEmpty {
+        if !context.tunnelRanges.isEmpty, lines.contains(where: { $0.contains("<\(tunnelTable(context))>") }) {
             let ranges = context.tunnelRanges.map(\.stringRepresentation).joined(separator: ", ")
             lines.insert("table <\(tunnelTable(context))> const { \(ranges) }", at: 0)
         }
@@ -332,7 +349,9 @@ private struct PFRuleBuilder {
                 dnsPass(address, on: context.tunnel)
             }
             for address in context.lanTunnelDNS {
-                dnsPass(address, on: underlay)
+                // With state: the reply of the profile's own LAN resolver is inbound on the underlay, and no LAN pass
+                // admits it any more (a kill switch blocks the local network).
+                dnsPass(address, on: underlay, state: true)
             }
         }
         for proto in [PFRule.ProtocolName.tcp, .udp] {
@@ -359,9 +378,9 @@ private struct PFRuleBuilder {
         }
     }
 
-    mutating func dnsPass(_ address: PFAddress, on interface: PFInterface?) {
+    mutating func dnsPass(_ address: PFAddress, on interface: PFInterface?, state: Bool = false) {
         for proto in [PFRule.ProtocolName.udp, .tcp] {
-            add(.pass, .outbound, on: interface, proto: proto, to: .literal(address.text), port: 53)
+            add(.pass, .outbound, on: interface, proto: proto, to: .literal(address.text), port: 53, state: state)
         }
     }
 
@@ -412,14 +431,34 @@ private struct PFRuleBuilder {
             to: .literal("fe80::/10"),
             port: 546,
         )
-        for source in ["fe80::/10", "::"] {
-            for destination in ["fe80::/10", "ff02::/16"] {
-                for type: UInt8 in [133, 134, 135, 136] {
-                    add(on: infrastructureInterface, proto: .icmp6, from: .literal(source), to: .literal(destination), icmp: type)
-                }
+        // Neighbour discovery and multicast listener discovery (RFC 4861, RFC 3810): types 130-132 (MLD), 133-136 (router and
+        // neighbour discovery) and 143 (MLDv2 report), from any source (a neighbour solicitation carries the held packet's
+        // global source, RFC 4861 section 7.2.2, and DAD uses `::`) to link-local and link-scope multicast. The advertisement
+        // that answers a global-source solicitation goes to that global address, so types 135 and 136 also pass between
+        // the underlay's own IPv6 subnets, and the router's advertisement, which it sends from its link-local address
+        // (fe80::/10), passes to those subnets too (type 136 only). A subnet longer than a /64 is taken as it is; one shorter
+        // than a /64 is not used at all, so a hostile router advertisement cannot widen what these passes reach.
+        for destination in ["fe80::/10", "ff02::/16"] {
+            for type: UInt8 in [130, 131, 132, 133, 134, 135, 136, 143] {
+                add(on: infrastructureInterface, proto: .icmp6, to: .literal(destination), icmp: type)
             }
         }
+        for subnet in context.lanSubnets where subnet.isIPv6 && subnet.networkPrefixLength >= Self.minimumNeighbourPrefix {
+            for type: UInt8 in [135, 136] {
+                add(
+                    on: infrastructureInterface, proto: .icmp6, from: .literal(subnet.stringRepresentation),
+                    to: .literal(subnet.stringRepresentation), icmp: type,
+                )
+            }
+            add(
+                on: infrastructureInterface, proto: .icmp6, from: .literal("fe80::/10"),
+                to: .literal(subnet.stringRepresentation), icmp: 136,
+            )
+        }
     }
+
+    /// The shortest prefix of an underlay IPv6 subnet that the neighbour-discovery passes accept.
+    static let minimumNeighbourPrefix: UInt8 = 64
 
     /// Excluded destinations (DEC-087) pass on the physical interface without state: outbound to the range and inbound
     /// from it. Each pass carries its direction, so a range that contains the physical address never lets that address
@@ -466,14 +505,16 @@ private struct PFRuleBuilder {
                 )
             }
         }
-        if modifiers.allowLAN {
+        // Sign-in pages hosted on the LAN (FortiGate :1003, UniFi :8880 and :8843, MikroTik hotspot) use other ports. The window
+        // is time-boxed and the user started it, so while it is open the console user may reach the underlay's own subnets
+        // (gateway and portal) on any TCP port. With a kill switch off nothing else is blocked, so nothing is added.
+        if modifiers.captiveWindow, modifiers.killSwitch {
             for subnet in context.lanSubnets {
-                add(on: underlay, from: .literal(subnet.stringRepresentation), to: .literal(subnet.stringRepresentation))
-            }
-            for destination in ["169.254.0.0/16", "224.0.0.0/24", "255.255.255.255", "fe80::/10", "ff02::/16"] {
-                add(on: underlay, to: .literal(destination))
+                add(.pass, .outbound, on: underlay, proto: .tcp, to: .literal(subnet.stringRepresentation), uid: context.consoleUID, state: true)
             }
         }
+        // `allowLAN` is deliberately not rendered: a kill switch blocks the local network (owner decision 20 Dec 2026), and a
+        // future caller must not be able to reopen it.
     }
 
     mutating func ipv6AndAppleServices(phase: PFPhase) {
@@ -487,7 +528,7 @@ private struct PFRuleBuilder {
                 rules[rules.count - 1].routeTo = apple.tunnel
             }
         }
-        if modifiers.ipv6Policy == .allowOutside, !modifiers.captiveWindow {
+        if modifiers.ipv6Policy == .allowOutside, !modifiers.captiveWindow, phase != .lockdown {
             add(.pass, .outbound, on: underlay, family: .ipv6, state: true)
         }
     }

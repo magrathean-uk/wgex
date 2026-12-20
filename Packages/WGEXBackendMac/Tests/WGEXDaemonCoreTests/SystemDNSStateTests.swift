@@ -37,6 +37,12 @@ private struct SystemDNSStateTests {
     private func dnsFree(ipv6Policy: IPv6Policy = .blockOutside) throws -> TunnelProfile {
         var profile = try ControllerHarness.makeProfile()
         profile.interface.dns = []; profile.protection.ipv6Policy = ipv6Policy
+        if ipv6Policy == .tunnel {
+            // A full IPv4-only tunnel blocks IPv6 whatever it stores (owner decision 20 Dec 2026), so `.tunnel` needs a tunnel
+            // that carries IPv6 to mean "IPv6 stays in the tunnel".
+            profile.interface.addresses.append(try IPAddressRange("fd00::2/128"))
+            profile.peers[0].allowedIPs.append(try IPAddressRange("::/0"))
+        }
         return profile
     }
 

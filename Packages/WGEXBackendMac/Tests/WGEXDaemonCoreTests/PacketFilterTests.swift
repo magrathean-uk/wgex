@@ -163,16 +163,15 @@ private struct PacketFilterTests {
                 #expect(text.contains("from fe80::/10 port 547 to fe80::/10 port 546"))
                 #expect(!text.contains("to 0.0.0.0/0"))
                 #expect(!text.contains("to ::/0"))
-                if allowLAN {
-                    let dns = try #require(lines.firstIndex { $0.hasPrefix("block drop out quick proto tcp") })
-                    let lan = try #require(lines.firstIndex { $0.contains("from 192.168.20.0/24 to 192.168.20.0/24") })
-                    #expect(dns < lan)
-                    let tunnelBlock = try #require(lines
-                        .firstIndex { $0.hasPrefix("block drop out quick on en0 inet from any to <wgex_") })
-                    #expect(tunnelBlock < lan)
-                }
+                // The old Allow LAN setting renders nothing: a kill switch blocks the local network.
+                #expect(!lines.contains { $0.contains("from 192.168.20.0/24 to 192.168.20.0/24") })
+                #expect(!lines.contains { $0.contains("to 169.254.0.0/16") || $0.contains("to 224.0.0.0/24") })
                 if captive {
                     #expect(!text.contains("on utun7")); #expect(text.contains("port 443 user 501"))
+                    // S5: the console user reaches the LAN gateway and portal on any TCP port while the window is open.
+                    #expect(lines.contains { $0.contains("proto tcp") && $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
+                } else {
+                    #expect(!lines.contains { $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
                 }
             }
         }

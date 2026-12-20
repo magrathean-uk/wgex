@@ -33,9 +33,9 @@ private struct ResilienceSafetyTests {
         #expect(await harness.controller.status.protection == .protected)
     }
 
-    @Test
-    func `maintenance retry waits five fifteen and sixty seconds then heals`() async throws {
-        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+    @Test(arguments: [true, false])
+    func `maintenance retry waits five fifteen and sixty seconds then heals`(killSwitch: Bool) async throws {
+        let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); _ = try await harness.start()
         harness.trace.fail(at: "pf.canary")
         await #expect(throws: (any Error).self) { try await harness.controller.networkChanged(trigger: .route) }
         for delay in [5, 15, 60] {
@@ -45,7 +45,7 @@ private struct ResilienceSafetyTests {
             harness.trace.fail(at: "pf.connected")
             harness.clock.advance(.seconds(1))
             await #expect(throws: (any Error).self) { try await harness.controller.tick() }
-            #expect(await harness.controller.status.protection == .blocked)
+            #expect(await harness.controller.status.protection == (killSwitch ? .blocked : .unprotected))
         }
         harness.clock.advance(.seconds(60)); try await harness.controller.tick()
         #expect(await harness.controller.status.protection == .protected)

@@ -204,19 +204,25 @@ extension TunnelController {
                 snapshot.protectionNote = .canaryFailed
             }
             let blocking = intended != nil || settings.lockdown
-            let verified = if engineFailure != nil {
-                await ports.policy.verification() == .blocked
+            // Measured when the engine failed; otherwise the loaded text is what the failed start left (S2).
+            let word: ProtectionState = if !blocking {
+                .unprotected
+            } else if engineFailure != nil {
+                await measuredBlockingProtection()
             } else {
-                true
+                await ports.policy.blocksTraffic() ? .blocked : .unprotected
             }
             guard generation == self.generation else { return }
+            if missing { await releaseFailureBlocks(generation: generation) }
+            guard generation == self.generation else { return }
+            let shown: ProtectionState = missing && !policyBlocksTraffic ? .unprotected : word
             transition(
                 .failed(
                     engineFailure ?? (missing ? .secretsUnavailable : .backendUnavailable),
-                    blockedByPolicy: blocking && (engineFailure == nil || verified),
+                    blockedByPolicy: shown == .blocked,
                     needsSecrets: missing,
                 ),
-                protection: blocking ? (engineFailure == nil || verified ? .blocked : .unknown) : .unprotected,
+                protection: shown, measured: true,
             )
         }
     }
@@ -305,6 +311,11 @@ extension TunnelController {
         try check(generation); try entry(.killStates, .didApply, generation: generation)
         try await checkpoint(.commit, generation: generation)
         try entry(.commit, .didApply, generation: generation)
+        // Always-on lockdown arms only once the tunnel is proven and committed (S1): a failed first start (bad key,
+        // unreachable endpoint) must not leave the Mac offline behind the app's back.
+        if let profile = policyProfile {
+            try armAlwaysOnLockdown(for: profile, generation: generation)
+        }
         health = .init(clock: ControllerHealthClock(clock: clock))
         transition(.active(generation), protection: .protected)
         rotation.attemptStarted = clock.now

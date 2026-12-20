@@ -17,6 +17,7 @@ extension TunnelController {
         // One journal read serves every field of the measurement, so the policy, the token and the owner agree.
         let document = journal.snapshot()
         status.policyEnforcing = document.pfPolicy != .disconnected
+        status.lockdownActive = settings.lockdown
         status.sequence = try nextSequence()
         let owner = intended?.ownerUID ?? document.protectionOwnerUID
         #if WGEX_LAB_BUILD
@@ -399,14 +400,14 @@ package extension TunnelController {
         // measurement only: the interim status never says `unknown` while pf measures blocked, and never says `blocked`
         // when it does not.
         let expired = generation
-        var measuredBlocked = false
+        var measuredProtection = ProtectionState.unknown
         if blocking {
-            measuredBlocked = await ports.policy.verification() == .blocked
+            measuredProtection = await measuredBlockingProtection()
         }
         guard expired == generation else { return true }
         transition(
-            .failed(.backendUnavailable, blockedByPolicy: measuredBlocked, needsSecrets: false),
-            protection: measuredBlocked ? .blocked : .unknown,
+            .failed(.backendUnavailable, blockedByPolicy: measuredProtection == .blocked, needsSecrets: false),
+            protection: measuredProtection, measured: true,
         )
         var emergencyGeneration = generation
         do {
@@ -416,15 +417,15 @@ package extension TunnelController {
             snapshot.recoveryFailureReason = .reconciliationFailed
             try await applyGated(failurePolicy, generation: epoch)
             guard epoch == generation else { return true }
-            measuredBlocked = false
+            measuredProtection = .unknown
             if blocking {
-                measuredBlocked = await ports.policy.verification() == .blocked
+                measuredProtection = await measuredBlockingProtection()
             }
-        } catch { measuredBlocked = false /* Unknown is retained even if the emergency policy cannot be loaded. */ }
+        } catch { measuredProtection = .unknown /* Unknown is retained even if the emergency policy cannot be loaded. */ }
         guard emergencyGeneration == generation else { return true }
         transition(
-            .failed(.backendUnavailable, blockedByPolicy: measuredBlocked, needsSecrets: false),
-            protection: measuredBlocked ? .blocked : .unknown,
+            .failed(.backendUnavailable, blockedByPolicy: measuredProtection == .blocked, needsSecrets: false),
+            protection: measuredProtection, measured: true,
         )
         return true
     }
@@ -447,9 +448,12 @@ package extension TunnelController {
             guard epoch == generation else { return }
             snapshot.recoveryFailureReason = reason
             snapshot.protectionNote = note
+            // One source for the word and for `blockedByPolicy`: the loaded text really blocks (S2).
+            let loadedBlocks = await ports.policy.blocksTraffic()
+            let blocks = policy != .disconnected && loadedBlocks
             transition(
-                .failed(.backendUnavailable, blockedByPolicy: intended != nil || settings.lockdown, needsSecrets: false),
-                protection: policy == .disconnected ? .unprotected : .blocked,
+                .failed(.backendUnavailable, blockedByPolicy: blocks, needsSecrets: false),
+                protection: blocks ? .blocked : .unprotected, measured: true,
             )
         } catch {
             guard epoch == generation else { return }

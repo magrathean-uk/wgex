@@ -134,6 +134,13 @@
                 activeProfileID = requestedProfileID ?? selectedProfileID
             }
             status = update
+            // The daemon's acknowledged Lockdown is authoritative: an always-on tunnel can arm it without the app asking, and
+            // a later settings change must not send the stale cached value (which would disarm it).
+            // An absent field (an older daemon) leaves the cache alone.
+            if update.measuredAt != nil, !update.reportingUnavailable, let lockdown = update.lockdownActive,
+               preferences.global.lockdown != lockdown {
+                preferences.global.lockdown = lockdown
+            }
             now = date
             applyInitialTunnelOnFirstReport(update)
             lastStatusAt = update.measuredAt ?? (simulated ? date : nil)

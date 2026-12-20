@@ -88,6 +88,22 @@ private struct TunnelExclusionsTests {
         #expect(!profile.validate().contains { $0.message == UserStrings.exclusionsForceAllTrafficWarning })
     }
 
+    /// A kill switch means Force all traffic only where NetworkExtension applies it. On the Mac it is a packet-filter rule and
+    /// the exclusions work, so a migrated Mac profile with a kill switch and exclusions gets no such warning.
+    @Test
+    func `a kill switch warns about exclusions only where it becomes Force all traffic`() throws {
+        var profile = try Self.parsed(peer: "Endpoint = 203.0.113.9:51820").profile
+        profile.protection.killSwitch = true
+        profile.protection.ios.includeAllNetworks = false
+        profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24"])
+        let warns = profile.validate().contains { $0.message == UserStrings.exclusionsForceAllTrafficWarning }
+        #if os(macOS)
+            #expect(!warns)
+        #else
+            #expect(warns)
+        #endif
+    }
+
     @Test(arguments: [
         ("0.0.0.0/0", UserStrings.exclusionDefaultRoute),
         ("::/0", UserStrings.exclusionDefaultRoute),

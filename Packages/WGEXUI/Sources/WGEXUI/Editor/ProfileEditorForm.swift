@@ -258,14 +258,21 @@ public struct ProfileEditorForm: View {
             }
             EditorFieldBadge(model: model, field: .dnsPolicy)
             #if os(iOS)
-                Toggle(EditorStrings.forceAll, isOn: Binding(get: { model.draft.protection.ios.includeAllNetworks }, set: {
+                Toggle(EditorStrings.forceAll, isOn: Binding(get: { model.draft.protection.effectiveIOS.includeAllNetworks }, set: {
                     if $0 {
                         confirmsForceAll = true
                     } else {
                         model.draft.protection.ios.includeAllNetworks = false
                     }
                 })).wgexControl(.editor, "forceAll", label: EditorStrings.forceAll)
-                Toggle(EditorStrings.allowLAN, isOn: $model.draft.protection.ios.excludeLocalNetworks).wgexControl(
+                // Shows the flags the provider runs with: Force all traffic on (the setting, a kill switch or Lockdown) blocks the
+                // local network, so the switch reads off and is not a choice then.
+                Toggle(EditorStrings.allowLAN, isOn: Binding(
+                    get: { model.draft.protection.effectiveIOS.excludeLocalNetworks },
+                    set: { model.draft.protection.ios.excludeLocalNetworks = $0 },
+                ))
+                .disabled(model.draft.protection.effectiveIOS.includeAllNetworks)
+                .wgexControl(
                     .editor,
                     "allowLAN",
                     label: EditorStrings

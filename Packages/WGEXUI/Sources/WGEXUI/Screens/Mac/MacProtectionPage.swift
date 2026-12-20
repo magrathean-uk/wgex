@@ -55,6 +55,7 @@
                     MacControlRow {
                         Picker(selection: model.globalSetting(\.captiveWindowSeconds)) {
                             Text(MacStrings.text1Minute).lineLimit(1).tag(60)
+                            Text(MacStrings.text2Minutes).lineLimit(1).tag(120)
                             Text(MacStrings.text5Minutes).lineLimit(1).tag(300)
                             Text(MacStrings.text10Minutes).lineLimit(1).tag(600)
                         } label: {

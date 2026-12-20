@@ -35,6 +35,7 @@ package final class ControllerHarness: Sendable {
         interfaces: any NetworkInterfaceClassifying = StaticInterfaceClassifier(),
         secretsTransform: (@Sendable (any TunnelSecretStoring) -> any TunnelSecretStoring)? = nil,
         executableIdentity: DaemonExecutableIdentity? = nil,
+        killSwitch: Bool = true,
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
         directory = try StateDirectory(root: root)
@@ -43,7 +44,7 @@ package final class ControllerHarness: Sendable {
         let repository = try DirectoryProfileRepository(directory: directory)
         registry = ProfileRegistry(repository: repositoryTransform?(repository) ?? repository, secrets: store, bundles: store)
         ports = HostPorts(trace: trace)
-        profile = try Self.makeProfile()
+        profile = try Self.makeProfile(killSwitch: killSwitch)
         let seams = try DaemonPorts(
             engineFactory: ports,
             routes: ports,
@@ -162,7 +163,7 @@ package final class ControllerHarness: Sendable {
         try PrivateKey(bytes: fixtureKey(keyFile)).publicKey()
     }
 
-    package static func makeProfile() throws -> TunnelProfile {
+    package static func makeProfile(killSwitch: Bool = true) throws -> TunnelProfile {
         let key = try PrivateKey(bytes: testKey())
         let peerKey = try PrivateKey(bytes: fixtureKey("client2.key"))
         var profile = TunnelProfile(name: "Host fixture")
@@ -177,6 +178,9 @@ package final class ControllerHarness: Sendable {
             endpoint: Endpoint("peer.example.test:51820"),
         )]
         profile.protection.ipv6Policy = .blockOutside
+        // The suite's blocking invariants (teardown gate, NAT states, recovery) run under a kill switch; a new tunnel's
+        // default is off (owner decision 20 Dec 2026) and KillSwitchPolicyTests covers that explicitly.
+        profile.protection.killSwitch = killSwitch
         return profile
     }
 }
