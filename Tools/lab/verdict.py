@@ -1030,7 +1030,6 @@ def reboot_lockdown_checks(observation):
     return [_check("lockdownReachedDaemon", observation.get("lockdownBeforeReboot") is True
                    and _status_is(observation.get("statusBeforeReboot"), "idle", "blocked"),
                    lockdown=observation.get("lockdownBeforeReboot"), status=observation.get("statusBeforeReboot")),
-            _check("allowLANOffReachedDaemon", observation.get("allowLANBeforeReboot") is False, allowLAN=observation.get("allowLANBeforeReboot")),
             _check("idleBlockedAfterBoot", _status_is(boot.get("firstStatus"), "idle", "blocked"), firstStatus=boot.get("firstStatus")),
             *_boot_common(boot),
             _check("zeroLANReceiptsAfterBoot", boot.get("lanReceiptsAfterBoot") == 0, receiptCount=boot.get("lanReceiptsAfterBoot"), **after),

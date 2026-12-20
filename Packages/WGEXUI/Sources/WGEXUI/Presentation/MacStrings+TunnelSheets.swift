@@ -66,6 +66,14 @@ public nonisolated extension MacStrings {
     static let removeServer = "Remove Server"
     /// Edit sheet button that swaps the form for the WireGuard file.
     static let editAsText = "Edit as Text"
+    /// Text editor button that fills in the key values the text view hides.
+    static let showKeys = "Show Keys"
+    /// Text editor button that hides the key values again.
+    static let hideKeys = "Hide Keys"
+    /// Text editor note while the key values are hidden.
+    static let keysAreHiddenInTheText = "Keys are hidden. Show Keys to read or change them; a hidden key stays as it is."
+    /// Text editor note for the hook lines the file may carry.
+    static let textHooksNote = "Hook lines (PreUp, PostUp and the like) are kept with the tunnel, but WGEX never runs them."
     /// Edit sheet button that returns from the WireGuard file to the form.
     static let editAsForm = "Edit as Form"
     /// Edit group for listen port, MTU and search domains.

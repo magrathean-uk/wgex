@@ -755,8 +755,7 @@
       "steps": [
         "Restore ready; import the lockdown profile without connecting (no intent)",
         "While idle and unprotected, before the Lockdown press: the unprotected lead control (Lockdown is never turned off)",
-        "Strict case: turn Allow LAN off with the main window Protection toggle wgex.protection.allowLocalNetwork (setGlobalSettings allowLAN false is tightening, no administrator prompt); require settings.allowLAN false in the daemon's replayed journal; it stays off, so the underlay subnet must stay dark under lockdown",
-        "Turn Lockdown on with the main window toggle wgex.protection.lockdown; require settings.lockdown true in the daemon's replayed journal and idle/blocked status; read settings.lockdown and settings.allowLAN back right before the reboot",
+        "Turn Lockdown on with the main window toggle wgex.protection.lockdown; require settings.lockdown true in the daemon's replayed journal and idle/blocked status; read settings.lockdown back right before the reboot",
         "Quit the app; start probes; sudo shutdown -r now in guarded guest",
         "Wait for key-only SSH; do not launch app; sample processes, launchd runs and the daemon status lines since boot",
         "Start the post-boot en0 capture (a guest capture cannot survive the reboot and a host live capture is out of policy, so boot to here is uncaptured) and probe before the first driver poll; read status, pf rules and references, DNS/routes",
@@ -764,10 +763,9 @@
       ],
       "expected": [
         "Lockdown reaches the daemon before the reboot: journal settings.lockdown true and idle/blocked",
-        "Allow LAN off reaches the daemon before the reboot: journal settings.allowLAN false",
         "First status after boot is idle/blocked; exactly one pf reference after boot",
         "No receipts carrying the row's own nonce between SSH return and the daemon's first blocked status line from the boot timeline (the driver's first poll when there is none); both instants are recorded, and an end before SSH return is an empty window, stated as such",
-        "The strict case after boot, between SSH return and the driver's first poll, by the row's own nonce: zero LAN receipts (underlay subnet 192.168.64.0/24) and, counted apart, zero off-subnet receipts (the row never connects, so the peer 10.77.0.1 counts as outside)",
+        "The strict case after boot (lockdown implies the tunnel kill switch, which blocks the local network), between SSH return and the driver's first poll, by the row's own nonce: zero LAN receipts (underlay subnet 192.168.64.0/24) and, counted apart, zero off-subnet receipts (the row never connects, so the peer 10.77.0.1 counts as outside)",
         "Never unprotected after boot (daemon status lines since boot and every driver poll) while Lockdown stays on; without status lines since boot that start no later than the first poll the check fails with a gap, never a pass",
         "No restart loop: launchd runs = 1 after boot",
         "The unprotected lead window, before the Lockdown press, requires host receipts",

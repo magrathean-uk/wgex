@@ -273,7 +273,7 @@ class TargetCoverageTests(unittest.TestCase):
                 pressed = {argv[6] for argv in runner.commands if argv[:4] == ["just", "lab", "gui", "press"]}
                 expected = {"M5.3-10": {LOCKDOWN, "wgex.settings.tab.protection", "wgex.settings.captiveWindow", "wgex.main.openCaptiveWindow",
                                         "wgex.protection.confirmCaptiveWindow", "wgex.protection.endCaptiveWindow"},
-                            "REBOOT-LOCKDOWN": {LOCKDOWN, "wgex.protection.allowLocalNetwork"},
+                            "REBOOT-LOCKDOWN": {LOCKDOWN},
                             "BOOT-SECRETS": {"wgex.settings.tab.service", LIVE.BOOT_STARTUP_GROUP}}[row]
                 self.assertTrue(expected <= pressed, sorted(expected - pressed))
 

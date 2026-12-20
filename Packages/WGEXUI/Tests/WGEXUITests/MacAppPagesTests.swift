@@ -53,7 +53,7 @@
                 (MacStrings.text2Minutes, "2 minutes"),
                 (MacStrings.lockdown, "Lockdown"),
                 (MacStrings.lockdownNote, "Keeps blocking even after a restart, until a tunnel is up."),
-                (MacStrings.allowLocalNetwork, "Allow local network"),
+                (MacStrings.allowLocalNetwork, "Allow local network"), // still used by the iPhone protection page
                 (MacStrings.allowLocalNetworkNote, "Printers, AirPlay and file sharing bypass the tunnel."),
                 (MacStrings.signInWindow, "Sign-in window"),
                 (MacStrings.signInWindowNote, "How long protection pauses for a Wi-Fi sign-in page."),
@@ -130,13 +130,24 @@
             #expect(!general.contains("Toggle(isOn: model.globalSetting"))
         }
 
+        /// Owner decision 20 Dec 2026: the kill switch decides LAN access per tunnel, so the old global switch is gone from the
+        /// Mac Protection page (and from every Mac page); the stored value still decodes.
+        @Test func `the Mac Protection page has no Allow local network switch`() throws {
+            let sources = try Self.pageFiles.map(page).joined()
+            #expect(!sources.contains("allowLAN"))
+            #expect(!sources.contains("allowLocalNetwork"))
+            #expect(!sources.contains("MacStrings.allowLocalNetwork"))
+            let stored = Data(#"{"lockdown":false,"allowLAN":false,"captiveWindowSeconds":120,"notifications":true}"#.utf8)
+            #expect(try JSONDecoder().decode(MacGlobalSettings.self, from: stored).allowLAN == false)
+        }
+
         @Test func `each app-wide setting is a control on one app page only`() throws {
             let sources = try Self.pageFiles.map(page).joined()
-            for key in ["lockdown", "allowLAN", "captiveWindowSeconds"] {
+            for key in ["lockdown", "captiveWindowSeconds"] {
                 #expect(sources.components(separatedBy: "globalSetting(\\.\(key))").count == 2, "\(key)")
             }
             let protection = try page("MacProtectionPage.swift")
-            for key in ["lockdown", "allowLAN", "captiveWindowSeconds"] {
+            for key in ["lockdown", "captiveWindowSeconds"] {
                 #expect(protection.contains("globalSetting(\\.\(key))"))
             }
             #expect(!sources.contains("globalSetting(\\.notifications)"))

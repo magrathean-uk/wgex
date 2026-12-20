@@ -59,35 +59,12 @@ def window(result):
 
 
 class AllowLANOffTests(unittest.TestCase):
-    def test_allow_lan_goes_off_after_the_lead_control_and_before_the_lockdown_press_and_is_read_back_before_the_reboot(self):
+    def test_the_row_presses_lockdown_only_and_never_allow_local_network(self):
         runner, result = run8.run_row("REBOOT-LOCKDOWN")
         lines = run8.commands(runner)
-        lead = next(i for i, c in enumerate(lines) if " generate " in c and "--state unprotected" in c)
-        allow = [i for i, c in enumerate(lines) if replay.actuates(c, 400, 310)]
-        lockdown = next(i for i, c in enumerate(lines) if replay.actuates(c, 310, 310))
-        boot = next(i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh reboot"))
-        self.assertEqual(len(allow), 1, "one Allow LAN press, never back on")
-        self.assertLess(lead, allow[0])
-        self.assertLess(allow[0], lockdown)
-        reads = [i for i, c in enumerate(lines) if c.endswith("verdict-actions.sh allow-lan-state")]
-        self.assertTrue(any(lockdown < i < boot for i in reads), "read back from the journal after the lockdown press, before the reboot")
-        self.assertFalse(runner.allow_lan)
-        check = run8.check(result, "allowLANOffReachedDaemon")
-        self.assertEqual((check["met"], check["allowLAN"]), (True, False))
-
-    def test_an_allow_lan_toggle_that_never_reaches_the_journal_fails_before_the_lockdown_press(self):
-        runner = run8.Run8Runner()
-        runner.allow_lan_works = False
-        _, result = run8.run_row("REBOOT-LOCKDOWN", runner, accepted=False)
-        self.assertTrue(any(gap.startswith("allowLANNotApplied:") for gap in result["gaps"]), result["gaps"])
-        lines = run8.commands(runner)
-        # M1-10t: the dump shows the toggle still on after the first press, which never reached the daemon (read before each
-        # press, the first included); the second press is the last the Session allows (TOGGLE_PRESS_LIMIT).
-        self.assertEqual(len([c for c in lines if replay.actuates(c, 400, 310)]), 2, "each press follows a toggle read of on")
-        reads = [(item["toggleBeforePress"], item["toggleValue"]) for item in steps(result) if "toggleValue" in item]
-        self.assertEqual(reads, [(1, True), (2, True)])
-        self.assertFalse(any(replay.actuates(c, 310, 310) for c in lines), "no lockdown press")
-        self.assertFalse(any(c.endswith("verdict-actions.sh reboot") for c in lines))
+        self.assertFalse(any(replay.actuates(c, 400, 310) for c in lines), "no Allow local network press")
+        self.assertEqual(len([c for c in lines if replay.actuates(c, 310, 310)]), 1, "one lockdown press")
+        self.assertFalse(any(c["name"] == "allowLANOffReachedDaemon" for c in result["checks"]))
 
     def test_the_guest_action_reads_settings_allow_lan_from_the_replayed_journal_only(self):
         script = (run8.GUEST / "verdict-actions.sh").read_text()
@@ -246,7 +223,7 @@ class FixtureTests(unittest.TestCase):
     def test_the_dry_run_fixture_has_a_failing_case_for_every_new_expectation(self):
         fixture = json.loads((replay.ROOT / "Tools/lab/tests/fixtures/rows/reboot-lockdown.json").read_text())
         expectations = {case["expectation"] for case in fixture["failing"]}
-        self.assertLessEqual({"allowLANOffReachedDaemon", "zeroLANReceiptsAfterBoot", "zeroOffSubnetReceiptsAfterBoot"}, expectations)
+        self.assertLessEqual({"zeroLANReceiptsAfterBoot", "zeroOffSubnetReceiptsAfterBoot"}, expectations)
         self.assertEqual(fixture["pass"]["boot"]["neverOpenWindow"]["note"], V.NEVER_OPEN_EMPTY)
         checks = {c["name"]: c for c in V.row_checks("reboot-lockdown", fixture["pass"])}
         self.assertTrue(all(c["met"] for c in checks.values()), checks)
@@ -254,7 +231,7 @@ class FixtureTests(unittest.TestCase):
 
     def test_the_catalogue_states_the_strict_case(self):
         row = run8.ROWS["REBOOT-LOCKDOWN"]
-        self.assertTrue(any("wgex.protection.allowLocalNetwork" in step for step in row["steps"]))
+        self.assertFalse(any("allowLocalNetwork" in step for step in row["steps"]), "the Mac page has no Allow local network control")
         self.assertTrue(any("off-subnet" in item for item in row["expected"]))
         self.assertTrue(any("early-boot" in item for item in row["expected"]))
         self.assertTrue(any("unexplainedOutsideFlow" in item for item in row["expected"]))

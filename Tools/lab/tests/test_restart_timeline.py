@@ -140,7 +140,7 @@ class DegenerateTimelineTests(unittest.TestCase):
                     self.assertIsNone(report["daemonDrivenReconnect"])
                     self.assertFalse(V.timeline_consistency_check(boot)["met"])
                     self.assertTrue(V.timeline_consistency_check(boot)["gap"].startswith("postRestartTimelineInconsistent: "))
-                    for kind, extra in (("reboot-lockdown", dict(lockdownBeforeReboot=True, allowLANBeforeReboot=False,
+                    for kind, extra in (("reboot-lockdown", dict(lockdownBeforeReboot=True,
                                                                  statusBeforeReboot=dict(phase="idle", protection="blocked"))),
                                         ("boot-secrets", dict(bootIntentBeforeReboot=True))):
                         observation = dict(extra, boot=boot)

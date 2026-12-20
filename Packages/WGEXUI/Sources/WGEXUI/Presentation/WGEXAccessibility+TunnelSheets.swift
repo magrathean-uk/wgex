@@ -21,6 +21,9 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .editor, id: "wgex.editor.editAsText", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.editAsForm", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.configurationText", requiredAtLaunch: false),
+        Entry(screen: .editor, id: "wgex.editor.showKeys", requiredAtLaunch: false),
+        Entry(screen: .editor, id: "wgex.editor.killSwitch", requiredAtLaunch: false),
+        Entry(screen: .editor, id: "wgex.editor.alwaysOnLockdown", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.problems", requiredAtLaunch: false),
         // Empty window (SPEC 6.5).
         Entry(screen: .main, id: "wgex.main.dropHint", requiredAtLaunch: false),

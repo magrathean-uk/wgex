@@ -81,7 +81,7 @@
                 Row("killSwitch", MacStrings.killSwitch, model.killSwitchWord(for: profile), link: .protectionPage),
                 Row(
                     "localNetwork", MacStrings.localNetwork,
-                    model.preferences.global.allowLAN ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed,
+                    profile.protection.killSwitchInForce ? MacStrings.localNetworkNotAllowed : MacStrings.localNetworkAllowed,
                     link: .protectionPage,
                 ),
                 TunnelPageRows.exclusionsRow(exclusions),

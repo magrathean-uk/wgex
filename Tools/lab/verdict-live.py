@@ -3749,13 +3749,12 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
             observations.append(session.observe())
         elif action == "reboot":
             if kind == "reboot-lockdown":
-                # M1-10q: the strict case. Allow LAN off first (tightening, no prompt), so the underlay subnet must stay dark
-                # under lockdown after boot; both flags are read back from the journal right before the reboot.
-                session.set_allow_lan_off()
+                # M1-10q: the strict case. Lockdown implies the tunnel's kill switch, which blocks the local network too, so the
+                # underlay subnet must stay dark after boot with no separate Allow local network step (the Mac Protection page
+                # has no such control any more); the lockdown flag is read back from the journal right before the reboot.
                 session.set_lockdown(True)
                 session.await_status("blocked")
-                session.row_observation.update(lockdownBeforeReboot=session.journal_lockdown(), statusBeforeReboot=session.status(),
-                                               allowLANBeforeReboot=session.journal_allow_lan())
+                session.row_observation.update(lockdownBeforeReboot=session.journal_lockdown(), statusBeforeReboot=session.status())
             elif kind == "boot-secrets":
                 session.prevent_login_relaunch = True
                 identity = session.profile_ids[profile]

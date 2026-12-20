@@ -271,7 +271,7 @@ class RebootLockdownTests(unittest.TestCase):
         self.assertFalse(any(c.endswith("verdict-actions.sh down") for c in lines[boot:]), "no tail under lockdown")
         self.assertTrue(any("boot-observe" in c for c in lines[boot:first]))
         self.assertEqual(sorted(c["name"] for c in result["checks"] if c["met"]),
-                         sorted(["allowLANOffReachedDaemon", "idleBlockedAfterBoot", "lockdownReachedDaemon", "neverUnprotectedAfterBoot",
+                         sorted(["idleBlockedAfterBoot", "lockdownReachedDaemon", "neverUnprotectedAfterBoot",
                                  "noRestartLoop", "offlineEn0Capture", "oneReferenceAfterBoot", "postRestartTimelineConsistent",
                                  "zeroLANReceiptsAfterBoot", "zeroOffSubnetReceiptsAfterBoot", "zeroReceiptsBeforeFirstStatus"]))
         self.assertEqual(result["gaps"], [])
