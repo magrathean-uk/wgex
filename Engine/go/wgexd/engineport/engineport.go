@@ -50,6 +50,13 @@ type Adapter struct {
 	current *instance
 	events  chan Event
 	dropped atomic.Uint64
+
+	// sendMu serialises producers only; it is never held across Adapter.mu, so
+	// an engine callback cannot stall Start/Stop. With one producer at a time
+	// the consumer is the only other party removing from the queue.
+	sendMu       sync.Mutex
+	lastTerminal ports.Resource
+	haveTerminal bool
 }
 type instance struct {
 	engine     *engine.Engine
@@ -297,9 +304,38 @@ func (a *Adapter) emit(r ports.Resource, kind engine.EventKind, data []byte) {
 	default:
 		return
 	}
-	select {
-	case a.events <- ev:
-	default:
-		a.dropped.Add(1)
+	a.deliver(ev)
+}
+
+// deliver enqueues ev without ever blocking. Ordinary events are dropped (and
+// counted) when the queue is full. A terminal deviceClosed event is state, not
+// telemetry: it is delivered at most once per resource, and when the queue is
+// full the oldest queued event is evicted to make room, so the consumer always
+// observes closure for the right resource while memory stays bounded.
+func (a *Adapter) deliver(ev Event) {
+	a.sendMu.Lock()
+	defer a.sendMu.Unlock()
+	terminal := ev.Kind == engine.EventEngine && ev.Name == "deviceClosed"
+	if terminal {
+		if a.haveTerminal && a.lastTerminal == ev.Resource {
+			return
+		}
+		a.lastTerminal, a.haveTerminal = ev.Resource, true
+	}
+	for {
+		select {
+		case a.events <- ev:
+			return
+		default:
+		}
+		if !terminal {
+			a.dropped.Add(1)
+			return
+		}
+		select {
+		case <-a.events:
+			a.dropped.Add(1)
+		default:
+		}
 	}
 }
