@@ -270,6 +270,55 @@ func TestHealthTracker(t *testing.T) {
 	}
 }
 
+// A txWithoutRx series is consecutive windows from one start. Continuing loss
+// extends it; any receive, or a replaced peer, ends it and the next tx-only
+// growth starts a new one at window 1.
+func TestHealthTrackerSeries(t *testing.T) {
+	var pk [32]byte
+	pk[0] = 2
+	var got []txWithoutRxEvent
+	emit := func(k EventKind, v any) {
+		if k == EventTxWithoutRx {
+			got = append(got, v.(txWithoutRxEvent))
+		}
+	}
+	t0 := time.Unix(2000, 0)
+	h := newHealthTracker(10*time.Second, time.Second, t0)
+	sample := func(sec int, tx, rx uint64) {
+		h.observe(t0.Add(time.Duration(sec)*time.Second), uapiState{Peers: []uapiPeer{{PublicKey: pk, TxBytes: tx, RxBytes: rx}}}, emit)
+	}
+	last := func(window int, since int) {
+		t.Helper()
+		if len(got) == 0 {
+			t.Fatalf("no event, want window %d", window)
+		}
+		e := got[len(got)-1]
+		if e.Window != window || e.Since != rfc3339(t0.Add(time.Duration(since)*time.Second)) {
+			t.Fatalf("last event %+v, want window %d since +%ds", e, window, since)
+		}
+	}
+	sample(0, 10, 10)
+	sample(1, 20, 10) // series A starts
+	sample(11, 20, 10)
+	last(1, 1)
+	sample(21, 20, 10)
+	last(2, 1) // continuing loss: same start, next window
+	n := len(got)
+	sample(22, 30, 20) // late receive ends the series
+	sample(23, 40, 20) // series B starts
+	if len(got) != n {
+		t.Fatalf("events after reset: %+v", got[n:])
+	}
+	sample(33, 40, 20)
+	last(1, 23)
+	// A replaced peer (counters went backwards) starts over.
+	sample(34, 5, 0)
+	sample(44, 5, 0)
+	last(1, 34)
+	sample(54, 5, 0)
+	last(2, 34)
+}
+
 func TestRedactKeys(t *testing.T) {
 	hexKey := strings.Repeat("0123456789abcdef", 4)
 	b64 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))

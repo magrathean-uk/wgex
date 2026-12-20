@@ -222,14 +222,43 @@ func TestTxWithoutRxWhenPeerVanishes(t *testing.T) {
 	o.txWindow = 600 * time.Millisecond
 	p := newPair(t, o, "")
 	mustGet(t, p.a, p.b)
+	// The initial exchange is still settling when get returns (TCP teardown,
+	// keepalives), and under race instrumentation it can even outlast the short
+	// window. A receive that lands after the peer is stopped legitimately ends
+	// the running series (see healthTracker.observe), so let a's counters go
+	// quiet for several samples before stopping b.
+	waitQuiet(t, p.a, 10*o.healthInterval)
+	before := len(p.a.rec.eventsOf(EventTxWithoutRx))
 	p.b.e.Close()
 	// Traffic towards the vanished peer: tx grows, rx does not.
 	go func() { _ = get(p.a, p.b, 3*time.Second) }()
-	waitFor(t, 5*time.Second, "two txWithoutRx windows", func() bool {
-		return len(p.a.rec.eventsOf(EventTxWithoutRx)) >= 2
+	waitFor(t, 5*time.Second, "two txWithoutRx windows after the peer vanished", func() bool {
+		return len(p.a.rec.eventsOf(EventTxWithoutRx)) >= before+2
 	})
-	evs := p.a.rec.eventsOf(EventTxWithoutRx)
-	if evs[0]["window"] != float64(1) || evs[1]["window"] != float64(2) || evs[0]["since"] != evs[1]["since"] || evs[0]["since"] == "" {
-		t.Fatalf("txWithoutRx events %v", evs)
+	// Only events after the quiet point count: a series left pending by the
+	// initial exchange may already have reported its first window.
+	evs := p.a.rec.eventsOf(EventTxWithoutRx)[before:]
+	w0, w1 := evs[0]["window"].(float64), evs[1]["window"].(float64)
+	if (before == 0 && w0 != 1) || w1 != w0+1 || evs[0]["since"] != evs[1]["since"] || evs[0]["since"] == "" {
+		t.Fatalf("txWithoutRx events %v (%d earlier)", evs, before)
 	}
+}
+
+// waitQuiet returns once a's byte counters have not changed for quiet.
+func waitQuiet(t *testing.T, s *side, quiet time.Duration) {
+	t.Helper()
+	counters := func() (tx, rx uint64) {
+		for _, pe := range s.stats(t).Peers {
+			tx, rx = tx+pe.TxBytes, rx+pe.RxBytes
+		}
+		return
+	}
+	tx, rx := counters()
+	since := time.Now()
+	waitFor(t, 30*time.Second, "quiet byte counters", func() bool {
+		if ntx, nrx := counters(); ntx != tx || nrx != rx {
+			tx, rx, since = ntx, nrx, time.Now()
+		}
+		return time.Since(since) >= quiet
+	})
 }
