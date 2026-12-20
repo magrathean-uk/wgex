@@ -18,6 +18,14 @@ public nonisolated extension MacStrings {
     static let keepBoth = "Keep both"
     /// Copy used in Mac import review.
     static let replace = "Replace"
+    /// Final buttons and summary of a replacement in Mac import review; each names the saved tunnel it changes.
+    static func replaceAction(_ name: String) -> String { "Replace “\(name)”" }
+    static func replaceAndActivateAction(_ name: String) -> String { "Replace “\(name)” and Activate" }
+    static func replaceAndRestartAction(_ name: String) -> String { "Replace “\(name)” and Restart" }
+    static func replacementSummary(_ name: String) -> String { "Replacing updates the saved tunnel “\(name)”." }
+    static func runningReplacementSummary(_ name: String) -> String {
+        "“\(name)” is running. Replacing it updates the saved tunnel and restarts it."
+    }
     /// Copy used in Mac import review.
     static let usingTheSamePrivateKeyOnTwo = "Using the same private key on two devices can interrupt both connections."
     /// Copy used in Mac import review.

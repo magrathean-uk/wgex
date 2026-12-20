@@ -15,8 +15,12 @@ public struct ImportDuplicate: Identifiable, Hashable {
 public final class ImportReviewModel: CustomStringConvertible, CustomReflectable {
     public var name: String
     public var existingProfiles: [TunnelProfile]
-    /// The tunnel this import replaces, if the user chose to. Its own key is not a duplicate: only keys of other tunnels count.
+    /// The tunnel the user chose to replace. It is only a recorded decision: it counts (see ``replacementTarget``) while it
+    /// is still the tunnel this review would replace. Its own key is not a duplicate: only keys of other tunnels count.
     public var replacingID: UUID?
+    /// Whether a tunnel is running now. The owner supplies it so the review can say, before saving, that a replacement
+    /// restarts the tunnel. Read live, never cached.
+    @ObservationIgnored public var isRunning: (UUID) -> Bool = { _ in false }
     /// Policy saved by either import action; IPv4 full tunnels default to blocking IPv6 outside the tunnel.
     public var ipv6Policy: IPv6Policy
     /// Whether the source needs an explicit IPv6 policy because its interface is IPv4-only with full IPv4 routes.
@@ -71,7 +75,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         return existingProfiles.compactMap { existing in
             let sameName = existing.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-            let sameKey = existing.id != replacingID && existing.interface.publicKey == profile.interface.publicKey
+            let sameKey = existing.id != replacementTarget && existing.interface.publicKey == profile.interface.publicKey
             return sameName || sameKey ? ImportDuplicate(id: existing.id, sameName: sameName, samePublicKey: sameKey) : nil
         }
     }
@@ -90,13 +94,35 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
 
     /// Public peer identities whose saved PSKs will be removed or replaced by this import.
     public var replacementPSKChanges: (removed: [PublicKey], supplied: [PublicKey]) {
-        guard parsed != nil, let replacingID, let previous = existingProfiles.first(where: { $0.id == replacingID }) else {
+        guard parsed != nil, let target = replacementTarget, let previous = existingProfiles.first(where: { $0.id == target }) else {
             return ([], [])
         }
         let supplied = profile.peers.filter(\.hasPresharedKey).map(\.publicKey)
         let suppliedSet = Set(supplied)
         let removed = previous.peers.filter { $0.hasPresharedKey && !suppliedSet.contains($0.publicKey) }.map(\.publicKey)
         return (removed, supplied)
+    }
+
+    /// The tunnel Replace will overwrite, or nil. The decision belongs to the candidate it was made for: renaming the
+    /// incoming tunnel, editing it, or losing the tunnel from the list so another one (or none) matches ends the
+    /// decision, and Replace must be chosen again.
+    public var replacementTarget: UUID? {
+        guard let replacingID, replacingID == replacementCandidate else { return nil }
+        return replacingID
+    }
+
+    public var isReplacing: Bool {
+        replacementTarget != nil
+    }
+
+    /// Name of the saved tunnel Replace would overwrite, as the user knows it.
+    public var replacementName: String? {
+        replacementTarget.flatMap { id in existingProfiles.first { $0.id == id }?.name }
+    }
+
+    /// True when replacing now would restart a running tunnel.
+    public var replacementRestartsTunnel: Bool {
+        replacementTarget.map(isRunning) ?? false
     }
 
     /// Marks the candidate as the tunnel being replaced (or clears it), so its own key is not a duplicate.
@@ -111,7 +137,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     public var diagnostics: [ConfigDiagnostic] {
         // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation.
         guard parsed != nil else { return sourceDiagnostics }
-        let validation = profile.validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacingID }.map(\.interface.publicKey)))
+        let validation = profile.validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacementTarget }.map(\.interface.publicKey)))
         var seen = Set<ConfigDiagnostic>()
         return (sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired } + validation).filter { seen.insert($0).inserted }
     }
@@ -122,7 +148,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         var sourceProfile = profile
         sourceProfile.name = "Review"
         let validation = sourceProfile
-            .validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacingID }.map(\.interface.publicKey)))
+            .validate(publicKeysInUse: Set(existingProfiles.filter { $0.id != replacementTarget }.map(\.interface.publicKey)))
         return (sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired } + validation).filter { $0.severity == .error }
     }
 

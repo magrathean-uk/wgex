@@ -135,7 +135,9 @@
             defer { _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
             do {
                 let parsed = try parseWgQuick(&bytes, name: name)
-                return ImportReviewModel(parsed: consume parsed, existingProfiles: shell.profiles)
+                let review = ImportReviewModel(parsed: consume parsed, existingProfiles: shell.profiles)
+                review.isRunning = { [weak shell] in shell?.isRunningTunnel($0) ?? false }
+                return review
             } catch { return ImportReviewModel(parseError: error, name: name, existingProfiles: shell.profiles) }
         }
     }

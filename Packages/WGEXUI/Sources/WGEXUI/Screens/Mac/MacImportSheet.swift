@@ -50,7 +50,6 @@
         private let errorMessage: String?
         private let confirm: (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void
         private let confirmAll: ([ImportReviewModel]) -> Void
-        @State private var replace = false
         @State private var selection = MacImportSelection()
 
         /// No review shows Add a Tunnel; one review shows Review Tunnel; several show the ticked list, whose Add button passes
@@ -139,11 +138,14 @@
                 HStack {
                     cancelButton
                     Spacer()
-                    Button(MacStrings.add) { accept(review, activate: false) }
-                        .wgexControl(.importReview, "importLabel", label: MacStrings.add)
-                        .disabled(!review.canImport).lineLimit(1)
-                    Button(MacStrings.addAndActivate) { accept(review, activate: true) }
-                        .wgexControl(.importReview, "importAndConnect", label: MacStrings.addAndActivate)
+                    let actions = MacImportAction.actions(for: review)
+                    if let plain = actions.plain {
+                        Button(plain) { accept(review, activate: false) }
+                            .wgexControl(.importReview, "importLabel", label: plain)
+                            .disabled(!review.canImport).lineLimit(1)
+                    }
+                    Button(actions.primary) { accept(review, activate: actions.activates) }
+                        .wgexControl(.importReview, "importAndConnect", label: actions.primary)
                         .buttonStyle(.macPrimary).disabled(!review.canImport).keyboardShortcut(.defaultAction).lineLimit(1)
                 }
             }
@@ -174,11 +176,15 @@
                 Text(MacStrings.matchingTunnelExists).font(.body.weight(.semibold))
                 Text(MacStrings.keepBothOrReplaceTunnel).font(MacDesign.note).foregroundStyle(MacDesign.label2)
                     .fixedSize(horizontal: false, vertical: true)
-                Picker(MacStrings.duplicate, selection: $replace) {
+                Picker(MacStrings.duplicate, selection: Binding(
+                    get: { review.isReplacing }, set: { review.setReplacing($0) },
+                )) {
                     Text(MacStrings.keepBoth).tag(false); Text(MacStrings.replace).tag(true)
                 }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden()
-                    .onChange(of: replace) { _, now in review.setReplacing(now) }
-                if replace {
+                if let summary = MacImportAction.summary(for: review) {
+                    Text(summary).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
+                }
+                if review.isReplacing {
                     ForEach(review.replacementPSKChanges.removed, id: \.self) { key in
                         Text(MacStrings.removedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
                     }
@@ -303,14 +309,49 @@
         }
 
         private func accept(_ review: ImportReviewModel, activate: Bool) {
-            let replacement = replace ? review.replacementCandidate : nil
+            // The destination is the one the reviewer saw: a decision made for another tunnel is already void.
+            let replacement = review.replacementTarget
             review.confirm { profile, secrets in
                 var profile = profile
-                if !replace {
+                if replacement == nil {
                     profile.name = MacImportNaming.unique(profile.name, among: review.existingProfiles)
                 }
                 try confirm(profile, secrets, activate, replacement)
             }
+        }
+    }
+
+    /// What the final buttons of a one-tunnel review say and do, so the review, the affected tunnel and the buttons agree.
+    /// A running replacement restarts the tunnel whichever button is used, so it has one button that says so.
+    public enum MacImportAction {
+        public struct Actions: Equatable {
+            /// The plain save button; nil when there is only one way to finish.
+            public var plain: String?
+            public var primary: String
+            /// Whether the primary button also activates the tunnel.
+            public var activates: Bool
+
+            public init(plain: String? = nil, primary: String, activates: Bool) {
+                self.plain = plain; self.primary = primary; self.activates = activates
+            }
+        }
+
+        public static func actions(for review: ImportReviewModel) -> Actions {
+            guard let name = review.replacementName else {
+                return Actions(plain: MacStrings.add, primary: MacStrings.addAndActivate, activates: true)
+            }
+            if review.replacementRestartsTunnel {
+                return Actions(plain: nil, primary: MacStrings.replaceAndRestartAction(name), activates: false)
+            }
+            return Actions(
+                plain: MacStrings.replaceAction(name), primary: MacStrings.replaceAndActivateAction(name), activates: true,
+            )
+        }
+
+        public static func summary(for review: ImportReviewModel) -> String? {
+            guard let name = review.replacementName else { return nil }
+            return review.replacementRestartsTunnel
+                ? MacStrings.runningReplacementSummary(name) : MacStrings.replacementSummary(name)
         }
     }
 
