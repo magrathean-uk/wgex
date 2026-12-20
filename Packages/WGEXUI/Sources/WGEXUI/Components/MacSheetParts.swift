@@ -3,9 +3,11 @@
 #if os(macOS)
     import SwiftUI
 
-    /// The design sheet's buttons: primary (gradient, for the one thing to press), secondary (tinted) and destructive (red text).
-    /// A secondary button whose role is destructive takes the destructive look.
-    public struct MacSheetButtonStyle: ButtonStyle {
+    /// The design sheet's buttons as native AppKit controls: primary (`.borderedProminent`, for the one thing to press),
+    /// secondary (`.bordered`) and destructive (`.bordered` with error-colour text). Both are tinted with the sheet
+    /// accent. The system draws the shape, material, hover, pressed, disabled and key-window states, so there is no
+    /// custom radius, gradient, border or opacity. A secondary button whose role is destructive takes the destructive kind.
+    public struct MacSheetButtonStyle: PrimitiveButtonStyle {
         public enum Kind: Sendable {
             case primary, secondary, destructive
         }
@@ -16,77 +18,37 @@
             self.kind = kind
         }
 
+        /// The kind a button with `role` takes.
+        public static func resolvedKind(_ kind: Kind, role: ButtonRole?) -> Kind {
+            role == .destructive && kind == .secondary ? .destructive : kind
+        }
+
         public func makeBody(configuration: Configuration) -> some View {
-            MacSheetButtonBody(
-                label: configuration.label, kind: configuration.role == .destructive && kind == .secondary ? .destructive : kind,
-                pressed: configuration.isPressed,
-            )
+            switch Self.resolvedKind(kind, role: configuration.role) {
+            case .primary:
+                Button(configuration).buttonStyle(.borderedProminent).tint(MacDesign.accent)
+            case .secondary:
+                Button(configuration).buttonStyle(.bordered).tint(MacDesign.accent)
+            case .destructive:
+                Button(configuration).buttonStyle(.bordered).foregroundStyle(MacDesign.error)
+            }
         }
     }
 
-    public extension ButtonStyle where Self == MacSheetButtonStyle {
-        /// Solid accent-to-indigo gradient with onAccent text.
+    public extension PrimitiveButtonStyle where Self == MacSheetButtonStyle {
+        /// The system prominent button in the accent tint.
         static var macPrimary: MacSheetButtonStyle {
             MacSheetButtonStyle(.primary)
         }
 
-        /// Accent at 12% with a 0.8 pt accent border and accent text.
+        /// The system bordered button in the accent tint.
         static var macSecondary: MacSheetButtonStyle {
             MacSheetButtonStyle(.secondary)
         }
 
-        /// Error-colour text, no fill.
+        /// The system bordered button with error-colour text.
         static var macDestructive: MacSheetButtonStyle {
             MacSheetButtonStyle(.destructive)
-        }
-    }
-
-    private struct MacSheetButtonBody<Label: View>: View {
-        let label: Label
-        let kind: MacSheetButtonStyle.Kind
-        let pressed: Bool
-        @Environment(\.isEnabled) private var isEnabled
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: MacDesign.Radius.control)
-        }
-
-        var body: some View {
-            label
-                .font(MacDesign.button)
-                .foregroundStyle(foreground)
-                .padding(.vertical, 4).padding(.horizontal, MacFieldRowMetrics.unfilledButtonInset)
-                .background { fill }
-                .overlay {
-                    if kind == .secondary {
-                        shape.strokeBorder(
-                            MacDesign.accent.opacity(DesignSheet.Parts.secondaryBorderOpacity), lineWidth: MacDesign.Stroke.button,
-                        )
-                    }
-                }
-                .contentShape(shape)
-                .opacity(isEnabled ? (pressed ? 0.72 : 1) : 0.45)
-        }
-
-        private var foreground: Color {
-            switch kind {
-            case .primary: MacDesign.onAccent
-            case .secondary: MacDesign.accent
-            case .destructive: MacDesign.error
-            }
-        }
-
-        @ViewBuilder private var fill: some View {
-            switch kind {
-            case .primary:
-                shape.fill(LinearGradient(
-                    colors: [MacDesign.accent, MacDesign.indigo], startPoint: .topLeading, endPoint: .bottomTrailing,
-                ))
-            case .secondary:
-                shape.fill(MacDesign.accent.opacity(DesignSheet.Parts.secondaryFillOpacity))
-            case .destructive:
-                Color.clear
-            }
         }
     }
 
