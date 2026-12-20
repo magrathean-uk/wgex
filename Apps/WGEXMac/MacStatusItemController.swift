@@ -46,11 +46,12 @@
         private func track() {
             guard observing else { return }
             withObservationTracking {
-                let shell = model.shell
-                item?.button?.image = MacStatusImage.make(for: shell.presentation.verdict)
-                item?.button?.toolTip = MacMenuPresentation(model: shell).rows.first?.title
+                // Only the status summary is read here: the profile rows are built when the menu opens or refreshes.
+                let summary = MacStatusSummary(model: model.shell)
+                item?.button?.image = MacStatusImage.make(for: summary.icon)
+                item?.button?.toolTip = summary.toolTip
                 item?.button?.setAccessibilityIdentifier("wgex.menu.statusItem")
-                item?.button?.setAccessibilityLabel(MacMenuPresentation(model: shell).rows.first?.title)
+                item?.button?.setAccessibilityLabel(summary.toolTip)
                 // Observed so a later queued open (an uninstall offer) runs; a no-op until a live view installs the action.
                 model.dispatchPendingWindowOpens()
             } onChange: { [weak self] in

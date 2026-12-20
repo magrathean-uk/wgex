@@ -204,6 +204,6 @@ public nonisolated extension MacStrings {
         menuSignInOpen, menuServiceUnavailable, menuWaiting, menuActivating, menuReconnecting, menuTrafficBlocked, menuNotProtected,
         menuInterface, menuAddress, menuIPv6Address, menuHandshake, menuKillSwitch, menuKillSwitchOn,
         endTrialTitle, endTrialKeep, endTrialConfirm, trialRunning, trialChanged, registerAgainUnreachedTitle,
-        registerAgainUnreachedWarning,
+        registerAgainUnreachedWarning, trialAwakeTime, trialSleepPauses, menuCutoverTrialHelp,
     ]
 }

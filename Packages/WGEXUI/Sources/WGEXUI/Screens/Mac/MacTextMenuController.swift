@@ -55,38 +55,56 @@
         }
 
         /// Also used on observation changes, without replacing items that may be highlighted.
+        /// Items are found by stable identity in one pass and only changed where a value differs.
         public func refresh() {
             model.tick(at: now())
             let rows = MacMenuPresentation(model: model).rows
             let ids = Set(rows.map(\.id))
-            for item in menu.items where !ids.contains(item.identifier?.rawValue ?? "") {
-                menu.removeItem(item)
+            var byID: [String: NSMenuItem] = [:]
+            for item in menu.items {
+                guard let id = item.identifier?.rawValue, ids.contains(id), byID[id] == nil else {
+                    menu.removeItem(item)
+                    continue
+                }
+                byID[id] = item
             }
+            var order = menu.items
             shown = [:]
             for (index, row) in rows.enumerated() {
                 let item: NSMenuItem
-                if let existing = menu.items.first(where: { $0.identifier?.rawValue == row.id }) {
+                if let existing = byID[row.id] {
                     item = existing
-                    if menu.index(of: item) != index {
+                    if index >= order.count || order[index] !== item {
                         menu.removeItem(item)
                         menu.insertItem(item, at: index)
+                        order.removeAll { $0 === item }
+                        order.insert(item, at: index)
                     }
                 } else {
                     item = row.separator ? .separator() : NSMenuItem(title: row.title, action: nil, keyEquivalent: "")
                     item.identifier = NSUserInterfaceItemIdentifier(row.id)
                     menu.insertItem(item, at: index)
+                    order.insert(item, at: index)
                 }
-                item.title = row.title
-                item.isEnabled = row.enabled
-                item.state = row.checked ? .on : .off
-                item.indentationLevel = row.indentation
-                item.target = row.command == nil ? nil : self
-                item.action = row.command == nil ? nil : #selector(selected(_:))
-                item.keyEquivalent = row.command == .quit ? "q" : ""
-                item.keyEquivalentModifierMask = .command
-                item.toolTip = row.help
+                update(item, with: row)
                 shown[row.id] = row
             }
+        }
+
+        private func update(_ item: NSMenuItem, with row: MacMenuPresentation.Row) {
+            if item.title != row.title { item.title = row.title }
+            if item.isEnabled != row.enabled { item.isEnabled = row.enabled }
+            let state: NSControl.StateValue = row.checked ? .on : .off
+            if item.state != state { item.state = state }
+            if item.indentationLevel != row.indentation { item.indentationLevel = row.indentation }
+            if (item.action == nil) != (row.command == nil) {
+                item.target = row.command == nil ? nil : self
+                item.action = row.command == nil ? nil : #selector(selected(_:))
+            }
+            let key = row.command == .quit ? "q" : ""
+            if item.keyEquivalent != key { item.keyEquivalent = key }
+            item.keyEquivalentModifierMask = .command
+            if item.toolTip != row.help { item.toolTip = row.help }
         }
 
         @objc private func selected(_ item: NSMenuItem) {

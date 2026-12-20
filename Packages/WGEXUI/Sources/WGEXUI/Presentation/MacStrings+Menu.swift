@@ -42,14 +42,28 @@ public nonisolated extension MacStrings {
         "Unprotected for \(UIFormat.countdown(remaining))"
     }
 
+    /// The status line when only an old report is left: the meaning stays "Unknown", with the report's age.
+    static func menuStatusLastReport(_ value: String, age: String) -> String {
+        "Status: \(value), last report \(age)"
+    }
+
+    /// The deadline counts awake time. The terminal's `wgex status` says the same, so both agree across sleep.
+    static let trialAwakeTime = "awake time"
+    static let trialSleepPauses = "sleep pauses the timer"
+
     /// The armed trial's line under the status line (M04-T34).
     static func menuCutoverTrial(until deadline: Date) -> String {
-        "Cutover trial: confirm by \(deadline.formatted(date: .omitted, time: .shortened))"
+        "Cutover trial: confirm by \(deadline.formatted(date: .omitted, time: .shortened)) (\(trialAwakeTime))"
     }
+
+    /// Hover text for the trial line.
+    static let menuCutoverTrialHelp =
+        "The deadline counts awake time only: \(trialSleepPauses), so the clock time moves later while the Mac sleeps. "
+            + "Keep the tunnel with wgex cutover confirm, or end the trial with wgex cutover abort."
 
     /// Why ending the trial is asked first: the rollback restores the network from before the trial, without the tunnel.
     static func endTrialWarning(until deadline: Date?) -> String {
-        let window = deadline.map { " until \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
+        let window = deadline.map { " until \($0.formatted(date: .omitted, time: .shortened)) (\(trialAwakeTime); \(trialSleepPauses))" } ?? ""
         return "This tunnel is on trial\(window). Ending the trial now rolls the network back to how it was before the trial: "
             + "the tunnel goes down and traffic leaves without it. To keep the tunnel, run wgex cutover confirm."
     }

@@ -5,50 +5,33 @@
     import OSLog
     import WGEXUI
 
-    /// The S-tunnel glyphs (the app icon's shape) are 18 pt monochrome templates: the middle swelling is
-    /// solid with a keyhole while protected, connecting or reasserting, and empty when inactive or
-    /// unsupported. Attention states retain distinct monochrome symbols as well as tooltips.
+    /// The S-tunnel marks are 18 pt monochrome templates drawn in code (`MacStatusGlyph`): a solid centre with a keyhole
+    /// when verified, an interrupted centre while pending, a return arrow while reconnecting, an open outline when idle,
+    /// a slash when unprotected, an exclamation mark when blocked, a clock when paused and a question mark when unknown.
     public enum MacStatusImage {
-        private static var cached: (ProtectionVerdict, NSImage)?
+        private static var cached: (MenuBarIconState, NSImage)?
         private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.magrathean.WGEXApp", category: "statusimage")
 
-        /// Returns the same template until the verdict changes; age updates allocate nothing.
+        /// Returns the same template until the mark changes; age updates allocate nothing.
         public static func make(for verdict: ProtectionVerdict) -> NSImage {
-            if let cached, cached.0 == verdict {
+            make(for: verdict.menuBarIcon)
+        }
+
+        public static func make(for state: MenuBarIconState) -> NSImage {
+            if let cached, cached.0 == state {
                 return cached.1
             }
-            let found: NSImage? = switch verdict {
-            case .protected, .connecting, .reasserting:
-                NSImage(named: "WGEXMenuBar")
-            case .inactive, .unsupported, .unprotected:
-                NSImage(named: "WGEXMenuBarOff")
-            case .blocked:
-                Self.symbol("exclamationmark.shield")
-            case .captiveWindow:
-                Self.symbol("timer")
-            case .unknown, .stale:
-                Self.symbol("questionmark.diamond")
+            let drawn = MacStatusGlyph.image(for: state)
+            guard drawn.size.width > 0, drawn.size.height > 0 else {
+                // Never blank: a generic, visibly neutral symbol, logged and not cached so a later call retries.
+                log.fault("Menu bar image could not be drawn; using a stand-in: \(state.rawValue, privacy: .public)")
+                let stand = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil) ?? NSImage()
+                stand.size = NSSize(width: 18, height: 18)
+                stand.isTemplate = true
+                return stand
             }
-            let template = ((found ?? Self.fallback(for: verdict)).copy() as? NSImage) ?? NSImage()
-            template.size = NSSize(width: 18, height: 18)
-            template.isTemplate = true
-            // A missing image is logged and shown as a visible stand-in; it is never cached, so a later
-            // call retries the lookup instead of pinning a stand-in to the verdict.
-            if found != nil {
-                cached = (verdict, template)
-            }
-            return template
-        }
-
-        private static func symbol(_ name: String) -> NSImage? {
-            NSImage(systemSymbolName: name, accessibilityDescription: nil)
-        }
-
-        /// Never blank and never another state's glyph: a generic, visibly different symbol.
-        private static func fallback(for verdict: ProtectionVerdict) -> NSImage {
-            log.fault("Menu bar image missing for a verdict; using a stand-in: \(String(describing: verdict), privacy: .public)")
-            assertionFailure("Menu bar image missing for \(verdict)")
-            return symbol("questionmark.circle") ?? NSImage(size: NSSize(width: 18, height: 18))
+            cached = (state, drawn)
+            return drawn
         }
     }
 #endif

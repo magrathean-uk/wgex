@@ -207,7 +207,8 @@
             #expect(item.title == "Download: Unavailable (Unavailable)")
             now = date.addingTimeInterval(30)
             fire?()
-            #expect(controller.menu.items.first?.title == "Status: Unknown")
+            // An old report keeps the word and shows its age.
+            #expect(controller.menu.items.first?.title == "Status: Unknown, last report 30 s ago")
             #expect(!controller.menu.items.contains { $0.indentationLevel == 1 })
             #expect(controller.menu.items.first { $0.title == "Home" }?.state == .on)
             controller.menuDidClose(controller.menu)
@@ -246,7 +247,7 @@
             #expect(controller.menu.items.first?.title == "Status: Unprotected for 4:30")
             model.receiveConnection(.disconnected(lastError: nil))
             controller.refresh()
-            #expect(controller.menu.items.first?.title == "Status: Unknown")
+            #expect(controller.menu.items.first?.title == "Status: Unknown, last report 2 s ago")
             var status = model.status
             status.phase = .active(generation)
             status.protection = .protected
