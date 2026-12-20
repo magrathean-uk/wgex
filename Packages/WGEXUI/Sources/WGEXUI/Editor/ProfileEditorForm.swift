@@ -23,6 +23,7 @@ public struct ProfileEditorForm: View {
         @State package var textSession = EditorTextSession()
         @State package var textFailure: String?
         @Environment(\.scenePhase) private var scenePhase
+        @Environment(\.dynamicTypeSize) private var typeSize
     #endif
 
     /// The save callback must return only after its profile and secret transaction has completed, and throw when it did not.
@@ -139,7 +140,10 @@ public struct ProfileEditorForm: View {
             .iosCardList()
             .environment(\.defaultMinListHeaderHeight, 0)
             .toggleStyle(IOSRowToggleStyle())
-            .environment(\.iosListSideInset, max(0, (listWidth - IOSDesign.Grid.formMaxWidth) / 2 - IOSDesign.Grid.screenMargin))
+            .environment(
+                \.iosListSideInset,
+                max(0, (listWidth - IOSFormLayout.formWidth(available: listWidth)) / 2 - IOSDesign.Grid.screenMargin),
+            )
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         #else
             ScrollView { Form { sections } }
@@ -337,7 +341,7 @@ extension ProfileEditorForm {
             .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .confirmationAction) {
                 HStack(spacing: IOSDesign.Grid.buttonGap) {
-                    if !textSession.isActive {
+                    if !textSession.isActive, IOSFormLayout.editStaysInBar(typeSize: typeSize) {
                         EditButton().buttonStyle(.iosSecondary)
                     }
                     saveButton.buttonStyle(.iosPrimary)
@@ -517,7 +521,15 @@ extension ProfileEditorForm {
                     EditorFieldBadge(model: model, field: .peers).iosCardRow(IOSCardRowPosition(index: count - 1, count: count))
                 }
             } header: {
-                IOSGroupHeading(EditorStrings.peers).iosGridHeader()
+                HStack {
+                    IOSGroupHeading(EditorStrings.peers)
+                    // A crowded bar (large text) hands Edit to the servers it reorders.
+                    if !textSession.isActive, !IOSFormLayout.editStaysInBar(typeSize: typeSize) {
+                        Spacer(minLength: IOSDesign.Space.medium)
+                        EditButton().textCase(nil)
+                    }
+                }
+                .iosGridHeader()
             }
             Section {
                 Button(EditorStrings.newLink) { model.addPeer() }.wgexControl(.editor, "addPeer", label: EditorStrings.newLink)

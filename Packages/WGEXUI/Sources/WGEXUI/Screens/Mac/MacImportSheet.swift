@@ -519,7 +519,9 @@
             var candidate = name
             var suffix = 2
             while names.contains(candidate.lowercased()) {
-                candidate = MacStrings.profileNameWithSuffix(String(name), String(suffix)); suffix += 1
+                let overhead = MacStrings.profileNameWithSuffix("", String(suffix)).count
+                let base = String(name.prefix(max(1, ParseLimits.default.maximumNameCharacters - overhead)))
+                candidate = MacStrings.profileNameWithSuffix(base, String(suffix)); suffix += 1
             }
             return candidate
         }

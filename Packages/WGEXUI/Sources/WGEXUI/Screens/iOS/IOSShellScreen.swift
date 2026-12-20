@@ -221,7 +221,16 @@
             }
             .iosCardList()
             .navigationTitle(MacStrings.appName)
-            .toolbar { ToolbarItem { EditButton() } }
+            .toolbar {
+                ToolbarItem { EditButton() }
+                // A long list keeps Add in reach without scrolling to its end; the row below stays for every list.
+                if IOSFormLayout.offersToolbarAdd(tunnelCount: model.profiles.count) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(MacStrings.addTunnel, systemImage: "plus", action: add)
+                            .accessibilityIdentifier("wgex.addProfile.toolbar")
+                    }
+                }
+            }
             // Swipe and list editing present the same named decision as the detail page's Delete Tunnel.
             .iosDeleteDecision(model: model, request: $deletion)
         }

@@ -63,8 +63,21 @@
             #expect(Set(rig.app.shell.profiles.map(\.interface.publicKey)).count == 3)
         }
 
-        /// Product bug found by #13, outside this worker's files (MacImportNaming.unique appends " 2" without checking the
-        /// 128 character name limit): the second tunnel fails to save with a storage error and cannot be retried.
+        /// MacImportNaming.unique shortens the base so the numbered name stays within the 128 character name limit.
+        @Test
+        func `numbered names fit the limit for every taken suffix`() {
+            let limit = ParseLimits.default.maximumNameCharacters
+            let name = String(repeating: "x", count: limit)
+            var taken = [TunnelProfile(name: name)]
+            for _ in 0 ..< 12 {
+                let next = MacImportNaming.unique(name, among: taken)
+                #expect(next.count <= limit)
+                #expect(!taken.contains { $0.name.lowercased() == next.lowercased() })
+                taken.append(TunnelProfile(name: next))
+            }
+            #expect(MacImportNaming.unique("home", among: [TunnelProfile(name: "home")]) == "home 2")
+        }
+
         @Test
         func `a long unicode name that is already taken still saves under a valid name`() async throws {
             let rig = try MacRig()
@@ -74,10 +87,8 @@
             await rig.addAll()
             try rig.importFiles([("\(name128).conf", RoundTripKit.config(seed: 2))], folder: "b")
             await rig.addAll()
-            withKnownIssue("The numbered name is 130 characters, over the limit, so the save fails with the storage message") {
-                #expect(rig.app.shell.profiles.count == 2)
-                #expect(rig.app.shell.profiles.allSatisfy { $0.name.count <= ParseLimits.default.maximumNameCharacters })
-            }
+            #expect(rig.app.shell.profiles.count == 2)
+            #expect(rig.app.shell.profiles.allSatisfy { $0.name.count <= ParseLimits.default.maximumNameCharacters })
         }
 
         @Test
