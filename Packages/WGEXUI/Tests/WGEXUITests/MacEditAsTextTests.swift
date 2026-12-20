@@ -66,13 +66,14 @@
             #expect(model.diagnostics.contains { $0.diagnostic.message == MacStrings.addAServerBeforeActivating })
         }
 
-        @Test func `removed commands come back as plain words`() throws {
+        @Test func `kept commands come back as plain words`() throws {
             let model = try editor()
             var text = try model.configurationTextForEditing()
             text = text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nPostUp = echo up\n")
             var bytes = Array(text.utf8)
             let warnings = try model.applyConfigurationText(&bytes)
-            #expect(MacTunnelProblems.lines(warnings) == [MacStrings.commandsWereRemoved])
+            #expect(MacTunnelProblems.lines(warnings) == [MacStrings.commandsAreKeptButNotRun])
+            #expect(try model.configurationTextForEditing().contains("PostUp = echo up"), "Kept hooks appear in the text again")
         }
 
         @Test func `a form field that does not parse keeps the text view closed`() throws {
@@ -195,7 +196,7 @@
             #expect(session.notice.isEmpty)
             session.text = session.text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nPostUp = echo up\n")
             session.leave(model)
-            #expect(session.notice == [MacStrings.commandsWereRemoved], "Applied text keeps its warnings")
+            #expect(session.notice == [MacStrings.commandsAreKeptButNotRun], "Applied text keeps its warnings")
             try session.open(model)
             session.text = "[Interface]\n"
             let returned = session.returnToForm(model)

@@ -325,6 +325,16 @@ func SerialisePublic(p Profile) string {
 	if p.Interface.MTU != nil {
 		o.WriteString("MTU = " + strconv.Itoa(int(*p.Interface.MTU)) + "\n")
 	}
+	if p.Interface.InstallsNoRoutes {
+		o.WriteString("Table = off\n")
+	}
+	for _, phase := range hookPhaseOrder {
+		for _, h := range p.Hooks {
+			if h.Phase == phase && h.Retained && h.Text != "" {
+				o.WriteString(hookDirective(phase) + " = " + h.Text + "\n")
+			}
+		}
+	}
 	if !p.Exclusions.IsEmpty() {
 		var e []string
 		for _, x := range p.Exclusions.Entries() {

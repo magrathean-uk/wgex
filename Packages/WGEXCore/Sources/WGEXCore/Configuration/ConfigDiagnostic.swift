@@ -7,17 +7,47 @@ public struct ConfigDiagnostic: Sendable, Hashable, Codable {
         case unknownKey, ignoredHook, amneziaField, duplicateKey, duplicatePeer, invalidCIDR
         case invalidKey, invalidEndpoint, invalidPort, invalidMTU, limitExceeded, controlCharacter, dnsOutsideAllowedIPs
         case noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier
-        case exclusionPortEphemeral
+        case exclusionPortEphemeral, missingDNS
+    }
+
+    /// A non-standard WireGuard variant that is refused.
+    public enum Variant: String, Codable, Sendable, Hashable {
+        case amneziaWG
+        public var displayName: String {
+            switch self { case .amneziaWG: "AmneziaWG" }
+        }
+    }
+
+    /// What happened to a hook line's text on import.
+    public enum HookOutcome: String, Codable, Sendable, Hashable {
+        /// Stored verbatim in `TunnelProfile.hooks`; never run.
+        case retained
+        /// Not stored: the value contained key-shaped material.
+        case removedKeyMaterial
+        /// Not stored: the directive had no command.
+        case removedEmpty
     }
 
     public var severity: Severity
     public var code: Code
     public var line: Int?
     public var message: String
+    /// Set for `.ignoredHook` diagnostics: how the line was classified and what native setting could replace it.
+    public var hook: HookClassification?
+    /// Set for `.ignoredHook` diagnostics: whether the line's text was stored. Nil reads as retained.
+    public var hookOutcome: HookOutcome?
+    /// False only for a hook line whose text was not stored (key material or empty).
+    public var hookRetained: Bool { hookOutcome == nil || hookOutcome == .retained }
+    /// Set when the file is refused because it belongs to a non-standard variant.
+    public var variant: Variant?
 
-    public init(severity: Severity, code: Code, line: Int? = nil, message: String? = nil) {
+    public init(
+        severity: Severity, code: Code, line: Int? = nil, message: String? = nil,
+        hook: HookClassification? = nil, hookOutcome: HookOutcome? = nil, variant: Variant? = nil,
+    ) {
         self.severity = severity; self.code = code; self.line = line
         self.message = message ?? UserStrings.diagnostic(code)
+        self.hook = hook; self.hookOutcome = hookOutcome; self.variant = variant
     }
 }
 

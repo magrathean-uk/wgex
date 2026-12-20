@@ -85,7 +85,12 @@
 
         @Test func `problems read in plain words and an error disables both Add buttons`() throws {
             let hook = ConfigDiagnostic(severity: .warning, code: .ignoredHook, line: 3)
-            #expect(MacTunnelProblems.text(hook) == "Commands such as PostUp are not supported and were removed.")
+            #expect(MacTunnelProblems.text(hook) == MacStrings.commandsAreKeptButNotRun)
+            let secret = ConfigDiagnostic(severity: .warning, code: .ignoredHook, line: 3, hookOutcome: .removedKeyMaterial)
+            #expect(MacTunnelProblems.text(secret) == MacStrings.commandRemovedKeyMaterial)
+            let empty = ConfigDiagnostic(severity: .warning, code: .ignoredHook, line: 3, hookOutcome: .removedEmpty)
+            #expect(MacTunnelProblems.text(empty) == MacStrings.commandRemovedEmpty)
+            #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .warning, code: .ignoredHook, hookOutcome: .retained)) == MacStrings.commandsAreKeptButNotRun)
             let custom = ConfigDiagnostic(severity: .error, code: .invalidKey, message: "Kept as written.")
             #expect(MacTunnelProblems.text(custom) == "Kept as written.")
             #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .error, code: .noPeers)) == MacStrings.needsAServer)

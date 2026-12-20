@@ -23,6 +23,20 @@ scanned by the secret scanner (it scans Swift, Go and YAML sources) and the
 keys inside are fixtures.
 
 M1-14: `interop-repeated-{address,dns,allowedips}.conf` accumulate values in file order.
-`interop-ignored-{table,fwmark,saveconfig,preup,postup,predown,postdown}.conf` are accepted with
-`warning/unsupportedSetting` diagnostics; these directives are never executed or applied. The
-legacy `with-hooks-rejected.conf` filename is retained for corpus compatibility; it now warns.
+`interop-ignored-{fwmark,saveconfig}.conf` are accepted with `warning/unsupportedSetting` diagnostics that explain what to do
+instead. `interop-ignored-table.conf` (`Table = auto`) is the default and produces no diagnostic.
+`interop-ignored-{preup,postup,predown,postdown}.conf` and `with-hooks-rejected.conf` are accepted with `warning/ignoredHook`
+diagnostics. Hook lines are never executed or applied; their text is kept verbatim in `TunnelProfile.hooks` (with a stable
+consent hash) so a later explicit "run anyway" feature can use it. The legacy `with-hooks-rejected.conf` filename is retained
+for corpus compatibility.
+
+P1 parser fixtures:
+
+| File | Purpose | Expected result |
+|---|---|---|
+| `hooks-classified.conf` | one hook of each class: convertible DNS and route lines, Linux-only tools, an unconvertible command | accepted; one `ignoredHook` warning per line, classified `convertible` (with proposed native setting), `linuxOnly` or `notConvertible` |
+| `table-off.conf` | `Table = off` | accepted; `interface.installsNoRoutes` is true, no warning |
+| `no-dns.conf` | no `DNS` line | accepted with `warning/missingDNS` |
+| `amnezia-i-fields-rejected.conf` | AmneziaWG `I1`/`I2` fields | rejected; the error names the variant (`ConfigDiagnostic.variant == .amneziaWG`) |
+
+Every accepted fixture exports its retained original byte for byte and re-imports to the same profile (`ImportDiagnosticsTests`).

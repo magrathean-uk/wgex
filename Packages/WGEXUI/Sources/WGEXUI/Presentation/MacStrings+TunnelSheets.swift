@@ -32,8 +32,12 @@ public nonisolated extension MacStrings {
     static let matchingTunnelExists = "A tunnel with this name or key already exists"
     /// Explains the duplicate choice.
     static let keepBothOrReplaceTunnel = "Keeping both adds this one under a new name. Replacing updates the saved tunnel."
-    /// Plain-word problem for removed PreUp, PostUp, PreDown and PostDown commands.
-    static let commandsWereRemoved = "Commands such as PostUp are not supported and were removed."
+    /// Plain-word notice for PreUp, PostUp, PreDown and PostDown commands: kept in the tunnel's text, never run.
+    static let commandsAreKeptButNotRun = "Commands such as PostUp are kept in the text but are not run."
+    /// Plain-word notice for a command line that was not stored because it contained key material.
+    static let commandRemovedKeyMaterial = "A command was removed because it contained key material. It was not saved and is not run."
+    /// Plain-word notice for a command directive with no command.
+    static let commandRemovedEmpty = "A command line was removed because it is empty."
     /// Plain-word problem for a setting the Mac cannot apply.
     static let settingWasRemoved = "A setting that does not apply on the Mac was removed."
     /// Plain-word problem when two servers share a public key.

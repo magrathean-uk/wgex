@@ -20,6 +20,12 @@ public func serialiseWgQuick(_ profile: TunnelProfile) -> String {
     if let mtu = profile.interface.mtu {
         output += "MTU = \(mtu)\n"
     }
+    if profile.interface.installsNoRoutes {
+        output += "Table = off\n"
+    }
+    for hook in HookPhase.allCases.flatMap({ phase in profile.hooks.filter { $0.phase == phase && $0.retained && !$0.text.isEmpty } }) {
+        output += "\(hook.phase.directive) = \(hook.text)\n"
+    }
     if !profile.exclusions.isEmpty {
         output += "# \(TunnelExclusions.wgQuickKey) = \(profile.exclusions.entries.map(\.text).joined(separator: ", "))\n"
     }

@@ -31,7 +31,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public let allowsIncomplete: Bool
     public let isScratch: Bool
 
-    @ObservationIgnored package let sourceProfile: TunnelProfile
+    @ObservationIgnored package private(set) var sourceProfile: TunnelProfile
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
     @ObservationIgnored private var privateKey: EditorSecret?
     @ObservationIgnored private var presharedKeys: [UUID: EditorSecret] = [:]
@@ -366,6 +366,7 @@ public extension ProfileEditorModel {
                 return item
             }
             draft = next
+            sourceProfile.hooks = profile.hooks // hooks are kept with the text, never run
             publicKey = profile.interface.publicKey; privateKey = key; presharedKeys = keys
             keyErrors = []; secretRevision += 1; keyResetRevision += 1
         } catch { throw ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .invalidKey)]) }

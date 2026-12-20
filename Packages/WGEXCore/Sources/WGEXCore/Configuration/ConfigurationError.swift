@@ -27,6 +27,14 @@ public enum ConfigParseError: Error, Codable, Sendable, Hashable {
     case invalidUTF8
 }
 
+public extension ConfigParseError {
+    /// The non-standard variant that caused the refusal, if that was the reason (for example AmneziaWG).
+    var unsupportedVariant: ConfigDiagnostic.Variant? {
+        guard case let .diagnostics(list) = self else { return nil }
+        return list.lazy.compactMap(\.variant).first
+    }
+}
+
 /// Key failures never retain key bytes or CryptoKit error descriptions.
 public enum KeyError: Error, Sendable, Hashable {
     case invalidLength(Int)

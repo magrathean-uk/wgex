@@ -449,37 +449,62 @@ func TestDefaultAndTighterLimits(t *testing.T) {
 
 // IgnoredDirectiveTests.swift
 
-func TestIgnoredDirectiveValuesNeverSurvive(t *testing.T) {
-	command := "fixture-command --credential fixture-only-opaque-value # fixture-comment-credential"
-	for _, key := range []string{"PreUp", "PostUp", "PreDown", "PostDown", "Table", "FwMark", "SaveConfig"} {
+func TestHookTextIsKeptVerbatimAndRoundTrips(t *testing.T) {
+	for _, key := range []string{"PreUp", "PostUp", "PreDown", "PostDown"} {
 		t.Run(key, func(t *testing.T) {
-			c := mustParse(t, minimal(t, key+" = "+command, ""))
+			command := "fixture-command --option fixture-value"
+			c := mustParse(t, minimal(t, key+" = "+command+" # trailing note", ""))
 			defer c.Release()
-			o := c.Original
-			if !strings.Contains(o.Text, key+" =<removed>") || strings.Contains(o.Text, "fixture-only-opaque-value") ||
-				strings.Contains(o.Text, "fixture-comment-credential") || !o.WasRedacted() || c.Profile.Original.Text != o.Text {
-				t.Fatal("ignored value retained")
+			if len(c.Profile.Hooks) != 1 || c.Profile.Hooks[0].Text != command || !c.Profile.Hooks[0].Retained {
+				t.Fatalf("%+v", c.Profile.Hooks)
 			}
-			if strings.Contains(fmt.Sprintf("%#v", c.Profile), "fixture-only-opaque-value") {
-				t.Fatal("ignored value in profile")
+			if !strings.Contains(c.Original.Text, command) {
+				t.Fatal("original lost the hook")
 			}
-			exported, err := ExportOriginal(o, c.Secrets)
+			exported, err := ExportOriginal(c.Original, c.Secrets)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer exported.Release()
-			if strings.Contains(string(exported.Bytes()), "fixture-only-opaque-value") || strings.Contains(string(exported.Bytes()), "fixture-comment-credential") {
-				t.Fatal("ignored value exported")
-			}
 			again, err := Parse(exported.Bytes(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer again.Release()
-			if !sameProfileValues(again.Profile, c.Profile) {
+			if !sameProfileValues(again.Profile, c.Profile) || fmt.Sprint(again.Profile.Hooks) != fmt.Sprint(c.Profile.Hooks) {
 				t.Fatal("reparse differs")
 			}
 		})
+	}
+}
+
+func TestKeyShapedHookTextIsNotStored(t *testing.T) {
+	secret := fixtureKey(t, "client2.key")
+	for _, key := range []string{"PreUp", "PostUp", "PreDown", "PostDown"} {
+		c := mustParse(t, minimal(t, key+" = fixture --token "+secret, ""))
+		h := c.Profile.Hooks[0]
+		if h.Retained || h.Text != "" || strings.Contains(c.Original.Text, secret) || !c.Original.WasRedacted() ||
+			strings.Contains(fmt.Sprintf("%#v", c.Profile), secret) || c.Profile.HooksConsentHash() != "" {
+			t.Fatal(key)
+		}
+		c.Release()
+	}
+}
+
+func TestFwMarkAndSaveConfigWarnWithExplanation(t *testing.T) {
+	for _, line := range []string{"FwMark = 0xca6c", "SaveConfig = true"} {
+		c := mustParse(t, minimal(t, line, ""))
+		found := false
+		for _, d := range c.Diagnostics {
+			if d.Code == CodeUnsupportedSetting && d.Severity == SeverityWarning && d.Line > 0 &&
+				strings.Contains(d.Message, "ignored") && d.Message != DiagnosticMessage(CodeUnsupportedSetting) && !strings.Contains(d.Message, "Apple") {
+				found = true
+			}
+		}
+		if !found || len(c.Profile.Hooks) != 0 || c.Profile.Interface.InstallsNoRoutes {
+			t.Fatal(line)
+		}
+		c.Release()
 	}
 }
 
@@ -513,7 +538,7 @@ func TestUnsupportedSettingsWarn(t *testing.T) {
 		c := mustParse(t, minimal(t, key+"=fixture", ""))
 		ok := false
 		for _, d := range c.Diagnostics {
-			ok = ok || (d.Severity == SeverityWarning && d.Message == "ignored: not supported on Apple platforms")
+			ok = ok || (d.Severity == SeverityWarning && (d.Code == CodeUnsupportedSetting || d.Code == CodeIgnoredHook) && d.Line > 0 && d.Message != "")
 		}
 		if !ok {
 			t.Fatal(key)

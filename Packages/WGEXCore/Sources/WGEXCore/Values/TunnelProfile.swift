@@ -22,6 +22,11 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
     /// Destinations that leave outside the tunnel (DEC-087); absent in older documents, which decode as empty.
     public var exclusions: TunnelExclusions
     public var original: OriginalText? // retained import text with secret placeholders
+    /// wg-quick PreUp/PostUp/PreDown/PostDown lines kept verbatim for display and round-trip. Never executed by import, the
+    /// store or the daemon, and the future "run anyway" runner will never execute text from this document. At consent time
+    /// the root daemon saves its own root-owned copy, pinned by `hooksConsentHash`, and runs only that copy.
+    /// Absent in older documents, which decode as empty.
+    public var hooks: [HookLine]
 
     /// Creation time.
     public var createdAt: Date
@@ -48,6 +53,7 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
         macOptions = MacProfileOptions()
         exclusions = .empty
         original = nil
+        hooks = []
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
     }
@@ -58,22 +64,24 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
         secrets: SecretReferences, transport: TransportPolicy = .udp(),
         protection: ProtectionPolicy, onDemand: OnDemandPolicy = .defaults(for: .current),
         macOptions: MacProfileOptions = MacProfileOptions(), exclusions: TunnelExclusions = .empty, original: OriginalText? = nil,
-        createdAt: Date = Date(), updatedAt: Date? = nil,
+        hooks: [HookLine] = [], createdAt: Date = Date(), updatedAt: Date? = nil,
     ) {
         self.id = id; schemaVersion = Self.currentSchemaVersion; self.name = name
         self.interface = interface; self.peers = peers; self.secrets = secrets; self.transport = transport
         self.protection = protection; self.onDemand = onDemand; self.macOptions = macOptions; self.exclusions = exclusions
-        self.original = original
+        self.original = original; self.hooks = hooks
         self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
     }
 
     /// The profile an import saves (Mac import and replace, M05-T05): a fresh document under `id` that carries every tunnel
     /// setting of this one, exclusions included (DEC-087; M08-T09: the Mac import dropped them, so the daemon never carved
     /// their routes or passed them in the packet filter), the given startup options, new timestamps and no retained original.
+    /// Hook lines are carried too, so the consent pin and a later "run anyway" still see what was imported.
     public func importedCopy(id: UUID, macOptions: MacProfileOptions) -> TunnelProfile {
         TunnelProfile(
             id: id, name: name, interface: interface, peers: peers, secrets: secrets, transport: transport,
             protection: protection, onDemand: onDemand, macOptions: macOptions, exclusions: exclusions,
+            hooks: hooks,
         )
     }
 
@@ -97,5 +105,6 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
         macOptions = try c.decodeIfPresent(MacProfileOptions.self, forKey: .macOptions) ?? macOptions
         exclusions = try c.decodeIfPresent(TunnelExclusions.self, forKey: .exclusions) ?? .empty
         original = try c.decodeIfPresent(OriginalText.self, forKey: .original)
+        hooks = try c.decodeIfPresent([HookLine].self, forKey: .hooks) ?? []
     }
 }
