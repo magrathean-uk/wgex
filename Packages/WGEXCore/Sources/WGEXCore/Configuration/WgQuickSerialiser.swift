@@ -29,8 +29,24 @@ public func serialiseWgQuick(_ profile: TunnelProfile) -> String {
     if !profile.exclusions.isEmpty {
         output += "# \(TunnelExclusions.wgQuickKey) = \(profile.exclusions.entries.map(\.text).joined(separator: ", "))\n"
     }
+    return output + peerSections(of: profile, after: output)
+}
+
+/// The `[Peer]` sections. A blank line between peers is for readers. It is dropped when it alone would take the file over the
+/// line bound the importer enforces, so an export of a tunnel at the bound is never a file WGEX itself refuses.
+private func peerSections(of profile: TunnelProfile, after head: String) -> String {
+    let peerLines = profile.peers.reduce(0) { total, peer in
+        let optional = [
+            profile.secrets.presharedKeys[peer.publicKey] != nil, !peer.allowedIPs.isEmpty,
+            peer.endpoint != nil, peer.persistentKeepalive != nil,
+        ]
+        return total + 2 + optional.count(where: { $0 })
+    }
+    let linesSoFar = head.count(where: { $0 == "\n" })
+    let separator = linesSoFar + peerLines + profile.peers.count > ParseLimits.default.maximumLines ? "" : "\n"
+    var output = ""
     for peer in profile.peers {
-        output += "\n[Peer]\nPublicKey = \(peer.publicKey.base64)\n"
+        output += "\(separator)[Peer]\nPublicKey = \(peer.publicKey.base64)\n"
         if let reference = profile.secrets.presharedKeys[peer.publicKey] {
             output += "PresharedKey = \(reference.placeholder)\n"
         }

@@ -37,6 +37,7 @@ public actor ProfileStore {
     public func list() throws -> [TunnelProfile] {
         let directory = container.appendingPathComponent("profiles", isDirectory: true)
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        reclaimInterruptedWrites(in: directory)
         let ids = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "json" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) }
             .sorted { $0.uuidString < $1.uuidString }
@@ -48,6 +49,25 @@ public actor ProfileStore {
                 }
                 return nil
             }
+        }
+    }
+
+    /// A write that was killed between creating its temporary file and the rename leaves `.<uuid>.tmp` behind. Such a file
+    /// is never a profile (`list` reads only `<uuid>.json`), so it is removed once it is clearly not a write in progress.
+    /// Only names this store creates are touched.
+    private func reclaimInterruptedWrites(in directory: URL, olderThan age: TimeInterval = 600) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: keys, options: [],
+        ) else { return }
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("."), name.hasSuffix(".tmp"), name.count == 41,
+                  UUID(uuidString: String(name.dropFirst().dropLast(4))) != nil,
+                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                  let modified = values.contentModificationDate, Date().timeIntervalSince(modified) > age
+            else { continue }
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

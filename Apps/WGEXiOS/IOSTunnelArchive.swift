@@ -20,6 +20,25 @@ internal nonisolated enum IOSTunnelArchive {
     /// Payload-free failures; nothing here carries a name or key byte.
     internal enum Failure: Error, Sendable, Equatable { case empty, tooManyTunnels, tooLarge, writeFailed }
 
+    /// The folder the archive for sharing is made in: `WGEX-export-<uuid>` under the temporary directory.
+    internal static let exportFolderPrefix = "WGEX-export-"
+
+    /// Removes export folders an earlier run never discarded (the app was ended while the archive was being prepared or
+    /// shared). Each holds every tunnel's keys, so none is left to wait for the system's own clean-up. A folder younger than
+    /// `age` is left alone: another window's share sheet may still be using it.
+    internal static func reclaimStaleExports(in temporary: URL, olderThan age: TimeInterval = 3600) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: keys) else { return }
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix(exportFolderPrefix), UUID(uuidString: String(name.dropFirst(exportFolderPrefix.count))) != nil,
+                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isDirectory == true,
+                  let modified = values.contentModificationDate, Date().timeIntervalSince(modified) > age
+            else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     /// One finished entry's internal record for the central directory.
     private struct Record {
         let name: [UInt8]
@@ -90,7 +109,10 @@ internal nonisolated enum IOSTunnelArchive {
         var records: [Record] = []
         var offset = 0
         for (index, name) in files.enumerated() {
+            // A cancelled export stops here, and the previous file stays: the key reader may not notice the cancellation.
+            try Task.checkCancellation()
             let secret = try await text(index)
+            try Task.checkCancellation()
             let record = try writeEntry(name, secret: secret, at: offset, byteLimit: byteLimit, to: descriptor)
             records.append(record)
             offset += 30 + name.count + Int(record.size)
@@ -102,6 +124,7 @@ internal nonisolated enum IOSTunnelArchive {
         else { throw Failure.tooLarge }
         try central.withUnsafeBytes { try writeAll(descriptor, $0) }
         try end.withUnsafeBytes { try writeAll(descriptor, $0) }
+        try Task.checkCancellation()
         guard fsync(descriptor) == 0, rename(temporary.path, destination.path) == 0 else { throw Failure.writeFailed }
         return destination
     }
