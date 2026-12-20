@@ -57,6 +57,9 @@ internal struct IOSAppComposition {
     internal let secrets: any SecretStore
     /// The real path seals keys to `.keychain(persistentRef)`; fake sessions retain SecretID references.
     internal let secretComposition: ProfileComposition
+    /// The Keychain behind `secretComposition` on the real path (a fake in seam tests); nil for the fake backend, whose
+    /// in-memory identity store keeps the unjournalled shared path. Only this path gets journalled transactions.
+    internal let persistentKeychain: (any PersistentReferenceSecretStore)?
     internal let container: URL
     internal let logFile: SharedLogFile
     #if DEBUG || WGEX_LAB_BUILD
@@ -83,6 +86,7 @@ internal struct IOSAppComposition {
                 let memory = InMemorySecretStore()
                 secrets = memory
                 secretComposition = ProfileComposition(strategy: .identities(memory))
+                persistentKeychain = nil
                 scenario = FakeScenario.parse(arguments: arguments)
                 return
             }
@@ -94,6 +98,7 @@ internal struct IOSAppComposition {
         let bridge = ProfileComposition(strategy: .persistentReferences(keychain))
         secrets = keychain
         secretComposition = bridge
+        persistentKeychain = keychain
         if simulator {
             backend = nil
         } else {
@@ -115,6 +120,7 @@ internal struct IOSAppComposition {
         self.backend = backend
         secrets = keychain
         secretComposition = ProfileComposition(strategy: .persistentReferences(keychain))
+        persistentKeychain = keychain
         self.container = container
         logFile = Self.makeLogFile(container: container)
         #if DEBUG || WGEX_LAB_BUILD

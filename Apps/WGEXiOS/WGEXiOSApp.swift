@@ -22,6 +22,7 @@ public struct WGEXiOSApp: App {
 /// The shell is the shared iPhone and iPad window (SPEC 10); the app adds preference saving, Open In and the debug page.
 private struct IOSRootView: View {
     @Bindable var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         IOSShellScreen(model: model) {
@@ -30,6 +31,12 @@ private struct IOSRootView: View {
             #else
                 EmptyView()
             #endif
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Locked at launch: the stored profiles are retried, never shown as empty, once the device is in use again.
+            if phase == .active, model.profilesUnavailable != nil {
+                Task { await model.loadStoredState() }
+            }
         }
         .onChange(of: model.featureFlags) { _, _ in Task { await model.savePreferences() } }
         .onChange(of: model.preferenceSnapshot) { _, _ in Task { await model.savePreferences() } }

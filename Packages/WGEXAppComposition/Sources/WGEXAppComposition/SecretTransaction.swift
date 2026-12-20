@@ -15,9 +15,12 @@ internal final class SecretTransaction {
     private let strategy: ProfileComposition.Strategy
     private var added: [SecretID] = []
     private var backups: [SecretID: Backup] = [:]
+    /// Identities chosen (and journalled) before any key is written, so an interrupted save can name its own orphans.
+    private let planned: [SecretRef: SecretID]
 
-    internal init(strategy: ProfileComposition.Strategy) {
+    internal init(strategy: ProfileComposition.Strategy, planned: [SecretRef: SecretID] = [:]) {
         self.strategy = strategy
+        self.planned = planned
     }
 
     internal func store(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws -> TunnelProfile {
@@ -67,7 +70,7 @@ internal final class SecretTransaction {
         switch strategy {
         case let .persistentReferences(store):
             let kind: SecretID.Kind = reference == profile.secrets.privateKey ? .privateKey : .presharedKey
-            let id = SecretID(profileID: profile.id, kind: kind)
+            let id = planned[reference] ?? SecretID(profileID: profile.id, kind: kind)
             try await store.store(bytes, for: id)
             added.append(id)
             return try await .keychain(persistentRef: store.persistentReference(for: id))

@@ -96,6 +96,11 @@ internal final class AppModel: IOSAppState {
     internal var notifications = true
     internal var onboardingComplete = false
     internal var operationMessage: String?
+    /// Set while the stored profiles cannot be trusted (locked Keychain or store, unreadable journal). The list is then not
+    /// "empty": it is unknown, saves and deletions are refused and no preference is written until a retry succeeds.
+    internal private(set) var profilesUnavailable: MobileProfileRepository.Unavailable?
+    /// Work a launch could not finish (old Keychain items, a manager removal); retried by the next `restoreProfiles()`.
+    internal private(set) var pendingCleanup = MobileProfileRepository.Pending()
     internal private(set) var isBusy = false
     /// Pending reviews in order: one for a single source, one per configuration for an archive.
     internal var reviewQueue: [ImportReviewModel] = []
@@ -115,6 +120,8 @@ internal final class AppModel: IOSAppState {
     internal let store: ProfileStore
     internal let secrets: any SecretStore
     @ObservationIgnored internal let secretComposition: ProfileComposition
+    /// Journalled profile transactions on the real (Keychain) path; nil with the fake backend's identity store.
+    @ObservationIgnored internal let profileRepository: MobileProfileRepository?
     internal let container: URL
     internal let log: IOSLogState
     internal let usesFakeBackend: Bool
@@ -159,7 +166,11 @@ internal final class AppModel: IOSAppState {
         secrets = composition.secrets
         container = composition.container
         log = IOSLogState(file: composition.logFile)
-        store = ProfileStore(container: composition.container)
+        let profileStore = ProfileStore(container: composition.container)
+        store = profileStore
+        profileRepository = composition.persistentKeychain.map {
+            MobileProfileRepository(container: composition.container, store: profileStore, keychain: $0)
+        }
         #if DEBUG || WGEX_LAB_BUILD
             scenario = composition.scenario
         #endif
@@ -177,9 +188,16 @@ internal final class AppModel: IOSAppState {
         started = true
         logLifecycle(.started)
         defer { started = false; logLifecycle(.stopped) }
+        await loadStoredState()
+        await watchBackend()
+    }
+
+    /// Resolves interrupted transactions, then lists the profiles. When the stored state cannot be trusted (locked Keychain
+    /// or store) nothing is listed, deleted or written and `profilesUnavailable` says so; calling this again retries.
+    internal func loadStoredState() async {
         do {
             settings = try await store.loadSettings()
-            profiles = try await store.list()
+            guard await restoreProfiles() else { return }
             let preferencesURL = container.appendingPathComponent("ios-shell.json")
             var legacyOnDemand: OnDemandPolicy?
             var legacyProfileID: UUID?
@@ -212,7 +230,53 @@ internal final class AppModel: IOSAppState {
                     (backend as? FakeTunnelBackend)?.publish(scenario.status)
                 }
             #endif
-        } catch { operationMessage = "Stored profiles could not be loaded." }
+        } catch {
+            profilesUnavailable = profilesUnavailable ?? .profilesUnreadable
+            operationMessage = Self.profilesUnavailableMessage
+        }
+    }
+
+    static let profilesUnavailableMessage = "Profiles are unavailable. Unlock the device and reopen the app; nothing was changed."
+    static let cleanupPendingMessage = "Some earlier changes could not be finished. They are kept and retried on the next launch."
+
+    /// The profile list, only after interrupted saves and deletions are resolved. False when it cannot be trusted.
+    private func restoreProfiles() async -> Bool {
+        guard let repository = profileRepository else {
+            // The fake backend's in-memory identity store keeps the unjournalled shared path.
+            do { profiles = try await store.list(); profilesUnavailable = nil; return true }
+            catch {
+                profilesUnavailable = .profilesUnreadable
+                operationMessage = Self.profilesUnavailableMessage
+                return false
+            }
+        }
+        switch await repository.restore(manager: profileManager) {
+        case let .ready(listed, unreadable, pending):
+            profiles = listed
+            profilesUnavailable = nil
+            pendingCleanup = pending
+            if !pending.isEmpty || !unreadable.isEmpty {
+                operationMessage = Self.cleanupPendingMessage
+            } else if operationMessage == Self.profilesUnavailableMessage {
+                operationMessage = nil
+            }
+            return true
+        case let .unavailable(reason):
+            profilesUnavailable = reason
+            operationMessage = Self.profilesUnavailableMessage
+            return false
+        }
+    }
+
+    /// The backend side of a journalled transaction: the profile's NETunnelProviderManager. Keys are never purged here.
+    internal var profileManager: MobileProfileRepository.Manager {
+        .init(
+            install: { try await self.installProfile($0) },
+            remove: { id in try await self.backend?.remove(id, purgeSecrets: false) },
+        )
+    }
+
+    private func watchBackend() async {
         guard let backend else { return }
         for await update in backend.statusUpdates() {
             if Task.isCancelled {
@@ -334,6 +398,7 @@ internal extension AppModel {
     /// options alone keeps the stored Keychain items and references, so the provider revision does not change and the
     /// running tunnel is neither reloaded nor restarted.
     func persist(_ profile: TunnelProfile, model: ProfileEditorModel) async throws -> TunnelProfile {
+        guard profilesUnavailable == nil else { throw StorageUnavailable.profiles }
         let previous = try await storedProfile(profile.id)
         let packed = try model.makeSecrets()
         if let previous, Self.differsOnlyInOnDemand(profile, from: previous) {
@@ -341,6 +406,10 @@ internal extension AppModel {
             if try Self.keysMatch(packed, stored: storedKeys) {
                 return try await saveKeepingKeys(profile, previous: previous)
             }
+        }
+        if let profileRepository {
+            // Journalled: an interrupted save is resolved by the next launch (MobileProfileRepository).
+            return try await profileRepository.save(profile, secrets: packed, previous: previous, manager: profileManager)
         }
         return try await secretComposition.commit(
             profile, secrets: packed, to: store, previous: previous,
@@ -450,7 +519,7 @@ internal extension AppModel {
     }
 
     func deleteProfiles(at offsets: IndexSet) async {
-        guard !isBusy else { return }
+        guard !isBusy, profilesUnavailable == nil else { return }
         let deleting = offsets.compactMap { profiles.indices.contains($0) ? profiles[$0] : nil }
         isBusy = true
         defer { isBusy = false }
@@ -467,12 +536,18 @@ internal extension AppModel {
                     do { try await backend?.stop(profile.id) }
                     catch TunnelError.profileNotFound { /* No manager: nothing is running. */ }
                 }
-                do { try await backend?.remove(profile.id, purgeSecrets: true) }
-                catch TunnelError.profileNotFound { /* Never installed in the backend: nothing to remove there. */ }
-                // Secrets before the document: a failure here keeps the document, so a retry still knows every
-                // reference; absent items are not an error. No single failure can strand items without a document.
-                try await secretComposition.deleteSecrets(of: profile)
-                try await store.delete(profile.id)
+                if let profileRepository {
+                    // Journalled intent, then manager, items and finally the document; a failure or termination is retried
+                    // by the next launch and never leaves a manager or items without a document that names them.
+                    try await profileRepository.delete(profile, manager: profileManager)
+                } else {
+                    do { try await backend?.remove(profile.id, purgeSecrets: true) }
+                    catch TunnelError.profileNotFound { /* Never installed in the backend: nothing to remove there. */ }
+                    // Secrets before the document: a failure here keeps the document, so a retry still knows every
+                    // reference; absent items are not an error. No single failure can strand items without a document.
+                    try await secretComposition.deleteSecrets(of: profile)
+                    try await store.delete(profile.id)
+                }
                 profiles.removeAll { $0.id == profile.id }
                 pendingOnDemandActivation.remove(profile.id)
                 if requestedProfileID == profile.id {
@@ -555,6 +630,8 @@ internal extension AppModel {
     }
 
     func savePreferences() async {
+        // An untrusted (empty) list must never overwrite the stored order or selection.
+        guard profilesUnavailable == nil else { return }
         settings.app.featureFlags = featureFlags
         settings.app.selectedProfileID = selectedProfileID
         settings.macGlobal.notifications = notifications
@@ -585,6 +662,9 @@ internal extension AppModel {
         }
     }
 }
+
+/// A write was refused because the stored profiles could not be read; see `AppModel.profilesUnavailable`.
+internal enum StorageUnavailable: Error { case profiles }
 
 /// The running tunnel a statistics sample belongs to.
 private struct StatisticsOwner: Equatable {
