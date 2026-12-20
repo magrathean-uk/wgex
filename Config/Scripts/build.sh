@@ -66,7 +66,8 @@ build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild a
   set -e
   xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}" || return
   echo "build: $scheme -> $(derived_data)/Build/Products/$products"
-  assert_engine_revision "$(derived_data)/Build/Products/$products/WGEX.app"
+  # The TV app has no About page, so it carries no WGEXEngineRevision.
+  [[ "$scheme" == WGEX-TV ]] || assert_engine_revision "$(derived_data)/Build/Products/$products/WGEX.app"
 }
 
 # The About pages read WGEXEngineRevision from the built app; an empty or unexpanded value fails the build.
