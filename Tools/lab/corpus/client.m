@@ -5,7 +5,7 @@
 // and its unprivileged control probe. It sets no requirement on the daemon, so only the daemon can refuse it.
 //
 //   client current SERVICE        privileged lookup; hello and stopCurrent at the current protocol version
-//   client old-protocol SERVICE   privileged lookup; hello and stopCurrent at protocol version 6
+//   client old-protocol SERVICE   privileged lookup; hello and stopCurrent at protocol version 7 (current - 1)
 //   client older-build SERVICE    privileged lookup; hello claiming client build 0, then stopCurrent
 //   client probe-user SERVICE     unprivileged lookup (the user's own domain); hello
 //   client serve SERVICE LOG      LaunchAgent impostor: accepts every connection, appends one line per connection to LOG
@@ -82,7 +82,7 @@ static NSData *Send(NSXPCConnection *connection, NSData *envelope, NSInteger *co
 
 static int Client(NSString *mode, NSString *service) {
     BOOL privileged = ![mode isEqualToString:@"probe-user"];
-    NSInteger version = [mode isEqualToString:@"old-protocol"] ? 6 : 7;
+    NSInteger version = [mode isEqualToString:@"old-protocol"] ? 7 : 8;  // current protocol: Envelope.currentProtocolVersion (tests/test_protocol_reconcile.py)
     NSInteger build = [mode isEqualToString:@"older-build"] ? 0 : 1;
     NSXPCConnection *connection =
         [[NSXPCConnection alloc] initWithMachServiceName:service options:privileged ? NSXPCConnectionPrivileged : 0];

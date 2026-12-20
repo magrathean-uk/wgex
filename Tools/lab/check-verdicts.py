@@ -6,6 +6,7 @@ Build receipts are written before and after the Lab build, outside the checkout.
 The fourteen rehearsal keys below are the producer contract for M03-T08.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,14 @@ REHEARSAL_CHECKS = (
     "appAbsentAndPresent", "failedStopRetry", "restartDuringRollback", "confirmedRestartRestoresIntent",
     "rebootWindowUnprotectedRecoveryNotBlocked", "manualRecoveryDevDaemon", "oldGuestClientAvailable",
 )
+RUN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
+DIGEST_PREFIX = 12  # reports keep 64-hex digests as 12-hex prefixes (verdict-run.public_text)
+PREFIX = re.compile(r"[0-9a-f]{12}")
+REHEARSAL_KIND = "live-rehearsal"  # a catalogue check, a fixture replay and a live run are three different things
+ATTEMPT_FILE = "attempt.json"
+# attempt.json (written by the producer next to verdict.json): started -> accepted | rejected. Only `accepted` with the
+# run ID of verdict.json is current; `started` that never advanced is an interrupted run.
+ATTEMPT_STATES = ("started", "accepted", "rejected")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CDHASH = re.compile(r"[0-9a-f]{40}")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -352,6 +361,62 @@ def provenance_errors(record, guest_os, root=ROOT, since=None, after_tasks=(), p
     return errors
 
 
+def input_hashes(root=ROOT):
+    """SHA-256 of every input file the rehearsal reads (the producer records the same names, cut to DIGEST_PREFIX hex)."""
+    return {"expectations": hashlib.sha256((Path(root) / "Tools/lab/leak-expectations.json").read_bytes()).hexdigest()}
+
+
+def rehearsal_errors(record, inputs, require_acceptance=True):
+    """The one rehearsal contract, shared by the producer (cutover-live.py, require_acceptance=False, it derives
+    liveAcceptance from the result) and the reader. `inputs` is input_hashes() of the tree judging the record."""
+    errors = []
+    if record.get("evidenceKind") != REHEARSAL_KIND:
+        errors.append("evidenceKind must be " + REHEARSAL_KIND)
+    if record.get("dryRun") is not False:
+        errors.append("dryRun must be false")
+    run_id = record.get("runID")
+    if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+        errors.append("runID missing or invalid")
+    checks = record.get("checks")
+    for key in REHEARSAL_CHECKS:
+        if record.get(key) is not True:
+            errors.append(key + " must be true")
+        elif not isinstance(checks, dict) or not isinstance(checks.get(key), dict) or checks[key].get("met") is not True:
+            errors.append("checks." + key + ".met must agree with " + key)
+    if record.get("rehearsalCompleted") is not True:
+        errors.append("rehearsalCompleted must be true")
+    if record.get("gaps") != []:
+        errors.append("gaps must be an empty list")
+    if require_acceptance and record.get("liveAcceptance") is not True:
+        errors.append("liveAcceptance must be true")
+    recorded = record.get("inputHashes")
+    if not isinstance(recorded, dict) or not recorded or any(not isinstance(value, str) or not PREFIX.fullmatch(value) for value in recorded.values()):
+        errors.append("inputHashes missing or invalid")
+    elif recorded != {name: value[:DIGEST_PREFIX] for name, value in inputs.items()}:
+        errors.append("inputHashes differ from the inputs of this tree")
+    runner = record.get("runner")
+    if not isinstance(runner, dict) or runner.get("treeClean") is not True or runner.get("commit") != record.get("sourceCommit"):
+        errors.append("runner must be a clean checkout at sourceCommit")
+    return errors
+
+
+def attempt_errors(record, attempt, run_id=None):
+    """Bind verdict.json to the producer's latest attempt at the same destination: an interrupted or failed later run, or a
+    stale success left by an earlier one, is rejected."""
+    if not isinstance(attempt, dict):
+        return [ATTEMPT_FILE + " missing or invalid"]
+    errors = []
+    if attempt.get("state") not in ATTEMPT_STATES:
+        errors.append("attempt state invalid")
+    elif attempt["state"] != "accepted":
+        errors.append("latest attempt is " + attempt["state"] + ", not accepted")
+    if not isinstance(attempt.get("runID"), str) or attempt.get("runID") != record.get("runID"):
+        errors.append("verdict runID differs from the latest attempt")
+    if run_id is not None and record.get("runID") != run_id:
+        errors.append("runID differs from the run under acceptance")
+    return errors
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT / "Tests/Reports/v2")
@@ -363,6 +428,7 @@ def main(argv=None):
     parser.add_argument("--product-unchanged", action="store_true")
     parser.add_argument("--catalogue-only", action="store_true")
     parser.add_argument("--rehearsal")
+    parser.add_argument("--run-id", help="the run ID the producer printed; rehearsal records of any other run are rejected")
     parser.add_argument("--inspect-build", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--prepare-build", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--finish-build", type=Path, help=argparse.SUPPRESS)
@@ -382,6 +448,8 @@ def main(argv=None):
                 return 1
     if not args.catalogue_only and (not args.guest_os or not re.fullmatch(r"[1-9][0-9]*", args.guest_os)):
         parser.error("--guest-os MAJOR is required")
+    if args.run_id is not None and (not args.rehearsal or not RUN_ID.fullmatch(args.run_id)):
+        parser.error("--run-id takes a run ID and needs --rehearsal")
     if args.rehearsal and (args.rows or args.scope or args.catalogue_only):
         parser.error("--rehearsal selects one record instead of rows, scope or catalogue")
     rows = args.rows[:]
@@ -420,10 +488,17 @@ def main(argv=None):
                     raise ValueError("record must be an object")
                 if record.get("row") != row:
                     errors.append("row differs from directory")
-                required = REHEARSAL_CHECKS if args.rehearsal else ("expectationsMet", "liveAcceptance", "rowCompleted")
-                for key in required:
-                    if record.get(key) is not True:
-                        errors.append(key + " must be true")
+                if args.rehearsal:
+                    errors.extend(rehearsal_errors(record, input_hashes()))
+                    try:
+                        attempt = json.loads((args.root / row / ATTEMPT_FILE).read_text())
+                    except (OSError, ValueError):
+                        attempt = None
+                    errors.extend(attempt_errors(record, attempt, args.run_id))
+                else:
+                    for key in ("expectationsMet", "liveAcceptance", "rowCompleted"):
+                        if record.get(key) is not True:
+                            errors.append(key + " must be true")
                 if args.install and (not isinstance(record.get("installation"), dict) or record["installation"].get("installCompleted") is not True):
                     errors.append("installation.installCompleted must be true")
                 errors.extend(provenance_errors(record, args.guest_os, since=args.since,

@@ -45,9 +45,25 @@ def record(row="M5.1-01", major="26"):
                 installation=dict(installCompleted=True))
 
 
+RUN_ID = "20261220T101500Z-0a1b2c3d"
+INPUTS = dict(expectations="e" * 64)
+
+
+def rehearsal_record(major="26", **changes):
+    """A record the producer would write for an accepted live rehearsal (synthetic values only)."""
+    value = dict(record("cutover-rehearsal", major), evidenceKind=C.REHEARSAL_KIND, dryRun=False, runID=RUN_ID,
+                 rehearsalCompleted=True, gaps=[], inputHashes=dict(expectations="e" * 12), runner=dict(commit=SOURCE, treeClean=True),
+                 checks={key: dict(met=True, summary="s") for key in C.REHEARSAL_CHECKS}, **dict.fromkeys(C.REHEARSAL_CHECKS, True))
+    for key in ("expectationsMet", "rowCompleted"):
+        del value[key]  # Rehearsals have their own acceptance booleans.
+    value.update(changes)
+    return value
+
+
 class ReaderTests(unittest.TestCase):
     def setUp(self):
         self.value = record()
+        self.attempt = dict(state="accepted", runID=RUN_ID)
         self.files = {}
         self.diff, self.untracked, self.history = "", "", A + "\tM01-T01\n" + B + "\tM01-T02"
         self.current_inputs = inputs()
@@ -85,6 +101,10 @@ class ReaderTests(unittest.TestCase):
             return result
         if path.name == "verdict.json":
             return json.dumps(self.value)
+        if path.name == C.ATTEMPT_FILE:
+            if self.attempt is None:
+                raise FileNotFoundError(path)
+            return json.dumps(self.attempt)
         if path.name == "rows.json":
             return json.dumps(dict(rows={"M5.1-01": {}, "GAP": {"gap": "pending"}}))
         raise FileNotFoundError(path)
@@ -92,6 +112,7 @@ class ReaderTests(unittest.TestCase):
     def check(self, args=(), expected=0, mentions=None):
         output = io.StringIO()
         with patch.object(C, "git", side_effect=self.git), patch.object(C, "effective_inputs", return_value=self.current_inputs) as effective_inputs, \
+                patch.object(C, "input_hashes", return_value=dict(INPUTS)), \
                 patch.object(Path, "read_text", lambda path, *a, **kw: self.read(path, *a, **kw)), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             code = C.main(list(args))
         self.input_calls = effective_inputs.call_args_list
@@ -216,7 +237,7 @@ class ReaderTests(unittest.TestCase):
         self.check(["--catalogue-only"], 1, ["empty row set"])
 
     def test_exact_m03_m04_rehearsal_commands_and_each_check_false_or_missing(self):
-        # The three distinct rehearsal-only invocations from the M03/M04 plans.
+        # The distinct rehearsal-only invocations from the M03/M04 plans.
         commands = [
             "--root Tests/Reports/v2 --guest-os 26 --since M02 --rehearsal cutover-rehearsal",
             "--root Tests/Reports/v2/macos27 --guest-os 27 --since M02 --rehearsal cutover-rehearsal",
@@ -226,11 +247,10 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(len(C.REHEARSAL_CHECKS), 14)
         for command in commands:
             major = command.split("--guest-os ")[1].split()[0]
-            good = dict(record("cutover-rehearsal", major), **dict.fromkeys(C.REHEARSAL_CHECKS, True))
-            for key in ("expectationsMet", "liveAcceptance", "rowCompleted"):
-                del good[key]  # Rehearsals have their own acceptance booleans.
+            good = rehearsal_record(major)
             self.value = copy.deepcopy(good)
             self.check(command.split())
+            self.check(command.split() + ["--run-id", RUN_ID])
             for key in C.REHEARSAL_CHECKS:
                 for missing in (False, True):
                     self.value = copy.deepcopy(good)
@@ -241,6 +261,64 @@ class ReaderTests(unittest.TestCase):
                     self.check(command.split(), 1, ["cutover-rehearsal", key])
             self.value = dict(good, buildConfiguration="Release")
             self.check(command.split(), 1, ["buildConfiguration"])
+
+    def rehearsal(self, expected=1, mentions=(), run_id=None, **changes):
+        self.value = rehearsal_record(**changes)
+        args = ["--guest-os", "26", "--rehearsal", "cutover-rehearsal"] + (["--run-id", run_id] if run_id else [])
+        return self.check(args, expected, list(mentions))
+
+    def test_rehearsal_rejects_every_all_fourteen_true_record_the_producer_would_not_accept(self):
+        self.rehearsal(expected=0)
+        for label, changes, needle in (
+                ("live acceptance false", dict(liveAcceptance=False), "liveAcceptance must be true"),
+                ("live acceptance missing", dict(liveAcceptance=None), "liveAcceptance must be true"),
+                ("incomplete", dict(rehearsalCompleted=False), "rehearsalCompleted must be true"),
+                ("gaps", dict(gaps=["provenanceChanged: x"]), "gaps must be an empty list"),
+                ("gaps not a list", dict(gaps=None), "gaps must be an empty list"),
+                ("input hash differs", dict(inputHashes=dict(expectations="f" * 12)), "inputHashes differ"),
+                ("input hash malformed", dict(inputHashes=dict(expectations="x")), "inputHashes missing or invalid"),
+                ("installed hash differs", dict(installed=dict(app="9" * 40, daemon="2" * 40, cli="3" * 40)), "installed differs from artefacts"),
+                ("fixture replay", dict(dryRun=True), "dryRun must be false"),
+                ("catalogue evidence", dict(evidenceKind="catalogue"), "evidenceKind must be live-rehearsal"),
+                ("no run id", dict(runID=None), "runID missing or invalid"),
+                ("detail disagrees", dict(checks={key: dict(met=key != "abort") for key in C.REHEARSAL_CHECKS}), "checks.abort.met"),
+                ("runner dirty", dict(runner=dict(commit=SOURCE, treeClean=False)), "runner must be a clean checkout"),
+                ("runner at another commit", dict(runner=dict(commit=HEAD, treeClean=True)), "runner must be a clean checkout"),
+        ):
+            with self.subTest(label):
+                self.rehearsal(mentions=["cutover-rehearsal: " + needle], **changes)
+
+    def test_rehearsal_is_bound_to_the_latest_attempt(self):
+        self.rehearsal(expected=0)
+        old = "20261101T080000Z-deadbeef"
+        # A failed or interrupted later attempt leaves the earlier success at the destination.
+        for state in ("started", "rejected"):
+            self.attempt = dict(state=state, runID="20261220T120000Z-feedf00d")
+            self.rehearsal(mentions=["latest attempt is " + state, "differs from the latest attempt"])
+        # The attempt that did finish may not be a different one's success, nor an earlier ID.
+        self.attempt = dict(state="accepted", runID=RUN_ID)
+        self.rehearsal(mentions=["verdict runID differs"], runID=old)
+        self.rehearsal(mentions=["differs from the run under acceptance"], run_id=old)
+        self.attempt = dict(state="accepted", runID=old)
+        self.rehearsal(mentions=["verdict runID differs"])
+        self.attempt = None
+        self.rehearsal(mentions=["attempt.json missing or invalid"])
+        for attempt in (dict(), dict(state="weird", runID=RUN_ID)):
+            self.attempt = attempt
+            self.rehearsal(mentions=["attempt state invalid"])
+        self.attempt = dict(state="started", runID=RUN_ID)
+        self.rehearsal(mentions=["latest attempt is started"])  # interrupted after the verdict was written
+
+    def test_run_id_needs_rehearsal_and_a_valid_id(self):
+        for args in (["--run-id", RUN_ID, "M5.1-01"], ["--rehearsal", "cutover-rehearsal", "--run-id", "latest"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                C.main(["--guest-os", "26"] + args)
+
+    def test_input_hashes_name_the_expectations_file_of_the_tree(self):
+        import hashlib
+        expected = hashlib.sha256((ROOT / "Tools/lab/leak-expectations.json").read_bytes()).hexdigest()
+        self.assertEqual(C.input_hashes(), dict(expectations=expected))
+        self.assertEqual(len(expected[:C.DIGEST_PREFIX]), 12)
 
     def test_scope_matches_plan_mac26_rows(self):
         ids = [line for line in (ROOT / "Tools/lab/scope-v2.txt").read_text().splitlines() if line and not line.startswith("#")]

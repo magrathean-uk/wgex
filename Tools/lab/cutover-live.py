@@ -17,7 +17,9 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
+import subprocess
 import sys
 import time
 
@@ -130,13 +132,52 @@ def readme(result):
     major, guest, root = orchestrator_target(result.get("guest"))
     lines.extend(["", "Orchestrator:", "", "```sh", f"bash Tools/lab/cutover-rehearsal.sh --report-root {root} {guest}",
                   f"python3 -I Tools/lab/check-verdicts.py --root {root} --guest-os {major} --since M02 --rehearsal cutover-rehearsal",
+                  f"python3 -I Tools/lab/cutover-accept.py --report-root {root} --guest-os {major} {guest}  # both exits, one run ID",
                   "```", "", "Receiver records, captures and the step ledger stay under build_root()/lab-captures, never here.", ""])
     return RUN.public_text("\n".join(lines))
+
+
+def new_run_id():
+    """One ID per attempt (UTC second plus random): the reader binds verdict.json to it through attempt.json."""
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
+
+
+def runner_record(root=ROOT):
+    """The checkout that runs the lab scripts: its commit and whether tracked files are clean. No host names or paths."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=30, check=True).stdout.strip()
+    try:
+        return dict(commit=git("rev-parse", "HEAD"), treeClean=git("status", "--porcelain", "--untracked-files=no") == "",
+                    hostOS=sys.platform)
+    except (OSError, subprocess.SubprocessError):
+        return dict(commit=None, treeClean=False, hostOS=sys.platform)
+
+
+def write_attempt(directory, run_id, state, guest, **extra):
+    """attempt.json beside verdict.json: the latest attempt at this destination, replaced atomically. A run that dies before
+    its last write leaves `started`, which the reader rejects."""
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = directory / (PROVENANCE.ATTEMPT_FILE + ".next")
+    temporary.write_text(json.dumps(dict(schemaVersion=1, row=ROW, runID=run_id, state=state, guest=guest, **extra),
+                                    indent=2, sort_keys=True) + "\n")
+    temporary.replace(directory / PROVENANCE.ATTEMPT_FILE)
+
+
+def keep_superseded(directory):
+    """An earlier verdict.json is historical evidence: it moves to verdict-superseded-<n>.json before it is replaced."""
+    current = directory / "verdict.json"
+    if not current.exists():
+        return
+    numbers = [int(match[1]) for path in directory.glob("verdict-superseded-*.json")
+               if (match := re.fullmatch(r"verdict-superseded-([1-9][0-9]{0,5})\.json", path.name))]
+    with (directory / f"verdict-superseded-{max(numbers, default=0) + 1}.json").open("xb") as handle:
+        handle.write(current.read_bytes())
 
 
 def write_report(directory, result):
     """verdict.json plus README.md; a run that is not accepted is also kept as verdict-<n>.json (exclusive create)."""
     directory.mkdir(parents=True, exist_ok=True)
+    keep_superseded(directory)
     payload = bounded(result)
     if not result["liveAcceptance"]:
         attempt = RUN.next_attempt(directory)
@@ -544,13 +585,23 @@ def main(argv=None):
     if not re.fullmatch(r"macos(26|27)-wgex(-[A-Za-z0-9_-]+)?", guest):
         parser.error("WGEX_LAB_VM must name the guest")
     hashes = {}
+    run_id = new_run_id()
+    attempt_directory = args.report_root.resolve() / ROW
+    try:
+        write_attempt(attempt_directory, run_id, "started", guest)
+    except OSError:
+        sys.stderr.write("cutover rehearsal: unable to write the attempt marker\n")
+        return 2
+    sys.stdout.write(f"{ROW}: run {run_id}\n")
     TABLE = RUN.read(LAB / "leak-expectations.json", hashes, "expectations")
     LIVE = load_module("cutover_live_transport", LAB / "verdict-live.py")
     load_start = HARNESS.host_load()
     session = LIVE.Session(ROW, {})
     rehearsal = Rehearsal(session, guest)
     result = dict(schemaVersion=1, row=ROW, date=datetime.now(timezone.utc).isoformat(), dryRun=False, guest=guest,
-                  profileVariant=PROFILE, exceptions=[RUN.EXCEPTION], inputHashes=hashes)
+                  evidenceKind=PROVENANCE.REHEARSAL_KIND, runID=run_id, runner=runner_record(),
+                  profileVariant=PROFILE, exceptions=[RUN.EXCEPTION],
+                  inputHashes={name: value[:PROVENANCE.DIGEST_PREFIX] for name, value in hashes.items()})
     completed = False
     try:
         rehearsal.run()
@@ -577,13 +628,23 @@ def main(argv=None):
     major = str(result.get("guestOS", {}).get("productVersion", "")).split(".")[0]
     rehearsal.gaps.extend("Provenance: " + failure for failure in PROVENANCE.provenance_errors(result, major))
     result["gaps"] = rehearsal.gaps
-    result["liveAcceptance"] = completed and not rehearsal.gaps and all(result[key] for key in PROVENANCE.REHEARSAL_CHECKS)
+    # The reader's own contract decides: a record the reader would reject on its content is not accepted here either.
+    contract = PROVENANCE.rehearsal_errors(result, PROVENANCE.input_hashes(ROOT), require_acceptance=False)
+    result["liveAcceptance"] = completed and not rehearsal.gaps and not contract
+    if not result["liveAcceptance"]:
+        result["contractErrors"] = contract
     (session.output / "steps.json").write_text(json.dumps(session.ledger, indent=2))
     destination = args.report_root.resolve() if completed else (STATE.build_root(ROOT) / "lab-verdict-failures").resolve()
     try:
         written = write_report(destination / ROW, result)
     except (OSError, ValueError, TypeError):
         sys.stderr.write("cutover rehearsal: unable to write permitted report output\n")
+        return 2
+    try:
+        write_attempt(attempt_directory, run_id, "accepted" if result["liveAcceptance"] else "rejected", guest,
+                      reportKept="destination" if completed else "build-root-failures")
+    except OSError:
+        sys.stderr.write("cutover rehearsal: unable to finish the attempt marker\n")
         return 2
     met = sum(result[key] for key in PROVENANCE.REHEARSAL_CHECKS)
     sys.stdout.write(f"{ROW}: {'PASS' if result['liveAcceptance'] else 'FAIL'} ({met}/14 checks met); {written}\n")

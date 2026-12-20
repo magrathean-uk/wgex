@@ -24,8 +24,9 @@ boundary (a `-` continues the word); the start and confirm lines hold the comman
 each exactly once; an expectation is `--expect KEY=VALUE`, the pair optionally in single or double quotes, on the
 same line as `chk status`; a Wi-Fi cycle is a line outside a fence that says `turn Wi-Fi off` and later `turn Wi-Fi back on`
 or `turn it back on`, in any case.
-The pack names no `M04-rc<N>` tag other than the helper's `CANDIDATE_TAG` (Tools/lab/sitting/checks.py); a token is
-`M04-rc` and digits, not followed by a word character or `-`.
+The pack names no `M04-rc<N>` tag: the candidate is a public commit SHA given to `chk e1 --candidate SHA`, and a
+historical tag absent from public Git is never a candidate. A token is `M04-rc` and digits, not followed by a word
+character or `-`.
 Standard library only; run with `python3 -I`. Reads the file; touches nothing.
 """
 import os
@@ -190,24 +191,23 @@ def procedure_problems(lines):
     return problems
 
 
-def helper_tag():
-    """The candidate tag constant in Tools/lab/sitting/checks.py (CANDIDATE_TAG = "M04-rcN")."""
+def helper_names_a_tag():
+    """True when Tools/lab/sitting/checks.py still holds a CANDIDATE_TAG constant (it must not)."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sitting", "checks.py")
     with open(path, encoding="utf-8") as handle:
-        found = re.search(r'^CANDIDATE_TAG = "(M04-rc\d*)"', handle.read(), re.M)
-    return found.group(1) if found else None
+        return re.search(r"^CANDIDATE_TAG\b", handle.read(), re.M) is not None
 
 
-def tag_problems(text, tag):
-    """Every `M04-rc<N>` token in the pack must equal the helper's constant."""
-    if tag is None:
-        return ["the helper holds no CANDIDATE_TAG constant"]
+def tag_problems(text, helper_has_tag=False):
+    """No `M04-rc<N>` token may appear in the pack, and the helper may not name a tag either."""
+    problems = ["the helper still names a candidate tag; the candidate is a public commit SHA"] if helper_has_tag else []
     names = sorted(set(re.findall(r"M04-rc\d*(?![\w-])", text)))
-    return ["the pack names %s but the helper's CANDIDATE_TAG is %s" % (name, tag) for name in names if name != tag]
+    return problems + ["the pack names the historical tag %s; name no tag, pass the public SHA to `chk e1 --candidate`" % name
+                       for name in names]
 
 
-def check(text, tag=None):
-    tag = tag if tag is not None else helper_tag()
+def check(text, helper_has_tag=None):
+    helper_has_tag = helper_names_a_tag() if helper_has_tag is None else helper_has_tag
     lines = text.splitlines()
     first_h2, headings, duplicates, starts, confirms, bodies = scan(lines)
     problems = []
@@ -252,7 +252,7 @@ def check(text, tag=None):
     for (name, _), body in sorted(bodies.items(), key=lambda item: item[0][1]):
         problems.extend(label_problems(name, body))
     problems.extend(procedure_problems(lines))
-    problems.extend(tag_problems(text, tag))
+    problems.extend(tag_problems(text, helper_has_tag))
     return problems
 
 

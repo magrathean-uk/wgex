@@ -1407,18 +1407,52 @@ class EarlyChecks(Base):
         self.fails(["addresses"], Fake(curl_rules(v4=(6, "", "curl: (6) Could not resolve host\n"))), "exit 6")
         self.fails(["addresses"], Fake(curl_rules(v4=ok("<html>\n"))), "no IPv4 address")
 
-    def test_protocol(self):
-        folder = os.path.join(self.tmp.name, "rc", os.path.dirname(C.PROTOCOL_FILE))
-        os.makedirs(folder)
-        path = os.path.join(self.tmp.name, "rc", C.PROTOCOL_FILE)
-        for text, good in (("    public static let currentProtocolVersion = 8\n", True),
-                           ("    public static let currentProtocolVersion = 7\n", False),
-                           ("    public static let currentProtocolVersion = 80\n", False)):
-            with open(path, "w", encoding="utf-8") as handle:
+    def protocol_tree(self, envelope="8", corpus="8", client="8", old="7"):
+        base = os.path.join(self.tmp.name, "rc")
+        files = {C.PROTOCOL_FILE: "    public static let currentProtocolVersion = %s\n" % envelope,
+                 C.CORPUS_FILE: "PROTOCOL_VERSION = %s  # Envelope.currentProtocolVersion\n" % corpus,
+                 C.CORPUS_CLIENT_FILE: "    NSInteger version = [mode isEqualToString:@\"old-protocol\"] ? %s : %s;\n" % (old, client)}
+        for name, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(base, name)), exist_ok=True)
+            with open(os.path.join(base, name), "w", encoding="utf-8") as handle:
                 handle.write(text)
-            code, out, _ = self.check(["protocol", "--worktree", os.path.join(self.tmp.name, "rc")], Fake())
-            self.assertEqual(code, 0 if good else 1, out)
+        return base
+
+    def test_protocol_agrees_across_envelope_corpus_and_client(self):
+        base = self.protocol_tree()
+        self.assertIn("protocol 8 in Envelope.swift, corpus.py and the corpus client", self.passes(["protocol", "--worktree", base], Fake()))
+        for kwargs, needle in (({"corpus": "7"}, "the recorded client protocol differs from Envelope.swift"),
+                               ({"envelope": "9"}, "the recorded client protocol differs from Envelope.swift"),
+                               ({"client": "7"}, "the recorded client protocol differs from Envelope.swift"),
+                               ({"envelope": "80"}, "differs"), ({"corpus": "x"}, "corpus.py states the protocol 0 times")):
+            with self.subTest(kwargs=kwargs):
+                self.fails(["protocol", "--worktree", self.protocol_tree(**kwargs)], Fake(), needle)
         self.fails(["protocol", "--worktree", os.path.join(self.tmp.name, "absent")], Fake(), "cannot read")
+
+    def test_protocol_sources_of_this_tree_agree_before_any_matrix_row_is_credited(self):
+        """The real files, not fixtures: Envelope.swift, corpus.py, the corpus client and its old-protocol attribution."""
+        root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+        found = C.protocol_values(root)
+        self.assertEqual({name: len(values) for name, values in found.items()},
+                         {C.PROTOCOL_FILE: 1, C.CORPUS_FILE: 1, C.CORPUS_CLIENT_FILE: 1})
+        self.assertEqual(len({values[0] for values in found.values()}), 1, found)
+        with open(os.path.join(root, C.CORPUS_CLIENT_FILE), encoding="utf-8") as handle:
+            old = re.search(r"old-protocol\"\] \? ([0-9]+) :", handle.read()).group(1)
+        self.assertEqual(int(old), found[C.PROTOCOL_FILE][0] - 1, "the old-protocol client is one version behind")
+        with open(os.path.join(root, "Tools/lab/corpus/guest-corpus.sh"), encoding="utf-8") as handle:
+            recorded = re.search(r"protocolVersion\} = ([0-9]+) if \$name eq \"old-protocol\"", handle.read()).group(1)
+        self.assertEqual(recorded, old, "guest-corpus.sh records the version the client sends")
+
+    def test_candidate_is_a_full_lowercase_sha_and_no_tag_is_named(self):
+        for bad in ("M04-rc13", "c0ffee", "C0FFEE" * 6 + "ABCD", "g" * 40, "a" * 41):
+            with self.subTest(bad=bad):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(C.main(["e1", "--candidate", bad], runner=Fake(), out=io.StringIO()), 2)
+        self.assertFalse(hasattr(C, "CANDIDATE_TAG"))
+        with self.assertRaises(SystemExit):
+            C.parser().parse_args(["e1"])  # --candidate is required
+        with mock.patch.dict(os.environ, {"WGEX_WORKTREE_ROOT": "/w"}):
+            self.assertEqual(C.default_worktree("c0ffee" * 6 + "abcd"), "/w/wgex-c0ffeec0ffee")
 
     def test_doctor(self):
         rule = [CLI, "doctor", "--json"]
@@ -1439,12 +1473,14 @@ class BuildAndInstall(Base):
         patcher = mock.patch.dict(os.environ, {"CLEAN_DEV_MODE": "external", "HOME": self.home})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.rc = os.path.join(self.tmp.name, "M04-rc13")
+        self.sha = "c0ffee" * 6 + "abcd"
+        self.rc = os.path.join(self.tmp.name, "wgex-" + self.sha[:12])
 
     def e1_rules(self, **over):
-        sha = "c0ffee" * 6 + "abcd"
+        sha = self.sha
         rules = {
-            "tag": ok(sha + "\n"), "add": ok(), "head": ok(sha + "\n"), "engine": ok(), "build": ok(),
+            "tag": ok(sha + "\n"), "remote": ok("  origin/main\n"), "add": ok(), "head": ok(sha + "\n"), "clean": ok(""),
+            "engine": ok(), "build": ok(),
             "compare": ok("build-own-mac: designated requirements match and all CDHashes changed\n"),
             "identity": ok("  1) %s \"Apple Development: Test Person (ABCDE12345)\"\n     1 valid identities found\n"
                            % ("AA" * 20)),
@@ -1452,8 +1488,10 @@ class BuildAndInstall(Base):
         rules.update(over)
         return Fake([
             (["/usr/bin/git", "-C", os.path.expanduser("~/src/wgex"), "rev-parse"], rules["tag"]),
+            (["/usr/bin/git", "-C", os.path.expanduser("~/src/wgex"), "branch"], rules["remote"]),
             (["/usr/bin/git", "-C", os.path.expanduser("~/src/wgex"), "worktree"], rules["add"]),
             (["/usr/bin/git", "-C", self.rc, "rev-parse"], rules["head"]),
+            (["/usr/bin/git", "-C", self.rc, "status"], rules["clean"]),
             (["just", "engine"], rules["engine"]),
             (["just", "build-own-mac", "compare"], rules["compare"]),
             (["just", "build-own-mac"], rules["build"]),
@@ -1464,9 +1502,13 @@ class BuildAndInstall(Base):
     def test_e1_stops_on_each_failed_step(self):
         # Round 4 item 2: the worktree and build commands' exits were unchecked.
         cases = [
-            ({"tag": (128, "", "fatal: ambiguous argument 'M04-rc13^{commit}'\n")}, "tag M04-rc13 not found; the lead tags it"),
+            ({"tag": (128, "", "fatal: Needed a single revision\n")}, "commit %s not found" % self.sha),
+            ({"tag": ok("b" * 40 + "\n")}, "commit %s not found" % self.sha),
+            ({"remote": ok("")}, "is on no remote branch"),
+            ({"remote": (128, "", "fatal\n")}, "git branch --remotes --contains exited 128"),
+            ({"clean": ok(" M Config/Base.xcconfig\n")}, "has changes to tracked files"),
             ({"add": (128, "", "fatal: '/x' already exists\n")}, "git worktree add exited 128"),
-            ({"head": ok("deadbeef\n")}, "is not at M04-rc13"),
+            ({"head": ok("deadbeef\n")}, "is not at " + self.sha),
             ({"engine": (1, "", "")}, "just engine exited 1"),
             ({"identity": (1, "", "security: SecKeychainSearchCopyNext\n")}, "security find-identity exited 1"),
             ({}, "found 0"),
@@ -1478,7 +1520,7 @@ class BuildAndInstall(Base):
                 else:
                     shutil.rmtree(self.rc, ignore_errors=True)
                 fake = self.e1_rules(**over)
-                self.fails(["e1", "--worktree", self.rc], fake, needle)
+                self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], fake, needle)
                 self.assertEqual([r for r in fake.log if r.argv[:2] == ["just", "build-own-mac"]], [])
 
     def test_e1_builds_rc11_and_retries_with_new_attempt_names(self):
@@ -1490,14 +1532,14 @@ class BuildAndInstall(Base):
         identity = ("AA" * 20, "Apple Development: Test (X)")
         with mock.patch.object(C, "select_identity", return_value=identity):
             failed = self.e1_rules(build=(77, "", ""))
-            self.fails(["e1", "--worktree", self.rc, "--attempts", "A", "B"], failed,
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc, "--attempts", "A", "B"], failed,
                        "rerun with new attempt names")
             self.assertFalse(any(r.argv[:3] == ["just", "build-own-mac", "B"] for r in failed.log))
             retried = self.e1_rules()
             retried.rules.append((("/usr/bin/codesign", "-dv"),
                                   (0, "", codesign_text(authority=identity[1]))))
-            self.passes(["e1", "--worktree", self.rc, "--attempts", "C", "D"], retried)
-            self.assertEqual(retried.log[0].argv[-1], "M04-rc13^{commit}")
+            self.passes(["e1", "--candidate", self.sha, "--worktree", self.rc, "--attempts", "C", "D"], retried)
+            self.assertEqual(retried.log[0].argv[-1], self.sha + "^{commit}")
             self.assertEqual([r.argv for r in retried.log if r.argv[:2] == ["just", "build-own-mac"]],
                              [["just", "build-own-mac", "C"], ["just", "build-own-mac", "D"],
                               ["just", "build-own-mac", "compare", "C", "D"]])
@@ -1517,7 +1559,7 @@ class BuildAndInstall(Base):
         for identity, needle in cases:
             with mock.patch.object(C, "select_identity", return_value=identity):
                 fake = self.e1_rules()
-                self.fails(["e1", "--worktree", self.rc], fake, needle)
+                self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], fake, needle)
                 self.assertEqual([r for r in fake.log if r.argv[:2] == ["just", "build-own-mac"]], [])
         with mock.patch.object(C, "select_identity", return_value=("AA" * 20, "Apple Development: Test (X)")):
             for text, needle in (("", "defines 0 WGEX_OWN_MAC_LEAF values"),
@@ -1525,10 +1567,10 @@ class BuildAndInstall(Base):
                                   "defines 2 WGEX_OWN_MAC_LEAF values")):
                 self.pin(text)
                 fake = self.e1_rules()
-                self.fails(["e1", "--worktree", self.rc], fake, needle)
+                self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], fake, needle)
                 self.assertEqual([r for r in fake.log if r.argv[:2] == ["just", "build-own-mac"]], [])
             os.remove(os.path.join(self.rc, C.LOCAL_CONFIG))
-            self.fails(["e1", "--worktree", self.rc], self.e1_rules(), "cannot read")
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], self.e1_rules(), "cannot read")
 
     def test_e1_setting_names_match_the_build_script(self):
         # The helper reads the same Local.xcconfig keys the candidate's build script requires.
@@ -1541,15 +1583,15 @@ class BuildAndInstall(Base):
     def test_e1_build_failures(self):
         self.pin()
         with mock.patch.object(C, "select_identity", return_value=("AA" * 20, "Apple Development: Test (X)")):
-            self.fails(["e1", "--worktree", self.rc], self.e1_rules(build=(77, "", "")), "needs the maintainer at the keychain")
-            self.fails(["e1", "--worktree", self.rc], self.e1_rules(build=(1, "", "")), "build-own-mac A exited 1")
-            self.fails(["e1", "--worktree", self.rc], self.e1_rules(compare=(1, "", "")), "compare exited 1")
-            self.fails(["e1", "--worktree", self.rc], self.e1_rules(compare=ok("something else\n")),
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], self.e1_rules(build=(77, "", "")), "needs the maintainer at the keychain")
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], self.e1_rules(build=(1, "", "")), "build-own-mac A exited 1")
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], self.e1_rules(compare=(1, "", "")), "compare exited 1")
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], self.e1_rules(compare=ok("something else\n")),
                        "did not report matching")
 
     def test_e1_not_external(self):
         with mock.patch.dict(os.environ, {"CLEAN_DEV_MODE": "internal"}):
-            self.fails(["e1", "--worktree", self.rc], Fake(), "not external")
+            self.fails(["e1", "--candidate", self.sha, "--worktree", self.rc], Fake(), "not external")
 
     def install(self, ditto=ok(), installed_hash="ab" * 20, exists=False, loaded=(113, "", "Could not find service")):
         target_exists = mock.patch.object(C.os.path, "lexists", return_value=exists)

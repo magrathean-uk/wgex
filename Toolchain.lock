@@ -4,6 +4,11 @@
 # [sparkle] and [iperf3] identify release artefacts; their URLs and SHA-256 values
 # protect artefact integrity and are not host tool pins.
 
+# [shell] is the oldest bash the repository scripts and tests support: the stock macOS /bin/bash (3.2). Scripts avoid
+# bash 4 features (empty arrays under `set -u` are expanded as ${a[@]+"${a[@]}"}). Tools/lab/prereq.py checks it.
+[shell]
+bash = "3.2"
+
 [xcode]
 version = "27.2"
 
