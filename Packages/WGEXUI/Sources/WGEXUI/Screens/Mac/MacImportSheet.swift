@@ -8,9 +8,15 @@
     /// generic Core copy, which is shared with other platforms, is reworded in SPEC 3 words where it matters on the Mac.
     package enum MacTunnelProblems {
         package static func text(_ issue: ConfigDiagnostic, nameIsEmpty: Bool = false) -> String {
+            if issue.code == .ignoredHook {
+                switch issue.hookOutcome {
+                case .removedKeyMaterial: return MacStrings.commandRemovedKeyMaterial
+                case .removedEmpty: return MacStrings.commandRemovedEmpty
+                case .retained, nil: return MacStrings.commandsAreKeptButNotRun
+                }
+            }
             guard issue.message == UserStrings.diagnostic(issue.code) else { return issue.message }
             switch issue.code {
-            case .ignoredHook: return MacStrings.commandsWereRemoved
             case .unsupportedSetting: return MacStrings.settingWasRemoved
             case .duplicatePeer: return MacStrings.serversShareAKey
             case .keyInUseElsewhere: return MacStrings.keyUsedByAnotherTunnel

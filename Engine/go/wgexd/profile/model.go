@@ -86,6 +86,8 @@ type Interface struct {
 	SearchDomains []string
 	// PublicKey is derived at import; display never needs the secret.
 	PublicKey PublicKey
+	// InstallsNoRoutes is wg-quick "Table = off": install no routes for this tunnel.
+	InstallsNoRoutes bool
 }
 
 type Peer struct {
@@ -205,8 +207,11 @@ type Profile struct {
 	MacOptions    MacOptions
 	Exclusions    Exclusions
 	Original      *OriginalText
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Hooks are wg-quick PreUp/PostUp/PreDown/PostDown lines kept verbatim for a later explicit "run anyway" feature.
+	// They are never executed by import, the store or the daemon.
+	Hooks     []HookLine
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // NewProfile is the skeleton TunnelProfile(name:). On-demand starts off, as on macOS (ADR-030).
@@ -236,6 +241,7 @@ func (p Profile) ImportedCopy(id UUID, mac MacOptions) Profile {
 	c.Interface.SearchDomains = append([]string(nil), p.Interface.SearchDomains...)
 	c.Interface.ListenPort = clonePtr(p.Interface.ListenPort)
 	c.Interface.MTU = clonePtr(p.Interface.MTU)
+	c.Hooks = append([]HookLine(nil), p.Hooks...)
 	c.Peers = append([]Peer(nil), p.Peers...)
 	for i := range c.Peers {
 		c.Peers[i].AllowedIPs = append([]IPRange(nil), p.Peers[i].AllowedIPs...)

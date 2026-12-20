@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: MIT
+import CryptoKit
+import Foundation
+
+/// Which wg-quick hook directive a line came from.
+public enum HookPhase: String, Codable, Sendable, Hashable, CaseIterable {
+    case preUp, postUp, preDown, postDown
+
+    package init?(key: String) {
+        switch key.lowercased() {
+        case "preup": self = .preUp
+        case "postup": self = .postUp
+        case "predown": self = .preDown
+        case "postdown": self = .postDown
+        default: return nil
+        }
+    }
+
+    /// The directive name as wg-quick spells it.
+    public var directive: String {
+        switch self {
+        case .preUp: "PreUp"
+        case .postUp: "PostUp"
+        case .preDown: "PreDown"
+        case .postDown: "PostDown"
+        }
+    }
+}
+
+/// What WGEX can do with a hook line. Hooks are never executed by the importer.
+public enum HookCategory: String, Codable, Sendable, Hashable {
+    /// The line only sets DNS or routes; a native setting does the same job.
+    case convertible
+    /// Nothing in WGEX replaces this line.
+    case notConvertible
+    /// The line uses a Linux-only tool and would fail on macOS.
+    case linuxOnly
+}
+
+/// A native setting that replaces what a hook line did. Values are validated and canonical, never raw hook text.
+public enum NativeSettingProposal: Codable, Sendable, Hashable {
+    case dnsServers([String])
+    case searchDomains([String])
+    /// A CIDR to add to the peer `AllowedIPs`.
+    case route(String)
+
+    /// Plain-English description for diagnostics.
+    public var summary: String {
+        switch self {
+        case let .dnsServers(servers): "set DNS to \(servers.joined(separator: ", "))"
+        case let .searchDomains(domains): "add search domains \(domains.joined(separator: ", "))"
+        case let .route(cidr): "add \(cidr) to AllowedIPs"
+        }
+    }
+}
+
+/// The classification of one hook line.
+public struct HookClassification: Codable, Sendable, Hashable {
+    public var category: HookCategory
+    /// Native settings that replace the line. Empty for non-convertible lines and for pure clean-up lines.
+    public var proposals: [NativeSettingProposal]
+    /// The Linux-only tool that was recognised, for `.linuxOnly`.
+    public var tool: String?
+
+    public init(category: HookCategory, proposals: [NativeSettingProposal] = [], tool: String? = nil) {
+        self.category = category; self.proposals = proposals; self.tool = tool
+    }
+}
+
+/// One retained hook line. The text is kept verbatim so a later, explicit "run anyway" feature can use it;
+/// nothing in the parser, store or model executes it.
+public struct HookLine: Codable, Sendable, Hashable {
+    public var phase: HookPhase
+    /// The directive value with surrounding whitespace and any trailing comment removed. Empty when `retained` is false.
+    public var text: String
+    /// False when the text held key-shaped material and was therefore not stored.
+    public var retained: Bool
+    public var line: Int?
+    public var classification: HookClassification
+
+    public init(phase: HookPhase, text: String, retained: Bool = true, line: Int? = nil, classification: HookClassification) {
+        self.phase = phase; self.text = text; self.retained = retained; self.line = line; self.classification = classification
+    }
+
+    /// Lowercase hex SHA-256 of the phase and text, with length framing so lines cannot be re-split.
+    public var textHash: String {
+        HookLine.hex(SHA256.hash(data: HookLine.frame(phase, text)))
+    }
+
+    fileprivate static func frame(_ phase: HookPhase, _ text: String) -> Data {
+        Data("\(phase.rawValue):\(text.utf8.count):\(text)\n".utf8)
+    }
+
+    fileprivate static func hex(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+public extension TunnelProfile {
+    /// Stable pin for "run hooks" consent: a SHA-256 over every retained hook in phase order (file order within a phase).
+    /// Nil when the profile retains no hook. Consent is asked once per tunnel and again when this value changes.
+    var hooksConsentHash: String? {
+        let kept = HookPhase.allCases.flatMap { phase in hooks.filter { $0.phase == phase && $0.retained } }
+        guard !kept.isEmpty else { return nil }
+        var hasher = SHA256()
+        for hook in kept {
+            hasher.update(data: HookLine.frame(hook.phase, hook.text))
+        }
+        return HookLine.hex(hasher.finalize())
+    }
+}
+
+// MARK: - Classifier
+
+/// Classifies one hook line without running it.
+public enum HookClassifier {
+    private static let linuxTools: Set<String> = [
+        "iptables", "ip6tables", "iptables-restore", "ip6tables-restore", "iptables-save", "nft", "ipset", "ebtables",
+        "ip", "resolvconf", "resolvectl", "systemd-resolve", "sysctl", "tc", "conntrack", "modprobe", "systemctl",
+        "ufw", "firewall-cmd", "brctl",
+    ]
+    private static let wgLinuxSubcommands: Set<String> = ["set", "setconf", "addconf", "syncconf"]
+
+    public static func classify(_ text: String) -> HookClassification {
+        if let groups = parse(text) {
+            var proposals: [NativeSettingProposal] = []
+            var all = true
+            for group in groups {
+                if let found = convert(group) { proposals += found } else { all = false; break }
+            }
+            if all, !groups.isEmpty { return HookClassification(category: .convertible, proposals: proposals) }
+        }
+        if let tool = linuxTool(in: text) {
+            return HookClassification(category: .linuxOnly, tool: tool)
+        }
+        return HookClassification(category: .notConvertible)
+    }
+
+    // MARK: Shell splitting
+
+    /// Groups separated by `;` or `&&`; each group is a pipeline of pieces. Returns nil for any shell feature
+    /// that cannot be translated (substitution, redirection, variables, globbing, `||`, background `&`).
+    private static func parse(_ text: String) -> [[String]]? {
+        var groups: [[String]] = [[]]
+        var piece = ""
+        var quote: Character?
+        let chars = Array(text)
+        var index = 0
+        func endPiece() { groups[groups.count - 1].append(piece); piece = "" }
+        while index < chars.count {
+            let c = chars[index]
+            if let open = quote {
+                if open == "\"", c == "$" || c == "`" || c == "\\" && chars.dropFirst(index + 1).first != "n" { return nil }
+                if c == open { quote = nil }
+                piece.append(c); index += 1; continue
+            }
+            switch c {
+            case "'", "\"": quote = c; piece.append(c)
+            case "\\", "`", "$", ">", "<", "(", ")", "{", "}", "*", "?", "!": return nil
+            case ";": endPiece(); groups.append([])
+            case "&":
+                guard chars.dropFirst(index + 1).first == "&" else { return nil }
+                index += 1; endPiece(); groups.append([])
+            case "|":
+                guard chars.dropFirst(index + 1).first != "|" else { return nil }
+                endPiece()
+            default: piece.append(c)
+            }
+            index += 1
+        }
+        guard quote == nil else { return nil }
+        endPiece()
+        let result = groups.filter { !$0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
+        guard result.allSatisfy({ $0.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }) else { return nil }
+        return result
+    }
+
+    private static func words(_ piece: String) -> [String]? {
+        var result: [String] = []
+        var current = ""
+        var started = false
+        var quote: Character?
+        for c in piece {
+            if let open = quote {
+                if c == open { quote = nil } else { current.append(c) }
+            } else if c == "'" || c == "\"" {
+                quote = c; started = true
+            } else if c == " " || c == "\t" {
+                if started || !current.isEmpty { result.append(current) }
+                current = ""; started = false
+            } else {
+                current.append(c)
+            }
+        }
+        if quote != nil { return nil }
+        if started || !current.isEmpty { result.append(current) }
+        return result
+    }
+
+    private static func command(_ piece: String) -> (tool: String, args: [String])? {
+        guard var parts = words(piece) else { return nil }
+        while parts.first == "sudo" || parts.first == "env" { parts.removeFirst() }
+        guard let first = parts.first else { return nil }
+        return (String(first.split(separator: "/").last ?? Substring(first)), Array(parts.dropFirst()))
+    }
+
+    // MARK: Conversion
+
+    /// Proposals for one pipeline, or nil when it is not convertible. Empty proposals mean pure clean-up.
+    private static func convert(_ pipeline: [String]) -> [NativeSettingProposal]? {
+        if pipeline.count == 2 { return convertEchoToResolvconf(pipeline[0], pipeline[1]) }
+        guard pipeline.count == 1, let (tool, args) = command(pipeline[0]) else { return nil }
+        switch tool {
+        case "resolvectl", "systemd-resolve": return convertResolvectl(args)
+        case "resolvconf": return args.first == "-d" ? [] : nil
+        case "networksetup": return convertNetworksetup(args)
+        case "ip": return convertIPRoute(args)
+        case "route": return convertRoute(args)
+        default: return nil
+        }
+    }
+
+    private static func dnsProposal(_ values: [String]) -> NativeSettingProposal? {
+        guard !values.isEmpty else { return nil }
+        var servers: [String] = []
+        for value in values {
+            guard let server = try? DNSServer(value) else { return nil }
+            servers.append(server.stringRepresentation)
+        }
+        return .dnsServers(servers)
+    }
+
+    private static func domainProposal(_ values: [String]) -> NativeSettingProposal? {
+        let domains = values.filter { !$0.hasPrefix("~") }
+        guard !domains.isEmpty, domains.allSatisfy(PublicFieldSafety.isSearchDomain) else { return nil }
+        return .searchDomains(domains.map { $0.lowercased() })
+    }
+
+    private static func convertEchoToResolvconf(_ left: String, _ right: String) -> [NativeSettingProposal]? {
+        guard let echo = command(left), echo.tool == "echo" || echo.tool == "printf",
+              let sink = command(right), sink.tool == "resolvconf", sink.args.first == "-a" else { return nil }
+        let body = echo.args.filter { $0 != "-e" && $0 != "-n" }.joined(separator: " ")
+        var servers: [String] = []
+        var domains: [String] = []
+        for rawLine in body.replacingOccurrences(of: "\\n", with: "\n").split(separator: "\n") {
+            let parts = rawLine.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            switch parts.first {
+            case "nameserver" where parts.count == 2: servers.append(parts[1])
+            case "search" where parts.count > 1: domains += parts.dropFirst()
+            default: return nil
+            }
+        }
+        var result: [NativeSettingProposal] = []
+        if !servers.isEmpty { guard let proposal = dnsProposal(servers) else { return nil }; result.append(proposal) }
+        if !domains.isEmpty { guard let proposal = domainProposal(domains) else { return nil }; result.append(proposal) }
+        return result.isEmpty ? nil : result
+    }
+
+    private static func convertResolvectl(_ args: [String]) -> [NativeSettingProposal]? {
+        if args.first == "revert" { return [] }
+        if args.first == "dns", args.count >= 3 { return dnsProposal(Array(args.dropFirst(2))).map { [$0] } }
+        if args.first == "domain", args.count >= 3 { return domainProposal(Array(args.dropFirst(2))).map { [$0] } }
+        return nil
+    }
+
+    private static func convertNetworksetup(_ args: [String]) -> [NativeSettingProposal]? {
+        guard args.count >= 3 else { return nil }
+        let values = Array(args.dropFirst(2))
+        if values.count == 1, values[0].lowercased() == "empty",
+           args[0] == "-setdnsservers" || args[0] == "-setsearchdomains" { return [] }
+        switch args[0] {
+        case "-setdnsservers": return dnsProposal(values).map { [$0] }
+        case "-setsearchdomains": return domainProposal(values).map { [$0] }
+        default: return nil
+        }
+    }
+
+    private static func routeTarget(_ value: String, ipv6: Bool) -> String? {
+        if value == "default" { return ipv6 ? "::/0" : "0.0.0.0/0" }
+        guard let range = try? IPAddressRange(value) else { return nil }
+        return range.stringRepresentation
+    }
+
+    private static func convertIPRoute(_ args: [String]) -> [NativeSettingProposal]? {
+        var rest = args[...]
+        var ipv6 = false
+        while let first = rest.first, first.hasPrefix("-") {
+            if first == "-6" { ipv6 = true }
+            guard ["-4", "-6", "-d", "-detail"].contains(first) else { return nil }
+            rest = rest.dropFirst()
+        }
+        guard let object = rest.first, object == "route" || object == "r" else { return nil }
+        rest = rest.dropFirst()
+        guard let verb = rest.first else { return nil }
+        rest = rest.dropFirst()
+        if ["del", "delete"].contains(verb) { return [] }
+        guard ["add", "replace", "append"].contains(verb), let target = rest.first,
+              let cidr = routeTarget(target, ipv6: ipv6) else { return nil }
+        let tail = Array(rest.dropFirst())
+        guard tail == ["dev", "%i"] || (tail.count == 4 && tail[0...1] == ["dev", "%i"] && tail[2] == "metric"
+            && UInt32(tail[3]) != nil) else { return nil }
+        return [.route(cidr)]
+    }
+
+    private static func convertRoute(_ args: [String]) -> [NativeSettingProposal]? {
+        var rest = args[...]
+        var ipv6 = false
+        while let first = rest.first, ["-n", "-q"].contains(first) {
+            rest = rest.dropFirst()
+        }
+        guard let verb = rest.first else { return nil }
+        rest = rest.dropFirst()
+        if ["delete", "del"].contains(verb) { return [] }
+        guard verb == "add" else { return nil }
+        while let first = rest.first, ["-net", "-inet", "-inet6"].contains(first) {
+            if first == "-inet6" { ipv6 = true }
+            rest = rest.dropFirst()
+        }
+        guard let target = rest.first, let cidr = routeTarget(target, ipv6: ipv6) else { return nil }
+        let tail = Array(rest.dropFirst())
+        guard tail == ["-interface", "%i"] || tail == ["dev", "%i"] else { return nil }
+        return [.route(cidr)]
+    }
+
+    // MARK: Linux-only detection
+
+    /// Looks at the first word of every command-like chunk, however the line is built.
+    private static func linuxTool(in text: String) -> String? {
+        let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
+        for chunk in text.split(whereSeparator: { separators.contains($0) }) {
+            guard var parts = words(String(chunk).replacingOccurrences(of: "$(", with: " ")) else { continue }
+            while ["sudo", "env", "exec", "nohup"].contains(parts.first ?? "") { parts.removeFirst() }
+            guard let first = parts.first else { continue }
+            let tool = String(first.split(separator: "/").last ?? Substring(first))
+            if linuxTools.contains(tool) { return tool }
+            if tool == "wg", let sub = parts.dropFirst().first, wgLinuxSubcommands.contains(sub) { return "wg set" }
+        }
+        return nil
+    }
+}

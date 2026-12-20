@@ -44,7 +44,9 @@ private struct M114HardeningTests {
     @Test(arguments: ["Table", "FwMark", "SaveConfig", "PreUp", "PostUp", "PreDown", "PostDown"])
     func `unsupported settings warn`(_ key: String) throws {
         let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "\(key)=fixture").utf8))
-        #expect(parsed.diagnostics.contains { $0.severity == .warning && $0.message == "ignored: not supported on Apple platforms" })
+        #expect(parsed.diagnostics.contains {
+            $0.severity == .warning && [.unsupportedSetting, .ignoredHook].contains($0.code) && $0.line != nil && !$0.message.isEmpty
+        })
     }
 
     @Test

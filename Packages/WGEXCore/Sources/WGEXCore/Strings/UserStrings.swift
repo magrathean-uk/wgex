@@ -98,12 +98,13 @@ public enum UserStrings {
     }
 
     package static let diagnosticCatalogue: [ConfigDiagnostic.Code: String] = [
-        .unsupportedSetting: "ignored: not supported on Apple platforms",
+        .unsupportedSetting: "This setting is not used by WGEX and was ignored. Nothing else is needed for the tunnel to work.",
         .invalidDNS: "DNS must contain literal resolver addresses or valid search domains.",
         .invalidKeepalive: "PersistentKeepalive must be off or a whole number from 0 to 65535.",
         .unknownKey: "This setting is not recognised and cannot be applied.",
-        .ignoredHook: "ignored: not supported on Apple platforms",
-        .amneziaField: "AmneziaWG settings are incompatible with WireGuard and cannot be imported.",
+        .ignoredHook: "This hook line was not run. WGEX never runs PreUp, PostUp, PreDown or PostDown commands on import. Use WGEX's own DNS, AllowedIPs and exclusion settings instead.",
+        .amneziaField: "This is an AmneziaWG configuration. WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead.",
+        .missingDNS: "No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver.",
         .duplicateKey: "This setting appears more than once. Keep one value before importing.",
         .duplicatePeer: "Peers must have unique public keys. Remove the duplicate peer.",
         .invalidCIDR: "The address or prefix is invalid. IPv4 prefixes must be 0 to 32 and IPv6 prefixes 0 to 128.",

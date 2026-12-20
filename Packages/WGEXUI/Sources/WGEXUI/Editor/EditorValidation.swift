@@ -64,6 +64,7 @@ public extension ProfileEditorModel {
         .ipv6PolicyRequired: [.ipv6Policy], .limitExceeded: [.name, .addresses, .dns, .peers],
         .controlCharacter: [.name, .searchDomains, .dnsPolicy], .invalidEndpoint: [.peers, .transport],
         .keepaliveClampedByCarrier: [.peers, .transport], .exclusionPortEphemeral: [.exclusions],
+        .missingDNS: [.dns],
     ]
 }
 

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import Testing
+import WGEXCore
+
+private struct HookClassifierTests {
+    struct Vector: Sendable {
+        let text: String
+        let category: HookCategory
+        let proposals: [NativeSettingProposal]
+        var tool: String?
+    }
+
+    static let vectors: [Vector] = [
+        Vector(text: "resolvectl dns %i 10.77.0.1 10.77.0.53", category: .convertible, proposals: [.dnsServers(["10.77.0.1", "10.77.0.53"])]),
+        Vector(text: "resolvectl domain %i corp.example", category: .convertible, proposals: [.searchDomains(["corp.example"])]),
+        Vector(text: "echo \"nameserver 10.77.0.1\" | resolvconf -a %i -m 0 -x", category: .convertible, proposals: [.dnsServers(["10.77.0.1"])]),
+        Vector(text: "networksetup -setdnsservers Wi-Fi 10.77.0.1", category: .convertible, proposals: [.dnsServers(["10.77.0.1"])]),
+        Vector(text: "ip route add 10.88.0.0/16 dev %i", category: .convertible, proposals: [.route("10.88.0.0/16")]),
+        Vector(text: "ip -6 route add fd77:88::/48 dev %i", category: .convertible, proposals: [.route("fd77:88::/48")]),
+        Vector(text: "route add -net 10.88.0.0/16 -interface %i", category: .convertible, proposals: [.route("10.88.0.0/16")]),
+        Vector(text: "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", category: .convertible,
+               proposals: [.dnsServers(["10.77.0.1"]), .route("10.88.0.0/16")]),
+        Vector(text: "resolvconf -d %i", category: .convertible, proposals: []),
+        Vector(text: "ip route del 10.88.0.0/16 dev %i", category: .convertible, proposals: []),
+        Vector(text: "iptables -A FORWARD -i %i -j ACCEPT", category: .linuxOnly, proposals: [], tool: "iptables"),
+        Vector(text: "ip6tables -t nat -A POSTROUTING -j MASQUERADE", category: .linuxOnly, proposals: [], tool: "ip6tables"),
+        Vector(text: "nft add rule inet filter forward accept", category: .linuxOnly, proposals: [], tool: "nft"),
+        Vector(text: "sysctl -w net.ipv4.ip_forward=1", category: .linuxOnly, proposals: [], tool: "sysctl"),
+        Vector(text: "wg set %i peer abc allowed-ips 10.0.0.0/8", category: .linuxOnly, proposals: [], tool: "wg set"),
+        Vector(text: "sudo /usr/sbin/iptables -A INPUT -j DROP", category: .linuxOnly, proposals: [], tool: "iptables"),
+        Vector(text: "ip rule add fwmark 51820 table 51820", category: .linuxOnly, proposals: [], tool: "ip"),
+        // A convertible command mixed with a Linux-only one is not convertible.
+        Vector(text: "iptables -A FORWARD -j ACCEPT; resolvectl dns %i 10.77.0.1", category: .linuxOnly, proposals: [], tool: "iptables"),
+        // Route via a gateway or another interface is not the tunnel's own route.
+        Vector(text: "ip route add 10.88.0.0/16 via 192.0.2.1", category: .linuxOnly, proposals: [], tool: "ip"),
+        Vector(text: "echo started > /tmp/wgex-fixture.log", category: .notConvertible, proposals: []),
+        Vector(text: "curl -fsS https://example.test/up", category: .notConvertible, proposals: []),
+        Vector(text: "/usr/local/bin/notify-admin --tunnel %i", category: .notConvertible, proposals: []),
+        Vector(text: "resolvectl dns %i $(cat /tmp/dns)", category: .linuxOnly, proposals: [], tool: "resolvectl"),
+        Vector(text: "networksetup -setwebproxy Wi-Fi 192.0.2.1 8080", category: .notConvertible, proposals: []),
+        Vector(text: "networksetup -setdnsservers Wi-Fi not-an-address", category: .notConvertible, proposals: []),
+    ]
+
+    @Test(arguments: vectors)
+    func `classifies each hook line`(vector: Vector) {
+        let result = HookClassifier.classify(vector.text)
+        #expect(result.category == vector.category)
+        #expect(result.proposals == vector.proposals)
+        #expect(result.tool == vector.tool)
+    }
+
+    @Test
+    func `classification is attached to the diagnostic with plain English advice`() throws {
+        let interface = "PostUp = resolvectl dns %i 10.77.0.1\nPostUp = iptables -A FORWARD -j ACCEPT\nPostUp = notify-admin"
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8))
+        let hooks = parsed.diagnostics.filter { $0.code == .ignoredHook }
+        #expect(hooks.map { $0.hook?.category } == [.convertible, .linuxOnly, .notConvertible])
+        #expect(hooks[0].hook?.proposals == [.dnsServers(["10.77.0.1"])])
+        #expect(hooks[0].message.contains("10.77.0.1"))
+        #expect(hooks[1].message.contains("iptables") && hooks[1].message.contains("macOS"))
+        #expect(hooks[2].message.contains("did not run it"))
+        #expect(hooks.allSatisfy { $0.severity == .warning && $0.line != nil && !$0.message.contains("Apple") })
+        // Diagnostics carry no command text.
+        #expect(!hooks[2].message.contains("notify-admin"))
+    }
+
+    @Test
+    func `consent hash is stable, order-aware and changes with the text`() throws {
+        let a = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = one\nPreDown = two").utf8)).profile
+        let b = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PreDown = two\nPostUp = one").utf8)).profile
+        let c = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = one\nPreDown = twp").utf8)).profile
+        let none = try parseWgQuick(Array(CodecFixtures.minimal().utf8)).profile
+        let hash = try #require(a.hooksConsentHash)
+        #expect(hash.count == 64 && hash.allSatisfy { $0.isHexDigit })
+        #expect(a.hooksConsentHash == b.hooksConsentHash) // directive order across phases does not matter
+        #expect(a.hooksConsentHash != c.hooksConsentHash)
+        #expect(none.hooksConsentHash == nil)
+        #expect(a.hooks[0].textHash != a.hooks[1].textHash)
+        // Survives encoding and an imported copy.
+        let decoded = try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(a))
+        #expect(decoded.hooksConsentHash == hash)
+        #expect(a.importedCopy(id: UUID(), macOptions: a.macOptions).hooksConsentHash == hash)
+    }
+
+    @Test
+    func `documents without hooks or the no-routes flag still decode`() throws {
+        let profile = try parseWgQuick(Array(CodecFixtures.minimal().utf8)).profile
+        var object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(profile)) as? [String: Any])
+        object["hooks"] = nil
+        var interface = try #require(object["interface"] as? [String: Any])
+        interface["installsNoRoutes"] = nil
+        object["interface"] = interface
+        let decoded = try JSONDecoder().decode(TunnelProfile.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(decoded.hooks.isEmpty)
+        #expect(!decoded.interface.installsNoRoutes)
+    }
+}

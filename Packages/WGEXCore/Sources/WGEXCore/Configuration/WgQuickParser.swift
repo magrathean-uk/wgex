@@ -70,7 +70,9 @@ private struct WgQuickParser {
     private var diagnostics: [ConfigDiagnostic] = []
     private var replacements: [(Range<Int>, String)] = []
     private var publicKeyRanges: [Range<Int>] = []
-    private var ignoredValueRanges: [Range<Int>] = []
+    private var hookFields: [(phase: HookPhase, field: Field)] = []
+    private var tableOff = false
+    private var sawDNS = false
     private var references: [SecretRef: Range<Int>] = [:]
     private var secretCount = 0
     private var allowedCount = 0
@@ -101,6 +103,8 @@ private struct WgQuickParser {
         let privateBytes = try SecretBytes(copying: storage, range: 0 ..< 32)
         profile.interface.publicKey = try PrivateKey(bytes: consume privateBytes).publicKey()
         try readInterface(interface, into: &profile)
+        profile.interface.installsNoRoutes = tableOff
+        readHooks(into: &profile)
         try readExclusions(into: &profile)
         var seen = Set<PublicKey>()
         for peer in peers {
@@ -114,6 +118,9 @@ private struct WgQuickParser {
             diagnostics.append(ConfigDiagnostic(severity: .error, code: .invalidMTU, line: interface.fields["mtu"]?.line))
         }
         guard !diagnostics.contains(where: { $0.severity == .error }) else { throw ConfigParseError.diagnostics(diagnostics) }
+        if !sawDNS {
+            diagnostics.append(ConfigDiagnostic(severity: .warning, code: .missingDNS, line: interface.line))
+        }
         let original = redactedOriginal()
         profile.original = original
         let review = profile.validate()
@@ -179,11 +186,11 @@ private struct WgQuickParser {
         guard keyRange.count <= 19 else { throw failure(.unknownKey, line: line) }
         let key = text(keyRange).lowercased()
         let valueRange = trim(equals + 1 ..< range.upperBound)
+        if let canonical = Self.amneziaKeys[key] {
+            throw refuseVariant(.amneziaWG, key: canonical, line: line)
+        }
         if current == 0, ["table", "fwmark", "saveconfig", "preup", "postup", "predown", "postdown"].contains(key) {
-            let hook = ["preup", "postup", "predown", "postdown"].contains(key)
-            diagnostics.append(ConfigDiagnostic(severity: .warning, code: hook ? .ignoredHook : .unsupportedSetting, line: line))
-            // Include inline comments: they may still be part of a command credential.
-            ignoredValueRanges.append(equals + 1 ..< contentEnd)
+            scanIgnorable(key, value: valueRange, line: line)
             return
         }
         if !["privatekey", "presharedkey", "publickey"].contains(key),
@@ -204,6 +211,7 @@ private struct WgQuickParser {
         }
         if current == 0 {
             if ["address", "dns"].contains(key) {
+                if key == "dns" { sawDNS = true }
                 interface?.lists[key, default: []].append(field)
             } else {
                 guard interface?.fields.updateValue(field, forKey: key) == nil else { throw failure(.duplicateKey, line: field.line) }
@@ -216,10 +224,67 @@ private struct WgQuickParser {
         }
     }
 
-    private func validateKey(_ key: String, line: Int) throws {
-        if ["jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4"].contains(key) {
-            throw failure(.amneziaField, line: line)
+    /// AmneziaWG obfuscation keys (and later revisions: S3/S4, I1-I5, J1-J3, ITime).
+    private static let amneziaKeys: [String: String] = Dictionary(uniqueKeysWithValues:
+        ["Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4", "I1", "I2", "I3", "I4", "I5",
+         "J1", "J2", "J3", "ITime"].map { ($0.lowercased(), $0) })
+
+    private func refuseVariant(_ variant: ConfigDiagnostic.Variant, key: String, line: Int) -> ConfigParseError {
+        .diagnostics([ConfigDiagnostic(
+            severity: .error, code: .amneziaField, line: line,
+            message: ImportMessages.variant(variant, key: key), variant: variant,
+        )])
+    }
+
+    private mutating func scanIgnorable(_ key: String, value: Range<Int>, line: Int) {
+        if let phase = HookPhase(key: key) {
+            hookFields.append((phase, Field(range: value, line: line)))
+            return
         }
+        switch key {
+        case "table":
+            let setting = text(value).lowercased()
+            if setting == "off" { tableOff = true }
+            else if setting == "auto" { tableOff = false }
+            else { diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.tableValue)) }
+        case "fwmark":
+            diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.fwMark))
+        default:
+            diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.saveConfig))
+        }
+    }
+
+    private mutating func readHooks(into profile: inout TunnelProfile) {
+        for (phase, field) in hookFields {
+            let bytes = raw[field.range]
+            let none = HookClassification(category: .notConvertible)
+            guard !bytes.isEmpty else {
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning, code: .ignoredHook, line: field.line, message: ImportMessages.emptyHook, hook: none,
+                    hookOutcome: .removedEmpty,
+                ))
+                continue
+            }
+            if PublicFieldSafety.containsKey(bytes) {
+                profile.hooks.append(HookLine(phase: phase, text: "", retained: false, line: field.line, classification: none))
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning, code: .ignoredHook, line: field.line,
+                    message: ImportMessages.hookNotRetained, hook: none,
+                    hookOutcome: .removedKeyMaterial,
+                ))
+                continue
+            }
+            let value = text(field.range)
+            let classification = HookClassifier.classify(value)
+            profile.hooks.append(HookLine(phase: phase, text: value, line: field.line, classification: classification))
+            diagnostics.append(ConfigDiagnostic(
+                severity: .warning, code: .ignoredHook, line: field.line, message: ImportMessages.hook(classification),
+                hook: classification, hookOutcome: .retained,
+            ))
+        }
+    }
+
+    private func validateKey(_ key: String, line: Int) throws {
         let keys = current == 0 ? ["privatekey", "listenport", "address", "dns", "mtu"] :
             ["publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"]
         guard current >= 0, keys.contains(key) else { throw failure(.unknownKey, line: line) }
@@ -237,7 +302,7 @@ private struct WgQuickParser {
             guard interface != nil else { throw failure(.unknownKey, line: line) }
             guard peers.count < limits.maximumPeers else { throw failure(.limitExceeded, line: line) }
             peers.append(Section(line: line)); current = 1
-        case "[device]": throw failure(.amneziaField, line: line)
+        case "[device]": throw refuseVariant(.amneziaWG, key: "[Device]", line: line)
         default: throw failure(.unknownKey, line: line)
         }
     }
@@ -382,6 +447,6 @@ private extension WgQuickParser {
     }
 
     private func redactedOriginal() -> OriginalText {
-        OriginalText(redacting: raw, secrets: replacements, publicKeys: publicKeyRanges, ignoredValues: ignoredValueRanges)
+        OriginalText(redacting: raw, secrets: replacements, publicKeys: publicKeyRanges)
     }
 }

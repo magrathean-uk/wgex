@@ -9,6 +9,7 @@ package profile
 
 import (
 	"crypto/ecdh"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -84,13 +85,20 @@ type parser struct {
 	diagnostics     []Diagnostic
 	replacements    []replacement
 	publicKeySpans  []span
-	ignoredSpans    []span
+	hookFields      []hookField
+	tableOff        bool
+	sawDNS          bool
 	references      map[SecretRef]int
 	secretCount     int
 	allowedCount    int
 	literalMarkers  map[string]bool
 	exclusionFields []pfield
 	storage         []byte
+}
+
+type hookField struct {
+	phase HookPhase
+	field pfield
 }
 
 func parse(raw []byte, name string, limits Limits) (_ *Configuration, err error) {
@@ -145,6 +153,8 @@ func (p *parser) run(name string) (*Configuration, error) {
 	if err := p.readInterface(&profile); err != nil {
 		return nil, err
 	}
+	profile.Interface.InstallsNoRoutes = p.tableOff
+	p.readHooks(&profile)
 	if err := p.readExclusions(&profile); err != nil {
 		return nil, err
 	}
@@ -168,7 +178,10 @@ func (p *parser) run(name string) (*Configuration, error) {
 			return nil, &ParseError{Diagnostics: p.diagnostics}
 		}
 	}
-	original := redactOriginal(p.raw, p.replacements, p.publicKeySpans, p.ignoredSpans)
+	if !p.sawDNS {
+		p.diagnostics = append(p.diagnostics, newDiagnostic(SeverityWarning, CodeMissingDNS, p.iface.line, ""))
+	}
+	original := redactOriginal(p.raw, p.replacements, p.publicKeySpans, nil)
 	profile.Original = &original
 	review := profile.Validate(false, nil)
 	secrets, err := NewSecrets(p.storage, p.references)
@@ -284,7 +297,74 @@ func (p *parser) scan() error {
 
 var ignoredInterfaceKeys = map[string]bool{"table": true, "fwmark": true, "saveconfig": true, "preup": true, "postup": true, "predown": true, "postdown": true}
 var hookKeys = map[string]bool{"preup": true, "postup": true, "predown": true, "postdown": true}
-var amneziaKeys = map[string]bool{"jc": true, "jmin": true, "jmax": true, "s1": true, "s2": true, "h1": true, "h2": true, "h3": true, "h4": true}
+
+// amneziaKeys maps lower-case AmneziaWG keys (including S3/S4, I1-I5, J1-J3, ITime) to their canonical spelling.
+var amneziaKeys = func() map[string]string {
+	m := map[string]string{}
+	for _, k := range []string{"Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4", "I1", "I2", "I3", "I4", "I5", "J1", "J2", "J3", "ITime"} {
+		m[strings.ToLower(k)] = k
+	}
+	return m
+}()
+
+func refuseVariant(v Variant, key string, line int) *ParseError {
+	d := newDiagnostic(SeverityError, CodeAmneziaField, line, fmt.Sprintf(MsgVariantFormat, v.DisplayName(), key))
+	d.Variant = v
+	return &ParseError{Diagnostics: []Diagnostic{d}}
+}
+
+func (p *parser) scanIgnorable(key string, f pfield) {
+	if phase, ok := hookPhaseForKey(key); ok {
+		p.hookFields = append(p.hookFields, hookField{phase, f})
+		return
+	}
+	warn := func(msg string) {
+		p.diagnostics = append(p.diagnostics, newDiagnostic(SeverityWarning, CodeUnsupportedSetting, f.line, msg))
+	}
+	switch key {
+	case "table":
+		switch strings.ToLower(p.text(f.lo, f.hi)) {
+		case "off":
+			p.tableOff = true
+		case "auto":
+			p.tableOff = false
+		default:
+			warn(MsgTableValue)
+		}
+	case "fwmark":
+		warn(MsgFwMark)
+	default:
+		warn(MsgSaveConfig)
+	}
+}
+
+func (p *parser) readHooks(profile *Profile) {
+	none := HookClassification{Category: HookNotConvertible}
+	add := func(f pfield, msg string, c HookClassification, o HookOutcome) {
+		cc := c
+		d := newDiagnostic(SeverityWarning, CodeIgnoredHook, f.line, msg)
+		d.Hook = &cc
+		d.HookOutcome = o
+		p.diagnostics = append(p.diagnostics, d)
+	}
+	for _, h := range p.hookFields {
+		f := h.field
+		if f.hi <= f.lo {
+			add(f, MsgEmptyHook, none, HookRemovedEmpty)
+			continue
+		}
+		if ContainsKeyShape(p.raw[f.lo:f.hi]) {
+			profile.Hooks = append(profile.Hooks, HookLine{Phase: h.phase, Line: f.line, Classification: none})
+			add(f, MsgHookNotKept, none, HookRemovedKeyMaterial)
+			continue
+		}
+		value := p.text(f.lo, f.hi)
+		c := ClassifyHook(value)
+		profile.Hooks = append(profile.Hooks, HookLine{Phase: h.phase, Text: value, Retained: true, Line: f.line, Classification: c})
+		add(f, hookMessage(c), c, HookRetained)
+	}
+}
+
 var interfaceKeys = map[string]bool{"privatekey": true, "listenport": true, "address": true, "dns": true, "mtu": true}
 var peerKeys = map[string]bool{"publickey": true, "presharedkey": true, "allowedips": true, "endpoint": true, "persistentkeepalive": true}
 
@@ -302,21 +382,15 @@ func (p *parser) scanLine(lo, hi, contentEnd, line int) error {
 	}
 	key := strings.ToLower(p.text(klo, khi))
 	vlo, vhi := p.trim(equals+1, hi)
+	if canonical, ok := amneziaKeys[key]; ok {
+		return refuseVariant(VariantAmneziaWG, canonical, line)
+	}
 	if p.current == 0 && ignoredInterfaceKeys[key] {
-		code := CodeUnsupportedSetting
-		if hookKeys[key] {
-			code = CodeIgnoredHook
-		}
-		p.diagnostics = append(p.diagnostics, newDiagnostic(SeverityWarning, code, line, ""))
-		// Inline comments are included: they may still be part of a command credential.
-		p.ignoredSpans = append(p.ignoredSpans, span{equals + 1, contentEnd})
+		p.scanIgnorable(key, pfield{vlo, vhi, line})
 		return nil
 	}
 	if key != "privatekey" && key != "presharedkey" && key != "publickey" && ContainsKeyShape(p.raw[vlo:vhi]) {
 		return publicFieldFailure(line)
-	}
-	if amneziaKeys[key] {
-		return failure(CodeAmneziaField, line)
 	}
 	valid := peerKeys
 	if p.current == 0 {
@@ -344,6 +418,9 @@ func (p *parser) store(f pfield, key string) error {
 	s := p.iface
 	if p.current == 1 {
 		s = p.peers[len(p.peers)-1]
+	}
+	if p.current == 0 && key == "dns" {
+		p.sawDNS = true
 	}
 	if (p.current == 0 && (key == "address" || key == "dns")) || (p.current == 1 && key == "allowedips") {
 		s.lists[key] = append(s.lists[key], f)
@@ -377,7 +454,7 @@ func (p *parser) beginSection(lo, hi, line int) error {
 		p.peers = append(p.peers, newPSection(line))
 		p.current = 1
 	case "[device]":
-		return failure(CodeAmneziaField, line)
+		return refuseVariant(VariantAmneziaWG, "[Device]", line)
 	default:
 		return failure(CodeUnknownKey, line)
 	}

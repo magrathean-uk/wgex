@@ -39,9 +39,10 @@ const (
 	CodeCarrierRequiresSinglePeer Code = "carrierRequiresSinglePeer"
 	CodeKeepaliveClampedByCarrier Code = "keepaliveClampedByCarrier"
 	CodeExclusionPortEphemeral    Code = "exclusionPortEphemeral"
+	CodeMissingDNS                Code = "missingDNS"
 )
 
-// Fixed en-GB copy; messages never include input text.
+// Fixed English copy; messages never include input text.
 const (
 	MsgSecretInPublicField     = "A public field contains key material. Remove it before saving or importing."
 	MsgSystemDNSWarning        = "DNS queries may leave the tunnel when the system resolver is used."
@@ -58,12 +59,13 @@ const (
 )
 
 var diagnosticCatalogue = map[Code]string{
-	CodeUnsupportedSetting:        "ignored: not supported on Apple platforms",
+	CodeUnsupportedSetting:        "This setting is not used by WGEX and was ignored. Nothing else is needed for the tunnel to work.",
 	CodeInvalidDNS:                "DNS must contain literal resolver addresses or valid search domains.",
 	CodeInvalidKeepalive:          "PersistentKeepalive must be off or a whole number from 0 to 65535.",
 	CodeUnknownKey:                "This setting is not recognised and cannot be applied.",
-	CodeIgnoredHook:               "ignored: not supported on Apple platforms",
-	CodeAmneziaField:              "AmneziaWG settings are incompatible with WireGuard and cannot be imported.",
+	CodeIgnoredHook:               "This hook line was not run. WGEX never runs PreUp, PostUp, PreDown or PostDown commands on import. Use WGEX's own DNS, AllowedIPs and exclusion settings instead.",
+	CodeAmneziaField:              "This is an AmneziaWG configuration. WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead.",
+	CodeMissingDNS:                "No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver.",
 	CodeDuplicateKey:              "This setting appears more than once. Keep one value before importing.",
 	CodeDuplicatePeer:             "Peers must have unique public keys. Remove the duplicate peer.",
 	CodeInvalidCIDR:               "The address or prefix is invalid. IPv4 prefixes must be 0 to 32 and IPv6 prefixes 0 to 128.",
@@ -71,7 +73,7 @@ var diagnosticCatalogue = map[Code]string{
 	CodeInvalidEndpoint:           "The endpoint is invalid. Use a hostname or IP address with a port; bracket IPv6 addresses.",
 	CodeExclusionPortEphemeral:    MsgExclusionPortEphemeral,
 	CodeInvalidPort:               "The port must be between 1 and 65535.",
-	CodeInvalidMTU:                "The MTU must be 1280 to 1500 on Apple platforms to support IPv6 and fit the tunnel interface.",
+	CodeInvalidMTU:                "The MTU must be 1280 to 1500 to support IPv6 and fit the tunnel interface.",
 	CodeLimitExceeded:             "This configuration exceeds a supported limit. Reduce its size before importing.",
 	CodeControlCharacter:          "Control characters are not allowed in configuration fields. Remove them before importing.",
 	CodeDNSOutsideAllowedIPs:      "DNS traffic to a configured resolver may leave outside the tunnel because its address is outside AllowedIPs.",
@@ -97,13 +99,59 @@ type Diagnostic struct {
 	Code     Code
 	Line     int
 	Message  string
+	// Hook is set for CodeIgnoredHook diagnostics: how the line was classified and what could replace it.
+	Hook *HookClassification
+	// HookOutcome is set for CodeIgnoredHook diagnostics: whether the line's text was stored.
+	HookOutcome HookOutcome
+	// Variant is set when the file is refused because it belongs to a non-standard variant ("AmneziaWG").
+	Variant Variant
+}
+
+// HookOutcome says what happened to a hook line's text on import.
+type HookOutcome string
+
+const (
+	// HookRetained: stored verbatim in Profile.Hooks; never run.
+	HookRetained HookOutcome = "retained"
+	// HookRemovedKeyMaterial: not stored because the value contained key-shaped material.
+	HookRemovedKeyMaterial HookOutcome = "removedKeyMaterial"
+	// HookRemovedEmpty: not stored because the directive had no command.
+	HookRemovedEmpty HookOutcome = "removedEmpty"
+)
+
+// HookRetained reports whether a hook diagnostic's text was stored. An unset outcome reads as retained.
+func (d Diagnostic) HookRetained() bool {
+	return d.HookOutcome == "" || d.HookOutcome == HookRetained
+}
+
+// Variant names a non-standard WireGuard variant that is refused.
+type Variant string
+
+const VariantAmneziaWG Variant = "amneziaWG"
+
+// DisplayName is the variant's user-facing name.
+func (v Variant) DisplayName() string {
+	if v == VariantAmneziaWG {
+		return "AmneziaWG"
+	}
+	return string(v)
 }
 
 func newDiagnostic(s Severity, c Code, line int, message string) Diagnostic {
 	if message == "" {
 		message = DiagnosticMessage(c)
 	}
-	return Diagnostic{s, c, line, message}
+	return Diagnostic{Severity: s, Code: c, Line: line, Message: message}
+}
+
+// UnsupportedVariant is ConfigParseError.unsupportedVariant: the refused variant, or "".
+func (e *ParseError) UnsupportedVariant() Variant {
+	for _, d := range e.Diagnostics {
+		if d.Variant != "" {
+			return d.Variant
+		}
+	}
+	return ""
 }
 
 // ParseError is ConfigParseError: either invalid UTF-8 or diagnostics. It carries codes, lines and fixed copy only.
