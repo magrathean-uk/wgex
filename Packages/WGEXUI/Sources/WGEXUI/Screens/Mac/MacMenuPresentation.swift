@@ -4,6 +4,43 @@
     import Foundation
     import WGEXCore
 
+    /// What the status item shows, from the verdict and clock alone: the mark, the first menu line and the tooltip.
+    /// It never builds the profile rows, so a status or clock change with the menu closed costs a few strings.
+    public struct MacStatusSummary: Equatable {
+        public let verdict: ProtectionVerdict
+        public let icon: MenuBarIconState
+        /// The menu's first line; also the accessibility label.
+        public let title: String
+        /// The title, plus the report's age when only an old report is left.
+        public let toolTip: String
+
+        public init(model: MacShellModel) {
+            let presentation = model.presentation
+            let verdict = presentation.verdict
+            let state = model.tunnelState
+            let word = state.word(now: model.now)
+            self.verdict = verdict
+            // The mark follows the same state as the word, so "Inactive" never shows the unprotected slash.
+            icon = switch state {
+            case .active: .verified
+            case .activating: .pending
+            case .reconnecting: .reconnecting
+            case .inactive: .idle
+            case .blocked: .blocked
+            case .signInWindow: .paused
+            case .notProtected: .unprotected
+            case .unknown: .unknown
+            case .other: verdict.menuBarIcon
+            }
+            if verdict == .stale, let reported = model.lastReceivedReportAt {
+                title = MacStrings.menuStatusLastReport(word, age: UIFormat.ago(reported, now: model.now))
+            } else {
+                title = MacStrings.menuStatus(word)
+            }
+            toolTip = verdict == .stale ? title + "\n" + presentation.secondary : title
+        }
+    }
+
     /// Plain menu rows, with stable identities so AppKit can update an open menu in place.
     public struct MacMenuPresentation {
         public enum Command: Equatable {
@@ -28,13 +65,14 @@
         public private(set) var rows: [Row] = []
 
         public init(model: MacShellModel) {
-            let verdict = model.presentation.verdict
+            let summary = MacStatusSummary(model: model)
+            let verdict = summary.verdict
             let unknown = verdict == .unknown || verdict == .stale
             let state = model.tunnelState.word(now: model.now)
-            rows.append(Row(id: "status", title: MacStrings.menuStatus(state)))
+            rows.append(Row(id: "status", title: summary.title))
             // M04-T34: an armed cutover trial is shown, so a row click is not mistaken for an ordinary disconnect.
             if !unknown, case let .armed(deadline) = model.status.cutover {
-                rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline)))
+                rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline), help: MacStrings.menuCutoverTrialHelp))
             }
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
             if unknown {

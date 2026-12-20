@@ -55,6 +55,20 @@ public nonisolated extension ProtectionVerdict {
         }
     }
 
+    /// The menu-bar mark for this verdict. Stale evidence shares the unknown mark; the tooltip and the first menu line carry its age.
+    var menuBarIcon: MenuBarIconState {
+        switch self {
+        case .protected: .verified
+        case .connecting: .pending
+        case .reasserting: .reconnecting
+        case .inactive, .unsupported: .idle
+        case .unprotected: .unprotected
+        case .blocked: .blocked
+        case .captiveWindow: .paused
+        case .unknown, .stale: .unknown
+        }
+    }
+
     /// Colour token; stale and unknown are never protection colours.
     var colour: StateColor {
         switch self {
@@ -64,4 +78,24 @@ public nonisolated extension ProtectionVerdict {
         case .connecting, .reasserting, .inactive, .unsupported, .unknown, .stale: .unknown
         }
     }
+}
+
+/// The distinct menu-bar marks. Each keeps the S-shaped tunnel and differs in the middle swelling.
+public nonisolated enum MenuBarIconState: String, CaseIterable, Sendable {
+    /// Solid centre with a keyhole: protection verified.
+    case verified
+    /// Interrupted centre: being established.
+    case pending
+    /// Return arrow: re-establishing.
+    case reconnecting
+    /// Open outline: no session.
+    case idle
+    /// Open outline struck through: traffic leaves outside the tunnel.
+    case unprotected
+    /// Solid centre with an exclamation mark: traffic is blocked.
+    case blocked
+    /// Clock face: protection paused for a sign-in window.
+    case paused
+    /// Solid centre with a question mark: not known, or only an old report.
+    case unknown
 }

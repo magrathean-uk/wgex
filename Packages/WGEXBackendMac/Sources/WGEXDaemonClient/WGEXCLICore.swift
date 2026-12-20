@@ -85,7 +85,11 @@ public struct WGEXCLICore: Sendable {
         guard let id = UUID(uuidString: argument) else { return usage(json: json) }
         // No Keychain in the CLI. The daemon may use stored secrets or ask the running app.
         _ = try await client.request(.startIntent(profileID: id, transport: nil, hasSecrets: false))
-        return render(["result": "started"], json: json, text: "started\n")
+        // The request was accepted; nothing here says the tunnel is up or protecting. JSON keeps its established result.
+        return render(
+            ["result": "started"], json: json,
+            text: "start requested; protection is not verified yet. Run wgex status to see the phase and protection.\n",
+        )
     }
 
     /// `wgex on-demand <UUID> on|off`; no Keychain in the CLI: arming uses daemon-stored secrets or the app's handoff.
@@ -258,6 +262,11 @@ public struct WGEXCLICore: Sendable {
                 + "Exit codes: 0 done; 1 daemon unavailable; 2 usage; 4 authorisation refused;\n"
                 + "  10 uninstall declined; 19 uninstall cleanup step failed (names the step; rerun resumes);\n"
                 + "  20 uninstall result unknown (rerun)\n"
+                + "  12 protection or stop result unknown: the daemon did not confirm it. Run wgex status; once it answers,\n"
+                + "     repeat wgex down if the tunnel is still up\n"
+                + "  18 stop accepted but teardown incomplete: the tunnel is not confirmed down. Run wgex status,\n"
+                + "     and repeat wgex down until the phase is idle\n"
+                + "A start (up) acknowledgement is a request, not proof of protection; wgex status shows phase and protection.\n"
                 + "Secrets for up and cutover start, when absent from the daemon store:\n"
                 + "  owner: app secrets handoff; non-owner (including root): unauthorised (exit 4)\n"
                 + "  no app: secretsUnavailable (exit 3); silent app: timedOut (exit 8)\n",
