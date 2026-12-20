@@ -253,29 +253,28 @@ class OrderCheck(unittest.TestCase):
     def test_rollback_and_prerequisites_need_no_labels(self):
         self.assertEqual(self.problems(pack()), [])
 
-    def test_candidate_tag_match_passes_and_mismatch_fails(self):
-        tag = CS.helper_tag()
-        self.assertEqual(tag, "M04-rc13")
-        self.assertEqual(CS.tag_problems("build the tag %s here" % tag, tag), [])
-        self.assertEqual(CS.tag_problems("no tag", tag), [])
-        self.assertEqual(len(CS.tag_problems("build the tag M04-rc here", tag)), 1)
-        self.assertEqual(len(CS.tag_problems("old M04-rc2 and %s" % tag, tag)), 1)
-        self.assertEqual(len(CS.tag_problems("old product build M04-rc3", tag)), 1)
-        self.assertEqual(len(CS.tag_problems("path /x/M04-rc2/y", tag)), 1)
-        self.assertEqual(len(CS.tag_problems("x", None)), 1)
+    def test_the_pack_and_the_helper_name_no_candidate_tag(self):
+        self.assertFalse(CS.helper_names_a_tag(), "the candidate is a public SHA, not a tag")
+        self.assertEqual(CS.tag_problems("build the public SHA %s here" % ("a" * 40)), [])
+        self.assertEqual(CS.tag_problems("no tag"), [])
+        self.assertEqual(len(CS.tag_problems("old product build M04-rc13")), 1)
+        self.assertEqual(len(CS.tag_problems("build the tag M04-rc here")), 1)
+        self.assertEqual(len(CS.tag_problems("old M04-rc2 and M04-rc13")), 2)
+        self.assertEqual(len(CS.tag_problems("path /x/M04-rc2/y")), 1)
+        self.assertEqual(len(CS.tag_problems("x", helper_has_tag=True)), 1)
         self.assertIn("M04-rc2", self.problems(pack() + "\nbuild M04-rc2\n")[-1])
 
-    def test_candidate_tag_delimiters(self):
+    def test_tag_delimiters(self):
         for suffix in ("", " ", "`", "/", ".", ")", "\n"):
             with self.subTest(suffix=suffix):
-                self.assertEqual(CS.tag_problems("M04-rc6" + suffix, "M04-rc6"), [])
-                self.assertEqual(len(CS.tag_problems("M04-rc3" + suffix, "M04-rc6")), 1)
-        for text in ("M04-rc30", "M04-rc60", "M04-rc"):
+                self.assertEqual(len(CS.tag_problems("M04-rc3" + suffix)), 1)
+        for text in ("M04-rc30", "M04-rc"):
             with self.subTest(text=text):
-                self.assertEqual(len(CS.tag_problems(text, "M04-rc6")), 1)
+                self.assertEqual(len(CS.tag_problems(text)), 1)
         for suffix in ("x", "_notes", "-notes"):
             with self.subTest(suffix=suffix):
-                self.assertEqual(CS.tag_problems("M04-rc3" + suffix, "M04-rc6"), [])
+                self.assertEqual(CS.tag_problems("M04-rc3" + suffix), [])
+
 
 
 class CommandLine(unittest.TestCase):

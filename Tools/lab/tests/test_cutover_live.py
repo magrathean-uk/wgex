@@ -129,7 +129,8 @@ class ReportTests(unittest.TestCase):
         LIVE.write_report(self.directory, result(False))
         LIVE.write_report(self.directory, result(False))
         names = sorted(path.name for path in self.directory.iterdir())
-        self.assertEqual(names, ["README.md", "verdict-1.json", "verdict-2.json", "verdict.json"])
+        # The first attempt's verdict.json is replaced by the second; the replaced file is kept as history.
+        self.assertEqual(names, ["README.md", "verdict-1.json", "verdict-2.json", "verdict-superseded-1.json", "verdict.json"])
         self.assertEqual(json.loads((self.directory / "verdict.json").read_text())["attempt"], 2)
         self.assertIn("Not verified:", (self.directory / "README.md").read_text())
 

@@ -22,10 +22,17 @@ if ((${#removed[@]})); then
 fi
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
-# macOS can supply /var/.../ with a trailing slash. Use the physical path for
-# fixture state so checks against resolved output paths agree.
+# Prerequisites first, before anything is built or written: a missing tool, an old one or a scratch root that is not a physical
+# path stops here with the reason (Tools/lab/prereq.py). Python is the one thing this line cannot check for itself.
+command -v python3 >/dev/null 2>&1 || {
+  echo 'lab tests: python3 not found on PATH (Toolchain.lock [homebrew] python3); install it first' >&2
+  exit 3
+}
+# The suites compare resolved paths, and macOS can supply a /var/... symlink path with a trailing slash:
+# use the physical TMPDIR before the prerequisite check reads it.
 TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 export TMPDIR
+python3 -I -B Tools/lab/prereq.py --scope lab-scripts || exit 3
 # shellcheck source=Config/Scripts/lib.sh
 source "$root/Config/Scripts/lib.sh"
 configure_caches
@@ -47,6 +54,24 @@ foreign_pre="${foreign_src%%socket(PF_SYSTEM*}"
   exit 1
 }
 python3 -I -B Tools/lab/state.py publish-helpers
-python3 -I -B -m unittest discover -s Tools/lab/tests -p 'test_*.py'
-bash Tools/lab/tart/tests/run.sh
+# A suite counts only when it printed its own closing line: an interpreter error or a shell that stopped half way can leave
+# partial output and, through a pipeline or a wrapper, an exit status that looks fine.
+log="$(mktemp -d "$TMPDIR/wgex-lab-run.XXXXXX")"
+trap 'rm -rf "$log"' EXIT
+python3 -I -B -m unittest discover -s Tools/lab/tests -p 'test_*.py' 2>&1 | tee "$log/python.txt"
+python_summary="$(sed -n -E 's/^(Ran [0-9]+ tests? in .*)$/\1/p' "$log/python.txt" | tail -n 1)"
+# Some tests print after unittest's own summary (the verdict tool's stdout), so the verdict is the last OK/FAILED line.
+python_end="$(sed -n -E '/^(OK|FAILED)( |$)/p' "$log/python.txt" | tail -n 1)"
+[[ -n "$python_summary" && "$python_end" == OK* ]] || {
+  printf 'lab tests: the Python suite did not end with its OK line (final verdict line: %s)\n' "${python_end:-none}" >&2
+  exit 1
+}
+bash Tools/lab/tart/tests/run.sh 2>&1 | tee "$log/tart.txt"
+tart_end="$(tail -n 1 "$log/tart.txt")"
+[[ "$tart_end" =~ ^tests:\ ([0-9]+)\ passed,\ 0\ failed$ ]] || {
+  printf 'lab tests: the Tart suite did not end with its pass line (last line: %s)\n' "$tart_end" >&2
+  exit 1
+}
+# Expected cases and skips, as counted by the suites themselves; the issue evidence quotes this line.
+printf 'lab tests: python [%s; %s]; tart [%s passed]\n' "${python_summary%% in *}" "${python_end}" "${BASH_REMATCH[1]}"
 shellcheck Tools/lab/*.sh Tools/lab/tart/*.sh Tools/lab/tart/guest/*.sh Tools/lab/tart/tests/*.sh Tools/lab/lima/*.sh Tools/lab/update/*.sh Tools/lab/corpus/*.sh

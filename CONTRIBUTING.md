@@ -22,6 +22,74 @@ just testpeer -- --help   # the userspace WireGuard test peer (Tools/testpeer)
 `just doctor --redact` masks device identifiers, certificate holder names and
 the home directory, for pasting into evidence files.
 
+## Prerequisites and order
+
+The project is public so builders can check its claims; each builder brings their own Apple account, and the
+checks do not try to support every setup. They need only a public checkout: no `Config/Local.xcconfig`, no private
+report, no tag that is not in public Git and no `WGEX_*` variable (the test wrappers remove inherited ones).
+
+- **Host**: macOS 26 or 27, Apple silicon.
+- **Shell**: bash 3.2 or newer. The stock `/bin/bash` (3.2) is supported and is what the scripts are tested under;
+  `Toolchain.lock` `[shell]` holds the floor. Scripts expand a possibly empty array as `${a[@]+"${a[@]}"}`.
+- **Tools**: the versions in `Toolchain.lock` or newer (Python 3.15, Swift 6.4.2, ShellCheck, ripgrep; Go and XcodeGen for
+  builds). The Command Line Tools are enough for the docs, package-dependency, tooling and lab-script checks. Full
+  Xcode (the selected developer directory must not be `CommandLineTools`) is needed only to build the apps and run hosted tests.
+- **Scratch**: an existing, writable, physical (no symlink in the path; on macOS use `/private/tmp/...`, not `/tmp/...`)
+  directory outside the checkout with at least 2 GiB free, exported as `TMPDIR`. Nothing is read from it: a new empty one is correct.
+
+Check the host first; it runs no test and writes nothing, and it stops with the missing tool and the fix:
+
+```sh
+python3 -I -B Tools/lab/prereq.py            # docs, deps, tooling and lab-scripts scopes
+python3 -I -B Tools/lab/prereq.py --scope build   # adds full Xcode, Go and XcodeGen
+```
+
+Then, in this order on a fresh clone: `just docs-check`, `just check-package-deps`, `just tooling-selftest`,
+`just lab-scripts-test`. `just lab-scripts-test` (`bash Tools/lab/tests/run.sh`) runs the prerequisite check, builds and publishes the
+two guest helpers, runs the Python suite and the Tart suite, and ends with one line giving the suites' own counts
+(`lab tests: python [Ran N tests; OK (skipped=K)]; tart [P passed]`). A suite that stops without its closing line fails the
+wrapper even if the pipeline would have exited 0. A bare `python3 -m unittest discover -s Tools/lab/tests` skips the wrapper's setup:
+run the wrapper once first (the helpers stay published); `tests/test_00_prerequisites.py` fails first, with the reason, when they are not.
+
+Two tests of the corpus client are kept apart on purpose. Off a lab VM, `test_client_refuses_outside_a_lab_vm_before_any_xpc`
+asserts that the client refuses before any XPC. In a marked lab guest (hypervisor present and a root-owned 0644
+`/var/db/wgex-lab-host`) that refusal cannot happen, so it is skipped with its reason and
+`test_client_in_a_marked_guest_passes_the_guard_and_reports_one_json_line` runs instead against a service name no WGEX
+build uses. Neither assertion is weakened; each skip names the other.
+
+## Rehearsal acceptance
+
+`Tools/lab/cutover-live.py` (producer) and `Tools/lab/check-verdicts.py --rehearsal` (reader) share one contract,
+`check-verdicts.rehearsal_errors`: all fourteen checks true and agreeing with their detail, `rehearsalCompleted`, no gaps,
+`liveAcceptance`, `dryRun` false, `evidenceKind` `live-rehearsal`, input digests equal to the files of the judging tree
+(12-hex prefixes, as reports keep digests), and a runner that is a clean checkout at `sourceCommit`. The producer gives each attempt
+a run ID and writes `attempt.json` beside `verdict.json` (`started`, then `accepted` or `rejected`); the reader requires the latest attempt to
+be `accepted` with the record's run ID, so an interrupted or failed later attempt cannot leave an earlier success standing. A replaced
+`verdict.json` is kept as `verdict-superseded-N.json`; reports from before this contract have no run ID and are history only.
+A catalogue check (`--catalogue-only`), a fixture replay and a live rehearsal are different evidence and are not interchangeable.
+
+The release procedure runs both halves and keeps both exits:
+
+```sh
+python3 -I -B Tools/lab/cutover-accept.py --report-root Tests/Reports/v2 --guest-os 26 macos26-wgex
+```
+
+It writes `acceptance-<run ID>.json` (producer exit, reader exit, reader reasons) next to the verdict, passes the producer's run ID
+to `check-verdicts.py --run-id`, and runs the reader even after a failed or killed producer.
+
+## Public revision evidence
+
+Apple build and Mac VM evidence names one commit: a full SHA that a remote branch contains, checked out clean. No tag stands in for it
+(`chk e1 --candidate SHA` takes the SHA; the historical `M04-rc` tag is not public and is not a candidate). Use a separate scratch
+root per guest and per class, never the daily Mac's own build, and no hosted job. Keep three classes apart: **Lab** (guest, `WGEX_LAB_BUILD`),
+**signed test** and **Release** (which must carry no Lab code: `just check-release-link`). `Tools/lab/gate-ledger.py` records, for one class
+and guest OS, the candidate, OS and Xcode/Swift versions, every step's exit (kept when non-zero), omissions with reasons, digests of the
+installed app, helper and CLI before and after, and the hosted tests actually executed (names and counts; a build-for-testing log executed
+none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and run
+`gate-ledger.py verify --qualification --initial FIRST --require-tests NAME`; changed binaries, stale logs, omissions and a missing step fail.
+Before any matrix row is credited, `chk protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
+`Tools/lab/corpus/corpus.py` and the corpus client.
+
 ## Hooks
 
 If your Git setup has a global `core.hooksPath` with a gitleaks `pre-commit`

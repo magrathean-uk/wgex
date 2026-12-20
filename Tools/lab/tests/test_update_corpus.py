@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -146,22 +147,58 @@ class UpdateBuilderTests(unittest.TestCase):
             self.assertNotIn(b"xcodebuild", refused.stderr)
 
 
+def in_marked_lab_guest():
+    """The corpus client's own guard (client.m InLabVM): a hypervisor guest holding the root-owned 0644 lab marker."""
+    try:
+        present = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.hv_vmm_present"], capture_output=True, text=True, timeout=10, check=False)
+        marker = os.lstat("/var/db/wgex-lab-host")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return present.stdout.strip() == "1" and stat.S_ISREG(marker.st_mode) and marker.st_uid == 0 and stat.S_IMODE(marker.st_mode) == 0o644
+
+
 class CorpusClientTests(unittest.TestCase):
-    def test_client_compiles_warning_free_and_refuses_outside_a_lab_vm_before_any_xpc(self):
-        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
-            client = Path(directory) / "client"
-            built = subprocess.run(["bash", str(LAB / "corpus/build.sh"), str(client)], capture_output=True, timeout=120, check=False)
-            self.assertEqual(built.returncode, 0, built.stderr)
-            archs = subprocess.run(["lipo", "-archs", str(client)], capture_output=True, timeout=30, check=True).stdout.split()
-            self.assertEqual(sorted(archs), [b"arm64", b"x86_64"], "the guest strips the x86_64 slice as the unsigned client")
-            thin = subprocess.run(["lipo", "-archs", str(client) + "-x86_64"], capture_output=True, timeout=30, check=True).stdout.split()
-            self.assertEqual(thin, [b"x86_64"], "the host cuts the unsigned slice: the guest has no developer tools, so no lipo")
-            # A service name no WGEX build uses: even a broken guard could not reach a WGEX daemon.
-            for mode in ("current", "old-protocol", "older-build", "probe-user"):
-                result = subprocess.run([str(client), mode, "com.example.wgex-lab-test.none"], capture_output=True, timeout=10, check=False)
-                self.assertEqual(result.returncode, 2, mode)
-                self.assertIn(b"lab VM required", result.stderr)
-                self.assertEqual(result.stdout, b"")
+    """Two separate claims with separate evidence: outside a lab VM the client refuses before any XPC; inside a marked lab
+    guest it gets past that guard. Each skips, with its reason, where the other applies; neither assertion is weakened."""
+    MODES = ("current", "old-protocol", "older-build", "probe-user")
+    SERVICE = "com.example.wgex-lab-test.none"  # a name no WGEX build uses: even a broken guard could not reach a WGEX daemon
+
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"])
+        cls.addClassCleanup(cls.directory.cleanup)
+        cls.client = Path(cls.directory.name) / "client"
+        cls.built = subprocess.run(["bash", str(LAB / "corpus/build.sh"), str(cls.client)], capture_output=True, timeout=120, check=False)
+
+    def test_client_compiles_warning_free_with_the_slices_the_guest_needs(self):
+        self.assertEqual(self.built.returncode, 0, self.built.stderr)
+        archs = subprocess.run(["lipo", "-archs", str(self.client)], capture_output=True, timeout=30, check=True).stdout.split()
+        self.assertEqual(sorted(archs), [b"arm64", b"x86_64"], "the guest strips the x86_64 slice as the unsigned client")
+        thin = subprocess.run(["lipo", "-archs", str(self.client) + "-x86_64"], capture_output=True, timeout=30, check=True).stdout.split()
+        self.assertEqual(thin, [b"x86_64"], "the host cuts the unsigned slice: the guest has no developer tools, so no lipo")
+
+    @unittest.skipIf(in_marked_lab_guest(), "this host is a marked lab guest; the refusal is asserted off a lab VM, "
+                     "test_client_in_a_marked_guest_passes_the_guard covers this one")
+    def test_client_refuses_outside_a_lab_vm_before_any_xpc(self):
+        self.assertEqual(self.built.returncode, 0, self.built.stderr)
+        for mode in self.MODES:
+            result = subprocess.run([str(self.client), mode, self.SERVICE], capture_output=True, timeout=10, check=False)
+            self.assertEqual(result.returncode, 2, mode)
+            self.assertIn(b"lab VM required", result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+    @unittest.skipUnless(in_marked_lab_guest(), "not a marked lab guest (no hypervisor or no root-owned 0644 /var/db/wgex-lab-host); "
+                         "test_client_refuses_outside_a_lab_vm_before_any_xpc covers this host")
+    def test_client_in_a_marked_guest_passes_the_guard_and_reports_one_json_line(self):
+        self.assertEqual(self.built.returncode, 0, self.built.stderr)
+        for mode in self.MODES:
+            result = subprocess.run([str(self.client), mode, self.SERVICE], capture_output=True, timeout=30, check=False)
+            self.assertNotIn(b"lab VM required", result.stderr, mode)
+            self.assertEqual(result.returncode, 0, (mode, result.stderr))
+            report = json.loads(result.stdout)
+            self.assertEqual(report["mode"], mode)
+            self.assertIn(report["outcome"], ("refused", "timeout"), "no daemon owns that service name")
+            self.assertIs(report["impostor"], False)
 
 
 class CorpusGuestToolsTests(unittest.TestCase):

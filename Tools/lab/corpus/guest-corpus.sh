@@ -263,7 +263,7 @@ case "${1:?action required}" in
         my ($name, $value) = split / /, $line, 2;
         my $item = decode_json($value);
         $item->{name} = $name;
-        $item->{protocolVersion} = 6 if $name eq "old-protocol";
+        $item->{protocolVersion} = 7 if $name eq "old-protocol";
         $item->{clientBuild} = 0 if $name eq "older-build";
         push @clients, $item;
       }

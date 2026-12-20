@@ -30,7 +30,7 @@ import shutil
 import sys
 import time
 
-CANDIDATE_TAG = "M04-rc13"  # the one place the helper names the candidate tag; check-sitting.py reads it
+CANDIDATE_SHA = re.compile(r"[0-9a-f]{40}")  # the candidate is a full public commit SHA (e1 --candidate); no tag is named here
 CLI = "/Applications/WGEX.app/Contents/Helpers/wgex"
 # Plain-text echo services, asked in order (M04-T12, DEC-079): ifconfig.co answers a data-centre address with a
 # Cloudflare challenge page, and the full tunnel's DNS does not resolve api.ipify.org or icanhazip.com, so none of
@@ -1447,22 +1447,58 @@ def cmd_addresses(args, runner, out):
     return check.verdict("IPv4 exit address read")
 
 
+def candidate_sha(text):
+    if not CANDIDATE_SHA.fullmatch(text):
+        raise argparse.ArgumentTypeError("%r is not a full 40-hex lowercase commit SHA" % text)
+    return text
+
+
+def default_worktree(sha):
+    return os.path.join(os.environ.get("WGEX_WORKTREE_ROOT") or os.path.expanduser("~/wgex-worktrees"), "wgex-" + sha[:12])
+
+
 PROTOCOL_FILE = "Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/Envelope.swift"
+CORPUS_FILE = "Tools/lab/corpus/corpus.py"
+CORPUS_CLIENT_FILE = "Tools/lab/corpus/client.m"
+PROTOCOL_SOURCES = (
+    (PROTOCOL_FILE, r"\bcurrentProtocolVersion = ([0-9]+)\b"),
+    (CORPUS_FILE, r"^PROTOCOL_VERSION = ([0-9]+)\b"),
+    (CORPUS_CLIENT_FILE, r"old-protocol\"\] \? ([0-9]+) : ([0-9]+);"),
+)
+
+
+def protocol_values(worktree):
+    """{file: [versions]} for the three places that state the client protocol. The corpus client's line reads
+    `old-protocol ? OLD : CURRENT`; its CURRENT is the number kept."""
+    found = {}
+    for name, pattern in PROTOCOL_SOURCES:
+        with open(os.path.join(worktree, name), encoding="utf-8") as handle:
+            text = handle.read()
+        matches = re.findall(pattern, text, re.M)
+        found[name] = [int(m[-1] if isinstance(m, tuple) else m) for m in matches]
+    return found
 
 
 def cmd_protocol(args, runner, out):
-    """E2 step 4: the candidate's one shared protocol constant is 8 (ADR-030), read from the candidate worktree."""
+    """E2 step 4: the candidate's client protocol is stated once in Envelope.swift and the identity corpus (corpus.py and its
+    client) records the same number, all read from the candidate worktree. A matrix row is not credited otherwise."""
     check = Check("protocol", out)
     try:
-        with open(os.path.join(args.worktree, PROTOCOL_FILE), encoding="utf-8") as handle:
-            count = sum(1 for line in handle if re.search(r"\bcurrentProtocolVersion = 8\b", line))
+        found = protocol_values(args.worktree)
     except OSError as error:
-        check.fail("cannot read %s: %s" % (PROTOCOL_FILE, error))
+        check.fail("cannot read the protocol sources: %s" % error)
         return check.verdict("")
-    check.say("%s: %d" % (PROTOCOL_FILE, count))
-    if count != 1:
-        check.fail("currentProtocolVersion = 8 appears %d times, not once" % count)
-    return check.verdict("protocol 8 on both sides")
+    for name, values in found.items():
+        check.say("%s: %s" % (name, ", ".join(str(v) for v in values) or "none"))
+        if len(values) != 1:
+            check.fail("%s states the protocol %d times, not once" % (name, len(values)))
+    if check.problems:
+        return check.verdict("")
+    versions = {name: values[0] for name, values in found.items()}
+    if len(set(versions.values())) != 1:
+        check.fail("the recorded client protocol differs from Envelope.swift: %s"
+                   % ", ".join("%s=%d" % (name, value) for name, value in sorted(versions.items())))
+    return check.verdict("protocol %d in Envelope.swift, corpus.py and the corpus client" % versions[PROTOCOL_FILE])
 
 
 # ---- E1 and E2 ----------------------------------------------------------------------------------------------------
@@ -1536,25 +1572,40 @@ def codesign_fields(text):
 
 def cmd_e1(args, runner, out):
     check = Check("e1", out)
-    rc_path = args.worktree
+    sha = args.candidate
+    rc_path = args.worktree or default_worktree(sha)
     if os.environ.get("CLEAN_DEV_MODE") != "external":
         check.fail("CLEAN_DEV_MODE is %r, not external" % os.environ.get("CLEAN_DEV_MODE"))
         return check.verdict("")
-    tag = runner.run(["/usr/bin/git", "-C", args.repo, "rev-parse", CANDIDATE_TAG + "^{commit}"])
-    if tag.rc != 0:
-        check.fail("tag %s not found; the lead tags it" % CANDIDATE_TAG)
+    # One public revision: the candidate is a full commit SHA that exists here and that a remote-tracking branch contains
+    # (so a stranger can fetch it); no tag, no branch name and no private ref stands in for it.
+    commit = runner.run(["/usr/bin/git", "-C", args.repo, "rev-parse", "--verify", sha + "^{commit}"])
+    if commit.rc != 0 or commit.out.strip() != sha:
+        check.fail("commit %s not found in %s; fetch the public repository first" % (sha, args.repo))
+        return check.verdict("")
+    published = runner.run(["/usr/bin/git", "-C", args.repo, "branch", "--remotes", "--contains", sha])
+    if command_failed(check, published, "git branch --remotes --contains"):
+        return check.verdict("")
+    if not published.out.strip():
+        check.fail("commit %s is on no remote branch; push it to the public repository before it is a candidate" % sha)
         return check.verdict("")
     if not os.path.exists(rc_path):
-        added = runner.run(["/usr/bin/git", "-C", args.repo, "worktree", "add", "--detach", rc_path, CANDIDATE_TAG])
+        added = runner.run(["/usr/bin/git", "-C", args.repo, "worktree", "add", "--detach", rc_path, sha])
         if command_failed(check, added, "git worktree add"):
             return check.verdict("")
     head = runner.run(["/usr/bin/git", "-C", rc_path, "rev-parse", "HEAD"])
     if command_failed(check, head, "git rev-parse HEAD"):
         return check.verdict("")
-    if head.out.strip() != tag.out.strip():
-        check.fail("the worktree %s is not at %s" % (rc_path, CANDIDATE_TAG))
+    if head.out.strip() != sha:
+        check.fail("the worktree %s is not at %s" % (rc_path, sha))
         return check.verdict("")
-    check.say("candidate-ok %s" % head.out.strip())
+    dirty = runner.run(["/usr/bin/git", "-C", rc_path, "status", "--porcelain", "--untracked-files=no"])
+    if command_failed(check, dirty, "git status"):
+        return check.verdict("")
+    if dirty.out.strip():
+        check.fail("the worktree %s has changes to tracked files; the candidate must be the clean commit" % rc_path)
+        return check.verdict("")
+    check.say("candidate-ok %s" % sha)
     if command_failed(check, runner.run(["just", "engine"], cwd=rc_path, interactive=True), "just engine"):
         return check.verdict("")
     copy_local_config(args.repo, rc_path)
@@ -1779,10 +1830,11 @@ def parser():
     p.add_argument("--downloads", default=os.path.expanduser("~/Downloads"))
     p = sub.add_parser("e1")
     p.add_argument("--repo", default=os.path.expanduser("~/src/wgex"))
-    p.add_argument("--worktree", default=os.path.join(os.environ.get("WGEX_WORKTREE_ROOT") or os.path.expanduser("~/wgex-worktrees"), CANDIDATE_TAG))
+    p.add_argument("--candidate", type=candidate_sha, required=True, help="the full 40-hex commit SHA of the public candidate")
+    p.add_argument("--worktree", help="default: <WGEX_WORKTREE_ROOT or ~/wgex-worktrees>/wgex-<first 12 of the SHA>")
     p.add_argument("--attempts", nargs=2, default=["A", "B"], metavar=("FIRST", "SECOND"))
     sub.add_parser("addresses")
-    sub.add_parser("protocol").add_argument("--worktree", default=os.path.join(os.environ.get("WGEX_WORKTREE_ROOT") or os.path.expanduser("~/wgex-worktrees"), CANDIDATE_TAG))
+    sub.add_parser("protocol").add_argument("--worktree", required=True, help="the candidate worktree (the one e1 made)")
     p = sub.add_parser("install")
     p.add_argument("--app", required=True)
     sub.add_parser("restart")

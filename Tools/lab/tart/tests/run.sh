@@ -433,7 +433,7 @@ for case in 'asu.sh|true' 'seed-tcc.sh|/bin/sh' 'gap-actions.sh|none' 'verdict-a
   IFS='|' read -r script args <<<"$case"
   read -r -a argv <<<"$args"
   for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
-    run_refuse "$script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' "${mb[@]}" "$setting" bash "$stage/$script" "${argv[@]}"
+    run_refuse "$script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' "${mb[@]}" "$setting" bash "$stage/$script" ${argv[@]+"${argv[@]}"}
     absent "$script changes nothing on a failed guest VM check ($setting)" '^sudo'
   done
 done
@@ -446,7 +446,7 @@ done
 if [[ -e "$work/pfctl-out" ]]; then bad 'pfctl capture made no output directory before its guard'; else ok 'pfctl capture made no output directory before its guard'; fi
 for script in gap-actions.sh start-capture.sh stop-capture.sh; do
   case "$script" in gap-actions.sh) argv=(none) ;; start-capture.sh) argv=(en0 audit) ;; *) argv=() ;; esac
-  run_refuse "$script refuses a whitespace-only marker before acting" 'lab marker is empty' "${mb[@]}" FAKE_MARKER_CONTENT='  ' bash "$stage/$script" "${argv[@]}"
+  run_refuse "$script refuses a whitespace-only marker before acting" 'lab marker is empty' "${mb[@]}" FAKE_MARKER_CONTENT='  ' bash "$stage/$script" ${argv[@]+"${argv[@]}"}
   absent "$script changes nothing on a whitespace-only marker" '^sudo'
 done
 for script in "$base/guest/gap-actions.sh" "$base/../corpus/guest-corpus.sh" "$base/capture/start-capture.sh" "$base/capture/stop-capture.sh"; do
@@ -473,7 +473,7 @@ contains 'identity corpus acts for the marker user' 'sudo -n launchctl bootout g
 for case in 'start-capture.sh|en0 audit' 'stop-capture.sh|'; do
   IFS='|' read -r script args <<<"$case"
   read -r -a argv <<<"$args"
-  run_ok "$script ignores the console override" "${mb[@]}" "${ov[@]}" bash "$stage/$script" "${argv[@]}"
+  run_ok "$script ignores the console override" "${mb[@]}" "${ov[@]}" bash "$stage/$script" ${argv[@]+"${argv[@]}"}
   contains "$script re-executes as root with the marker user" "sudo -n bash $stage/$script"
 done
 for script in gap-actions.sh guest-corpus.sh start-capture.sh stop-capture.sh; do

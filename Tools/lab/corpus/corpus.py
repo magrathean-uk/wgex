@@ -17,7 +17,7 @@ import re
 LAB_APP = "com.magrathean.WGEXApp.dev"
 LAB_CLI = "com.magrathean.WGEXApp.dev.cli"
 GENUINE_IDENTIFIERS = (LAB_APP, LAB_CLI)
-PROTOCOL_VERSION = 7  # Envelope.currentProtocolVersion
+PROTOCOL_VERSION = 8  # Envelope.currentProtocolVersion; tests/test_protocol_reconcile.py keeps it equal to Envelope.swift
 CDHASH = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"[a-f0-9]{12}")
 # Order is the attempt order; the names are the guest action's variant names and the check suffixes.
