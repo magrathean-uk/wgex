@@ -10,3 +10,4 @@ Contributor instructions live in [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [Threat model](threat-model.md)
 - [Protection semantics](protection-semantics.md)
 - [Architecture decision records](adr/README.md)
+- [Guided migration off the official WireGuard app (design)](design/migration.md)

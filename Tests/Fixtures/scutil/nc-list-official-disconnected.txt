@@ -1,0 +1,3 @@
+Available network connection services in the current set (*=enabled):
+* (Disconnected)   AAAAAAAA-0000-4000-8000-000000000001 VPN (com.wireguard.macos) "home-split"                     [VPN:com.wireguard.macos]
+* (Disconnected)   AAAAAAAA-0000-4000-8000-000000000002 VPN (com.wireguard.macos) "home-full"                      [VPN:com.wireguard.macos]

@@ -1,0 +1,5 @@
+Available network connection services in the current set (*=enabled):
+* (Connected)      BBBBBBBB-0000-4000-8000-000000000010 VPN (com.example.othervpn) "Other VPN"                    [VPN:com.example.othervpn]
+* (Disconnected)   BBBBBBBB-0000-4000-8000-000000000011 VPN (com.wireguard.macos.lookalike) "not official"       [VPN:com.wireguard.macos.lookalike]
+* (Connecting)     BBBBBBBB-0000-4000-8000-000000000012 VPN (com.example.retry) "Other retrying"                 [VPN:com.example.retry]
+* (Disconnected)   BBBBBBBB-0000-4000-8000-000000000013 VPN (org.wgex.synthetic) "WGEX-like"                     [VPN:org.wgex.synthetic]
