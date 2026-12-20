@@ -49,7 +49,8 @@
                 exportAllOutcome = .archiveSaved(tunnels: profiles.count, name: written.lastPathComponent)
                 return true
             } catch {
-                exportAllOutcome = .failed(Self.exportAllFailure(error))
+                // A cancelled export wrote nothing and kept the previous file; it is not a failure to retry.
+                exportAllOutcome = error is CancellationError ? .cancelled : .failed(Self.exportAllFailure(error))
                 return false
             }
         }

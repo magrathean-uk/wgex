@@ -89,7 +89,10 @@
             var records: [Record] = []
             var offset = 0
             for (index, name) in files.enumerated() {
+                // A cancelled export stops here, and the previous file stays: the key reader may not notice the cancellation.
+                try Task.checkCancellation()
                 let secret = try await text(index)
+                try Task.checkCancellation()
                 let record = try writeEntry(name, secret: secret, at: offset, byteLimit: byteLimit, to: descriptor)
                 records.append(record)
                 offset += 30 + name.count + Int(record.size)
@@ -101,6 +104,7 @@
             else { throw Failure.tooLarge }
             try central.withUnsafeBytes { try writeAll(descriptor, $0) }
             try end.withUnsafeBytes { try writeAll(descriptor, $0) }
+            try Task.checkCancellation()
             guard fsync(descriptor) == 0, rename(temporary.path, destination.path) == 0 else { throw Failure.writeFailed }
             return destination
         }

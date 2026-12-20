@@ -16,7 +16,9 @@ internal extension AppModel {
     func exportArchive() async throws -> URL {
         guard !isBusy else { throw IOSTunnelArchive.Failure.writeFailed }
         let snapshot = profiles
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-export-\(UUID().uuidString)")
+        IOSTunnelArchive.reclaimStaleExports(in: FileManager.default.temporaryDirectory)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(IOSTunnelArchive.exportFolderPrefix)\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700],
