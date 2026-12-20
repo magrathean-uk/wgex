@@ -5,7 +5,7 @@
     import SwiftUI
     import WGEXCore
 
-    /// General (SPEC 8.1): default tunnel, Dock and notifications. Start-up stays per tunnel on the tunnel page (E1).
+    /// General (SPEC 8.1): selected tunnel, Dock and notifications. Start-up stays per tunnel on the tunnel page (E1).
     package struct MacGeneralPage: View {
         @Bindable private var model: MacShellModel
 
@@ -17,17 +17,21 @@
             Form {
                 Section {
                     MacControlRow {
-                        Picker(selection: $model.selectedProfileID) {
-                            Text(MacStrings.chooseATunnel).lineLimit(1).tag(UUID?.none)
+                        Picker(selection: model.selectionBinding) {
+                            // With tunnels there is always a selection, so there is no empty choice to leave the pane blank.
+                            if model.profiles.isEmpty {
+                                Text(MacStrings.chooseATunnel).lineLimit(1).tag(UUID?.none)
+                            }
                             ForEach(model.profiles) { profile in Text(profile.name).lineLimit(1).tag(Optional(profile.id)) }
                         } label: {
-                            Text(MacStrings.defaultTunnel).lineLimit(1)
+                            Text(MacStrings.selectedTunnel).lineLimit(1)
                         }
                         .labelsHidden()
-                        .wgexControl(.protection, "defaultTunnel", label: MacStrings.defaultTunnel)
+                        .wgexControl(.protection, "defaultTunnel", label: MacStrings.selectedTunnel)
                         .disabled(!model.canSelectProfile)
                     } label: {
-                        Text(MacStrings.defaultTunnel).lineLimit(1)
+                        Text(MacStrings.selectedTunnel).lineLimit(1)
+                        Text(MacStrings.selectedTunnelNote)
                     }
                     MacControlRow {
                         Toggle(isOn: MacAppPagesPresentation.showsDockIcon(model)) {
@@ -38,14 +42,11 @@
                     } label: {
                         Text(MacStrings.showWGEXInTheDock).lineLimit(1)
                     }
+                    // Delivery does not exist yet, so this is information, not a switch.
                     MacControlRow {
-                        Toggle(isOn: model.globalSetting(\.notifications)) {
-                            Text(MacStrings.notifyMeWhenProtectionChanges).lineLimit(1)
-                            Text(MacStrings.notificationDeliveryArrivesInA)
-                        }
-                        .toggleStyle(.switch).labelsHidden()
-                        .wgexControl(.settings, "protectionNotifications", label: MacStrings.notifyMeWhenProtectionChanges)
-                        .disabled(model.hostGuarded || model.busy)
+                        Text(MacStrings.notificationsNotYetAvailable)
+                            .foregroundStyle(MacDesign.label2)
+                            .wgexAX(.settings, "protectionNotifications", label: MacStrings.notificationsNotYetAvailable)
                     } label: {
                         Text(MacStrings.notifyMeWhenProtectionChanges).lineLimit(1)
                         Text(MacStrings.notificationDeliveryArrivesInA)

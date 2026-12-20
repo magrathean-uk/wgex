@@ -44,20 +44,21 @@
                         )
                     } else if model.profiles.isEmpty {
                         MacEmptyTunnelsView(model: model, addProfile: addProfile, paste: paste)
-                    } else if let profile = model.selectedProfile {
+                    } else if let profile = model.shownProfile {
                         MacTunnelPage(model: model, profile: profile, edit: edit, export: export) { pendingDeletion = $0 }
                             .id(profile.id)
                     }
                 }
                 .background(MacDesign.pageBackground)
                 .toolbar(removing: .title)
-                .navigationTitle(model.showsSettings ? model.settingsTab.title : model.selectedProfile?.name ?? MacStrings.appName)
+                .navigationTitle(model.showsSettings ? model.settingsTab.title : model.shownProfile?.name ?? MacStrings.appName)
                 .overlay(alignment: .bottom) {
                     if let message = model.operationMessage {
                         MacToast(message, dismiss: model.dismissMessage).padding(24).frame(maxWidth: 640)
                     }
                 }
             }
+            .onChange(of: model.selectedProfileID) { model.repairSelection() }
             .macUninstallOffer(model.uninstall)
             .macDeleteTunnelAlert(model: model, pending: $pendingDeletion)
             .frame(minWidth: 1000, minHeight: 700)

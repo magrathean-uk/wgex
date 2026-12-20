@@ -2,6 +2,7 @@
 
 #if os(macOS)
     import Foundation
+    import SwiftUI
     import WGEXCore
 
     public enum MacWindowSelection: Hashable, Sendable {
@@ -30,6 +31,31 @@
                 case nil: break
                 }
             }
+        }
+
+        /// General's picker. Clearing the selection while tunnels exist hands it back to the SPEC 5.1 rule instead of
+        /// leaving the detail pane empty.
+        var selectionBinding: Binding<UUID?> {
+            Binding(get: { self.shownProfile?.id }, set: { id in
+                if let id, self.profiles.contains(where: { $0.id == id }) {
+                    self.windowSelection = .tunnel(id)
+                } else {
+                    self.repairSelection()
+                }
+            })
+        }
+
+        /// The tunnel the detail pane shows: the selection, else (when it is empty or stale) the one the rule would pick.
+        var shownProfile: TunnelProfile? {
+            selectedProfile ?? initialTunnelID.flatMap { id in profiles.first { $0.id == id } }
+        }
+
+        /// A selection that names no tunnel, while tunnels exist, is replaced by the rule's choice; nothing is replaced when
+        /// a command is in flight (the same guard as the rule) except an empty selection, which has nothing to protect.
+        func repairSelection() {
+            guard !profiles.isEmpty, selectedProfile == nil else { return }
+            selectedProfileID = initialTunnelID ?? profiles.first?.id
+            ruleSelectedProfileID = selectedProfileID
         }
 
         func routeWindow(_ entry: MacWindowEntryPoint) {

@@ -14,7 +14,8 @@
         private let visibility: (Bool) -> Void
         private let perform: (MacMenuPresentation.Command) -> Void
         private var cancel: (() -> Void)?
-        private var commands: [String: MacMenuPresentation.Command] = [:]
+        /// The rows as the last refresh showed them: what the user could have chosen.
+        private var shown: [String: MacMenuPresentation.Row] = [:]
         public private(set) var isOpen = false
 
         public init(
@@ -61,7 +62,7 @@
             for item in menu.items where !ids.contains(item.identifier?.rawValue ?? "") {
                 menu.removeItem(item)
             }
-            commands = [:]
+            shown = [:]
             for (index, row) in rows.enumerated() {
                 let item: NSMenuItem
                 if let existing = menu.items.first(where: { $0.identifier?.rawValue == row.id }) {
@@ -83,17 +84,20 @@
                 item.action = row.command == nil ? nil : #selector(selected(_:))
                 item.keyEquivalent = row.command == .quit ? "q" : ""
                 item.keyEquivalentModifierMask = .command
-                commands[row.id] = row.command
+                item.toolTip = row.help
+                shown[row.id] = row
             }
         }
 
         @objc private func selected(_ item: NSMenuItem) {
-            // Recheck fresh state: a command can have been queued just as the service disappeared.
+            // Recheck fresh state: a command can have been queued just as the service disappeared, or the row can have
+            // changed meaning (its title, target or action) between the last refresh and the click.
             model.tick(at: now())
             let rows = MacMenuPresentation(model: model).rows
             guard let id = item.identifier?.rawValue,
-                  let row = rows.first(where: { $0.id == id }), row.enabled,
-                  let command = commands[id], row.command == command else { return }
+                  let row = rows.first(where: { $0.id == id }), row.enabled, row.command != nil,
+                  let seen = shown[id], seen.command == row.command, seen.title == row.title, seen.help == row.help,
+                  let command = row.command else { return }
             perform(command)
         }
 

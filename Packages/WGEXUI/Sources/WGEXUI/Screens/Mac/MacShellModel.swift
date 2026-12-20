@@ -179,6 +179,10 @@
             } catch { reportError(error) }
         }
 
+        func stopForCancel() async {
+            await disconnectActiveProfile()
+        }
+
         private func checkStatusAgain() async {
             do {
                 if let refresh = daemonHooks.refreshStatus {
@@ -388,7 +392,15 @@
             }
         }
 
+        /// The Tunnel menu's shortcut: runs the command `tunnelMenuCommand` names, on the tunnel it names. A start in flight
+        /// is cancelled, never turned into an on-demand change.
         func toggleActiveConnection() async {
+            let command = tunnelMenuCommand
+            guard command.enabled else { return }
+            if command.operation == .cancelActivation {
+                await cancelOperation()
+                return
+            }
             let selection = selectedProfileID
             if let activeProfileID {
                 selectedProfileID = activeProfileID
