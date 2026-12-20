@@ -81,7 +81,7 @@ struct HistoryReaderTests {
             #expect(mac.contains("historyFollowing($eventsFollow") && mac.contains("$rawFollow"))
             // iOS no longer scrolls on every raw-text change, and reads the text only for the open representation.
             #expect(!ios.contains("onChange(of: model.logText"))
-            #expect(ios.contains("showsRaw ? rawToken : eventsToken"))
+            #expect(ios.contains("showsRaw ? AnyHashable(rawToken) : AnyHashable(eventsToken)"))
         }
     #endif
 }
