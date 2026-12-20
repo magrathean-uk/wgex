@@ -82,9 +82,12 @@
         func dismissImportOutcome()
         /// Saves one tunnel's protection policy, whichever tunnel is selected or running. False when it was not saved.
         func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
+        /// True until the stored tunnels and preferences have been read once; a returning user sees a loading state, not setup.
+        var restorationPending: Bool { get }
     }
 
     public extension IOSAppState {
+        var restorationPending: Bool { false }
         var switchRequest: IOSSwitchRequest? { nil }
         var importOutcome: IOSImportOutcome? { nil }
         var protectionRestartID: UUID? { nil }

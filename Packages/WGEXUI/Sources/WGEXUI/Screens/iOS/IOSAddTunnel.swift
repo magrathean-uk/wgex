@@ -2,6 +2,7 @@
 
 #if os(iOS)
     import SwiftUI
+    import UIKit
     import UniformTypeIdentifiers
     import WGEXCore
 
@@ -24,15 +25,28 @@
         @State private var path: [Step]
         @State private var picking: Bool
         @State private var selection = MacImportSelection()
+        /// Whether the explanation of iOS's VPN request has been read; the first save can cause that request.
+        @State private var explained: Bool
+        @State private var declined = false
+        /// A source asked for before the explanation; it starts only after Continue.
+        @State private var heldSource: IOSImportSource?
 
-        /// `createEmpty` closes the sheet and opens the editor for a new tunnel.
+        /// `createEmpty` closes the sheet and opens the editor for a new tunnel. `installExplained` is true where the
+        /// caller (first-run setup) has already explained the request.
         public init(
             model: Model,
             initialSource: IOSImportSource = .review,
+            installExplained: Bool = false,
             createEmpty: @escaping () -> Void,
             onDone: @escaping () -> Void,
         ) {
             self.model = model; self.onDone = onDone; self.createEmpty = createEmpty
+            let needsNotice = IOSInstallNotice.isNeeded(
+                profileCount: model.profiles.count, restorationPending: model.restorationPending, acknowledged: installExplained,
+            )
+            _explained = State(initialValue: installExplained)
+            _heldSource = State(initialValue: needsNotice && initialSource != .review ? initialSource : nil)
+            let initialSource = needsNotice ? IOSImportSource.review : initialSource
             let first: [Step] = switch initialSource {
             case .scan: [.scan]
             case .paste: [.paste]
@@ -83,8 +97,18 @@
             }
         }
 
+        private var noticeNeeded: Bool {
+            IOSInstallNotice.isNeeded(
+                profileCount: model.profiles.count, restorationPending: model.restorationPending, acknowledged: explained,
+            )
+        }
+
         @ViewBuilder private var root: some View {
-            if let outcome = model.importOutcome {
+            if model.restorationPending {
+                IOSRestoringView()
+            } else if noticeNeeded {
+                installNotice
+            } else if let outcome = model.importOutcome {
                 outcomeView(outcome)
             } else if let review = model.review {
                 if model.pendingReviewCount > 1 {
@@ -196,9 +220,11 @@
                             set: { selection.set(review, ticked: $0) },
                         )) {
                             Text(review.name).lineLimit(1).truncationMode(.middle)
-                            Text(review.canImport ? MacImportSelection.endpoint(review) : review.errors.first?.message ?? MacStrings
-                                .unavailable)
-                                .lineLimit(2)
+                            Text(
+                                review.canImport ? MacImportSelection.endpoint(review) : review.errors.first?.message ?? MacStrings
+                                    .unavailable,
+                            )
+                            .lineLimit(2)
                         }
                         .toggleStyle(IOSTickStyle())
                         .disabled(!review.canImport)
@@ -251,6 +277,64 @@
         }
     }
 
+    extension IOSAddTunnelSheet {
+        // MARK: Before the first VPN request
+
+        /// Shown before any source, review or draft can reach a save: the first save makes iOS ask to add a VPN.
+        /// Not Now leaves everything as it was and says so.
+        private var installNotice: some View {
+            Form {
+                Section {
+                    Text(declined ? PlatformStrings.installNoticeDeferred : PlatformStrings.installNoticeBody)
+                } header: {
+                    Text(declined ? MacStrings.addATunnelTitle : PlatformStrings.installNoticeTitle).textCase(nil)
+                }
+                if !declined {
+                    Section {
+                        Button(PlatformStrings.installNoticeContinue, action: acknowledge)
+                            .accessibilityIdentifier("wgex.installNotice.continue")
+                        Button(PlatformStrings.installNoticeDefer) { declined = true }
+                            .accessibilityIdentifier("wgex.installNotice.defer")
+                    }
+                } else {
+                    Section { Button(MacStrings.done, action: cancel) }
+                }
+            }
+            .formStyle(.iosCards)
+            .navigationTitle(MacStrings.addATunnelTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("wgex.installNotice")
+        }
+
+        private func acknowledge() {
+            explained = true
+            switch heldSource {
+            case .scan: path = [.scan]
+            case .paste: path = [.paste]
+            case .files: picking = true
+            case .review, nil: break
+            }
+            heldSource = nil
+        }
+    }
+
+    /// Shown while stored tunnels are still being restored: a returning user waits, and is not asked to set up again.
+    // swiftformat:disable redundantInternal
+    internal struct IOSRestoringView: View {
+        internal var body: some View {
+            ProgressView {
+                Text(PlatformStrings.restoringTitle)
+                Text(PlatformStrings.restoringBody)
+            }
+            .padding(IOSDesign.Space.page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(IOSDesign.pageBackground)
+            .accessibilityIdentifier("wgex.restoring")
+        }
+    }
+
+    // swiftformat:enable redundantInternal
+
     /// A sheet page's default action as a full-width primary button, pinned under the cards on the page background.
     private struct IOSSheetActionBar<Content: View>: View {
         @ViewBuilder let content: Content
@@ -286,23 +370,84 @@
         }
     }
 
-    /// The camera for a WireGuard QR code. A payload or a failure returns to the sheet's first page or its review.
+    /// The camera for a WireGuard QR code. Waiting, denied permission, no camera and an unreadable code each say what
+    /// happened and offer the way back to the other sources; a payload opens exactly one review.
     private struct IOSScanPage<Model: IOSAppState>: View {
         let model: Model
         let back: () -> Void
+        @State private var state = IOSScanState.preparing
+        @State private var attempt = 0
+        @Environment(\.openURL) private var openURL
 
         var body: some View {
-            IOSQRScannerView(onPayload: { payload in
-                model.prepareScannedCode(payload)
-                back()
-            }, onFailure: { failure in
-                model.reportScanFailure(failure)
-                back()
-            })
-            .ignoresSafeArea(edges: .bottom)
+            ZStack {
+                if let explanation = state.explanation {
+                    failure(explanation)
+                } else {
+                    camera
+                }
+            }
             .accessibilityIdentifier("wgex.qrScanner")
             .navigationTitle(PlatformStrings.scanQRCode)
             .navigationBarTitleDisplayMode(.inline)
+        }
+
+        private var camera: some View {
+            IOSQRScannerView(onRunning: {
+                state = state.applying(.running)
+            }, onPayload: { payload in
+                guard state != .delivered else { return }
+                state = state.applying(.payload)
+                model.prepareScannedCode(payload)
+                back()
+            }, onFailure: { failure in
+                state = state.applying(.failure(failure))
+            })
+            .id(attempt)
+            // The preview fills the area under the navigation bar and follows the window; the bar stays on top.
+            .ignoresSafeArea(edges: .bottom)
+            .overlay {
+                if !state.isPreparing {
+                    RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
+                        .strokeBorder(.white.opacity(0.9), lineWidth: 3)
+                        .aspectRatio(1, contentMode: .fit)
+                        .padding(48)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if !state.isPreparing {
+                    Text(PlatformStrings.scanGuide)
+                        .font(IOSDesign.footer)
+                        .padding(IOSDesign.Space.medium)
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(.bottom, IOSDesign.Space.page)
+                }
+            }
+            .overlay {
+                if state.isPreparing {
+                    ProgressView(PlatformStrings.scanPreparing)
+                        .padding(IOSDesign.Space.page)
+                        .background(.regularMaterial, in: .rect(cornerRadius: IOSDesign.Radius.card))
+                }
+            }
+        }
+
+        private func failure(_ explanation: (title: String, body: String)) -> some View {
+            ContentUnavailableView {
+                Label(explanation.title, systemImage: "camera")
+            } description: {
+                Text(explanation.body)
+            } actions: {
+                if state.offersSettings, let url = URL(string: UIApplication.openSettingsURLString) {
+                    Button(PlatformStrings.scanOpenSettings) { openURL(url) }
+                }
+                if state.offersRetry {
+                    Button(PlatformStrings.scanTryAgain) { state = .preparing; attempt += 1 }
+                }
+                Button(PlatformStrings.scanOtherSources, action: back)
+            }
         }
     }
 
