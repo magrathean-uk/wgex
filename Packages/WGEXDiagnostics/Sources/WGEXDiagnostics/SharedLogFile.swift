@@ -63,22 +63,59 @@ public final class SharedLogFile: Sendable {
         } ?? false
     }
 
+    /// What a read found, so a caller can tell an empty log from one it could not open.
+    public struct Snapshot: Sendable {
+        public let entries: [Entry]
+        /// Lines that could not be parsed and were left out.
+        public let skippedLines: Int
+        /// False when the file exists but could not be read; `entries` is then empty and says nothing about the log.
+        public let readable: Bool
+        public var isPartial: Bool {
+            !readable || skippedLines > 0
+        }
+    }
+
     /// Valid lines in time order (ties keep file order). Corrupt lines are skipped.
     public func read() -> [Entry] {
-        let data = withLock { (try? Data(contentsOf: url)) ?? Data() } ?? Data()
-        return Self.parse(data).enumerated()
+        snapshot().entries
+    }
+
+    /// Like ``read()``, with the facts needed to label a partial result. A file that does not exist yet is readable and empty.
+    public func snapshot() -> Snapshot {
+        // Without the lock (for example a read-only directory) the file is still read: eviction replaces it by an atomic
+        // rename and a torn last line is skipped by the parser.
+        let result: Result<Data, any Error> = withLock { Self.load(url) } ?? Self.load(url)
+        guard case let .success(data) = result else { return Snapshot(entries: [], skippedLines: 0, readable: false) }
+        let parsed = Self.parse(data)
+        let entries = parsed.entries.enumerated()
             .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }
             .map(\.element)
+        return Snapshot(entries: entries, skippedLines: parsed.skipped, readable: true)
     }
 
     /// UTF-8 text: a UTC timestamp header, then `timestamp [process] message` per line.
+    /// A log that could not be read, or had unreadable lines, says so on a `# PARTIAL` line under the header.
     public func export(now: Date = Date()) -> Data {
         let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true, timeZone: .gmt)
+        let snapshot = snapshot()
         var text = "# WGEX shared log exported \(now.formatted(stamp))\n"
-        for entry in read() {
+        if !snapshot.readable {
+            text += "# PARTIAL: the log file could not be read, so no entries are included\n"
+        } else if snapshot.skippedLines > 0 {
+            text += snapshot.skippedLines == 1
+                ? "# PARTIAL: 1 unreadable line was left out\n"
+                : "# PARTIAL: \(snapshot.skippedLines) unreadable lines were left out\n"
+        }
+        for entry in snapshot.entries {
             text += "\(entry.date.formatted(stamp)) [\(entry.process.rawValue)] \(entry.message)\n"
         }
         return Data(text.utf8)
+    }
+
+    private static func load(_ url: URL) -> Result<Data, any Error> {
+        do { return try .success(Data(contentsOf: url)) } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return .success(Data())
+        } catch { return .failure(error) }
     }
 
     // MARK: - Internals
@@ -171,28 +208,33 @@ public final class SharedLogFile: Sendable {
         return Data("\(millis)\t\(process.rawValue)\t\(String(flat.unicodeScalars[..<cut]))\n".utf8)
     }
 
-    private static func parse(_ data: Data) -> [Entry] {
-        String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
-            let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
-            guard fields.count == 3, let millis = Int64(fields[0]), let process = Process(rawValue: String(fields[1])) else { return nil }
-            var message = ""
-            var escaped = false
-            for character in fields[2] {
-                if escaped {
-                    switch character {
-                    case "n": message += "\n"
-                    case "r": message += "\r"
-                    case "t": message += "\t"
-                    default: message.append(character)
-                    }
-                    escaped = false
-                } else if character == "\\" {
-                    escaped = true
-                } else {
-                    message.append(character)
+    private static func parse(_ data: Data) -> (entries: [Entry], skipped: Int) {
+        var skipped = 0
+        let entries: [Entry] = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
+            .compactMap { line in
+                let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                guard fields.count == 3, let millis = Int64(fields[0]), let process = Process(rawValue: String(fields[1])) else {
+                    skipped += 1; return nil
                 }
+                var message = ""
+                var escaped = false
+                for character in fields[2] {
+                    if escaped {
+                        switch character {
+                        case "n": message += "\n"
+                        case "r": message += "\r"
+                        case "t": message += "\t"
+                        default: message.append(character)
+                        }
+                        escaped = false
+                    } else if character == "\\" {
+                        escaped = true
+                    } else {
+                        message.append(character)
+                    }
+                }
+                return Entry(date: Date(timeIntervalSince1970: Double(millis) / 1000), process: process, message: message)
             }
-            return Entry(date: Date(timeIntervalSince1970: Double(millis) / 1000), process: process, message: message)
-        }
+        return (entries, skipped)
     }
 }

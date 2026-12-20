@@ -96,14 +96,14 @@ private struct EngineLogRedactionTests {
         // A daemon line sits in the same rings.
         let status = TunnelStatus(phase: .idle, protection: .unprotected, transport: nil, health: .idle, recentEvents: [])
         let daemonLine = await adapter.record(.init(event: .status(status), profileID: mine, ownerUID: 501))
-        #expect(daemonLine?.message == "Tunnel status changed")
+        #expect(daemonLine?.message == "Tunnel status changed: idle, protection unprotected")
 
         let lines = try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: [mine])
         #expect(lines.count == shapes.count * 3 + 1)
         #expect(lines.allSatisfy { $0.profileID == nil || $0.profileID == mine })
         #expect(!lines.contains { $0.message.hasPrefix("other owner") })
         #expect(lines.contains { $0.category == "engine" && $0.message.hasPrefix("Received handshake") })
-        #expect(lines.contains { $0.category == "daemon" && $0.message == "Tunnel status changed" })
+        #expect(lines.contains { $0.category == "daemon" && $0.message.hasPrefix("Tunnel status changed: idle") })
         try keys.assertClean(lines, extra: extra)
         let bundle = try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: [mine]), visibleProfileIDs: [mine])
         // The archive is a stored (uncompressed) ZIP, so its bytes are the entries' text. Its manifest carries SHA-256
