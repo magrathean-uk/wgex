@@ -6,13 +6,9 @@
 
     /// Session-only, bounded measurements behind the live rates; no disk history and no invented samples.
     public struct MacSessionTraffic {
-        private struct Sample {
-            let date: Date
-            let received: Double
-            let sent: Double
-        }
-
-        private var samples: [Sample] = []
+        /// True once a measured delta exists for the current generation. Nothing reads the delta history itself (the rate and
+        /// the menu graph take only `rates`), so no sample array is retained.
+        private var measured = false
         private var previous: TunnelStatistics?
         private var rate: Rates?
         public private(set) var startedAt: Date?
@@ -42,7 +38,7 @@
         }
 
         public var hasMeasurements: Bool {
-            !samples.isEmpty
+            measured
         }
 
         /// A replayed sample cannot restore counters after a failed request or replace newer totals.
@@ -56,11 +52,11 @@
             guard accepts(value) else { return }
             rate = nil
             guard let previous, previous.generation == value.generation else {
-                samples = []; previous = value; return
+                measured = false; previous = value; return
             }
             defer { self.previous = value }
             guard value.sampledAt.timeIntervalSince(previous.sampledAt) <= Self.samplingInterval * 2.5 else { return }
-            guard let delta = deltas(from: previous, to: value) else { samples = []; return }
+            guard let delta = deltas(from: previous, to: value) else { measured = false; return }
             let interval = value.sampledAt.timeIntervalSince(previous.sampledAt)
             rate = Rates(
                 generation: value.generation,
@@ -68,20 +64,18 @@
                 download: delta.received / interval,
                 upload: delta.sent / interval,
             )
-            samples.append(Sample(date: value.sampledAt, received: delta.received, sent: delta.sent))
-            if samples.count > 1800 {
-                samples.removeFirst(samples.count - 1800)
-            }
+            measured = true
         }
 
         private func deltas(from old: TunnelStatistics, to new: TunnelStatistics) -> (received: Double, sent: Double)? {
-            let oldKeys = Set(old.peers.map(\.publicKey))
+            let before = Dictionary(old.peers.map { ($0.publicKey, $0) }, uniquingKeysWith: { first, _ in first })
+            let oldKeys = Set(before.keys)
             guard oldKeys.count == old.peers.count, new.peers.count == old.peers.count,
                   Set(new.peers.map(\.publicKey)) == oldKeys else { return nil }
             var received = 0.0
             var sent = 0.0
             for peer in new.peers {
-                guard let previous = old.peers.first(where: { $0.publicKey == peer.publicKey }),
+                guard let previous = before[peer.publicKey],
                       peer.rxBytes >= previous.rxBytes, peer.txBytes >= previous.txBytes else { return nil }
                 received += Double(peer.rxBytes - previous.rxBytes)
                 sent += Double(peer.txBytes - previous.txBytes)

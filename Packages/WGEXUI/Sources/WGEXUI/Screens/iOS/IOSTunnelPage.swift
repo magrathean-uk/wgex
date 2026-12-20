@@ -25,9 +25,8 @@
         public var body: some View {
             Group {
                 if let profile = model.profiles.first(where: { $0.id == profileID }) {
-                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                        content(profile, now: timeline.date)
-                    }
+                    // Built from model changes only. Ages and countdowns tick inside their own small views.
+                    content(profile)
                     .navigationTitle(profile.name)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -58,14 +57,21 @@
                 }
             }
             // Visible and active only: hiding the page or leaving the app cancels the task, which stops sampling.
-            .task(id: scenePhase == .active) {
-                guard scenePhase == .active else { return }
+            // Only this tunnel's page samples, and only while it is the running one: another profile's page has no
+            // counters to show, so it keeps no read of the running profile alive.
+            .task(id: WatchKey(active: scenePhase == .active, running: model.activeProfileID == profileID)) {
+                guard scenePhase == .active, model.activeProfileID == profileID else { return }
                 await model.watchStatistics()
             }
             .iosEditorSheet(model: model, isPresented: $editing)
         }
 
-        private func content(_ profile: TunnelProfile, now: Date) -> some View {
+        private struct WatchKey: Equatable {
+            let active: Bool
+            let running: Bool
+        }
+
+        private func content(_ profile: TunnelProfile) -> some View {
             // Counters are attributed by the sample's own tunnel, never by whichever tunnel is active now.
             let sample = model.statisticsProfileID == profileID ? model.statistics : nil
             let page = IOSTunnelPagePresentation(
@@ -77,11 +83,11 @@
                 // The tunnel's own saved policy, never the shared one, which follows whichever tunnel runs.
                 protection: profile.protection,
                 device: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone,
-                now: now,
+                now: Date(),
                 report: model.reportState,
             )
             return Form {
-                statusSection(page.status)
+                statusSection(page.status, profile: profile)
                 ForEach(page.groups) { group in
                     Section {
                         ForEach(group.rows) { row in rowView(row, profile: profile, page: page) }
@@ -106,17 +112,23 @@
             .formStyle(.iosCards)
         }
 
-        private func statusSection(_ status: IOSTunnelPagePresentation.Status) -> some View {
+        private func statusSection(_ status: IOSTunnelPagePresentation.Status, profile: TunnelProfile) -> some View {
             Section {
                 Toggle(isOn: Binding(
                     get: { model.isTunnelOn(profileID) },
                     set: { on in Task { await model.setTunnel(profileID, on: on) } },
                 )) {
-                    // The sheet's status colour: success while Active, the text colour in every other state.
-                    Text(status.word).fontWeight(.semibold).monospacedDigit()
-                        .foregroundStyle(status.state == .active ? IOSDesign.success : IOSDesign.text)
-                    if let detail = status.detail {
-                        Text(detail)
+                    IOSClockText(follows: status.followsClock) { now in
+                        let live = status.followsClock ? IOSTunnelPagePresentation.liveStatus(
+                            profile: profile, status: model.status, activeProfileID: model.activeProfileID,
+                            userInitiated: model.userInitiated, report: model.reportState, now: now,
+                        ) : status
+                        // The sheet's status colour: success while Active, the text colour in every other state.
+                        Text(live.word).fontWeight(.semibold).monospacedDigit()
+                            .foregroundStyle(live.state == .active ? IOSDesign.success : IOSDesign.text)
+                        if let detail = live.detail {
+                            Text(detail)
+                        }
                     }
                 }
                 .disabled(model.isBusy || model.applyingProfileID == profileID)
@@ -137,32 +149,32 @@
         @ViewBuilder private func rowView(_ row: TunnelPageRow, profile: TunnelProfile, page: IOSTunnelPagePresentation) -> some View {
             switch row.link {
             case .routes:
-                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { labelled(row) }
+                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { labelled(row, page: page) }
                     .buttonStyle(.iosRowLink)
                     .contextMenu { copyButton(row) }
             case .exclusions:
-                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { labelled(row) }
+                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { labelled(row, page: page) }
                     .buttonStyle(.iosRowLink)
                     .contextMenu { copyButton(row) }
             case .protectionPage:
-                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { labelled(row) }
+                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { labelled(row, page: page) }
                     .buttonStyle(.iosRowLink)
             case .onDemand:
                 NavigationLink {
                     IOSOnDemandPage(profile: profile) { edit(profile) }
-                } label: { labelled(row) }
+                } label: { labelled(row, page: page) }
                     .buttonStyle(.iosRowLink)
                     .accessibilityIdentifier("wgex.tunnel.onDemand")
             case .startup, nil:
-                labelled(row).contextMenu { copyButton(row) }
+                labelled(row, page: page).contextMenu { copyButton(row) }
             }
         }
 
-        private func labelled(_ row: TunnelPageRow) -> some View {
+        private func labelled(_ row: TunnelPageRow, page: IOSTunnelPagePresentation) -> some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
                 LabeledContent(row.label) {
                     // One line beside the label; at accessibility text sizes the value sits under the label and may wrap.
-                    Text(row.value)
+                    rowValue(row, page: page)
                         .font(row.monospaced ? IOSDesign.body.monospaced() : IOSDesign.body)
                         .monospacedDigit()
                         .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
@@ -182,6 +194,15 @@
             .accessibilityValue(row.copyValue)
         }
 
+        /// The handshake age is the one row value that follows the clock; it advances here without a page rebuild.
+        @ViewBuilder private func rowValue(_ row: TunnelPageRow, page: IOSTunnelPagePresentation) -> some View {
+            if row.id == "lastHandshake", let at = page.handshakeAt {
+                IOSClockText(follows: true) { now in Text(UIFormat.ago(at, now: now)) }
+            } else {
+                Text(row.value)
+            }
+        }
+
         private func copyButton(_ row: TunnelPageRow) -> some View {
             Button(row.copyActionTitle, systemImage: "doc.on.doc") { UIPasteboard.general.string = row.copyValue }
         }
@@ -195,6 +216,21 @@
 
         private func requestDelete(_ profile: TunnelProfile) {
             deletion = IOSDeletionRequest(profiles: [profile], runningIDs: model.isTunnelOn(profile.id) ? [profile.id] : [])
+        }
+    }
+
+    /// Content that reads a clock only where it says so: a one-second timeline for a countdown or an age, and a plain
+    /// view, with no timer, for everything else.
+    private struct IOSClockText<Content: View>: View {
+        let follows: Bool
+        @ViewBuilder let content: (Date) -> Content
+
+        var body: some View {
+            if follows {
+                TimelineView(.periodic(from: .now, by: 1)) { content($0.date) }
+            } else {
+                content(Date())
+            }
         }
     }
 

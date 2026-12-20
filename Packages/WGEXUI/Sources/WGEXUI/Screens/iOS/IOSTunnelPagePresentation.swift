@@ -21,6 +21,38 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         public let word: String
         /// The second line; nil when the app has nothing true to say (Inactive, and Active without a recorded start).
         public let detail: String?
+        /// The word or detail contains a countdown or an age, so it needs a clock. Everything else is static.
+        public let followsClock: Bool
+    }
+
+    /// Only the status word and its detail at `now`: the part of the page that a clock tick can change. The view calls
+    /// this alone on each tick, so a tick never rebuilds the route, address, server or protection groups.
+    package static func liveStatus(
+        profile: TunnelProfile, status: TunnelStatus, activeProfileID: UUID?, userInitiated: Bool, report: IOSReportState, now: Date,
+    ) -> Status {
+        makeStatus(
+            profile: profile, status: status, activeProfileID: activeProfileID, userInitiated: userInitiated, report: report, now: now,
+        ).status
+    }
+
+    private static func makeStatus(
+        profile: TunnelProfile, status: TunnelStatus, activeProfileID: UUID?, userInitiated: Bool, report: IOSReportState, now: Date,
+    ) -> (state: MacTunnelState, status: Status) {
+        let isActive = activeProfileID == profile.id
+        // "Inactive" is a claim: it is made only from a current report, or for a profile that is not the one a known owner
+        // runs. A missing or interrupted report with no owner leaves every page unknown, not idle (#31).
+        let claimsIdle = !isActive && (report == .current || activeProfileID != nil)
+        let presentation = IOSStatusPresentation(
+            status: isActive ? status : .idle, userInitiated: userInitiated, now: now, report: claimsIdle ? .current : report,
+        )
+        let state = claimsIdle ? .inactive : MacTunnelState(presentation: presentation.protection, status: isActive ? status : .idle)
+        var clock = false
+        if case .signInWindow = state { clock = true }
+        if !claimsIdle, report != .current { clock = true }
+        return (state, Status(
+            state: state, word: state.word(now: now),
+            detail: state.detailLine(presentation: presentation.protection, runningFor: nil), followsClock: clock,
+        ))
     }
 
     public let title: String
@@ -31,6 +63,9 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
     public let routes: [String]
     /// Every exclusion in the core's spelling, for the Exclusions page.
     public let exclusions: [String]
+    /// When the measured handshake happened, nil when none is known. The row's age is drawn from this by the view, so the
+    /// age advances without rebuilding the page.
+    public let handshakeAt: Date?
 
     /// `statistics` is this tunnel's own live sample, or nil; the caller never passes another tunnel's counters.
     public init(
@@ -46,18 +81,13 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
     ) {
         title = profile.name
         let isActive = activeProfileID == profile.id
-        // "Inactive" is a claim: it is made only from a current report, or for a profile that is not the one a known owner
-        // runs. A missing or interrupted report with no owner leaves every page unknown, not idle (#31).
-        let claimsIdle = !isActive && (report == .current || activeProfileID != nil)
-        let presentation = IOSStatusPresentation(
-            status: isActive ? status : .idle, userInitiated: userInitiated, now: now, report: claimsIdle ? .current : report,
+        let (state, built) = Self.makeStatus(
+            profile: profile, status: status, activeProfileID: activeProfileID, userInitiated: userInitiated, report: report, now: now,
         )
-        let state = claimsIdle ? .inactive : MacTunnelState(presentation: presentation.protection, status: isActive ? status : .idle)
-        self.status = Status(
-            state: state, word: state.word(now: now), detail: state.detailLine(presentation: presentation.protection, runningFor: nil),
-        )
+        self.status = built
         let up = isActive && report == .current && state.isUp
         let sample = up || (isActive && report == .current && state == .blocked) ? statistics : nil
+        handshakeAt = MacLiveTunnelValues.handshake(sample)
         routes = TunnelPageRows.uniqueRoutes(profile)
         exclusions = profile.exclusions.entries.map(\.text)
         var groups: [TunnelPageGroup] = []
