@@ -68,15 +68,25 @@
                 }
             }
             .onChange(of: model.profiles.count) { old, new in
-                if new > old, model.review == nil {
+                // Add and Activate keeps the sheet open to report the start; a plain Add closes it.
+                if new > old, model.review == nil, model.importOutcome == nil {
                     onDone()
                 }
             }
             .interactiveDismissDisabled(model.isBusy)
+            // Named before anything is saved or stopped; an alert is left only by one of its buttons.
+            .alert(model.switchRequest?.title ?? "", isPresented: Binding(get: { model.switchRequest != nil }, set: { _ in })) {
+                Button(model.switchRequest?.confirmTitle ?? "") { Task { await model.confirmSwitch() } }
+                Button(MacStrings.cancel, role: .cancel) { model.cancelSwitch() }
+            } message: {
+                Text(model.switchRequest?.message ?? "")
+            }
         }
 
         @ViewBuilder private var root: some View {
-            if let review = model.review {
+            if let outcome = model.importOutcome {
+                outcomeView(outcome)
+            } else if let review = model.review {
                 if model.pendingReviewCount > 1 {
                     reviewList
                 } else {
@@ -137,6 +147,38 @@
             }
             .disabled(model.isBusy)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+        }
+
+        // MARK: Add and Activate result
+
+        /// Saving and starting are reported as two results; a failed start says what is connected now.
+        private func outcomeView(_ outcome: IOSImportOutcome) -> some View {
+            Form {
+                Section {
+                    Label(outcome.savedLine, systemImage: "checkmark.circle")
+                    HStack(spacing: IOSDesign.Space.medium) {
+                        switch outcome.start {
+                        case .starting, .connecting: ProgressView()
+                        case .started: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                        case .failed: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                        }
+                        Text(outcome.startLine)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                if let message = model.operationMessage {
+                    Section { Text(message) }
+                }
+            }
+            .formStyle(.iosCards)
+            .navigationTitle(MacStrings.addATunnelTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(MacStrings.done) { model.dismissImportOutcome(); onDone() }
+                        .disabled(!outcome.isFinished)
+                }
+            }
         }
 
         // MARK: Review Tunnels (M07-T09's ticked list)

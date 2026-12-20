@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+// The fake backend links only into Debug and Lab builds; Release never imports WGEXTesting.
+#if DEBUG || WGEX_LAB_BUILD
+    import Foundation
+    import Testing
+    @testable import WGEX
+    import WGEXCore
+    import WGEXProfileStore
+    import WGEXTesting
+    import WGEXUI
+
+    /// #27, #28, #37 and #38 against the fake backend: Add and Activate names its tunnel, a rejected save keeps the editor
+    /// dirty, protection is edited per tunnel and every deletion route reports its reason.
+    @MainActor @Suite(.serialized)
+    private struct IOSAddActivateTests {
+        private func queueReview(_ model: AppModel, name: String, connect: Bool) throws {
+            try model.importFile(Data(TunnelListSupport.configuration().utf8), name: name, isArchive: false)
+            let review = try #require(model.review)
+            #expect(review.confirm { profile, secrets in try model.importReviewed(profile, secrets: secrets, connect: connect) })
+        }
+
+        private func calls(_ fake: FakeTunnelBackend) -> [FakeTunnelBackend.Call] {
+            fake.calls.filter {
+                switch $0 {
+                case .start, .stop: true
+                default: false
+                }
+            }
+        }
+
+        // MARK: #28
+
+        @Test
+        func `Add alone leaves the running tunnel running`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let home = model.profiles[0].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            try queueReview(model, name: "Office", connect: false)
+            try await TunnelListSupport.until { model.profiles.count == 2 && !model.isBusy }
+            #expect(model.isTunnelOn(home))
+            #expect(model.importOutcome == nil)
+            #expect(calls(fake) == [.start(home, transport: nil)])
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `cancelling the switch saves nothing and leaves the running tunnel alone`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let home = model.profiles[0].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            try queueReview(model, name: "Office", connect: true)
+            let request = try #require(model.switchRequest)
+            #expect(request == IOSSwitchRequest(runningName: "Home", incomingName: "Office"))
+            #expect(model.profiles.count == 1)
+            model.cancelSwitch()
+            #expect(model.switchRequest == nil)
+            #expect(model.profiles.count == 1)
+            #expect(model.isTunnelOn(home))
+            #expect(calls(fake) == [.start(home, transport: nil)])
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `confirming the switch starts the reviewed tunnel and reports its own result`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let home = model.profiles[0].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            try queueReview(model, name: "Office", connect: true)
+            await model.confirmSwitch()
+            let office = try #require(model.profiles.first { $0.name == "Office" }).id
+            #expect(model.importOutcome?.profileID == office)
+            #expect(model.switchRequest == nil)
+            #expect(calls(fake) == [.start(home, transport: nil), .stop(home), .start(office, transport: nil)])
+            try await TunnelListSupport.until { model.isTunnelOn(office) }
+            // The request is only "Connecting…" until live status shows the tunnel active.
+            try await TunnelListSupport.until { model.importOutcome?.start == .started }
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `a failed start keeps the saved profile and says what is connected`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig([])
+            fake.faults.arm("start", error: TunnelError.backendUnavailable)
+            try queueReview(model, name: "Office", connect: true)
+            try await TunnelListSupport.until { model.importOutcome?.isFinished == true }
+            let outcome = try #require(model.importOutcome)
+            #expect(model.profiles.map(\.name) == ["Office"])
+            #expect(try await model.store.list().map(\.name) == ["Office"])
+            guard case let .failed(connection) = outcome.start else { Issue.record("expected a failed start"); return }
+            #expect(connection == "Nothing is connected.")
+            #expect(outcome.savedLine == "“Office” was saved.")
+            #expect(outcome.startLine.contains("could not be started"))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        // MARK: #37
+
+        @Test
+        func `a rejected save throws, keeps the editor dirty and a retry succeeds`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let home = try #require(model.profiles.first)
+            await model.openEditor(home)
+            let editor = try #require(model.editor)
+            editor.draft.name = "Renamed"
+            fake.faults.arm("install", error: TunnelError.backendUnavailable)
+            await #expect(throws: EditorSaveRejected.self) {
+                try await editor.save { profile, secrets in try await model.saveEditor(profile, secrets: secrets) }
+            }
+            #expect(editor.isDirty)
+            #expect(model.editor === editor)
+            #expect(model.profiles.first?.name == "Home")
+            #expect(model.operationMessage == nil)
+            #expect(editor.saveStage == .failed(IOSEditFeedback.notSaved("Home")))
+            try await editor.save { profile, secrets in try await model.saveEditor(profile, secrets: secrets) }
+            #expect(!editor.isDirty)
+            #expect(model.profiles.first?.name == "Renamed")
+            #expect(model.editor == nil)
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        // MARK: #27
+
+        @Test
+        func `protection is saved for the named tunnel whichever tunnel runs`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            var policy = model.profiles[1].protection
+            policy.dnsPolicy = .split(["office.example"])
+            #expect(await model.saveProtection(policy, for: office))
+            #expect(model.profiles[1].protection.dnsPolicy == .split(["office.example"]))
+            #expect(model.profiles[0].protection.dnsPolicy != .split(["office.example"]))
+            #expect(try await model.store.load(office).protection.dnsPolicy == .split(["office.example"]))
+            #expect(try await model.store.load(home).protection.dnsPolicy != .split(["office.example"]))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        // MARK: #38
+
+        @Test
+        func `a failed deletion keeps the item and names the reason`() async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let home = model.profiles[0].id
+            fake.faults.arm("remove", error: TunnelError.backendUnavailable)
+            await model.deleteProfiles(ids: [home])
+            #expect(model.profiles.map(\.id) == [home])
+            let message = try #require(model.operationMessage)
+            #expect(message.contains("“Home” could not be deleted:"))
+            #expect(message.hasSuffix("It is still in the list."))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `deleting the selected tunnel selects a remaining one`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            model.selectedProfileID = home
+            await model.deleteProfiles(ids: [home])
+            #expect(model.profiles.map(\.id) == [office])
+            #expect(model.selectedProfileID == office)
+            await TunnelListSupport.finish(model, runner)
+        }
+    }
+#endif

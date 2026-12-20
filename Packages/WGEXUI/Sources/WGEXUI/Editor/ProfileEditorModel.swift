@@ -16,6 +16,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     /// True while the owner is persisting a validated snapshot and its keys.
     public private(set) var isSaving = false
+    /// Where the last save got to; the baseline moves only on `.saved` (see `save(using:describing:)`).
+    public package(set) var saveStage: EditorSaveStage = .idle
     public var showsDiscardConfirmation = false
     public private(set) var actionFailed = false
     public var featureFlags: FeatureFlags
@@ -134,15 +136,42 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         baselineRevision = secretRevision
     }
 
-    /// Marks the draft saved only after the owner's asynchronous transaction succeeds.
-    public func save(using persist: (TunnelProfile, borrowing ParsedSecrets) async throws -> Void) async throws {
+    /// Marks the draft saved only after the owner's asynchronous transaction succeeds. The callback must finish the whole
+    /// persistence before it returns (a callback that only stages work would mark the draft clean too early). A throw
+    /// keeps the draft, its baseline and its dirty state, so Cancel still sees the edits and a retry can succeed. An
+    /// `EditorSaveUnconfirmed` error says the outcome is not known; any other error says the edit was not saved.
+    public func save(
+        using persist: (TunnelProfile, borrowing ParsedSecrets) async throws -> Void,
+        describing describe: ((any Error) -> String)? = nil,
+    ) async throws {
         guard !isSaving else { return }
         isSaving = true
+        saveStage = .saving
         defer { isSaving = false }
-        let profile = try validatedProfile()
-        let secrets = try makeSecrets()
-        try await persist(profile, secrets)
+        do {
+            let profile = try validatedProfile()
+            let secrets = try makeSecrets()
+            try await persist(profile, secrets)
+        } catch let error as EditorSaveUnconfirmed {
+            saveStage = .unconfirmed(error.message)
+            throw error
+        } catch {
+            saveStage = .failed(describe?(error) ?? Self.failureText(error))
+            throw error
+        }
         markSaved()
+        saveStage = .saved
+    }
+
+    /// The owner reports that the saved edit is now being applied to a running tunnel.
+    public func noteApplying() {
+        if saveStage == .saving {
+            saveStage = .applying
+        }
+    }
+
+    public static func failureText(_ error: any Error) -> String {
+        (error as? any EditorSaveMessage)?.message ?? MacStrings.theProfileCouldNotBeSavedCheck
     }
 
     public func generateKeypair() {

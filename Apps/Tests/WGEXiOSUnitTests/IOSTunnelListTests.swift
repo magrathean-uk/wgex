@@ -119,7 +119,7 @@
             #expect(model.applyingProfileID == home.id)
             #expect(model.isBusy)
             await gate.release()
-            await edit.value
+            _ = await edit.value
             #expect(model.applyingProfileID == nil)
             #expect(model.operationMessage == nil)
             #expect(model.editor == nil)
@@ -145,7 +145,7 @@
             rig.fake.faults.arm("install", error: TunnelError.backendUnavailable)
             await model.commitEdit(renamed, model: editor)
             #expect(model.applyingProfileID == nil)
-            #expect(model.operationMessage == "Profile edits could not be saved. Reopen the editor to try again.")
+            #expect(model.operationMessage == IOSEditFeedback.notSaved("Home"))
             #expect(model.profiles.first?.name == "Home")
             #expect(try await model.store.load(home.id).name == "Home")
             #expect(model.isTunnelOn(home.id))

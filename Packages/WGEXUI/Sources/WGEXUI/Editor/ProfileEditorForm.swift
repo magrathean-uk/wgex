@@ -10,7 +10,6 @@ public struct ProfileEditorForm: View {
     private let errorCopy: (any Error) -> String
     private let connectedNetwork: (() async -> ConnectedNetworkReading)?
     private let title: String
-    @State private var saveFailure: String?
     @State private var confirmsGeneration = false
     @State private var confirmsForceAll = false
     @State package var pskToRotate: UUID?
@@ -22,7 +21,7 @@ public struct ProfileEditorForm: View {
         @State private var listWidth: CGFloat = 0
     #endif
 
-    /// The save callback must return only after its profile and secret transaction has completed.
+    /// The save callback must return only after its profile and secret transaction has completed, and throw when it did not.
     public init(
         model: ProfileEditorModel,
         onSave: @escaping (TunnelProfile, borrowing ParsedSecrets) async throws -> Void,
@@ -146,8 +145,13 @@ public struct ProfileEditorForm: View {
             if !model.canSave {
                 EditorMessage(EditorStrings.saveBlocked)
             }
-            if let saveFailure {
-                EditorMessage(saveFailure)
+            if model.saveStage.isWorking, let text = model.saveStage.message {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(text)
+                }
+            } else if let text = model.saveStage.message {
+                EditorMessage(text)
             }
             if model.actionFailed {
                 EditorMessage(EditorStrings.generationFailed)
@@ -156,7 +160,7 @@ public struct ProfileEditorForm: View {
     }
 
     private var hasDiagnostics: Bool {
-        !model.diagnostics.isEmpty || !model.canSave || saveFailure != nil || model.actionFailed
+        !model.diagnostics.isEmpty || !model.canSave || model.saveStage.message != nil || model.actionFailed
     }
 
     private var peersSection: some View {
@@ -541,8 +545,8 @@ private extension ProfileEditorForm {
 
     private func persist() {
         Task {
-            do { try await model.save(using: onSave); saveFailure = nil }
-            catch { saveFailure = errorCopy(error) }
+            // The model keeps the stage and the message; a failed or unconfirmed save leaves the draft dirty for a retry.
+            try? await model.save(using: onSave, describing: { ($0 as? any EditorSaveMessage)?.message ?? errorCopy($0) })
         }
     }
 }

@@ -270,7 +270,7 @@ private struct WGEXiOSKeychainBridgeTests {
         await relaunched.openEditor(original)
         let editor = try #require(relaunched.editor)
         editor.draft.name = "Renamed"
-        try await editor.save { profile, secrets in try relaunched.saveEditor(profile, secrets: secrets) }
+        try await editor.save { profile, secrets in try await relaunched.saveEditor(profile, secrets: secrets) }
         try await waitUntil { relaunched.editor == nil && !relaunched.isBusy }
         #expect(relaunched.operationMessage == nil)
         let saved = try #require(relaunched.profiles.first)
@@ -471,7 +471,9 @@ private extension WGEXiOSKeychainBridgeTests {
         let stored = keychain.count
         backend.failStops(with: .backendUnavailable)
         await first.deleteProfiles(at: IndexSet(integer: 0))
-        #expect(first.operationMessage == "The profile could not be deleted. Try again.")
+        #expect(first.operationMessage == IOSDeletionRequest.failureMessage(
+            names: [profile.name], reason: AppModel.deletionReason(TunnelError.backendUnavailable),
+        ))
         #expect(first.profiles.map(\.id) == [profile.id])
         #expect(keychain.count == stored)
         #expect(try await first.store.list().map(\.id) == [profile.id])
@@ -489,7 +491,9 @@ private extension WGEXiOSKeychainBridgeTests {
         #expect(stored > 0)
         keychain.failDeletes(true)
         await first.deleteProfiles(at: IndexSet(integer: 0))
-        #expect(first.operationMessage == "The profile could not be deleted. Try again.")
+        #expect(first.operationMessage == IOSDeletionRequest.failureMessage(
+            names: [profile.name], reason: AppModel.deletionReason(CocoaError(.fileWriteUnknown)),
+        ))
         // The document is kept while any item might remain, so the retry still knows every reference.
         #expect(first.profiles.map(\.id) == [profile.id])
         #expect(keychain.count == stored)

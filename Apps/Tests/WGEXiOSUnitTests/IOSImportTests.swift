@@ -279,7 +279,7 @@ private struct IOSImportTests {
         #expect(editor.canSave)
         let profile = try editor.validatedProfile()
         let secrets = try editor.makeSecrets()
-        try model.saveEditor(profile, secrets: secrets)
+        try await model.saveEditor(profile, secrets: secrets)
         for _ in 0 ..< 300 where model.profiles.isEmpty {
             try await Task.sleep(for: .milliseconds(10))
         }

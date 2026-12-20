@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import Testing
+import WGEXCore
+import WGEXUI
+
+/// #27, #28 and #38: the pure decisions behind the iPhone and iPad screens.
+private struct IOSEditDeleteImportTests {
+    private func profile(_ name: String, protection: ProtectionPolicy = ProtectionPolicy(ipv6Policy: .tunnel)) -> TunnelProfile {
+        var profile = TunnelProfile(name: name)
+        profile.protection = protection
+        return profile
+    }
+
+    // MARK: #27
+
+    @Test
+    func `two profiles keep their own protection drafts`() {
+        var a = ProtectionPolicy(ipv6Policy: .tunnel)
+        a.dnsPolicy = .systemDefault
+        var b = ProtectionPolicy(ipv6Policy: .tunnel)
+        b.dnsPolicy = .split(["b.example"])
+        let first = IOSProtectionDraft(profile: profile("A", protection: a))
+        let second = IOSProtectionDraft(profile: profile("B", protection: b))
+        #expect(first.dnsPolicy == .systemDefault)
+        #expect(second.dnsPolicy == .split(["b.example"]))
+        #expect(second.splitText == "b.example")
+        #expect(first.profileID != second.profileID)
+        #expect(!first.isDirty && !second.isDirty)
+    }
+
+    @Test
+    func `a comma and a second domain keep the first entry and the separator`() {
+        var policy = ProtectionPolicy(ipv6Policy: .tunnel)
+        policy.dnsPolicy = .split(["a.example"])
+        var draft = IOSProtectionDraft(profile: profile("A", protection: policy))
+        draft.splitText = "a.example,"
+        #expect(draft.splitText == "a.example,")
+        #expect(draft.committed.dnsPolicy == .split(["a.example"]))
+        draft.splitText = "a.example, "
+        #expect(draft.splitText == "a.example, ")
+        draft.splitText = "a.example, b.example"
+        #expect(draft.committed.dnsPolicy == .split(["a.example", "b.example"]))
+        #expect(draft.isDirty)
+    }
+
+    @Test
+    func `reverting a draft restores its tunnel's saved policy and leaves another draft alone`() {
+        var other = ProtectionPolicy(ipv6Policy: .tunnel)
+        other.dnsPolicy = .systemDefault
+        let untouched = IOSProtectionDraft(profile: profile("B", protection: other))
+        var draft = IOSProtectionDraft(profile: profile("A"))
+        draft.includeAllNetworks = true
+        draft.dnsPolicy = .split([])
+        draft.splitText = "x.example"
+        #expect(draft.isDirty)
+        draft.revert()
+        #expect(!draft.isDirty)
+        #expect(draft.committed == ProtectionPolicy(ipv6Policy: .tunnel))
+        #expect(draft.splitText.isEmpty)
+        #expect(!untouched.isDirty)
+        #expect(untouched.dnsPolicy == .systemDefault)
+    }
+
+    // MARK: #28
+
+    @Test
+    func `the switch request names both tunnels`() {
+        let request = IOSSwitchRequest(runningName: "Office", incomingName: "Home")
+        #expect(request.title.contains("Home"))
+        #expect(request.message.contains("Office") && request.message.contains("Home"))
+        #expect(request.confirmTitle.contains("Home"))
+    }
+
+    @Test
+    func `saving and starting are reported separately`() {
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Home", start: .starting)
+        #expect(outcome.savedLine == "“Home” was saved.")
+        #expect(outcome.startLine == "Starting “Home”…")
+        #expect(!outcome.isFinished)
+        outcome.start = .connecting
+        #expect(outcome.startLine == "Connecting…")
+        outcome.start = .started
+        #expect(outcome.startLine == "“Home” is active.")
+        #expect(outcome.isFinished)
+        outcome.start = .failed(connection: IOSImportOutcome.connectionNote(previous: "Office", stoppedPrevious: true, stopFailed: false))
+        #expect(outcome.startLine.contains("could not be started"))
+        #expect(outcome.startLine.contains("saved"))
+        #expect(outcome.startLine.contains("“Office” was turned off"))
+        #expect(outcome.savedLine == "“Home” was saved.")
+    }
+
+    @Test
+    func `a requested start is confirmed or failed only by live status`() {
+        let generation = Generation(rawValue: 1)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting, previousName: "Office")
+        // A late idle from the tunnel that was stopped for the switch does not fail the start.
+        outcome.observe(.idle)
+        #expect(outcome.start == .connecting)
+        outcome.observe(.preparing(generation))
+        #expect(outcome.start == .connecting)
+        outcome.observe(.idle)
+        guard case let .failed(connection) = outcome.start else { Issue.record("expected a failed start"); return }
+        #expect(connection.contains("“Office” was turned off"))
+        var active = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        active.observe(.active(generation))
+        #expect(active.startLine == "“Home” is active.")
+        // A settled outcome is not rewritten by later status.
+        active.observe(.idle)
+        #expect(active.start == .started)
+    }
+
+    @Test
+    func `the connection note follows what happened to the running tunnel`() {
+        #expect(IOSImportOutcome.connectionNote(previous: "A", stoppedPrevious: false, stopFailed: false) == "“A” is still connected.")
+        #expect(IOSImportOutcome.connectionNote(previous: "A", stoppedPrevious: false, stopFailed: true).contains("may still be connected"))
+        #expect(IOSImportOutcome.connectionNote(previous: nil, stoppedPrevious: false, stopFailed: false) == "Nothing is connected.")
+    }
+
+    // MARK: #37 copy
+
+    @Test
+    func `edit feedback names the tunnel and whether it was saved`() {
+        #expect(IOSEditFeedback.notSaved("Home").contains("“Home” was not saved"))
+        #expect(IOSEditFeedback.unconfirmed("Home").contains("not confirmed that the edit to “Home” was saved"))
+        #expect(IOSEditFeedback.interrupted("Home").contains("“Home”"))
+        #expect(IOSEditFeedback.savedAfterWaiting("Home").contains("was saved"))
+        #expect(IOSEditFeedback.notSavedAfterWaiting("Home", reason: "Disk full.").contains("was not saved: Disk full."))
+    }
+
+    // MARK: #38
+
+    @Test
+    func `deleting a running tunnel warns about the interruption from any route`() {
+        let home = profile("Home"), office = profile("Office")
+        let running = IOSDeletionRequest(profiles: [home], runningIDs: [home.id])
+        #expect(running.title == MacStrings.deleteTunnelTitle("Home"))
+        #expect(running.message.contains(MacStrings.tunnelWillBeDeactivatedFirst("Home")))
+        let idle = IOSDeletionRequest(profiles: [office], runningIDs: [home.id])
+        #expect(idle.message == MacStrings.deleteCannotBeUndone)
+        let both = IOSDeletionRequest(profiles: [home, office], runningIDs: [home.id])
+        #expect(both.title == "Delete 2 tunnels?")
+        #expect(both.message.contains("Home"))
+        #expect(!both.message.contains("Office"))
+    }
+
+    @Test
+    func `a failed deletion names the item, the reason and that it stays`() {
+        let text = IOSDeletionRequest.failureMessage(names: ["Home"], reason: "The tunnel could not be stopped.")
+        #expect(text.contains("“Home” could not be deleted: The tunnel could not be stopped."))
+        #expect(text.hasSuffix("It is still in the list."))
+    }
+
+    @Test
+    func `removing the selected row selects its neighbour and never an empty list`() {
+        let ids = (0 ..< 3).map { _ in UUID() }
+        // Middle row removed: the row that moved up takes its place.
+        #expect(IOSSelectionRecovery.replacement(removed: ids[1], oldIDs: ids, newIDs: [ids[0], ids[2]]) == ids[2])
+        // Last row removed: the new last row.
+        #expect(IOSSelectionRecovery.replacement(removed: ids[2], oldIDs: ids, newIDs: [ids[0], ids[1]]) == ids[1])
+        // First row removed.
+        #expect(IOSSelectionRecovery.replacement(removed: ids[0], oldIDs: ids, newIDs: [ids[1], ids[2]]) == ids[1])
+        // Final item removed: genuinely empty.
+        #expect(IOSSelectionRecovery.replacement(removed: ids[0], oldIDs: [ids[0]], newIDs: []) == nil)
+        // The selection survived.
+        #expect(IOSSelectionRecovery.replacement(removed: ids[0], oldIDs: ids, newIDs: ids) == nil)
+    }
+}
+
+/// The decisions behind the Protection page's discard alert and Restart button.
+private struct IOSProtectionDecisionTests {
+    @Test
+    func `only a dirty protection page asks before it is left`() {
+        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: true) == .askToDiscard)
+        #expect(IOSProtectionDecisions.navigation(dirty: false, onProtection: true, leavesProtection: true) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: false) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: false, leavesProtection: true) == .select)
+    }
+
+    @Test
+    func `the restart button shows for its own tunnel and is disabled while busy`() {
+        let home = UUID(), office = UUID()
+        #expect(IOSProtectionDecisions.showsRestart(restartID: home, profileID: home))
+        #expect(!IOSProtectionDecisions.showsRestart(restartID: home, profileID: office))
+        #expect(!IOSProtectionDecisions.showsRestart(restartID: nil, profileID: home))
+        #expect(IOSProtectionDecisions.restartEnabled(isBusy: false))
+        #expect(!IOSProtectionDecisions.restartEnabled(isBusy: true))
+    }
+}
