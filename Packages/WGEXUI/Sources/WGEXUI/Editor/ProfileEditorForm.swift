@@ -330,41 +330,23 @@ extension ProfileEditorForm {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // The system toolbar draws its own button materials (glass on iOS 26 and later, Mac and iPad alike). Plain
+        // buttons carry no custom style, background or fixed size, so nothing sits inside a second surface and scrolling
+        // content passes under the bar as the system intends.
+        ToolbarItem(placement: .cancellationAction) { cancelButton }
         #if os(iOS)
-            // Layout C: the sheet's own buttons, without the toolbar's glass capsules; Edit and Save one button gap apart,
-            // and on iPad at the screen margin as on iPhone. Their text stops growing at the first accessibility size, so
-            // all three keep their place in the bar.
-            ToolbarItem(placement: .cancellationAction) {
-                cancelButton.buttonStyle(.iosSecondary).fixedSize().dynamicTypeSize(...Self.toolbarTypeLimit)
-                    .padding(.leading, Self.barMargin)
-            }
-            .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .confirmationAction) {
                 HStack(spacing: IOSDesign.Grid.buttonGap) {
                     if !textSession.isActive, IOSFormLayout.editStaysInBar(typeSize: typeSize) {
-                        EditButton().buttonStyle(.iosSecondary)
+                        EditButton()
                     }
-                    saveButton.buttonStyle(.iosPrimary)
+                    saveButton
                 }
-                .fixedSize().dynamicTypeSize(...Self.toolbarTypeLimit)
-                .padding(.trailing, Self.barMargin)
             }
-            .sharedBackgroundVisibility(.hidden)
         #else
-            ToolbarItem(placement: .cancellationAction) { cancelButton.buttonStyle(.glass) }
             ToolbarItem(placement: .confirmationAction) { saveButton.buttonStyle(.glassProminent) }
         #endif
     }
-
-    #if os(iOS)
-        private static let toolbarTypeLimit = DynamicTypeSize.accessibility1
-
-        /// What the toolbar buttons add to the system bar's side inset to sit at the screen margin: nothing on iPhone,
-        /// whose bar inset is the margin already.
-        @MainActor private static var barMargin: CGFloat {
-            UIDevice.current.userInterfaceIdiom == .pad ? IOSDesign.Grid.screenMargin - IOSDesign.Grid.padBarInset : 0
-        }
-    #endif
 
     private var cancelButton: some View {
         Button(EditorStrings.cancel) {

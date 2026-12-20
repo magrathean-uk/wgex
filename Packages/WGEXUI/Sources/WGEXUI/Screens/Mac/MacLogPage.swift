@@ -63,15 +63,12 @@
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .wgexControl(.events, "logView", label: MacStrings.eventsFormat)
                     Button(MacStrings.saveLog, action: saveLog)
-                        .buttonStyle(.macSecondary)
                         .wgexControl(.events, "saveLog", label: MacStrings.saveLog)
                         .disabled(shownIsEmpty)
                         .lineLimit(1).fixedSize()
                     MacDiagnosticsExportButton(model: model)
-                        .buttonStyle(.macSecondary)
                         .lineLimit(1).fixedSize()
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
             // Reads only while Raw is shown; leaving the page or the tab cancels the loop.
             .task(id: showsRaw) {

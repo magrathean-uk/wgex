@@ -2,10 +2,14 @@
 
 import SwiftUI
 
-/// Semantic state colours (plan 06 §2). Fills are system semantic colours so
-/// Increase Contrast and vibrancy track the platform; text and glyphs drawn on
-/// a fill use ``foreground``, which comes from the package asset catalogue only
-/// where `Tools/design/contrast.swift` found the default below 4.5:1.
+/// Semantic state colours (plan 06 §2). Each protection and transport state takes one named colour of the
+/// ``DesignSheet`` (``sheetColour``), the same colour the Mac and iPhone pages use for that state, so shared components
+/// and pages agree in light and dark. Only `unknown` stays a system colour (`.secondary`). Text and glyphs on a fill use
+/// ``foreground``: the sheet's `onAccent` pair, or the asset-catalogue override where `Tools/design/contrast.swift`
+/// found the default below 4.5:1.
+///
+/// Television: tvOS uses the same colours, glyphs and wording. Its only departures are layout (focus, ten-foot sizes),
+/// never a different colour role.
 public nonisolated enum StateColor: String, CaseIterable, Sendable, Hashable {
     /// Traffic flows through a verified tunnel.
     case protected
@@ -18,8 +22,25 @@ public nonisolated enum StateColor: String, CaseIterable, Sendable, Hashable {
     /// Transport and in-progress activity; never a protection claim.
     case transport
 
-    /// Default foreground on a state fill.
-    public static let defaultForeground = Color.black
+    /// Default foreground on a state fill: the sheet's `onAccent` (white in light, near-black in dark), which clears
+    /// 4.5:1 on every sheet state colour in both appearances.
+    public static let defaultForeground = Color(adaptive: DesignSheet.Colours.onAccent)
+
+    /// The named ``DesignSheet/Colours`` entry this state uses, or `nil` for `unknown`, which uses the system secondary.
+    public var sheetColourName: String? {
+        switch self {
+        case .protected: "success"
+        case .blocked: "caution"
+        case .unprotected: "error"
+        case .transport: "accent"
+        case .unknown: nil
+        }
+    }
+
+    /// The sheet colour pair for ``sheetColourName``.
+    public var sheetColour: DesignSheet.Pair? {
+        sheetColourName.flatMap { DesignSheet.Colours.all[$0] }
+    }
 
     /// Whether the token claims a protection outcome (green, orange or red).
     public var isProtectionColour: Bool {
@@ -31,19 +52,13 @@ public nonisolated enum StateColor: String, CaseIterable, Sendable, Hashable {
         }
     }
 
-    /// The fill: `.green`, `.orange`, `.red`, `.secondary` or `.blue`.
+    /// The fill: the sheet's success, caution, error or accent colour, or `.secondary` for unknown.
     public var color: Color {
-        switch self {
-        case .protected: .green
-        case .blocked: .orange
-        case .unprotected: .red
-        case .unknown: .secondary
-        case .transport: .blue
-        }
+        sheetColour.map { Color(adaptive: $0) } ?? .secondary
     }
 
-    /// Semantic tint adjusted towards the system label for readable plain text.
-    /// Rings retain the original system colour; small labels need 4.5:1 contrast.
+    /// Colour for small plain text. The sheet colours already clear 4.5:1 on the page and card backgrounds in both
+    /// appearances, so they are used as they are; `unknown` uses the quieter label colour.
     public func labelColor(for scheme: ColorScheme) -> Color {
         if self == .unknown {
             #if os(macOS)
@@ -52,7 +67,7 @@ public nonisolated enum StateColor: String, CaseIterable, Sendable, Hashable {
                 return .secondary
             #endif
         }
-        return color.mix(with: .primary, by: scheme == .light ? 0.5 : 0.3)
+        return color
     }
 
     /// Name of the asset-catalogue colour set that overrides ``foreground``, if any.

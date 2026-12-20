@@ -39,12 +39,22 @@
     "monospacedDigits": true
   },
   "parts": {
-    "secondaryButton": { "fill": "accent", "fillOpacity": 0.12, "border": "accent", "borderOpacity": 0.3, "text": "accent", "weight": "semibold" },
-    "primaryButton": { "gradientFrom": "accent", "gradientTo": "indigo", "direction": "topLeadingToBottomTrailing", "text": "onAccent", "weight": "semibold" },
-    "destructiveButton": { "text": "error", "fillOpacity": 0 },
+    "secondaryButton": { "appliesTo": ["ios"], "fill": "accent", "fillOpacity": 0.12, "border": "accent", "borderOpacity": 0.3, "text": "accent", "weight": "semibold" },
+    "primaryButton": { "appliesTo": ["ios"], "gradientFrom": "accent", "gradientTo": "indigo", "direction": "topLeadingToBottomTrailing", "text": "onAccent", "weight": "semibold" },
+    "destructiveButton": { "appliesTo": ["ios"], "text": "error", "fillOpacity": 0 },
+    "macButtons": { "primary": "borderedProminent", "secondary": "bordered", "destructive": "bordered", "tint": "accent", "destructiveText": "error", "note": "native AppKit controls; no custom radius, gradient, border or opacity" },
     "sidebarSelection": { "highlight": "native selection tinted with accent", "selectedText": "onHighlight", "unselectedText": "text", "statusColour": "textSecondary" },
     "sidebarStatus": { "colour": "textSecondary", "size": 11 },
     "statusActive": { "colour": "success" }
+  },
+  "states": {
+    "protected": { "colour": "success", "meaning": "Protected" },
+    "blocked": { "colour": "caution", "meaning": "Blocked" },
+    "unprotected": { "colour": "error", "meaning": "Unprotected" },
+    "transport": { "colour": "accent", "meaning": "Transport" },
+    "unknown": { "colour": "system secondary", "meaning": "Unknown" },
+    "foreground": "onAccent",
+    "tvOS": "same colours, glyphs and wording; only layout differs (focus, ten-foot sizes)"
   },
   "ios": {
     "rowMinHeight": 44,
