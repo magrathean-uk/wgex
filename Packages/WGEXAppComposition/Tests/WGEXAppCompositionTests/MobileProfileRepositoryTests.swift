@@ -76,11 +76,14 @@ private final class FakeManager {
     var failRemove = false
     var cancelInstall = false
     var installs = 0
+    /// Runs at the start of every install, before it can fail.
+    var onInstall: (() -> Void)?
 
     var adapter: MobileProfileRepository.Manager {
         .init(
             install: { profile in
                 self.installs += 1
+                self.onInstall?()
                 var stored = profile
                 stored.original = nil
                 if self.cancelInstall {
@@ -462,5 +465,57 @@ private struct MobileProfileRepositoryTests {
         let ready = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(ready.profiles == [profile])
         #expect(rig.keychain.count == 2)
+    }
+}
+
+private extension MobileProfileRepositoryTests {
+    @Test
+    func `a failed install journals the manager as out of date before the undo touches anything`() async throws {
+        let rig = Rig()
+        let previous = try await rig.create()
+        rig.manager.failInstall = true
+        rig.manager.leaveManagerOnFailure = true
+        let journal = rig.root.appendingPathComponent("mobile-profile-transactions.json")
+        var atUndo: [Bool] = []
+        rig.manager.onInstall = {
+            // The third install (after create and the failing edit) is the undo reinstalling the previous revision; a crash here must still
+            // repair the manager.
+            guard rig.manager.installs == 3, let data = try? Data(contentsOf: journal),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let saves = object["pendingSaves"] as? [[String: Any]] else { return }
+            atUndo = saves.compactMap { $0["managerPending"] as? Bool }
+        }
+        await #expect(throws: TunnelError.backendUnavailable) { _ = try await rig.save("Edited", previous: previous) }
+        #expect(atUndo == [true])
+    }
+
+    @Test
+    func `unreadable documents stay unavailable on every restore, not only the first`() async throws {
+        let rig = Rig()
+        let profile = try await rig.create()
+        let document = rig.root.appendingPathComponent("profiles/\(profile.id.uuidString).json")
+        let original = try Data(contentsOf: document)
+        try Data("garbage".utf8).write(to: document)
+        let repository = rig.launch()
+        for _ in 0 ..< 3 {
+            guard case .unavailable(.profilesUnreadable) = await repository.restore(manager: rig.manager.adapter) else {
+                Issue.record("a later restore reported the list as ready"); return
+            }
+        }
+        try original.write(to: document)
+        let ready = try #require(await isReady(repository.restore(manager: rig.manager.adapter)))
+        #expect(ready.profiles == [profile])
+    }
+
+    @Test
+    func `retirement never deletes an item a stored document still references`() async throws {
+        let rig = Rig()
+        let profile = try await rig.create()
+        guard case let .keychain(reference) = profile.secrets.privateKey else { Issue.record("no reference"); return }
+        let journal = rig.root.appendingPathComponent("mobile-profile-transactions.json")
+        try Data(#"{"retiring":["\#(reference.base64EncodedString())"]}"#.utf8).write(to: journal)
+        let ready = try #require(await isReady(rig.restoreTwice()))
+        #expect(ready.pending.isEmpty)
+        try await rig.expectAgreement(items: 2)
     }
 }

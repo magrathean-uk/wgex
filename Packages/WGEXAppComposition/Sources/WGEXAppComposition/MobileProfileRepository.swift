@@ -105,6 +105,9 @@ public final class MobileProfileRepository {
     private let journalURL: URL
     private let crashPoint: ((SavePoint) throws -> Void)?
     private var working = false
+    /// Documents found unreadable. `ProfileStore.takeQuarantinedProfiles` drains, so a later restore would otherwise see an
+    /// empty list and report it as trustworthy.
+    private var quarantined: Set<UUID> = []
 
     public init(
         container: URL, store: ProfileStore, keychain: any PersistentReferenceSecretStore,
@@ -265,7 +268,9 @@ public final class MobileProfileRepository {
         let listed: [TunnelProfile]
         do { listed = try await store.list() }
         catch { return .unavailable(.profilesUnreadable) }
-        let unreadable = await store.takeQuarantinedProfiles()
+        await quarantined.formUnion(store.takeQuarantinedProfiles())
+        quarantined.subtract(listed.map(\.id))
+        let unreadable = quarantined.sorted { $0.uuidString < $1.uuidString }
         if listed.isEmpty, !unreadable.isEmpty { return .unavailable(.profilesUnreadable) }
         if !(listed.isEmpty && journal.isEmpty), await keychainDenied(listed) { return .unavailable(.keychainUnavailable) }
         var pending = Pending()
@@ -372,7 +377,9 @@ extension MobileProfileRepository {
     private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager) async {
         var intent = intent
         intent.rollingBack = true
-        // A failure of the document or manager part marks the manager as possibly out of date.
+        // The failed save may already have changed the manager, so the undo must put the previous state back; this is
+        // journalled before the first write so a crash in between still repairs the manager.
+        intent.managerPending = intent.saved != nil
         if var journal = try? readJournal() {
             journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
             journal.pendingSaves.append(intent)
@@ -423,7 +430,10 @@ extension MobileProfileRepository {
     private func retire(_ journal: inout Journal) async throws {
         var remaining: [Data] = []
         var failure: any Error?
+        // An item a stored document still points at is never deleted, whatever the journal says.
+        let inUse = try await Set(store.list().flatMap(Self.references))
         for reference in journal.retiring {
+            if inUse.contains(reference) { continue }
             do {
                 try await deleteItem(reference)
                 try crashPoint?(.retired)

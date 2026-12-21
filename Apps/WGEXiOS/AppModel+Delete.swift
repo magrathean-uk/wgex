@@ -103,7 +103,7 @@ internal extension AppModel {
     static func deletionReason(_ error: any Error) -> String {
         switch error {
         case StorageUnavailable.profiles:
-            "Profiles are unavailable. Unlock the device and reopen the app."
+            "Profiles are locked or unavailable. Unlock the device and try again."
         case is TunnelError:
             "The tunnel could not be stopped or removed from the device's VPN settings, so it may still be running."
         default:
