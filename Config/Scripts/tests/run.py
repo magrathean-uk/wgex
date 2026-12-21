@@ -7943,6 +7943,51 @@ class JobsCapTests(unittest.TestCase):
         self.assertEqual(missing, [])
 
 
+class PackageResolvedTests(unittest.TestCase):
+    """P0-23: the remote package pin is Sparkle at the Toolchain.lock version and the reviewed revision, nothing else."""
+
+    @staticmethod
+    def verifier():
+        spec = importlib.util.spec_from_file_location("verify_package_resolved", ROOT / "Config/Scripts/verify-package-resolved.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    @staticmethod
+    def tree(directory, version="2.9.3", spec_version="2.9.3", revision="a" * 40, extra=""):
+        root = Path(directory)
+        (root / "Config").mkdir()
+        (root / "Toolchain.lock").write_text(f'[sparkle]\nversion = "{version}"\n')
+        (root / "project.yml").write_text(
+            'packages:\n  WGEXCore: { path: Packages/WGEXCore }\n'
+            f'  Sparkle: {{ url: "https://github.com/sparkle-project/Sparkle", exactVersion: {spec_version} }}\n{extra}')
+        (root / "Config/Package.resolved").write_text(json.dumps({"pins": [{
+            "identity": "sparkle", "location": "https://github.com/sparkle-project/Sparkle",
+            "state": {"revision": revision, "version": spec_version}}], "version": 3}))
+        return root
+
+    def test_the_repository_pin_is_consistent(self):
+        self.assertEqual(self.verifier().check(ROOT), [])
+
+    def test_a_version_that_differs_from_the_lock_or_a_bad_revision_or_a_range_fails(self):
+        verifier = self.verifier()
+        for name, arguments in (("lock moved", {"version": "2.9.4"}), ("spec moved", {"spec_version": "2.9.4"}),
+                                ("short revision", {"revision": "abc"}),
+                                ("second package", {"extra": '  Other: { url: "https://example.invalid/o", exactVersion: 1.0.0 }\n'})):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                self.assertTrue(verifier.check(self.tree(directory, **arguments)), name)
+
+    def test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it(self):
+        verifier = self.verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.tree(directory)
+            moved = root / "moved.resolved"
+            moved.write_text((root / "Config/Package.resolved").read_text().replace("a" * 40, "b" * 40))
+            self.assertTrue(verifier.check(root, moved))
+            self.assertEqual(verifier.check(root, moved, install=True), [])
+            self.assertEqual(verifier.check(root, moved), [])
+
+
 def base64_encode(value):
     import base64
     return base64.b64encode(value).decode()

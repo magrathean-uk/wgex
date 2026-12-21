@@ -20,6 +20,24 @@
 	<string>$(WGEX_ENGINE_REVISION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>SUFeedURL</key>
+	<string>$(WGEX_SPARKLE_FEED_URL)</string>
+	<key>SUPublicEDKey</key>
+	<string>$(WGEX_SPARKLE_PUBLIC_ED_KEY)</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
 	<key>NSLocationUsageDescription</key>
 	<string>WGEX reads the name of your Wi-Fi network so on-demand rules that list networks can connect or disconnect your tunnel. The name stays on this Mac.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

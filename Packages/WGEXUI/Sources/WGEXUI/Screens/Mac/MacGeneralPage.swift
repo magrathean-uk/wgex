@@ -42,6 +42,18 @@
                     } label: {
                         Text(MacStrings.showWGEXInTheDock).lineLimit(1)
                     }
+                    if let checks = MacAppPagesPresentation.automaticUpdateChecks(model) {
+                        MacControlRow {
+                            Toggle(isOn: checks) {
+                                Text(MacStrings.checkForUpdatesAutomatically).lineLimit(1)
+                            }
+                            .toggleStyle(.switch).labelsHidden()
+                            .wgexControl(.settings, "automaticUpdates", label: MacStrings.checkForUpdatesAutomatically)
+                        } label: {
+                            Text(MacStrings.checkForUpdatesAutomatically).lineLimit(1)
+                            Text(MacStrings.automaticUpdatesNote)
+                        }
+                    }
                     // Delivery does not exist yet, so this is information, not a switch.
                     MacControlRow {
                         Text(MacStrings.notificationsNotYetAvailable)

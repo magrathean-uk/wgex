@@ -63,6 +63,10 @@
         public private(set) var now: Date
         public let simulated: Bool
         public let hostGuarded: Bool
+        /// The automatic update check switch (ADR-020), or nil where this build never checks (Debug, Lab, no configured feed,
+        /// simulation); the General page then shows no row. The app keeps the value in the updater and calls back on change.
+        public var automaticUpdateChecks: Bool?
+        @ObservationIgnored public var setAutomaticUpdateChecks: ((Bool) -> Void)?
         /// App adapters for measured refresh, cancellation, approval and visibility.
         @ObservationIgnored public var daemonHooks = MacDaemonHooks()
         @ObservationIgnored package var secureInstallTask: Task<Void, Never>?

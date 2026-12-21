@@ -16,8 +16,9 @@ WGEX is pre-alpha. Only the `main` branch receives fixes.
 
 ## Telemetry
 
-WGEX collects no telemetry, analytics or crash reports, and it performs no
-update check: the Updates tab says update checks are not available, its toggle is
-fixed off and Sparkle is not linked. Some traffic besides your tunnel is
+WGEX collects no telemetry, analytics or crash reports. Debug and Lab builds never
+check for updates. A Release build checks only when its builder supplied an update
+feed and signing key ([`docs/updates.md`](docs/updates.md)); the request carries no
+profile or identifier beyond what any HTTPS download shows. Some traffic besides your tunnel is
 deliberate, for example endpoint name resolution over the underlay network; see
 [`docs/protection-semantics.md`](docs/protection-semantics.md) for the exceptions.

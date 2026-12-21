@@ -137,6 +137,11 @@ public nonisolated extension MacStrings {
         diagnosticsSaved, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
         service,
         automatic, settingsCommand, settingsTitle,
+    ] + updatesCatalogue
+
+    private static let updatesCatalogue: [String] = [
+        checkForUpdates, checkForUpdatesAutomatically, automaticUpdatesNote, installUpdateAndRestartEllipsis, installAndRestart,
+        later, updateInstallExplanation, updateWaitsForTrial,
     ]
 
     private static let shellCatalogue: [String] = [

@@ -35,6 +35,9 @@ public struct WGEXMacApp: App {
             CommandGroup(replacing: .appInfo) {
                 MacAppCommands(model: model, kind: .about)
             }
+            CommandGroup(after: .appInfo) {
+                MacAppCommands(model: model, kind: .updates)
+            }
             CommandGroup(replacing: .appSettings) {
                 MacAppCommands(model: model, kind: .settings)
                 MacAppCommands(model: model, kind: .setup)
@@ -238,7 +241,7 @@ private struct MacEditorScene: View {
 }
 
 private struct MacAppCommands: View {
-    enum Kind { case about, settings, setup, importTunnel, exportAll }
+    enum Kind { case about, settings, setup, importTunnel, exportAll, updates }
     let model: MacAppModel
     let kind: Kind
     @Environment(\.openWindow) private var openWindow
@@ -267,6 +270,17 @@ private struct MacAppCommands: View {
             // ⌘I is the standard Get Info command, so Import takes ⇧⌘I (as Photos does).
             .keyboardShortcut("i", modifiers: [.command, .shift])
             .wgexControl(.main, "importCommand", label: MacStrings.importTunnelsFromFile)
+        case .updates:
+            // Absent in Debug and Lab builds and without a configured feed. A downloaded update waiting for a safe moment
+            // turns the command into the install the user may approve now.
+            if model.updates.isAvailable {
+                if model.updates.readyVersion != nil {
+                    Button(MacStrings.installUpdateAndRestartEllipsis) { model.updates.installReadyUpdate() }
+                } else {
+                    Button(MacStrings.checkForUpdates) { model.updates.checkForUpdates() }
+                        .disabled(!model.updates.canCheckForUpdates)
+                }
+            }
         case .exportAll:
             Button(MacStrings.exportAllTunnels) { model.requestExportAll(); show(.manageTunnels) }
                 .disabled(model.shell.profiles.isEmpty || model.exportAllRunning)

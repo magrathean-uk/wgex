@@ -1,0 +1,35 @@
+# Mac updates (Sparkle)
+
+Status: prepared, not released. Nothing is signed, notarised or uploaded, and the repository holds no real key or feed URL. Decisions: [ADR-020](adr/ADR-020-distribution-updates-publication.md), [ADR-025](adr/ADR-025-privileged-helper-placement-and-the-admin-to-root-boundary.md), [architecture §15](architecture.md).
+
+## What the app does
+
+- **Checks and downloads automatically** (Sparkle 2.9.3, pinned exactly). The General page has "Check for updates automatically", on by default (`SUEnableAutomaticChecks`, so Sparkle never shows its own permission prompt). Menu: **WGEX > Check for Updates…**.
+- **Installs only at a safe moment.** A downloaded update waits until `UpdateInstallPolicy` (`Packages/WGEXPolicy`) says the tunnel is idle: no active, reconnecting, connecting or stopping tunnel, no kill switch holding traffic for an intended tunnel, no armed cutover trial, and a measured status. It also waits while an editor, import, export or setup sheet is open. Then it installs and relaunches without further UI.
+- **Or when the user says so.** While it waits, the menu item reads **Install Update and Restart…**; its alert is the user's OK and installs over an active or connecting tunnel. An armed trial is never installed over, even with OK.
+- **Quit installs.** Sparkle always installs a downloaded update when WGEX quits. Quitting WGEX does not stop a tunnel (the daemon keeps it), and replacing the bundle does not touch the running daemon.
+- **A manual check** shows Sparkle's standard window; its Install button is the user's OK. Sparkle then asks the app whether to relaunch (`shouldPostponeRelaunchForUpdate`); the controller holds the relaunch while `UpdateInstallPolicy` still waits with the user's approval (an armed trial) and releases it when that ends.
+- **Idle install is debounced.** A downloaded update installs on an idle tunnel only after the idle state has held for 45 s, with no editor, import, export or setup sheet open and no Connect or Disconnect pending; any change in that time restarts the wait.
+- **Uninstall** removes a downloaded update (`~/Library/Caches/<bundle id>/org.sparkle-project.Sparkle`) and stops the Sparkle installer that waits for WGEX to quit, before the final quit.
+- **Debug and Lab builds never check.** The Sparkle engine is not compiled into them (`MacSparkleEngine` is `#if !DEBUG && !WGEX_LAB_BUILD`) and their feed and key settings are empty. A Release build with a placeholder, non-https or empty feed, or a key that is not 32 base64 bytes, has no updater and no menu item (`UpdateFeedConfiguration`).
+
+## The daemon goes with the app
+
+The root daemon lives inside `WGEX.app` and the two must match exactly. Sparkle replaces the bundle only; the new app then finds the older daemon (`versionMismatch`) and offers **Update service**, the existing `DaemonUpdateHandoff`: `prepareForUpdate` (admin right), unregister, bootout wait, register, approval if needed. pf rules and the token stay in the kernel across it; the new daemon reconciles blocking first and restarts the engine from its store. The update controller never starts that hand-off, because it needs the user's authorisation. Build 1 to 2 keeps data (M5.3-07 lab evidence: `Tools/lab/update`); the anti-downgrade floor means every release needs a higher `CURRENT_PROJECT_VERSION`, which is also what Sparkle compares.
+
+## Configuration
+
+| Setting (build settings, `Config/Base.xcconfig`) | Info.plist key | Repository value |
+|---|---|---|
+| `WGEX_SPARKLE_FEED_URL` | `SUFeedURL` | placeholder on `updates.example.invalid`; empty in Debug and Lab |
+| `WGEX_SPARKLE_PUBLIC_ED_KEY` | `SUPublicEDKey` | placeholder text; empty in Debug and Lab |
+
+The release machine sets both in its git-ignored local xcconfig (see `Config/Local.xcconfig.example` for the form). In an xcconfig, write `https:/$(WGEX_SLASH)host/path` because `//` starts a comment. Also fixed in `Info.plist`: `SUEnableAutomaticChecks`, `SUAutomaticallyUpdate`, `SUAllowsAutomaticUpdates`, `SUScheduledCheckInterval` (86400 s) and `SUVerifyUpdateBeforeExtraction`. `SUEnableSystemProfiling` is false and no system profile is sent; the only request is the appcast and the download. The feed is always the validated one: the engine answers `feedURLString(for:)` with `UpdateFeedConfiguration.feed` and clears any feed URL saved in user defaults at start. `SURequireSignedFeed` is true (Sparkle needs `SUVerifyUpdateBeforeExtraction`, also set), so an appcast without a valid EdDSA signature is refused.
+
+## Signing the appcast
+
+Run Sparkle's `generate_appcast` (2.9.3 tools) on the folder of release archives with the release machine's private key (`--account` names the keychain item, or `--ed-key-file`). It reads `SURequireSignedFeed` from the archived app's Info.plist and then signs `appcast.xml` itself, in addition to each archive's `sparkle:edSignature`. Edit nothing by hand afterwards: any change needs another `generate_appcast` run, or the app refuses the feed. Upload the archive and the regenerated `appcast.xml` together.
+
+## Supply chain
+
+`project.yml` declares Sparkle with `exactVersion: 2.9.3` (the version in `Toolchain.lock [sparkle]`). `Config/Package.resolved` holds the reviewed revision; `just gen` installs it into the generated project and `Config/Scripts/verify-package-resolved.py` fails when the version, URL or revision differs, or when any other remote package appears. To move Sparkle, change `Toolchain.lock`, `project.yml` and `Config/Package.resolved` together in one reviewed commit.

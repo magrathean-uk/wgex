@@ -15,6 +15,15 @@
             Binding(get: { !model.preferences.hideDockIcon }, set: { model.preferences.hideDockIcon = !$0 })
         }
 
+        /// "Check for updates automatically"; nil when this build has no updater.
+        package static func automaticUpdateChecks(_ model: MacShellModel) -> Binding<Bool>? {
+            guard model.automaticUpdateChecks != nil else { return nil }
+            return Binding(
+                get: { model.automaticUpdateChecks ?? false },
+                set: { model.automaticUpdateChecks = $0; model.setAutomaticUpdateChecks?($0) },
+            )
+        }
+
         // MARK: Background Service
 
         /// One fact row; `detail` is the small text under it and `action` the install button title.

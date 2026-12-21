@@ -417,6 +417,7 @@
         func installShellHooks() {
             installMigrationScanner()
             installFirstConnectSelfTest()
+            startUpdates()
             repository.operationEnded = { [weak self] in self?.refreshPendingRepairs() }
         }
 

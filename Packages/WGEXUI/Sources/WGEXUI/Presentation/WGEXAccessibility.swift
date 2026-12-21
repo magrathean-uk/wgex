@@ -194,6 +194,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .settings, id: "wgex.settings.exportDiagnostics", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.exportDiagnosticsOpen", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.includeDiagnosticsLogs", requiredAtLaunch: false),
+        Entry(screen: .settings, id: "wgex.settings.automaticUpdates", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.dns", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.downgradeState", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.eventHistory", requiredAtLaunch: false),

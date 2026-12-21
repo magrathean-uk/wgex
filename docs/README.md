@@ -11,6 +11,7 @@ historical record of decisions made before that; where they differ, these pages 
 - [Overview](overview.md): product rules and what ships
 - [Support matrix](support-matrix.md)
 - [Build guide](build.md)
+- [Mac updates (Sparkle)](updates.md)
 - [Architecture](architecture.md)
 - [Protection semantics](protection-semantics.md)
 - [Threat model](threat-model.md)
