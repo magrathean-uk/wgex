@@ -38,7 +38,7 @@ for configuration in Debug Release Lab; do
   settings="$work/settings-$configuration.txt"
   : >"$settings"
   for scheme in "WGEX-Mac|macOS" "WGEX-iOS|iOS Simulator" "WGEX-TV|tvOS Simulator"; do
-    xcodebuild build-for-testing -jobs "$WGEX_JOBS" -project WGEX.xcodeproj -scheme "${scheme%%|*}" -configuration "$configuration" \
+    xcodebuild build-for-testing -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} -project WGEX.xcodeproj -scheme "${scheme%%|*}" -configuration "$configuration" \
       -destination "generic/platform=${scheme#*|}" -derivedDataPath "$derived" \
       -showBuildSettings >>"$settings" 2>>"$work/settings-$configuration.err"
   done

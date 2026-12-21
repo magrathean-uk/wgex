@@ -25,6 +25,22 @@ wgex_jobs_init() {
 }
 wgex_jobs_init || exit 1
 
+# Nested sandboxes. SwiftPM manifest evaluation, xcodebuild package resolution and Swift macro plugins each apply their own
+# sandbox-exec profile; inside an outer Seatbelt fence (a sandboxed worker session) that fails with "sandbox_apply: Operation
+# not permitted". Probe once: when a trivial nested sandbox-exec fails, WGEX_XCODEBUILD_SANDBOX_FLAGS (xcodebuild) and
+# WGEX_SWIFTPM_SANDBOX_FLAGS (swift build/test) switch the inner sandboxes off. Outside a fence both arrays stay empty.
+WGEX_XCODEBUILD_SANDBOX_FLAGS=()
+WGEX_SWIFTPM_SANDBOX_FLAGS=()
+if ! /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1; then
+  WGEX_XCODEBUILD_SANDBOX_FLAGS=(
+    -IDEPackageSupportDisableManifestSandbox=YES
+    -IDEPackageSupportDisablePluginExecutionSandbox=YES
+    'OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox'
+    ENABLE_USER_SCRIPT_SANDBOXING=NO
+  )
+  WGEX_SWIFTPM_SANDBOX_FLAGS=(--disable-sandbox)
+fi
+
 # build_root: isolated output for this checkout, including on non-managed hosts.
 build_root() {
   python3 -I -B "$WGEX_ROOT/Config/Scripts/build_root.py" "$WGEX_ROOT"
