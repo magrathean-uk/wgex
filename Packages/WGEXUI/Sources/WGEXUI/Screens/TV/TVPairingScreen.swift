@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 #if os(tvOS)
-    import CoreImage
-    import CoreImage.CIFilterBuiltins
     import SwiftUI
 
     public struct TVPairingScreen: View {
@@ -73,29 +71,37 @@
         }
     }
 
+    /// The pairing code, drawn with whole device pixels per module. The matrix is made when the payload changes, not on every
+    /// evaluation of `body`, and the bitmap is kept for the size it was drawn at.
     private struct TVPairingQR: View {
-        private static let context = CIContext()
         let payload: String
+        @State private var store: QRImageStore?
+        @Environment(\.displayScale) private var displayScale
+        private static let points: CGFloat = 400
+
         var body: some View {
             Group {
-                if let bitmap {
-                    Image(decorative: bitmap, scale: 1).interpolation(.none).resizable().scaledToFit()
-                        .padding(24).background(.white)
+                if let store, let matrix = store.matrix,
+                   let perModule = QRRendering.pixelsPerModule(
+                       matrixWidth: matrix.width, availablePixels: Int((Self.points * max(displayScale, 1)).rounded(.down)),
+                   ), let image = store.image(pixelsPerModule: perModule)
+                {
+                    Image(decorative: image, scale: max(displayScale, 1)).interpolation(.none)
                 } else {
                     Text("Preparing pairing code")
                 }
             }
-            .frame(width: 400, height: 400)
+            .frame(width: Self.points, height: Self.points)
+            .background(.white)
+            .onChange(of: payload, initial: true) { _, payload in store = Self.makeStore(payload) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Pairing QR code. Scan with WGEX on your iPhone.")
         }
 
-        private var bitmap: CGImage? {
-            guard payload.hasPrefix("wgex-pair://v2/") else { return nil }
-            let filter = CIFilter.qrCodeGenerator()
-            filter.message = Data(payload.utf8); filter.correctionLevel = "M"
-            guard let output = filter.outputImage else { return nil }
-            return Self.context.createCGImage(output, from: output.extent)
+        private static func makeStore(_ payload: String) -> QRImageStore? {
+            guard payload.hasPrefix("wgex-pair://v2/"),
+                  let matrix = try? QRRendering.matrix(for: Data(payload.utf8), level: "M") else { return nil }
+            return QRImageStore(matrix: matrix)
         }
     }
 #endif

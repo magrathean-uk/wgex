@@ -108,7 +108,7 @@ public struct HookReviewSection: View {
 
     private func line(_ hook: HookLine) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: "\(HookStrings.phase(hook)) = \(hook.text)").font(.body.monospaced()).textSelection(.enabled)
+            Text(verbatim: "\(HookStrings.phase(hook)) = \(hook.text)").font(.body.monospaced()).hookTextSelection()
             if hook.classification.category == .linuxOnly, let tool = hook.classification.tool {
                 Text(HookStrings.linuxOnly(tool)).font(.footnote).foregroundStyle(.orange)
             }
@@ -140,5 +140,16 @@ public struct HookReviewSection: View {
                 Text(HookStrings.runAnywayHelp).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+private extension View {
+    /// Hook lines are selectable where the platform supports text selection; tvOS has none.
+    @ViewBuilder func hookTextSelection() -> some View {
+        #if os(tvOS)
+            self
+        #else
+            textSelection(.enabled)
+        #endif
     }
 }
