@@ -24,6 +24,8 @@ public struct ImportReviewScreen: View {
     private let operationMessage: String?
     private let onImport: (TunnelProfile, borrowing ParsedSecrets) throws -> Void
     private let onImportAndConnect: (TunnelProfile, borrowing ParsedSecrets) throws -> Void
+    /// False where nothing may connect yet (guided migration): only Add is offered.
+    private let offersActivation: Bool
 
     public init(
         model: ImportReviewModel,
@@ -31,7 +33,9 @@ public struct ImportReviewScreen: View {
         onImportAndConnect: @escaping (TunnelProfile, borrowing ParsedSecrets) throws -> Void,
         labels: ImportReviewLabels = .standard,
         operationMessage: String? = nil,
+        offersActivation: Bool = true,
     ) {
+        self.offersActivation = offersActivation
         self.operationMessage = operationMessage
         self.model = model; self.onImport = onImport; self.onImportAndConnect = onImportAndConnect; self.labels = labels
     }
@@ -73,12 +77,14 @@ public struct ImportReviewScreen: View {
                     label: labels.add,
                 )
                 .importReviewButton(prominent: false).disabled(!model.canImport)
-                Button(labels.addAndActivate) { model.confirm(using: onImportAndConnect) }.wgexControl(
-                    .importReview,
-                    "importConnect",
-                    label: labels.addAndActivate,
-                )
-                .importReviewButton(prominent: true).disabled(!model.canImport)
+                if offersActivation {
+                    Button(labels.addAndActivate) { model.confirm(using: onImportAndConnect) }.wgexControl(
+                        .importReview,
+                        "importConnect",
+                        label: labels.addAndActivate,
+                    )
+                    .importReviewButton(prominent: true).disabled(!model.canImport)
+                }
                 statusRow
             }
         }

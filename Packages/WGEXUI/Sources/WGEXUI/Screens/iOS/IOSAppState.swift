@@ -17,6 +17,8 @@
         var automaticFailover: Bool { get set }
         var notifications: Bool { get set }
         var onboardingComplete: Bool { get set }
+        /// The guided migration's saved progress; the app writes it with its preferences and reads it at launch.
+        var migration: IOSMigrationProgress? { get set }
         var backendMessage: String { get }
         var operationMessage: String? { get }
         var isBusy: Bool { get }
@@ -91,6 +93,11 @@
     }
 
     public extension IOSAppState {
+        var migration: IOSMigrationProgress? {
+            get { nil }
+            set {}
+        }
+
         var restorationPending: Bool { false }
         func checkStatusAgain() async {}
         var switchRequest: IOSSwitchRequest? { nil }

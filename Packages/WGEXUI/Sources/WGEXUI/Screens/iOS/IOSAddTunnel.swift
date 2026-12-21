@@ -22,6 +22,8 @@
         private let model: Model
         private let onDone: () -> Void
         private let createEmpty: () -> Void
+        /// True where nothing may connect yet (guided migration): a review offers Add only.
+        private let addOnly: Bool
         @State private var path: [Step]
         @State private var picking: Bool
         @State private var selection = MacImportSelection()
@@ -37,10 +39,11 @@
             model: Model,
             initialSource: IOSImportSource = .review,
             installExplained: Bool = false,
+            addOnly: Bool = false,
             createEmpty: @escaping () -> Void,
             onDone: @escaping () -> Void,
         ) {
-            self.model = model; self.onDone = onDone; self.createEmpty = createEmpty
+            self.model = model; self.onDone = onDone; self.createEmpty = createEmpty; self.addOnly = addOnly
             let needsNotice = IOSInstallNotice.isNeeded(
                 profileCount: model.profiles.count, restorationPending: model.restorationPending, acknowledged: installExplained,
             )
@@ -157,7 +160,7 @@
                 try model.importReviewed(profile, secrets: secrets, connect: true)
             }, labels: ImportReviewLabels(
                 title: MacStrings.reviewTunnelTitle, add: MacStrings.add, addAndActivate: MacStrings.addAndActivate,
-            ), operationMessage: model.operationMessage)
+            ), operationMessage: model.operationMessage, offersActivation: !addOnly)
             .id(ObjectIdentifier(review))
             .formStyle(.iosCards)
             .navigationBarTitleDisplayMode(.inline)

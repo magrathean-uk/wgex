@@ -29,9 +29,11 @@ internal struct ShellPreferences: Codable, Hashable {
     /// Profiles whose saved policy has not yet been confirmed as armed or disarmed in their manager.
     internal var onDemandActivation: [UUID]?
     internal var automaticFailover = true
+    /// The guided migration's progress, so a relaunch resumes the run.
+    internal var migration: IOSMigrationProgress?
 
     private enum CodingKeys: String, CodingKey {
-        case onboardingComplete, profileOrder, protection, automaticFailover
+        case onboardingComplete, profileOrder, protection, automaticFailover, migration
         case legacyOnDemand = "onDemand"
         case legacyOnDemandProfileID = "onDemandProfile"
         case onDemandActivation

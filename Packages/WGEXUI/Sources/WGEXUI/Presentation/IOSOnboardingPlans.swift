@@ -64,20 +64,51 @@ public nonisolated enum IOSPendingReviewPlan {
     }
 }
 
-/// The first-run steps in order. A later flow (guided migration) adds a case and its copy; nothing else counts steps.
+/// The first-run steps in order. The migration steps (`bringTunnels`, `turnOffWireGuard`, `killSwitch`) belong to the guided
+/// migration off the official WireGuard app; `sequence(imported:)` is what a run actually shows.
 public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
-    case welcome, explainVPN, addTunnel, onDemand, forceAllTraffic
+    case welcome, explainVPN, bringTunnels, turnOffWireGuard, killSwitch, onDemand, forceAllTraffic
 
-    /// The step before it, if any.
+    /// The step before it in the full order, if any.
     public var previous: IOSOnboardingStep? { Self(rawValue: rawValue - 1) }
-    /// The step after it, if any.
+    /// The step after it in the full order, if any.
     public var next: IOSOnboardingStep? { Self(rawValue: rawValue + 1) }
-    /// One-based position for the step label.
+    /// One-based position in the full order.
     public var position: Int { rawValue + 1 }
     /// Steps that import or save must come after the explanation.
-    public var canRequestInstall: Bool { self == .addTunnel }
+    public var canRequestInstall: Bool { self == .bringTunnels }
     /// The brand mark shows once, on the first step; later steps give the decision the room.
     public var showsMark: Bool { self == .welcome }
+    /// The steps of the migration, which carry Finish Later and Stop Migration.
+    public var isMigrationStep: Bool { self == .bringTunnels || self == .turnOffWireGuard || self == .killSwitch }
+
+    /// The stable name saved with the run's progress; the raw value may move when a step is added.
+    public var name: String { String(describing: self) }
+
+    public init?(name: String) {
+        guard let step = Self.allCases.first(where: { $0.name == name }) else { return nil }
+        self = step
+    }
+
+    /// The steps a run shows. Turning the other VPN off and the kill switch only make sense once a tunnel was brought in.
+    public static func sequence(imported: Bool) -> [IOSOnboardingStep] {
+        allCases.filter { imported || ($0 != .turnOffWireGuard && $0 != .killSwitch) }
+    }
+
+    /// The step after this one in `sequence(imported:)`; nil after the last.
+    public func following(imported: Bool) -> IOSOnboardingStep? {
+        Self.sequence(imported: imported).first { $0.rawValue > rawValue }
+    }
+
+    /// The step before this one in `sequence(imported:)`; nil before the first.
+    public func preceding(imported: Bool) -> IOSOnboardingStep? {
+        Self.sequence(imported: imported).last { $0.rawValue < rawValue }
+    }
+
+    /// One-based place in `sequence(imported:)` for the step label.
+    public func position(imported: Bool) -> Int {
+        Self.sequence(imported: imported).filter { $0.rawValue <= rawValue }.count
+    }
 
     /// The order is valid when the explanation precedes every step that can request installation.
     public static var explainsBeforeInstall: Bool {
