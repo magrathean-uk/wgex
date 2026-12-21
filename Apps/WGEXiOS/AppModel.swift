@@ -263,7 +263,7 @@ internal final class AppModel: IOSAppState {
         }
     }
 
-    internal static let profilesUnavailableMessage = "Profiles are unavailable. Unlock the device and reopen the app; nothing was changed."
+    internal static let profilesUnavailableMessage = "Profiles are locked or unavailable. Unlock the device and try again; nothing was changed."
     internal static let cleanupPendingMessage = "Some earlier changes could not be finished. They are kept and retried on the next launch."
 
     /// The profile list, only after interrupted saves and deletions are resolved. False when it cannot be trusted.
@@ -495,14 +495,32 @@ internal extension AppModel {
         settings.app.selectedProfileID = selectedProfileID
         settings.macGlobal.notifications = notifications
         do {
-            if let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) {
-                profiles[index].protection = protection
-                setFailover(&profiles[index])
-                try await store.save(profiles[index])
-            }
+            try await saveSelectedProfilePreferences()
             try await store.saveSettings(settings)
             try writeShellPreferences()
         } catch { operationMessage = "Settings could not be saved." }
+    }
+
+    /// Writes protection and failover onto the selected profile. With the journalled repository the in-memory copy can hold
+    /// Keychain references an in-flight save is about to retire, so the stored document is the base and the write goes
+    /// through the repository; while a save or deletion is running it is skipped (the next change writes it).
+    private func saveSelectedProfilePreferences() async throws {
+        guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
+        guard let profileRepository else {
+            profiles[index].protection = protection
+            setFailover(&profiles[index])
+            try await store.save(profiles[index])
+            return
+        }
+        guard !profileRepository.isBusy else { return }
+        let stored = try await store.load(profiles[index].id)
+        var updated = stored
+        updated.protection = protection
+        setFailover(&updated)
+        guard updated != stored else { return }
+        let manager = MobileProfileRepository.Manager(install: { _ in }, remove: profileManager.remove)
+        let saved = try await profileRepository.saveKeepingKeys(updated, previous: stored, manager: manager)
+        replaceProfile(saved)
     }
 
     /// Replaces the listed copy of a stored profile (the on-demand migration in ShellPreferences.swift).
