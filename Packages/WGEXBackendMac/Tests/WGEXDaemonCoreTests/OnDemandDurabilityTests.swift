@@ -147,7 +147,7 @@ private struct OnDemandSelectionDurabilityTests {
         rig.harness.trace.fail(at: nil)
         // The arm trigger still ran: the SSID list asks for a fresh reading.
         try await rig.settling()
-        #expect(rig.requested.withLock { $0 } == ["en0"])
+        #expect(try await rig.requests(1) == ["en0"])
         #expect(try await rig.consistent(other.id))
         #expect(try rig.record()?.releases == [OnDemandRelease(profileID: rig.profile.id, stopsIntent: true)])
         #expect(await rig.onDemand?.armedProfileID == other.id)

@@ -21,7 +21,7 @@ internal extension OnDemandRig {
     /// Waits until `count` secret writes of the profile are decided and not yet ended (a barrier, never a spawn-then-open race).
     func queuedSecretWrites(_ count: Int, of id: UUID? = nil) async throws {
         let id = id ?? profile.id
-        try await waitForCondition(timeout: .seconds(5)) { await controller.pendingSecretWrites(id) == count }
+        try await waitForCondition { await controller.pendingSecretWrites(id) == count }
     }
 
     /// A manual connect through the controller's request path, with the profile's secrets.
@@ -322,7 +322,7 @@ private struct OnDemandPersistenceTests {
         await replacement.awaitOnDemandIdle()
         // Not even transiently: no status after the disarm names the profile armed again.
         let final = await replacement.status
-        try await waitForCondition(timeout: .seconds(5)) { log.statuses.withLock { $0.last } == final }
+        try await waitForCondition { log.statuses.withLock { $0.last } == final }
         #expect(!log.contains { $0?.armedProfileID == rig.profile.id }, "the older read was published after the disarm")
         #expect(await replacement.onDemandArmedProfileID == nil)
         #expect(try rig.record()?.armed == nil)

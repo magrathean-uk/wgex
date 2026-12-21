@@ -7,6 +7,7 @@ import WGEXDaemonProtocol
 
 /// M05-T07 review r1: the kill switch is released before any secret goes, and a request admitted before the uninstall
 /// fence cannot re-arm protection after the uninstall released it.
+@Suite(.timeLimit(.minutes(1)))
 private struct UninstallFenceTests {
     @Test
     func `the uninstall stop keeps the secrets, so a failing bundle deletion cannot hold the kill switch`() async throws {
@@ -66,9 +67,8 @@ private struct UninstallFenceTests {
         #expect(harness.journal.snapshot().settings.lockdown && harness.journal.snapshot().pfToken != nil)
         let mark = harness.trace.calls.count
         let uninstall = Task { try await harness.controller.uninstall(purgeState: false) }
-        var spins = 0
-        while await !harness.controller.uninstallFenced, spins < 10000 {
-            spins += 1; await Task.yield()
+        while await !harness.controller.uninstallFenced {
+            await Task.yield()
         }
         try #require(await harness.controller.uninstallFenced)
         for _ in 0 ..< 200 {

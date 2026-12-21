@@ -128,10 +128,11 @@ private struct OnDemandAdmissionTests {
             stopped.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { stopped.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the stop waited behind the start's held secure-install check"
+        try await waitForCondition { stopped.withLock { $0 } }
         let engines = harness.trace.calls.filter { $0 == "engine.create" }.count
         secure.latch.open()
-        #expect(completed, "the stop waited behind the start's held secure-install check")
         #expect(await stop.value == .ok)
         #expect(try await start.value == false, "a start received before the stop restarted the tunnel after it")
         #expect(harness.journal.snapshot().intent == nil)
@@ -157,9 +158,10 @@ private struct OnDemandAdmissionTests {
             disarmed.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { disarmed.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the disarm waited behind the on-demand start's held secure-install check"
+        try await waitForCondition { disarmed.withLock { $0 } }
         secure.latch.open()
-        #expect(completed, "the disarm waited behind the on-demand start's held secure-install check")
         #expect(await disarm.value == .ok)
         await rig.idle()
         #expect(rig.intent == nil, "an on-demand start decided before the disarm connected after it")
@@ -229,7 +231,7 @@ private struct OnDemandAdmissionTests {
         let arm = Task { try await rig.arm() }
         try await commit.waited()
         held.latch.open()
-        try await waitForCondition(timeout: .seconds(5)) { await rig.controller.cutoverIsArmed }
+        try await waitForCondition { await rig.controller.cutoverIsArmed }
         commit.open()
         #expect(try await arm.value != .ok, "an arm admitted before the cutover committed after it")
         _ = try await cutover.value

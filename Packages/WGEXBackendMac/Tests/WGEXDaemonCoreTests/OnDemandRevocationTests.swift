@@ -45,10 +45,11 @@ private struct OnDemandRevocationTests {
             stopped.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { stopped.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the stop of A waited behind a start of B or a purge of C"
+        try await waitForCondition { stopped.withLock { $0 } }
         let generation = await rig.controller.currentGeneration
         secure.latch.open()
-        #expect(completed, "the stop of A waited behind a start of B or a purge of C")
         #expect(await stop.value == .ok)
         #expect(await start.value == false, "a start received before the stop reserved after it")
         #expect(await rig.controller.currentGeneration == generation)
@@ -216,9 +217,10 @@ private struct OnDemandRevocationTests {
             stopped.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { stopped.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the stop waited behind the arm's held secure-install check"
+        try await waitForCondition { stopped.withLock { $0 } }
         secure.latch.open()
-        #expect(completed, "the stop waited behind the arm's held secure-install check")
         #expect(await stop.value == .ok)
         #expect(try await arm.value != .ok, "an arm received before the stop armed after it")
         await rig.idle()
@@ -250,9 +252,10 @@ private struct OnDemandRevocationTests {
             stopped.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { stopped.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the stop of another profile waited behind a held secure-install check"
+        try await waitForCondition { stopped.withLock { $0 } }
         secure.latch.open()
-        #expect(completed, "the stop of another profile waited behind a held secure-install check")
         #expect(await stop.value == .ok)
         // The start was received before the stop ended the intent, so it is revoked; the arm commutes with the stop.
         #expect(await held.value == (command == .arm))

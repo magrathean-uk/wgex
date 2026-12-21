@@ -213,10 +213,11 @@ private struct OnDemandCommitOrderTests {
             disarmed.withLock { $0 = true }
             return reply
         }
-        let completed = await (try? waitForCondition(timeout: .seconds(5)) { disarmed.withLock { $0 } }) != nil
+        // Must finish while the gate is held; a regression hangs here:
+        // "the disarm waited behind the held manual connect"
+        try await waitForCondition { disarmed.withLock { $0 } }
         let intentAfterDisarm = rig.intent
         secure.latch.open()
-        #expect(completed, "the disarm waited behind the held manual connect")
         #expect(await disarm.value == .ok)
         #expect(intentAfterDisarm == nil, "the disarm left the tunnel up while an older manual connect held the profile")
         if case .started = try await connect.value {

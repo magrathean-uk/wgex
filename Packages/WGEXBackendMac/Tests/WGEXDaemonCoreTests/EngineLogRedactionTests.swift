@@ -11,6 +11,7 @@ import WGEXTesting
 /// The Mac log view reads the daemon's `logs` reply. Engine (tunnel) and daemon lines enter the diagnostics rings raw and
 /// leave only redacted: planted private and preshared keys, in every textual shape, never reach a returned line, and one
 /// reply stays bounded inside the XPC payload limit.
+@Suite(.timeLimit(.minutes(1)))
 private struct EngineLogRedactionTests {
     private struct Keys: ~Copyable {
         let privateBase64: String
@@ -149,15 +150,12 @@ private struct EngineLogRedactionTests {
         _ = try await harness.start()
         await engine.emit(log: EngineLogLine(level: .info, message: "Interface state was Down, requested Up", date: Date()))
         await engine.emit(log: EngineLogLine(level: .error, message: "key \(keys.privateBase64) psk \(keys.presharedBase64)", date: Date()))
-        var lines: [RedactedLogLine] = []
-        for _ in 0 ..< 500 {
-            lines = try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: [harness.profile.id])
-                .filter { $0.category == "engine" }
-            if lines.count == 2 {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(10))
+        let visible = harness.profile.id
+        @Sendable func engineLines() async throws -> [RedactedLogLine] {
+            try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: [visible]).filter { $0.category == "engine" }
         }
+        try await waitForCondition { await (try? engineLines().count) == 2 }
+        let lines = try await engineLines()
         #expect(lines.count == 2)
         #expect(lines.allSatisfy { $0.profileID == harness.profile.id })
         #expect(lines.first?.message == "Interface state was Down, requested Up")
