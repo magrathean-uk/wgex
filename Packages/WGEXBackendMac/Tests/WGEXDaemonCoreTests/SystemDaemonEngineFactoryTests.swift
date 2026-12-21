@@ -8,7 +8,7 @@ import WGEXEngineInterface
 private struct SystemDaemonEngineFactoryTests {
     #if WGEX_LAB_BUILD
         @Test(arguments: [EngineConfiguration.LogLevel.info, .debug, .error, .off])
-        func `factory log clamp follows the compiled Lab flag`(level: EngineConfiguration.LogLevel) async throws {
+        func `factory log clamp follows the compiled Lab flag`(level: EngineConfiguration.LogLevel) async {
             #if WGEX_LAB_BUILD
                 let expected = level
             #else
@@ -23,7 +23,7 @@ private struct SystemDaemonEngineFactoryTests {
         }
     #endif
     @Test(arguments: [UInt32?.none, 0, 1], [UInt32?.none, 0, 1])
-    func `both socket families must be bound before engine construction`(v4: UInt32?, v6: UInt32?) async throws {
+    func `both socket families must be bound before engine construction`(v4: UInt32?, v6: UInt32?) async {
         let trace = HostTrace()
         let factory = SystemDaemonEngineFactory(makeEngine: { _ in
             try trace.record("construct")
@@ -44,7 +44,7 @@ private struct SystemDaemonEngineFactoryTests {
     }
 
     @Test
-    func `production construction disables requested debug logging`() async throws {
+    func `production construction disables requested debug logging`() async {
         let factory = SystemDaemonEngineFactory(makeEngine: { configuration in
             #expect(configuration.logLevel == .info)
             throw HostTestError.injected

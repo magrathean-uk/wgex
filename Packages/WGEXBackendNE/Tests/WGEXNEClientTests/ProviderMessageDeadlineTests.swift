@@ -199,7 +199,7 @@ private struct ProviderMessageDeadlineTests {
     }
 
     @Test
-    func `an outcome that arrives before installation is replayed once`() async throws {
+    func `an outcome that arrives before installation is replayed once`() async {
         let gate = SingleResume<Int>()
         #expect(gate.finish(.failure(CancellationError())))
         await #expect(throws: CancellationError.self) {

@@ -225,9 +225,30 @@ private struct WgQuickParser {
     }
 
     /// AmneziaWG obfuscation keys (and later revisions: S3/S4, I1-I5, J1-J3, ITime).
-    private static let amneziaKeys: [String: String] = Dictionary(uniqueKeysWithValues:
-        ["Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4", "I1", "I2", "I3", "I4", "I5",
-         "J1", "J2", "J3", "ITime"].map { ($0.lowercased(), $0) })
+    private static let amneziaKeys: [String: String] = Dictionary(
+        uniqueKeysWithValues: [
+            "Jc",
+            "Jmin",
+            "Jmax",
+            "S1",
+            "S2",
+            "S3",
+            "S4",
+            "H1",
+            "H2",
+            "H3",
+            "H4",
+            "I1",
+            "I2",
+            "I3",
+            "I4",
+            "I5",
+            "J1",
+            "J2",
+            "J3",
+            "ITime",
+        ].map { ($0.lowercased(), $0) },
+    )
 
     private func refuseVariant(_ variant: ConfigDiagnostic.Variant, key: String, line: Int) -> ConfigParseError {
         .diagnostics([ConfigDiagnostic(
@@ -246,14 +267,26 @@ private struct WgQuickParser {
             let setting = text(value).lowercased()
             if setting == "off" { tableOff = true }
             else if setting == "auto" { tableOff = false }
-            else { diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.tableValue)) }
+            else { diagnostics.append(ConfigDiagnostic(
+                severity: .warning,
+                code: .unsupportedSetting,
+                line: line,
+                message: ImportMessages.tableValue,
+            )) }
         case "fwmark":
             diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.fwMark))
         default:
-            diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.saveConfig))
+            diagnostics.append(ConfigDiagnostic(
+                severity: .warning,
+                code: .unsupportedSetting,
+                line: line,
+                message: ImportMessages.saveConfig,
+            ))
         }
     }
+}
 
+private extension WgQuickParser {
     private mutating func readHooks(into profile: inout TunnelProfile) {
         for (phase, field) in hookFields {
             let bytes = raw[field.range]

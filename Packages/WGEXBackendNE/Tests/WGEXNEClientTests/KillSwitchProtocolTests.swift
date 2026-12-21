@@ -14,7 +14,8 @@ private struct KillSwitchProtocolTests {
     }
 
     private static func summary(_ configuration: ProtocolConfiguration) -> [String] {
-        configuration.onDemandRules.map { "\($0.action.rawValue) \($0.interface.rawValue)" + ($0.ssids.isEmpty ? "" : " " + $0.ssids.joined(separator: ",")) }
+        configuration.onDemandRules
+            .map { "\($0.action.rawValue) \($0.interface.rawValue)" + ($0.ssids.isEmpty ? "" : " " + $0.ssids.joined(separator: ",")) }
     }
 
     @Test

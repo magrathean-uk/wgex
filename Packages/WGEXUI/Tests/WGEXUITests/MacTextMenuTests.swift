@@ -195,7 +195,8 @@
             }, visibility: { visibility.append($0) }, perform: { _ in })
             controller.menuWillOpen(controller.menu)
             controller.menuWillOpen(controller.menu)
-            let item = try #require(controller.menu.items.first { $0.identifier?.rawValue == "\(model.profiles[0].id.uuidString).download" })
+            let item = try #require(controller.menu.items
+                .first { $0.identifier?.rawValue == "\(model.profiles[0].id.uuidString).download" })
             try model.receiveStatistics(sample(model, at: 0, received: 1000))
             try model.receiveStatistics(sample(model, at: 2, received: 5000))
             now = date.addingTimeInterval(2)
@@ -256,7 +257,9 @@
             controller.refresh()
             #expect(controller.menu.items.first?.title == "Status: Active")
         }
+    }
 
+    private extension MacTextMenuTests {
         @Test func `native state actions and footer dispatch the named commands`() throws {
             _ = NSApplication.shared
             for (state, expected) in [(State.blocked, MacMenuPresentation.Command.signIn), (.signIn, .endSignIn), (.unknown, .open)] {

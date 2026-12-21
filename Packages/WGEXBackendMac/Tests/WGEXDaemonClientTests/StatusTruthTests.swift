@@ -107,7 +107,7 @@ private struct StatusTruthTests {
     }
 
     @Test
-    func `newer daemon refuses older client before subscription`() async throws {
+    func `newer daemon refuses older client before subscription`() async {
         let transport = ScriptedStatusTransport(daemonBuild: 11)
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         await #expect(throws: DaemonError.downgradeDetected) { try await client.connect() }

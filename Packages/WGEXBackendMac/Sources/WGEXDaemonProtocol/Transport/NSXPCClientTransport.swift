@@ -10,7 +10,7 @@
     /// Tests instantiate InMemoryXPCTransport exclusively.
     public actor NSXPCClientTransport: XPCTransport {
         private var connection: NSXPCConnection?
-        private let proxyLookup: (@Sendable (@escaping (any Error) -> Void) -> (any WGEXDaemonXPC)?)?
+        private let proxyLookup: (@Sendable (@escaping (any Error) -> Void) -> any WGEXDaemonXPC?)?
         private var callbacks: XPCClientCallbacks?
         private var epoch = UUID()
         private let deadline: RequestDeadline
@@ -56,7 +56,7 @@
         }
 
         /// Exercises the Foundation-style, unannotated proxy-error callback without opening XPC.
-        package init(proxyLookup: @escaping @Sendable (@escaping (any Error) -> Void) -> (any WGEXDaemonXPC)?) {
+        package init(proxyLookup: @escaping @Sendable (@escaping (any Error) -> Void) -> any WGEXDaemonXPC?) {
             self.proxyLookup = proxyLookup
             deadline = RequestDeadline(); requestSender = nil
             #if WGEX_LAB_BUILD

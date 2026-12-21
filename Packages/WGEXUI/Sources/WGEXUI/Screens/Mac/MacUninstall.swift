@@ -122,11 +122,10 @@
         /// The one confirming button: what it says, how it looks, and whether Return may press it.
         public var decision: MacUninstallDecision {
             let removes = removesProfilesAndSettings
-            let kind: MacUninstallDecision.Kind
-            if case .failed = phase {
-                kind = .retry
+            let kind: MacUninstallDecision.Kind = if case .failed = phase {
+                .retry
             } else {
-                kind = finishing ? .finish : .uninstall
+                finishing ? .finish : .uninstall
             }
             return MacUninstallDecision(kind: kind, removesProfiles: removes)
         }

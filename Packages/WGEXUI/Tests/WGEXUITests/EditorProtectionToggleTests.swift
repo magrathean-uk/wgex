@@ -114,7 +114,12 @@ private struct EditorProtectionToggleTests {
         }
         #expect(try source("Editor/ProfileEditorForm.swift").contains("editorSection(MacStrings.advanced) { lockdownRows }"))
         let mac = try source("Screens/Mac/MacTunnelProtectionSection.swift")
-        for marker in ["MacStrings.killSwitchOption", "EditorProtectionCopy.killSwitchWarning", "MacTunnelLockdownRow", "\"alwaysOnLockdown\""] {
+        for marker in [
+            "MacStrings.killSwitchOption",
+            "EditorProtectionCopy.killSwitchWarning",
+            "MacTunnelLockdownRow",
+            "\"alwaysOnLockdown\"",
+        ] {
             #expect(mac.contains(marker), "\(marker)")
         }
         #expect(try source("Screens/Mac/MacTunnelEditSheet.swift").contains("MacTunnelLockdownRow(model: model)"))

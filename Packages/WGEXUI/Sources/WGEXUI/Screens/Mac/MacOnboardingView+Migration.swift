@@ -81,14 +81,14 @@
                 nativeContinue
             }
             leaveRow
-            .confirmationDialog(
-                MigrationCopy.continueAnywayTitle, isPresented: $migration.confirmingContinueAnyway, titleVisibility: .visible,
-            ) {
-                Button(MigrationCopy.continueAnywayConfirm, role: .destructive) { model.confirmContinueAnyway() }
-                Button(MacStrings.cancel, role: .cancel) { migration.confirmingContinueAnyway = false }
-            } message: {
-                Text(MigrationCopy.continueAnywayWarning)
-            }
+                .confirmationDialog(
+                    MigrationCopy.continueAnywayTitle, isPresented: $migration.confirmingContinueAnyway, titleVisibility: .visible,
+                ) {
+                    Button(MigrationCopy.continueAnywayConfirm, role: .destructive) { model.confirmContinueAnyway() }
+                    Button(MacStrings.cancel, role: .cancel) { migration.confirmingContinueAnyway = false }
+                } message: {
+                    Text(MigrationCopy.continueAnywayWarning)
+                }
         }
 
         // MARK: Kill switch

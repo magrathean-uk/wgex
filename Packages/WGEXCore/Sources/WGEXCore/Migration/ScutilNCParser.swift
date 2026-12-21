@@ -160,13 +160,24 @@ public enum ScutilNCParser {
         let typePart = rest[..<open].trimmingCharacters(in: .whitespaces)
         let name = String(rest[rest.index(after: open) ..< last])
         let tail = rest[rest.index(after: last)...].trimmingCharacters(in: .whitespaces)
-        var tag: String?
-        if tail.hasPrefix("["), tail.hasSuffix("]") {
-            let inner = tail.dropFirst().dropLast()
-            if inner.hasPrefix("VPN:") { tag = nonEmpty(String(inner.dropFirst(4))) }
-        }
-        var app: String?
+        let (kind, app) = kindAndApp(typePart)
+        return NCService(
+            id: id, name: name, kind: kind, isEnabled: enabled, state: state,
+            appBundleID: app, listTag: listTag(tail),
+        )
+    }
+
+    /// The `[VPN:com.example.app]` tag at the end of a list line, when there is one.
+    private static func listTag(_ tail: String) -> String? {
+        guard tail.hasPrefix("["), tail.hasSuffix("]") else { return nil }
+        let inner = tail.dropFirst().dropLast()
+        return inner.hasPrefix("VPN:") ? nonEmpty(String(inner.dropFirst(4))) : nil
+    }
+
+    /// The service kind and the bundle id in `VPN (com.example.app)`.
+    private static func kindAndApp(_ typePart: String) -> (NCService.Kind, String?) {
         let head = typePart.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+        var app: String?
         if let open = typePart.firstIndex(of: "("), let close = typePart.lastIndex(of: ")"), open < close {
             app = nonEmpty(String(typePart[typePart.index(after: open) ..< close]))
         }
@@ -176,10 +187,7 @@ public enum ScutilNCParser {
         case "PPP": .ppp
         default: .other(head)
         }
-        return NCService(
-            id: id, name: name, kind: kind, isEnabled: enabled, state: state,
-            appBundleID: app, listTag: tag,
-        )
+        return (kind, app)
     }
 
     private static func nonEmpty(_ value: String) -> String? { value.isEmpty ? nil : value }

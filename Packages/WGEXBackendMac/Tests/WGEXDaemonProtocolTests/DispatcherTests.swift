@@ -7,7 +7,7 @@ import WGEXDaemonProtocol
 
 private struct DispatcherTests {
     @Test
-    func `impostor rejected before decode or controller dispatch`() async throws {
+    func `impostor rejected before decode or controller dispatch`() async {
         let service = DispatcherService()
         let dispatcher = DaemonDispatcher(service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 5)
         let transport = InMemoryXPCTransport(daemon: dispatcher, peer: testPeer(accepted: false))

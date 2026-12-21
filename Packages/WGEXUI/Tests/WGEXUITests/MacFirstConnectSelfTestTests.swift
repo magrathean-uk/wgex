@@ -19,7 +19,12 @@ private struct MacFirstConnectSelfTestTests {
     @Test func `a pass is a pass, a rolled-back failure names its first failed step, an unconfirmed one is interrupted`() {
         #expect(MacFirstConnectSelfTest.outcome(.passed(Self.result())) == .passed)
 
-        let rolledBack = Self.result(handshake: .failed(.noHandshake), dns: .notApplicable(.notAttempted), traffic: .notApplicable(.notAttempted), disconnected: true)
+        let rolledBack = Self.result(
+            handshake: .failed(.noHandshake),
+            dns: .notApplicable(.notAttempted),
+            traffic: .notApplicable(.notAttempted),
+            disconnected: true,
+        )
         #expect(MacFirstConnectSelfTest.outcome(.failed(rolledBack)) == .failed(reason: "no handshake with the server"))
         // The first failed step in the daemon's order is the cause, not a later one.
         let twoFailures = Self.result(dns: .failed(.dnsNoAnswer), traffic: .failed(.noTraffic), disconnected: true)

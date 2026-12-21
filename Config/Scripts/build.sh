@@ -99,7 +99,7 @@ case "$platform" in
       WGEX_RESTRICTED_ENTITLEMENTS=YES
     ;;
   tv)
-    if ! xcrun simctl list runtimes | grep -q 'tvOS'; then
+    if ! grep -q 'tvOS' < <(xcrun simctl list runtimes); then
       echo "build: no tvOS simulator runtime installed (P0-11); building for the generic tvOS Simulator destination"
     fi
     build_one WGEX-TV 'generic/platform=tvOS Simulator' "$configuration-appletvsimulator"

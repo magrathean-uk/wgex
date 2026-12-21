@@ -53,7 +53,7 @@ private struct WrappingKeyRepairOrderTests {
         #expect(await installer.status().state == .verified)
     }
 
-    @Test func `legacy ACL mutation failure is reported after the initial read`() throws {
+    @Test func `legacy ACL mutation failure is reported after the initial read`() {
         let trace = Mutex<[String]>([])
         let seam = WrappingKeyProvisioner(read: {
             trace.withLock { $0.append("read") }; return try ControllerHarness.testKey()

@@ -92,68 +92,10 @@
 
         private func form(_ current: IOSProtectionDraft) -> some View {
             Form {
-                Section {
-                    LabeledContent(IOSSelectionStrings.protectionTunnel, value: current.profileName)
-                } footer: {
-                    VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
-                        Text(applyNote(current))
-                        if IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: current.profileID) {
-                            Button(IOSSelectionStrings.restartNow) {
-                                Task { await model.restartTunnel(current.profileID) }
-                            }
-                            .disabled(!IOSProtectionDecisions.restartEnabled(isBusy: model.isBusy))
-                        }
-                    }
-                }
-                Section {
-                    Toggle(
-                        PlatformStrings.forceAllTraffic,
-                        isOn: Binding(get: { draft?.policy.effectiveIOS.includeAllNetworks ?? false }, set: {
-                            if $0 {
-                                warning = true
-                            } else {
-                                draft?.includeAllNetworks = false
-                            }
-                        }),
-                    )
-                    .matchedTransitionSource(id: "force", in: transitions)
-                    .disabled(draft?.policy.killSwitchInForce ?? false)
-                    .accessibilityIdentifier("wgex.protection.forceAllTraffic")
-                } footer: {
-                    Text(PlatformStrings.forceAllTrafficNote)
-                }
-                Section {
-                    // With Force all traffic in force (the setting, or the tunnel's kill switch or lockdown) the local network
-                    // is blocked and the toggle shows it, disabled: it is not a choice then.
-                    Toggle(
-                        MacStrings.allowLocalNetwork,
-                        isOn: Binding(get: { draft?.policy.effectiveIOS.excludeLocalNetworks ?? false }, set: {
-                            draft?.excludeLocalNetworks = $0
-                        }),
-                    )
-                    .disabled(draft?.policy.effectiveIOS.includeAllNetworks ?? false)
-                    .accessibilityIdentifier("wgex.protection.allowLocalNetwork")
-                } footer: {
-                    Text(MacStrings.allowLocalNetworkNote)
-                }
-                Section {
-                    dnsRow(current)
-                    if case .split = current.dnsPolicy {
-                        // The text is kept as typed, so a trailing comma or space survives until the person finishes.
-                        TextField(EditorStrings.splitDomains, text: Binding(get: { draft?.splitText ?? "" }, set: {
-                            draft?.splitText = $0
-                        }))
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .focused($domainsFocused)
-                        // The whole 44 pt row focuses the field, not only its line of text.
-                        .frame(maxWidth: .infinity, minHeight: domainsRowHeight, alignment: .leading)
-                        .iosRowTapArea { domainsFocused = true }
-                    }
-                } footer: {
-                    if current.dnsPolicy == .systemDefault {
-                        Text(UserStrings.systemDNSWarning)
-                    }
-                }
+                summarySection(current)
+                forceAllTrafficSection
+                localNetworkSection
+                dnsSection(current)
                 if let message = model.operationMessage {
                     Section { Text(message).foregroundStyle(IOSDesign.textSecondary) }
                 }
@@ -169,6 +111,84 @@
                     draft?.includeAllNetworks = true; warning = false
                 }, onCancel: { warning = false })
                     .modifier(ShellZoomTransition(id: "force", namespace: transitions))
+            }
+        }
+
+        /// The tunnel name and what happens to a change.
+        private func summarySection(_ current: IOSProtectionDraft) -> some View {
+            Section {
+                LabeledContent(IOSSelectionStrings.protectionTunnel, value: current.profileName)
+            } footer: {
+                VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
+                    Text(applyNote(current))
+                    if IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: current.profileID) {
+                        Button(IOSSelectionStrings.restartNow) {
+                            Task { await model.restartTunnel(current.profileID) }
+                        }
+                        .disabled(!IOSProtectionDecisions.restartEnabled(isBusy: model.isBusy))
+                    }
+                }
+            }
+        }
+
+        /// Force all traffic, behind its confirmation.
+        private var forceAllTrafficSection: some View {
+            Section {
+                Toggle(
+                    PlatformStrings.forceAllTraffic,
+                    isOn: Binding(get: { draft?.policy.effectiveIOS.includeAllNetworks ?? false }, set: {
+                        if $0 {
+                            warning = true
+                        } else {
+                            draft?.includeAllNetworks = false
+                        }
+                    }),
+                )
+                .matchedTransitionSource(id: "force", in: transitions)
+                .disabled(draft?.policy.killSwitchInForce ?? false)
+                .accessibilityIdentifier("wgex.protection.forceAllTraffic")
+            } footer: {
+                Text(PlatformStrings.forceAllTrafficNote)
+            }
+        }
+
+        /// Allow Local Network follows what Force all traffic leaves open.
+        private var localNetworkSection: some View {
+            Section {
+                // With Force all traffic in force (the setting, or the tunnel's kill switch or lockdown) the local network
+                // is blocked and the toggle shows it, disabled: it is not a choice then.
+                Toggle(
+                    MacStrings.allowLocalNetwork,
+                    isOn: Binding(get: { draft?.policy.effectiveIOS.excludeLocalNetworks ?? false }, set: {
+                        draft?.excludeLocalNetworks = $0
+                    }),
+                )
+                .disabled(draft?.policy.effectiveIOS.includeAllNetworks ?? false)
+                .accessibilityIdentifier("wgex.protection.allowLocalNetwork")
+            } footer: {
+                Text(MacStrings.allowLocalNetworkNote)
+            }
+        }
+
+        /// The DNS choice and, for split DNS, the domains.
+        private func dnsSection(_ current: IOSProtectionDraft) -> some View {
+            Section {
+                dnsRow(current)
+                if case .split = current.dnsPolicy {
+                    // The text is kept as typed, so a trailing comma or space survives until the person finishes.
+                    TextField(EditorStrings.splitDomains, text: Binding(get: { draft?.splitText ?? "" }, set: {
+                        draft?.splitText = $0
+                    }))
+                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    .focused($domainsFocused)
+                    // The whole 44 pt row focuses the field, not only its line of text.
+                    .frame(maxWidth: .infinity, minHeight: domainsRowHeight, alignment: .leading)
+                    .iosRowTapArea { domainsFocused = true }
+                }
+            } footer: {
+                if current.dnsPolicy == .systemDefault {
+                    Text(UserStrings.systemDNSWarning)
+                }
             }
         }
 

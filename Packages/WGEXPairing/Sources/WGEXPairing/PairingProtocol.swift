@@ -281,8 +281,10 @@ public struct PairingMessage: Sendable, Equatable {
         case .sasCommit, .confirm, .receipt: try require(sizes == [PairingProtocol.digestLength])
         case .sasReveal: try require(sizes == [PairingProtocol.nonceLength])
         case .sealedProfile:
-            try require(sizes.count == 1 && sizes[0] > PairingProtocol.tagLength
-                && sizes[0] <= PairingProtocol.maximumProfileLength + PairingProtocol.tagLength)
+            try require(
+                sizes.count == 1 && sizes[0] > PairingProtocol.tagLength
+                    && sizes[0] <= PairingProtocol.maximumProfileLength + PairingProtocol.tagLength,
+            )
         }
         if kind == .keyCommit || kind == .reveal, !PairingEncoding.validSessionID(fields[0]) {
             throw .invalidSessionID

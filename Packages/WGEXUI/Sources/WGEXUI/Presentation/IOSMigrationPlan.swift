@@ -39,7 +39,7 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
         suggestionShown = false
     }
 
-    // Saved files from before the kill switch was deferred have none of the new keys.
+    /// Saved files from before the kill switch was deferred have none of the new keys.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         phase = try values.decode(Phase.self, forKey: .phase)

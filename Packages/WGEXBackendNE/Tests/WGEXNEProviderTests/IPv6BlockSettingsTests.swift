@@ -45,7 +45,10 @@ private struct IPv6BlockSettingsTests {
 
     /// S4: an IPv6 address with only 0.0.0.0/0 routed leaked IPv6 on iOS: the route is added next to the real address.
     @Test(arguments: [ProfilePlatform.iOS, .tvOS], [false, true])
-    func `a dual-address tunnel that routes only IPv4 still routes IPv6 into the tunnel`(platform: ProfilePlatform, killSwitch: Bool) throws {
+    func `a dual-address tunnel that routes only IPv4 still routes IPv6 into the tunnel`(
+        platform: ProfilePlatform,
+        killSwitch: Bool,
+    ) throws {
         var profile = try v4Only()
         profile.interface.addresses = try ["10.8.0.2/32", "fd00::2/128"].map(IPAddressRange.init)
         profile.protection.killSwitch = killSwitch

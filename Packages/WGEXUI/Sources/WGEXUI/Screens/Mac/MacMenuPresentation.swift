@@ -66,12 +66,33 @@
 
         public init(model: MacShellModel) {
             let summary = MacStatusSummary(model: model)
+            let unknown = summary.verdict == .unknown || summary.verdict == .stale
+            headerRows(model, summary: summary)
+            divider("tunnels")
+            tunnelRows(model, summary: summary)
+            // An official WireGuard tunnel, or its On-Demand, is on again while a WGEX tunnel is wanted: said here, no action. It
+            // sits after the tunnel rows so a look that finishes while the menu is open never moves a row under the cursor.
+            if !unknown { appendMigrationWarning(model) }
+            if model.migrationSetupUnfinished, !model.showsOnboarding {
+                rows.append(Row(
+                    id: "finishSetup", title: MigrationCopy.finishSetup, command: .finishSetup, enabled: true,
+                    help: MigrationCopy.finishSetupNotice,
+                ))
+            }
+            divider("management")
+            action("manage", MacStrings.manageTunnels, .manage)
+            action("import", MacStrings.importTunnelsFromFile, .importFile)
+            divider("app")
+            action("about", MacStrings.aboutWGEX, .about)
+            action("quit", MacStrings.quitWGEX, .quit)
+        }
+
+        /// One row per tunnel, with the owner's measurements under it and a switch in flight named on its own line.
+        private mutating func tunnelRows(_ model: MacShellModel, summary: MacStatusSummary) {
             let verdict = summary.verdict
             let unknown = verdict == .unknown || verdict == .stale
             let state = model.tunnelState.word(now: model.now)
-            headerRows(model, summary: summary)
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
-            divider("tunnels")
             // One owner: the tunnel the daemon reports as running owns the tick and every measurement. A tunnel being switched
             // to is only named on its own line, so it never shows the owner's counters or status.
             let owner = model.activeProfileID
@@ -110,21 +131,6 @@
                     rows.append(Row(id: Self.rowID(profile, "waiting"), title: MacStrings.menuWaiting, indentation: 1))
                 }
             }
-            // An official WireGuard tunnel, or its On-Demand, is on again while a WGEX tunnel is wanted: said here, no action. It
-            // sits after the tunnel rows so a look that finishes while the menu is open never moves a row under the cursor.
-            if !unknown { appendMigrationWarning(model) }
-            if model.migrationSetupUnfinished, !model.showsOnboarding {
-                rows.append(Row(
-                    id: "finishSetup", title: MigrationCopy.finishSetup, command: .finishSetup, enabled: true,
-                    help: MigrationCopy.finishSetupNotice,
-                ))
-            }
-            divider("management")
-            action("manage", MacStrings.manageTunnels, .manage)
-            action("import", MacStrings.importTunnelsFromFile, .importFile)
-            divider("app")
-            action("about", MacStrings.aboutWGEX, .about)
-            action("quit", MacStrings.quitWGEX, .quit)
         }
 
         private mutating func appendMigrationWarning(_ model: MacShellModel) {

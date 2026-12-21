@@ -4,13 +4,10 @@
 
 package tun
 
-import (
-	"runtime"
-	"testing"
-)
+import "testing"
 
 func TestFindUTunFD(t *testing.T) {
-	if runtime.GOOS != "ios" && FindUTunFD() != -1 {
+	if FindUTunFD() != -1 {
 		t.Fatal("FindUTunFD must return -1 on macOS")
 	}
 	// The scan itself runs on macOS; this process holds no utun descriptor.

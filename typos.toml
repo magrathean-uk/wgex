@@ -33,3 +33,11 @@ udid = "udid"
 [default.extend-identifiers]
 # Plural of an acronym: typos splits it at the case change and reads "PN".
 PNGs = "PNGs"
+
+# Netlink route attribute RTA_OIF (output interface), a Linux kernel constant.
+RTA_OIF = "RTA_OIF"
+
+# nftables ICMPv6 type names such as nd-neighbor-solicit: "nd" is Neighbor Discovery, not a typo for "and".
+# Scoped to Go sources (where the nftables rule text lives) so prose and Swift still get the check.
+[type.go.extend-words]
+nd = "nd"

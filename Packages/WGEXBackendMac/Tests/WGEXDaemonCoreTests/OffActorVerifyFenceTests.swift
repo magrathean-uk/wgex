@@ -17,7 +17,10 @@ private struct OffActorVerifyFenceTests {
         let harness = try ControllerHarness()
         try await harness.install(); _ = try await harness.start()
         let controller = harness.controller
-        try await controller.openCaptiveWindow(seconds: MacGlobalSettings.defaults.captiveWindowSeconds, connectionUID: ControllerHarness.uid)
+        try await controller.openCaptiveWindow(
+            seconds: MacGlobalSettings.defaults.captiveWindowSeconds,
+            connectionUID: ControllerHarness.uid,
+        )
         let gate = StepGate(point: .verify)
         let profile = harness.profile.id
         guard parkClose else {

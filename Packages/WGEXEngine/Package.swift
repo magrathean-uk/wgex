@@ -52,7 +52,9 @@ private let package = Package(
             swiftSettings: swiftSettings,
             linkerSettings: [.linkedFramework("Security", .when(platforms: [.macOS]))],
         ),
-    ] + [testSupport
-        ? .binaryTarget(name: "WGEXEngineTestBinary", path: "Binary/WGEXEngineTest.xcframework")
-        : .binaryTarget(name: "WGEXEngineBinary", path: "Binary/WGEXEngine.xcframework")],
+    ] + [
+        testSupport
+            ? .binaryTarget(name: "WGEXEngineTestBinary", path: "Binary/WGEXEngineTest.xcframework")
+            : .binaryTarget(name: "WGEXEngineBinary", path: "Binary/WGEXEngine.xcframework"),
+    ],
 )

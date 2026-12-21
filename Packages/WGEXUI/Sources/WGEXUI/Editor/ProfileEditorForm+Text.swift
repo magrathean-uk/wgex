@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(iOS)
     import SwiftUI
     import WGEXCore
@@ -7,7 +9,7 @@
     /// Edit as Text on iPhone and iPad (owner decision 3a: the form and the raw text, one to one). The text view shows the
     /// tunnel's WireGuard file with the key values hidden until they are shown; applying it parses with the same checks as the
     /// Mac, and hook lines stay with the tunnel, kept but never run. The session drops the buffer on every way out.
-    extension ProfileEditorForm {
+    internal extension ProfileEditorForm {
         /// The card under the form that opens the text view.
         var textEntrySection: some View {
             editorSection(MacStrings.editAsText, showsHeader: false) {

@@ -269,7 +269,9 @@
         }
 
         // MARK: S7
+    }
 
+    private extension MacMigrationSafetyAppTests {
         @Test func `the tunnels imported during an unfinished run count as migrated, and setup is reopened by its route`() async throws {
             let rig = rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }

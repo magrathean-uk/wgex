@@ -3,8 +3,8 @@ import Foundation
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
-import WGEXDaemonProtocol
 import WGEXDaemonCoreTesting
+import WGEXDaemonProtocol
 
 /// dnsfree review High 1 and High 2: the system-resolver exception's floating states end with the exception, the
 /// resolvers are journalled for a restart, and "Block IPv6 outside the tunnel" keeps IPv6 system DNS off the link.
@@ -40,8 +40,8 @@ private struct SystemDNSStateTests {
         if ipv6Policy == .tunnel {
             // A full IPv4-only tunnel blocks IPv6 whatever it stores (owner decision 20 Dec 2026), so `.tunnel` needs a tunnel
             // that carries IPv6 to mean "IPv6 stays in the tunnel".
-            profile.interface.addresses.append(try IPAddressRange("fd00::2/128"))
-            profile.peers[0].allowedIPs.append(try IPAddressRange("::/0"))
+            try profile.interface.addresses.append(IPAddressRange("fd00::2/128"))
+            try profile.peers[0].allowedIPs.append(IPAddressRange("::/0"))
         }
         return profile
     }
@@ -188,7 +188,7 @@ private struct SystemDNSStateTests {
             resolvers: [PFAddress("fe80::1")], useSystemDNS: true, consoleUID: 501,
             scopedResolvers: [PFResolver("fe80::1%en0")],
         )
-        let modifiers = PFModifiers(ipv6Policy: .tunnel, ipv6Underlay: try PFInterface("en1"))
+        let modifiers = try PFModifiers(ipv6Policy: .tunnel, ipv6Underlay: PFInterface("en1"))
         let rules = try PacketFilterRenderer.rules(phase: .connected, modifiers: modifiers, context: context)
         let matching = rules.filter { $0.action == .pass && $0.destination == .literal("fe80::1") && $0.destinationPort == 853 }
         #expect(matching.contains { $0.interface?.name == "en0" })
@@ -228,8 +228,8 @@ private struct SystemDNSStateTests {
         var profile = h.profile
         if dnsFree {
             profile.interface.dns = []; profile.protection.ipv6Policy = .tunnel
-            profile.interface.addresses.append(try IPAddressRange("fd77::2/64"))
-            profile.peers[0].allowedIPs.append(try IPAddressRange("::/0"))
+            try profile.interface.addresses.append(IPAddressRange("fd77::2/64"))
+            try profile.peers[0].allowedIPs.append(IPAddressRange("::/0"))
         }
         try await h.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         _ = try await h.start()

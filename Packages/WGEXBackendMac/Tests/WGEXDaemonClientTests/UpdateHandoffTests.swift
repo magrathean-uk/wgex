@@ -37,7 +37,7 @@ private struct UpdateHandoffTests {
     }
 
     @Test
-    func `preparation failure after progress keeps the real client connected and never registers`() async throws {
+    func `preparation failure after progress keeps the real client connected and never registers`() async {
         let transport = ScriptedStatusTransport(daemonBuild: 9)
         await transport.failUpdatePreparation()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
@@ -82,7 +82,7 @@ private struct UpdateHandoffTests {
     }
 
     @Test
-    func `a register that always fails is reported after the bounded tries`() async throws {
+    func `a register that always fails is reported after the bounded tries`() async {
         let service = BootoutService(register: .fail(.system(code: 22)))
         await #expect(throws: ServiceError.system(code: 22)) {
             _ = try await handoff(service, limits: Self.fast)
@@ -99,7 +99,7 @@ private struct UpdateHandoffTests {
     }
 
     @Test
-    func `a host-guard refusal is not retried`() async throws {
+    func `a host-guard refusal is not retried`() async {
         let service = BootoutService(register: .fail(.hostGuard))
         await #expect(throws: ServiceError.hostGuard) {
             _ = try await handoff(service, limits: Self.fast)
@@ -161,7 +161,7 @@ private struct UpdateHandoffTests {
     }
 
     @Test
-    func `a registration that never reaches enabled or approval times out`() async throws {
+    func `a registration that never reaches enabled or approval times out`() async {
         let service = BootoutService(register: .stay(.notRegistered))
         let clock = ContinuousClock()
         let start = clock.now
@@ -172,7 +172,7 @@ private struct UpdateHandoffTests {
     }
 
     @Test
-    func `an unregister failure with the daemon still registered never registers`() async throws {
+    func `an unregister failure with the daemon still registered never registers`() async {
         let service = BootoutService(unregister: .fail(.system(code: 3)))
         await #expect(throws: ServiceError.system(code: 3)) {
             _ = try await handoff(service, limits: Self.fast)

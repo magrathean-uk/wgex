@@ -42,7 +42,8 @@ package struct EditorPeerStack<Content: View>: View {
     }
 }
 
-/// The editor's in-form button looks on iOS (system bordered; a destructive button carries `role: .destructive`); other platforms keep their system buttons.
+/// The editor's in-form button looks on iOS (system bordered; a destructive button carries `role: .destructive`); other platforms keep
+/// their system buttons.
 package enum EditorButtonKind {
     case secondary, destructive
 }

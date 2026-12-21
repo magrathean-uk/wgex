@@ -148,7 +148,8 @@
             // a later settings change must not send the stale cached value (which would disarm it).
             // An absent field (an older daemon) leaves the cache alone.
             if update.measuredAt != nil, !update.reportingUnavailable, let lockdown = update.lockdownActive,
-               preferences.global.lockdown != lockdown {
+               preferences.global.lockdown != lockdown
+            {
                 preferences.global.lockdown = lockdown
             }
             now = date
@@ -307,25 +308,27 @@
             guard showsCaptiveButton else { return }
             await perform { try await self.operations.openCaptiveWindow(self.preferences.global.captiveWindowSeconds) }
         }
+    }
 
-        public func closeCaptiveWindow() async {
+    public extension MacShellModel {
+        func closeCaptiveWindow() async {
             await perform { try await self.operations.closeCaptiveWindow() }
         }
 
-        public func revisit(_ step: MacOnboardingStep) {
+        func revisit(_ step: MacOnboardingStep) {
             onboardingStep = step
         }
 
-        public func reportImportFailure(saving: Bool = false) {
+        func reportImportFailure(saving: Bool = false) {
             operationMessage = MacErrorCopy(saving ? .store : .importSource).message
         }
 
-        public func reportDowngrade() {
+        func reportDowngrade() {
             downgradeDetected = true; operationMessage = UserStrings.downgradeDetected
         }
 
         /// UI termination never owns tunnel lifetime (ADR-026).
-        public func quit(terminate: () -> Void) {
+        func quit(terminate: () -> Void) {
             terminate()
         }
 
@@ -403,7 +406,7 @@
             }
             // Disconnecting the trial's tunnel, or starting another one (which stops it first), ends the trial; one armed since
             // the last report is the service's refusal of the stop (M04-T37).
-            guard await admitsReportedTrial(), ((!busy && pendingAction == nil) || pendingAction == .connecting(id)) else { return }
+            guard await admitsReportedTrial(), (!busy && pendingAction == nil) || pendingAction == .connecting(id) else { return }
             if stopping {
                 await disconnectActiveProfile()
             } else {

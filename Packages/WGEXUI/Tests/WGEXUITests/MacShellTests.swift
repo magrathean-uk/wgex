@@ -260,7 +260,7 @@
         }
 
         @Test
-        func `real host guard refuses before any injected system operation`() async throws {
+        func `real host guard refuses before any injected system operation`() async {
             let calls = Mutex(0)
             let controller = ServiceController(operations: .init(
                 register: { calls.withLock { $0 += 1 } }, unregister: { calls.withLock { $0 += 1 } },

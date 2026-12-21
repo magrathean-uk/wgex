@@ -242,9 +242,11 @@ private enum Driver {
                 let sorted = (durations[target] ?? []).sorted()
                 let p99 = sorted.isEmpty ? 0 : Double(sorted[sorted.count * 99 / 100]) / 1e6
                 let slow = slowest[target] ?? (0, 0, "")
-                Driver.write("\(target): vectors=\(total) \(summary) p99-ms=\(String(format: "%.3f", p99))"
-                    +
-                    " slowest-ms=\(String(format: "%.3f", Double(slow.nanoseconds) / 1e6)) slowest-bytes=\(slow.size) slowest-ops=\(slow.operation)")
+                Driver.write(
+                    "\(target): vectors=\(total) \(summary) p99-ms=\(String(format: "%.3f", p99))"
+                        +
+                        " slowest-ms=\(String(format: "%.3f", Double(slow.nanoseconds) / 1e6)) slowest-bytes=\(slow.size) slowest-ops=\(slow.operation)",
+                )
             }
             Driver.write("findings=\(findings.count) elapsed-s=\(String(format: "%.2f", elapsed))")
             for finding in findings {

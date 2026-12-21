@@ -93,8 +93,10 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
         bundleURL: URL = Bundle.main.bundleURL,
         plistName: String = BuildIdentifiers.current.daemonPlistName,
     ) -> Bool {
-        FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Contents/Library/LaunchDaemons")
-            .appendingPathComponent(plistName).path)
+        FileManager.default.fileExists(
+            atPath: bundleURL.appendingPathComponent("Contents/Library/LaunchDaemons")
+                .appendingPathComponent(plistName).path,
+        )
     }
 
     /// True when compiled with `DEBUG`.

@@ -262,7 +262,9 @@ private struct IOSImportTests {
     }
 
     // MARK: Create from scratch
+}
 
+private extension IOSImportTests {
     @Test
     func `create from scratch has a generated key pair and saves once the peer is filled`() async throws {
         let model = makeModel()

@@ -201,7 +201,8 @@ private struct UninstallTests {
         #expect(try await second.call(.uninstall(purgeState: false)) == .ok)
         let record = try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall
         #expect(record?.completed == true && record?.purgeState == false)
-        #expect(!record!.finished.contains(.purgeState))
+        let finished = try #require(record).finished
+        #expect(!finished.contains(.purgeState))
         #expect(harness.journal.snapshot().settings.allowLAN)
     }
 
@@ -484,7 +485,8 @@ private struct UninstallReinstallTests {
         }
         #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall != nil)
         #expect(try await UninstallTests.telemetry(second).uninstall?.completed == true)
-        #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(.uninstallFailed(step: .admission)))
+        #expect(try await second
+            .call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .error(.uninstallFailed(step: .admission)))
         guard case .secureInstall = try await second.call(.performSecureInstall) else { throw HostTestError.injected }
         #expect(try await UninstallTests.telemetry(second).uninstall == nil)
         #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
@@ -512,8 +514,13 @@ private struct UninstallReinstallTests {
 
     @Test(arguments: [false, true])
     func `a replaced executable clears a completed keep or purge marker`(purge: Bool) async throws {
-        let old = DaemonExecutableIdentity(path: "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon", device: 1, inode: 10,
-                                           created: Date(timeIntervalSince1970: 1), modified: Date(timeIntervalSince1970: 1))
+        let old = DaemonExecutableIdentity(
+            path: "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon",
+            device: 1,
+            inode: 10,
+            created: Date(timeIntervalSince1970: 1),
+            modified: Date(timeIntervalSince1970: 1),
+        )
         let replacement = DaemonExecutableIdentity(path: old.path, device: 1, inode: 11, created: old.created, modified: old.modified)
         let harness = try ControllerHarness(executableIdentity: old)
         let first = CompositionFixture(harness: harness)
@@ -526,7 +533,12 @@ private struct UninstallReinstallTests {
         let reinstalled = try harness.replacementController(executableIdentity: replacement)
         #expect(try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall == nil)
         #expect(await !reinstalled.uninstallFenced)
-        #expect(await reinstalled.uninstallProgress == UninstallProgress(completed: true, purgeState: purge, pendingStep: nil, relaunched: true))
+        #expect(await reinstalled.uninstallProgress == UninstallProgress(
+            completed: true,
+            purgeState: purge,
+            pendingStep: nil,
+            relaunched: true,
+        ))
         let second = CompositionFixture(harness: harness, controller: reinstalled)
         try await second.connect()
         #expect(try await second.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))

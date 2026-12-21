@@ -103,7 +103,11 @@ public nonisolated struct IOSStatusPresentation: Sendable {
         return ProtectionPresentation(
             verdict: .stale, glyph: ProtectionVerdict.stale.glyph, ring: .none, colour: .unknown,
             primary: PhaseStrings.statusUpdatesStopped,
-            secondary: ProtectionPresentation.joinSentences([PhaseStrings.confirmationWithdrawn, last, PhaseStrings.nextStepAfterInterruption]),
+            secondary: ProtectionPresentation.joinSentences([
+                PhaseStrings.confirmationWithdrawn,
+                last,
+                PhaseStrings.nextStepAfterInterruption,
+            ]),
             action: .checkAgain, isStale: true,
         )
     }

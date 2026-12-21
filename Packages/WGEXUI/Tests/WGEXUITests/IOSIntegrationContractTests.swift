@@ -14,7 +14,8 @@ private struct IOSIntegrationContractTests {
         try String(contentsOf: root.appending(path: path), encoding: .utf8)
     }
 
-    private let screens = "Packages/WGEXUI/Sources/WGEXUI/Screens/iOS/"
+    private let sources = "Packages/WGEXUI/Sources/WGEXUI/"
+    private var screens: String { sources + "Screens/iOS/" }
 
     @Test func `general page delegates the archive export to the confirming section`() throws {
         let page = try source(screens + "IOSAppPages.swift")

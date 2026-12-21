@@ -6,7 +6,7 @@ import WGEXCore
 @testable import WGEXUI
 
 /// #45: a reader's position survives updates, retained and current views are told apart, and long details stay readable.
-struct HistoryReaderTests {
+private struct HistoryReaderTests {
     @Test func `following starts on and an update at the end scrolls`() {
         let follow = HistoryFollow()
         #expect(follow.following)
@@ -89,7 +89,7 @@ struct HistoryReaderTests {
 #if os(macOS)
     /// #45: empty, unavailable, retained after failure and current are different states.
     @MainActor
-    struct MacLogFreshnessTests {
+    private struct MacLogFreshnessTests {
         private struct Failure: Error {}
 
         @Test func `freshness tells empty unavailable retained and current apart`() async {
@@ -98,8 +98,8 @@ struct HistoryReaderTests {
             nonisolated(unsafe) var mode = 0
             let log = MacActivityLog(read: { _ in
                 switch mode {
-                case 0: return []
-                case 1: return [line]
+                case 0: []
+                case 1: [line]
                 default: throw Failure()
                 }
             }, now: { clock })

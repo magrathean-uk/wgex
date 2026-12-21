@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+
 import Foundation
 import Testing
 import WGEXCore
 
 /// Real-shape sanitised fixtures under Tests/Fixtures/scutil (see its README); nothing here runs `scutil`.
-enum ScutilFixture {
-    static func text(_ name: String, file: StaticString = #filePath) throws -> String {
+internal enum ScutilFixture {
+    internal static func text(_ name: String, file: StaticString = #filePath) throws -> String {
         var url = URL(fileURLWithPath: "\(file)")
         for _ in 0 ..< 5 { url.deleteLastPathComponent() }
         return try String(contentsOf: url.appendingPathComponent("Tests/Fixtures/scutil/\(name).txt"), encoding: .utf8)
@@ -15,7 +18,7 @@ enum ScutilFixture {
 private struct ScutilNCParserTests {
     @Test
     func `list parses name, state, enabled flag and ids from the real shape`() throws {
-        let list = ScutilNCParser.parseList(try ScutilFixture.text("nc-list-official-connected"))
+        let list = try ScutilNCParser.parseList(ScutilFixture.text("nc-list-official-connected"))
         #expect(list.unrecognisedLineCount == 0)
         #expect(list.services.count == 2)
         let split = try #require(list.services.first)
@@ -45,7 +48,7 @@ private struct ScutilNCParserTests {
 
     @Test
     func `connecting state and unknown state words are kept`() throws {
-        let list = ScutilNCParser.parseList(try ScutilFixture.text("nc-list-mixed-vendors"))
+        let list = try ScutilNCParser.parseList(ScutilFixture.text("nc-list-mixed-vendors"))
         let ppp = try #require(list.services.first { $0.name == "Other retrying" })
         #expect(ppp.kind == .vpn)
         #expect(ppp.state == .connecting)
@@ -55,32 +58,40 @@ private struct ScutilNCParserTests {
 
     @Test
     func `empty list and unrecognised lines are distinguished`() throws {
-        let empty = ScutilNCParser.parseList(try ScutilFixture.text("nc-list-empty"))
+        let empty = try ScutilNCParser.parseList(ScutilFixture.text("nc-list-empty"))
         #expect(empty.services.isEmpty && empty.unrecognisedLineCount == 0)
-        let odd = ScutilNCParser.parseList(try ScutilFixture.text("nc-list-unexpected-format"))
+        let odd = try ScutilNCParser.parseList(ScutilFixture.text("nc-list-unexpected-format"))
         #expect(odd.services.count == 1 && odd.unrecognisedLineCount == 1)
     }
 
     @Test
     func `status reads the first line only`() throws {
-        #expect(ScutilNCParser.parseStatus(try ScutilFixture.text("nc-status-connected")) == .connected)
-        #expect(ScutilNCParser.parseStatus(try ScutilFixture.text("nc-status-disconnected")) == .disconnected)
+        #expect(try ScutilNCParser.parseStatus(ScutilFixture.text("nc-status-connected")) == .connected)
+        #expect(try ScutilNCParser.parseStatus(ScutilFixture.text("nc-status-disconnected")) == .disconnected)
         #expect(ScutilNCParser.parseStatus("") == nil)
         #expect(ScutilNCParser.parseStatus("No service\n") == nil)
     }
 
     @Test
     func `on-demand is armed, off or unknown from the show output`() throws {
-        #expect(ScutilNCParser.parseOnDemand(show: try ScutilFixture.text("nc-show-ondemand-armed")) == .armed)
-        #expect(ScutilNCParser.parseOnDemand(show: try ScutilFixture.text("nc-show-ondemand-off")) == .off)
-        #expect(ScutilNCParser.parseOnDemand(show: try ScutilFixture.text("nc-show-no-ondemand-key")) == .unknown)
+        #expect(try ScutilNCParser.parseOnDemand(show: ScutilFixture.text("nc-show-ondemand-armed")) == .armed)
+        #expect(try ScutilNCParser.parseOnDemand(show: ScutilFixture.text("nc-show-ondemand-off")) == .off)
+        #expect(try ScutilNCParser.parseOnDemand(show: ScutilFixture.text("nc-show-no-ondemand-key")) == .unknown)
         #expect(ScutilNCParser.parseOnDemand(show: "") == .unknown)
     }
 
     @Test
     func `on-demand accepts TRUE, FALSE, 1 and 0 and rejects anything else`() {
-        for (value, expected) in [("TRUE", NCOnDemandState.armed), ("true", .armed), ("1", .armed), ("FALSE", .off),
-                                  ("false", .off), ("0", .off), ("maybe", .unknown), ("", .unknown)] {
+        for (value, expected) in [
+            ("TRUE", NCOnDemandState.armed),
+            ("true", .armed),
+            ("1", .armed),
+            ("FALSE", .off),
+            ("false", .off),
+            ("0", .off),
+            ("maybe", .unknown),
+            ("", .unknown),
+        ] {
             #expect(ScutilNCParser.parseOnDemand(show: "VPN <dictionary> {\n  OnDemandEnabled : \(value)\n}\n") == expected, "\(value)")
         }
     }
@@ -96,9 +107,9 @@ private struct ScutilNCParserTests {
 
     @Test
     func `applying status and show updates a service`() throws {
-        let list = ScutilNCParser.parseList(try ScutilFixture.text("nc-list-official-disconnected"))
-        let updated = list.services[0].applying(
-            status: try ScutilFixture.text("nc-status-connected"), show: try ScutilFixture.text("nc-show-ondemand-armed"),
+        let list = try ScutilNCParser.parseList(ScutilFixture.text("nc-list-official-disconnected"))
+        let updated = try list.services[0].applying(
+            status: ScutilFixture.text("nc-status-connected"), show: ScutilFixture.text("nc-show-ondemand-armed"),
         )
         #expect(updated.state == .connected && updated.onDemand == .armed)
         #expect(updated.providerBundleID == "com.wireguard.macos.network-extension")
@@ -106,7 +117,16 @@ private struct ScutilNCParserTests {
 
     @Test
     func `garbage and oversized input never trap`() {
-        let junk = ["", "\n\n", "* (", "* () x y", "(Connected) not-a-uuid VPN \"x\"", "\u{0}\u{1}", "\"\"\"", "* (Connected) \(UUID().uuidString) \"\""]
+        let junk = [
+            "",
+            "\n\n",
+            "* (",
+            "* () x y",
+            "(Connected) not-a-uuid VPN \"x\"",
+            "\u{0}\u{1}",
+            "\"\"\"",
+            "* (Connected) \(UUID().uuidString) \"\"",
+        ]
         for text in junk { _ = ScutilNCParser.parseList(text) }
         let big = String(repeating: "x", count: ScutilNCParser.maximumInputBytes * 2)
         #expect(ScutilNCParser.parseList(big).services.isEmpty)

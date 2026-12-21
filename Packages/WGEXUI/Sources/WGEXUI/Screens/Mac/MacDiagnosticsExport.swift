@@ -112,8 +112,10 @@
 
         /// Default save-panel name with a UTC stamp.
         public static func suggestedName(at date: Date) -> String {
-            let stamp = date.formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().dateSeparator(.dash)
-                .time(includingFractionalSeconds: false).timeSeparator(.omitted))
+            let stamp = date.formatted(
+                Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day().dateSeparator(.dash)
+                    .time(includingFractionalSeconds: false).timeSeparator(.omitted),
+            )
             return MacStrings.diagnosticsFilename(stamp)
         }
     }

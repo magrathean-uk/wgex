@@ -6,7 +6,8 @@ public nonisolated extension MacStrings {
     static let tunnelSheetsCatalogue: [String] = [
         addATunnelTitle, addATunnelMessage, pasteFromClipboard, createEmptyTunnel, clipboardHoldsNoConfiguration,
         reviewTunnelTitle, reviewTunnelsTitle, server, addAndActivate, addAll, readyToAdd, matchingTunnelExists,
-        keepBothOrReplaceTunnel, commandsAreKeptButNotRun, commandRemovedKeyMaterial, commandRemovedEmpty, settingWasRemoved, serversShareAKey, keyUsedByAnotherTunnel,
+        keepBothOrReplaceTunnel, commandsAreKeptButNotRun, commandRemovedKeyMaterial, commandRemovedEmpty, settingWasRemoved,
+        serversShareAKey, keyUsedByAnotherTunnel,
         addAnAddressBeforeActivating, addAServerBeforeActivating, activationNeedsAddressAndServer, needsAnAddress, needsAServer,
         typeATunnelName, incompleteTunnelOptions, newTunnelTitle, addServer, removeServer, editAsText, editAsForm,
         advanced, startUp, generateKeyPair, newKeyPairWarning, tunnelChangesWillBeLost, discardChangesAction, keepEditingAction,

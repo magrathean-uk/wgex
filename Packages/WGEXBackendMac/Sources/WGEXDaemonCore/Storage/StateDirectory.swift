@@ -73,8 +73,13 @@ public final class StateDirectory: Sendable {
         return URL(fileURLWithPath: String(cString: canonical), isDirectory: true)
     }
 
-    private init(root: URL, ownerUID: uid_t, descriptor: Int32, observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
-                      afterPublish: @escaping @Sendable (String) throws -> Void) {
+    private init(
+        root: URL,
+        ownerUID: uid_t,
+        descriptor: Int32,
+        observe: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
+        afterPublish: @escaping @Sendable (String) throws -> Void,
+    ) {
         self.root = root; self.ownerUID = ownerUID; self.descriptor = descriptor; self.observe = observe; self.afterPublish = afterPublish
     }
 
@@ -89,7 +94,13 @@ public final class StateDirectory: Sendable {
         guard child >= 0 else { throw DaemonFailure.stateUnsafePath }
         do { try Self.check(child, uid: ownerUID, directory: true) }
         catch { close(child); throw error }
-        return StateDirectory(root: root.appendingPathComponent(name), ownerUID: ownerUID, descriptor: child, observe: observe, afterPublish: afterPublish)
+        return StateDirectory(
+            root: root.appendingPathComponent(name),
+            ownerUID: ownerUID,
+            descriptor: child,
+            observe: observe,
+            afterPublish: afterPublish,
+        )
     }
 
     public func filenames() throws -> [String] {

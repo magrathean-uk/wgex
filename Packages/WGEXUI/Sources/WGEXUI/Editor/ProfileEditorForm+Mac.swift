@@ -4,8 +4,8 @@
     import SwiftUI
     import WGEXCore
 
-    extension ProfileEditorForm {
-        package var macSection: some View {
+    package extension ProfileEditorForm {
+        var macSection: some View {
             Section(EditorStrings.macOptions) {
                 Toggle(EditorStrings.boot, isOn: Binding(get: { model.draft.macOptions.startBeforeLogin }, set: {
                     model.draft.macOptions.startBeforeLogin = $0

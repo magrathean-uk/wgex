@@ -1,37 +1,39 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(iOS)
     import SwiftUI
 
     /// Strings for the first screen's selection prompt.
-    enum IOSSelectionStrings {
-        static let chooseTitle = "Choose a Tunnel"
-        static let chooseDescription = "Choose a tunnel from the list to see it here."
-        static let protectionTunnel = "Tunnel"
+    internal enum IOSSelectionStrings {
+        internal static let chooseTitle = "Choose a Tunnel"
+        internal static let chooseDescription = "Choose a tunnel from the list to see it here."
+        internal static let protectionTunnel = "Tunnel"
 
-        static func appliesNextStart(_ name: String) -> String {
+        internal static func appliesNextStart(_ name: String) -> String {
             "These are the saved protection settings for “\(name)”. They apply when it connects."
         }
 
-        static let restartNow = "Restart now"
+        internal static let restartNow = "Restart now"
 
-        static func appliesAfterRestart(_ name: String) -> String {
+        internal static func appliesAfterRestart(_ name: String) -> String {
             "Saved. The change to “\(name)” applies after it restarts."
         }
 
-        static func appliesNextStartRunning(_ name: String) -> String {
+        internal static func appliesNextStartRunning(_ name: String) -> String {
             "“\(name)” is connected now and keeps the settings it started with. A saved change applies after it restarts."
         }
     }
 
     /// The one deletion decision: the detail page, a swipe and list editing all present this alert, naming the tunnel and
     /// warning when it will be stopped. Deleting happens by identity, and only after the person confirms.
-    struct IOSDeleteDecision<Model: IOSAppState>: ViewModifier {
-        let model: Model
-        @Binding var request: IOSDeletionRequest?
-        let finished: () -> Void
+    internal struct IOSDeleteDecision<Model: IOSAppState>: ViewModifier {
+        internal let model: Model
+        @Binding internal var request: IOSDeletionRequest?
+        internal let finished: () -> Void
 
-        func body(content: Content) -> some View {
+        internal func body(content: Content) -> some View {
             content.alert(
                 request?.title ?? "",
                 isPresented: Binding(get: { request != nil }, set: { if !$0 { request = nil } }),
@@ -50,7 +52,7 @@
         }
     }
 
-    extension View {
+    internal extension View {
         func iosDeleteDecision(
             model: some IOSAppState, request: Binding<IOSDeletionRequest?>, finished: @escaping () -> Void = {},
         ) -> some View {

@@ -52,7 +52,7 @@
             for _ in 0 ..< 5 { root.deleteLastPathComponent() }
             let goMod = try String(contentsOf: root.appendingPathComponent("Engine/go/go.mod"), encoding: .utf8)
             let line = try #require(goMod.split(separator: "\n").first { $0.contains("golang.zx2c4.com/wireguard v") })
-            let revision = String(try #require(line.split(separator: "-").last))
+            let revision = try String(#require(line.split(separator: "-").last))
             #expect(revision.count == 12 && revision.allSatisfy(\.isHexDigit))
             for app in ["Apps/WGEXMac/Info.plist", "Apps/WGEXiOS/Info.plist"] {
                 let plist = try Data(contentsOf: root.appendingPathComponent(app))

@@ -97,7 +97,7 @@
             let model = app(root)
             var trashed: [URL] = []
             model.trashItem = { trashed.append($0) }
-            let zip = try archive([("office.conf", try fixtureBytes()), ("README.txt", [65]), ("notes/", [])], named: "export.zip", in: root)
+            let zip = try archive([("office.conf", fixtureBytes()), ("README.txt", [65]), ("notes/", [])], named: "export.zip", in: root)
             model.importURLs([zip])
             await model.confirmAllImports()?.value
             #expect(model.importSession.trashOffers.isEmpty)
@@ -112,7 +112,7 @@
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
             let zip = try archive([
-                ("office.conf", try fixtureBytes()), ("__MACOSX/", []), ("__MACOSX/._office.conf", [0, 5, 0x16, 7, 0, 2]),
+                ("office.conf", fixtureBytes()), ("__MACOSX/", []), ("__MACOSX/._office.conf", [0, 5, 0x16, 7, 0, 2]),
                 ("sub/._other.conf", [0, 5, 0x16, 7]),
             ], named: "finder.zip", in: root)
             model.importURLs([zip])
@@ -127,7 +127,7 @@
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
             let big = [UInt8](repeating: 35, count: ZipArchiveReader.maximumEntryBytes + 1)
-            let zip = try archive([("a.conf", try fixtureBytes()), ("big.conf", big)], named: "big.zip", in: root)
+            let zip = try archive([("a.conf", fixtureBytes()), ("big.conf", big)], named: "big.zip", in: root)
             model.importURLs([zip])
             #expect(model.importReviews.isEmpty)
             #expect(model.importSession.skipped.map(\.reason) == [ImportCopy.archiveEntryTooLarge])
@@ -185,7 +185,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            model.importURLs([try conf("a.conf", in: root), try conf("b.conf", in: root)])
+            try model.importURLs([conf("a.conf", in: root), conf("b.conf", in: root)])
             let id = UUID()
             model.importDidAdd(model.importReviews[0], as: "a", id: id)
             model.importDidAdd(model.importReviews[1], as: "a", id: id)
@@ -269,7 +269,9 @@
             model.importSaving = false
             #expect(model.offerTrashForAddedSources(), "with nothing else to show, the sheet stays for the line")
         }
+    }
 
+    private extension MacImportFollowUpTests {
         @Test func `open with on the trash screen leaves a not-read line and keeps the offer`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -291,7 +293,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            model.importURLs([try conf("a.conf", in: root), try conf("b.conf", in: root)])
+            try model.importURLs([conf("a.conf", in: root), conf("b.conf", in: root)])
             let id = UUID()
             model.importDidAdd(model.importReviews[0], as: "a", id: id)
             model.importReviews[1].sourceID = nil
@@ -307,15 +309,15 @@
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
             let zip = try archive([
-                ("office.conf", try fixtureBytes()), ("__MACOSX/._office.conf", [0, 5, 0x16, 7, 9]),
-                ("__MACOSX/real.conf", try fixtureBytes()), ("sub/._kept.conf", try fixtureBytes()),
+                ("office.conf", fixtureBytes()), ("__MACOSX/._office.conf", [0, 5, 0x16, 7, 9]),
+                ("__MACOSX/real.conf", fixtureBytes()), ("sub/._kept.conf", fixtureBytes()),
             ], named: "named.zip", in: root)
             model.importURLs([zip])
             #expect(Set(model.importReviews.map(\.name)) == ["office", "real", "._kept"])
             await model.confirmAllImports()?.value
             #expect(model.importSession.trashOffers.map(\.url) == [zip])
             // A metadata-looking file that is not AppleDouble and not a configuration is another file.
-            let junk = try archive([("office.conf", try fixtureBytes()), ("._junk", [1, 2, 3])], named: "junk.zip", in: root)
+            let junk = try archive([("office.conf", fixtureBytes()), ("._junk", [1, 2, 3])], named: "junk.zip", in: root)
             let second = app(root)
             second.importURLs([junk])
             await second.confirmAllImports()?.value
@@ -326,13 +328,13 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            model.importURLs([try conf("a.conf", in: root)])
+            try model.importURLs([conf("a.conf", in: root)])
             model.importing = true
             model.importSaving = true
             model.openImport()
             #expect(model.importReviews.count == 1 && model.importing)
             model.importSaving = false
-            let task = model.startImport([try conf("b.conf", in: root)])
+            let task = try model.startImport([conf("b.conf", in: root)])
             #expect(model.importSession.isPreparing)
             model.openImport()
             #expect(model.importSession.isPreparing && model.importReviews.count == 1)

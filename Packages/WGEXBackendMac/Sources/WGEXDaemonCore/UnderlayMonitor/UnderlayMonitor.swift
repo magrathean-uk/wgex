@@ -34,7 +34,8 @@ public struct UnderlayMonitorModel: Sendable {
 
     /// Only configd primary entities choose the interface. NWPath is a secondary change/reachability signal.
     public static func snapshot(
-        ipv4: [String: String], ipv6: [String: String], indexes: [String: UInt32], resolvers: [String], lanSubnets: [IPAddressRange] = [], supplementalResolvers: [String] = [],
+        ipv4: [String: String], ipv6: [String: String], indexes: [String: UInt32], resolvers: [String], lanSubnets: [IPAddressRange] = [],
+        supplementalResolvers: [String] = [],
     ) -> UnderlaySnapshot {
         let name4 = ipv4["PrimaryInterface"], name6 = ipv6["PrimaryInterface"]
         func index(_ name: String?) -> UInt32? {

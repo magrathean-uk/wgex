@@ -59,9 +59,10 @@ private struct JournalFixtureTests {
         let journal = try DaemonJournal(directory: directory)
         let generation = try journal.allocate(intent: nil)
         try journal.mutate(generation: generation) { $0.settings.lockdown = true }
+        let profileID = try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
         try journal.mutate(generation: nil) {
             $0.cutover = CutoverRecord(
-                profileID: UUID(uuidString: "00000000-0000-4000-8000-000000000001")!, ownerUID: 501,
+                profileID: profileID, ownerUID: 501,
                 deadline: Date(timeIntervalSince1970: 1_000_000), awakeDeadline: .seconds(60),
             )
         }

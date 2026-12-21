@@ -23,17 +23,17 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     internal let slot = SerialOperationSlot()
     private var loadedText: String?
     private var appliedText: String?
-    private var loadedCanonical: [String] = []
-    private var canaryBaseline: UInt64 = 0
+    internal private(set) var loadedCanonical: [String] = []
+    internal var canaryBaseline: UInt64 = 0
     private var referenceTick = 0
     private var stockCheckedForApply = false
     /// Interfaces that may still hold state from a connected split IPv4 pass.
     internal var splitIPv4StateInterfaces: Set<PFInterface> = []
-    private var blockingInterfaces: Set<PFInterface> = []
-    private var underlayIdentity: PFUnderlayIdentity?
-    private var blockingUnderlayIdentity: PFUnderlayIdentity?
+    internal var blockingInterfaces: Set<PFInterface> = []
+    internal private(set) var underlayIdentity: PFUnderlayIdentity?
+    internal var blockingUnderlayIdentity: PFUnderlayIdentity?
     /// A previous process's reference or attempt was journalled; cleared once a recovery load is verified (M1-20).
-    private var recovering: Bool
+    internal var recovering: Bool
     /// The main ruleset lacks `nat-anchor "com.apple/*"` (custom pf.conf): listed ports keep the DEC-126 bound-only form.
     private var natAnchorMissing = false
     internal var nat = PFNATLedger()
@@ -56,7 +56,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     package static let stateKillAttempts = 3
     /// Attempts at the blocking load before the fail-closed path leaves the anchor as it is (M08-T18 R3).
     package static let blockingLoadAttempts = 3
-    public private(set) var verificationStatus: PFVerificationStatus = .unknown
+    public internal(set) var verificationStatus: PFVerificationStatus = .unknown
     public private(set) var siblingAnchors = ""
 
     public init(
@@ -564,49 +564,6 @@ private extension PolicyEnforcer {
         appliedText = text
         recoveryStep(.rendered)
         return true
-    }
-
-    /// Names the crash-recovery anchor step in Lab builds; the first verified measurement ends the recovery (M1-20).
-    func recoveryStep(_ step: DaemonDiagnostics.RecoveryStep) {
-        guard recovering else { return }
-        #if WGEX_LAB_BUILD
-            DaemonDiagnostics.recovery(step)
-        #endif
-        if step == .verified {
-            recovering = false
-        }
-    }
-
-    func measureCanary(after baseline: UInt64, checkingEnabled: Bool) async throws -> UInt64 {
-        let readback = try await runner.command(["-a", PacketFilterRenderer.anchor, "-vsr"])
-        guard PacketFilterReadback.canonical(readback.stdout) == loadedCanonical else { throw DaemonFailure.pfVerification }
-        if checkingEnabled, try await !runner.isEnabled() {
-            throw DaemonFailure.pfVerification
-        }
-        let count = try PacketFilterReadback.canaryEvaluations(readback.stdout)
-        guard count > baseline else { throw DaemonFailure.pfVerification }
-        canaryBaseline = count
-        recoveryStep(.verified)
-        switch loadedPolicy {
-        case .connected: verificationStatus = .protected
-        case .captiveWindow: verificationStatus = .captiveWindow
-        default: verificationStatus = .blocked
-        }
-        return count
-    }
-
-    func updateStateKills(phase: PFPhase, context: PFContext, modifiers: PFModifiers, enforcing: Bool) async throws {
-        let interfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
-        let blocking = enforcing && !modifiers.captiveWindow && phase != .disconnecting
-        if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity {
-            try await runner.killStates(.interface(context.underlay))
-            try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
-        }
-        if blocking {
-            blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity
-        } else if !enforcing || modifiers.captiveWindow {
-            blockingInterfaces = []; blockingUnderlayIdentity = nil
-        }
     }
 
     func model(for policy: PacketFilterPolicy) throws -> (PFPhase, PFModifiers, PFContext) {

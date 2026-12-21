@@ -32,7 +32,8 @@ public enum ZipArchiveReader {
     /// The payload is passed `inout` and uniquely owned: a visitor parses and wipes it in place (`parseWgQuick(&bytes)`)
     /// instead of copying it, so no second payload-sized allocation exists. `accounting` measures this when supplied.
     /// Returns how many entries were neither configurations, directories nor Finder metadata (`__MACOSX/` or `._name` entries that
-    /// really are AppleDouble, by their magic bytes): files the scan skipped, so a caller can tell an archive that held only tunnels from one that held other things too.
+    /// really are AppleDouble, by their magic bytes): files the scan skipped, so a caller can tell an archive that held only tunnels from
+    /// one that held other things too.
     @discardableResult
     public static func scan(
         _ data: Data, accounting: Accounting? = nil, visit: (String, inout [UInt8]) throws -> Void,
@@ -49,25 +50,8 @@ public enum ZipArchiveReader {
             total += entry.size
             guard !spans.contains(where: { $0.overlaps(entry.span) }) else { throw Failure.invalid }
             spans.append(entry.span)
-            if let name = entry.name {
-                var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
-                guard checksum(bytes) == entry.crc else { throw Failure.invalid }
-                try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
-                found += 1
-            } else if let name = entry.appleDoubleName {
-                var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
-                guard checksum(bytes) == entry.crc else { throw Failure.invalid }
-                if bytes.starts(with: appleDoubleMagic) {
-                    _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
-                } else if Reader.isConfName(Data(name.utf8)) {
-                    // Only named like metadata: a real configuration.
-                    guard bytes.count <= maximumEntryBytes else { throw Failure.tooLarge }
-                    try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
-                    found += 1
-                } else {
-                    other += 1
-                }
-            }
+            let (visited, skipped) = try process(entry, in: reader, accounting: accounting, visit: visit)
+            found += visited; other += skipped
             if entry.other {
                 other += 1
             }
@@ -75,6 +59,29 @@ public enum ZipArchiveReader {
         }
         guard cursor == end, found > 0 else { throw Failure.invalid }
         return other
+    }
+
+    /// Decodes and checks one entry's payload, then hands a configuration to the visitor. Returns how many configurations
+    /// were visited and how many AppleDouble-named entries turned out to be neither metadata nor a configuration.
+    private static func process(
+        _ entry: Entry, in reader: Reader, accounting: Accounting?, visit: (String, inout [UInt8]) throws -> Void,
+    ) throws -> (visited: Int, skipped: Int) {
+        guard let name = entry.name ?? entry.appleDoubleName else { return (0, 0) }
+        var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
+        guard checksum(bytes) == entry.crc else { throw Failure.invalid }
+        if entry.name != nil {
+            try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
+            return (1, 0)
+        }
+        if bytes.starts(with: appleDoubleMagic) {
+            _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+            return (0, 0)
+        }
+        guard Reader.isConfName(Data(name.utf8)) else { return (0, 1) }
+        // Only named like metadata: a real configuration.
+        guard bytes.count <= maximumEntryBytes else { throw Failure.tooLarge }
+        try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
+        return (1, 0)
     }
 
     /// The first four bytes of an AppleDouble file (`00 05 16 07`), which Finder writes for `._name` entries.
@@ -133,6 +140,8 @@ public enum ZipArchiveReader {
             }
         }
     }
+
+    private enum EntryKind { case configuration, appleDoubleCandidate, directory, other }
 
     private struct Entry {
         let name: String?
@@ -231,15 +240,22 @@ public enum ZipArchiveReader {
                 guard try u32(descriptor) == crc, try Int(u32(descriptor + 4)) == packed, try Int(u32(descriptor + 8)) == size
                 else { throw Failure.invalid }
             }
-            return Entry(name: name, size: size, crc: crc, method: method, payload: payload, span: local ..< spanEnd, next: next, other: kind == .other,
-                         appleDoubleName: candidate)
+            return Entry(
+                name: name,
+                size: size,
+                crc: crc,
+                method: method,
+                payload: payload,
+                span: local ..< spanEnd,
+                next: next,
+                other: kind == .other,
+                appleDoubleName: candidate,
+            )
         }
-
-        enum Kind { case configuration, appleDoubleCandidate, directory, other }
 
         /// Finder adds `__MACOSX/` and `._name` AppleDouble entries to the archives it makes; their names can end in `.conf`
         /// but they are not tunnels. A name alone does not make an entry metadata: `scan` checks the AppleDouble magic.
-        static func kind(of bytes: Data) -> Kind {
+        static func kind(of bytes: Data) -> EntryKind {
             let slash = UInt8(ascii: "/")
             if bytes.last == slash { return .directory }
             let leaf = bytes.split(separator: slash, omittingEmptySubsequences: false).last ?? Data()

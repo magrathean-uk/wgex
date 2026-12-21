@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+import Foundation
+import NetworkExtension
+import Observation
+import SwiftUI
+import WGEXAppComposition
+import WGEXCore
+import WGEXNEClient
+import WGEXProfileStore
+import WGEXUI
+#if DEBUG || WGEX_LAB_BUILD
+    import WGEXTesting
+#endif
+
+/// Committing an imported tunnel, and the switch and outcome rows that follow it.
+internal extension AppModel {
+    /// Saves the reviewed profile, then (when asked) starts that profile. Saving and starting are separate outcomes: a failed
+    /// start leaves the saved profile in the list and `importOutcome` says what is connected now.
+    /// `source` is the review being saved: it reports saving, failed (with the reason, kept for a retry) and saved, and
+    /// is removed from the queue only once saved, so an item already added is never submitted again.
+    func commitImport(_ prepared: ProfileEditorModel, connect: Bool, source: ImportReviewModel? = nil) async {
+        guard !isBusy else { return }
+        isBusy = true
+        defer { isBusy = false }
+        importOutcome = nil
+        let source = source ?? review
+        source?.markSaving()
+        let saved: TunnelProfile
+        do {
+            let profile = try prepared.validatedProfile()
+            saved = try await persist(profile, model: prepared)
+        } catch {
+            source?.markFailed(Self.importSaveFailed)
+            operationMessage = Self.importSaveFailed
+            return
+        }
+        source?.markSaved()
+        let previous = activeProfileID.flatMap { isTunnelOn($0) ? $0 : nil }.map(profileName)
+        // Set before the list changes, so the Add sheet shows the outcome instead of closing on the new row.
+        if connect {
+            importOutcome = IOSImportOutcome(profileID: saved.id, name: saved.name, start: .starting, previousName: previous)
+        }
+        profiles.append(saved)
+        selectedProfileID = saved.id
+        advanceReview()
+        operationMessage = nil
+        await savePreferences()
+        guard connect else { return }
+        guard let backend else {
+            importOutcome?.start = .failed(connection: IOSImportOutcome.connectionNote(
+                previous: previous,
+                stoppedPrevious: false,
+                stopFailed: false,
+            ))
+            operationMessage = backendMessage
+            return
+        }
+        switch await startTunnel(saved.id, using: backend) {
+        case .started:
+            // Only the request was accepted; live status decides whether the tunnel came up.
+            importOutcome?.start = .connecting
+            observeImportOutcome(status)
+        case let .failed(stoppedPrevious, stopFailed):
+            let note = IOSImportOutcome.connectionNote(previous: previous, stoppedPrevious: stoppedPrevious, stopFailed: stopFailed)
+            importOutcome?.start = .failed(connection: note)
+        }
+    }
+
+    /// Follows live status for the tunnel an Add and Activate asked to start.
+    static let importSaveFailed = "The profile could not be saved. Try again."
+
+    func observeImportOutcome(_ update: TunnelStatus) {
+        guard let outcome = importOutcome, outcome.start == .connecting else { return }
+        let names = update.activeProfileID.map { $0 == outcome.profileID } ?? (requestedProfileID == outcome.profileID)
+        guard names else { return }
+        importOutcome?.observe(update.phase)
+    }
+
+    func confirmSwitch() async {
+        guard let prepared = stagedSwitch else { return }
+        let source = stagedSwitchReview
+        stagedSwitch = nil
+        stagedSwitchReview = nil
+        switchRequest = nil
+        guard !isBusy else {
+            operationMessage = IOSEditFeedback.busy
+            return
+        }
+        await commitImport(prepared, connect: true, source: source)
+    }
+
+    func cancelSwitch() {
+        stagedSwitch = nil
+        stagedSwitchReview = nil
+        switchRequest = nil
+    }
+
+    func dismissImportOutcome() {
+        importOutcome = nil
+    }
+}

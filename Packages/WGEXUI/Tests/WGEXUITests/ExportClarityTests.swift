@@ -8,7 +8,7 @@ import WGEXCore
 
 /// #46: each export says what it holds, outcomes differ, and the mobile archive asks before it prepares anything.
 @MainActor
-struct ExportClarityTests {
+private struct ExportClarityTests {
     @Test func `the three single exports and the archive are told apart before confirmation`() {
         let titles = [ExportCopy.shareTitle, ExportCopy.fileTitle, ExportCopy.qrTitle, ExportCopy.archiveTitle]
         #expect(Set(titles).count == 4)
@@ -55,7 +55,7 @@ struct ExportClarityTests {
         )
     }
 
-    @Test func `backing out of the confirmation never starts an archive`() async {
+    @Test func `backing out of the confirmation never starts an archive`() {
         let recorder = Recorder()
         let flow = flow(recorder)
         flow.request()
@@ -122,7 +122,7 @@ struct ExportClarityTests {
 #if !os(tvOS)
     /// #47: whole-pixel modules, a full border, one bitmap per payload and size, distinct failures.
     @MainActor
-    struct QRRenderingTests {
+    private struct QRRenderingTests {
         private func matrix(bytes: Int) throws -> QRMatrix {
             try QRRendering.matrix(for: Data(repeating: 0x41, count: bytes), level: "L")
         }
@@ -198,12 +198,13 @@ struct ExportClarityTests {
         @Test func `too large and failed generation are different failures with different words`() {
             #expect(throws: QRFailure.tooLarge) { try QRRendering.matrix(for: Data(count: 2954), level: "L") }
             #expect(QRFailure.tooLarge.outcome != QRFailure.generationFailed.outcome)
-            #expect(ExportOutcome.failed(QRFailure.tooLarge.outcome).message != ExportOutcome.failed(QRFailure.generationFailed.outcome).message)
+            #expect(ExportOutcome.failed(QRFailure.tooLarge.outcome).message != ExportOutcome.failed(QRFailure.generationFailed.outcome)
+                .message)
             #expect(ExportOutcome.failed(.qrNoRoom).message != ExportOutcome.failed(.qrTooLarge).message)
         }
 
         @Test func `the view draws a real configuration without a failure`() throws {
-            let model = ExportModel(parsed: try EditorFixtures.parsed())
+            let model = try ExportModel(parsed: EditorFixtures.parsed())
             model.request(.qr); model.confirm()
             #expect(try QRCodeView(payload: model.confirmedQRPayload()).failure == nil)
         }

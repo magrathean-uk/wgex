@@ -60,7 +60,7 @@ internal struct IOSAppComposition {
     internal let secretComposition: ProfileComposition
     /// The Keychain behind `secretComposition` on the real path (a fake in seam tests); nil for the fake backend, whose
     /// in-memory identity store keeps the unjournalled shared path. Only this path gets journalled transactions.
-    internal let persistentKeychain: (any PersistentReferenceSecretStore)?
+    internal let persistentKeychain: any PersistentReferenceSecretStore?
     internal let container: URL
     internal let logFile: SharedLogFile
     #if DEBUG || WGEX_LAB_BUILD

@@ -90,7 +90,7 @@ private struct CutoverTrialGuardTests {
             try await send(app, .disarmOnDemand(profileID: harness.profile.id), unlessCutoverArmed: true)
         }
         try await gate.reached()
-        await #expect(throws: DaemonFailure(code: .slotRefused)) { try await self.startTrial(harness) }
+        await #expect(throws: DaemonFailure(code: .slotRefused)) { try await startTrial(harness) }
         #expect(harness.journal.snapshot().cutover == nil)
         gate.open()
         #expect(try await disarm.value == .ok)
@@ -121,7 +121,7 @@ private struct CutoverTrialGuardTests {
                 try await send(app, .disarmOnDemand(profileID: harness.profile.id), unlessCutoverArmed: true)
             }
             try await gate.reached()
-            await #expect(throws: DaemonFailure(code: .slotRefused)) { try await self.startTrial(harness) }
+            await #expect(throws: DaemonFailure(code: .slotRefused)) { try await startTrial(harness) }
             #expect(sink.lines.contains("cutover start refused: a guarded stop is in flight"))
             if end == .cancelled {
                 disarm.cancel()

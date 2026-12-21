@@ -9,7 +9,7 @@
     import WGEXTesting
     import WGEXUI
 
-    private nonisolated final class Touched: @unchecked Sendable { nonisolated(unsafe) var value = false }
+    private final nonisolated class Touched: @unchecked Sendable { nonisolated(unsafe) var value = false }
 
     @MainActor @Suite(.timeLimit(.minutes(1)))
     private struct MacStatusSummaryTests {
@@ -37,10 +37,18 @@
                 (.reasserting(generation, reason: .wake), .unprotected, .reconnecting, "Status: Reconnecting…"),
                 (.idle, .unprotected, .idle, "Status: Inactive"),
                 (.active(generation), .unprotected, .unprotected, "Status: Not protected"),
-                (.failed(.backendUnavailable, blockedByPolicy: true, needsSecrets: false), .blocked, .blocked,
-                 "Status: Traffic blocked"),
-                (.captiveWindow(generation, expires: date.addingTimeInterval(272)),
-                 .captiveWindow(expires: date.addingTimeInterval(272)), .paused, "Status: Unprotected for 4:32"),
+                (
+                    .failed(.backendUnavailable, blockedByPolicy: true, needsSecrets: false),
+                    .blocked,
+                    .blocked,
+                    "Status: Traffic blocked",
+                ),
+                (
+                    .captiveWindow(generation, expires: date.addingTimeInterval(272)),
+                    .captiveWindow(expires: date.addingTimeInterval(272)),
+                    .paused,
+                    "Status: Unprotected for 4:32",
+                ),
                 (.active(generation), .unknown, .unknown, "Status: Unknown"),
             ]
             for (phase, protection, icon, title) in cases {

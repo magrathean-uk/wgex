@@ -35,8 +35,10 @@ private struct WgQuickLimitsTests {
     @Test(arguments: [4096, 4097])
     func `AllowedIPs cap counts all peers`(count: Int) throws {
         let list = Array(repeating: "10.77.0.0/24", count: count - 1).joined(separator: ",")
-        var bytes = try Array((CodecFixtures.minimal() + "[Peer]\nPublicKey=\(CodecFixtures.key("client2.pub"))\nAllowedIPs=\(list)\n")
-            .utf8)
+        var bytes = try Array(
+            (CodecFixtures.minimal() + "[Peer]\nPublicKey=\(CodecFixtures.key("client2.pub"))\nAllowedIPs=\(list)\n")
+                .utf8,
+        )
         try check(&bytes, rejected: count > 4096)
     }
 

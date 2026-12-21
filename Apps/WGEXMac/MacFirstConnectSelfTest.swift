@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+
 #if os(macOS)
     import Foundation
     import WGEXDaemonProtocol
@@ -46,7 +49,7 @@
         /// What the flow is told. Only a pass keeps the tunnel; a failed step the daemon rolled back is `.failed`; anything
         /// else (no verdict, or a failure whose rollback the daemon did not report) is `.interrupted`, which makes no claim
         /// that nothing changed beyond what the daemon guarantees by ending the trial.
-        static func outcome(_ outcome: MacSelfTestOutcome) -> FirstConnectSelfTestOutcome {
+        internal static func outcome(_ outcome: MacSelfTestOutcome) -> FirstConnectSelfTestOutcome {
             switch outcome {
             case .passed: .passed
             case let .failed(result):
@@ -56,7 +59,7 @@
         }
 
         /// The first step that failed, in the order the daemon runs them.
-        static func reason(_ result: SelfTestResult) -> String {
+        internal static func reason(_ result: SelfTestResult) -> String {
             for step in [result.handshake, result.dns, result.traffic, result.fallback] {
                 if case let .failed(failure) = step { return text(failure) }
             }

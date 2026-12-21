@@ -79,7 +79,7 @@ private struct KillSwitchMigrationTests {
         #expect(profile.isIPv4OnlyFullTunnel)
         #expect(profile.effectiveIPv6Policy == .blockOutside)
         #expect(profile.routesIPv6DefaultIntoTunnel)
-        profile.peers[0].allowedIPs.append(try IPAddressRange("::/0"))
+        try profile.peers[0].allowedIPs.append(IPAddressRange("::/0"))
         #expect(!profile.isIPv4OnlyFullTunnel)
         #expect(profile.effectiveIPv6Policy == .tunnel)
         #expect(!profile.routesIPv6DefaultIntoTunnel)
@@ -87,7 +87,7 @@ private struct KillSwitchMigrationTests {
 
     /// A profile received from another device (pairing, a file) never switches on the receiver's Force all traffic.
     @Test
-    func `a received profile drops the sender's kill switch and lockdown and keeps everything else`() throws {
+    func `a received profile drops the sender's kill switch and lockdown and keeps everything else`() {
         var sent = TunnelProfile(name: "From a Mac")
         sent.protection.killSwitch = true
         sent.protection.alwaysOnLockdown = true

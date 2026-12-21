@@ -187,7 +187,7 @@ public final class SecretCopyController {
 /// The platform pasteboard behind ``SecretPasteboard``.
 public enum SystemSecretPasteboard {
     /// The system pasteboard, or nil on tvOS.
-    public static func make() -> (any SecretPasteboard)? {
+    public static func make() -> any SecretPasteboard? {
         #if os(macOS)
             MacSecretPasteboard()
         #elseif os(iOS)

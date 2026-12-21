@@ -152,7 +152,7 @@ private final class Rig {
         #expect(Set(manager.installed.keys) == Set(profiles.map(\.id)), "manager set", sourceLocation: sourceLocation)
         for profile in profiles {
             #expect(manager.installed[profile.id] == profile, "manager revision", sourceLocation: sourceLocation)
-            #expect((try? await composition.load(profile)) != nil, "keys load", sourceLocation: sourceLocation)
+            #expect(await (try? composition.load(profile)) != nil, "keys load", sourceLocation: sourceLocation)
         }
         #expect(keychain.count == items, "no orphaned items", sourceLocation: sourceLocation)
     }
@@ -180,7 +180,10 @@ private func terminate(at point: MobileProfileRepository.SavePoint) -> (MobilePr
     { if $0 == point { throw MobileProfileRepository.SimulatedTermination() } }
 }
 
-private func isReady(_ restoration: MobileProfileRepository.Restoration) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
+private func isReady(
+    _ restoration: MobileProfileRepository
+        .Restoration,
+) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
     if case let .ready(profiles, _, pending) = restoration { return (profiles, pending) }
     return nil
 }
@@ -191,14 +194,17 @@ private struct MobileProfileRepositoryTests {
     // MARK: Termination after each durable step
 
     @Test(arguments: points)
-    func `terminated edit of existing profile reconciles to one complete revision`(_ point: MobileProfileRepository.SavePoint) async throws {
+    func `terminated edit of existing profile reconciles to one complete revision`(
+        _ point: MobileProfileRepository
+            .SavePoint,
+    ) async throws {
         let rig = Rig()
         let unrelated = try await rig.create("Unrelated")
         let previous = try await rig.create("Edited")
         #expect(rig.keychain.count == 4)
         _ = try? await rig.save("Edited again", previous: previous, via: rig.launch(crash: terminate(at: point)))
         // Fresh composition on the same stores, twice: idempotent.
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         let survivor = try #require(ready.profiles.first { $0.id == previous.id })
         let forward = ![.intentWritten, .keysStored].contains(point)
@@ -207,7 +213,7 @@ private struct MobileProfileRepositoryTests {
         #expect(ready.profiles.contains(unrelated))
         try await rig.expectAgreement(items: 4)
         // A third launch changes nothing.
-        let again = try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter)))
+        let again = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(again.profiles == ready.profiles)
         try await rig.expectAgreement(items: 4)
     }
@@ -220,7 +226,7 @@ private struct MobileProfileRepositoryTests {
         _ = try? await rig.launch(crash: terminate(at: point)).save(
             parsed.profile, secrets: parsed.secrets, previous: nil, manager: rig.manager.adapter,
         )
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         let forward = ![.intentWritten, .keysStored].contains(point)
         #expect(ready.profiles.contains { $0.id == parsed.profile.id } == forward)
@@ -229,14 +235,17 @@ private struct MobileProfileRepositoryTests {
     }
 
     @Test(arguments: [MobileProfileRepository.SavePoint.intentWritten, .documentSaved, .installed])
-    func `terminated on-demand-only edit keeps the keys and agrees with the manager`(_ point: MobileProfileRepository.SavePoint) async throws {
+    func `terminated on-demand-only edit keeps the keys and agrees with the manager`(
+        _ point: MobileProfileRepository
+            .SavePoint,
+    ) async throws {
         let rig = Rig()
         let previous = try await rig.create()
         let doomed = rig.launch(crash: terminate(at: point))
         var edited = previous
         edited.onDemand = .cellularOnly
         _ = try? await doomed.saveKeepingKeys(edited, previous: previous, manager: rig.manager.adapter)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         let survivor = try #require(ready.profiles.first)
         #expect((survivor == edited) == (point != .intentWritten))
@@ -254,7 +263,7 @@ private struct MobileProfileRepositoryTests {
         await #expect(throws: TunnelError.backendUnavailable) { _ = try await rig.onDemandEdit(previous) }
         rig.manager.failInstall = false
         #expect(try await rig.stored() == [previous])
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
         let edited = try await rig.onDemandEdit(previous)
@@ -269,7 +278,7 @@ private struct MobileProfileRepositoryTests {
         let doomed = try await rig.create("Doomed")
         _ = try? await rig.launch(crash: terminate(at: .deletionIntentWritten)).delete(doomed, manager: rig.manager.adapter)
         #expect(rig.keychain.count == 4)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.profiles == [kept])
         try await rig.expectAgreement(items: 2)
     }
@@ -303,7 +312,7 @@ private struct MobileProfileRepositoryTests {
         rig.manager.cancelInstall = false
         #expect(try await rig.stored() == [previous])
         try await rig.expectAgreement(items: 2)
-        #expect(try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter))).pending.isEmpty)
+        #expect(try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter))).pending.isEmpty)
     }
 
     @Test
@@ -327,10 +336,10 @@ private struct MobileProfileRepositoryTests {
         await #expect(throws: TunnelError.backendUnavailable) { _ = try await rig.save("Edited", previous: previous) }
         #expect(try await rig.stored() == [previous])
         #expect(rig.manager.installed[previous.id]?.name == previous.name) // reinstall of the previous revision failed too
-        let stillFailing = try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter)))
+        let stillFailing = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(stillFailing.pending.saves == [previous.id])
         rig.manager.failInstall = false
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
     }
@@ -352,11 +361,11 @@ private struct MobileProfileRepositoryTests {
         rig.keychain.setRefuseDeletes(true)
         let saved = try await rig.save("Edited", previous: previous)
         #expect(rig.keychain.count == 4) // old items linger, journalled
-        let stillLocked = try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter)))
+        let stillLocked = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(stillLocked.pending.retiringItems == 2)
         #expect(stillLocked.profiles == [saved])
         rig.keychain.setRefuseDeletes(false)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
     }
@@ -370,11 +379,11 @@ private struct MobileProfileRepositoryTests {
         await #expect(throws: TunnelError.backendUnavailable) {
             try await rig.launch().delete(active, manager: rig.manager.adapter)
         }
-        #expect(Set(try await rig.stored().map(\.id)) == [kept.id, active.id]) // nothing deleted behind the user's back
-        let pending = try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter)))
+        #expect(try await Set(rig.stored().map(\.id)) == [kept.id, active.id]) // nothing deleted behind the user's back
+        let pending = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(pending.pending.deletions == [active.id])
         rig.manager.failRemove = false
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.profiles == [kept])
         #expect(ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
@@ -390,7 +399,7 @@ private struct MobileProfileRepositoryTests {
         }
         #expect(try await rig.stored() == [doomed])
         rig.keychain.setRefuseDeletes(false)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.profiles.isEmpty)
         try await rig.expectAgreement(items: 0)
     }
@@ -404,7 +413,7 @@ private struct MobileProfileRepositoryTests {
         var newer = try #require(try await rig.stored().first)
         newer.name = "Newer"
         try await ProfileStore(container: rig.root).save(newer)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.profiles == [newer])
         _ = try await ProfileComposition(strategy: .persistentReferences(rig.keychain)).load(newer)
         #expect(rig.keychain.count == 4) // the old revision's items are retired only on commit, never by a rollback
@@ -425,7 +434,7 @@ private struct MobileProfileRepositoryTests {
         #expect(rig.keychain.count == 4)
         #expect(try await rig.stored() == [previous])
         rig.keychain.setLocked(false)
-        let ready = try #require(isReady(await rig.restoreTwice()))
+        let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.profiles == [previous])
         try await rig.expectAgreement(items: 2)
     }
@@ -450,7 +459,7 @@ private struct MobileProfileRepositoryTests {
             Issue.record("documents"); return
         }
         try original.write(to: document)
-        let ready = try #require(isReady(await rig.launch().restore(manager: rig.manager.adapter)))
+        let ready = try #require(await isReady(rig.launch().restore(manager: rig.manager.adapter)))
         #expect(ready.profiles == [profile])
         #expect(rig.keychain.count == 2)
     }

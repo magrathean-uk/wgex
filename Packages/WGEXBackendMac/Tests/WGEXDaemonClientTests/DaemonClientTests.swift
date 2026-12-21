@@ -52,7 +52,7 @@ private struct DaemonClientTests {
     }
 
     @Test
-    func `client rejects daemon floor and protocol before secrets`() async throws {
+    func `client rejects daemon floor and protocol before secrets`() async {
         let (_, _, transport, _) = clientFixture()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 11)
         await #expect(throws: DaemonError.downgradeDetected) { try await client.connect() }

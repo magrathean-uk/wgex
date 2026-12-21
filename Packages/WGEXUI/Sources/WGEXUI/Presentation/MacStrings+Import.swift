@@ -26,6 +26,7 @@ public nonisolated extension MacStrings {
     static func runningReplacementSummary(_ name: String) -> String {
         "“\(name)” is running. Replacing it updates the saved tunnel and restarts it."
     }
+
     /// Copy used in Mac import review.
     static let usingTheSamePrivateKeyOnTwo = "Using the same private key on two devices can interrupt both connections."
     /// Copy used in Mac import review.

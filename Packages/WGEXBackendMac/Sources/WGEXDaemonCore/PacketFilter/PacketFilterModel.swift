@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
@@ -39,10 +41,10 @@ public struct PFAddress: Sendable, Hashable, Comparable {
 
 /// A resolver's optional interface scope is kept separate from its literal address for pf.
 public struct PFResolver: Sendable, Hashable {
-    let address: PFAddress
-    let interface: PFInterface?
+    internal let address: PFAddress
+    internal let interface: PFInterface?
 
-    init(_ text: String) throws {
+    internal init(_ text: String) throws {
         let parts = text.split(separator: "%", omittingEmptySubsequences: false)
         guard parts.count <= 2, let first = parts.first else { throw DaemonFailure.pfInvalidInput("resolver scope") }
         address = try PFAddress(String(first))
@@ -51,7 +53,7 @@ public struct PFResolver: Sendable, Hashable {
         } else { interface = nil }
     }
 
-    init(address: PFAddress, interface: PFInterface?) {
+    internal init(address: PFAddress, interface: PFInterface?) {
         self.address = address; self.interface = interface
     }
 }

@@ -283,7 +283,8 @@ private struct WgQuickParserTests {
             _ = try parseWgQuick(Array(text.utf8))
         } else {
             do { _ = try parseWgQuick(Array(text.utf8)); Issue.record("Expected MTU rejection") }
-            catch let ConfigParseError.diagnostics(diagnostics) { #expect(diagnostics.first { $0.severity == .error }?.code == .invalidMTU) }
+            catch let ConfigParseError
+                .diagnostics(diagnostics) { #expect(diagnostics.first { $0.severity == .error }?.code == .invalidMTU) }
         }
     }
 

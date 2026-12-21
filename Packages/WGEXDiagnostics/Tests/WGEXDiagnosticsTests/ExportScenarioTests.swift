@@ -7,7 +7,7 @@ import WGEXDaemonProtocol
 @testable import WGEXDiagnostics
 
 /// Support-scenario checks through the real daemon adapter, bundle builder and ZIP writer. Every private marker is synthetic.
-struct ExportScenarioTests {
+private struct ExportScenarioTests {
     struct Line: Decodable {
         let time: String
         let date: Int64
@@ -280,7 +280,9 @@ struct ExportScenarioTests {
     }
 
     // MARK: Restart
+}
 
+private extension ExportScenarioTests {
     @Test
     func `after a restart the archive holds only new lines and names when the collector started`() async throws {
         let first = DaemonDiagnosticsAdapter(startedAt: Self.base)

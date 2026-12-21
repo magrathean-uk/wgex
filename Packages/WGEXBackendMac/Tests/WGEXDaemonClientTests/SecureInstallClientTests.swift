@@ -93,7 +93,7 @@ private struct SecureInstallClientTests {
     }
 
     @Test
-    func `perform denial missing form and malformed report propagate without false verification`() async throws {
+    func `perform denial missing form and malformed report propagate without false verification`() async {
         let (_, _, transport, client) = clientFixture()
         await #expect(throws: DaemonError.notAuthorised(.adminRightRequired)) { _ = try await client.performSecureInstall() }
         await #expect(throws: DaemonError.notAuthorised(.adminRightRequired)) {

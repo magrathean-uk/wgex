@@ -52,11 +52,11 @@ public struct ExportSheet: View {
                     Text(EditorStrings.qrWarning)
                     // A dedicated square: the code never shares its space with other content.
                     qrView
-                        #if os(macOS)
+                    #if os(macOS)
                         .frame(width: 320, height: 320)
-                        #else
+                    #else
                         .frame(maxWidth: 360)
-                        #endif
+                    #endif
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -125,7 +125,7 @@ public struct ExportSheet: View {
         model.confirm(); showsConfirmation = false
     }
 
-    @ViewBuilder private func outcomeRow(_ outcome: ExportOutcome) -> some View {
+    private func outcomeRow(_ outcome: ExportOutcome) -> some View {
         Label(outcome.message, systemImage: symbol(outcome))
             .foregroundStyle(outcome.isFailure ? Self.failureColour : Color.primary)
             .accessibilityElement(children: .combine)

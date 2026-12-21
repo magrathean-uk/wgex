@@ -20,7 +20,7 @@ private struct ImportDiagnosticsTests {
 
     @Test
     func `lower-case amnezia keys and the device section are refused`() throws {
-        for text in [try CodecFixtures.minimal(interface: "jc = 4"), "[Device]\nName = x\n"] {
+        for text in try [CodecFixtures.minimal(interface: "jc = 4"), "[Device]\nName = x\n"] {
             do { _ = try parseWgQuick(Array(text.utf8)); Issue.record("Expected rejection") }
             catch { #expect(error.unsupportedVariant == .amneziaWG) }
         }

@@ -181,8 +181,10 @@
             try model.applyConfigurationText(&edited)
             #expect(model.draft.exclusions == ["203.0.113.9", "example.net"])
             #expect(try model.configurationTextForEditing().contains("# WGEX-Exclude = 203.0.113.9, example.net\n"))
-            var removed = try Array(model.configurationTextForEditing().split(separator: "\n", omittingEmptySubsequences: false)
-                .filter { !$0.hasPrefix("# WGEX-Exclude") }.joined(separator: "\n").utf8)
+            var removed = try Array(
+                model.configurationTextForEditing().split(separator: "\n", omittingEmptySubsequences: false)
+                    .filter { !$0.hasPrefix("# WGEX-Exclude") }.joined(separator: "\n").utf8,
+            )
             try model.applyConfigurationText(&removed)
             #expect(model.draft.exclusions.isEmpty)
             #expect(try model.validatedProfile().exclusions.isEmpty)

@@ -8,7 +8,7 @@ import WGEXProfileStore
 
 private struct WrappingKeyProvisioningTests {
     @Test
-    func `a missing key with retained encrypted state is never replaced`() throws {
+    func `a missing key with retained encrypted state is never replaced`() {
         let creates = Mutex(0)
         let seam = WrappingKeyProvisioner(read: { throw SecretStoreError.notFound }, create: { _ in
             creates.withLock { $0 += 1 }
@@ -71,7 +71,7 @@ private struct WrappingKeyProvisioningTests {
     }
 
     @Test
-    func `locked or invalid existing keys are never replaced`() throws {
+    func `locked or invalid existing keys are never replaced`() {
         let writes = Mutex(0)
         let seam = WrappingKeyProvisioner(read: { throw SecretStoreError.locked }, create: { _ in
             writes.withLock { $0 += 1 }

@@ -43,7 +43,7 @@ private struct EngineResolveTests {
     }
 
     @Test
-    func `cancelling a blocked resolver resumes promptly`() async throws {
+    func `cancelling a blocked resolver resumes promptly`() async {
         let entered = AsyncStream<Void>.makeStream()
         let lateCompletion = AsyncStream<Void>.makeStream()
         let release = DispatchSemaphore(value: 0)

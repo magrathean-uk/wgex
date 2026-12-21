@@ -113,6 +113,7 @@ package actor HostEngine: EngineControlling {
     package func hangStatistics(_ gate: BlockingGate?) {
         statisticsHang = gate
     }
+
     /// Makes `statistics()` throw while set (self-test host tests: a failed read must skip a pass, not end the test).
     package func setStatisticsFailing(_ failing: Bool) {
         statisticsFail = failing

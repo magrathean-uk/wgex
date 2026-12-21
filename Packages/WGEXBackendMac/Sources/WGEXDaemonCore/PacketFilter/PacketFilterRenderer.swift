@@ -13,12 +13,7 @@ public enum PacketFilterRenderer {
         if phase == .disconnected, !modifiers.captiveWindow {
             return []
         }
-        if phase == .connected, !modifiers.captiveWindow, context.tunnel == nil {
-            throw DaemonFailure.pfInvalidInput("connected tunnel")
-        }
-        if let apple = modifiers.appleServices, phase == .connected, apple.tunnel != context.tunnel {
-            throw DaemonFailure.pfInvalidInput("Apple services tunnel")
-        }
+        try validate(phase: phase, modifiers: modifiers, context: context)
         var builder = PFRuleBuilder(context: context, modifiers: modifiers)
         if !blocks(phase: phase, modifiers: modifiers), phase == .disconnecting {
             // Kill switch off and the user has left the tunnel: nothing is blocked. Only the liveness canary and the loopback
@@ -31,26 +26,7 @@ public enum PacketFilterRenderer {
         }
         #if WGEX_LAB_BUILD
             if let host = context.labEscapeHatch {
-                // Lab escape hatch (26 Oct 2026: a blocked guest stranded the lab twice). The leak verdicts
-                // record this one TCP/22 exception for the hypervisor's host-only address.
-                builder.add(
-                    .pass,
-                    .inbound,
-                    on: modifiers.canary == .loopback ? nil : context.underlay,
-                    proto: .tcp,
-                    from: .literal(host.text),
-                    port: 22,
-                    state: false,
-                )
-                builder.add(
-                    .pass,
-                    .outbound,
-                    on: modifiers.canary == .loopback ? nil : context.underlay,
-                    proto: .tcp,
-                    sourcePort: 22,
-                    to: .literal(host.text),
-                    state: false,
-                )
+                addLabEscapeHatch(to: &builder, host: host, modifiers: modifiers, context: context)
             }
         #endif
         try builder.transport(phase: phase)
@@ -71,67 +47,46 @@ public enum PacketFilterRenderer {
         return IPv6PolicyRules.underlays(builder.rules, primary: context.underlay, ipv6: modifiers.ipv6Underlay)
     }
 
+    private static func validate(phase: PFPhase, modifiers: PFModifiers, context: PFContext) throws {
+        if phase == .connected, !modifiers.captiveWindow, context.tunnel == nil {
+            throw DaemonFailure.pfInvalidInput("connected tunnel")
+        }
+        if let apple = modifiers.appleServices, phase == .connected, apple.tunnel != context.tunnel {
+            throw DaemonFailure.pfInvalidInput("Apple services tunnel")
+        }
+    }
+
+    #if WGEX_LAB_BUILD
+        /// Lab escape hatch (26 Oct 2026: a blocked guest stranded the lab twice). The leak verdicts record this one TCP/22
+        /// exception for the hypervisor's host-only address.
+        private static func addLabEscapeHatch(
+            to builder: inout PFRuleBuilder, host: PFAddress, modifiers: PFModifiers, context: PFContext,
+        ) {
+            builder.add(
+                .pass,
+                .inbound,
+                on: modifiers.canary == .loopback ? nil : context.underlay,
+                proto: .tcp,
+                from: .literal(host.text),
+                port: 22,
+                state: false,
+            )
+            builder.add(
+                .pass,
+                .outbound,
+                on: modifiers.canary == .loopback ? nil : context.underlay,
+                proto: .tcp,
+                sourcePort: 22,
+                to: .literal(host.text),
+                state: false,
+            )
+        }
+    #endif
+
     /// Whether the ruleset ends in `block all`: the tunnel's kill switch (or the global Lockdown, which the daemon folds into
     /// it) is on, or the phase is the global lockdown.
     package static func blocks(phase: PFPhase, modifiers: PFModifiers) -> Bool {
         modifiers.killSwitch || phase == .lockdown
-    }
-
-    /// The listed-port translation in force for this phase, or nil: connected (not captive) with a tunnel, an IPv4
-    /// underlay, listed ports and the translation values. The nat rules and their route-to passes are emitted together
-    /// or not at all, so route-to never runs without NAT (fail closed).
-    /// The system resolvers a connected DNS-free profile passes on the physical link on ports 53 and 853 (useSystemDNS). An
-    /// IPv6 resolver gets no physical pass while "Block IPv6 outside the tunnel" is on (dnsfree review High 2); it keeps
-    /// the tunnel pass. The enforcer kills the states of every resolver a later load drops from this list.
-    package static func systemDNSUnderlayResolvers(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFResolver] {
-        guard phase == .connected, !modifiers.captiveWindow, context.useSystemDNS else { return [] }
-        let resolvers = context.scopedResolvers.isEmpty ? context.resolvers.map { PFResolver(address: $0, interface: nil) } : context.scopedResolvers
-        return resolvers.filter { !($0.address.isIPv6 && modifiers.ipv6Policy == .blockOutside) }.map {
-            PFResolver(address: $0.address, interface: $0.interface ?? ($0.address.isIPv6 ? (modifiers.ipv6Underlay ?? context.underlay) : context.underlay))
-        }
-    }
-
-    package static func activePortNAT(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> PFPortNAT? {
-        guard phase == .connected, !modifiers.captiveWindow, context.tunnel != nil, modifiers.canary == .ipv4,
-              !modifiers.exclusionPorts.isEmpty, let nat = modifiers.portNAT else { return nil }
-        return nat
-    }
-
-    /// The IPv6 translation in force and its underlay (M08-T20): the same phase conditions as IPv4 on any physical
-    /// underlay (not the loopback canary), with the IPv6 values, on `ipv6Underlay` or else the primary interface.
-    package static func activePortNAT6(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> (PFPortNAT, PFInterface)? {
-        guard phase == .connected, !modifiers.captiveWindow, context.tunnel != nil, modifiers.canary != .loopback,
-              !modifiers.exclusionPorts.isEmpty, let nat = modifiers.portNAT6 else { return nil }
-        return (nat, modifiers.ipv6Underlay ?? context.underlay)
-    }
-
-    /// The anchor's nat ruleset: one rule per tunnel address, entry and transport, sorted by port so skip steps apply;
-    /// IPv4 first, then IPv6 on its underlay (M08-T20).
-    public static func natRules(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFNATRule] {
-        var translations: [(PFPortNAT, PFInterface)] = []
-        if let nat = activePortNAT(phase: phase, modifiers: modifiers, context: context) {
-            translations.append((nat, context.underlay))
-        }
-        if let pair = activePortNAT6(phase: phase, modifiers: modifiers, context: context) {
-            translations.append(pair)
-        }
-        return translations.flatMap { nat, physical in
-            portSelectors(modifiers.exclusionPorts).flatMap { proto, lower, upper in
-                nat.addresses.map { address in
-                    PFNATRule(
-                        interface: physical, proto: proto, source: address, port: lower, portEnd: upper,
-                        tag: PFPortNAT.tag, target: nat.target,
-                    )
-                }
-            }
-        }
-    }
-
-    /// (transport, lower, upper) per entry and transport, by port then transport (TCP first).
-    package static func portSelectors(_ entries: [PortExclusion]) -> [(PFRule.ProtocolName, UInt16, UInt16)] {
-        entries.flatMap { entry in
-            entry.transports.map { ($0 == .tcp ? PFRule.ProtocolName.tcp : .udp, entry.lower, entry.upper) }
-        }.sorted { ($0.1, $0.2, $0.0.rawValue) < ($1.1, $1.2, $1.0.rawValue) }
     }
 
     /// Text order is table, nat, filter: pfctl requires translation before filtering. One load replaces both rulesets.
@@ -152,90 +107,6 @@ public enum PacketFilterRenderer {
         let text = context.tunnelRanges.map(\.stringRepresentation).joined(separator: ", ")
         let digest = SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%03d", $0) }.joined()
         return "wgex_" + digest
-    }
-
-    public static func render(_ rule: PFNATRule) -> String {
-        let interface = rule.interface.name
-        let family = rule.target == nil ? "inet" : "inet6", target = rule.target?.text ?? "(\(interface):0)"
-        return "nat on \(interface) \(family) proto \(rule.proto.rawValue) from \(rule.source.text) port "
-            + "\(portText(rule.port, rule.portEnd)) to any tag \(rule.tag) -> \(target) static-port"
-    }
-
-    public static func render(_ rule: PFRule) -> String {
-        var parts = [rule.action.rawValue]
-        if let direction = rule.direction {
-            parts.append(direction.rawValue)
-        }
-        parts.append("quick")
-        if let interface = rule.interface {
-            parts += ["on", interface.name]
-        }
-        if let target = rule.routeTo {
-            parts += ["route-to", "(" + ([target.name] + [rule.routeToGateway?.text].compactMap(\.self)).joined(separator: " ") + ")"]
-        }
-        if let target = rule.replyTo {
-            parts += ["reply-to", "(" + ([target.name] + [rule.replyToGateway?.text].compactMap(\.self)).joined(separator: " ") + ")"]
-        }
-        if let family = rule.family {
-            parts.append(family.rawValue)
-        }
-        if let proto = rule.proto {
-            parts += ["proto", proto.rawValue]
-        }
-        return (parts + addresses(rule) + options(rule)).joined(separator: " ")
-    }
-
-    private static func addresses(_ rule: PFRule) -> [String] {
-        if rule.source == .any, rule.destination == .any, rule.sourcePort == nil, rule.destinationPort == nil {
-            return ["all"]
-        }
-        var parts = ["from", rule.source.text]
-        if let port = rule.sourcePort {
-            parts += ["port", portText(port, rule.sourcePortEnd)]
-        }
-        parts += ["to", rule.destination.text]
-        if let port = rule.destinationPort {
-            parts += ["port", portText(port, rule.destinationPortEnd)]
-        }
-        return parts
-    }
-
-    /// `1911`, or `6881:6889` for an inclusive range (pf's `:` operator, which pfctl prints back unchanged).
-    private static func portText(_ port: UInt16, _ end: UInt16?) -> String {
-        guard let end, end != port else { return String(port) }
-        return "\(port):\(end)"
-    }
-
-    private static func options(_ rule: PFRule) -> [String] {
-        var parts: [String] = []
-        if let uid = rule.uid {
-            parts += ["user", String(uid)]
-        }
-        if rule.label == "wgex-resolver" {
-            parts += ["group", "=", String(ResolverThreadIdentity.gid)]
-        }
-        if let type = rule.icmpType {
-            parts += [rule.proto == .icmp6 ? "icmp6-type" : "icmp-type", String(type)]
-            if rule.proto == .icmp {
-                parts += ["code", "4"]
-            }
-        }
-        if rule.action == .pass, rule.keepState, rule.proto == nil || rule.proto == .tcp {
-            parts += ["flags", "S/SA"]
-        }
-        if let tag = rule.tag {
-            parts += ["tag", tag]
-        }
-        if let tagged = rule.tagged {
-            parts += ["tagged", tagged]
-        }
-        if rule.action == .pass {
-            parts.append(rule.keepState ? (rule.ifBound ? "keep state (if-bound)" : "keep state") : "no state")
-        }
-        if let label = rule.label {
-            parts += ["label", "\"\(label)\""]
-        }
-        return parts
     }
 }
 
@@ -396,6 +267,12 @@ private struct PFRuleBuilder {
     }
 
     mutating func dhcpAndNDP() {
+        dhcp()
+        neighbourDiscovery()
+    }
+
+    /// DHCPv4 and DHCPv6 on the underlay.
+    private mutating func dhcp() {
         add(
             .pass,
             .outbound,
@@ -438,6 +315,10 @@ private struct PFRuleBuilder {
             to: .literal("fe80::/10"),
             port: 546,
         )
+    }
+
+    /// Neighbour discovery and multicast listener discovery on the underlay.
+    private mutating func neighbourDiscovery() {
         // Neighbour discovery and multicast listener discovery (RFC 4861, RFC 3810): types 130-132 (MLD), 133-136 (router and
         // neighbour discovery) and 143 (MLDv2 report), from any source (a neighbour solicitation carries the held packet's
         // global source, RFC 4861 section 7.2.2, and DAD uses `::`) to link-local and link-scope multicast. The advertisement
@@ -497,7 +378,9 @@ private struct PFRuleBuilder {
             add(.block, .outbound, on: blockInterface, family: family, to: .literal("<\(PacketFilterRenderer.tunnelTable(context))>"))
         }
     }
+}
 
+private extension PFRuleBuilder {
     mutating func windowsAndLAN() {
         if modifiers.captiveWindow {
             for port: UInt16 in [80, 443] {
@@ -517,7 +400,15 @@ private struct PFRuleBuilder {
         // (gateway and portal) on any TCP port. With a kill switch off nothing else is blocked, so nothing is added.
         if modifiers.captiveWindow, modifiers.killSwitch {
             for subnet in context.lanSubnets {
-                add(.pass, .outbound, on: underlay, proto: .tcp, to: .literal(subnet.stringRepresentation), uid: context.consoleUID, state: true)
+                add(
+                    .pass,
+                    .outbound,
+                    on: underlay,
+                    proto: .tcp,
+                    to: .literal(subnet.stringRepresentation),
+                    uid: context.consoleUID,
+                    state: true,
+                )
             }
         }
         // `allowLAN` is deliberately not rendered: a kill switch blocks the local network (owner decision 20 Dec 2026), and a
@@ -656,18 +547,5 @@ private extension PFRuleBuilder {
         }
         add(.block, .outbound, on: physical, family: family)
         rules[rules.count - 1].tagged = PFPortNAT.tag
-    }
-}
-
-/// DNS and MTU observations do not themselves invalidate established LAN states.
-package struct PFUnderlayIdentity: Equatable {
-    package let v4: UInt32?
-    package let v6: UInt32?
-    package let names: [String]
-    package let primary4: String?
-    package let primary6: String?
-    package init(_ value: UnderlaySnapshot) {
-        v4 = value.v4; v6 = value.v6; names = value.interfaceNames.sorted()
-        primary4 = value.interfaceV4Name; primary6 = value.interfaceV6Name
     }
 }
