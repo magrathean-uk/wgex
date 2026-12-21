@@ -309,9 +309,7 @@
             #expect(backend.calls.contains(.start(id, transport: nil)))
             #expect(model.operationMessage == nil)
         }
-    }
 
-    private extension MacTextMenuTests {
         @Test func `ticked tunnel deactivates and another tunnel stops the previous first`() async throws {
             let backend = FakeTunnelBackend()
             let model = try shell(backend: backend)

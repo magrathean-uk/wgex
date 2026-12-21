@@ -143,7 +143,8 @@
         /// that all of this has held for `idleDelay`, so it never fires right after a Connect click or a status flicker.
         internal func installIfAllowed() {
             if let relaunch = postponedRelaunch,
-               UpdateInstallPolicy.decision(for: lastStatus, userApproved: true) == .install {
+               UpdateInstallPolicy.decision(for: lastStatus, userApproved: true) == .install
+            {
                 postponedRelaunch = nil
                 pending = nil
                 withdrawSettle()
