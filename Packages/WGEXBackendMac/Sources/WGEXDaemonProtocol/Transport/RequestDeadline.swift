@@ -27,7 +27,7 @@ public struct RequestDeadline: Sendable {
     /// Waits for a reply without requiring the remote operation to honour cancellation.
     public func wait(
         for request: Request,
-        isolation: isolated (any Actor)? = #isolation,
+        isolation: isolated any Actor? = #isolation,
         budget: Duration? = nil,
         timeoutError: DaemonError = .disconnected,
         discardLateReply: @escaping @Sendable (Data) -> Void = { _ in },

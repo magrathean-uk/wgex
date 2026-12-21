@@ -11,11 +11,12 @@ import WGEXDaemonProtocol
 /// IPv4-only tunnel blocks IPv6 while connected, always-on lockdown arms the persisted Lockdown. Compiled pf rulesets only;
 /// nothing is loaded into pf.
 private struct KillSwitchPolicyTests {
-    private static var underlay: UnderlaySnapshot { try! underlayOrThrow() }
-    private static func underlayOrThrow() throws -> UnderlaySnapshot { try UnderlaySnapshot(
-        v4: 4, v6: 6, resolvers: ["192.168.20.1"], interfaceNames: ["en0"],
-        interfaceV4Name: "en0", interfaceV6Name: "en0", lanSubnets: [IPAddressRange("192.168.20.0/24")],
-    ) }
+    private static func standardUnderlay() throws -> UnderlaySnapshot {
+        try UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: ["192.168.20.1"], interfaceNames: ["en0"],
+            interfaceV4Name: "en0", interfaceV6Name: "en0", lanSubnets: [IPAddressRange("192.168.20.0/24")],
+        )
+    }
 
     private enum Tunnel { case v4Only, dualStack }
 
@@ -24,8 +25,8 @@ private struct KillSwitchPolicyTests {
         profile.protection.ipv6Policy = policy
         profile.protection.killSwitch = killSwitch
         if kind == .dualStack {
-            profile.interface.addresses.append(try IPAddressRange("fd00::2/128"))
-            profile.peers[0].allowedIPs.append(try IPAddressRange("::/0"))
+            try profile.interface.addresses.append(IPAddressRange("fd00::2/128"))
+            try profile.peers[0].allowedIPs.append(IPAddressRange("::/0"))
         }
         return profile
     }
@@ -35,8 +36,8 @@ private struct KillSwitchPolicyTests {
         _ phase: PFPhase, _ profile: TunnelProfile?, allowLAN: Bool = true, captive: Bool = false, lockdown: Bool = false,
         underlay: UnderlaySnapshot? = nil,
     ) throws -> [String] {
-        let input = PolicyModifiers(
-            allowLAN: allowLAN, captiveWindow: nil, consoleUID: 501, underlay: underlay ?? Self.underlay, lockdown: lockdown,
+        let input = try PolicyModifiers(
+            allowLAN: allowLAN, captiveWindow: nil, consoleUID: 501, underlay: underlay ?? Self.standardUnderlay(), lockdown: lockdown,
         )
         var (context, modifiers) = try PFPolicyModel.configuredProfile(
             profile, input, underlayName: "en0", consoleUID: 501, portNAT6: nil,
@@ -73,8 +74,9 @@ private struct KillSwitchPolicyTests {
         fresh.protection = TunnelProfile(name: "New").protection
         #expect(fresh.protection.killSwitch == false)
         #expect(fresh.protection.alwaysOnLockdown == false)
-        let input = PolicyModifiers(allowLAN: true, captiveWindow: nil, consoleUID: 501, underlay: Self.underlay)
-        #expect(try PFPolicyModel.configuredProfile(fresh, input, underlayName: "en0", consoleUID: 501, portNAT6: nil).1.killSwitch == false)
+        let input = try PolicyModifiers(allowLAN: true, captiveWindow: nil, consoleUID: 501, underlay: Self.standardUnderlay())
+        #expect(try PFPolicyModel.configuredProfile(fresh, input, underlayName: "en0", consoleUID: 501, portNAT6: nil).1
+            .killSwitch == false)
         var on = fresh; on.protection.killSwitch = true
         #expect(try PFPolicyModel.configuredProfile(on, input, underlayName: "en0", consoleUID: 501, portNAT6: nil).1.killSwitch)
         // No profile fails closed.
@@ -126,8 +128,14 @@ private struct KillSwitchPolicyTests {
 
     @Test
     func `the modifiers carry the lockdown into the kill switch`() throws {
-        let off = PolicyModifiers(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.underlay)
-        let on = PolicyModifiers(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.underlay, lockdown: true)
+        let off = try PolicyModifiers(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.standardUnderlay())
+        let on = try PolicyModifiers(
+            allowLAN: false,
+            captiveWindow: nil,
+            consoleUID: 501,
+            underlay: Self.standardUnderlay(),
+            lockdown: true,
+        )
         let tunnel = try profile()
         #expect(try PFPolicyModel.configuredProfile(tunnel, off, underlayName: "en0", consoleUID: 501, portNAT6: nil).1.killSwitch == false)
         #expect(try PFPolicyModel.configuredProfile(tunnel, on, underlayName: "en0", consoleUID: 501, portNAT6: nil).1.killSwitch)
@@ -149,7 +157,9 @@ private struct KillSwitchPolicyTests {
         lanDNS.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
         let rules = try lines(.connected, lanDNS)
         for proto in ["udp", "tcp"] {
-            let pass = try #require(rules.first { $0.hasPrefix("pass out quick on en0") && $0.contains("proto \(proto)") && $0.contains("to 192.168.20.53 port 53") })
+            let pass = try #require(rules
+                .first { $0.hasPrefix("pass out quick on en0") && $0.contains("proto \(proto)") && $0.contains("to 192.168.20.53 port 53")
+                })
             #expect(pass.contains("keep state"), "\(pass)")
         }
         // The reply (inbound, from port 53) matches that state, and there is no stateless inbound pass to rely on.
@@ -161,7 +171,8 @@ private struct KillSwitchPolicyTests {
     @Test
     func `the sign-in window passes the console user to the LAN on any TCP port, kill switch on only`() throws {
         let on = try lines(.error, profile(killSwitch: true), captive: true)
-        let pass = try #require(on.first { $0.hasPrefix("pass out quick on en0") && $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
+        let pass = try #require(on
+            .first { $0.hasPrefix("pass out quick on en0") && $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
         #expect(pass.contains("proto tcp") && pass.contains("keep state") && !pass.contains("port "), "\(pass)")
         #expect(on.last == Self.blockAll)
         // Ports 80 and 443 stay for the open internet.
@@ -196,7 +207,7 @@ private struct KillSwitchPolicyTests {
     func `a kill switch blocks the local network whatever the old Allow local network setting says`(allowLAN: Bool) throws {
         for phase in [PFPhase.connecting, .connected, .error, .lockdown] {
             let rules = try lines(phase, profile(killSwitch: true), allowLAN: allowLAN)
-            // DHCP and ND are what the underlay needs; every other pass towards a link-local, multicast or broadcast
+            // DHCP and neighbour discovery are what the underlay needs; every other pass towards a link-local, multicast or broadcast
             // destination is the old LAN pass.
             let text = rules.filter { !$0.contains("port 67") && !$0.contains("port 547") && !$0.contains("icmp6-type") }
                 .joined(separator: "\n")
@@ -210,7 +221,7 @@ private struct KillSwitchPolicyTests {
     }
 
     @Test
-    func `the underlay keeps what it needs while the local network is blocked: DHCP, ND, endpoint and PMTU`() throws {
+    func `the underlay keeps what it needs while the local network is blocked: DHCP, neighbour discovery, endpoint and PMTU`() throws {
         let rules = try lines(.connected, profile(killSwitch: true))
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp from any port 68 to 255.255.255.255 port 67") })
         #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to any port 68") })
@@ -218,7 +229,10 @@ private struct KillSwitchPolicyTests {
         // source; DAD uses `::`), to link-local and link-scope multicast.
         for type in [130, 131, 132, 133, 134, 135, 136, 143] {
             for destination in ["fe80::/10", "ff02::/16"] {
-                #expect(rules.contains { $0.contains("proto icmp6 from any to \(destination) icmp6-type \(type)") }, "\(type) \(destination)")
+                #expect(
+                    rules.contains { $0.contains("proto icmp6 from any to \(destination) icmp6-type \(type)") },
+                    "\(type) \(destination)",
+                )
             }
         }
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp") && $0.contains("to 198.51.100.8 port 51820 user 0") })
@@ -229,7 +243,8 @@ private struct KillSwitchPolicyTests {
     /// has to pass, and only within the underlay's own IPv6 subnets. A subnet shorter than a /64 (a hostile router
     /// advertisement) is not used for any of the passes.
     @Test
-    func `the router's link-local neighbour advertisement passes to the own IPv6 subnet, and a prefix shorter than a 64 is ignored`() throws {
+    func `the router's link-local neighbour advertisement passes to the own IPv6 subnet, and a prefix shorter than a 64 is ignored`(
+    ) throws {
         let dual = try UnderlaySnapshot(
             v4: 4, v6: 6, resolvers: ["192.168.20.1"], interfaceNames: ["en0"], interfaceV4Name: "en0", interfaceV6Name: "en0",
             lanSubnets: [IPAddressRange("192.168.20.0/24"), IPAddressRange("2001:db8:20::/64"), IPAddressRange("2001:db8::/48")],
@@ -252,7 +267,7 @@ private struct KillSwitchPolicyTests {
     func `a full IPv4-only tunnel blocks IPv6 on the underlay while connected, kill switch on or off`(killSwitch: Bool) throws {
         let rules = try lines(.connected, profile(.v4Only, killSwitch: killSwitch))
         let block = try #require(rules.firstIndex(of: Self.v6Block))
-        // The link-local ND and DHCPv6 passes the underlay needs come first.
+        // The link-local neighbour discovery and DHCPv6 passes the underlay needs come first.
         for needle in ["icmp6-type 133", "icmp6-type 134", "icmp6-type 135", "icmp6-type 136", "port 546 to ff02::1:2 port 547"] {
             let pass = try #require(rules.firstIndex { $0.hasPrefix("pass") && $0.contains(needle) }, "\(needle)")
             #expect(pass < block)
@@ -271,7 +286,7 @@ private struct KillSwitchPolicyTests {
     @Test(arguments: [false, true])
     func `a dual-address tunnel that routes only IPv4 blocks IPv6 outside the tunnel`(killSwitch: Bool) throws {
         var dualAddress = try profile(.v4Only, killSwitch: killSwitch)
-        dualAddress.interface.addresses.append(try IPAddressRange("fd00::2/128"))
+        try dualAddress.interface.addresses.append(IPAddressRange("fd00::2/128"))
         #expect(dualAddress.isIPv4OnlyFullTunnel)
         #expect(dualAddress.effectiveIPv6Policy == .blockOutside)
         #expect(dualAddress.routesIPv6DefaultIntoTunnel)
@@ -289,11 +304,13 @@ private struct KillSwitchPolicyTests {
         split.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
         #expect(split.isIPv4OnlyFullTunnel == false)
         var specificV6 = try profile()
-        specificV6.peers[0].allowedIPs.append(try IPAddressRange("fd00::/8"))
+        try specificV6.peers[0].allowedIPs.append(IPAddressRange("fd00::/8"))
         #expect(specificV6.isIPv4OnlyFullTunnel)
         #expect(specificV6.routesIPv6DefaultIntoTunnel)
     }
+}
 
+private extension KillSwitchPolicyTests {
     @Test
     func `a dual-stack tunnel, a split IPv4 tunnel and an explicit allow-outside choice are not blocked`() throws {
         #expect(try !lines(.connected, profile(.dualStack)).contains(Self.v6Block))
@@ -332,7 +349,15 @@ private struct KillSwitchPolicyTests {
     func `the MLD and neighbour discovery passes read back from the names pfctl prints`() throws {
         let rendered = try lines(.error, profile(killSwitch: true)).joined(separator: "\n") + "\n"
         var printed = rendered.replacingOccurrences(of: "proto icmp6", with: "proto ipv6-icmp")
-        for (name, number) in [("groupqry", 130), ("grouprep", 131), ("groupterm", 132), ("routersol", 133), ("routeradv", 134), ("neighbrsol", 135), ("neighbradv", 136)] {
+        for (name, number) in [
+            ("groupqry", 130),
+            ("grouprep", 131),
+            ("groupterm", 132),
+            ("routersol", 133),
+            ("routeradv", 134),
+            ("neighbrsol", 135),
+            ("neighbradv", 136),
+        ] {
             printed = printed.replacingOccurrences(of: "icmp6-type \(number)", with: "icmp6-type \(name)")
         }
         #expect(printed != rendered)
@@ -343,10 +368,16 @@ private struct KillSwitchPolicyTests {
 
     @Test(arguments: [PFPhase.connecting, .connected, .error, .lockdown, .disconnecting])
     func `the open rulesets read back as themselves and differ from the blocking ones`(phase: PFPhase) throws {
-        let input = PolicyModifiers(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.underlay)
+        let input = try PolicyModifiers(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.standardUnderlay())
         func text(_ killSwitch: Bool) throws -> String {
             let profile = try profile(killSwitch: killSwitch)
-            var (context, modifiers) = try PFPolicyModel.configuredProfile(profile, input, underlayName: "en0", consoleUID: 501, portNAT6: nil)
+            var (context, modifiers) = try PFPolicyModel.configuredProfile(
+                profile,
+                input,
+                underlayName: "en0",
+                consoleUID: 501,
+                portNAT6: nil,
+            )
             if phase == .connected { context = try withTunnel(context) }
             return try PacketFilterRenderer.render(phase: phase, modifiers: modifiers, context: context)
         }

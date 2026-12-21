@@ -26,7 +26,7 @@ for f in ${plists[@]+"${plists[@]}"}; do
   case "$f" in *.plist | *.plist.*) ;; *) continue ;; esac
   checked=$((checked + 1))
   # Binary plists are converted; XML and .plist.in templates are read as text.
-  if head -c 6 "$f" | grep -q '^bplist'; then
+  if grep -q '^bplist' < <(head -c 6 "$f"); then
     text="$(plutil -convert xml1 -o - "$f")"
   else
     text="$(cat "$f")"

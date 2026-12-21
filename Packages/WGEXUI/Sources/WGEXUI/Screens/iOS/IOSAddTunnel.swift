@@ -161,19 +161,19 @@
             }, labels: ImportReviewLabels(
                 title: MacStrings.reviewTunnelTitle, add: MacStrings.add, addAndActivate: MacStrings.addAndActivate,
             ), operationMessage: model.operationMessage, offersActivation: !addOnly)
-            .id(ObjectIdentifier(review))
-            .formStyle(.iosCards)
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if review.profile.protection.ipv6Policy == .blockOutside {
-                    Text(PlatformStrings.ipv6BlockedOutsideTunnel)
-                        .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                        .padding(IOSDesign.Space.page).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(IOSDesign.pageBackground)
+                .id(ObjectIdentifier(review))
+                .formStyle(.iosCards)
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if review.profile.protection.ipv6Policy == .blockOutside {
+                        Text(PlatformStrings.ipv6BlockedOutsideTunnel)
+                            .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                            .padding(IOSDesign.Space.page).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(IOSDesign.pageBackground)
+                    }
                 }
-            }
-            .disabled(model.isBusy)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+                .disabled(model.isBusy)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
         }
 
         // MARK: Add and Activate result

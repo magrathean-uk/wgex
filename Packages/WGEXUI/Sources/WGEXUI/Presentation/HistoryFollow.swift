@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 import Foundation
 import SwiftUI
 
@@ -34,11 +36,11 @@ package nonisolated struct HistoryFollow: Equatable, Sendable {
 
 /// Keeps a scroll container at its end while following, and offers a way back once the reader has moved away.
 package struct HistoryFollowing: ViewModifier {
-    @Binding var follow: HistoryFollow
-    let proxy: ScrollViewProxy
-    let endID: AnyHashable
+    @Binding internal var follow: HistoryFollow
+    internal let proxy: ScrollViewProxy
+    internal let endID: AnyHashable
     /// Changes whenever the shown content changes.
-    let token: AnyHashable
+    internal let token: AnyHashable
     @State private var atEnd = true
 
     package func body(content: Content) -> some View {

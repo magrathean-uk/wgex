@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+
 import SwiftUI
 import WGEXCore
 
 /// The editor's Protection section: IPv6 and DNS policy, the per-tunnel kill switch, always-on lockdown (advanced), and on
 /// iPhone and iPad the Force all traffic flags.
 extension ProfileEditorForm {
-    var protectionSection: some View {
+    internal var protectionSection: some View {
         editorSection(EditorStrings.protection) {
             pickerRow(EditorStrings.ipv6) {
                 Picker(EditorStrings.ipv6, selection: $model.draft.protection.ipv6Policy) {
@@ -93,7 +96,7 @@ extension ProfileEditorForm {
     #if !os(tvOS)
         /// Always-on lockdown, an advanced option, off by default: one line says what it does, and the warning that the local
         /// network goes too joins it while the option is on.
-        @ViewBuilder var lockdownRows: some View {
+        @ViewBuilder internal var lockdownRows: some View {
             Toggle(MacStrings.alwaysOnLockdown, isOn: $model.draft.protection.alwaysOnLockdown)
                 .wgexControl(.editor, "alwaysOnLockdown", label: MacStrings.alwaysOnLockdown)
             EditorMessage(EditorProtectionCopy.lockdownSummary, tone: .note)
@@ -105,7 +108,7 @@ extension ProfileEditorForm {
         }
     #endif
 
-    @ViewBuilder var splitDomainsField: some View {
+    @ViewBuilder internal var splitDomainsField: some View {
         let field = TextField(EditorStrings.splitDomains, text: splitDomains).wgexControl(
             .editor,
             "splitDomains",

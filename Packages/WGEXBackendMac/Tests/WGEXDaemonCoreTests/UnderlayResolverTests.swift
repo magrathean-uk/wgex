@@ -11,8 +11,10 @@ private struct UnderlayResolverTests {
     @Test(arguments: [false, true])
     func `engine bridge receives both bindings and primary resolvers and interleaves RFC8305 candidates`(ipv6: Bool) async throws {
         let engine =
-            FakeEngineResolver(response: Data(#"{"a":["192.0.2.1","192.0.2.2","192.0.2.1"],"aaaa":["2001:db8::1","2001:db8::2"],"ttl":60}"#
-                    .utf8))
+            FakeEngineResolver(response: Data(
+                #"{"a":["192.0.2.1","192.0.2.2","192.0.2.1"],"aaaa":["2001:db8::1","2001:db8::2"],"ttl":60}"#
+                    .utf8,
+            ))
         let resolver = UnderlayResolver(engine: engine)
         let underlay = UnderlaySnapshot(v4: 4, v6: ipv6 ? 6 : nil, resolvers: ["192.0.2.53"], interfaceNames: ["en0"])
         let addresses = try await resolver.resolve(host: "peer.example.test", underlay: underlay)

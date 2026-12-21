@@ -10,8 +10,9 @@ private struct MacSourceContractTests {
         for element in ["cancelCaptiveWindow", "confirmCaptiveWindow"] {
             #expect(ids.contains("wgex.protection.\(element)"))
         }
-        let confirmation = try String(contentsOf: root.appending(path:
-            "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacCaptiveConfirmation.swift"), encoding: .utf8)
+        let confirmation = try String(contentsOf: root.appending(
+            path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacCaptiveConfirmation.swift",
+        ), encoding: .utf8)
         #expect(confirmation.components(separatedBy: ".sheet(isPresented:").count == 2)
         #expect(confirmation.contains(".onChange(of: model.showsCaptiveButton)"))
         #expect(confirmation.contains("\"cancelCaptiveWindow\""))

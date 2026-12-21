@@ -111,23 +111,23 @@
             #expect(MacTunnelArchive.maximumEntries == 1024)
             #expect(MacTunnelArchive.maximumBytes == MacTunnelArchive.maximumEntries * MacTunnelArchive.maximumEntryBytes)
             await #expect(throws: MacTunnelArchive.Failure.empty) {
-                try await MacTunnelArchive.write(names: [], to: destination) { _ in try self.zeroText(1) }
+                try await MacTunnelArchive.write(names: [], to: destination) { _ in try zeroText(1) }
             }
             let many = (0 ... MacTunnelArchive.maximumEntries).map { "T\($0)" }
             await #expect(throws: MacTunnelArchive.Failure.tooManyTunnels) {
                 try await MacTunnelArchive.write(names: many, to: destination) { _ in
                     Issue.record("no configuration may be read once the count is refused")
-                    return try self.zeroText(1)
+                    return try zeroText(1)
                 }
             }
             await #expect(throws: MacTunnelArchive.Failure.tooLarge) {
                 try await MacTunnelArchive.write(names: ["Big"], to: destination) { _ in
-                    try self.zeroText(MacTunnelArchive.maximumEntryBytes + 1)
+                    try zeroText(MacTunnelArchive.maximumEntryBytes + 1)
                 }
             }
             // The total bound, exercised with a small limit instead of 256 MiB of key text.
             await #expect(throws: MacTunnelArchive.Failure.tooLarge) {
-                try await MacTunnelArchive.write(names: ["A", "B", "C"], to: destination, byteLimit: 200) { _ in try self.zeroText(60) }
+                try await MacTunnelArchive.write(names: ["A", "B", "C"], to: destination, byteLimit: 200) { _ in try zeroText(60) }
             }
             struct Boom: Error {}
             await #expect(throws: Boom.self) {
@@ -135,7 +135,7 @@
                     if index == 1 {
                         throw Boom()
                     }
-                    return try self.zeroText(8)
+                    return try zeroText(8)
                 }
             }
             #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)

@@ -48,7 +48,7 @@ private struct MacDaemonCompositionTests {
     }
 
     @Test
-    func `host guard refuses launch refresh settings and captive operations before XPC`() async throws {
+    func `host guard refuses launch refresh settings and captive operations before XPC`() async {
         let (_, _, transport, _) = clientFixture()
         let app = composition(transport, permitted: false)
         await #expect(throws: ServiceError.hostGuard) { try await app.start(profiles: []) }

@@ -289,7 +289,8 @@
             preferences.migration.suggestionDismissed = true
         }
 
-        /// A setup step came on screen. "Turn off WireGuard" looks on every arrival, also a resume, and never reuses an earlier look; the button looks again.
+        /// A setup step came on screen. "Turn off WireGuard" looks on every arrival, also a resume, and never reuses an earlier look; the
+        /// button looks again.
         func enteredOnboardingStep(_ step: MacOnboardingStep) async {
             guard step == .turnOffWireGuard else { return }
             await migration.checkWireGuard()

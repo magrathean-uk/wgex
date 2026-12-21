@@ -57,8 +57,12 @@ private struct PacketFilterTests {
         for proto in [PFRule.ProtocolName.tcp, .udp] {
             for port: UInt16 in [53, 853] {
                 let block = try #require(rules.firstIndex { $0.action == .block && $0.proto == proto && $0.destinationPort == port })
-                for interface in [try PFInterface("en0"), try PFInterface("utun7")] {
-                    let pass = rules.firstIndex { $0.action == .pass && $0.interface == interface && $0.proto == proto && $0.destinationPort == port && $0.uid == nil && $0.destination == .literal(resolver.text) }
+                for interface in try [PFInterface("en0"), PFInterface("utun7")] {
+                    let pass = rules
+                        .firstIndex {
+                            $0.action == .pass && $0.interface == interface && $0.proto == proto && $0.destinationPort == port && $0
+                                .uid == nil && $0.destination == .literal(resolver.text)
+                        }
                     if phase == .connected { #expect(try #require(pass) < block) }
                     else { #expect(pass == nil) }
                 }
@@ -178,7 +182,7 @@ private struct PacketFilterTests {
     }
 
     @Test
-    func `input validation prevents rule and argv injection`() throws {
+    func `input validation prevents rule and argv injection`() {
         for name in ["en0\nset skip on lo0", "-a", "", "en0:network", "abcdefghijklmnop"] {
             #expect(throws: (any Error).self) { try PFInterface(name) }
         }

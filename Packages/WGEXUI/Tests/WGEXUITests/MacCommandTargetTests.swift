@@ -264,7 +264,9 @@
             #expect(rows.filter(\.checked).map(\.id) == [a.id.uuidString])
             #expect(!rows.contains { $0.title.hasPrefix("Switching") })
         }
+    }
 
+    private extension MacCommandTargetTests {
         @Test func `row identifiers are unique and owner specific in every situation`() throws {
             for pending in [false, true] {
                 for active in [false, true] {
@@ -272,8 +274,19 @@
                     if pending { model.pendingAction = .connecting(b.id) }
                     let ids = MacMenuPresentation(model: model).rows.map(\.id)
                     #expect(Set(ids).count == ids.count)
-                    for id in ids where !["status", "trial", "reason", "stateAction", "tunnels", "management", "app", "manage",
-                                          "import", "about", "quit"].contains(id) && UUID(uuidString: id) == nil {
+                    for id in ids where ![
+                        "status",
+                        "trial",
+                        "reason",
+                        "stateAction",
+                        "tunnels",
+                        "management",
+                        "app",
+                        "manage",
+                        "import",
+                        "about",
+                        "quit",
+                    ].contains(id) && UUID(uuidString: id) == nil {
                         #expect(UUID(uuidString: String(id.prefix(36))) != nil, "\(id) names no tunnel")
                     }
                 }
@@ -308,7 +321,10 @@
 
         // MARK: #34 a command is checked against the current row
 
-        private func controller(_ model: MacShellModel, performed: @escaping (MacMenuPresentation.Command) -> Void) -> MacTextMenuController {
+        private func controller(
+            _ model: MacShellModel,
+            performed: @escaping (MacMenuPresentation.Command) -> Void,
+        ) -> MacTextMenuController {
             MacTextMenuController(model: model, now: { date }, perform: performed)
         }
 

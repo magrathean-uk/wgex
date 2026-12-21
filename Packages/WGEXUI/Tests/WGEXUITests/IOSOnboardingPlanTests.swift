@@ -3,7 +3,7 @@
 import Testing
 @testable import WGEXUI
 
-struct IOSOnboardingPlanTests {
+private struct IOSOnboardingPlanTests {
     // MARK: Warning gate (#36)
 
     @Test func `A warning that fits confirms at once`() {

@@ -10,7 +10,7 @@ private func < (lhs: Int?, rhs: Int?) -> Bool {
     return lhs < rhs
 }
 
-struct IOSMigrationTests {
+private struct IOSMigrationTests {
     private let old = UUID(), first = UUID(), second = UUID()
 
     // MARK: The step
@@ -170,7 +170,7 @@ struct IOSMigrationTests {
 
     // MARK: Applying after the first connection
 
-    private let t0 = Date(timeIntervalSince1970: 1_000)
+    private let t0 = Date(timeIntervalSince1970: 1000)
 
     private func pendingProgress() -> IOSMigrationProgress {
         var progress = IOSMigrationProgress(existing: [old])
@@ -290,7 +290,9 @@ struct IOSMigrationTests {
     }
 
     // MARK: After the first connection
+}
 
+private extension IOSMigrationTests {
     @Test func `The suggestion is due once, after a finished run's first connection`() {
         var progress = IOSMigrationProgress(existing: [old])
         let ids = [old, first]

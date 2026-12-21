@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(macOS)
     import Foundation
     import Observation
@@ -81,7 +83,7 @@
         }
 
         /// Forgets any earlier look at WireGuard: the step must scan again before Continue is on.
-        func invalidateTurnOffCheck() {
+        internal func invalidateTurnOffCheck() {
             setupLook += 1
             turnOffState = .notChecked; confirmedOff = false
         }

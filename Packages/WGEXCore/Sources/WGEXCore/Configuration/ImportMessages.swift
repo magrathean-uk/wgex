@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 /// Plain-English import diagnostics. Messages never include input text; the only values they mention are
 /// validated addresses, CIDRs and fixed tool names.
 package enum ImportMessages {
-    static func hook(_ classification: HookClassification) -> String {
+    internal static func hook(_ classification: HookClassification) -> String {
         switch classification.category {
         case .convertible:
             if classification.proposals.isEmpty {
@@ -19,14 +21,14 @@ package enum ImportMessages {
         }
     }
 
-    static let fwMark = "FwMark marks packets for Linux policy routing. WGEX does not use it, so it was ignored. If you relied on it to keep some traffic outside the tunnel, add those destinations as exclusions."
-    static let saveConfig = "SaveConfig tells wg-quick to rewrite the file when the tunnel stops. WGEX never rewrites your imported file, so it was ignored. Edit the profile in WGEX instead."
-    static let tableValue = "Table selects a Linux routing table, which WGEX does not use. Routes follow AllowedIPs instead. Use Table = off if you want no routes at all."
-    static let emptyHook = "This hook directive was removed because it is empty. There is nothing to run."
+    internal static let fwMark = "FwMark marks packets for Linux policy routing. WGEX does not use it, so it was ignored. If you relied on it to keep some traffic outside the tunnel, add those destinations as exclusions."
+    internal static let saveConfig = "SaveConfig tells wg-quick to rewrite the file when the tunnel stops. WGEX never rewrites your imported file, so it was ignored. Edit the profile in WGEX instead."
+    internal static let tableValue = "Table selects a Linux routing table, which WGEX does not use. Routes follow AllowedIPs instead. Use Table = off if you want no routes at all."
+    internal static let emptyHook = "This hook directive was removed because it is empty. There is nothing to run."
 
-    static func variant(_ variant: ConfigDiagnostic.Variant, key: String) -> String {
+    internal static func variant(_ variant: ConfigDiagnostic.Variant, key: String) -> String {
         "This is a \(variant.displayName) configuration (found \(key)). WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead."
     }
 
-    static let hookNotRetained = "This hook line was removed because it contained key material. It was not saved with the profile and was not run."
+    internal static let hookNotRetained = "This hook line was removed because it contained key material. It was not saved with the profile and was not run."
 }

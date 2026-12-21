@@ -341,8 +341,7 @@ func Build(redactor *Redactor, rings []*Ring, sources []SectionSource, at time.T
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, name := range names {
-		h := &zip.FileHeader{Name: name, Method: zip.Store}
-		h.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+		h := &zip.FileHeader{Name: name, Method: zip.Store, Modified: time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)}
 		w, e := zw.CreateHeader(h)
 		if e != nil {
 			return Archive{}, ErrEncoding

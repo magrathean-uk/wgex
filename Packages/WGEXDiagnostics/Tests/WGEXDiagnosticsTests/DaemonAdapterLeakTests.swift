@@ -20,7 +20,7 @@ private struct DaemonAdapterLeakTests {
     }
 
     @Test
-    func `swallowed fingerprint observer failures still disable diagnostic export`() async throws {
+    func `swallowed fingerprint observer failures still disable diagnostic export`() async {
         let adapter = DaemonDiagnosticsAdapter()
         adapter.setPreparation {
             let malformed = try SecretBytes(zeroedCount: 1)

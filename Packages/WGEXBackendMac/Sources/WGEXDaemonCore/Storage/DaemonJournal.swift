@@ -319,7 +319,7 @@ public final class DaemonJournal: DaemonJournalling {
         var (restored, migrate) = try Self.load(directory)
         state = Mutex(restored)
         if migrate {
-            restored.logBytes = try self.checkpoint(restored)
+            restored.logBytes = try checkpoint(restored)
             state.withLock { $0 = restored }
         }
     }

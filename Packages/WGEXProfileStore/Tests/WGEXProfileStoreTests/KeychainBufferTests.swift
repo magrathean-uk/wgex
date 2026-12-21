@@ -8,9 +8,11 @@ import WGEXCore
 private struct KeychainBufferTests {
     @Test
     func `SecItem input borrows the SecretBytes allocation without a Data copy`() throws {
-        var fixture = try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/keys/client1.key"))
+        var fixture = try Data(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/keys/client1.key"),
+        )
         let secret = try SecretBytes(wiping: &fixture)
         try KeychainSecretStore.withData(secret) { data in
             let same = secret.withUnsafeBytes { raw in

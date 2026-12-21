@@ -65,7 +65,7 @@ private struct EditorSaveStageTests {
         }
         #expect(observed == [.saving, .applying])
         #expect(busy == [true, true])
-        let allWorking = observed.allSatisfy { $0.isWorking }
+        let allWorking = observed.allSatisfy(\.isWorking)
         #expect(allWorking)
         #expect(model.saveStage == .saved && !model.isSaving)
     }

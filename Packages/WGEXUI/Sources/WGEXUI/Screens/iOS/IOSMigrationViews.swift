@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(iOS)
     import Network
     import Observation
@@ -9,11 +11,11 @@
     /// Watches the system's network path for a VPN-like interface while the Turn off WireGuard step is on screen. It reads
     /// the path on appearance, on each path update and on Check Again, never on a timer. What it reports is a hint only.
     @MainActor @Observable
-    final class IOSVPNHintWatcher {
-        private(set) var seemsOn = false
+    internal final class IOSVPNHintWatcher {
+        internal private(set) var seemsOn = false
         @ObservationIgnored private var monitor: NWPathMonitor?
 
-        func start() {
+        internal func start() {
             stop()
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { [weak self] path in
@@ -25,18 +27,18 @@
             self.monitor = monitor
         }
 
-        func stop() {
+        internal func stop() {
             monitor?.cancel()
             monitor = nil
         }
     }
 
     /// Bring your WireGuard tunnels: the export instruction and the sources. Nothing here connects.
-    struct IOSBringTunnelsRows: View {
-        let importedNames: [String]
-        let choose: (IOSImportSource) -> Void
+    internal struct IOSBringTunnelsRows: View {
+        internal let importedNames: [String]
+        internal let choose: (IOSImportSource) -> Void
 
-        var body: some View {
+        internal var body: some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
                 Button(PlatformStrings.migrationChooseFiles, systemImage: "folder") { choose(.files) }
                     .accessibilityIdentifier("wgex.migration.files")
@@ -57,11 +59,11 @@
     }
 
     /// Turn off WireGuard: two confirmations the person must make, and a hint beside them.
-    struct IOSTurnOffRows: View {
-        @Binding var confirmation: IOSTurnOffConfirmation
-        let hint: IOSVPNHintWatcher
+    internal struct IOSTurnOffRows: View {
+        @Binding internal var confirmation: IOSTurnOffConfirmation
+        internal let hint: IOSVPNHintWatcher
 
-        var body: some View {
+        internal var body: some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
                 Toggle(PlatformStrings.migrationTunnelOffToggle, isOn: $confirmation.tunnelOff)
                     .accessibilityIdentifier("wgex.migration.tunnelOff")
@@ -80,11 +82,11 @@
     }
 
     /// The kill switch offer: one switch, off by default, with the local-network warning always visible.
-    struct IOSKillSwitchRows: View {
-        let isOn: Bool
-        let setOn: (Bool) -> Void
+    internal struct IOSKillSwitchRows: View {
+        internal let isOn: Bool
+        internal let setOn: (Bool) -> Void
 
-        var body: some View {
+        internal var body: some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
                 Toggle(PlatformStrings.migrationKillSwitchToggle, isOn: Binding(get: { isOn }, set: { setOn($0) }))
                     .accessibilityIdentifier("wgex.migration.killSwitch")
@@ -94,12 +96,12 @@
     }
 
     /// Finish Later and Stop Migration, on every migration step.
-    struct IOSMigrationExits: View {
-        let finishLater: () -> Void
-        let stop: () -> Void
+    internal struct IOSMigrationExits: View {
+        internal let finishLater: () -> Void
+        internal let stop: () -> Void
         @State private var confirmingStop = false
 
-        var body: some View {
+        internal var body: some View {
             HStack {
                 Button(PlatformStrings.migrationFinishLater, action: finishLater)
                     .accessibilityIdentifier("wgex.migration.finishLater")

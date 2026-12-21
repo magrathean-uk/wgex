@@ -7,8 +7,7 @@
     @testable import WGEXUI
 
     /// #41: each setup, recovery and removal state names one next action before anything is pressed.
-    @Suite
-    struct MacServiceNextStepTests {
+    private struct MacServiceNextStepTests {
         private typealias Presentation = MacAppPagesPresentation
 
         private func step(
@@ -87,8 +86,8 @@
     }
 
     /// #41: keeping profiles is the default decision; removing them is named, destructive and never on Return.
-    @MainActor @Suite
-    struct MacUninstallDecisionTests {
+    @MainActor
+    private struct MacUninstallDecisionTests {
         private func make(pending: MacPendingUninstall? = nil, daemonFails: Bool = false) -> MacUninstall {
             MacUninstall(
                 steps: MacUninstallSteps(

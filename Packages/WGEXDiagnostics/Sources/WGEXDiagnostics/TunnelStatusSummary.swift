@@ -45,6 +45,8 @@ public enum TunnelStatusSummary {
     }
 
     /// An engine code is a number the engine chose, not text, so it is the only dynamic value kept.
+    // One exhaustive catalogue of fixed words: a new error case must add its own word here.
+    // swiftlint:disable:next cyclomatic_complexity
     public static func reason(_ error: TunnelError) -> String {
         switch error {
         case .anotherTunnelActive: "another tunnel is active"

@@ -133,7 +133,7 @@
 
         /// Shared with host tests; production supplies the authenticated connection's proxy.
         package static func secretsCallback(
-            proxy: @escaping @Sendable (@escaping @Sendable (any Error) -> Void) -> (any WGEXClientEventsXPC)?,
+            proxy: @escaping @Sendable (@escaping @Sendable (any Error) -> Void) -> any WGEXClientEventsXPC?,
             clock: XPCClock = .continuous,
         ) -> @Sendable (UUID) async throws -> Data {
             { id in

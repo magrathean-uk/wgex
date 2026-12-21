@@ -94,7 +94,7 @@ private struct ValueTests {
     }
 
     @Test
-    func `Codable cannot bypass endpoint or key validation`() throws {
+    func `Codable cannot bypass endpoint or key validation`() {
         #expect(throws: ConfigurationError.invalidPort) { try JSONDecoder().decode(
             Endpoint.self,
             from: Data(#"{"host":"peer.test","port":0}"#.utf8),

@@ -8,7 +8,7 @@
 
     private struct DiagnosticsSnapshotOrderingTests {
         @Test(arguments: [false, true])
-        func `unavailable PF short circuits routes and DNS with sectionUnavailable`(oversized: Bool) async throws {
+        func `unavailable PF short circuits routes and DNS with sectionUnavailable`(oversized: Bool) async {
             let trace = HostTrace()
             let adapter = DaemonDiagnosticsAdapter.system(snapshot: {
                 try await DaemonSystemSnapshot.collect(packetFilter: {

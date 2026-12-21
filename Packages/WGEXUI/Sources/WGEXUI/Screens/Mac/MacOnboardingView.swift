@@ -85,7 +85,7 @@
             footer { continueButton }
         }
 
-        @ViewBuilder private func addTunnelStep() -> some View {
+        private func addTunnelStep() -> some View {
             // The Add a Tunnel content shows its own text; its "Not Now" row shares a line with the dots, and its feedback
             // stays inline below that row.
             VStack(alignment: .leading, spacing: 10) {
@@ -163,7 +163,8 @@
                     MacServiceNextStepView(
                         step: next,
                         simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,
-                        isBusy: model.busy, isGuarded: model.hostGuarded, primaryIsDefault: !model.canAdvance, inSetup: true, perform: perform,
+                        isBusy: model.busy, isGuarded: model.hostGuarded, primaryIsDefault: !model.canAdvance, inSetup: true,
+                        perform: perform,
                     )
                 }
             }

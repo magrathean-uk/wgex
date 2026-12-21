@@ -66,7 +66,8 @@ package enum PFPolicyModel {
         switch policy {
         case .disconnected: phase = .disconnected
         case let .connecting(addresses, candidates):
-            phase = .connecting; resolvers = try addresses.map { try PFResolver($0).address }; endpoints = try candidates.map(PFEndpoint.init)
+            phase = .connecting; resolvers = try addresses.map { try PFResolver($0).address }; endpoints = try candidates
+                .map(PFEndpoint.init)
         case let .connected(interface, candidates):
             phase = .connected; tunnel = try PFInterface(interface); endpoints = try candidates.map(PFEndpoint.init)
         case .disconnecting: phase = .disconnecting

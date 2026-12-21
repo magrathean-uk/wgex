@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(macOS)
     import SwiftUI
     import WGEXCore
@@ -31,7 +33,8 @@
                 }
                 Section {
                     MacServiceNextStepView(
-                        step: nextStep, simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,
+                        step: nextStep,
+                        simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,
                         isBusy: model.busy, isGuarded: model.hostGuarded, primaryIsDefault: false, inSetup: false, perform: perform,
                     )
                 }
@@ -107,15 +110,15 @@
     /// The explanation, lead action and alternatives for one `NextStep`. The paragraph wraps at any width; the lead action
     /// sits under it at full prominence; alternatives are quiet and wrap onto further lines instead of squeezing it.
     package struct MacServiceNextStepView: View {
-        let step: MacAppPagesPresentation.NextStep
-        let simulateApproval: (() -> Void)?
-        let isBusy: Bool
-        let isGuarded: Bool
+        internal let step: MacAppPagesPresentation.NextStep
+        internal let simulateApproval: (() -> Void)?
+        internal let isBusy: Bool
+        internal let isGuarded: Bool
         /// Return presses the lead action (setup hands Return to Continue once it is enabled).
-        let primaryIsDefault: Bool
+        internal let primaryIsDefault: Bool
         /// Setup keeps its own identifiers for the two controls it shares with the page.
-        let inSetup: Bool
-        let perform: (MacAppPagesPresentation.ServiceAction) -> Void
+        internal let inSetup: Bool
+        internal let perform: (MacAppPagesPresentation.ServiceAction) -> Void
 
         package var body: some View {
             VStack(alignment: .leading, spacing: 10) {
@@ -179,7 +182,7 @@
             let action: MacAppPagesPresentation.ServiceAction
             let inSetup: Bool
 
-            @ViewBuilder func body(content: Content) -> some View {
+            func body(content: Content) -> some View {
                 switch action {
                 case .registerAgain where inSetup:
                     content.wgexControl(.onboarding, "registerBackgroundService", label: MacStrings.registerAgain)

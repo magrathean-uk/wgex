@@ -37,7 +37,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            model.importURLs(try files(70, in: root))
+            try model.importURLs(files(70, in: root))
             #expect(model.importReviews.count == 70)
             #expect(model.importSession.skipped.isEmpty)
         }
@@ -70,7 +70,7 @@
             #expect(model.importErrorMessage != nil)
         }
 
-        @Test func `a missing file is listed as not read`() throws {
+        @Test func `a missing file is listed as not read`() {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
@@ -225,7 +225,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            let task = model.startImport(try files(20, in: root))
+            let task = try model.startImport(files(20, in: root))
             model.cancelImport()
             await task.value
             #expect(model.importReviews.isEmpty && !model.importing && model.importSession.progress == nil)
@@ -235,7 +235,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            let task = model.startImport(try files(5, in: root))
+            let task = try model.startImport(files(5, in: root))
             #expect(model.importSession.isPreparing && model.importReviews.isEmpty)
             await task.value
             #expect(model.importReviews.count == 5 && !model.importSession.isPreparing)
@@ -276,7 +276,9 @@
             #expect(!model.importing && model.importSession.trashOffers.isEmpty)
             #expect(FileManager.default.fileExists(atPath: urls[0].path), "the seam moved nothing; nothing was deleted")
         }
+    }
 
+    private extension MacImportOutcomeTests {
         @Test func `keep file closes without moving anything and a partly added archive is not offered`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
@@ -296,7 +298,7 @@
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
             model.trashItem = { _ in throw CocoaError(.fileWriteNoPermission) }
-            model.importURLs(try files(1, in: root))
+            try model.importURLs(files(1, in: root))
             await model.confirmAllImports()?.value
             model.moveImportSourcesToTrash()
             #expect(model.importSession.trashFailed && model.importSession.trashOffers.count == 1 && model.importing)

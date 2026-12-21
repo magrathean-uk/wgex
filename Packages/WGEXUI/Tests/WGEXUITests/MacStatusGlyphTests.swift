@@ -7,10 +7,10 @@
     @testable import WGEXUI
 
     @MainActor
-    struct MacStatusGlyphTests {
+    private struct MacStatusGlyphTests {
         /// Alpha coverage of the 18 pt template at a backing scale, row by row.
-        static func alpha(_ state: MenuBarIconState, scale: Int) -> [UInt8] {
-            let rep = bitmap(state, scale: scale, ink: .black, background: nil)
+        static func alpha(_ state: MenuBarIconState, scale: Int) throws -> [UInt8] {
+            let rep = try bitmap(state, scale: scale, ink: .black, background: nil)
             var values: [UInt8] = []
             for y in 0 ..< rep.pixelsHigh {
                 for x in 0 ..< rep.pixelsWide {
@@ -21,10 +21,11 @@
         }
 
         /// A preview: the template's coverage tinted with `ink` over `background`, as the menu bar would show it.
-        static func tinted(_ state: MenuBarIconState, scale: Int, ink: NSColor, background: NSColor) -> NSBitmapImageRep {
-            let coverage = bitmap(state, scale: scale, ink: .black, background: nil)
-            let result = bitmap(state, scale: scale, ink: .black, background: background, drawing: false)
-            let back = background.usingColorSpace(.deviceRGB)!, front = ink.usingColorSpace(.deviceRGB)!
+        static func tinted(_ state: MenuBarIconState, scale: Int, ink: NSColor, background: NSColor) throws -> NSBitmapImageRep {
+            let coverage = try bitmap(state, scale: scale, ink: .black, background: nil)
+            let result = try bitmap(state, scale: scale, ink: .black, background: background, drawing: false)
+            let back = try #require(background.usingColorSpace(.deviceRGB))
+            let front = try #require(ink.usingColorSpace(.deviceRGB))
             for y in 0 ..< coverage.pixelsHigh {
                 for x in 0 ..< coverage.pixelsWide {
                     let a = coverage.colorAt(x: x, y: y)?.alphaComponent ?? 0
@@ -40,14 +41,20 @@
         }
 
         /// The template drawn into a bitmap.
-        static func bitmap(_ state: MenuBarIconState, scale: Int, ink _: NSColor, background: NSColor?, drawing: Bool = true) -> NSBitmapImageRep {
+        static func bitmap(
+            _ state: MenuBarIconState,
+            scale: Int,
+            ink _: NSColor,
+            background: NSColor?,
+            drawing: Bool = true,
+        ) throws -> NSBitmapImageRep {
             let points = Int(MacStatusGlyph.side)
-            let rep = NSBitmapImageRep(
+            let rep = try #require(NSBitmapImageRep(
                 bitmapDataPlanes: nil, pixelsWide: points * scale, pixelsHigh: points * scale, bitsPerSample: 8,
                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0,
-            )!
+            ))
             rep.size = NSSize(width: points, height: points)
-            let context = NSGraphicsContext(bitmapImageRep: rep)!
+            let context = try #require(NSGraphicsContext(bitmapImageRep: rep))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = context
             if let background {
@@ -60,9 +67,9 @@
         }
 
         @Test(arguments: [1, 2])
-        func everyStateRendersAtEighteenPointsAndDiffersFromEveryOther(scale: Int) {
+        func `every state renders at eighteen points and differs from every other`(scale: Int) throws {
             let states = MenuBarIconState.allCases
-            let images = states.map { Self.alpha($0, scale: scale) }
+            let images = try states.map { try Self.alpha($0, scale: scale) }
             for (state, pixels) in zip(states, images) {
                 #expect(pixels.count == 18 * 18 * scale * scale)
                 #expect(pixels.contains { $0 > 200 }, "\(state) draws something solid")
@@ -77,7 +84,7 @@
             }
         }
 
-        @Test func imagesAreTemplatesAtEighteenPoints() {
+        @Test func `images are templates at eighteen points`() {
             for state in MenuBarIconState.allCases {
                 let image = MacStatusGlyph.image(for: state)
                 #expect(image.isTemplate)
@@ -85,7 +92,7 @@
             }
         }
 
-        @Test func everyVerdictHasAMarkAndTheListedStatesAreAllReachable() {
+        @Test func `every verdict has A mark and the listed states are all reachable`() {
             let reached = Set(ProtectionVerdict.allCases.map(\.menuBarIcon))
             #expect(reached == Set(MenuBarIconState.allCases))
             #expect(ProtectionVerdict.protected.menuBarIcon == .verified)
@@ -99,7 +106,7 @@
         }
 
         /// Writes the previews the reviewer looks at when WGEX_ICON_PREVIEWS names a directory.
-        @Test func writesPreviewsWhenAsked() throws {
+        @Test func `writes previews when asked`() throws {
             guard let path = ProcessInfo.processInfo.environment["WGEX_ICON_PREVIEWS"] else { return }
             let directory = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -109,7 +116,7 @@
             for (name, ink, background) in appearances {
                 for state in MenuBarIconState.allCases {
                     for scale in [1, 2, 8] {
-                        let rep = Self.tinted(state, scale: scale, ink: ink, background: background)
+                        let rep = try Self.tinted(state, scale: scale, ink: ink, background: background)
                         let data = try #require(rep.representation(using: .png, properties: [:]))
                         try data.write(to: directory.appendingPathComponent("\(state.rawValue)-\(name)-\(scale)x.png"))
                     }

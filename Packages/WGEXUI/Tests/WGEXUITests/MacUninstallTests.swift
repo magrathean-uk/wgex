@@ -11,23 +11,6 @@
     import WGEXTesting
     @testable import WGEXUI
 
-    /// The one ordered log every stub writes to, so a test can judge the sequence across daemon, services and stores.
-    private final nonisolated class UninstallLog: Sendable {
-        private let entries = Mutex<[String]>([])
-
-        func append(_ entry: String) {
-            entries.withLock { $0.append(entry) }
-        }
-
-        var all: [String] {
-            entries.withLock { $0 }
-        }
-
-        func count(_ entry: String) -> Int {
-            all.count(where: { $0 == entry })
-        }
-    }
-
     /// Stub daemon: answers the handshake, records `uninstall` with its authorisation, and reports a held uninstall.
     private actor UninstallDaemon: XPCTransport {
         private let log: UninstallLog
@@ -71,63 +54,6 @@
 
     private nonisolated struct Grant: SecureInstallGrant {
         let externalForm = Data([0xA5, 0x5A])
-    }
-
-    private nonisolated struct VM: SysctlReading {
-        let present: Bool
-        func integer(named _: String) -> Int64? {
-            present ? 1 : 0
-        }
-    }
-
-    private nonisolated struct StubFailure: Error {}
-
-    /// Fails the first `count` calls.
-    private final nonisolated class Countdown: Sendable {
-        private let remaining: Mutex<Int>
-
-        init(_ count: Int) {
-            remaining = Mutex(count)
-        }
-
-        func take() -> Bool {
-            remaining.withLock { value in
-                defer { value = max(0, value - 1) }
-                return value > 0
-            }
-        }
-    }
-
-    /// Recording `SMAppService` stand-in: every call is logged; `register` must never appear.
-    private final nonisolated class ServiceStub: Sendable {
-        let name: String
-        private let log: UninstallLog
-        private let state: Mutex<ServiceState>
-        private let failures: Countdown
-
-        init(_ name: String, log: UninstallLog, state: ServiceState = .enabled, failures: Int = 0) {
-            self.name = name; self.log = log; self.state = Mutex(state); self.failures = Countdown(failures)
-        }
-
-        var operations: ServiceController.Operations {
-            ServiceController.Operations(
-                register: { [self] in log.append("\(name).register"); state.withLock { $0 = .enabled } },
-                unregister: { [self] in
-                    log.append("\(name).unregister")
-                    if failures.take() {
-                        throw StubFailure()
-                    }
-                    state.withLock { $0 = .notRegistered }
-                },
-                status: { [self] in log.append("\(name).status"); return state.withLock { $0 } },
-                openApproval: { [self] in log.append("\(name).openApproval") },
-                plistExists: { true },
-            )
-        }
-
-        func controller(guarded: Bool = false) -> ServiceController {
-            ServiceController(operations: operations, sysctl: VM(present: !guarded), isDebugBuild: true)
-        }
     }
 
     /// Holds the first preference write before it reaches `MacPersistence`, so a test can remove the app data under it.
@@ -533,40 +459,6 @@
             #expect(rig.uninstall.phase != .finished)
             #expect(rig.log.all.isEmpty)
             #expect(await rig.daemon.uninstallAuthorisations.isEmpty)
-        }
-    }
-
-    /// The guard in `ServiceController` stays in front of every `SMAppService` call, the uninstall's included.
-    @MainActor @Suite(.timeLimit(.minutes(1)))
-    private struct ServiceControllerUninstallGuardTests {
-        @Test
-        func `the host guard runs before every ServiceController system operation`() async {
-            let log = UninstallLog()
-            let stub = ServiceStub("service", log: log)
-            let controller = stub.controller(guarded: true)
-            await #expect(throws: ServiceError.hostGuard) { try await controller.unregisterIfRegistered() }
-            await #expect(throws: ServiceError.hostGuard) { try await controller.unregister() }
-            await #expect(throws: ServiceError.hostGuard) { try await controller.register() }
-            await #expect(throws: ServiceError.hostGuard) { try await controller.setLoginItemEnabled(false) }
-            await #expect(throws: ServiceError.hostGuard) { try await controller.setLoginItemEnabled(true) }
-            controller.openApproval()
-            controller.refresh()
-            var states = controller.state.makeAsyncIterator()
-            #expect(await states.next() == .notRegistered)
-            #expect(log.all.isEmpty)
-        }
-
-        @Test
-        func `inside a VM unregisterIfRegistered reads the state and unregisters only a registered service`() async throws {
-            let log = UninstallLog()
-            let registered = ServiceStub("on", log: log).controller()
-            try await registered.unregisterIfRegistered()
-            try await registered.unregisterIfRegistered()
-            #expect(log.all.filter { !$0.hasSuffix(".status") } == ["on.unregister"])
-            let pending = ServiceStub("approval", log: log, state: .requiresApproval).controller()
-            try await pending.unregisterIfRegistered()
-            #expect(log.count("approval.unregister") == 1)
-            #expect(log.all.allSatisfy { !$0.hasSuffix(".register") })
         }
     }
 

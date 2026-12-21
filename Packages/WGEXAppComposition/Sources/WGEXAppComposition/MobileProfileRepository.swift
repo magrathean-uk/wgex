@@ -134,7 +134,11 @@ public final class MobileProfileRepository {
             let kind: SecretID.Kind = reference == profile.secrets.privateKey ? .privateKey : .presharedKey
             plan[reference] = SecretID(profileID: profile.id, kind: kind)
         }
-        var intent = PendingSave(profileID: profile.id, newKeys: plan.values.sorted { $0.account < $1.account }, previous: Self.publicCopy(previous))
+        var intent = PendingSave(
+            profileID: profile.id,
+            newKeys: plan.values.sorted { $0.account < $1.account },
+            previous: Self.publicCopy(previous),
+        )
         try record(intent)
         do {
             try crashPoint?(.intentWritten)
@@ -302,7 +306,9 @@ public final class MobileProfileRepository {
     }
 
     // MARK: Resolution
+}
 
+extension MobileProfileRepository {
     /// The stored document decides. The one this save wrote finishes forward; anything else (the previous revision, or a
     /// newer one) is left as it is and only this save's orphan items go.
     private func resolve(_ intent: PendingSave, in journal: inout Journal, manager: Manager) async throws {
@@ -354,7 +360,7 @@ public final class MobileProfileRepository {
         let held = Set(now.map(Self.references) ?? [])
         let added = Set(intent.saved.map(Self.references) ?? []).subtracting(intent.previous.map(Self.references) ?? [])
         guard held.isDisjoint(with: added) else { return }
-        var failure: (any Error)?
+        var failure: any Error?
         for id in intent.newKeys {
             do { try await keychain.delete(id) }
             catch SecretStoreError.notFound { /* Already gone. */ }
@@ -411,10 +417,12 @@ public final class MobileProfileRepository {
         do { try await manager.remove(id) }
         catch TunnelError.profileNotFound { /* No manager: nothing to remove. */ }
     }
+}
 
+extension MobileProfileRepository {
     private func retire(_ journal: inout Journal) async throws {
         var remaining: [Data] = []
-        var failure: (any Error)?
+        var failure: any Error?
         for reference in journal.retiring {
             do {
                 try await deleteItem(reference)

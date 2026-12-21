@@ -148,8 +148,7 @@
 
         /// Cancels the start in flight and nothing else: never arms, disarms or changes an on-demand rule.
         func cancelOperation() async {
-            guard canCancelOperation else { return }
-            guard await admitsReportedTrial() else { return }
+            guard canCancelOperation, await admitsReportedTrial() else { return }
             await stopForCancel()
         }
     }

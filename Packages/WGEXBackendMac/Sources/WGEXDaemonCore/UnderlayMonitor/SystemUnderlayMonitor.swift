@@ -95,22 +95,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 let names = [v4["PrimaryInterface"], v6["PrimaryInterface"]].compactMap(\.self)
                 let indexes = Dictionary(names.map { ($0, if_nametoindex($0)) }, uniquingKeysWith: { first, _ in first })
                 let services = Set([v4["PrimaryService"], v6["PrimaryService"]].compactMap(\.self))
-                let keys = (SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/DNS" as CFString) as? [String] ?? [])
-                    .filter { SystemConfigurationNotifications.isRelevant($0, ignoring: ownedDNS) }
-                var resolvers: [String] = [], supplementalResolvers: [String] = []
-                for key in keys.sorted() {
-                    let parts = key.split(separator: "/")
-                    guard parts.count == 5 else { continue }
-                    let service = String(parts[3])
-                    let fields = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:]
-                    let interface = ["IPv4", "IPv6"].compactMap { family -> String? in
-                        let entity = SCDynamicStoreCopyValue(store, "State:/Network/Service/\(service)/\(family)" as CFString) as? [String: Any]
-                        return entity?["InterfaceName"] as? String
-                    }.first
-                    let primary = services.contains(service)
-                    let addresses = UnderlayMonitorModel.resolverAddresses(fields, primary: primary, interface: interface)
-                    if primary { resolvers += addresses } else { supplementalResolvers += addresses }
-                }
+                let (resolvers, supplementalResolvers) = UnderlayStoreReader.resolvers(store, services: services, ignoring: ownedDNS)
                 let subnets = UnderlayStoreReader.subnets(store, v4: v4, v6: v6)
                 let snapshot = UnderlayMonitorModel.snapshot(
                     ipv4: v4,
@@ -119,19 +104,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                     resolvers: resolvers,
                     lanSubnets: subnets, supplementalResolvers: supplementalResolvers,
                 )
-                var mtu: UInt16 = 1500
-                var list: UnsafeMutablePointer<ifaddrs>?
-                guard getifaddrs(&list) == 0 else { throw DaemonFailure.hostSystem(errno) }
-                defer { freeifaddrs(list) }
-                var cursor = list
-                while let item = cursor {
-                    defer { cursor = item.pointee.ifa_next }
-                    if names.contains(String(cString: item.pointee.ifa_name)),
-                       item.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), let raw = item.pointee.ifa_data
-                    {
-                        mtu = min(mtu, UInt16(clamping: raw.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu))
-                    }
-                }
+                let mtu = try UnderlayStoreReader.mtu(of: names)
                 return UnderlayEvent(snapshot: snapshot, satisfied: satisfied ?? (snapshot.v4 != nil || snapshot.v6 != nil), mtu: mtu)
             }
         #else
@@ -144,6 +117,50 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
     /// A synchronous cached store, protected because startup and notification reads may overlap.
     private enum UnderlayStoreReader {
         private static let store = Mutex<SCDynamicStore?>(nil)
+        /// The DNS servers of the primary services and, apart, of every other service that publishes any.
+        fileprivate static func resolvers(
+            _ store: SCDynamicStore, services: Set<String>, ignoring ownedDNS: Set<String>,
+        ) -> (primary: [String], supplemental: [String]) {
+            let keys = (SCDynamicStoreCopyKeyList(store, "State:/Network/Service/.*/DNS" as CFString) as? [String] ?? [])
+                .filter { SystemConfigurationNotifications.isRelevant($0, ignoring: ownedDNS) }
+            var resolvers: [String] = [], supplementalResolvers: [String] = []
+            for key in keys.sorted() {
+                let parts = key.split(separator: "/")
+                guard parts.count == 5 else { continue }
+                let service = String(parts[3])
+                let fields = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any] ?? [:]
+                let interface = ["IPv4", "IPv6"].compactMap { family -> String? in
+                    let entity = SCDynamicStoreCopyValue(
+                        store,
+                        "State:/Network/Service/\(service)/\(family)" as CFString,
+                    ) as? [String: Any]
+                    return entity?["InterfaceName"] as? String
+                }.first
+                let primary = services.contains(service)
+                let addresses = UnderlayMonitorModel.resolverAddresses(fields, primary: primary, interface: interface)
+                if primary { resolvers += addresses } else { supplementalResolvers += addresses }
+            }
+            return (resolvers, supplementalResolvers)
+        }
+
+        /// The smallest MTU among the named interfaces, 1500 when none is found.
+        fileprivate static func mtu(of names: [String]) throws -> UInt16 {
+            var mtu: UInt16 = 1500
+            var list: UnsafeMutablePointer<ifaddrs>?
+            guard getifaddrs(&list) == 0 else { throw DaemonFailure.hostSystem(errno) }
+            defer { freeifaddrs(list) }
+            var cursor = list
+            while let item = cursor {
+                defer { cursor = item.pointee.ifa_next }
+                if names.contains(String(cString: item.pointee.ifa_name)),
+                   item.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_LINK), let raw = item.pointee.ifa_data
+                {
+                    mtu = min(mtu, UInt16(clamping: raw.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu))
+                }
+            }
+            return mtu
+        }
+
         fileprivate static func primary(_ store: SCDynamicStore, family: String) -> [String: String] {
             let fields = SCDynamicStoreCopyValue(store, "State:/Network/Global/\(family)" as CFString) as? [String: Any] ?? [:]
             var primary: [String: String] = ["PrimaryInterface", "PrimaryService", "Router"].reduce(into: [:]) { result, key in

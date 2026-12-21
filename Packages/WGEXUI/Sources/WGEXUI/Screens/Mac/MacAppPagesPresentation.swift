@@ -92,55 +92,54 @@
         package static func nextStep(
             state: ServiceState, running: Bool, install: SecureInstallState, updateAvailable: Bool, needsRegistration: Bool,
         ) -> NextStep {
-            let step: ServiceStep
-            if needsRegistration {
-                step = .registrationNeeded
-            } else if state == .requiresApproval {
-                step = .approvalPending
-            } else if case .needsAttention = install {
-                step = .installAttention
-            } else if state == .enabled, !running {
-                step = .starting
-            } else if updateAvailable {
-                step = .updatePending
-            } else if state == .enabled {
-                step = .ready
-            } else {
-                // Not registered or not found without a failed registration: the first registration is still to run or running.
-                step = .registering
-            }
+            let step = serviceStep(
+                state: state, running: running, install: install, updateAvailable: updateAvailable, needsRegistration: needsRegistration,
+            )
             let verify: ServiceAction? = install.actionTitle.map { .verifyInstall(title: $0) }
-            let primary: ServiceAction?
-            let message: String
-            switch step {
-            case .registrationNeeded:
-                primary = .registerAgain
-                message = MacStrings.nextStepRegistrationNeeded
-            case .approvalPending:
-                primary = .openSettings
-                message = MacStrings.nextStepApprovalPending
-            case .starting:
-                primary = nil
-                message = MacStrings.nextStepStarting
-            case .installAttention:
-                primary = verify
-                message = install.detail
-            case .updatePending:
-                primary = .finishUpdate
-                message = MacStrings.nextStepUpdatePending
-            case .registering:
-                primary = nil
-                message = MacStrings.nextStepRegistering
-            case .ready:
-                primary = nil
-                message = MacStrings.nextStepReady
-            }
+            let (primary, message) = lead(for: step, verify: verify, install: install)
             // Every control stays reachable: whatever does not lead moves to the quieter group.
             var candidates: [ServiceAction] = [.openSettings, .registerAgain]
             if let verify { candidates.append(verify) }
             if updateAvailable { candidates.append(.finishUpdate) }
             let alternatives = candidates.filter { $0 != primary }
             return NextStep(step: step, message: message, primary: primary, alternatives: alternatives)
+        }
+
+        /// The one step the service page leads with, in order of what blocks the tunnel first.
+        private static func serviceStep(
+            state: ServiceState, running: Bool, install: SecureInstallState, updateAvailable: Bool, needsRegistration: Bool,
+        ) -> ServiceStep {
+            if needsRegistration {
+                .registrationNeeded
+            } else if state == .requiresApproval {
+                .approvalPending
+            } else if case .needsAttention = install {
+                .installAttention
+            } else if state == .enabled, !running {
+                .starting
+            } else if updateAvailable {
+                .updatePending
+            } else if state == .enabled {
+                .ready
+            } else {
+                // Not registered or not found without a failed registration: the first registration is still to run or running.
+                .registering
+            }
+        }
+
+        /// The lead action and the sentence for a step.
+        private static func lead(
+            for step: ServiceStep, verify: ServiceAction?, install: SecureInstallState,
+        ) -> (primary: ServiceAction?, message: String) {
+            switch step {
+            case .registrationNeeded: (.registerAgain, MacStrings.nextStepRegistrationNeeded)
+            case .approvalPending: (.openSettings, MacStrings.nextStepApprovalPending)
+            case .starting: (nil, MacStrings.nextStepStarting)
+            case .installAttention: (verify, install.detail)
+            case .updatePending: (.finishUpdate, MacStrings.nextStepUpdatePending)
+            case .registering: (nil, MacStrings.nextStepRegistering)
+            case .ready: (nil, MacStrings.nextStepReady)
+            }
         }
 
         /// What Register Again does: a first registration when nothing is registered, otherwise unregister and register.

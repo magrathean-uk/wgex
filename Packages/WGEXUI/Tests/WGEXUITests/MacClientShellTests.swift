@@ -320,13 +320,14 @@
         private var start: CheckedContinuation<Data, any Error>?
         private var lateStart = false
         private var lateStartID: UUID?
-            var activeProfile: UUID? { active }
+        var activeProfile: UUID? { active }
         func delayStartUntilReleased() { lateStart = true }
         func releaseLateStart() throws {
             active = lateStartID
             try start?.resume(returning: WireCodec.encode(Reply.started(Generation(rawValue: 2))))
             start = nil
         }
+
         private(set) var requests: [Request] = []
         init(active: UUID? = nil) {
             self.active = active
@@ -355,7 +356,8 @@
             }
             sequence += 1
             status.sequence = sequence; status.activeProfileID = active; status.operationInFlight = pending
-            status.measuredAt = Date().addingTimeInterval(-measurementAge); status.measuredAtContinuous = ShellClock.continuous - measurementAge
+            status.measuredAt = Date().addingTimeInterval(-measurementAge); status.measuredAtContinuous = ShellClock
+                .continuous - measurementAge
             status.policyEnforcing = active != nil
             status.verifiedAt = verifiedAt
             status.verifiedAtContinuous = verifiedAtContinuous

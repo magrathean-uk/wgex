@@ -96,7 +96,7 @@ private struct TrialGuardClientTests {
     }
 
     @Test
-    func `the unregister lease is never asked of a daemon this client is not connected to`() async throws {
+    func `the unregister lease is never asked of a daemon this client is not connected to`() async {
         let (_, _, transport, client) = clientFixture()
         await #expect(throws: DaemonError.disconnected) { try await client.quiesceForUnregister() }
         #expect(await transport.connectionAttempts == 0)

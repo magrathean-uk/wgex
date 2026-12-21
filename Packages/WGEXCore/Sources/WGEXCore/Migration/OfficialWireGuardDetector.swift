@@ -13,7 +13,7 @@ public enum OfficialWireGuardIdentity {
 
     /// Exact match on the list's `(com.wireguard.macos)`, the list's `[VPN:com.wireguard.macos]` tag, or the show block's
     /// `NEProviderBundleIdentifier`. Any one is enough, so a half-read service is still treated as official. A prefix match
-    /// would also catch look-alikes.
+    /// would also catch similar-looking identifiers.
     public static func isOfficialMac(_ service: NCService) -> Bool {
         service.kind == .vpn
             && (service.appBundleID == macAppBundleID || service.listTag == macAppBundleID

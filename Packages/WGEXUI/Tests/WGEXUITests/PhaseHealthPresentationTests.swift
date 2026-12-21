@@ -270,7 +270,9 @@ private struct PhaseHealthPresentationTests {
         #expect(missing.first { $0.id == "lastHandshake" }?.value == MacStrings.unavailable)
         #expect(missing.first { $0.id == "peer.0.address" }?.value == MacStrings.unavailable)
     }
+}
 
+private extension PhaseHealthPresentationTests {
     @Test func `ages rates and totals share one set of compact units`() {
         let past = now.addingTimeInterval(-90)
         #expect(UIFormat.ago(past, now: now) == "1 min ago")

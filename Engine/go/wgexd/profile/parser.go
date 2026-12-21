@@ -296,7 +296,6 @@ func (p *parser) scan() error {
 }
 
 var ignoredInterfaceKeys = map[string]bool{"table": true, "fwmark": true, "saveconfig": true, "preup": true, "postup": true, "predown": true, "postdown": true}
-var hookKeys = map[string]bool{"preup": true, "postup": true, "predown": true, "postdown": true}
 
 // amneziaKeys maps lower-case AmneziaWG keys (including S3/S4, I1-I5, J1-J3, ITime) to their canonical spelling.
 var amneziaKeys = func() map[string]string {

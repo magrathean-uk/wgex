@@ -54,7 +54,7 @@ private struct CLIWordingTests {
     }
 
     @Test
-    func `status explains that a trial deadline counts awake time`() async throws {
+    func `status explains that a trial deadline counts awake time`() async {
         let (service, _, _, client) = clientFixture()
         var status = TunnelStatus.idle
         status.cutover = .armed(deadline: Date(timeIntervalSince1970: 1_700_000_600))

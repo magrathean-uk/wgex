@@ -280,7 +280,7 @@
     }
 
     /// Saved rows, keys, protection words and the source checks.
-    extension MacTunnelPageTests {
+    private extension MacTunnelPageTests {
         @Test private func `saved rows omit what is not configured`() throws {
             var bare = try home()
             bare.interface.addresses = try [IPAddressRange("10.8.0.2/32")]

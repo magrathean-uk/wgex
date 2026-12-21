@@ -126,7 +126,9 @@ for manifest in ${manifests[@]+"${manifests[@]}"}; do
   # At most WGEX_JOBS manifests compile at once (bash 3.2 has no wait -n).
   while (($(jobs -rp | wc -l) >= WGEX_JOBS)); do sleep 0.1; done
   (
-    if swift package --package-path "$dir" --scratch-path "$work/scratch-$i" dump-package >"$work/$i.json" 2>"$work/$i.err"; then
+    # WGEX_SWIFTPM_SANDBOX_FLAGS (Config/Scripts/lib.sh) is --disable-sandbox only inside an outer sandbox, where
+    # manifest evaluation's own sandbox-exec cannot nest; on a normal host it is empty and manifests stay sandboxed.
+    if swift package ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path "$dir" --scratch-path "$work/scratch-$i" dump-package >"$work/$i.json" 2>"$work/$i.err"; then
       : >"$work/$i.ok"
     fi
   ) &

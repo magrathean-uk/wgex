@@ -21,14 +21,14 @@ private struct KillSwitchControllerTests {
     func `a failure state is called blocked only when the packet filter blocks`() async throws {
         let off = try await harness { $0.protection.killSwitch = false }
         _ = try await off.start()
-        await off.controller.transition(.reasserting(await off.controller.generation, reason: .pathChanged), protection: .blocked)
+        await off.controller.transition(.reasserting(off.controller.generation, reason: .pathChanged), protection: .blocked)
         #expect(await off.controller.status.protection == .unprotected)
         #expect(await off.controller.policyBlocksTraffic == false)
         await off.controller.cancelBackgroundWork()
 
         let on = try await harness { $0.protection.killSwitch = true }
         _ = try await on.start()
-        await on.controller.transition(.reasserting(await on.controller.generation, reason: .pathChanged), protection: .blocked)
+        await on.controller.transition(.reasserting(on.controller.generation, reason: .pathChanged), protection: .blocked)
         #expect(await on.controller.status.protection == .blocked)
         #expect(await on.controller.policyBlocksTraffic)
         await on.controller.cancelBackgroundWork()
@@ -62,7 +62,7 @@ private struct KillSwitchControllerTests {
     func `a kill-switch-off tunnel that is still reconnecting keeps its failure text`() async throws {
         let rig = try await harness { $0.protection.killSwitch = false }
         _ = try await rig.start()
-        await rig.controller.transition(.reasserting(await rig.controller.generation, reason: .pathChanged), protection: .blocked)
+        await rig.controller.transition(.reasserting(rig.controller.generation, reason: .pathChanged), protection: .blocked)
         #expect(await rig.controller.failurePolicy == .error)
         #expect(await rig.controller.givesUpBlocking == false)
         await rig.controller.cancelBackgroundWork()
@@ -119,7 +119,7 @@ private struct KillSwitchControllerTests {
         #expect(await rig.ports.modifiers.last?.captiveWindow != nil)
         #expect(await rig.ports.modifiers.last?.lockdown == false)
         guard case .captiveWindow = await rig.controller.status.protection else {
-            Issue.record("Expected the captive window protection, got \(await rig.controller.status.protection)"); return
+            await Issue.record("Expected the captive window protection, got \(rig.controller.status.protection)"); return
         }
         _ = generation
         await rig.controller.cancelBackgroundWork()

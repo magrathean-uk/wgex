@@ -96,7 +96,7 @@
             let retry: Bool
             let title: String
 
-            @ViewBuilder func body(content: Content) -> some View {
+            func body(content: Content) -> some View {
                 if retry {
                     content.wgexControl(.service, "uninstallRetry", label: title)
                 } else {

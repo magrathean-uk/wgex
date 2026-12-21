@@ -27,21 +27,21 @@
                 if let profile = model.profiles.first(where: { $0.id == profileID }) {
                     // Built from model changes only. Ages and countdowns tick inside their own small views.
                     content(profile)
-                    .navigationTitle(profile.name)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button(PlatformStrings.edit) { edit(profile) }
-                                .disabled(model.isBusy)
-                                .accessibilityIdentifier("wgex.tunnel.edit")
+                        .navigationTitle(profile.name)
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button(PlatformStrings.edit) { edit(profile) }
+                                    .disabled(model.isBusy)
+                                    .accessibilityIdentifier("wgex.tunnel.edit")
+                            }
                         }
-                    }
-                    // The same named decision as the list's swipe and editing routes.
-                    .iosDeleteDecision(model: model, request: $deletion) {
-                        if !model.profiles.contains(where: { $0.id == profileID }) {
-                            dismiss()
+                        // The same named decision as the list's swipe and editing routes.
+                        .iosDeleteDecision(model: model, request: $deletion) {
+                            if !model.profiles.contains(where: { $0.id == profileID }) {
+                                dismiss()
+                            }
                         }
-                    }
                 } else if model.profiles.isEmpty {
                     ContentUnavailableView(
                         MacStrings.noTunnelsTitle,
@@ -149,16 +149,25 @@
         @ViewBuilder private func rowView(_ row: TunnelPageRow, profile: TunnelProfile, page: IOSTunnelPagePresentation) -> some View {
             switch row.link {
             case .routes:
-                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
-                    .buttonStyle(.plain)
-                    .contextMenu { copyButton(row) }
+                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { IOSRowLinkLabel { labelled(
+                    row,
+                    page: page,
+                ) } }
+                .buttonStyle(.plain)
+                .contextMenu { copyButton(row) }
             case .exclusions:
-                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
-                    .buttonStyle(.plain)
-                    .contextMenu { copyButton(row) }
+                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { IOSRowLinkLabel { labelled(
+                    row,
+                    page: page,
+                ) } }
+                .buttonStyle(.plain)
+                .contextMenu { copyButton(row) }
             case .protectionPage:
-                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
-                    .buttonStyle(.plain)
+                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { IOSRowLinkLabel { labelled(
+                    row,
+                    page: page,
+                ) } }
+                .buttonStyle(.plain)
             case .onDemand:
                 NavigationLink {
                     IOSOnDemandPage(profile: profile) { edit(profile) }

@@ -35,7 +35,13 @@
 
         // MARK: Copy
 
-        @Test func `page copy is exactly the SPEC wording`() {
+        private func expectCopy(_ expected: [(String, String)]) {
+            for (actual, wanted) in expected {
+                #expect(actual == wanted)
+            }
+        }
+
+        @Test func `general and protection copy is exactly the SPEC wording`() {
             let expected: [(String, String)] = [
                 // General
                 (MacStrings.selectedTunnel, "Selected tunnel"),
@@ -47,8 +53,14 @@
                 (MacStrings.quittingDoesNotDisconnectTheTunnel, "Quitting WGEX does not deactivate the tunnel."),
                 // Protection
                 (MacStrings.killSwitch, "Kill switch"),
-                (MacStrings.killSwitchNote, "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network."),
-                (MacStrings.killSwitchLocalNetworkWarning, "Printers, NAS and other local devices will be unreachable while this tunnel is active."),
+                (
+                    MacStrings.killSwitchNote,
+                    "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network.",
+                ),
+                (
+                    MacStrings.killSwitchLocalNetworkWarning,
+                    "Printers, NAS and other local devices will be unreachable while this tunnel is active.",
+                ),
                 (MacStrings.signInWindowWarning, "Your traffic is not protected until the window ends. Use it only to sign in."),
                 (MacStrings.text2Minutes, "2 minutes"),
                 (MacStrings.lockdown, "Lockdown"),
@@ -61,6 +73,12 @@
                 (MacStrings.limitSignInWindow, "During a sign-in window, traffic is unprotected."),
                 (MacStrings.limitLocalNetwork, "IPv4 outside split routes, allowed LAN traffic and exclusions go direct."),
                 (MacStrings.limitBeforeUnlock, "Before the disk is unlocked at start-up, WGEX is not running."),
+            ]
+            expectCopy(expected)
+        }
+
+        @Test func `service, log and about copy is exactly the SPEC wording`() {
+            let expected: [(String, String)] = [
                 // Background Service
                 (MacStrings.serviceFact, "Service"),
                 (MacStrings.allowedInSystemSettings, "Allowed in System Settings"),
@@ -89,9 +107,7 @@
                 (MacStrings.mitLicence, "MIT licence"),
                 (MacStrings.acknowledgementsCouldNotBeLoaded, "Acknowledgements could not be loaded."),
             ]
-            for (actual, wanted) in expected {
-                #expect(actual == wanted)
-            }
+            expectCopy(expected)
             #expect(MacStrings.wireGuardTrademarkDisclaimer.hasPrefix("WireGuard is a registered trademark of Jason A. Donenfeld."))
         }
 
