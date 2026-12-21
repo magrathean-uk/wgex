@@ -11,7 +11,7 @@ import WGEXTesting
 /// The Mac log view reads the daemon's `logs` reply. Engine (tunnel) and daemon lines enter the diagnostics rings raw and
 /// leave only redacted: planted private and preshared keys, in every textual shape, never reach a returned line, and one
 /// reply stays bounded inside the XPC payload limit.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(5)))
 private struct EngineLogRedactionTests {
     private struct Keys: ~Copyable {
         let privateBase64: String

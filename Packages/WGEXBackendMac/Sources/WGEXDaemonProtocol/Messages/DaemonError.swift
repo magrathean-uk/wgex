@@ -19,6 +19,9 @@ public enum DaemonError: Error, Codable, Sendable, Hashable {
     case secretsUnavailable
     /// The daemon build is older than the recorded floor.
     case downgradeDetected
+    /// The app is older than the daemon, or than the daemon's minimum app build: update the app. Distinct from
+    /// ``downgradeDetected``, which is a daemon below the trusted floor. Additive Codable case; protocol version 11.
+    case appTooOld
     /// The app bundle is writable by a non-root user.
     case secureInstallRequired
     /// Protection cannot be verified.

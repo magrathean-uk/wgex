@@ -10,8 +10,9 @@ public struct Envelope: Codable, Sendable, Hashable {
     /// the ADR-030 on-demand requests, the Wi-Fi report and its request event, and on-demand status; version 9 adds the
     /// self-test request and its reply; version 10 adds the wg-quick hook consent requests (``Request/setHooksConsent(profileID:hash:)``,
     /// ``Request/hooksConsent(profileID:)``) and
-    /// ``Reply/hooksConsent(_:)``. App and daemon must agree: an envelope of another version is refused.
-    public static let currentProtocolVersion = 10
+    /// ``Reply/hooksConsent(_:)``; version 11 adds ``DaemonError/appTooOld``, so an app older than the daemon is told apart from a
+    /// daemon below the trusted floor. App and daemon must agree: an envelope of another version is refused.
+    public static let currentProtocolVersion = 11
 
     /// Wire protocol version.
     public var protocolVersion: Int

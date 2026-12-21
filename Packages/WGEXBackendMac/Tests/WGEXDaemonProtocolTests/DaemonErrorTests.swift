@@ -16,7 +16,7 @@ private struct DaemonErrorTests {
         .cutoverArmed(deadline: Date(timeIntervalSince1970: 1_800_000_000), trial: UUID()), .cutoverTrialChanged,
         .tunnel(.anotherTunnelActive),
         .tunnel(.invalidConfiguration(.invalidProfile)), .tunnel(.invalidConfiguration(.statisticsInterval)), .tunnel(.engine(code: -9)),
-        .downgradeDetected,
+        .downgradeDetected, .appTooOld,
         .secureInstallRequired,
         .protectionUnknown(reason: "Verification pending"),
     ])

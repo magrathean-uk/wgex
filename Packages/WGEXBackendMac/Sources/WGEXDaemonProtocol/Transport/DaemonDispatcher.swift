@@ -218,7 +218,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         guard case let .hello(_, build) = request else { return nil }
         guard build >= hello.minimumClientBuild, build >= hello.daemonBuild else {
             connections[connectionID]?.clientBuild = nil
-            throw DaemonError.downgradeDetected
+            throw DaemonError.appTooOld
         }
         connections[connectionID]?.clientBuild = build
         return .hello(hello)

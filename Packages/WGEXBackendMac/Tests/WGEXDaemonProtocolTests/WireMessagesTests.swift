@@ -52,7 +52,7 @@ private struct WireMessagesTests {
 
     @Test
     func `protocol seven refuses the previous protocol six envelope`() {
-        #expect(Envelope.currentProtocolVersion == 10)
+        #expect(Envelope.currentProtocolVersion == 11)
         var previous = Envelope(body: .status)
         previous.protocolVersion = 6
         #expect(throws: DaemonError.unsupportedProtocolVersion(6)) { _ = try Envelope.decode(previous.encoded()) }

@@ -112,3 +112,36 @@ private struct StatusCLITests {
         await client.disconnect()
     }
 }
+
+/// `wgex status` reports exclusions from the same daemon fields the app's Exclusions list reads.
+@Suite(.timeLimit(.minutes(1)))
+private struct StatusExclusionCLITests {
+    @Test
+    func `the JSON and the text carry not applied, held and unresolved exclusions`() async throws {
+        let (_, _, transport, client) = clientFixture()
+        var status = TunnelStatus.idle
+        status.unsupportedExclusionPorts = ["tcp/8080"]
+        status.forceAllIgnoredExclusions = ["192.0.2.0/24"]
+        status.unsupportedIPv6ExclusionPorts = ["udp/53"]
+        status.unresolvedExclusions = ["host.example"]
+        await transport.override(.statusTelemetry(StatusTelemetry(status: status)), for: .status)
+        let cli = WGEXCLICore(client: client, service: StatusCLIService())
+        let exclusions = try #require(await jsonFields(cli.run(["status", "--json"]))["exclusions"] as? [String: [String]])
+        #expect(Set(exclusions["notApplied"] ?? []) == ["192.0.2.0/24", "tcp/8080"])
+        #expect(exclusions["heldToIPv4"] == ["udp/53"])
+        #expect(exclusions["unresolved"] == ["host.example"])
+        let text = await cli.run(["status"]).output
+        #expect(text.contains("exclusions held to IPv4: udp/53\n"))
+        #expect(text.contains("exclusions not resolved, stays in the tunnel: host.example\n"))
+        await client.disconnect()
+    }
+
+    @Test
+    func `a clean status has empty exclusion lists and no exclusion text`() async throws {
+        let (cli, client) = await statusRig(uninstall: nil)
+        let exclusions = try #require(await jsonFields(cli.run(["status", "--json"]))["exclusions"] as? [String: [String]])
+        #expect(exclusions.values.allSatisfy(\.isEmpty) && exclusions.count == 3)
+        #expect(await !cli.run(["status"]).output.contains("exclusions"))
+        await client.disconnect()
+    }
+}

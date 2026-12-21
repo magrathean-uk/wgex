@@ -209,6 +209,7 @@ private extension DaemonFailureGoldenTests {
         ),
         .init(.secretsUnavailable, 6, .secretsUnavailable, .secretsUnavailable, "secretsUnavailable", 3, "UnknownError", "withheld"),
         .init(.downgradeDetected, 7, .downgradeDetected, .backendUnavailable, "downgradeDetected", 4, "UnknownError", "withheld"),
+        .init(.appTooOld, 20, .appTooOld, .backendUnavailable, "appTooOld", 4, "UnknownError", "withheld"),
         .init(.secureInstallRequired, 8, .secureInstallRequired, .permissionDenied, "secureInstallRequired", 4, "UnknownError", "withheld"),
         .init(
             .protectionUnknown,

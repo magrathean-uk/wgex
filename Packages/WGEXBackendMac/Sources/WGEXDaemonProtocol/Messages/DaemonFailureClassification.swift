@@ -15,6 +15,7 @@ public extension DaemonFailure {
         case .profileNotFound: .profileNotFound
         case .secretsUnavailable: .secretsUnavailable
         case .downgradeDetected: .downgradeDetected
+        case .appTooOld: .appTooOld
         case .secureInstallRequired: .secureInstallRequired
         case let .protectionUnknown(reason):
             switch reason {

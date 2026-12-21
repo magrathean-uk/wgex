@@ -47,11 +47,14 @@
             }
         }
 
+        // Exhaustive wire taxonomy, as the former CLI classifier.
+        // swiftlint:disable:next cyclomatic_complexity
         private static func daemon(_ error: DaemonError) -> MacErrorCopy {
             switch error {
             case .malformedMessage, .messageTooLarge, .unsupportedProtocolVersion, .handshakeRequired: MacErrorCopy(.protocolMismatch)
             case .notAuthorised, .unauthorised: MacErrorCopy(.permission)
             case .downgradeDetected: MacErrorCopy(.downgrade)
+            case .appTooOld: MacErrorCopy(.appTooOld)
             case .secureInstallRequired: MacErrorCopy(.secureRequired)
             case let .protectionUnknown(reason):
                 if let reason = DaemonProtectionReason(rawValue: reason) {

@@ -16,13 +16,34 @@ package extension WGEXCLICore {
         let assessment = assessment(status)
         return [
             "standing": assessment.standing.rawValue, "stateWord": assessment.stateWord, "headline": assessment.headline,
-            "nextAction": assessment.nextAction.rawValue,
+            "nextAction": assessment.nextAction.rawValue, "exclusions": exclusionFields(status),
         ]
+    }
+
+    /// The exclusions the daemon reports it does not fully apply, from the same status fields the app's Exclusions list reads.
+    /// The CLI holds no profile, so it cannot list the applied ones; an exclusion absent from every list is applied.
+    static func exclusionFields(_ status: TunnelStatus) -> [String: Any] {
+        [
+            "notApplied": status.forceAllIgnoredExclusions + status.unsupportedExclusionPorts,
+            "heldToIPv4": status.unsupportedIPv6ExclusionPorts,
+            "unresolved": status.unresolvedExclusions,
+        ]
+    }
+
+    /// One line per non-empty group; nothing when every exclusion is applied.
+    static func exclusionText(_ status: TunnelStatus) -> String {
+        let groups: [(String, [String])] = [
+            ("not applied", status.forceAllIgnoredExclusions + status.unsupportedExclusionPorts),
+            ("held to IPv4", status.unsupportedIPv6ExclusionPorts),
+            ("not resolved, stays in the tunnel", status.unresolvedExclusions),
+        ]
+        return groups.filter { !$0.1.isEmpty }.map { "exclusions \($0.0): \($0.1.joined(separator: ", "))\n" }.joined()
     }
 
     static func assessmentText(_ status: TunnelStatus) -> String {
         let assessment = assessment(status)
         return "status: \(assessment.stateWord)\nnext: \(assessment.nextAction.title) (\(command(for: assessment.nextAction)))\n"
+            + exclusionText(status)
     }
 
     /// Where the app's action lives on the command line.

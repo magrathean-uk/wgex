@@ -43,7 +43,7 @@ private struct OnDemandDispatcherTests {
         for kind in [RequestKind.armOnDemand, .disarmOnDemand, .reportWiFiNetwork] {
             #expect(AuthorisationTable.rules[kind] != nil)
         }
-        #expect(Envelope.currentProtocolVersion == 10)
+        #expect(Envelope.currentProtocolVersion == 11)
     }
 
     @Test

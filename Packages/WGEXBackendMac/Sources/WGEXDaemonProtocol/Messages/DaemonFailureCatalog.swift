@@ -40,6 +40,7 @@ public extension DaemonFailure {
         .profileNotFound: .init(.profileNotFound(UUID()), .profileNotFound(UUID()), "profileNotFound", 11, "UnknownError", "withheld"),
         .secretsUnavailable: .init(.secretsUnavailable, .secretsUnavailable, "secretsUnavailable", 3, "UnknownError", "withheld"),
         .downgradeDetected: .init(.downgradeDetected, .backendUnavailable, "downgradeDetected", 4, "UnknownError", "withheld"),
+        .appTooOld: .init(.appTooOld, .backendUnavailable, "appTooOld", 4, "UnknownError", "withheld"),
         .secureInstallRequired: .init(.secureInstallRequired, .permissionDenied, "secureInstallRequired", 4, "UnknownError", "withheld"),
         .protectionUnknown: .init(
             .protectionUnknown(reason: "protectionUnknown"),

@@ -121,11 +121,11 @@ public nonisolated extension MacStrings {
     /// Action for the appTooOld workflow outcome.
     static let appTooOldAction = "Update the app to the current version."
     /// Title for the downgrade workflow outcome.
-    static let downgradeTitle = "App and service versions differ"
+    static let downgradeTitle = "Older service refused"
     /// Consequence for the downgrade workflow outcome.
-    static let downgradeConsequence = "The app or the background service is older than the other, so they refused to connect."
+    static let downgradeConsequence = "The background service is older than the trusted version."
     /// Action for the downgrade workflow outcome.
-    static let downgradeAction = "Install the latest WGEX; it updates the app and the service together."
+    static let downgradeAction = "Install the current service from Settings → Service."
     /// Title for the secureRequired workflow outcome.
     static let secureRequiredTitle = "Secure install needed"
     /// Consequence for the secureRequired workflow outcome.

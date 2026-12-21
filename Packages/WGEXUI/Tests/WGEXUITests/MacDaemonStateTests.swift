@@ -68,6 +68,13 @@
             model.receiveConnection(.disconnected(lastError: "downgradeDetected"))
             #expect(model.downgradeDetected)
             #expect(model.operationMessage == UserStrings.downgradeDetected)
+            #expect(!model.appTooOld)
+            // An app refused as too old is told to update the app, not to install the service.
+            model.receiveConnection(.disconnected(lastError: "appTooOld"))
+            #expect(model.appTooOld)
+            #expect(model.operationMessage == MacErrorCopy(.appTooOld).message)
+            model.receiveConnection(.connected(daemonBuild: 43))
+            #expect(!model.appTooOld)
         }
 
         /// A request refused because the connection was refused for its version reaches the shell as `backendUnavailable`; the
