@@ -59,6 +59,7 @@ check-full $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py full/fuzz env WGEX_FUZZ_SECONDS=60 just test fuzz
     python3 -I Config/Scripts/timed-step.py full/lab-scripts just lab-scripts-test
     python3 -I Config/Scripts/timed-step.py full/docs-tests just docs-test
+    python3 -I Config/Scripts/timed-step.py full/device-scripts just device-test
     python3 -I Config/Scripts/timed-step.py full/lab-compile just lab-compile
     python3 -I Config/Scripts/timed-step.py full/backend-mac-lab env WGEX_LAB_BUILD=1 just test WGEXBackendMac
     python3 -I Config/Scripts/timed-step.py full/profile-store-lab env WGEX_LAB_BUILD=1 just test WGEXProfileStore
@@ -133,9 +134,18 @@ sim-prune *args:
 check-entitlements configuration="debug":
     bash Tools/lint/check-entitlements.sh --configuration {{configuration}}
 
-# Device integration tests [P1-05]
+# Per-device acceptance is a manual sitting with a device in hand, not a test: see `just device` and docs/acceptance/iphone-ipad.md
 test-device *args:
-    @echo "not implemented yet: see plan ticket P1-05" >&2; exit 2
+    @echo "test-device is not a gate. Per-device acceptance for iPhone and iPad: just device check|build|list|install|record (docs/acceptance/iphone-ipad.md)" >&2; exit 2
+
+# Per-device acceptance for iPhone and iPad: check, build, list, install, record; --dry-run prints the commands. Never part of a gate.
+[positional-arguments]
+device *args:
+    bash Tools/device/device.sh "$@"
+
+# `just device` regressions: refusals, arguments, record resume; no device, no Xcode
+device-test:
+    bash Tools/device/tests/run.sh
 
 # Lab guest control (Tart). Every subcommand runs through Tools/lab/tart/lab.sh:
 # lab up                     restore approved, boot, verify guarded SSH

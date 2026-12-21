@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "notice": "SYNTHETIC DATA ONLY. This record holds results and one-line notes, never tunnel keys, endpoints, addresses or other private data.",
+  "sections": {
+    "A": "Install and first run",
+    "B": "Getting tunnels in",
+    "C": "Running a tunnel",
+    "D": "Logs and removal"
+  },
+  "steps": [
+    {"id": "A1", "title": "Install the development build", "needs": [], "look": "The app opens and the icon is the WGEX icon."},
+    {"id": "A2", "title": "First launch", "needs": [], "look": "Welcome pages read correctly; Settings > About matches the printed version and build."},
+    {"id": "A3", "title": "Migration from the official WireGuard app (guided)", "needs": ["official-wireguard-app"], "look": "Tunnels are added only; nothing connects early; the cleanup alert and the way back work."},
+    {"id": "B1", "title": "Import by file", "needs": [], "look": "Review opens, tunnel saves, VPN permission notice shows before iOS asks."},
+    {"id": "B2", "title": "Import a ZIP", "needs": [], "look": "Both tunnels listed; only ticked ones are added."},
+    {"id": "B3", "title": "Import with \"Open in\"", "needs": [], "look": "WGEX is offered for .conf and .zip and opens on the review."},
+    {"id": "B4", "title": "Import by QR code", "needs": ["second-device"], "look": "A scanned code opens the review; refused camera access is explained."},
+    {"id": "B5", "title": "Paste Configuration", "needs": [], "look": "Pasted text opens the review."},
+    {"id": "B6", "title": "Create a tunnel from scratch", "needs": ["wireguard-server"], "look": "Keypair is generated, the private key is never shown, the tunnel saves."},
+    {"id": "B7", "title": "Export all tunnels and import the archive", "needs": [], "look": "The zip is saved to Files and re-imports."},
+    {"id": "B8", "title": "Export one tunnel", "needs": [], "after": "per-tunnel export lands", "look": "Not in this build."},
+    {"id": "B9", "title": "Show a tunnel as a QR code", "needs": ["second-device"], "after": "QR display lands", "look": "Not in this build."},
+    {"id": "C1", "title": "Start, traffic and handshake", "needs": ["wireguard-server"], "look": "Active; handshake age resets; data totals rise."},
+    {"id": "C2", "title": "Stop from the app", "needs": ["wireguard-server"], "look": "Inactive; VPN indicator gone; connectivity normal."},
+    {"id": "C3", "title": "Start and stop from the Settings app", "needs": ["wireguard-server"], "look": "WGEX follows Settings both ways."},
+    {"id": "C4", "title": "Edit while active", "needs": ["wireguard-server"], "look": "Changes apply to the running tunnel; a failed edit keeps the old settings."},
+    {"id": "C5", "title": "On-demand on Wi-Fi", "needs": ["wireguard-server"], "look": "Activates on listed networks, stays off on excluded ones."},
+    {"id": "C6", "title": "On-demand on cellular", "needs": ["wireguard-server", "cellular-sim"], "look": "Activates over cellular."},
+    {"id": "C7", "title": "Sleep and wake", "needs": ["wireguard-server"], "look": "Active with a fresh handshake after waking."},
+    {"id": "C8", "title": "Network loss", "needs": ["wireguard-server"], "look": "Status is honest while offline and recovers."},
+    {"id": "C9", "title": "Force all traffic (kill switch)", "needs": ["wireguard-server", "second-device"], "look": "Nothing leaves outside the tunnel; local network follows its switch; connectivity returns after stop."},
+    {"id": "C10", "title": "Extension termination and restart", "needs": ["wireguard-server"], "look": "On-demand restarts it; otherwise never shown as Active."},
+    {"id": "C11", "title": "Device restart", "needs": ["wireguard-server"], "look": "No stale Active; connectivity normal."},
+    {"id": "D1", "title": "Log view and export", "needs": [], "look": "Newest at the bottom; saved file matches the tab; no key in it."},
+    {"id": "D2", "title": "Delete a tunnel", "needs": ["wireguard-server"], "look": "Deactivated, gone from the list and from iOS Settings; connectivity normal."},
+    {"id": "D3", "title": "Delete the app", "needs": [], "look": "No VPN configuration left in Settings; connectivity normal."}
+  ]
+}
