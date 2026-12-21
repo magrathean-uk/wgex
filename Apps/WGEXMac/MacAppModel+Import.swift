@@ -395,8 +395,12 @@
         private func makeReview(_ bytes: inout [UInt8], name: String) -> ImportReviewModel {
             defer { _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
             do {
-                let parsed = try parseWgQuick(&bytes, name: name)
+                // The parser refuses an over-long name outright, which would leave nothing to rename. Parse under a
+                // short stand-in and put the real name back, so review flags it as a name error the user can fix.
+                let limit = ParseLimits.default.maximumNameCharacters
+                let parsed = try parseWgQuick(&bytes, name: name.count > limit ? String(name.prefix(limit)) : name)
                 let review = ImportReviewModel(parsed: consume parsed, existingProfiles: shell.profiles)
+                review.name = name
                 review.isRunning = { [weak shell] in shell?.isRunningTunnel($0) ?? false }
                 return review
             } catch { return ImportReviewModel(parseError: error, name: name, existingProfiles: shell.profiles) }

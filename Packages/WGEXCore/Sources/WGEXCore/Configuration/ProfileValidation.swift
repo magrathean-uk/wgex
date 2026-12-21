@@ -62,7 +62,9 @@ private struct ProfileValidator {
     }
 
     private mutating func checkLimits() {
-        if !(1 ... 128).contains(profile.name.count) {
+        if profile.name.count > 128 {
+            issue(.limitExceeded, message: UserStrings.nameTooLong)
+        } else if profile.name.isEmpty {
             issue(.limitExceeded)
         }
         if Self.hasControl(profile.name) {

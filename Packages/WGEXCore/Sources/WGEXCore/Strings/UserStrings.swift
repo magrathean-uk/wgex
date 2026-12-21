@@ -67,6 +67,7 @@ public enum UserStrings {
     public static let secureInstallNotificationBody = "Complete the secure install before WGEX can enforce protection."
     public static let openWGEX = "Open WGEX"
     /// Exclusions (DEC-087).
+    public static let nameTooLong = "The name is too long. Use 128 characters or fewer."
     public static let exclusionLimit = "A tunnel supports up to 64 exclusions. Remove some or combine addresses into a range."
     public static let exclusionDefaultRoute = "An exclusion cannot cover every address. Use a smaller range."
     public static let exclusionHostName = "An exclusion host name is invalid. Use a name such as example.com, an address or a range."
