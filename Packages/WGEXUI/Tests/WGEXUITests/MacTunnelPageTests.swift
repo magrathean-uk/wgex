@@ -187,11 +187,11 @@
         }
 
         @Test func `a profile with DNS has no system resolver row`() throws {
-            var reported = status(.active, active: try home().id)
+            var reported = try status(.active, active: home().id)
             reported.systemDNSRoute = .tunnel
-            let model = MacShellModel(
+            let model = try MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
-                profiles: [try home()], status: reported, now: date,
+                profiles: [home()], status: reported, now: date,
             )
             #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
         }
@@ -296,7 +296,7 @@
                 "publicKey",
             ])
             #expect(value(saved, "mtu") == "Automatic")
-            #expect(value(saved, "routes") == "2 routes")
+            #expect(value(saved, "routes") == "10.8.0.0/24, 192.168.1.0/24")
             #expect(saved.routes == ["10.8.0.0/24", "192.168.1.0/24"])
             #expect(value(saved, "startup") == "Never")
             #expect(value(saved, "onDemand") == "Off")
@@ -456,7 +456,7 @@
         }
 
         @Test func `the sign-in pause, remaining time and end action appear together`() throws {
-            let status = page(try shell(.signIn)).status
+            let status = try page(shell(.signIn)).status
             #expect(status.word == "Unprotected for 4:32")
             #expect(status.detail == "Unprotected for 4:32 to sign in to this network")
             #expect(status.extra == .signInOpen)
@@ -465,11 +465,11 @@
         @Test func `an answering service with unverified information differs from no service`() throws {
             var answering = status(.unknown, active: nil)
             answering.serviceResponding = true
-            let verified = page(try shell(status: answering)).status
+            let verified = try page(shell(status: answering)).status
             #expect(verified.state == .unknown)
             #expect(verified.extra == .serviceUnverified)
 
-            let silent = page(try shell(.unknown)).status
+            let silent = try page(shell(.unknown)).status
             #expect(silent.extra == .serviceNotAnswering)
         }
 

@@ -71,18 +71,6 @@
 
         // MARK: Review Tunnel (SPEC 6.2)
 
-        @Test func `review rows read All traffic for a full tunnel and list split routes`() throws {
-            var profile = try EditorFixtures.parsed("ipv6-dual-stack").profile
-            profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/0"), IPAddressRange("::/0")]
-            #expect(MacTunnelProblems.routes(profile) == MacStrings.allTraffic)
-            profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/0")]
-            #expect(MacTunnelProblems.routes(profile) == "All traffic")
-            profile.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8"), IPAddressRange("0.0.0.0/0")]
-            #expect(MacTunnelProblems.routes(profile) == "10.0.0.0/8, 0.0.0.0/0")
-            #expect(MacStrings.addAndActivate == "Add and Activate")
-            #expect(!MacStrings.addAndActivate.contains("Connect"))
-        }
-
         @Test func `problems read in plain words and an error disables both Add buttons`() throws {
             let hook = ConfigDiagnostic(severity: .warning, code: .ignoredHook, line: 3)
             #expect(MacTunnelProblems.text(hook) == MacStrings.commandsAreKeptButNotRun)
@@ -90,7 +78,8 @@
             #expect(MacTunnelProblems.text(secret) == MacStrings.commandRemovedKeyMaterial)
             let empty = ConfigDiagnostic(severity: .warning, code: .ignoredHook, line: 3, hookOutcome: .removedEmpty)
             #expect(MacTunnelProblems.text(empty) == MacStrings.commandRemovedEmpty)
-            #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .warning, code: .ignoredHook, hookOutcome: .retained)) == MacStrings.commandsAreKeptButNotRun)
+            #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .warning, code: .ignoredHook, hookOutcome: .retained)) == MacStrings
+                .commandsAreKeptButNotRun)
             let custom = ConfigDiagnostic(severity: .error, code: .invalidKey, message: "Kept as written.")
             #expect(MacTunnelProblems.text(custom) == "Kept as written.")
             #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .error, code: .noPeers)) == MacStrings.needsAServer)

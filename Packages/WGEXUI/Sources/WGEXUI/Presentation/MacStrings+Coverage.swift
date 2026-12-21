@@ -38,7 +38,8 @@ public nonisolated extension MacStrings {
         movePeerUp, movePeerDown, excludePrivateNetworksRemovesR, errors, warnings,
         theProfileCouldNotBeSavedCheck, aKeypairCouldNotBeGeneratedTry, saveUnavailableUntilErrorsAre, updateKey, newKeyBase64,
         removePresharedKey, valid, address, allowedIP, remove,
-        allTraffic, excludePrivateNetworks, add, copy, hide,
+        allTraffic, noRoutesInstalled, routesNotManaged, allIPv4Traffic, allIPv6Traffic, ipv6NotRouted,
+        excludePrivateNetworks, add, copy, hide,
         revealOnce, revealedOnceOpenTheEditorAgain, allTrafficExceptPrivateNetworks, allIPv4TrafficExceptPrivate, singleRange,
         none,
     ]

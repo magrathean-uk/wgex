@@ -34,4 +34,20 @@ public nonisolated extension MacStrings {
     static func exclusionsUnresolved(_ names: [String]) -> String {
         UserStrings.exclusionUnresolved(names)
     }
+
+    /// Warning line for port exclusions whose IPv6 traffic the Mac daemon keeps in the tunnel (IPv6 port exclusion is not
+    /// supported yet); their IPv4 traffic is excluded.
+    static func exclusionPortsIPv6Held(_ ports: [String]) -> String {
+        "Port exclusions \(ports.joined(separator: ", ")) apply to IPv4 only. Their IPv6 traffic stays in the tunnel."
+    }
+
+    /// Suffixes on an exclusion the running tunnel does not apply as listed, from the daemon's report.
+    static let exclusionNotApplied = "not applied"
+    static let exclusionIPv4Only = "IPv4 only"
+    static let exclusionNotResolved = "not resolved, stays in the tunnel"
+
+    /// "443/tcp (IPv4 only)".
+    static func exclusionEntry(_ entry: String, _ suffix: String) -> String {
+        "\(entry) (\(suffix))"
+    }
 }

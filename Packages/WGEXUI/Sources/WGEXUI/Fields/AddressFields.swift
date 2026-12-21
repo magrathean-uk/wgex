@@ -154,19 +154,28 @@ private struct ValidatedField: View {
 public struct AllowedIPsEditor: View {
     @Binding private var model: AllowedIPsModel
     private let dnsServers: [String]
+    private let ipv6Blocked: Bool
+    private let installsNoRoutes: Bool
 
     /// Creates an editor. `dnsServers` are the profile's DNS servers: the "Exclude private
-    /// networks" control keeps each one routed through the tunnel and ignores their host routes.
-    public init(model: Binding<AllowedIPsModel>, dnsServers: [String] = []) {
+    /// networks" control keeps each one routed through the tunnel and ignores their host routes. `ipv6Blocked` and
+    /// `installsNoRoutes` come from the profile and only change the summary line.
+    public init(model: Binding<AllowedIPsModel>, dnsServers: [String] = [], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false) {
         _model = model
         self.dnsServers = dnsServers
+        self.ipv6Blocked = ipv6Blocked
+        self.installsNoRoutes = installsNoRoutes
+    }
+
+    private var summary: String {
+        model.summaryText(dnsServers: dnsServers, ipv6Blocked: ipv6Blocked, installsNoRoutes: installsNoRoutes)
     }
 
     /// The view body.
     public var body: some View {
         content
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(Self.accessibilityLabel(for: model, dnsServers: dnsServers))
+            .accessibilityLabel(MacStrings.allowedIPsAnnouncement(summary, model.isValid ? "valid" : "needs fixing"))
     }
 
     #if os(iOS)
@@ -188,7 +197,7 @@ public struct AllowedIPsEditor: View {
                     IOSActionRow { allTrafficButton; addButton }
                 }
                 excludeToggle
-                IOSRowCaption(model.summaryText(dnsServers: dnsServers))
+                IOSRowCaption(summary)
             }
         }
 
@@ -219,7 +228,7 @@ public struct AllowedIPsEditor: View {
                     addButton
                 }
                 .buttonStyle(.glass)
-                Text(model.summaryText(dnsServers: dnsServers))
+                Text(summary)
                     .font(Typography.caption)
                     .foregroundStyle(.secondary)
             }

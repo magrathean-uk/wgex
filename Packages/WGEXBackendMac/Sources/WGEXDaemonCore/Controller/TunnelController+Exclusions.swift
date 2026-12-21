@@ -29,7 +29,9 @@ package extension TunnelController {
     /// The tunnel's routes: AllowedIPs (plus ::/0 for blockOutside without IPv6 routes) less the excluded ranges
     /// (DEC-087), with a default route split into halves. Excluded destinations then follow the system's own default route
     /// on the physical interface; no route names the physical gateway, so a gateway change needs no route change.
+    /// A profile with `Table = off` installs no routes at all: the interface and its addresses come up and nothing is routed.
     static func routes(_ profile: TunnelProfile, interfaceName: String, excluding exclusions: [IPAddressRange] = []) -> [RouteSpec] {
+        guard !profile.interface.installsNoRoutes else { return [] }
         var ranges = profile.peers.flatMap(\.allowedIPs)
         if profile.routesIPv6DefaultIntoTunnel {
             ranges.append(.allIPv6)

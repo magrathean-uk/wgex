@@ -145,8 +145,7 @@ package nonisolated enum TunnelPageRows {
             rows.append(listRow("dns", MacStrings.dns, profile.interface.dns.map(\.stringRepresentation)))
         }
         if !routes.isEmpty {
-            let fullRoute = profile.peers.flatMap(\.allowedIPs).contains { !$0.isIPv6 && $0.networkPrefixLength == 0 }
-            let summary = fullRoute ? MacStrings.allTraffic : MacStrings.routeCount(routes.count)
+            let summary = RouteSummary.text(profile, maxListed: 2)
             rows.append(TunnelPageRow(
                 "routes", MacStrings.routes, summary, copy: routes.joined(separator: ", "), link: .routes, entries: routes,
             ))
@@ -174,13 +173,58 @@ package nonisolated enum TunnelPageRows {
         return rows
     }
 
-    /// "None", or the count leading to the list of exclusions (DEC-087, M08-T03).
-    package static func exclusionsRow(_ entries: [String]) -> TunnelPageRow {
+    /// "None", or the count leading to the list of exclusions (DEC-087, M08-T03). `shown` is the list for the sheet, annotated
+    /// from the daemon's report; Copy carries the plain entries.
+    package static func exclusionsRow(_ entries: [String], shown: [String]? = nil) -> TunnelPageRow {
         guard !entries.isEmpty else { return TunnelPageRow("exclusions", MacStrings.exclusions, MacStrings.exclusionsNone) }
         return TunnelPageRow(
             "exclusions", MacStrings.exclusions, MacStrings.exclusionCount(entries.count),
-            copy: entries.joined(separator: ", "), link: .exclusions, entries: entries,
+            copy: entries.joined(separator: ", "), link: .exclusions, entries: shown ?? entries,
         )
+    }
+
+    /// The exclusions as the running tunnel applies them (#11). With a report from the daemon, an entry it names as ignored,
+    /// held to IPv4 or unresolved says so; the draft or saved list never claims more than the report allows. Without a
+    /// report (tunnel not running) the entries are plain.
+    package static func exclusionEntries(_ entries: [String], report status: TunnelStatus?) -> [String] {
+        guard let status else { return entries }
+        return entries.map { entry in
+            if status.forceAllIgnoredExclusions.contains(entry) || status.unsupportedExclusionPorts.contains(entry) {
+                MacStrings.exclusionEntry(entry, MacStrings.exclusionNotApplied)
+            } else if status.unsupportedIPv6ExclusionPorts.contains(entry) {
+                MacStrings.exclusionEntry(entry, MacStrings.exclusionIPv4Only)
+            } else if status.unresolvedExclusions.contains(entry) {
+                MacStrings.exclusionEntry(entry, MacStrings.exclusionNotResolved)
+            } else {
+                entry
+            }
+        }
+    }
+
+    /// Warning lines under the Exclusions row while the tunnel is up, all from the daemon's report: exclusions not applied
+    /// under Force all traffic, port exclusions this backend ignores, port exclusions held to IPv4 and host names that did not
+    /// resolve (DEC-087, DEC-127, DEC-189).
+    package static func exclusionNotes(_ status: TunnelStatus) -> [String] {
+        var notes: [String] = []
+        if !status.forceAllIgnoredExclusions.isEmpty {
+            notes.append(UserStrings.exclusionsForceAllTraffic)
+        }
+        if !status.unsupportedExclusionPorts.isEmpty {
+            notes.append(UserStrings.exclusionPortsUnsupported(status.unsupportedExclusionPorts))
+        }
+        if !status.unsupportedIPv6ExclusionPorts.isEmpty {
+            notes.append(MacStrings.exclusionPortsIPv6Held(status.unsupportedIPv6ExclusionPorts))
+        }
+        if !status.unresolvedExclusions.isEmpty {
+            notes.append(UserStrings.exclusionUnresolved(status.unresolvedExclusions))
+        }
+        return notes
+    }
+
+    /// The note for a running Table = off tunnel that has no kill switch: the daemon installs no route, so only the packet
+    /// filter's blocks apply and the status does not claim protection. With the kill switch on, `block all` covers it.
+    package static func routeNotes(_ profile: TunnelProfile) -> [String] {
+        profile.interface.installsNoRoutes && !profile.protection.killSwitchInForce ? [MacStrings.routesNotManaged] : []
     }
 
     package static func keyRow(_ id: String, _ label: String, _ key: PublicKey) -> TunnelPageRow {

@@ -102,10 +102,16 @@ public nonisolated extension MacStrings {
         "Opens \(duration) without protection so you can reach the sign-in page."
     }
 
-    /// Routes summary for anything but a full route.
-    static func routeCount(_ count: Int) -> String {
-        count == 1 ? "1 route" : "\(count) routes"
-    }
+    /// Routes summary when the profile says Table = off.
+    static let noRoutesInstalled = "No routes installed (Table = off)"
+    /// Protection note under a running Table = off tunnel with the kill switch off: nothing is routed into the tunnel, so the
+    /// app cannot say the traffic is protected.
+    static let routesNotManaged = "Routes not managed (Table = off)"
+    /// Routes summary parts when only one address family's default is routed.
+    static let allIPv4Traffic = "All IPv4 traffic"
+    static let allIPv6Traffic = "All IPv6 traffic"
+    /// Routes summary note: IPv4 is fully routed and IPv6 is neither routed nor blocked.
+    static let ipv6NotRouted = "IPv6 not routed"
 
     /// Server group title when the tunnel has several.
     static func serverNumber(_ number: Int) -> String {

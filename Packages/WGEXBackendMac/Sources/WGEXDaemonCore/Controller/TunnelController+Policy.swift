@@ -10,7 +10,7 @@ package extension TunnelController {
     func transition(_ phase: TunnelPhase, protection requested: ProtectionState, measured: Bool = false) {
         // `.blocked` is claimed only while the packet filter really blocks: with the tunnel's kill switch off (and no
         // Lockdown) the failure states render no blocking rules, so the honest word is unprotected.
-        let protection: ProtectionState = requested == .blocked && !measured && !policyBlocksTraffic ? .unprotected : requested
+        let protection = honest(requested == .blocked && !measured && !policyBlocksTraffic ? .unprotected : requested)
         if case .idle = phase {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
@@ -34,6 +34,16 @@ package extension TunnelController {
         }
         snapshot.phase = phase; snapshot.protection = protectionFailureReason == nil ? protection : .unknown
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
+    }
+
+    /// Table = off with the kill switch off installs no route and renders only the unbound blocks: part of the protection
+    /// cannot be enforced, so a connected tunnel is never reported `.protected` (the UI says routes are not managed).
+    func honest(_ state: ProtectionState) -> ProtectionState {
+        state == .protected && routesUnmanaged ? .unprotected : state
+    }
+
+    var routesUnmanaged: Bool {
+        !policyBlocksTraffic && policyProfile?.interface.installsNoRoutes == true
     }
 
     func resetMaintenanceBackoffIfStable() {
@@ -185,7 +195,7 @@ package extension TunnelController {
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
             switch await ports.policy.verification() {
-            case .protected: snapshot.protection = .protected
+            case .protected: snapshot.protection = honest(.protected)
             case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
             case .captiveWindow:
                 if let window = journal.snapshot().captiveWindow {

@@ -143,6 +143,9 @@ private struct TunnelExclusionsTests {
         #expect(!Self.codes(profile).contains(UserStrings.exclusionLimit))
         profile.protection.ipv6Policy = .blockOutside
         #expect(Self.codes(profile).contains(UserStrings.exclusionLimit))
+        // Table = off installs no route, so the limit has nothing to count.
+        profile.interface.installsNoRoutes = true
+        #expect(!Self.codes(profile).contains(UserStrings.exclusionLimit))
     }
 
     @Test
