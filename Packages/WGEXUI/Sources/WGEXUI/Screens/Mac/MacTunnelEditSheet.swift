@@ -258,12 +258,27 @@
                 MacExclusionsSection(model: model).textFieldStyle(.roundedBorder)
                 MacOnDemandSection(model: model, connectedNetwork: connectedNetwork)
                 startUpSection
+                hooksSection
             }
             .formStyle(.macCards)
             .confirmationDialog(MacStrings.newKeyPairWarning, isPresented: $confirmsGeneration, titleVisibility: .visible) {
                 Button(MacStrings.generateKeyPair) { model.generateKeypair() }
                     .wgexControl(.editor, "generate", label: MacStrings.generateKeyPair)
                 Button(MacStrings.cancel, role: .cancel) {}.wgexControl(.editor, "cancel", label: MacStrings.cancel)
+            }
+        }
+
+        /// The tunnel's hook lines, verbatim, with Convert and Run anyway (SPEC: hooks are off unless approved).
+        @ViewBuilder private var hooksSection: some View {
+            if !model.draft.hooks.filter(\.retained).isEmpty {
+                Section {
+                    HookReviewSection(
+                        hooks: model.draft.hooks, canRun: true, choice: model.hookChoice, consentedHash: model.hookConsentedHash,
+                        consentUnknown: model.hookConsentUnknown,
+                        onConvert: { model.convertHooks() }, onChoose: { model.hookChoice = $0 },
+                        onTurnOff: { model.hooksRevokeRequested = true; model.hookConsentedHash = nil },
+                    )
+                }
             }
         }
 

@@ -258,6 +258,10 @@ extension TunnelController: DaemonService {
             try await stopCurrentIfNeeded(reason: reason, uid: context.peer.uid)
         case let .selectTransport(id, selection):
             try await selectTransport(id, selection: selection, uid: context.peer.uid)
+        case let .setHooksConsent(id, hash):
+            return try await setHooksConsent(id, hash: hash, uid: context.peer.uid)
+        case let .hooksConsent(id):
+            return try await hooksConsent(id, uid: context.peer.uid)
         default: return try await handleProtection(request, context: context)
         }
         return .ok
@@ -379,6 +383,11 @@ extension TunnelController: DaemonService {
                 }
             } else {
                 try await registry.removeProfile(id, purgeSecrets: purge, connectionUID: context.peer.uid, admission: admission)
+            }
+            do { try hooks?.revoke(id) } catch {
+                // A leftover record cannot run for a profile that is gone, but it must not vanish silently.
+                tunnelLog(id, "hooks consent record could not be removed after the tunnel was removed")
+                operationLog("hooks consent revoke failed")
             }
             await refreshArmedSelection()
             // The armed retention goes with the profile: its release finds no other retention reason left.

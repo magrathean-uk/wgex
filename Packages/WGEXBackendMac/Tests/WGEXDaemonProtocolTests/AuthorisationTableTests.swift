@@ -78,6 +78,21 @@ private struct AuthorisationTableTests {
         #expect(decide(0, owner: Self.owner, console: true, app: false) == .deny(.notOwner))
     }
 
+    /// Running a shell command as root is the most dangerous thing a profile can ask for: granting consent needs the
+    /// profile's owner and the admin right (root is not the owner), revoking it only the owner.
+    @Test
+    func `granting hook consent needs the owner and the admin right`() {
+        let grant = Request.setHooksConsent(profileID: Self.profile, hash: String(repeating: "a", count: 64))
+        #expect(Self.decide(grant) == .deny(.adminRightRequired))
+        #expect(Self.decide(grant, admin: true) == .allow)
+        #expect(Self.decide(grant, caller: Self.other, admin: true) == .deny(.notOwner))
+        #expect(Self.decide(grant, caller: 0, admin: true) == .deny(.notOwner))
+        let revoke = Request.setHooksConsent(profileID: Self.profile, hash: nil)
+        #expect(Self.decide(revoke) == .allow)
+        #expect(Self.decide(revoke, caller: Self.other) == .deny(.notOwner))
+        #expect(Self.decide(.hooksConsent(profileID: Self.profile), caller: Self.other) == .deny(.notOwner))
+    }
+
     @Test
     func `start needs owner and console user, or root`() {
         let start = Request.startIntent(profileID: Self.profile, transport: nil, hasSecrets: true)

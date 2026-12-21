@@ -38,6 +38,15 @@
         public var exportDiagnostics: (Bool) async throws -> Data
         /// The uninstall's daemon, service and app-data steps (M05-T10).
         public var uninstall: MacUninstallSteps
+        /// Hook consent: "Run anyway", withdrawing it, and reading what the daemon holds.
+        public private(set) var hooks = MacHookOperations()
+
+        /// These operations with the daemon's hook consent.
+        public func adding(hooks: MacHookOperations) -> MacShellOperations {
+            var copy = self
+            copy.hooks = hooks
+            return copy
+        }
 
         public init(
             setGlobalSettings: @escaping (MacGlobalSettings) async throws -> MacGlobalSettings = { _ in throw ServiceError.unsupported },
@@ -100,5 +109,25 @@
                 arguments.contains("-WGEXFakeBackend") ? fake() : real()
             }
         #endif
+    }
+#endif
+
+#if os(macOS)
+    /// The daemon's hook consent, as the Mac shell uses it. The default refuses every grant.
+    public struct MacHookOperations {
+        /// "Run anyway": pins consent to the saved tunnel's exact hook text, after administrator authentication.
+        public var grant: (TunnelProfile) async throws -> Void
+        /// Withdraws consent (no authentication needed).
+        public var revoke: (UUID) async throws -> Void
+        /// The hash the daemon holds consent for; nil when none, or when the hook text changed since.
+        public var read: (UUID) async throws -> String?
+
+        public init(
+            grant: @escaping (TunnelProfile) async throws -> Void = { _ in throw ServiceError.unsupported },
+            revoke: @escaping (UUID) async throws -> Void = { _ in throw ServiceError.unsupported },
+            read: @escaping (UUID) async throws -> String? = { _ in nil },
+        ) {
+            self.grant = grant; self.revoke = revoke; self.read = read
+        }
     }
 #endif

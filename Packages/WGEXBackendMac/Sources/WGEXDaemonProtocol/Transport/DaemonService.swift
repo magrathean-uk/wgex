@@ -157,7 +157,8 @@ public extension Request {
         case let .installProfileCAS(profile, _): profile.id
         case let .profileRevision(id): id
         case let .removeProfile(id, _), let .startIntent(id, _, _), let .startCutover(id, _, _), let .stop(id, _),
-             let .selectTransport(id, _), let .setStartBeforeLoginIntent(id, _), let .armOnDemand(id, _), let .disarmOnDemand(id): id
+             let .selectTransport(id, _), let .setStartBeforeLoginIntent(id, _), let .armOnDemand(id, _), let .disarmOnDemand(id),
+             let .setHooksConsent(id, _), let .hooksConsent(id): id
         default: nil
         }
     }

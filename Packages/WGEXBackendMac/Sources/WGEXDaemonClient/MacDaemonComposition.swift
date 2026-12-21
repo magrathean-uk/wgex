@@ -140,6 +140,35 @@ public struct MacDaemonComposition: Sendable {
         try await client.setStartBeforeLogin(profile.id, enabled: options.startBeforeLogin)
     }
 
+    /// "Run anyway": pins consent to the exact hook text of `profile`. The daemon must hold that text first, so the current
+    /// document is installed; then the admin right is obtained (the same prompt as other privileged actions) and held until the
+    /// daemon has replied. The daemon takes the text from its own installed copy and refuses a hash that is not that text's.
+    public func grantHooksConsent(_ profile: TunnelProfile) async throws {
+        try checkGuard()
+        guard let hash = profile.hooksConsentHash else { throw DaemonError.malformedMessage }
+        try await registerSecretReferences(profile)
+        try await client.install(profile)
+        let grant = try await authorizeSecureInstall()
+        defer { withExtendedLifetime(grant) {} }
+        let request = Request.setHooksConsent(profileID: profile.id, hash: hash)
+        guard case .ok = try await client.request(request, authorization: grant.externalForm) else { throw DaemonError.malformedMessage }
+    }
+
+    /// Withdraws consent; needs no admin right.
+    public func revokeHooksConsent(_ id: UUID) async throws {
+        try checkGuard()
+        guard case .ok = try await client.request(.setHooksConsent(profileID: id, hash: nil)) else { throw DaemonError.malformedMessage }
+    }
+
+    /// The hash the daemon currently holds consent for: nil when none, or when the installed hook text changed since.
+    public func hooksConsent(_ id: UUID) async throws -> String? {
+        try checkGuard()
+        guard case let .hooksConsent(hash) = try await client.request(.hooksConsent(profileID: id)) else {
+            throw DaemonError.malformedMessage
+        }
+        return hash
+    }
+
     public func openCaptiveWindow(seconds: Int) async throws {
         try checkGuard()
         try await expectOK(.openCaptiveWindow(seconds: seconds))

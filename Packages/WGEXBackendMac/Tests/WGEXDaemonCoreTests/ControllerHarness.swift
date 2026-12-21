@@ -37,6 +37,8 @@ package final class ControllerHarness: Sendable {
         executableIdentity: DaemonExecutableIdentity? = nil,
         killSwitch: Bool = true,
         selfTestProbes: (any SelfTestProbing)? = nil,
+        hookLines: [HookLine] = [],
+        hooks: (@Sendable (HostTrace) -> HookService)? = nil,
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
         directory = try StateDirectory(root: root)
@@ -45,7 +47,9 @@ package final class ControllerHarness: Sendable {
         let repository = try DirectoryProfileRepository(directory: directory)
         registry = ProfileRegistry(repository: repositoryTransform?(repository) ?? repository, secrets: store, bundles: store)
         ports = HostPorts(trace: trace)
-        profile = try Self.makeProfile(killSwitch: killSwitch)
+        var made = try Self.makeProfile(killSwitch: killSwitch)
+        made.hooks = hookLines
+        profile = made
         let seams = try DaemonPorts(
             engineFactory: ports,
             routes: ports,
@@ -66,6 +70,7 @@ package final class ControllerHarness: Sendable {
             clock: clock,
             steps: gate, diagnostics: diagnostics, operationClock: watchdogClock ?? clock,
             operationLog: operationLog, interfaces: interfaces, executableIdentity: executableIdentity,
+            hooks: hooks?(trace),
         )
     }
 

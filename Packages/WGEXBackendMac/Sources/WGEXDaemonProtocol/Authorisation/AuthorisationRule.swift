@@ -22,4 +22,6 @@ public enum AuthorisationRule: Sendable, Hashable {
     case consoleUserApp
     /// M04-T38: owner uid, and the app's signing identifier or the console user; root gets no exemption.
     case ownerAndAppOrConsoleUser
+    /// Granting hook consent: the profile owner and the admin right. Revoking: the owner alone.
+    case hooksConsent
 }

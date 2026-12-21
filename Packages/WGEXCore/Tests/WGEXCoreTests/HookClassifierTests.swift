@@ -30,6 +30,7 @@ private struct HookClassifierTests {
         Vector(text: "wg set %i peer abc allowed-ips 10.0.0.0/8", category: .linuxOnly, proposals: [], tool: "wg set"),
         Vector(text: "sudo /usr/sbin/iptables -A INPUT -j DROP", category: .linuxOnly, proposals: [], tool: "iptables"),
         Vector(text: "ip rule add fwmark 51820 table 51820", category: .linuxOnly, proposals: [], tool: "ip"),
+        Vector(text: "wg-quick down wg-other", category: .linuxOnly, proposals: [], tool: "wg-quick"),
         // A convertible command mixed with a Linux-only one is not convertible.
         Vector(text: "iptables -A FORWARD -j ACCEPT; resolvectl dns %i 10.77.0.1", category: .linuxOnly, proposals: [], tool: "iptables"),
         // Route via a gateway or another interface is not the tunnel's own route.
@@ -94,5 +95,27 @@ private struct HookClassifierTests {
         let decoded = try JSONDecoder().decode(TunnelProfile.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(decoded.hooks.isEmpty)
         #expect(!decoded.interface.installsNoRoutes)
+    }
+}
+
+private struct HookConversionTests {
+    private func profile(_ lines: [String]) throws -> TunnelProfile {
+        let interface = lines.map { "PostUp = \($0)" }.joined(separator: "\n")
+        return try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8)).profile
+    }
+
+    @Test
+    func `convert applies the native settings, removes only convertible lines and runs nothing`() throws {
+        let original = try profile([
+            "resolvectl dns %i 10.77.0.1", "ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -j ACCEPT", "touch /tmp/wgex-never",
+        ])
+        #expect(original.hooks.count == 4)
+        let (converted, count) = original.convertingHooks()
+        #expect(count == 2)
+        #expect(converted.interface.dns.map(\.stringRepresentation) == ["10.77.0.1"])
+        #expect(converted.peers[0].allowedIPs.map(\.stringRepresentation).contains("10.88.0.0/16"))
+        #expect(converted.hooks.map(\.text) == ["iptables -A FORWARD -j ACCEPT", "touch /tmp/wgex-never"])
+        // The remaining hooks changed, so their consent pin changed with them.
+        #expect(converted.hooksConsentHash != original.hooksConsentHash)
     }
 }

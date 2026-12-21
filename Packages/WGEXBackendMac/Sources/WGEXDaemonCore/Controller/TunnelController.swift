@@ -140,6 +140,10 @@ public actor TunnelController {
     internal var uninstallRun = UninstallRun()
     internal let executableIdentity: DaemonExecutableIdentity?
     internal let interfaces: any NetworkInterfaceClassifying
+    /// Consent and execution of wg-quick hooks (Mac only); nil runs none. See `TunnelController+Hooks`.
+    internal let hooks: HookService?
+    /// The connected tunnel whose consented hooks must run again on the way down; set once PostUp has run.
+    internal var hookSession: HookSession?
 
     /// Creates the mutation owner. The watchdog uses an awake-time clock; tests may inject that clock independently.
     public init(
@@ -154,7 +158,9 @@ public actor TunnelController {
         operationLog: (@Sendable (String) -> Void)? = nil,
         interfaces: any NetworkInterfaceClassifying = StaticInterfaceClassifier(),
         executableIdentity: DaemonExecutableIdentity? = nil,
+        hooks: HookService? = nil,
     ) {
+        self.hooks = hooks
         self.registry = registry; self.journal = journal; self.secrets = secrets; self.ports = ports
         self.interfaces = interfaces
         self.executableIdentity = executableIdentity

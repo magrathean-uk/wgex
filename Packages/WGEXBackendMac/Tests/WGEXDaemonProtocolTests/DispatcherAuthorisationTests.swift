@@ -26,6 +26,7 @@ private struct DispatcherAuthorisationTests {
             .armOnDemand(profileID: id, hasSecrets: false), .disarmOnDemand(profileID: id),
             .reportWiFiNetwork(WiFiObservation(interfaceName: "en0", reading: .notAssociated, observedAtContinuous: 1)),
             .quiesceForUnregister(seconds: 15), .runSelfTest(deadlineSeconds: 120),
+            .setHooksConsent(profileID: id, hash: String(repeating: "a", count: 64)), .hooksConsent(profileID: id),
         ]
     }
 

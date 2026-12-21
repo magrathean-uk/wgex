@@ -120,7 +120,7 @@ private struct EditorTextSessionTests {
         #expect(!session.isActive)
         #expect(try model.configurationTextForEditing().contains("PostUp = echo up"))
         #expect(model.sourceProfile.hooks.contains { $0.text.contains("echo up") && $0.retained })
-        #expect(MacStrings.textHooksNote.contains("never runs them"))
+        #expect(MacStrings.textHooksNote.contains("Run anyway"))
     }
 
     @Test func `text that does not parse lists the same problems as the Mac, with line numbers`() throws {

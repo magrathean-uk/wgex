@@ -60,6 +60,9 @@ public struct ImportReviewScreen: View {
                     ForEach(Self.hookLines(for: model.warnings), id: \.self) { Text($0) }
                 }
             }
+            if !model.hooks.isEmpty || model.convertsHooks {
+                Section { hookReview }
+            }
             if !model.duplicates.isEmpty {
                 Section(EditorStrings.duplicates) {
                     if model.duplicates.contains(where: \.sameName) {
@@ -89,6 +92,18 @@ public struct ImportReviewScreen: View {
             }
         }
         .navigationTitle(labels.title)
+    }
+
+    private var hookReview: some View {
+        #if os(macOS)
+            let canRun = true
+        #else
+            let canRun = false
+        #endif
+        return HookReviewSection(
+            hooks: model.hooks, canRun: canRun, choice: model.hookChoice, didConvert: model.convertsHooks,
+            onConvert: { model.convertHooks() }, onChoose: { model.hookChoice = $0 },
+        )
     }
 
     /// The line for each hook outcome present: kept but not run, removed (key material), removed (empty).

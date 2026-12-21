@@ -38,6 +38,8 @@ private struct WireMessagesTests {
         .reportWiFiNetwork(WiFiObservation(interfaceName: "en0", reading: .ssid("Home"), observedAtContinuous: 12)),
         .quiesceForUnregister(seconds: 15),
         .runSelfTest(deadlineSeconds: 120),
+        .setHooksConsent(profileID: UUID(), hash: "00"),
+        .hooksConsent(profileID: UUID()),
     ]
 
     @Test(arguments: requests)
@@ -50,7 +52,7 @@ private struct WireMessagesTests {
 
     @Test
     func `protocol seven refuses the previous protocol six envelope`() throws {
-        #expect(Envelope.currentProtocolVersion == 9)
+        #expect(Envelope.currentProtocolVersion == 10)
         var previous = Envelope(body: .status)
         previous.protocolVersion = 6
         #expect(throws: DaemonError.unsupportedProtocolVersion(6)) { _ = try Envelope.decode(previous.encoded()) }

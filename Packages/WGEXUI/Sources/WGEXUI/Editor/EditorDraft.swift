@@ -52,6 +52,8 @@ public struct ProfileEditorDraft: Hashable {
     public var macOptions: MacProfileOptions
     /// Exclusions (DEC-087) as entry texts, one per line, in the core's canonical spelling.
     public var exclusions: [String]
+    /// wg-quick hook lines, kept verbatim. Convert edits them with the DNS and AllowedIPs fields; nothing here runs them.
+    public var hooks: [HookLine]
 
     package init(_ profile: TunnelProfile) {
         name = profile.name; addresses = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
@@ -62,6 +64,7 @@ public struct ProfileEditorDraft: Hashable {
         protection = profile.protection; onDemand = profile.onDemand; macOptions = profile.macOptions
         onDemandForm = MacOnDemandForm(policy: profile.onDemand)
         exclusions = profile.exclusions.entries.map(\.text)
+        hooks = profile.hooks
     }
 
     private mutating func syncDNSHostRoutes(from old: String) {

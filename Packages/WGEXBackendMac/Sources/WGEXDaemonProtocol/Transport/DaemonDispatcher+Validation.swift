@@ -171,6 +171,11 @@ package extension DaemonDispatcher {
             guard (60 ... 3600).contains(seconds) else { throw DaemonError.malformedMessage }
         case let .openCaptiveWindow(seconds), let .extendCaptiveWindow(seconds):
             guard (1 ... 3600).contains(seconds) else { throw DaemonError.malformedMessage }
+        case let .setHooksConsent(_, hash?):
+            // A SHA-256 as lowercase hex; nothing else is ever a hash the daemon could match.
+            guard hash.utf8.count == 64, hash.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) }) else {
+                throw DaemonError.malformedMessage
+            }
         case let .reportWiFiNetwork(observation):
             guard observation.isWellFormed else { throw DaemonError.malformedMessage }
         default: break

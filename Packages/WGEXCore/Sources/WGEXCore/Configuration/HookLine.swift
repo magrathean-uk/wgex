@@ -96,17 +96,37 @@ public struct HookLine: Codable, Sendable, Hashable {
     }
 }
 
-public extension TunnelProfile {
+public extension HookLine {
+    /// True when the text holds a control character (NUL, CR, LF and the rest of Cc, but not a plain tab) or a Unicode format
+    /// character (bidi overrides, zero-width characters) or a line or paragraph separator (U+2028, U+2029): the class the `.conf` parser rejects in any file. A hook is one
+    /// line that root will run and the user must be able to read in full, so such text is never consentable.
+    var hasUnsafeCharacters: Bool {
+        text.unicodeScalars.contains { scalar in
+            let category = scalar.properties.generalCategory
+            return (category == .control && scalar != "\t") || category == .format
+                || category == .lineSeparator || category == .paragraphSeparator
+        }
+    }
+
     /// Stable pin for "run hooks" consent: a SHA-256 over every retained hook in phase order (file order within a phase).
-    /// Nil when the profile retains no hook. Consent is asked once per tunnel and again when this value changes.
-    var hooksConsentHash: String? {
+    /// Nil when no hook is retained. The app, the daemon's consent record and the runner all use this one function, so
+    /// a hook text that differs by one byte has a different pin.
+    static func consentHash(of hooks: [HookLine]) -> String? {
         let kept = HookPhase.allCases.flatMap { phase in hooks.filter { $0.phase == phase && $0.retained } }
         guard !kept.isEmpty else { return nil }
         var hasher = SHA256()
         for hook in kept {
-            hasher.update(data: HookLine.frame(hook.phase, hook.text))
+            hasher.update(data: frame(hook.phase, hook.text))
         }
-        return HookLine.hex(hasher.finalize())
+        return hex(hasher.finalize())
+    }
+}
+
+public extension TunnelProfile {
+    /// The consent pin of this profile's retained hooks (``HookLine/consentHash(of:)``). Consent is asked once per tunnel
+    /// and again when this value changes.
+    var hooksConsentHash: String? {
+        HookLine.consentHash(of: hooks)
     }
 }
 
@@ -117,7 +137,7 @@ public enum HookClassifier {
     private static let linuxTools: Set<String> = [
         "iptables", "ip6tables", "iptables-restore", "ip6tables-restore", "iptables-save", "nft", "ipset", "ebtables",
         "ip", "resolvconf", "resolvectl", "systemd-resolve", "sysctl", "tc", "conntrack", "modprobe", "systemctl",
-        "ufw", "firewall-cmd", "brctl",
+        "ufw", "firewall-cmd", "brctl", "wg-quick",
     ]
     private static let wgLinuxSubcommands: Set<String> = ["set", "setconf", "addconf", "syncconf"]
 

@@ -48,6 +48,8 @@ public extension TunnelController {
                         profile, expectedRevision: expectedRevision, connectionUID: context.peer.uid, admission: admission,
                     )
                 }
+                // Consent is pinned to the hook text: an install that changed it drops the consent record.
+                try? hooks?.dropIfStale(for: profile)
                 await secureInstall.invalidate()
                 await onDemandProfileChanged(profile.id, admission: admission)
                 return .profileRevision(accepted)
