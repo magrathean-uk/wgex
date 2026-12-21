@@ -68,6 +68,9 @@ private struct ProfileValidator {
         if Self.hasControl(profile.name) {
             issue(.controlCharacter)
         }
+        if profile.hooks.contains(where: \.hasUnsafeCharacters) {
+            issue(.controlCharacter)
+        }
         if profile.schemaVersion != TunnelProfile.currentSchemaVersion {
             issue(.unknownKey, message: UserStrings.unsupportedSchema)
         }

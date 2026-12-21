@@ -57,8 +57,8 @@ private struct SelfTestClientTests {
     }
 
     @Test
-    func `the pairing rule is the exact protocol version`() {
-        #expect(Envelope.currentProtocolVersion == ProtocolCompatibility.selfTestProtocolVersion)
+    func `the current protocol includes the self-test`() {
+        #expect(Envelope.currentProtocolVersion >= ProtocolCompatibility.selfTestProtocolVersion)
     }
 
     @Test

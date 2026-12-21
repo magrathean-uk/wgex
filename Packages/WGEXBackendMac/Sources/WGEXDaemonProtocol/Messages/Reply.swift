@@ -30,6 +30,8 @@ public enum Reply: Codable, Sendable, Hashable {
     case diagnostics(DiagnosticsBundle)
     /// The self-test's typed outcome per step (protocol 9).
     case selfTestResult(SelfTestResult)
+    /// The hash the daemon holds hook consent for, or nil (protocol 10).
+    case hooksConsent(String?)
     /// Failure.
     case error(DaemonError)
 }

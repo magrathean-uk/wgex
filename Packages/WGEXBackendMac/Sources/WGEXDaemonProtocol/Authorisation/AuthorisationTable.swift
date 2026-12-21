@@ -54,6 +54,8 @@ public enum AuthorisationTable {
         // Protocol 9: a failed test rolls back only the armed trial it was asked about (an abort of that trial), so it is authorised as the
         // start that preceded it; the owner is the protection owner.
         .runSelfTest: .ownerAndConsoleUserOrRoot,
+        .setHooksConsent: .hooksConsent,
+        .hooksConsent: .owner,
     ]
 
     /// Decides a request.
@@ -103,6 +105,8 @@ public enum AuthorisationTable {
             return caller.adminRight(clientIsNewer: clientIsNewer)
         case .consoleUserApp, .ownerAndAppOrConsoleUser:
             return caller.appRule(rule, isAppClient: isAppClient)
+        case .hooksConsent:
+            return caller.hooksConsent(grants: request.grantsHooksConsent)
         case .globalSettings:
             guard case let .setGlobalSettings(requested) = request,
                   !loosens(from: currentSettings, to: requested)
@@ -150,6 +154,12 @@ private struct Caller {
         }
         guard isOwner else { return .deny(.notOwner) }
         return isAppClient || isConsoleUser ? .allow : .deny(.notConsoleUser)
+    }
+
+    /// The owner may read or revoke; granting also needs the admin right (root is not the owner, so gets no exemption).
+    func hooksConsent(grants: Bool) -> AuthorisationDecision {
+        guard isOwner else { return .deny(.notOwner) }
+        return grants ? adminRight() : .allow
     }
 
     func adminRight(clientIsNewer: Bool = true) -> AuthorisationDecision {

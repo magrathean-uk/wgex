@@ -155,11 +155,16 @@
                 validateKey: { _ = try storage.keyProvider.wrappingKey() },
             )
         } catch { secureInstall = UnavailableSecureInstall() }
+        let hooks = try HookService(
+            store: DirectoryHookConsentStore(directory: storage.directory),
+            log: { profileID, line in diagnostics.recordEngine(line, date: Date(), profileID: profileID) },
+        )
         let controller = TunnelController(
             registry: registry, secureInstall: secureInstall, journal: storage.journal, secrets: store,
             ports: network.ports(engineFactory: engineFactory, journal: storage.journal),
             underlay: UnderlaySnapshot(v4: nil, v6: nil, resolvers: [], interfaceNames: []), diagnostics: diagnostics, underlayMTU: 1500,
             interfaces: SystemInterfaceClassifier(), executableIdentity: DaemonExecutableIdentity.current(),
+            hooks: hooks,
         )
         return SystemRuntimeBackend(controller: controller, registry: registry, diagnostics: diagnostics)
     }

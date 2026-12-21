@@ -108,6 +108,15 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
     }
 
+    /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
+    /// needs the saved text, and the administrator prompt); `off` after approval asks the owner to withdraw it.
+    public var hookChoice = HookChoice.off
+    /// The hash the daemon holds hook consent for, set by the owner when the editor opens (nil: none).
+    public var hookConsentedHash: String?
+    /// True when the daemon could not say whether hooks are approved (the read failed).
+    public var hookConsentUnknown = false
+    public var hooksRevokeRequested = false
+
     public var canSave: Bool {
         !diagnostics.contains { $0.diagnostic.severity == .error } && !(iosOnDemandEdited && !iosOnDemand.issues.isEmpty)
     }
@@ -401,7 +410,8 @@ public extension ProfileEditorModel {
                 return item
             }
             draft = next
-            sourceProfile.hooks = profile.hooks // hooks are kept with the text, never run
+            sourceProfile.hooks = profile.hooks // hooks are kept with the text; they run only after consent (see `hookChoice`)
+            draft.hooks = profile.hooks
             publicKey = profile.interface.publicKey; privateKey = key; presharedKeys = keys
             keyErrors = []; secretRevision += 1; keyResetRevision += 1
         } catch { throw ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .invalidKey)]) }

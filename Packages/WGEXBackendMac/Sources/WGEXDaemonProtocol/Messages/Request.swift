@@ -78,6 +78,18 @@ public enum Request: Codable, Sendable, Hashable {
     /// is refused with ``DaemonError/cutoverTrialChanged`` and nothing runs. Answered once with ``Reply/selfTestResult(_:)``;
     /// a failed test ends only that trial, as an abort.
     case runSelfTest(deadlineSeconds: Int)
+    /// Hook consent (protocol 10). With a `hash`, the daemon copies the hook text of its own installed copy of the profile into
+    /// its root-owned consent record, but only when that text's ``HookLine/consentHash(of:)`` equals `hash` (the hash the user
+    /// saw), and only with the admin right and from the profile's owner. With nil it revokes consent (owner only). The hook text
+    /// never travels in this request.
+    case setHooksConsent(profileID: UUID, hash: String?)
+    /// Reads the hash the daemon holds consent for; nil when there is none or the installed hook text no longer matches it.
+    case hooksConsent(profileID: UUID)
+
+    /// True for a hook consent grant (a hash), which needs the admin right; a revoke (nil hash) does not.
+    public var grantsHooksConsent: Bool {
+        if case .setHooksConsent(_, .some) = self { true } else { false }
+    }
 
     /// The request's row in the authorisation table.
     public var kind: RequestKind {
@@ -114,6 +126,8 @@ public enum Request: Codable, Sendable, Hashable {
         case .reportWiFiNetwork: .reportWiFiNetwork
         case .quiesceForUnregister: .quiesceForUnregister
         case .runSelfTest: .runSelfTest
+        case .setHooksConsent: .setHooksConsent
+        case .hooksConsent: .hooksConsent
         }
     }
 }

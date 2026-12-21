@@ -270,7 +270,7 @@
                     }
                 },
                 uninstall: uninstall,
-            )
+            ).adding(hooks: Self.hookOperations(daemon))
         }
 
         /// The daemon's redacted lines as the log view holds them; the view scrubs them again on entry. Read failures are
@@ -322,6 +322,21 @@
     }
 
     private extension MacAppComposition {
+        /// Hook consent through the daemon: the grant asks for the administrator right, the others do not.
+        static func hookOperations(_ daemon: MacDaemonComposition) -> MacHookOperations {
+            MacHookOperations(
+                grant: { profile in
+                    try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.grantHooksConsent(profile) }
+                },
+                revoke: { id in
+                    try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.revokeHooksConsent(id) }
+                },
+                read: { id in
+                    try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.hooksConsent(id) }
+                },
+            )
+        }
+
         /// M04-T34 (bug A): saved tunnels the service lost (an uninstall that kept them, then a reinstall) are installed again
         /// each time the service is connected and verified. A profile transaction in flight defers the pass to its end. The
         /// pass is tied to the connection whose install it verified: a reconnect ends it, and the next verified one runs it.

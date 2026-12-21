@@ -73,7 +73,7 @@ public nonisolated extension MacStrings {
     /// Text editor note while the key values are hidden.
     static let keysAreHiddenInTheText = "Keys are hidden. Show Keys to read or change them; a hidden key stays as it is."
     /// Text editor note for the hook lines the file may carry.
-    static let textHooksNote = "Hook lines (PreUp, PostUp and the like) are kept with the tunnel, but WGEX never runs them."
+    static let textHooksNote = "Hook lines (PreUp, PostUp and the like) are kept with the tunnel and stay off unless you approve them with Run anyway."
     /// Edit sheet button that returns from the WireGuard file to the form.
     static let editAsForm = "Edit as Form"
     /// Edit group for listen port, MTU and search domains.

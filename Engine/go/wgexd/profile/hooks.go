@@ -130,7 +130,7 @@ var linuxTools = map[string]bool{
 	"iptables": true, "ip6tables": true, "iptables-restore": true, "ip6tables-restore": true, "iptables-save": true,
 	"nft": true, "ipset": true, "ebtables": true, "ip": true, "resolvconf": true, "resolvectl": true,
 	"systemd-resolve": true, "sysctl": true, "tc": true, "conntrack": true, "modprobe": true, "systemctl": true,
-	"ufw": true, "firewall-cmd": true, "brctl": true,
+	"ufw": true, "firewall-cmd": true, "brctl": true, "wg-quick": true,
 }
 var wgLinuxSubcommands = map[string]bool{"set": true, "setconf": true, "addconf": true, "syncconf": true}
 

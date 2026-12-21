@@ -54,6 +54,6 @@ private struct CutoverDispatcherTests {
             .error(.malformedMessage))
         await dispatcher.setRecovering(true)
         #expect(try await call(transport, .abortCutover) == .ok)
-        #expect(Envelope.currentProtocolVersion == 9)
+        #expect(Envelope.currentProtocolVersion == 10)
     }
 }

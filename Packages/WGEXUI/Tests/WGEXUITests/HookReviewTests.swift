@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import Testing
+import WGEXCore
+import WGEXUI
+
+/// The hook review never runs anything: Convert edits the tunnel's own settings, and "Run anyway" is only a request the
+/// owner carries out after saving (the administrator prompt and the daemon's consent pin live there).
+@MainActor
+private struct HookReviewTests {
+    private static let hookLines = """
+    PostUp = resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i
+    PostUp = iptables -A FORWARD -i %i -j ACCEPT
+    PreDown = /usr/local/bin/notify --down
+
+    """
+
+    private func parsed() throws -> ParsedConfiguration {
+        let text = try String(decoding: EditorFixtures.bytes("ipv6-dual-stack"), as: UTF8.self)
+            .replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n" + Self.hookLines)
+        var bytes = Array(text.utf8)
+        return try parseWgQuick(&bytes, name: "Home")
+    }
+
+    @Test func `the import review shows the exact hook lines and converts only what a setting replaces`() throws {
+        let review = try ImportReviewModel(parsed: parsed())
+        #expect(review.hooks.map(\.text) == [
+            "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down",
+        ])
+        #expect(review.hooks[1].classification.tool == "iptables")
+        review.convertHooks()
+        #expect(review.hooks.map(\.text) == ["iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down"])
+        #expect(review.profile.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
+        #expect(review.profile.peers[0].allowedIPs.map(\.stringRepresentation).contains("10.88.0.0/16"))
+        #expect(review.hookChoice == .off)
+    }
+
+    @Test func `Run anyway is only a request; the profile keeps its hooks and nothing is consented`() throws {
+        let review = try ImportReviewModel(parsed: parsed())
+        review.hookChoice = .runAnyway
+        #expect(review.profile.hooks.count == 3)
+        #expect(review.profile.hooksConsentHash == HookLine.consentHash(of: review.profile.hooks))
+    }
+
+    @Test func `the editor's Convert changes the draft fields and the hooks together, and is an ordinary edit`() throws {
+        let source = try parsed()
+        let model = try ProfileEditorModel(profile: source.profile, secrets: source.secrets, allowsIncomplete: true)
+        #expect(!model.isDirty && model.draft.hooks.count == 3)
+        model.convertHooks()
+        #expect(model.isDirty)
+        #expect(model.draft.dns.contains("10.77.0.1"))
+        #expect(model.draft.peers[0].allowedIPs.texts.contains("10.88.0.0/16"))
+        #expect(model.draft.hooks.map(\.text) == ["iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down"])
+        let saved = try model.validatedProfile()
+        #expect(saved.hooks.count == 2 && saved.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
+    }
+
+    @Test func `a changed hook text no longer matches the approved hash`() throws {
+        let profile = try parsed().profile
+        let approved = try #require(profile.hooksConsentHash)
+        var edited = profile
+        edited.hooks[2].text += " --quiet"
+        #expect(edited.hooksConsentHash != approved)
+    }
+}

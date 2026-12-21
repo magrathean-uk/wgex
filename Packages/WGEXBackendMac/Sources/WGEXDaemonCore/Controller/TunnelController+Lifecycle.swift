@@ -136,10 +136,13 @@ extension TunnelController {
             try entry(.validateSecrets, .didApply, generation: generation)
 
             try await prepareEndpoints(profile, generation: generation)
-            let created = try await startEngine(profile, parsed: parsed, generation: generation)
+            let hookBudget = makeHookBudget()
+            hookSession = nil
+            let created = try await startEngine(profile, parsed: parsed, generation: generation, hookBudget: hookBudget)
 
             try await configureNetwork(profile, identity: created.identity, engine: created.engine, generation: generation)
             try await verifyAndCommit(created, generation: generation)
+            await runPostUpHooks(profile, interface: created.identity.name, generation: generation, budget: hookBudget)
         } catch {
             throw await failStart(error, generation: generation)
         }
@@ -252,6 +255,7 @@ extension TunnelController {
         _ profile: TunnelProfile,
         parsed: borrowing ParsedSecrets,
         generation: Generation,
+        hookBudget: HookBudget,
     ) async throws -> CreatedDaemonEngine {
         transition(.configuring(generation), protection: .blocked)
         try await checkpoint(.createEngine, generation: generation)
@@ -278,6 +282,9 @@ extension TunnelController {
         }
         try check(generation)
         try entry(.createEngine, .didApply, generation: generation)
+        // PreUp: the utun exists (its name is `%i`) but is neither configured nor up. A failure aborts the connect; the
+        // engine and resources created so far are undone by `failStart`.
+        try await runPreUpHooks(profile, interface: created.identity.name, generation: generation, budget: hookBudget)
 
         try await checkpoint(.configureEngine, generation: generation)
         var configured = profile

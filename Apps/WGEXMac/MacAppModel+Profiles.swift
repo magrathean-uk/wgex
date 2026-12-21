@@ -30,9 +30,16 @@
                     await waitForProtectionSaves()
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
-                    editor = try ProfileEditorModel(
+                    let opened = try ProfileEditorModel(
                         profile: profile, secrets: secrets, featureFlags: shell.preferences.flags, allowsIncomplete: true,
                     )
+                    if !profile.hooks.isEmpty {
+                        switch await shell.hooksConsent(profile.id) {
+                        case let .known(hash): opened.hookConsentedHash = hash
+                        case .unknown: opened.hookConsentUnknown = true
+                        }
+                    }
+                    editor = opened
                 } catch { shell.reportError(error) }
             }
         }
@@ -53,6 +60,7 @@
             // An app save of the kill switch may be in flight: wait for it, then take its value unless this edit changed it.
             await waitForProtectionSaves()
             let profile = reloadingSavedKillSwitch(profile)
+            let hookEditor = editor
             let previous = shell.profiles.first { $0.id == profile.id }
             let option = MacStartupOption(options: profile.macOptions)
             // An incomplete tunnel has nothing to start or arm (DEC-088); the editor already refuses these choices.
@@ -96,8 +104,27 @@
                 if restarts {
                     await shell.restartRunningTunnel(saved, rearming: armed)
                 }
+                await applyHookRequest(of: hookEditor, to: saved)
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
+        }
+
+        /// The hook decision made in the editor, carried out once its tunnel is saved: consent for the saved text needs the
+        /// administrator prompt. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
+        internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile) async {
+            guard let editor, editor.profileID == saved.id else { return }
+            if editor.hooksRevokeRequested {
+                do { try await shell.revokeHooksConsent(saved.id) } catch { shell.reportError(error) }
+            }
+            guard editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
+            do { try await shell.grantHooksConsent(saved) } catch { shell.reportError(error) }
+        }
+
+        /// "Run anyway" chosen in the import review: consent for the saved tunnel's exact hook text, after the administrator
+        /// prompt. The tunnel is already added; a refused or cancelled prompt leaves its hooks off and is reported.
+        internal func applyImportHookChoice(_ review: ImportReviewModel, to saved: TunnelProfile) async {
+            guard review.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
+            do { try await shell.grantHooksConsent(saved) } catch { shell.reportError(error) }
         }
 
         /// Saves a changed protection setting straight through the repository, with the stored keys and the same running-tunnel
@@ -245,6 +272,7 @@
                     }
                     shell.selectByAction(saved.id)
                     if let reviewed {
+                        await applyImportHookChoice(reviewed, to: saved)
                         importDidAdd(reviewed, as: saved.name, id: saved.id)
                     }
                     if !importReviews.isEmpty {
@@ -316,6 +344,7 @@
                             shell.profiles.append(saved)
                         }
                         shell.selectByAction(saved.id)
+                        await applyImportHookChoice(review, to: saved)
                         importDidAdd(review, as: saved.name, id: saved.id)
                         importReviews.removeAll { $0 === review }
                     } catch {

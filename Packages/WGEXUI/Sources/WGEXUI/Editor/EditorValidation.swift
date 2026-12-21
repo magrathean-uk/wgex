@@ -101,6 +101,7 @@ extension ProfileEditorModel {
         }
         result.protection = draft.protection; result.onDemand = draft.resolvedOnDemand; result.macOptions = draft.macOptions
         result.exclusions = Self.exclusions(draft.exclusions)
+        result.hooks = draft.hooks
         return result
     }
 

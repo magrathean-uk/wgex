@@ -33,6 +33,11 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     public var ipv6Policy: IPv6Policy { didSet { cached = nil } }
     /// Whether the source needs an explicit IPv6 policy because its interface is IPv4-only with full IPv4 routes.
     public let showsIPv6PolicyChoice: Bool
+    /// "Convert" was chosen: ``profile`` has the convertible hook lines replaced by native settings.
+    public var convertsHooks = false { didSet { cached = nil } }
+    /// Mac only: the user chose "Run anyway". The owner acts on it after the tunnel is saved, because consent is pinned to the
+    /// saved text and needs administrator authentication.
+    public var hookChoice = HookChoice.off
     public private(set) var actionFailed = false
     public private(set) var isConfirming = false
     public private(set) var saveState = SaveState.idle
@@ -81,7 +86,18 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     public var profile: TunnelProfile {
         var profile = parsed?.value.profile ?? TunnelProfile(name: name)
         profile.name = name; profile.protection.ipv6Policy = ipv6Policy
+        if convertsHooks { profile = profile.convertingHooks().profile }
         return profile
+    }
+
+    /// The hook lines that remain after the user's choices, shown verbatim in the review.
+    public var hooks: [HookLine] {
+        profile.hooks
+    }
+
+    /// "Convert": the convertible hook lines become native settings when the tunnel is added.
+    public func convertHooks() {
+        convertsHooks = true
     }
 
     private struct Evaluation {

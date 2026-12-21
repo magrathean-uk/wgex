@@ -60,4 +60,8 @@ public enum RequestKind: String, Codable, Sendable, Hashable, CaseIterable {
     case quiesceForUnregister
     /// ``Request/runSelfTest(deadlineSeconds:)``.
     case runSelfTest
+    /// ``Request/setHooksConsent(profileID:hash:)``.
+    case setHooksConsent
+    /// ``Request/hooksConsent(profileID:)``.
+    case hooksConsent
 }

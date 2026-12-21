@@ -139,6 +139,7 @@ private extension TunnelController {
         try await uninstallStep(.releaseReference) { try await $0.uninstallReleaseReference() }
         try await uninstallStep(.daemonProfiles) { controller in
             try await controller.registry.removeAllForUninstall()
+            try controller.hooks?.removeAll()
             await controller.refreshArmedSelection()
         }
         try await uninstallStep(.daemonSecrets) { try await $0.secrets.removeAllSecrets() }
