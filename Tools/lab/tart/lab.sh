@@ -9,6 +9,8 @@ source "$(dirname "$0")/lib.sh"
 if [[ $# == 0 || "${1:-}" == help || "${1:-}" == --help ]]; then
   cat <<'HELP'
 just lab [--dry-run] SUBCOMMAND
+  clean create --yes-pull | wait | marker | install [WGEX.app] | bootstrap | import VARIANT FILE | header [--out FILE]
+      default clean-guest route: prebuilt Tart image, `tart exec`, no SSH; the rest below is the legacy SSH route
   up | down | ssh [-- CMD...] | ssh --clock GUEST-LEAKPROBE | trust
   test [smoke] [--keep] | snapshot NAME | snapshot list | restore NAME
   build | install [WGEX.app] | pcaps | reset-btm --yes-reset
@@ -35,6 +37,10 @@ case "${1:-}" in
     shift
     [[ "$action" != verdict ]] || action=verdict-run
     exec bash "$LAB_DIR/../$action.sh" ${prefix[@]+"${prefix[@]}"} "$@"
+    ;;
+  clean)
+    shift
+    exec bash "$LAB_DIR/clean-guest.sh" ${prefix[@]+"${prefix[@]}"} "$@"
     ;;
   iperf3)
     shift

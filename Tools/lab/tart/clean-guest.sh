@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Default clean-guest route: a prebuilt Tart image (cirruslabs macos-tahoe-base: user admin, guest agent, no Setup
+# Assistant) driven with `tart exec`. No SSH key, no labuser, no sshd, no known_hosts. Legacy SSH scripts stay as they were.
+set -euo pipefail
+# The image's administrator is `admin`; the lab user is admin unless the caller says otherwise.
+export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
+# shellcheck source=Tools/lab/tart/lib.sh
+source "$(dirname "$0")/lib.sh"
+# shellcheck source=Config/Scripts/lib.sh
+source "$LAB_ROOT/Config/Scripts/lib.sh"
+usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap | import VARIANT FILE|- | header [--out FILE] [--require-published]'
+lab_init "${1:-}"
+[[ "${1:-}" != --dry-run ]] || shift
+action="${1:?$usage}"
+shift
+base_image="${WGEX_LAB_BASE_IMAGE:-ghcr.io/cirruslabs/macos-tahoe-base:latest}"
+stage="/Users/$LAB_USER/lab/install-stage"
+
+# Runs a command in the guest through the Tart guest agent. -i forwards this process's stdin (file or pipe only).
+lab_exec() {
+  local flag=()
+  if [[ "${1:-}" == -i ]]; then
+    flag=(-i)
+    shift
+  fi
+  if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
+    lab_print "$LAB_WRAPPER" exec ${flag[@]+"${flag[@]}"} "$LAB_VM" "$@"
+    case "${1:-} ${2:-}" in
+      'sw_vers -productVersion') lab_dry_version ;;
+      'sw_vers -buildVersion') printf '25A000\n' ;;
+    esac
+    [[ -z "${flag[*]:-}" ]] || cat >/dev/null
+  else
+    (CDPATH='' cd -- "$(dirname "$LAB_WRAPPER")" && lab_deadline "$LAB_WRAPPER" exec ${flag[@]+"${flag[@]}"} "$LAB_VM" "$@")
+  fi
+}
+# The same checks guest_is_lab makes over SSH: hypervisor, then a root-owned 0644 regular marker.
+exec_is_lab() {
+  # shellcheck disable=SC2016 # expanded by the guest shell
+  lab_exec bash -c 'set -eu; test "$(sysctl -n kern.hv_vmm_present)" = 1; m=/var/db/wgex-lab-host; test -f "$m"; test ! -L "$m"; test "$(stat -f "%u:%Lp" "$m")" = 0:644' </dev/null ||
+    lab_die 'guest hypervisor or root-owned 0644 marker check failed'
+}
+exec_wait() {
+  local n deadline=$((SECONDS + LAB_WAIT_READY)) version
+  for ((n = 0; n < LAB_WAIT_READY / 5 && SECONDS < deadline; n++)); do
+    if version="$(lab_exec sw_vers -productVersion </dev/null 2>/dev/null)" && [[ -n "$version" ]]; then
+      case "$version" in
+        26.*) [[ "$LAB_GUEST_MAJOR" == 26 ]] || lab_die "VM $LAB_VM must run macOS 27.x" ;;
+        27.*) [[ "$LAB_GUEST_MAJOR" == 27 ]] || printf 'lab: macOS 27 guest accepted; macOS 26 acceptance remains required\n' >&2 ;;
+        *) lab_die 'guest must run macOS 26.x or 27.x' ;;
+      esac
+      return
+    fi
+    [[ "$LAB_DRY" == 1 ]] || sleep 5
+  done
+  lab_die 'guest agent not answering; is the VM running? (tart exec needs the guest agent)'
+}
+guest_label() {
+  # shellcheck disable=SC2016 # expanded by the guest shell
+  lab_exec bash -c 'set -eu; p=(/Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); test "${#p[@]}" = 1; basename "${p[0]}" .plist' </dev/null
+}
+
+case "$action" in
+  create)
+    ref="$base_image"
+    approved=0
+    while (($#)); do
+      case "$1" in
+        --yes-pull) approved=1 ;;
+        --image)
+          shift
+          ref="${1:?--image needs a reference}"
+          ;;
+        *) lab_die "$usage" ;;
+      esac
+      shift
+    done
+    [[ "$ref" =~ ^ghcr\.io/cirruslabs/macos-[a-z]+-base(:[A-Za-z0-9._-]+)?$ ]] || lab_die 'image must be a ghcr.io/cirruslabs macos-*-base image'
+    printf 'Plan: clone %s as %s (about 25 GB on first pull); 4 CPUs, 8192 MiB RAM; start headless.\n' "$ref" "$LAB_VM"
+    if [[ "$approved" != 1 ]]; then
+      printf 'Nothing was pulled. Re-run with --yes-pull to create the guest.\n'
+      exit
+    fi
+    if lab_inventory get "$LAB_VM" >/dev/null 2>&1 && [[ "$LAB_DRY" != 1 ]]; then lab_die 'working guest already exists'; fi
+    lab_tart clone "$ref" "$LAB_VM"
+    lab_tart set "$LAB_VM" --cpu 4 --memory 8192
+    lab_start
+    printf 'Next: bash Tools/lab/tart/clean-guest.sh wait && bash Tools/lab/tart/clean-guest.sh marker\n'
+    ;;
+  wait)
+    (($# == 0)) || lab_die "$usage"
+    exec_wait
+    ;;
+  marker)
+    (($# == 0)) || lab_die "$usage"
+    exec_wait
+    lab_exec -i bash -s -- "$LAB_USER" <"$LAB_DIR/guest/clean-marker.sh"
+    exec_is_lab
+    ;;
+  install)
+    app="${1:-$(build_root)/derived-data/Build/Products/Lab/WGEX.app}"
+    (($# <= 1)) || lab_die "$usage"
+    [[ -d "$app" && "${app##*/}" == WGEX.app ]] || lab_die 'WGEX.app bundle required'
+    app="$(cd "$(dirname "$app")" && pwd)/${app##*/}"
+    lab_local codesign --verify --deep --strict "$app" || lab_die 'bundle must be signed and signature valid'
+    [[ -f "$app.lab-build.sha256" ]] || lab_die 'Lab build receipt missing; use lab build'
+    (cd "$app" && lab_local shasum -a 256 -c "$app.lab-build.sha256") || lab_die 'Lab build receipt does not match bundle'
+    if [[ "$LAB_DRY" != 1 ]]; then
+      python3 -I -B "$LAB_ROOT/Tools/lab/check-verdicts.py" --inspect-build "$app" >/dev/null || lab_die 'Lab provenance receipt does not match checkout or bundle'
+    fi
+    fallback="${WGEX_WRAPPING_KEY_FALLBACK:-1}"
+    [[ "$fallback" == 0 || "$fallback" == 1 ]] || lab_die 'WGEX_WRAPPING_KEY_FALLBACK must be 0 or 1'
+    exec_wait
+    exec_is_lab
+    mkdir -p "$(build_root)"
+    archive_dir="$(mktemp -d "$(build_root)/lab-install.XXXXXX")"
+    trap 'rm -rf "$archive_dir"' EXIT
+    lab_mutate ditto -c -k --sequesterRsrc --keepParent "$app" "$archive_dir/WGEX.zip"
+    if [[ "$LAB_DRY" == 1 ]]; then : >"$archive_dir/WGEX.zip"; fi
+    lab_exec bash -c "umask 077; mkdir -p '$stage'" </dev/null
+    # The zip goes over the agent's stdin, so no SSH, scp or shared folder is involved.
+    lab_exec -i bash -c "cat > '$stage/WGEX.zip'" <"$archive_dir/WGEX.zip"
+    lab_exec bash -c "set -eu; rm -rf '$stage/WGEX.app'; ditto -x -k '$stage/WGEX.zip' '$stage'; codesign --verify --deep --strict '$stage/WGEX.app'; sudo -n rm -rf /Applications/WGEX.app; sudo -n ditto '$stage/WGEX.app' /Applications/WGEX.app; codesign --verify --deep --strict /Applications/WGEX.app; rm -rf '$stage/WGEX.app' '$stage/WGEX.zip'" </dev/null
+    # The wrapping-key script sources guard.sh from its own directory: stage both.
+    lab_exec -i bash -c "cat > '$stage/guard.sh'" <"$LAB_DIR/guest/guard.sh"
+    lab_exec -i bash -c "cat > '$stage/wrapping-key.sh'" <"$LAB_DIR/guest/wrapping-key.sh"
+    # shellcheck disable=SC2016 # the label is read on the guest from the installed plist name
+    lab_exec bash -c "set -eu; label=\$(basename /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist .plist); WGEX_WRAPPING_KEY_FALLBACK='$fallback' bash '$stage/wrapping-key.sh' \"\$label\"; rm -f '$stage/wrapping-key.sh' '$stage/guard.sh'" </dev/null
+    printf 'Next: bash Tools/lab/tart/clean-guest.sh bootstrap\n'
+    ;;
+  bootstrap)
+    (($# == 0)) || lab_die "$usage"
+    exec_wait
+    exec_is_lab
+    label="$(guest_label)"
+    [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
+    # Load the bundle's daemon plist into the system domain unless it is already loaded; the state is then read back, never assumed.
+    # shellcheck disable=SC2016 # expanded by the guest shell
+    lab_exec bash -c 'set -u; label="$1"; plist=$(ls /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); sudo -n launchctl print "system/$label" >/dev/null 2>&1 || sudo -n launchctl bootstrap system "$plist"; sudo -n launchctl print "system/$label" | grep -E "^[[:space:]]*(state|pid) = "' _ "$label" </dev/null ||
+      lab_die "daemon $label is not loaded; approve it in the app (Login Items) as in README 'First registration and approval'"
+    ;;
+  import)
+    variant="${1:?$usage}"
+    source_file="${2:?$usage}"
+    (($# == 2)) || lab_die "$usage"
+    [[ "$variant" =~ ^[a-z0-9][a-z0-9-]*$ ]] || lab_die 'invalid profile variant'
+    # The profile is piped from a host file (or stdin) straight into a 0600 guest file; its content is never printed or logged.
+    if [[ "$source_file" != - ]]; then
+      [[ -f "$source_file" && ! -L "$source_file" ]] || lab_die 'profile source must be a regular file, not a link'
+      exec <"$source_file"
+    fi
+    exec_wait
+    exec_is_lab
+    target="/Users/$LAB_USER/lab/wgex-lab-$variant.conf"
+    lab_exec -i bash -c "umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L '$target'; cat > '$target'; chmod 0600 '$target'" >/dev/null
+    printf 'profile copied privately: %s\n' "$variant"
+    ;;
+  header)
+    out=
+    extra=()
+    while (($#)); do
+      case "$1" in
+        --out)
+          out="${2:?--out needs a file}"
+          shift
+          ;;
+        --require-published) extra+=(--require-published) ;;
+        *) lab_die "$usage" ;;
+      esac
+      shift
+    done
+    exec_wait
+    exec_is_lab
+    app="${WGEX_LAB_APP:-$(build_root)/derived-data/Build/Products/Lab/WGEX.app}"
+    version="$(lab_exec sw_vers -productVersion </dev/null)"
+    build="$(lab_exec sw_vers -buildVersion </dev/null)"
+    text="$(python3 -I -B "$LAB_DIR/../evidence-header.py" --app "$app" --vm "$LAB_VM" --guest-version "$version" --guest-build "$build" ${extra[@]+"${extra[@]}"})" || lab_die 'evidence header refused'
+    if [[ -n "$out" ]]; then printf '%s\n' "$text" >"$out"; else printf '%s\n' "$text"; fi
+    ;;
+  *) lab_die "$usage" ;;
+esac
