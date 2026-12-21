@@ -14,23 +14,25 @@ case "$action" in
     shift
     if (($#)); then shift; fi
     adopt=0
+    generate=0
     variant=default
     while (($#)); do
       case "$1" in
         --adopt) adopt=1 ;;
+        --generate-keys) generate=1 ;;
         --variant)
           [[ $# -ge 2 ]] || peer_die '--variant needs a profile name'
           variant="$2"
           shift
           ;;
-        *) peer_die 'usage: up MIRROR [--adopt] [--variant default|full4|dual|dns|lockdown|wrong-key]' ;;
+        *) peer_die 'usage: up MIRROR [--adopt] [--generate-keys] [--variant default|full4|dual|dns|lockdown|wrong-key]' ;;
       esac
       shift
     done
     peer_variant "$variant"
     [[ "$mirror" =~ ^https?://[a-zA-Z0-9./:_-]+$ ]] || exit 1
     export DEBIAN_FRONTEND=noninteractive
-    if ! command -v wg >/dev/null || ! command -v iperf3 >/dev/null || ! command -v python3 >/dev/null; then
+    if ! command -v wg >/dev/null || ! command -v iperf3 >/dev/null || ! command -v python3 >/dev/null || ! command -v tcpdump >/dev/null; then
       # An isolated source list: never rewrites the guest's apt configuration.
       sources="$(mktemp /var/tmp/wgex-apt.XXXXXX)"
       trap 'rm -f "$sources"' EXIT
@@ -38,7 +40,17 @@ case "$action" in
       options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Dpkg::Lock::Timeout=30
         -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=-)
       peer_exec timeout 180 apt-get "${options[@]}" update >/dev/null 2>&1
-      peer_exec timeout 180 apt-get "${options[@]}" install -y --no-install-recommends wireguard-tools iperf3 python3 iproute2 >/dev/null 2>&1
+      peer_exec timeout 180 apt-get "${options[@]}" install -y --no-install-recommends wireguard-tools iperf3 python3 iproute2 tcpdump >/dev/null 2>&1
+    fi
+    if ((generate)); then
+      # Fresh keys for this run, made here and never printed or copied off this machine except into the client profile.
+      umask 077
+      # An older key file keeps its old mode when it is overwritten in place, so each one is removed first.
+      for key in server client1 client2; do
+        rm -f "$state/$key.key"
+        peer_exec wg genkey >"$state/$key.key"
+      done
+      peer_exec wg pubkey <"$state/client1.key" >"$state/client1.pub"
     fi
     [[ -f "$state/server.key" && -f "$state/client1.pub" ]] || exit 1
     boot_dir="$(dirname "$boot_conf")"

@@ -35,13 +35,15 @@ case "$name $*" in
   'ip link show eth0') test ! -f "$root/missing-uplink" ;;
   'ip link add wg0 type wireguard') touch "$root/wg-present" ;;
   'wg show wg0') test ! -f "$root/not-wireguard" ;;
+  'wg genkey') printf 'generated-%s%s\\n' "$RANDOM" "$RANDOM" ;;
+  'wg pubkey') cat >/dev/null; printf 'derived-public\\n' ;;
   'wg syncconf wg0 '*) test -f "$root/state/owned" ;;
   'tc qdisc show dev '*) if [[ -f "$root/qdisc" ]]; then cat "$root/qdisc"; fi ;;
   'tc qdisc del dev '*) : >"$root/qdisc" ;;
 esac
 ''')
         fake.chmod(0o700)
-        for name in ["ip", "wg", "tc", "iperf3", "python3"]:
+        for name in ["ip", "wg", "tc", "iperf3", "python3", "tcpdump"]:
             (self.root / "bin" / name).symlink_to("fake")
         self.env = dict(os.environ, WGEX_LAB_PEER_TEST_ROOT=str(self.root), PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"])
 
@@ -63,6 +65,18 @@ esac
             self.assertEqual(result.returncode, 0, "fake peer setup failed")
             self.assertTrue((self.state / "owned").is_file())
         self.assertNotIn("ip link add", self.commands())
+
+    def test_generated_keys_are_fresh_each_run_and_never_printed(self):
+        keys = []
+        for _ in range(2):
+            result = self.run_script("peer-provision.sh", "up", "https://deb.debian.org/debian", "--adopt", "--generate-keys")
+            self.assertEqual(result.returncode, 0)
+            keys.append((self.state / "server.key").read_text())
+            self.assertNotIn(b"generated-", result.stdout + result.stderr)
+            self.assertEqual((self.state / "server.key").stat().st_mode & 0o077, 0, "private key readable by others")
+        self.assertTrue(keys[0].startswith("generated-"))
+        self.assertNotEqual(keys[0], keys[1], "keys must be new on every run")
+        self.assertEqual((self.state / "client1.pub").read_text(), "derived-public\n")
 
     def test_adoption_refuses_non_wireguard_interface(self):
         (self.root / "not-wireguard").touch()

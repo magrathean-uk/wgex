@@ -1,0 +1,7 @@
+# Pinned image for the lab Linux peer: Debian 13 (trixie) genericcloud arm64 qcow2.
+# Source of both values: the Debian 13 template shipped with Lima 2.3.1 (templates/_images/debian-13.yaml),
+# which pins Debian's published release image by its SHA-512. Lima verifies the digest on download.
+# location: an https URL or an absolute local path. digest: sha256:<64 hex> or sha512:<128 hex> of exactly that file.
+# `just lab peer up` refuses to create the VM while either line is empty.
+location=https://cloud.debian.org/images/cloud/trixie/20261130-2678/debian-13-genericcloud-arm64-20261130-2678.qcow2
+digest=sha512:8254d49dc756d25f7b0f4cf867eeef535882603734e8db258670da42e29cc58dc0c0b72792ae4be26a64aa75d9be80c608cba7e5928822f36394ea2b5ae7a050

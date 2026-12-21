@@ -9,7 +9,7 @@ export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=Config/Scripts/lib.sh
 source "$LAB_ROOT/Config/Scripts/lib.sh"
-usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap | import VARIANT FILE|- | header [--out FILE] [--require-published]'
+usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
 action="${1:?$usage}"
@@ -55,6 +55,14 @@ exec_wait() {
     [[ "$LAB_DRY" == 1 ]] || sleep 5
   done
   lab_die 'guest agent not answering; is the VM running? (tart exec needs the guest agent)'
+}
+# Runs a guest script with guard.sh in front, sent over the agent's stdin and read to the end before it runs, so a command
+# inside it can never consume the rest of the script. Every guest script then calls guest_guard first.
+guest_script() {
+  local script="$1"
+  shift
+  # shellcheck disable=SC2016 # expanded by the guest shell
+  cat "$LAB_DIR/guest/guard.sh" "$LAB_DIR/guest/$script" | lab_exec -i bash -c 'src="$(cat)"; exec bash -c "$src" bash "$@"' bash "$@"
 }
 guest_label() {
   # shellcheck disable=SC2016 # expanded by the guest shell
@@ -121,7 +129,7 @@ case "$action" in
     lab_exec bash -c "umask 077; mkdir -p '$stage'" </dev/null
     # The zip goes over the agent's stdin, so no SSH, scp or shared folder is involved.
     lab_exec -i bash -c "cat > '$stage/WGEX.zip'" <"$archive_dir/WGEX.zip"
-    lab_exec bash -c "set -eu; rm -rf '$stage/WGEX.app'; ditto -x -k '$stage/WGEX.zip' '$stage'; codesign --verify --deep --strict '$stage/WGEX.app'; sudo -n rm -rf /Applications/WGEX.app; sudo -n ditto '$stage/WGEX.app' /Applications/WGEX.app; codesign --verify --deep --strict /Applications/WGEX.app; rm -rf '$stage/WGEX.app' '$stage/WGEX.zip'" </dev/null
+    lab_exec bash -c "set -eu; rm -rf '$stage/WGEX.app'; ditto -x -k '$stage/WGEX.zip' '$stage'; codesign --verify --deep --strict '$stage/WGEX.app'; sudo -n rm -rf /Applications/WGEX.app; sudo -n ditto '$stage/WGEX.app' /Applications/WGEX.app; sudo -n chown -R root:wheel /Applications/WGEX.app; codesign --verify --deep --strict /Applications/WGEX.app; rm -rf '$stage/WGEX.app' '$stage/WGEX.zip'" </dev/null
     # The wrapping-key script sources guard.sh from its own directory: stage both.
     lab_exec -i bash -c "cat > '$stage/guard.sh'" <"$LAB_DIR/guest/guard.sh"
     lab_exec -i bash -c "cat > '$stage/wrapping-key.sh'" <"$LAB_DIR/guest/wrapping-key.sh"
@@ -129,7 +137,27 @@ case "$action" in
     lab_exec bash -c "set -eu; label=\$(basename /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist .plist); WGEX_WRAPPING_KEY_FALLBACK='$fallback' bash '$stage/wrapping-key.sh' \"\$label\"; rm -f '$stage/wrapping-key.sh' '$stage/guard.sh'" </dev/null
     printf 'Next: bash Tools/lab/tart/clean-guest.sh bootstrap\n'
     ;;
+  exec)
+    # Guarded pass-through for the lab commands (peerloss, restart-up, ...): wait, marker check, then the command.
+    exec_wait
+    exec_is_lab
+    lab_exec "$@"
+    ;;
+  script)
+    # A guest script from guest/, run behind guard.sh; the lab commands (peerloss, restart-up, ...) use this.
+    name="${1:?$usage}"
+    shift
+    [[ "$name" =~ ^[a-z0-9-]+\.sh$ && -f "$LAB_DIR/guest/$name" ]] || lab_die 'unknown guest script'
+    exec_wait
+    exec_is_lab
+    guest_script "$name" "$@"
+    ;;
   bootstrap)
+    reset=0
+    if [[ "${1:-}" == --reset-floor ]]; then
+      reset=1
+      shift
+    fi
     (($# == 0)) || lab_die "$usage"
     exec_wait
     exec_is_lab
@@ -137,8 +165,18 @@ case "$action" in
     [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
     # Load the bundle's daemon plist into the system domain unless it is already loaded; the state is then read back, never assumed.
     # shellcheck disable=SC2016 # expanded by the guest shell
-    lab_exec bash -c 'set -u; label="$1"; plist=$(ls /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); sudo -n launchctl print "system/$label" >/dev/null 2>&1 || sudo -n launchctl bootstrap system "$plist"; sudo -n launchctl print "system/$label" | grep -E "^[[:space:]]*(state|pid) = "' _ "$label" </dev/null ||
-      lab_die "daemon $label is not loaded; approve it in the app (Login Items) as in README 'First registration and approval'"
+    if ! lab_exec bash -c 'set -u; label="$1"; plist=$(ls /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); sudo -n launchctl print "system/$label" >/dev/null 2>&1 || sudo -n launchctl bootstrap system "$plist"; sleep 3; sudo -n launchctl print "system/$label" | grep -E "^[[:space:]]*(state|pid) = running|^[[:space:]]*pid = "' _ "$label" </dev/null; then
+      # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".
+      if cause="$(guest_script floor.sh cause </dev/null)"; then
+        printf '%s\n' "$cause" >&2
+        if [[ "$reset" == 1 ]]; then
+          guest_script floor.sh reset </dev/null
+          exit
+        fi
+        lab_die 'the daemon refused this older bundle; rerun bootstrap with --reset-floor (lab guests only) or install a newer Lab build'
+      fi
+      lab_die "daemon $label is not running and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), or approve it in the app (Login Items) as in README 'First registration and approval'"
+    fi
     ;;
   import)
     variant="${1:?$usage}"

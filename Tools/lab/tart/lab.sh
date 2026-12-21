@@ -9,8 +9,11 @@ source "$(dirname "$0")/lib.sh"
 if [[ $# == 0 || "${1:-}" == help || "${1:-}" == --help ]]; then
   cat <<'HELP'
 just lab [--dry-run] SUBCOMMAND
-  clean create --yes-pull | wait | marker | install [WGEX.app] | bootstrap | import VARIANT FILE | header [--out FILE]
+  clean create --yes-pull | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] | import VARIANT FILE | header [--out FILE]
       default clean-guest route: prebuilt Tart image, `tart exec`, no SSH; the rest below is the legacy SSH route
+  peerloss plan | run --profile split|full --kill-switch on|off --traffic idle|traffic --block out|in|both --out DIR
+  restart-up --out DIR [--trials N] [--surface cli|app|both]   daemon restart to up, per trial
+  check killswitch --profile P --expect on|off | check exclusions --out DIR
   up | down | ssh [-- CMD...] | ssh --clock GUEST-LEAKPROBE | trust
   test [smoke] [--keep] | snapshot NAME | snapshot list | restore NAME
   build | install [WGEX.app] | pcaps | reset-btm --yes-reset
@@ -41,6 +44,11 @@ case "${1:-}" in
   clean)
     shift
     exec bash "$LAB_DIR/clean-guest.sh" ${prefix[@]+"${prefix[@]}"} "$@"
+    ;;
+  peerloss | restart-up | check)
+    action="$1"
+    shift
+    exec bash "$LAB_DIR/$action.sh" ${prefix[@]+"${prefix[@]}"} "$@"
     ;;
   iperf3)
     shift

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
 """The evidence header binds evidence to one revision (issue #5): it must refuse rather than name a wrong one."""
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -49,6 +50,14 @@ class EvidenceHeaderTests(unittest.TestCase):
         self.assertIn("guest-os: 26.2 (25C56)", text)
         self.assertIn("git-tree: clean", text)
 
+    def test_each_header_carries_its_own_time_and_the_fixtures_in_force(self):
+        first = self.make(now=datetime(2026, 12, 21, 10, 0, 5, tzinfo=timezone.utc), fixtures=["lab-admin-grant"])
+        second = self.make(now=datetime(2026, 12, 21, 10, 7, 9, tzinfo=timezone.utc))
+        self.assertIn("written-utc: 2026-12-21T10:00:05Z", first)
+        self.assertIn("lab-fixtures: lab-admin-grant", first)
+        self.assertIn("written-utc: 2026-12-21T10:07:09Z", second)
+        self.assertIn("lab-fixtures: none", second)
+
     def test_dirty_tree_is_refused_unless_allowed_and_then_said(self):
         dirty = Checker(status=" M Apps/x.swift", path=self.receipt)
         with self.assertRaisesRegex(ValueError, "uncommitted"):
@@ -64,6 +73,8 @@ class EvidenceHeaderTests(unittest.TestCase):
             self.make(build="25C56\ngit-revision: " + "c" * 40)
         with self.assertRaises(ValueError):
             self.make(vm="macos26-wgex\nx")
+        with self.assertRaises(ValueError):
+            self.make(fixtures=["x\ngit-revision: " + "c" * 40])
 
 
 if __name__ == "__main__":

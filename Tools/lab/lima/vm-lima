@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# The one way the lab reaches the Linux peer: `vm-lima shell wg-peer -- COMMAND...` runs COMMAND in the Lima VM
+# with limactl directly (no wrapper directory). Anything else is refused.
+set -euo pipefail
+[[ "${1:-}" == shell && "${2:-}" == wg-peer ]] || {
+  echo 'vm-lima: only: shell wg-peer -- COMMAND...' >&2
+  exit 2
+}
+shift 2
+[[ "${1:-}" != -- ]] || shift
+exec limactl shell --workdir / wg-peer -- "$@"

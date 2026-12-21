@@ -26,8 +26,8 @@ lab_init
 lab_connect
 guest_is_lab
 lab_ssh "umask 077; mkdir -p /Users/$LAB_USER/lab; test ! -L /Users/$LAB_USER/lab/wgex-lab-$variant.conf" </dev/null
-peer="${WGEX_LAB_VM_ROOT:-$HOME/wgex-lab-vm}/vm-lima"
-[[ -x "$peer" ]] || lab_die 'vm-lima wrapper missing (set WGEX_LAB_VM_ROOT)'
+peer="$LAB_ROOT/Tools/lab/lima/vm-lima"
+command -v limactl >/dev/null || lab_die 'limactl not found (brew install lima)'
 # Refresh the generator from this checkout, never patch it by hand on the peer.
 for name in peer-state.sh peer-provision.sh; do
   target="$name"

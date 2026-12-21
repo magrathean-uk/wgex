@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import signal
 import subprocess
@@ -12,6 +13,11 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+# The peer's vmnet address: `just lab peer up` prints it (Lima assigns it); 192.168.64.12 is the long-standing default.
+PEER_ADDRESS = os.environ.get("WGEX_LAB_PEER_ADDRESS", "192.168.64.12")
+if not re.fullmatch(r"192\.168\.64\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])", PEER_ADDRESS):
+    sys.exit("relay: WGEX_LAB_PEER_ADDRESS must be a 192.168.64.x address")
+PEER_ENDPOINT = PEER_ADDRESS + ":51820"
 
 
 def module(name, path):
@@ -73,7 +79,7 @@ class RelayManager:
             index = words.index(self.script)
             if any(word not in ("-I", "-B", "-u") for word in words[1:index]):
                 return False
-            if index < 1 or not Path(words[0]).name.casefold().startswith("python") or words[index + 1:index + 3] != ["192.168.64.1:51820", "192.168.64.12:51820"]:
+            if index < 1 or not Path(words[0]).name.casefold().startswith("python") or words[index + 1:index + 3] != ["192.168.64.1:51820", PEER_ENDPOINT]:
                 return False
             rest = words[index + 3:]
             if rest and (len(rest) != 2 or rest[0] != "--control" or not rest[1].startswith("/")):
@@ -126,7 +132,7 @@ class RelayManager:
                 if (self.state / name).is_symlink():
                     raise RuntimeError("unsafe relay state file")
             self.control.write_text('{"maxDatagram":null}\n')
-            pid = self.runner.start([sys.executable, "-I", "-B", self.script, "192.168.64.1:51820", "192.168.64.12:51820", "--control", str(self.control)], self.state / "relay.log")
+            pid = self.runner.start([sys.executable, "-I", "-B", self.script, "192.168.64.1:51820", PEER_ENDPOINT, "--control", str(self.control)], self.state / "relay.log")
             self.save_pid(pid)
             self.runner.sleep(HARNESS.seconds("RELAY_BIND_SETTLE"))
             if not self.runner.alive(pid) or self.own_control(pid) is False:
@@ -179,7 +185,7 @@ def main():
         return 1
     directory = STATE.state_directory() / "relay"
     if args.dry_run:
-        sys.stdout.write(f"dry-run: relay {args.action}; 192.168.64.1:51820 -> 192.168.64.12:51820; pid {directory}/relay.pid\n")
+        sys.stdout.write(f"dry-run: relay {args.action}; 192.168.64.1:51820 -> {PEER_ENDPOINT}; pid {directory}/relay.pid\n")
         return 0
     os.umask(0o077)
     manager = RelayManager(ROOT, directory)

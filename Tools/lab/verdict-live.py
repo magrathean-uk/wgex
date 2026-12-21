@@ -15,7 +15,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-PEER = os.path.join(os.environ.get("WGEX_LAB_VM_ROOT") or os.path.expanduser("~/wgex-lab-vm"), "vm-lima")
+PEER = str(ROOT / "Tools/lab/lima/vm-lima")  # limactl directly; no wrapper directory
 CLI = "/Applications/WGEX.app/Contents/Helpers/wgex"
 # The guest's lab user (M03-T11), as WGEX_LAB_USER in Tools/lab/tart/lib.sh: labuser on the macOS 26 guests, admin on macOS 27.
 GUEST_USER = os.environ.get("WGEX_LAB_USER") or "labuser"

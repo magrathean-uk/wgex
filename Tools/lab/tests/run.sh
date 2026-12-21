@@ -74,4 +74,4 @@ tart_end="$(tail -n 1 "$log/tart.txt")"
 }
 # Expected cases and skips, as counted by the suites themselves; the issue evidence quotes this line.
 printf 'lab tests: python [%s; %s]; tart [%s passed]\n' "${python_summary%% in *}" "${python_end}" "${BASH_REMATCH[1]}"
-shellcheck Tools/lab/*.sh Tools/lab/tart/*.sh Tools/lab/tart/guest/*.sh Tools/lab/tart/tests/*.sh Tools/lab/lima/*.sh Tools/lab/update/*.sh Tools/lab/corpus/*.sh
+shellcheck Tools/lab/*.sh Tools/lab/tart/*.sh Tools/lab/tart/guest/*.sh Tools/lab/tart/tests/*.sh Tools/lab/lima/*.sh Tools/lab/lima/vm-lima Tools/lab/update/*.sh Tools/lab/corpus/*.sh

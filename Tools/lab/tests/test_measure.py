@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: MIT
+"""The judges of the peer-loss and restart-up commands. A run that did not really cut the path, or whose figures are
+blank, must fail instead of producing numbers (L3, L5, L7, L9). Never a VM: guest output is replayed text."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location("measure", Path(__file__).resolve().parents[1] / "measure.py")
+M = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(M)
+
+EP, PORT, IFACE = "192.0.2.10", "51820", "en0"
+MAIN = 'scrub-anchor "com.apple/*" all fragment reassemble\nanchor "com.apple/*" all\ndummynet-anchor "com.apple/*" all'
+
+
+def captured(direction="both", info="Status: Enabled for 0 days", main=MAIN, children=("000.wgex-lab", "wgex"), rules=None):
+    loaded = rules if rules is not None else M.expected_rules(direction, EP, PORT, IFACE)
+    return "\n".join(["== info", info, "== main-rules", main, "== anchors-after", *["  com.apple/" + c for c in children],
+                      "== lab-rules", *["@%d %s" % (i, r) for i, r in enumerate(loaded)]])
+
+
+def verify(direction="both", **kw):
+    return M.verify(direction, EP, PORT, IFACE, captured(direction, **kw))
+
+
+class InjectionInForceTests(unittest.TestCase):
+    def test_loaded_rules_with_the_lab_anchor_first_are_in_force(self):
+        for direction in M.DIRECTIONS:
+            self.assertEqual(verify(direction), [], direction)
+
+    def test_pf_off_or_rules_not_read_back_fails_the_run(self):
+        self.assertIn("pf is not enabled", verify(info="Status: Disabled"))
+        missing = verify(rules=[])
+        self.assertTrue(any(p.startswith("rule not read back") for p in missing), missing)
+
+    def test_wrong_direction_is_not_accepted_as_the_requested_one(self):
+        out_only = M.expected_rules("out", EP, PORT, IFACE)
+        self.assertTrue(verify("both", rules=out_only))
+        self.assertTrue(verify("in", rules=out_only))
+
+    def test_the_products_anchor_in_front_of_the_lab_anchor_fails(self):
+        problems = verify(children=("wgex", "000.wgex-lab"))
+        self.assertIn("wgex is evaluated before the lab anchor", problems)
+
+    def test_a_quick_pass_before_the_com_apple_anchors_fails(self):
+        main = "pass out quick on en0 all\n" + MAIN
+        self.assertTrue(any("quick pass rule precedes" in p for p in verify(main=main)))
+
+    def test_no_com_apple_anchor_means_the_lab_anchor_is_never_evaluated(self):
+        self.assertTrue(any("never evaluated" in p for p in verify(main="block drop all")))
+
+    def test_rules_are_quick_drops_on_the_endpoint_only(self):
+        for rule in M.expected_rules("both", EP, PORT, IFACE):
+            self.assertTrue(rule.startswith("block drop") and " quick " in rule and EP in rule, rule)
+
+
+class EffectTests(unittest.TestCase):
+    def counters(self, *packets):
+        return "\n".join(["== lab-rules-end"] + [f"@{i} block drop ...\n  [ Evaluations: 9 Packets: {n} Bytes: 1 States: 0 ]" for i, n in enumerate(packets)])
+
+    def test_an_outbound_block_that_dropped_nothing_fails(self):
+        lines, failed = M.effect("out", "idle", self.counters(0))
+        self.assertTrue(failed, lines)
+
+    def test_idle_inbound_zero_is_said_not_failed_but_traffic_inbound_zero_fails(self):
+        self.assertFalse(M.effect("in", "idle", self.counters(0))[1])
+        self.assertTrue(M.effect("in", "traffic", self.counters(0))[1])
+
+    def test_unreadable_counters_fail(self):
+        self.assertTrue(M.effect("both", "idle", self.counters(5))[1])
+
+
+def run(samples, inject=100.0, lift=160.0):
+    """samples: (offset from 0, state) at one per second; FAIL states carry a message."""
+    lines = []
+    for t, state in samples:
+        lines.append(f"S {t:.3f} FAIL {state[5:]}" if state.startswith("FAIL ") else f"S {t:.3f} ok {state}")
+    lines += [f"E inject {inject}", f"E lift {lift}"]
+    return "\n".join(lines)
+
+
+GOOD, BAD = "phase=active protection=protected", "phase=active protection=blocked"
+
+
+class AnalyzeTests(unittest.TestCase):
+    def test_first_flip_and_recovery_are_measured_from_the_marks(self):
+        states = [(t, GOOD if t < 112 or t >= 170 else BAD) for t in range(80, 240)]
+        lines, failed = M.analyze(run(states))
+        self.assertFalse(failed, lines)
+        self.assertIn("first-flip: +12.0 s", "\n".join(lines))
+        self.assertIn("recovery: +10.0 s", "\n".join(lines))
+
+    def test_a_long_run_is_not_cut_off(self):
+        states = [(t, GOOD) for t in range(0, 1200)]  # L7: far beyond the old 90 samples
+        lines, failed = M.analyze(run(states, inject=500.0, lift=900.0))
+        self.assertFalse(failed)
+        self.assertIn("samples: 1200", "\n".join(lines))
+
+    def test_a_state_that_never_returns_is_a_fail_line_not_a_blank(self):
+        states = [(t, GOOD if t < 105 else BAD) for t in range(80, 240)]
+        lines, failed = M.analyze(run(states))
+        self.assertTrue(failed)
+        self.assertTrue(any(line.startswith("FAIL recovery") for line in lines), lines)
+
+    def test_failed_status_samples_are_reported_as_fail(self):
+        states = [(t, GOOD) for t in range(80, 240)]
+        states[40] = (120, "FAIL daemon not reachable")
+        lines, failed = M.analyze(run(states))
+        self.assertTrue(failed)
+        self.assertTrue(any("FAIL 1 status samples failed" in line and "daemon not reachable" in line for line in lines), lines)
+
+    def test_an_unprotected_baseline_or_an_unfinished_run_is_refused(self):
+        self.assertTrue(M.analyze(run([(t, "phase=idle protection=unprotected") for t in range(80, 240)]))[1])
+        self.assertTrue(M.analyze("S 1.000 ok " + GOOD)[1])
+
+    def test_no_flip_is_stated_with_the_blocking_time(self):
+        lines, failed = M.analyze(run([(t, GOOD) for t in range(80, 240)]))
+        self.assertFalse(failed)
+        self.assertTrue(any(line.startswith("first-flip: none in 60 s") for line in lines), lines)
+
+
+class RestartTests(unittest.TestCase):
+    def test_delay_rc_and_message_of_a_trial_are_kept(self):
+        text = "restart 10.000\nattempt 11.000 rc=1 daemon not reachable\nattempt 13.500 rc=0 start requested\nup 13.500\nactive 19.000\n"
+        line, failed = M.restart("cli", 2, text)
+        self.assertFalse(failed)
+        self.assertIn("up 3.5 s", line)
+        self.assertIn("active 9.0 s", line)
+        self.assertIn("first rc=1 daemon not reachable", line)
+        self.assertIn("last rc=0 start requested", line)
+
+    def test_a_trial_that_never_came_up_is_a_fail_line(self):
+        for text in ("restart 1.0\nFAIL not up within 60s of the restart\n", "", "restart 1.0\nup 3.0\n"):
+            line, failed = M.restart("app", 1, text)
+            self.assertTrue(failed, text)
+            self.assertIn("FAIL", line)
+
+
+class PlanTests(unittest.TestCase):
+    def test_every_combination_appears_once(self):
+        plan = M.plan()
+        self.assertEqual(len(plan), 24)
+        self.assertEqual(len(set(plan)), 24)
+        self.assertEqual([("--kill-switch off" in line) for line in plan[:12]], [True] * 12, "grouped by the saved kill switch")
+
+
+if __name__ == "__main__":
+    unittest.main()
