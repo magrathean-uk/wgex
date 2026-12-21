@@ -78,19 +78,23 @@ public final class TVPairingModel {
         let current = revision
         let updated = await receiver.snapshot()
         guard current == revision else { return }
-        snapshot = updated
+        // Publish only a real change: the screen polls every 250 ms and each assignment re-evaluates the view.
+        var next = updated
+        defer { if next != snapshot { snapshot = next } }
         let remaining = deadline - now()
         let components = remaining.components
-        secondsRemaining = max(0, min(120, Int(components.seconds) + (components.attoseconds > 0 ? 1 : 0)))
-        if snapshot.stage == .completed {
+        let seconds = max(0, min(120, Int(components.seconds) + (components.attoseconds > 0 ? 1 : 0)))
+        if seconds != secondsRemaining { secondsRemaining = seconds }
+        if next.stage == .completed {
             return
         }
-        if secondsRemaining == 0 || snapshot.stage == .expired {
+        if secondsRemaining == 0 || next.stage == .expired {
             secondsRemaining = 0
-            snapshot.stage = .expired; snapshot.payload = ""; snapshot.sas = nil
+            next.stage = .expired; next.payload = ""; next.sas = nil
+            snapshot = next
             await receiver.stop()
-        } else if snapshot.attempts >= 3, snapshot.stage == .failed {
-            snapshot.stage = .exhausted
+        } else if next.attempts >= 3, next.stage == .failed {
+            next.stage = .exhausted
         }
     }
 

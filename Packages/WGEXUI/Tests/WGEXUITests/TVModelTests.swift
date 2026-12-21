@@ -2,6 +2,7 @@
 
 // swiftformat:disable redundantInternal
 import Foundation
+import Observation
 import Testing
 import WGEXCore
 import WGEXTesting
@@ -69,6 +70,24 @@ internal struct TVModelTests {
         receiver.value.stage = .expired
         await model.newCode(); await model.refresh()
         #expect(model.secondsRemaining == 0 && model.snapshot.stage == .expired)
+    }
+
+    @Test internal func `polling an unchanged pairing state publishes nothing`() async {
+        let clock = FakeClock()
+        let receiver = TVFakePairingReceiver(value: TVPairingSnapshot(payload: "wgex-pair://v2/abc/key"))
+        let model = TVPairingModel(receiver: receiver, now: { clock.now.offset })
+        await model.newCode()
+        // One tracking per step, so an earlier unfired one cannot be counted again.
+        func published(_ step: () async -> Void) async -> Bool {
+            nonisolated(unsafe) var fired = false
+            withObservationTracking { _ = model.snapshot; _ = model.secondsRemaining } onChange: { fired = true }
+            await step()
+            return fired
+        }
+        for _ in 0 ..< 5 { #expect(await !published { await model.refresh() }) }
+        #expect(await published { clock.advance(by: .seconds(1)); await model.refresh() })
+        #expect(model.secondsRemaining == 119)
+        #expect(await published { receiver.value.stage = .confirmSAS; await model.refresh() })
     }
 
     @Test internal func `sas acceptance and attempt budget`() async {
