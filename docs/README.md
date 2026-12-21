@@ -5,9 +5,15 @@ this repository. `just docs-check` fails on a missing or empty source, a cited
 repository path that does not exist and a relative link that does not resolve.
 Contributor instructions live in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-- [WGEX on the Mac](mac-app.md)
+These pages describe what `main` ships today. Architecture decision records are a
+historical record of decisions made before that; where they differ, these pages win.
+
+- [Overview](overview.md): product rules and what ships
+- [Support matrix](support-matrix.md)
+- [Build guide](build.md)
 - [Architecture](architecture.md)
-- [Threat model](threat-model.md)
 - [Protection semantics](protection-semantics.md)
+- [Threat model](threat-model.md)
+- [WGEX on the Mac](mac-app.md)
 - [Architecture decision records](adr/README.md)
 - [Guided migration off the official WireGuard app (design)](design/migration.md)

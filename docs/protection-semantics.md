@@ -1,5 +1,7 @@
 # Protection semantics (what the UI may claim)
 
+Status today: macOS (root daemon, `pf`) and iPhone/iPad (NetworkExtension) ship. The kill switch is per tunnel and **off by default** on a new tunnel. The tvOS column is design only: Apple TV is parked and its app has no wired backend. Linux is paused and has no protection claims.
+
 | Claim | macOS | iOS/iPadOS | tvOS |
 |---|---|---|---|
 | Protected | Routes, DNS key, pf connected policy verified, canary hit, engine up | NE settings applied; on-demand armed | NE settings applied; on-demand armed |

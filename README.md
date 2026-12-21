@@ -12,38 +12,43 @@
   <a href="https://github.com/magrathean-uk/wgex/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
-- A **WireGuard** client with native SwiftUI apps for macOS 26, iOS 27, iPadOS 27 and tvOS 27.
+- A free, open-source **WireGuard** client with native SwiftUI apps for macOS 26 and for iPhone and iPad (iOS 27).
 - A userspace WireGuard engine built from the upstream Go implementation and linked as a static library.
-- On macOS the tunnel runs in a privileged helper daemon with a firewall kill switch. On iOS and tvOS it runs in a Network Extension packet tunnel provider.
-- No accounts, no provided servers, no telemetry, analytics or crash reports, and no update check.
+- **Mac**: the tunnel runs in a root launch daemon, with an optional `pf` firewall kill switch (off by default).
+- **iPhone and iPad**: the tunnel runs in a NetworkExtension packet tunnel provider.
+- **Linux** is paused and **Apple TV** is parked; see the [support matrix](docs/support-matrix.md).
+- Standard WireGuard `.conf` files only. Hooks (`PreUp`, `PostUp` and the like) are never run by default. No accounts, no provided servers, no telemetry and no update check. English only.
 
 > [!WARNING]
-> Pre-alpha. There is no public notarised macOS release; the app, daemon and kill switch have connected end to end only inside the project's macOS 26 lab VM with ad hoc signing. On iOS a packet tunnel path exists and runs on devices. On tvOS the Network Extension is not wired yet and the app runs against fakes only.
+> Pre-alpha. There is no public notarised release; you build it yourself with your own Apple account. The Mac daemon and kill switch have connected end to end only inside the project's macOS 26 lab VM with ad hoc signing.
 
 ## Documentation
 
+- [Overview](docs/overview.md): product rules and what ships
+- [Support matrix](docs/support-matrix.md)
+- [Build guide](docs/build.md)
+- [Architecture](docs/architecture.md) and [architecture decision records](docs/adr/README.md) (a historical record)
+- [Protection semantics](docs/protection-semantics.md) and [threat model](docs/threat-model.md): what the kill switch covers and what it does not
 - [WGEX on the Mac](docs/mac-app.md): the screens and their words
-- [Architecture](docs/architecture.md) and [architecture decision records](docs/adr/README.md)
-- [Threat model](docs/threat-model.md) and [protection semantics](docs/protection-semantics.md): what the kill switch covers and what it does not
-- [CONTRIBUTING.md](CONTRIBUTING.md): toolchain, checks and hooks
-- [CHANGELOG.md](CHANGELOG.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md)
 
 ### Building
 
 Toolchain minimum versions are in [`Toolchain.lock`](Toolchain.lock); newer is fine. After installing the tools listed in [CONTRIBUTING.md](CONTRIBUTING.md):
 
 ```sh
-just doctor   # compare the local toolchain with the minimum versions
-just --list   # every recipe
-just check    # fast gate: lint, macOS matrix, debug build, unit and race tests
+just doctor      # compare the local toolchain with the minimum versions
+just bootstrap   # first checkout: engine and project
+just build mac   # or ios, tv
+just check       # fast gate: lint, macOS matrix, debug build, unit and race tests
 ```
 
 ## Features
 
-- Import tunnels from a `.conf` file or the clipboard, review them before saving, and edit them as a form or as text.
-- Kill switch, lockdown after a restart and a timed sign-in window for Wi-Fi captive pages.
-- Connect on demand and connect automatically at login or start-up.
-- A background service that keeps the tunnel running after the window closes.
+- Import tunnels from a `.conf` file, a ZIP of them or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text.
+- Per-tunnel kill switch (off by default) and, as an advanced option, lockdown. On the Mac, lockdown holds after a restart and a timed sign-in window reaches Wi-Fi captive pages.
+- Connect on demand, and on the Mac connect automatically at login or start-up.
+- On the Mac, a background service keeps the tunnel running after the window closes.
 - Event log and diagnostics export that never include private keys.
 - Private keys are shown as dots in the editor until you click them.
 
