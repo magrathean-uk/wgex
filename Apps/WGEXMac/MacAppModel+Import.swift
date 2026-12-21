@@ -11,6 +11,8 @@
     /// The Add a Tunnel actions setup step 3 hands to the main window.
     public enum MacSetupAddAction: Equatable, Sendable {
         case chooseFile, paste, createEmpty, drop([URL])
+        /// Setup's "Bring your WireGuard tunnels": the file picker, or files dropped on the step. Setup returns afterwards.
+        case migrationChoose, migrationDrop([URL])
     }
 
     public extension MacAppModel {
@@ -44,6 +46,12 @@
             case .paste: pasteImport()
             case .createEmpty: openNewProfile()
             case let .drop(urls): startImport(urls)
+            case .migrationChoose:
+                chooseImportFile()
+                resumeSetupAfterImport()
+            case let .migrationDrop(urls):
+                startImport(urls)
+                resumeSetupAfterImport()
             }
         }
 
@@ -97,6 +105,7 @@
             if !importing {
                 resetImportSession()
             }
+            resumeSetupAfterImport()
             guard pendingEmptyTunnel else { return }
             pendingEmptyTunnel = false
             openNewProfile()
@@ -109,7 +118,10 @@
         /// sheet says so in its Not read list, so the file never just vanishes.
         func openWith(_ urls: [URL]) {
             guard importSaving || importSession.showsTrashScreen else { importURLs(urls); return }
-            for url in urls where !importSession.skipped.contains(where: { $0.name == url.lastPathComponent && $0.reason == ImportCopy.notReadWhileSaving }) {
+            for url in urls
+                where !importSession.skipped
+                .contains(where: { $0.name == url.lastPathComponent && $0.reason == ImportCopy.notReadWhileSaving })
+            {
                 skip(url.lastPathComponent, ImportCopy.notReadWhileSaving)
             }
             importing = true
@@ -213,6 +225,22 @@
             }
         }
 
+        /// A file that could not be opened or read: gone, or present but unreadable.
+        private func skipUnreadable(_ url: URL) {
+            let reason = FileManager.default.fileExists(atPath: url.path) ? ImportCopy.unreadable : ImportCopy.notFound
+            skip(url.lastPathComponent, reason)
+        }
+
+        /// A file the source reader refused: too large, or not a configuration or archive it can read.
+        private func skip(_ url: URL, failure: MacImportSources.Failure, isArchive: Bool) {
+            switch failure {
+            case .tooLarge:
+                let plain = url.pathExtension.lowercased() == "conf" ? ImportCopy.confFileTooLarge : ImportCopy.fileTooLarge
+                skip(url.lastPathComponent, isArchive ? ImportCopy.archiveTooLarge : plain)
+            case .invalid, .unsupported: skip(url.lastPathComponent, ImportCopy.invalidArchive)
+            }
+        }
+
         /// One submitted file becomes reviews or one entry in the not-read list; never nothing. `request` is the preparation
         /// that asked: when another has replaced it, the result is dropped.
         private func prepareFile(_ url: URL, request: Int) {
@@ -264,15 +292,9 @@
                 importSession.sources.append(source)
                 importReviews.append(contentsOf: made)
             } catch let failure as MacImportSources.Failure {
-                switch failure {
-                case .tooLarge:
-                    let plain = url.pathExtension.lowercased() == "conf" ? ImportCopy.confFileTooLarge : ImportCopy.fileTooLarge
-                    skip(url.lastPathComponent, isArchive ? ImportCopy.archiveTooLarge : plain)
-                case .invalid, .unsupported: skip(url.lastPathComponent, ImportCopy.invalidArchive)
-                }
+                skip(url, failure: failure, isArchive: isArchive)
             } catch {
-                skip(url.lastPathComponent, FileManager.default.fileExists(atPath: url.path)
-                    ? ImportCopy.unreadable : ImportCopy.notFound)
+                skipUnreadable(url)
             }
         }
 
@@ -282,6 +304,9 @@
         func importDidAdd(_ review: ImportReviewModel, as name: String, id: UUID) {
             review.markSaved()
             importSession.addedNames.append(name)
+            if setupImportHolds {
+                shell.recordMigrationImport(id: id, name: name)
+            }
             let sourceID = review.sourceID
             let index = sourceID.flatMap { id in importSession.sources.firstIndex { $0.id == id } }
             if let index {

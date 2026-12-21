@@ -59,6 +59,8 @@
         }
 
         func routeWindow(_ entry: MacWindowEntryPoint) {
+            // Every route opens its own page; an unfinished migration never takes the window back. It waits behind the
+            // "Finish setting up" banner and menu row, which come through the `.setup` route.
             if entry != .setup, entry != .reopen {
                 showsOnboarding = false
             }
@@ -70,7 +72,8 @@
             case .about: windowSelection = .settings(.about)
             case .settings: windowSelection = .settings(.general)
             case .setup:
-                revisit(.welcome)
+                // Running setup again never discards an unfinished migration: it continues where it stopped.
+                if !resumeMigrationSetup() { revisit(.welcome) }
                 showsSettings = false
                 showsOnboarding = true
             case .reopen: applyInitialTunnel()

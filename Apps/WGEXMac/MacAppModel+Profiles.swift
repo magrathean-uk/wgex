@@ -8,6 +8,9 @@
 
     // MARK: - Editor and export
 
+    /// A protection save was asked while a connect, switch or restart is in flight; it waits.
+    struct ProtectionSaveDeferred: Error {}
+
     public extension MacAppModel {
         /// Create Empty Tunnel (SPEC 6.1, DEC-088): the editor opens on a new tunnel with a generated key pair, as the official
         /// app does; a name and Save store it, and a missing address or server blocks only activation.
@@ -20,9 +23,12 @@
         }
 
         func openEditor() {
-            guard let profile = shell.selectedProfile else { return }
+            guard let selected = shell.selectedProfile else { return }
             Task {
                 do {
+                    // A protection save may land while the keys load: the editor opens on what is stored when it is ready.
+                    await waitForProtectionSaves()
+                    let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     editor = try ProfileEditorModel(
                         profile: profile, secrets: secrets, featureFlags: shell.preferences.flags, allowsIncomplete: true,
@@ -44,6 +50,9 @@
         /// still running), then a changed tunnel is restarted in place. Startup options of another profile wait for an idle tunnel.
         func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
+            // An app save of the kill switch may be in flight: wait for it, then take its value unless this edit changed it.
+            await waitForProtectionSaves()
+            let profile = reloadingSavedKillSwitch(profile)
             let previous = shell.profiles.first { $0.id == profile.id }
             let option = MacStartupOption(options: profile.macOptions)
             // An incomplete tunnel has nothing to start or arm (DEC-088); the editor already refuses these choices.
@@ -89,6 +98,56 @@
                 }
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
+        }
+
+        /// Saves a changed protection setting straight through the repository, with the stored keys and the same running-tunnel
+        /// handling as an edit, but without the editor: an open editor (on this or any tunnel) is neither closed nor read.
+        func saveProtection(_ profile: TunnelProfile) async throws {
+            guard !shell.hostGuarded else { throw ServiceError.hostGuard }
+            // A save restarts a running tunnel: never while a connect, switch or restart is in flight (the caller looked once,
+            // but a self-test or an editor save may have taken minutes since).
+            guard !shell.busy, shell.pendingAction == nil, !shell.isConnectionRequestInFlight else { throw ProtectionSaveDeferred() }
+            protectionSavesInFlight += 1
+            defer { protectionSaveFinished() }
+            let previous = shell.profiles.first { $0.id == profile.id }
+            let secrets = try await storedSecrets(profile)
+            let running = shell.isRunningTunnel(profile.id)
+            let armed = running && shell.isOnDemandArmed(profile.id)
+            do {
+                let saved = try await repository.save(profile, secrets: secrets, previous: previous) { saved in
+                    if running { try await self.shell.installRunningEdit(saved) }
+                }
+                if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
+                    shell.profiles[index] = saved
+                }
+                if running { await shell.restartRunningTunnel(saved, rearming: armed) }
+            } catch { shell.reportError(error); throw error }
+        }
+
+        private func protectionSaveFinished() {
+            protectionSavesInFlight -= 1
+            guard protectionSavesInFlight == 0 else { return }
+            let waiting = protectionSaveWaiters
+            protectionSaveWaiters = []
+            for waiter in waiting { waiter.resume() }
+        }
+
+        /// Waits until no protection save is writing.
+        func waitForProtectionSaves() async {
+            guard protectionSavesInFlight > 0 else { return }
+            await withCheckedContinuation { protectionSaveWaiters.append($0) }
+        }
+
+        /// The kill switch is the one setting the app saves behind an open editor. An editor whose copy predates that save and
+        /// whose user did not touch the kill switch takes the saved value, so its own save cannot turn blocking back off.
+        func reloadingSavedKillSwitch(_ profile: TunnelProfile) -> TunnelProfile {
+            guard let editor, editor.profileID == profile.id,
+                  let stored = shell.profiles.first(where: { $0.id == profile.id }),
+                  profile.protection.killSwitch == editor.openedKillSwitch,
+                  stored.protection.killSwitch != editor.openedKillSwitch else { return profile }
+            var reloaded = profile
+            reloaded.protection.killSwitch = stored.protection.killSwitch
+            return reloaded
         }
 
         /// Whether a saved profile runs differently: the official app restarts when its tunnel configuration changed, which
@@ -200,7 +259,7 @@
                     if running {
                         await shell.restartRunningTunnel(saved, rearming: armed)
                     } else if connect {
-                        await shell.toggleConnection()
+                        await connectUnlessSetupOpen()
                     }
                 } catch {
                     importErrorMessage = MacAppErrorCopy.resolve(error).message
@@ -208,6 +267,13 @@
                     shell.reportError(error)
                 }
             }
+        }
+
+        /// "Add and Activate" connects, except while the migration is open: the official tunnel may still be on, and the
+        /// turn-off check comes first.
+        private func connectUnlessSetupOpen() async {
+            guard !setupImportHolds else { return }
+            await shell.toggleConnection()
         }
 
         /// Add All (SPEC 6.2): saves every reviewed configuration without errors under a unique name, one after another; the

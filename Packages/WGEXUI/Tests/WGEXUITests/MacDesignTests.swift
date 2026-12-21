@@ -127,9 +127,9 @@
             #expect(model.activeProfileID == second.id)
         }
 
-        @Test func `setup has three ordered steps numbered from zero`() {
-            #expect(MacOnboardingStep.ordered == [.welcome, .backgroundService, .addTunnel])
-            #expect(MacOnboardingStep.ordered.map(\.rawValue) == [0, 1, 2])
+        @Test func `setup has six ordered steps numbered from zero`() {
+            #expect(MacOnboardingStep.ordered == [.welcome, .backgroundService, .bringTunnels, .turnOffWireGuard, .killSwitch, .addTunnel])
+            #expect(MacOnboardingStep.ordered.map(\.rawValue) == [0, 1, 2, 3, 4, 5])
         }
     }
 #endif

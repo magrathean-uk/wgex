@@ -104,9 +104,12 @@
                 onboardingStep = .backgroundService
                 await enterBackgroundServiceStep()
             case .backgroundService:
+                // The run opens before the write, so the one immediate write carries it (no second, debounced one follows).
+                beginMigrationRun()
                 await completeOnboarding()
-                onboardingStep = .addTunnel
-            case .addTunnel: break
+            case .bringTunnels: moveSetup(to: .turnOffWireGuard)
+            case .turnOffWireGuard: moveSetup(to: .killSwitch)
+            case .killSwitch, .addTunnel: break
             }
         }
 

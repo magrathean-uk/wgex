@@ -32,11 +32,18 @@
         /// Unread items, what was already added, the files behind the reviews and preparation progress (no keys).
         public internal(set) var importSession = ImportSession()
         /// Moves one file to the Trash, never deletes it. A test seam; only ever called after the user's click.
-        @ObservationIgnored var trashItem: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        @ObservationIgnored internal var trashItem: (URL) throws -> Void = MacAppModel.moveToTrash
         /// Create Empty Tunnel was chosen in the Add sheet; the editor opens once that sheet has gone.
         public internal(set) var pendingEmptyTunnel = false
         /// A setup step 3 action waiting for the setup sheet to go; the main window then runs it (never a sheet on a sheet).
         public internal(set) var pendingSetupAction: MacSetupAddAction?
+        /// Setup's "Bring your WireGuard tunnels" step handed the window to the import sheet; setup comes back when it has gone.
+        public internal(set) var setupResumesAfterImport = false
+        /// Watches for the first connection after migration (the self-test seam, kill-switch choice and suggestion).
+        @ObservationIgnored internal var migrationTask: Task<Void, Never>?
+        /// Protection saves that are writing right now, and the editor saves waiting for them to finish.
+        @ObservationIgnored internal var protectionSavesInFlight = 0
+        @ObservationIgnored internal var protectionSaveWaiters: [CheckedContinuation<Void, Never>] = []
 
         public internal(set) var editor: ProfileEditorModel?
         public internal(set) var exportModel: ExportModel?
@@ -54,6 +61,7 @@
             }
             set { if newValue == nil { exportAllOutcome = nil } }
         }
+
         @ObservationIgnored private let persistence: MacPersistence
         #if DEBUG || WGEX_LAB_BUILD
             @ObservationIgnored private let fakeService: FakeServiceController?
@@ -117,6 +125,7 @@
             #endif
             MacDaemonBridge.configure(daemon, shell: shell)
             uiWork = MacUIWork(shell: shell)
+            installMigrationScanner()
             // After an uninstall nothing may write preferences or profiles back on the way out.
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving() }
         }
@@ -141,6 +150,10 @@
         }
 
         /// No event even at did-finish-launching: nothing marks a login launch, so it is an ordinary one.
+        private nonisolated static func moveToTrash(_ url: URL) throws {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        }
+
         private static let noEventSignals = MacLaunchSignals(isOpenApplication: false, loginItemFlag: false, sender: nil)
 
         /// Records how the app was launched. The main window scene is suppressed at launch, so an ordinary
@@ -266,6 +279,7 @@
                 uiWork = MacUIWork(shell: shell)
             }
             uiWork?.observePreferences()
+            startMigrationWatching()
             observation = Task { [shell, daemon, onDemandRelay] in
                 async let tunnel: Void = shell.observeTunnel()
                 async let service: Void = shell.observeService()
@@ -298,6 +312,8 @@
             uiWork = nil
             observation?.cancel()
             observation = nil
+            migrationTask?.cancel()
+            migrationTask = nil
             loadTask?.cancel()
             loadTask = nil
         }
@@ -378,7 +394,9 @@
 
         /// First-run setup stays inside the main window and never overrides an explicit destination.
         func presentInitialOnboarding() {
-            guard windowEntryPoint == nil, !launchPresentation.silent, !shell.preferences.onboardingComplete else { return }
+            guard windowEntryPoint == nil, !launchPresentation.silent else { return }
+            // A migration left unfinished does not open by itself: the window's "Finish setting up" banner and the menu row do.
+            guard !shell.preferences.onboardingComplete else { return }
             shell.showsOnboarding = true
         }
     }

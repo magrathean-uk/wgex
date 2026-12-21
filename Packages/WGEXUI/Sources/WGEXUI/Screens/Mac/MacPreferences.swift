@@ -32,6 +32,8 @@
         public var flags: FeatureFlags = .defaults
         public var onboardingComplete = false
         public var hideDockIcon = false
+        /// What the guided migration leaves for later launches (first connection, kill-switch choice, the one-time suggestion).
+        public var migration = MacMigrationRecord()
         public init() {}
 
         /// Missing keys retain their individual defaults when preferences gain new fields.
@@ -41,6 +43,7 @@
             flags = (try? values.decodeIfPresent(FeatureFlags.self, forKey: .flags)) ?? .defaults
             onboardingComplete = try values.decodeIfPresent(Bool.self, forKey: .onboardingComplete) ?? false
             hideDockIcon = try values.decodeIfPresent(Bool.self, forKey: .hideDockIcon) ?? false
+            migration = (try? values.decodeIfPresent(MacMigrationRecord.self, forKey: .migration)) ?? MacMigrationRecord()
         }
     }
 
@@ -76,19 +79,29 @@
         }
     }
 
-    /// First-run setup (SPEC 7): three sheets on the main window. The raw value is never persisted; it only numbers the
-    /// progress dots.
+    /// First-run setup (SPEC 7). Welcome, background service, then the migration steps (bring tunnels, turn off WireGuard,
+    /// protection); a skipped import ends on Add a Tunnel instead. The raw value is never persisted.
     public enum MacOnboardingStep: Int, CaseIterable, Identifiable, Sendable {
-        case welcome, backgroundService, addTunnel
+        case welcome, backgroundService, bringTunnels, turnOffWireGuard, killSwitch, addTunnel
         public static let ordered: [Self] = allCases
         public var id: Self {
             self
+        }
+
+        /// The steps the progress dots show: the migration path once tunnels were imported, otherwise the path that ends on
+        /// Add a Tunnel.
+        public static func path(imported: Bool) -> [Self] {
+            imported ? [.welcome, .backgroundService, .bringTunnels, .turnOffWireGuard, .killSwitch]
+                : [.welcome, .backgroundService, .bringTunnels, .addTunnel]
         }
 
         public var title: String {
             switch self {
             case .welcome: MacStrings.welcomeToWGEX
             case .backgroundService: MacStrings.allowWGEXInTheBackground
+            case .bringTunnels: MigrationCopy.bringTitle
+            case .turnOffWireGuard: MigrationCopy.turnOffTitle
+            case .killSwitch: MigrationCopy.killSwitchTitle
             case .addTunnel: MacStrings.addATunnelTitle
             }
         }
@@ -97,16 +110,19 @@
             switch self {
             case .welcome: MacStrings.wgexConnectsThisMacToYourOwnServer
             case .backgroundService: MacStrings.wgexKeepsYourTunnelRunning
+            case .bringTunnels: MigrationCopy.bringMessage
+            case .turnOffWireGuard: MigrationCopy.turnOffMessage
+            case .killSwitch: MigrationCopy.killSwitchMessage
             case .addTunnel: MacStrings.addATunnelMessage
             }
         }
 
-        /// "Step 2 of 3", read by VoiceOver for the progress dots.
-        public var progressLabel: String {
-            OnboardingCopy.stepLabel(index: rawValue + 1, count: Self.allCases.count)
+        /// "Step 2 of 4", read by VoiceOver for the progress dots.
+        public func progressLabel(in path: [Self]) -> String {
+            OnboardingCopy.stepLabel(index: (path.firstIndex(of: self) ?? 0) + 1, count: path.count)
         }
 
-        /// The word in step 2's Background service row: Needs approval, Starting…, Running or Unavailable.
+        /// The word in the service step's Background service row: Needs approval, Starting…, Running or Unavailable.
         public static func serviceWord(state: ServiceState, running: Bool) -> String {
             switch state {
             case .notRegistered, .requiresApproval: MacStrings.needsApproval

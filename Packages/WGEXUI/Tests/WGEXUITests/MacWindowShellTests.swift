@@ -193,7 +193,9 @@
         @Test func `one scene owns all pages and setup is a sheet`() throws {
             let app = try source("Apps/WGEXMac/WGEXMacApp.swift")
             #expect(try sceneViolations(app).isEmpty)
-            #expect(app.contains("Binding(get: { model.shell.showsOnboarding }, set: { model.shell.showsOnboarding = $0 })"))
+            #expect(app.contains("Binding(get: { model.shell.showsOnboarding }, set: { shown in"))
+            // Esc and the sheet's own dismissal are "Finish Later", never a silent close of an open migration.
+            #expect(app.contains("model.shell.finishSetupLater()"))
             #expect(!app.contains("openSettings"))
             #expect(!app.contains("dismissWindow"))
             #expect(app.contains("CommandGroup(replacing: .appSettings)"))

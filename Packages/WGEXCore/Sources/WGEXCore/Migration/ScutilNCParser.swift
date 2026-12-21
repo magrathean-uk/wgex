@@ -77,6 +77,10 @@ public struct NCList: Sendable, Hashable {
     /// Non-empty lines other than the header that matched no known shape. A non-zero count means the format may have
     /// changed; callers should not treat the list as complete evidence of "clear".
     public var unrecognisedLineCount: Int
+
+    public init(services: [NCService], unrecognisedLineCount: Int = 0) {
+        self.services = services; self.unrecognisedLineCount = unrecognisedLineCount
+    }
 }
 
 /// Parser for the text of `scutil --nc list`, `--nc status <service>` and `--nc show <service>`.

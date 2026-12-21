@@ -20,16 +20,30 @@
             ))
         }
 
-        @Test func `three ordered steps carry the SPEC titles and texts`() {
-            #expect(MacOnboardingStep.ordered == [.welcome, .backgroundService, .addTunnel])
-            #expect(MacOnboardingStep.ordered.map(\.title) == ["Welcome to WGEX", "Allow WGEX in the Background", "Add a Tunnel"])
+        @Test func `the ordered steps carry the SPEC titles and texts`() {
+            #expect(MacOnboardingStep.ordered == [.welcome, .backgroundService, .bringTunnels, .turnOffWireGuard, .killSwitch, .addTunnel])
+            #expect(MacOnboardingStep.ordered.map(\.title) == [
+                "Welcome to WGEX", "Allow WGEX in the Background", "Bring your WireGuard tunnels", "Turn off WireGuard",
+                "Choose your protection", "Add a Tunnel",
+            ])
             #expect(MacOnboardingStep.welcome.message
                 == "WGEX connects this Mac to your own WireGuard server. There are no accounts, no provided servers and no analytics.")
             #expect(MacOnboardingStep.backgroundService.message
                 == "WGEX keeps your tunnel running after you close this window. macOS asks you to allow that once.")
             #expect(MacOnboardingStep.addTunnel.message
                 == "Use a WireGuard configuration made for this Mac. You can also drop a file anywhere on this window.")
-            #expect(MacOnboardingStep.ordered.map(\.progressLabel) == ["Step 1 of 3", "Step 2 of 3", "Step 3 of 3"])
+            let imported = MacOnboardingStep.path(imported: true)
+            #expect(imported == [.welcome, .backgroundService, .bringTunnels, .turnOffWireGuard, .killSwitch])
+            #expect(imported.map { $0.progressLabel(in: imported) } == [
+                "Step 1 of 5",
+                "Step 2 of 5",
+                "Step 3 of 5",
+                "Step 4 of 5",
+                "Step 5 of 5",
+            ])
+            let skipped = MacOnboardingStep.path(imported: false)
+            #expect(skipped == [.welcome, .backgroundService, .bringTunnels, .addTunnel])
+            #expect(skipped.map { $0.progressLabel(in: skipped) } == ["Step 1 of 4", "Step 2 of 4", "Step 3 of 4", "Step 4 of 4"])
             #expect(MacStrings.backgroundService == "Background service")
             #expect(MacStrings.openSystemSettingsEllipsis == "Open System Settings…")
             #expect(MacStrings.continueLabel == "Continue")
@@ -72,7 +86,7 @@
             #expect(model.canAdvance)
             #expect(service.calls == [.register])
             await model.advanceOnboarding()
-            #expect(model.onboardingStep == .addTunnel)
+            #expect(model.onboardingStep == .bringTunnels)
             #expect(model.preferences.onboardingComplete)
             #expect(model.secureInstall != .verified)
         }

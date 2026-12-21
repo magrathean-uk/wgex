@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+
+#if os(macOS)
+    import Foundation
+
+    /// What migration setup leaves for later launches. Stored in `MacPreferences`; holds identifiers, names and flags only.
+    public struct MacMigrationRecord: Codable, Equatable, Sendable {
+        // MARK: An unfinished setup run
+
+        /// The setup step a run of the migration stopped on (`bringTunnels`, `turnOffWireGuard`, `killSwitch`). Nil when no run
+        /// is open. A run opens when setup leaves the service step and closes at Done or when the import is skipped.
+        public var setupStep: String?
+        /// Tunnels the open run saved, in order, with the names the step lists.
+        public var setupImportedIDs: [UUID] = []
+        public var setupImportedNames: [String] = []
+        /// "Block internet if the tunnel drops" as last set on the protection step.
+        public var setupKillSwitchChoice = false
+
+        // MARK: After Done
+
+        /// Migrated tunnels whose first successful connection (and self-test) has not been handled yet. Nothing is applied to a
+        /// tunnel that is not in this list or that is still in it, and nothing to a tunnel the migration did not import.
+        public var firstConnectIDs: [UUID] = []
+        /// Migrated tunnels the kill-switch choice is still to be saved on. An id leaves when its own save worked.
+        public var killSwitchPending: [UUID] = []
+        /// A save of the kill-switch choice failed and the user has not dismissed the notice.
+        public var killSwitchNotApplied = false
+        /// The "remove the old WireGuard setup" suggestion is showing and not yet dismissed.
+        public var suggestionPending = false
+        /// The suggestion was shown and dismissed once; it never returns.
+        public var suggestionDismissed = false
+
+        public init() {}
+
+        public init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            setupStep = try values.decodeIfPresent(String.self, forKey: .setupStep)
+            setupImportedIDs = try values.decodeIfPresent([UUID].self, forKey: .setupImportedIDs) ?? []
+            setupImportedNames = try values.decodeIfPresent([String].self, forKey: .setupImportedNames) ?? []
+            setupKillSwitchChoice = try values.decodeIfPresent(Bool.self, forKey: .setupKillSwitchChoice) ?? false
+            firstConnectIDs = try values.decodeIfPresent([UUID].self, forKey: .firstConnectIDs) ?? []
+            killSwitchPending = try values.decodeIfPresent([UUID].self, forKey: .killSwitchPending) ?? []
+            killSwitchNotApplied = try values.decodeIfPresent(Bool.self, forKey: .killSwitchNotApplied) ?? false
+            suggestionPending = try values.decodeIfPresent(Bool.self, forKey: .suggestionPending) ?? false
+            suggestionDismissed = try values.decodeIfPresent(Bool.self, forKey: .suggestionDismissed) ?? false
+        }
+    }
+
+    package extension MacOnboardingStep {
+        /// The three steps a run can be saved on, by name (the raw value is never persisted).
+        var storedName: String? {
+            switch self {
+            case .bringTunnels: "bringTunnels"
+            case .turnOffWireGuard: "turnOffWireGuard"
+            case .killSwitch: "killSwitch"
+            case .welcome, .backgroundService, .addTunnel: nil
+            }
+        }
+
+        init?(storedName: String?) {
+            switch storedName {
+            case "bringTunnels": self = .bringTunnels
+            case "turnOffWireGuard": self = .turnOffWireGuard
+            case "killSwitch": self = .killSwitch
+            default: return nil
+            }
+        }
+    }
+#endif

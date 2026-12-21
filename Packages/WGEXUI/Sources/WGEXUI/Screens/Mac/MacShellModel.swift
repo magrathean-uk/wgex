@@ -42,6 +42,11 @@
         /// The control command awaiting the daemon's acknowledgement, if any (DEC-008 serialises them).
         public internal(set) var pendingAction: MacPendingAction?
         package var connectionRequestInFlight = false
+        /// Read-only for the app target, which is outside this package.
+        public var isConnectionRequestInFlight: Bool { connectionRequestInFlight }
+        /// When the connection that is up (or coming up) was first seen; nil with none. A handshake counts as that
+        /// connection's own only when it is newer than this.
+        package private(set) var connectionStartedAt: Date?
         public private(set) var lastStatusAt: Date?
         /// Daemon measurement time retained for last-known evidence when reachability clears the freshness timestamp.
         public private(set) var lastReceivedReportAt: Date?
@@ -63,6 +68,8 @@
         @ObservationIgnored package var measurementConsumer: ((Bool, String) -> Void)?
         /// The uninstall sequence shared by Settings > Service and the launch offer to finish one (M05-T10).
         public let uninstall: MacUninstall
+        /// Guided migration off the official WireGuard app: setup steps, the "on again" watcher and the first-connect seam.
+        public let migration = MacMigrationModel()
         /// DEC-088: tunnels saved without an address or a server cannot be activated, armed or chosen for start-up. The Mac app
         /// turns this on with the store opt-in that admits such tunnels; shell fixtures and previews that never save leave it off.
         public var refusesIncompleteTunnels = false
@@ -95,14 +102,7 @@
             self.status = status ?? TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: [])
             lastStatusAt = status?.measuredAt ?? (dependencies.simulated && status != nil ? now : nil)
             lastReceivedReportAt = lastStatusAt
-        }
-
-        public var selectedProfile: TunnelProfile? {
-            profiles.first { $0.id == selectedProfileID }
-        }
-
-        public var startupOption: MacStartupOption {
-            selectedProfile.map { MacStartupOption(options: $0.macOptions) } ?? .off
+            migration.tunnelWanted = { [unowned self] in wgexTunnelWanted }
         }
 
         /// Called by the app's single observation owner, never by each transient menu window.
@@ -134,6 +134,14 @@
             activeProfileID = update.activeProfileID
             if simulated, update.phase.generation != nil, activeProfileID == nil {
                 activeProfileID = requestedProfileID ?? selectedProfileID
+            }
+            // A connection starts when a generation appears or changes (or another tunnel takes over); it ends with no generation.
+            if let generation = update.phase.generation {
+                if generation != status.phase.generation || update.activeProfileID != status.activeProfileID {
+                    connectionStartedAt = date
+                }
+            } else {
+                connectionStartedAt = nil
             }
             status = update
             // The daemon's acknowledged Lockdown is authoritative: an always-on tunnel can arm it without the app asking, and
@@ -188,7 +196,7 @@
             } catch { reportError(error) }
         }
 
-        func stopForCancel() async {
+        package func stopForCancel() async {
             await disconnectActiveProfile()
         }
 
@@ -351,13 +359,16 @@
                 await disconnectActiveProfile()
             case .checkAgain: await checkStatusAgain()
             case .endCaptiveWindow: await closeCaptiveWindow()
-            case .connect, .reconnect:
-                // Starting another tunnel stops the active one first, which ends a trial.
-                if let active = activeProfileID, active != selectedProfileID {
-                    guard await admitsReportedTrial() else { return }
-                }
-                await startSelectedProfile()
+            case .connect, .reconnect: await connectSelectedProfile()
             }
+        }
+
+        private func connectSelectedProfile() async {
+            // Starting another tunnel stops the active one first, which ends a trial.
+            if let active = activeProfileID, active != selectedProfileID {
+                guard await admitsReportedTrial() else { return }
+            }
+            await startSelectedProfile()
         }
 
         /// M04-T34 (rc9 sitting): one activation of the menu row ended an armed trial and the network went back to the state
@@ -495,12 +506,23 @@
             switch onboardingStep {
             case .welcome: true
             case .backgroundService: serviceState == .enabled && daemonRunning
+            case .bringTunnels: migration.importedCount > 0
+            case .turnOffWireGuard: migration.canContinueFromTurnOff
+            case .killSwitch: true
             case .addTunnel: false
             }
         }
     }
 
     public extension MacShellModel {
+        var selectedProfile: TunnelProfile? {
+            profiles.first { $0.id == selectedProfileID }
+        }
+
+        var startupOption: MacStartupOption {
+            selectedProfile.map { MacStartupOption(options: $0.macOptions) } ?? .off
+        }
+
         /// Connects the explicitly configured login profile after service registration has been confirmed.
         func connectAtLogin() async {
             guard !hostGuarded, !busy, serviceState == .enabled, daemonRunning, activeProfileID == nil,
