@@ -21,7 +21,7 @@
                 }
             }
             .buttonStyle(.macSecondary)
-            .padding(20).frame(width: 460)
+            .padding(20).frame(minWidth: 400, idealWidth: 460, maxWidth: 600)
             .background(MacDesign.pageBackground)
             .interactiveDismissDisabled(uninstall.isWorking || uninstall.phase == .finished)
         }

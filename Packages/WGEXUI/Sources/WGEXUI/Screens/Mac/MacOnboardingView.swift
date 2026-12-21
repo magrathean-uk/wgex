@@ -55,7 +55,7 @@
                 }
             }
             .buttonStyle(.macSecondary)
-            .padding(20).frame(width: 520, alignment: .leading)
+            .padding(20).frame(minWidth: 440, idealWidth: 520, maxWidth: 700, alignment: .leading)
             .background(MacDesign.pageBackground)
             .dropDestination(for: URL.self) { urls, _ in
                 guard !urls.isEmpty else { return false }

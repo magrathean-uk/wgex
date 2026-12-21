@@ -91,7 +91,7 @@ public nonisolated extension MacStrings {
         captiveWindow, text5Minutes, text10Minutes,
         unprotectedWebTrafficIsAllowed, allowLAN, openCaptiveWindow, confirmOpenCaptiveWindow,
         endCaptiveWindow, killSwitch, lockdown, allowLocalNetwork,
-        armed, blockingTraffic, suspendedDuringCaptiveWindow, offNotConnected, captiveWindowEndedRestoring,
+        captiveWindowEndedRestoring,
         readToTheEndToContinue, turnOn, keepOff,
     ]
 
@@ -134,7 +134,7 @@ public nonisolated extension MacStrings {
         exportDiagnostics, exportDiagnosticsEllipsis, exportEllipsis, includeLogs, theArchiveHoldsTheseRedactedItems,
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
         diagnosticsSaved, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
-        service, network,
+        service,
         automatic, settingsCommand, settingsTitle,
     ]
 
@@ -149,7 +149,7 @@ public nonisolated extension MacStrings {
         recoveryNoPrimaryInterface, recoveryProfileUnavailable, recoveryResolverUnavailable,
         recoveryMonitorStartFailed, recoveryReconciliationFailed, recoveryIntentStartFailed, recoveryBlockingPolicyFailed,
         moreThanOneProfileStartsBeforeLogin,
-        stale, trafficBlocked, unavailable, inactive, unknownServiceStatusIsStale,
+        stale, trafficBlocked, unavailable, inactive,
         unsupported, protected, connecting, checkingTheTunnelAndProtection, reconnecting,
         openWGEXToReconnectTraffic, theConnectionFailedTheKill, disconnectingTheKillSwitchIs, theKillSwitchIsBlockingTraffic,
         signInToThisNetwork,

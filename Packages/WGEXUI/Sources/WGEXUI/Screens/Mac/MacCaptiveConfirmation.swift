@@ -33,7 +33,7 @@
                 }
             }
             .buttonStyle(.macSecondary)
-            .padding(24).frame(width: 420)
+            .padding(24).frame(minWidth: 360, idealWidth: 420, maxWidth: 560)
             .background(MacDesign.pageBackground)
         }
     }

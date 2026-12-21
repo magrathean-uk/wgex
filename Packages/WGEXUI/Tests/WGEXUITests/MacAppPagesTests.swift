@@ -271,7 +271,7 @@
             #expect(!router.contains("showStatusInMenuBar"))
             #expect(!router.contains("operationMessage"))
             #expect(router.contains("content(model.settingsTab)"))
-            #expect(router.contains("case .protection, .network: MacProtectionPage(model: model)"))
+            #expect(router.contains("case .protection: MacProtectionPage(model: model)"))
             #expect(router.contains("case .diagnostics: MacLogPage(model: model)"))
         }
 

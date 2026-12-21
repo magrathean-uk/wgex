@@ -144,7 +144,7 @@
             if let link = row.link {
                 Button { open(link) } label: {
                     HStack(spacing: 6) {
-                        Text(row.label).lineLimit(1)
+                        Text(row.label).lineLimit(1).layoutPriority(1)
                         Spacer(minLength: 12)
                         value(row).foregroundStyle(MacDesign.textSecondary)
                         Image(systemName: "chevron.right").font(MacDesign.caption.weight(.semibold)).foregroundStyle(MacDesign.label3)
@@ -160,7 +160,7 @@
                 LabeledContent {
                     value(row)
                 } label: {
-                    Text(row.label).lineLimit(1)
+                    Text(row.label).lineLimit(1).layoutPriority(1)
                 }
                 .contextMenu { copyButton(row) }
                 .accessibilityElement(children: .ignore)
@@ -251,7 +251,10 @@
                 .textSelection(.enabled)
                 sheetFoot
             }
-            .frame(width: 420, height: 420)
+            .frame(
+                minWidth: 320, idealWidth: 420, maxWidth: 560,
+                minHeight: 220, idealHeight: min(max(CGFloat(items.count) * 26 + 150, 260), 480), maxHeight: 640,
+            )
             .background(MacDesign.pageBackground)
         }
 
@@ -276,7 +279,7 @@
                 .frame(minHeight: 200)
                 sheetFoot
             }
-            .frame(width: 420)
+            .frame(minWidth: 360, idealWidth: 420, maxWidth: 560)
             .background(MacDesign.pageBackground)
         }
 

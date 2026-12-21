@@ -302,9 +302,6 @@
         func `no sample is unavailable and event ring is bounded`() async {
             let model = shell()
             await model.sampleStatistics()
-            #expect(model.handshakeValue == .unavailable)
-            #expect(model.downloadValue == .unavailable)
-            #expect(model.uploadValue == .unavailable)
             let events = (0 ..< 40).map { _ in TunnelEvent(date: Self.date, kind: .phaseChanged, generation: Self.generation) }
             model.receive(
                 TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: events),

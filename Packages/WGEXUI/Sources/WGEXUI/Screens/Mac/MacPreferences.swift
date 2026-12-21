@@ -48,19 +48,18 @@
     }
 
     public enum MacSettingsTab: String, CaseIterable, Identifiable, Sendable {
-        case general, protection, network, service, diagnostics, about
+        case general, protection, service, diagnostics, about
         public var id: Self {
             self
         }
 
-        /// The five pages in the unified window; legacy Network content is hosted by Protection.
+        /// The five pages in the unified window.
         public static let sidebarPages: [Self] = [.general, .protection, .service, .diagnostics, .about]
 
         public var title: String {
             switch self {
             case .general: MacStrings.general
             case .protection: MacStrings.protection
-            case .network: MacStrings.network
             case .service: MacStrings.backgroundServicePage
             case .diagnostics: MacStrings.logPage
             case .about: MacStrings.about
@@ -71,7 +70,6 @@
             switch self {
             case .general: "gearshape"
             case .protection: "shield"
-            case .network: "network"
             case .service: "server.rack"
             case .diagnostics: "stethoscope"
             case .about: "info.circle"
