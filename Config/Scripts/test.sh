@@ -6,6 +6,7 @@
 #   mac        builds the Mac test bundles only: they are hosted by WGEX.app,
 #              which is never launched on the host; they run in the VM lab (P0-12)
 #   ios        hosted unit tests in an iOS simulator
+#   smoke      iOS UI smoke test (launch, onboarding, import, pages, relaunch) in the WGEX simulator
 #   tv         tvOS UI tests need a tvOS simulator runtime (P0-11); without one
 #              the bundles are built only
 set -euo pipefail
@@ -14,7 +15,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$WGEX_ROOT"
 what="${1:?usage: test.sh <package|mac|ios|tv|all>}"
 case "$what" in
-  mac | ios | tv) require_current_engine ;;
+  mac | ios | smoke | tv) require_current_engine ;;
   tsan) require_current_engine --test-support ;;
 esac
 configure_caches
@@ -122,6 +123,15 @@ case "$what" in
     }
     ensure_project
     xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUnitTests
+    ;;
+  smoke)
+    udid=""
+    hosted_simulator iOS ensure || {
+      echo "test: no WGEX iOS simulator device could be prepared" >&2
+      exit 1
+    }
+    ensure_project
+    xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSSmokeTests
     ;;
   tv)
     ensure_project

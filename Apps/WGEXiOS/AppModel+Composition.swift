@@ -75,7 +75,7 @@ internal struct IOSAppComposition {
         #else
             let fake = false
         #endif
-        let resolvedContainer = container ?? Self.defaultContainer(fake: fake)
+        let resolvedContainer = container ?? Self.defaultContainer(fake: fake, arguments: arguments)
         usesFakeBackend = fake
         vpnUnavailableOnSimulator = !fake && simulator
         self.container = resolvedContainer
@@ -135,13 +135,19 @@ internal struct IOSAppComposition {
         return SharedLogFile(directory: container)
     }
 
-    private static func defaultContainer(fake: Bool) -> URL {
+    private static func defaultContainer(fake: Bool, arguments: [String]) -> URL {
+        #if DEBUG || WGEX_LAB_BUILD
+            // `-WGEXFakeContainer <directory>` keeps the fake backend's stored tunnels and preferences across launches, so a UI
+            // test can relaunch and find them. Without it every fake launch starts empty in its own temporary directory.
+            if fake, let index = arguments.firstIndex(of: "-WGEXFakeContainer"), arguments.indices.contains(index + 1) {
+                return URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+            }
+        #endif
         if fake {
-            FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-fake-\(UUID().uuidString)", isDirectory: true)
-        } else {
-            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BuildIdentifiers.current.appGroup)
-                ?? FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-unavailable", isDirectory: true)
+            return FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-fake-\(UUID().uuidString)", isDirectory: true)
         }
+        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BuildIdentifiers.current.appGroup)
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-unavailable", isDirectory: true)
     }
 
     /// The backend's secret purge: reads the profile (still stored when `remove` runs) and deletes its Keychain items.
