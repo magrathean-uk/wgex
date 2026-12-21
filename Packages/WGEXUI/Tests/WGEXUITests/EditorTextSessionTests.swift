@@ -43,7 +43,7 @@ private struct EditorTextSessionTests {
         let hidden = session.text
         session.showKeys(model)
         #expect(!session.keysHidden && !session.isEdited)
-        #expect(session.text == (try model.configurationTextForEditing()))
+        #expect(try session.text == (model.configurationTextForEditing()))
         #expect(try EditorFixtures.containsSecret(session.text))
         session.hideKeys()
         #expect(session.text == hidden && session.keysHidden && !session.isEdited)
@@ -155,7 +155,8 @@ private struct EditorTextSessionTests {
     @Test func `the key mask only touches key values and leaves comments and other lines alone`() {
         let text = "[Interface]\n# PrivateKey = keep me\nPrivateKey = abc\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = P1\nPresharedKey = xyz\n"
         let hidden = EditorKeyMask.hidden(text)
-        #expect(hidden == "[Interface]\n# PrivateKey = keep me\nPrivateKey = \(EditorKeyMask.token)\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = P1\nPresharedKey = \(EditorKeyMask.token)\n")
+        #expect(hidden ==
+            "[Interface]\n# PrivateKey = keep me\nPrivateKey = \(EditorKeyMask.token)\nAddress = 10.0.0.2/32\n[Peer]\nPublicKey = P1\nPresharedKey = \(EditorKeyMask.token)\n")
         #expect(EditorKeyMask.hidden(hidden) == hidden)
         let revealed = EditorKeyMask.revealed(hidden, privateKey: { "abc" }, presharedKey: { $0 == "P1" ? "xyz" : nil })
         #expect(revealed == text)

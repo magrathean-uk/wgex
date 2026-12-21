@@ -98,7 +98,8 @@ public struct HookLine: Codable, Sendable, Hashable {
 
 public extension HookLine {
     /// True when the text holds a control character (NUL, CR, LF and the rest of Cc, but not a plain tab) or a Unicode format
-    /// character (bidi overrides, zero-width characters) or a line or paragraph separator (U+2028, U+2029): the class the `.conf` parser rejects in any file. A hook is one
+    /// character (bidi overrides, zero-width characters) or a line or paragraph separator (U+2028, U+2029): the class the `.conf` parser
+    /// rejects in any file. A hook is one
     /// line that root will run and the user must be able to read in full, so such text is never consentable.
     var hasUnsafeCharacters: Bool {
         text.unicodeScalars.contains { scalar in
@@ -170,29 +171,52 @@ public enum HookClassifier {
         while index < chars.count {
             let c = chars[index]
             if let open = quote {
-                if open == "\"", c == "$" || c == "`" || c == "\\" && chars.dropFirst(index + 1).first != "n" { return nil }
-                if c == open { quote = nil }
-                piece.append(c); index += 1; continue
+                guard consumeQuoted(c, open: open, next: chars.dropFirst(index + 1).first, quote: &quote, piece: &piece) else {
+                    return nil
+                }
+                index += 1; continue
             }
             switch c {
             case "'", "\"": quote = c; piece.append(c)
             case "\\", "`", "$", ">", "<", "(", ")", "{", "}", "*", "?", "!": return nil
             case ";": endPiece(); groups.append([])
-            case "&":
-                guard chars.dropFirst(index + 1).first == "&" else { return nil }
-                index += 1; endPiece(); groups.append([])
-            case "|":
-                guard chars.dropFirst(index + 1).first != "|" else { return nil }
-                endPiece()
+            case "&", "|":
+                guard isSupportedOperator(c, next: chars.dropFirst(index + 1).first) else { return nil }
+                if c == "&" { index += 1; endPiece(); groups.append([]) } else { endPiece() }
             default: piece.append(c)
             }
             index += 1
         }
-        guard quote == nil else { return nil }
         endPiece()
-        let result = groups.filter { !$0.allSatisfy { $0.trimmingCharacters(in: .whitespaces).isEmpty } }
-        guard result.allSatisfy({ $0.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }) else { return nil }
+        return quote == nil ? withoutEmptyGroups(groups) : nil
+    }
+
+    /// Groups that hold only blank pieces are dropped; a blank piece inside a kept group (`a | | b`) is not translatable.
+    private static func withoutEmptyGroups(_ groups: [[String]]) -> [[String]]? {
+        let isBlank = { (piece: String) in piece.trimmingCharacters(in: .whitespaces).isEmpty }
+        let result = groups.filter { !$0.allSatisfy(isBlank) }
+        guard result.allSatisfy({ !$0.contains(where: isBlank) }) else { return nil }
         return result
+    }
+
+    /// `&&` (and a single `|`) are translatable; a lone `&` (background) and `||` are not.
+    private static func isSupportedOperator(_ c: Character, next: Character?) -> Bool {
+        c == "&" ? next == "&" : next != "|"
+    }
+
+    /// Takes one character inside quotes; false when the shell would expand it.
+    private static func consumeQuoted(
+        _ c: Character, open: Character, next: Character?, quote: inout Character?, piece: inout String,
+    ) -> Bool {
+        if expandsInsideDoubleQuotes(open, c, next: next) { return false }
+        if c == open { quote = nil }
+        piece.append(c)
+        return true
+    }
+
+    /// Inside double quotes the shell still expands `$`, backticks and backslash escapes (other than the literal `\n` text).
+    private static func expandsInsideDoubleQuotes(_ open: Character, _ c: Character, next: Character?) -> Bool {
+        open == "\"" && (c == "$" || c == "`" || c == "\\" && next != "n")
     }
 
     private static func words(_ piece: String) -> [String]? {
@@ -317,7 +341,7 @@ public enum HookClassifier {
         guard ["add", "replace", "append"].contains(verb), let target = rest.first,
               let cidr = routeTarget(target, ipv6: ipv6) else { return nil }
         let tail = Array(rest.dropFirst())
-        guard tail == ["dev", "%i"] || (tail.count == 4 && tail[0...1] == ["dev", "%i"] && tail[2] == "metric"
+        guard tail == ["dev", "%i"] || (tail.count == 4 && tail[0 ... 1] == ["dev", "%i"] && tail[2] == "metric"
             && UInt32(tail[3]) != nil) else { return nil }
         return [.route(cidr)]
     }

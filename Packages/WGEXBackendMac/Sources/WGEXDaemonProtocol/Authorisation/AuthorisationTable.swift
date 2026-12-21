@@ -108,13 +108,20 @@ public enum AuthorisationTable {
         case .hooksConsent:
             return caller.hooksConsent(grants: request.grantsHooksConsent)
         case .globalSettings:
-            guard case let .setGlobalSettings(requested) = request,
-                  !loosens(from: currentSettings, to: requested)
-            else {
-                return caller.adminRight()
-            }
-            return caller.ownerAndConsoleUser()
+            return globalSettingsDecision(request, caller: caller, currentSettings: currentSettings)
         }
+    }
+
+    /// Tightening the settings needs the owner at the console; anything that loosens them needs the admin right.
+    private static func globalSettingsDecision(
+        _ request: Request, caller: Caller, currentSettings: MacGlobalSettings?,
+    ) -> AuthorisationDecision {
+        guard case let .setGlobalSettings(requested) = request,
+              !loosens(from: currentSettings, to: requested)
+        else {
+            return caller.adminRight()
+        }
+        return caller.ownerAndConsoleUser()
     }
 
     /// Recovery forbids weaker protection; authorisation still requires admin for any window-length change.

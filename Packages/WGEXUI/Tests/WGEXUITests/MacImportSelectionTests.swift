@@ -105,7 +105,7 @@
         /// alone, which hid the server; the row carries the server as its value.
         /// The server text itself is MacImportSelection.endpoint (checked in the first test above).
         @Test func `each zip list row exposes its server`() throws {
-            let lines = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
+            let lines = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet+Rows.swift")
                 .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.hasPrefix("//") }
             let item = try #require(lines.firstIndex(of: #".wgexAX(.importReview, "item", label: review.name, item: String(index))"#))
             // The row contains its Details disclosure, so it cannot be one combined element; it still carries its server.

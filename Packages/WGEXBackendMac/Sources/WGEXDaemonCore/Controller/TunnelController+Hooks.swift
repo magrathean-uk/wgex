@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 import WGEXPolicy
 
 /// A connected tunnel whose hooks had consent at start: what the PreDown and PostDown runs need.
-struct HookSession: Sendable {
-    let profile: TunnelProfile
-    let interface: String
+internal struct HookSession: Sendable {
+    internal let profile: TunnelProfile
+    internal let interface: String
 }
 
 /// The hooks one stop may still run: the session of the tunnel that had consent, and the stop's shared time budget.
-struct DownHooks: Sendable {
-    let session: HookSession?
-    let budget: HookBudget
+internal struct DownHooks: Sendable {
+    internal let session: HookSession?
+    internal let budget: HookBudget
 }
 
-extension TunnelController {
+internal extension TunnelController {
     // MARK: Requests
 
     /// Grants or revokes hook consent. The caller's authority (owner, and admin right for a grant) was decided by the

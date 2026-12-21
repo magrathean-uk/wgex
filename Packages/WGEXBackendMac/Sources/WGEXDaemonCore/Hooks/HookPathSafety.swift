@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Darwin
 import Foundation
 import WGEXCore
@@ -14,7 +15,7 @@ public struct HookPathMetadata: Sendable, Equatable {
     }
 
     /// Root-owned and not writable by group or others.
-    var isTrusted: Bool {
+    internal var isTrusted: Bool {
         owner == 0 && mode & 0o022 == 0
     }
 }

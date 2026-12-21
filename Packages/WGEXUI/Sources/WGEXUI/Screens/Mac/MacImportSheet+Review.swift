@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
+
+#if os(macOS)
+    import SwiftUI
+    import WGEXCore
+
+    /// The status, footer and detail parts of the Review Tunnel sheet, moved out of the sheet's body unchanged.
+    internal extension MacImportSheet {
+        /// Ready, saving, failed or added: the four states of one review, each in its own words.
+        @ViewBuilder func singleStatus(_ review: ImportReviewModel) -> some View {
+            switch review.saveState {
+            case .saving:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(ImportCopy.saving).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                }
+                .accessibilityElement(children: .combine).wgexAX(.importReview, "status", label: ImportCopy.saving)
+            case let .failed(reason):
+                Text(verbatim: "\(reason) \(ImportCopy.retry)").font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .wgexAX(.importReview, "status", label: reason)
+            case .saved:
+                Text(ImportCopy.saved).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .wgexAX(.importReview, "status", label: ImportCopy.saved)
+            case .idle:
+                if review.canImport {
+                    Text(ImportCopy.ready).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .wgexAX(.importReview, "status", label: ImportCopy.ready)
+                }
+            }
+        }
+
+        /// What an earlier Add in this sheet already saved, so a failure on the last item never hides it.
+        @ViewBuilder var alreadyAdded: some View {
+            if !session.addedNames.isEmpty {
+                Text(ImportCopy.addedNames(session.addedNames)).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true).lineLimit(3)
+            }
+        }
+
+        /// Files or items that produced no review, each with its reason.
+        @ViewBuilder var skippedList: some View {
+            if !session.skipped.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ImportCopy.skippedTitle).font(.body.weight(.semibold))
+                    ForEach(session.skipped) { item in
+                        Text(verbatim: "\(item.name): \(item.reason)").font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(12).macCard(padding: 0)
+                .accessibilityElement(children: .combine)
+                .wgexAX(.importReview, "skipped", label: ImportCopy.skippedTitle)
+            }
+        }
+
+        /// Progress while files are read; Cancel stays in the button row.
+        @ViewBuilder var preparationFooter: some View {
+            if let progress = session.progress {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView(value: Double(progress.done), total: Double(max(progress.total, 1)))
+                    Text(ImportCopy.reading(min(progress.done + 1, progress.total), of: progress.total)).font(MacDesign.small)
+                        .foregroundStyle(MacDesign.label2)
+                }
+                .accessibilityElement(children: .combine)
+                .wgexAX(.importReview, "progress", label: ImportCopy.preparing)
+            }
+        }
+
+        /// After a successful import from a file: the file still holds the keys in plain text, so ask. Nothing moves until
+        /// Move to Trash is clicked, and it goes to the Trash, never deleted.
+        var trashOfferContent: some View {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(ImportCopy.trashTitle).font(MacDesign.heading).lineLimit(1)
+                ForEach(session.trashOffers) { source in
+                    Text(ImportCopy.trashBody(source.name)).fixedSize(horizontal: false, vertical: true)
+                }
+                if session.trashFailed {
+                    Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(session.notices, id: \.self) { notice in
+                    Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                skippedList
+                // No default action: a Return meant for Add must never land on Move to Trash. Escape keeps the file.
+                HStack {
+                    if session.trashOffers.isEmpty {
+                        Spacer()
+                        Button(ImportCopy.done, action: keepFiles)
+                            .wgexControl(.importReview, "keepFile", label: ImportCopy.done)
+                            .keyboardShortcut(.cancelAction).lineLimit(1)
+                    } else {
+                        Button(ImportCopy.keepFile, action: keepFiles)
+                            .wgexControl(.importReview, "keepFile", label: ImportCopy.keepFile)
+                            .keyboardShortcut(.cancelAction).lineLimit(1)
+                        Spacer()
+                        Button(ImportCopy.moveToTrash, action: moveToTrash)
+                            .wgexControl(.importReview, "moveToTrash", label: ImportCopy.moveToTrash)
+                            .buttonStyle(.macPrimary).lineLimit(1)
+                    }
+                }
+            }
+        }
+
+        func reviewDetails(_ review: ImportReviewModel) -> some View {
+            @Bindable var review = review
+            let summary = review.summary
+            return VStack(spacing: 0) {
+                MacSheetRow(MacStrings.name) {
+                    TextField(MacStrings.name, text: $review.name).labelsHidden().multilineTextAlignment(.trailing)
+                        .textFieldStyle(.plain).lineLimit(1)
+                        .wgexControl(.importReview, "name", label: MacStrings.name)
+                }
+                Divider().padding(.leading, 12)
+                valueRow(ImportCopy.rowDestination, value: summary.destination)
+                    .wgexAX(.importReview, "destination", label: ImportCopy.rowDestination)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.server, value: server(review.profile))
+                    .wgexAX(.importReview, "endpoint", label: MacStrings.server)
+                Divider().padding(.leading, 12)
+                valueRow(ImportCopy.rowPeers, value: summary.servers)
+                    .wgexAX(.importReview, "peers", label: ImportCopy.rowPeers)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.tunnelAddress, value: summary.addresses)
+                    .wgexAX(.importReview, "addresses", label: MacStrings.tunnelAddress)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.routes, value: summary.routes)
+                    .wgexAX(.importReview, "routes", label: MacStrings.routes)
+                Divider().padding(.leading, 12)
+                valueRow(MacStrings.dns, value: summary.dns)
+                    .wgexAX(.importReview, "dnsServers", label: MacStrings.dns)
+            }.macCard(padding: 0)
+        }
+
+        func duplicateChoice(_ review: ImportReviewModel) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(MacStrings.matchingTunnelExists).font(.body.weight(.semibold))
+                Text(MacStrings.keepBothOrReplaceTunnel).font(MacDesign.note).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker(MacStrings.duplicate, selection: Binding(
+                    get: { review.isReplacing }, set: { review.setReplacing($0) },
+                )) {
+                    Text(MacStrings.keepBoth).tag(false); Text(MacStrings.replace).tag(true)
+                }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden()
+                if let summary = MacImportAction.summary(for: review) {
+                    Text(summary).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
+                }
+                if review.isReplacing {
+                    ForEach(review.replacementPSKChanges.removed, id: \.self) { key in
+                        Text(MacStrings.removedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
+                    }
+                    ForEach(review.replacementPSKChanges.supplied, id: \.self) { key in
+                        Text(MacStrings.suppliedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
+                    }
+                }
+                if review.keyInUseElsewhere {
+                    Text(MacStrings.usingTheSamePrivateKeyOnTwo).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(12).macCard(padding: 0)
+        }
+    }
+#endif

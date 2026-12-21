@@ -88,7 +88,8 @@
                 code: .invalidKey,
             )]))
             #expect(!failed.canImport)
-            let sheet = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
+            let sheet = try ["", "+Review", "+Rows"]
+                .map { try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet\($0).swift") }.joined()
             // Both Add buttons of the single review, plus the tick-list checkbox of a row with an error (M07-T09).
             // Preparation in progress also holds the single review's two buttons; the tick stays tied to the review alone.
             #expect(sheet.components(separatedBy: ".disabled(!review.canImport").count == 4)

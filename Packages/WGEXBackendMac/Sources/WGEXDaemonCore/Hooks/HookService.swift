@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import Synchronization
 import WGEXCore
@@ -38,7 +39,7 @@ public final class HookBudget: Sendable {
         deadline = ContinuousClock.now + max(.zero, allowance)
     }
 
-    func available() -> Duration {
+    internal func available() -> Duration {
         max(.zero, ContinuousClock.now.duration(to: deadline))
     }
 }
@@ -153,7 +154,7 @@ public final class HookService: Sendable {
     }
 
     /// `%i` goes into a shell command line, so the name must be a plain interface name.
-    static func isSafeInterfaceName(_ name: String) -> Bool {
+    internal static func isSafeInterfaceName(_ name: String) -> Bool {
         !name.isEmpty && name.utf8.count <= 15 && name.utf8.allSatisfy {
             ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D || $0 == 0x5F
         }

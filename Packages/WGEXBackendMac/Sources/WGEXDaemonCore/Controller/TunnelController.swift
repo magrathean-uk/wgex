@@ -176,7 +176,8 @@ public actor TunnelController {
         // A restarted process has the same image. A replacement bundle has a new filesystem identity,
         // even when copied from the same archive. A failed write or missing evidence keeps the fence.
         if let record = document.uninstall, record.completed,
-           let old = record.executableIdentity, let executableIdentity, old != executableIdentity {
+           let old = record.executableIdentity, let executableIdentity, old != executableIdentity
+        {
             do {
                 try journal.mutate(generation: nil) { $0.uninstall = nil }
                 document = journal.snapshot()
@@ -289,46 +290,6 @@ public actor TunnelController {
         try Task.checkCancellation()
         guard !abandonedGenerations.contains(generation), generation == self.generation,
               journal.snapshot().generation == generation else { throw DaemonFailure.journalStaleGeneration }
-    }
-
-    package func checkpoint(_ step: DaemonStep, generation: Generation) async throws {
-        try check(generation)
-        try await steps.before(step, generation: generation)
-        try check(generation)
-        noteStepBegin(step)
-        try entry(step, .willApply, generation: generation)
-        if [.createEngine, .configureEngine, .engineUp, .configureInterface, .installRoutes, .installDNS].contains(step) {
-            var resources = resource(generation); resources.attemptedSteps.insert(step)
-            try updateResource(resources, generation: generation)
-        }
-    }
-
-    /// One fixed-vocabulary line per step: its name and the milliseconds since the current operation began.
-    package func noteStepBegin(_ step: DaemonStep) {
-        lastStep = step
-        let elapsed = operationStartedAt.map { operationClock.now - $0 } ?? .zero
-        let milliseconds = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
-        operationLog("step \(step.rawValue) begin +\(max(0, milliseconds))")
-    }
-
-    package func entry(_ step: DaemonStep, _ action: DaemonJournalEntry.Action, generation: Generation, recovery: Bool = false) throws {
-        try journal.mutate(generation: recovery ? nil : generation) {
-            $0.entries.append(DaemonJournalEntry(generation: generation, step: step, action: action))
-        }
-    }
-
-    package func resource(_ generation: Generation) -> GenerationResources {
-        journal.snapshot().resources.first { $0.generation == generation } ?? GenerationResources(generation: generation)
-    }
-
-    package func updateResource(_ value: GenerationResources, generation: Generation) throws {
-        try journal.mutate(generation: generation) { document in
-            var merged = value
-            if let existing = document.resources.first(where: { $0.generation == value.generation }) {
-                merged.attemptedSteps.formUnion(existing.attemptedSteps)
-            }
-            document.resources.removeAll { $0.generation == value.generation }; document.resources.append(merged)
-        }
     }
 
     package func cancelBackgroundWork() {

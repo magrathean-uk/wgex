@@ -36,7 +36,7 @@ package final class ControllerHarness: Sendable {
         secretsTransform: (@Sendable (any TunnelSecretStoring) -> any TunnelSecretStoring)? = nil,
         executableIdentity: DaemonExecutableIdentity? = nil,
         killSwitch: Bool = true,
-        selfTestProbes: (any SelfTestProbing)? = nil,
+        selfTestProbes: any SelfTestProbing? = nil,
         hookLines: [HookLine] = [],
         hooks: (@Sendable (HostTrace) -> HookService)? = nil,
     ) throws {

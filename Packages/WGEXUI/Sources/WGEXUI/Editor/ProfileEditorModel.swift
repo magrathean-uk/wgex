@@ -137,11 +137,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         _ = secretRevision; return privateKey == nil
     }
 
-    public func requestDiscard() -> Bool {
-        showsDiscardConfirmation = isDirty
-        return !isDirty
-    }
-
     /// Call only after the owner has successfully stored the profile and keys.
     public func markSaved() {
         if isDirty {
@@ -176,17 +171,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         }
         markSaved()
         saveStage = .saved
-    }
-
-    /// The owner reports that the saved edit is now being applied to a running tunnel.
-    public func noteApplying() {
-        if saveStage == .saving {
-            saveStage = .applying
-        }
-    }
-
-    public static func failureText(_ error: any Error) -> String {
-        (error as? any EditorSaveMessage)?.message ?? MacStrings.theProfileCouldNotBeSavedCheck
     }
 
     public func generateKeypair() {
@@ -271,37 +255,9 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         } catch { actionFailed = true }
     }
 
-    /// Choose the existing-server path without retaining a generated value.
-    public func useExistingServer(peerID: UUID) {
-        guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
-        draft.peers[index].linkIntent = .existingServer
-        removePresharedKey(peerID: peerID)
-    }
-
     public func removePeer(id: UUID) {
         draft.peers.removeAll { $0.id == id }; presharedKeys[id] = nil
         keyErrors = keyErrors.filter { $0 != .presharedKey(id) }; keyResetRevision += 1
-    }
-
-    public func movePeers(from offsets: IndexSet, to destination: Int) {
-        guard destination >= 0, destination <= draft.peers.count, offsets.allSatisfy({ draft.peers.indices.contains($0) }) else { return }
-        let moving = offsets.sorted().map { draft.peers[$0] }
-        let insertion = destination - offsets.filter { $0 < destination }.count
-        for index in offsets.sorted().reversed() {
-            draft.peers.remove(at: index)
-        }
-        draft.peers.insert(contentsOf: moving, at: insertion)
-    }
-
-    public func allTraffic(peerID: UUID) {
-        guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
-        draft.peers[index].allowedIPs.setAllTraffic()
-    }
-
-    /// Turns a peer's "Exclude private networks" control on or off with the draft's DNS servers (DEC-020).
-    public func setPrivateNetworksExcluded(_ isOn: Bool, peerID: UUID) {
-        guard let index = draft.peers.firstIndex(where: { $0.id == peerID }) else { return }
-        draft.peers[index].allowedIPs.setPrivateNetworksExcluded(isOn, dnsServers: Self.parts(draft.dns))
     }
 
     /// A validated public profile. Edits invalidate retained original text.
