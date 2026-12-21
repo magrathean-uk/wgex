@@ -49,6 +49,17 @@
                         .accessibilityIdentifier("wgex.settings.downgradeState") // M04-T20: keep the native label
                     }
                 }
+                if model.appTooOld {
+                    Section {
+                        LabeledContent {
+                            Text(MacStrings.appTooOldTitle).lineLimit(1).fixedSize()
+                        } label: {
+                            Text(MacStrings.appVersionState).lineLimit(1)
+                            Text(MacStrings.appTooOldAction)
+                        }
+                        .accessibilityIdentifier("wgex.settings.appTooOldState")
+                    }
+                }
                 uninstallSection
             }
             .formStyle(.macCards(title: MacSettingsTab.service.title))

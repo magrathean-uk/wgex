@@ -22,7 +22,7 @@ private struct DispatcherTests {
         let transport = InMemoryXPCTransport(daemon: dispatcher, peer: testPeer())
         try await transport.connect(callbacks: .init())
         #expect(try await call(transport, .status) == .error(.handshakeRequired))
-        #expect(try await call(transport, .hello(clientVersion: "old", clientBuild: 4)) == .error(.downgradeDetected))
+        #expect(try await call(transport, .hello(clientVersion: "old", clientBuild: 4)) == .error(.appTooOld))
         guard case .hello = try await call(transport, .hello(clientVersion: "1", clientBuild: 10)) else {
             Issue.record("Handshake failed"); return
         }

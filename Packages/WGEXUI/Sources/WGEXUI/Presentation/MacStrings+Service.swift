@@ -31,6 +31,8 @@ public nonisolated extension MacStrings {
     /// Daemon connection description when no public error reason is available.
     static let daemonDisconnectedStatus = "Background service unavailable."
     /// Copy used in Mac Settings.
+    static let appVersionState = "App version"
+    /// Copy used in Mac Settings.
     static let downgradeState = "Downgrade state"
     /// Copy used in Mac Settings.
     static let downgradeDetected = "Downgrade detected"

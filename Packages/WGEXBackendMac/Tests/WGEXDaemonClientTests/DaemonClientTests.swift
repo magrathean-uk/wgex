@@ -52,6 +52,20 @@ private struct DaemonClientTests {
     }
 
     @Test
+    func `a real dispatcher tells an app that is too old from a service below the floor`() async {
+        // App too old: build 4 is below the daemon's minimumClientBuild of 5.
+        let (_, _, transport, _) = clientFixture()
+        let old = DaemonClient(transport: transport, clientVersion: "0.9", clientBuild: 4)
+        await #expect(throws: DaemonClientError.appTooOld) { try await old.connect() }
+        #expect(await !transport.secretsObserved)
+        await old.disconnect()
+        // Service below the floor: the daemon (build 10) is under the app's trusted floor of 11.
+        let floor = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 11, minimumDaemonBuild: 11)
+        await #expect(throws: DaemonError.downgradeDetected) { try await floor.connect() }
+        await floor.disconnect()
+    }
+
+    @Test
     func `client rejects daemon floor and protocol before secrets`() async {
         let (_, _, transport, _) = clientFixture()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 11)

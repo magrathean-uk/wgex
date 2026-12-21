@@ -37,6 +37,8 @@
         /// Registration progress, independent of measured protection.
         public internal(set) var updateHandoff: MacUpdateHandoffState = .idle
         public private(set) var downgradeDetected = false
+        /// The service refused this app as older than itself; the Service page says to update the app.
+        public private(set) var appTooOld = false
         public internal(set) var operationMessage: String?
         /// Tunnels whose save was interrupted and has not been finished or undone yet (`MacProfileRepository.pendingRepairs`).
         public internal(set) var pendingRepairs: [UUID] = []
@@ -336,6 +338,10 @@
             operationMessage = MacErrorCopy(saving ? .store : .importSource).message
         }
 
+        func reportAppTooOld() {
+            appTooOld = true; operationMessage = MacErrorCopy(.appTooOld).message
+        }
+
         func reportDowngrade() {
             downgradeDetected = true; operationMessage = UserStrings.downgradeDetected
         }
@@ -481,6 +487,7 @@
             if case .connected = update {
                 daemonRunning = true
                 downgradeDetected = false
+                appTooOld = false
                 secureInstallTask = Task { await self.refreshSecureInstall() }
             } else {
                 daemonRunning = false
@@ -489,6 +496,9 @@
             }
             if case .disconnected(lastError: "downgradeDetected") = update {
                 reportDowngrade()
+            }
+            if case .disconnected(lastError: "appTooOld") = update {
+                reportAppTooOld()
             }
         }
 

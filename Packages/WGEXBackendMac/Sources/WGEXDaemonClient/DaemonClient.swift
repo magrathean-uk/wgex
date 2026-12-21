@@ -300,7 +300,9 @@ extension DaemonClient {
                 },
                 invalidated: { [weak self] in await self?.interrupted(epoch: attemptEpoch) },
             ))
-            let reply = try await exchange(.hello(clientVersion: version, clientBuild: build))
+            let reply: Reply
+            do { reply = try await exchange(.hello(clientVersion: version, clientBuild: build)) }
+            catch DaemonError.appTooOld { throw DaemonClientError.appTooOld }
             guard case let .hello(hello) = reply else { throw DaemonError.malformedMessage }
             try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
             guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }

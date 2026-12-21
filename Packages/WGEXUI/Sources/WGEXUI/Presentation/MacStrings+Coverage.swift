@@ -99,7 +99,7 @@ public nonisolated extension MacStrings {
     private static let serviceCatalogue: [String] = [
         secureInstall, hostGuardBackgroundService, approveAndStartTheBackground, addAProfileBeforeChoosingA,
         completeSecureInstallBefore, simulationNoVPNOrSystem, connectingToTheDaemon, daemonDisconnectedStatus,
-        downgradeState, downgradeDetected,
+        downgradeState, downgradeDetected, appVersionState,
         uninstallWGEXEllipsis, uninstallWGEXQuestion, uninstallEffects, uninstallKeepsProfiles, alsoRemoveProfilesAndSettings,
         uninstallEllipsis, uninstalling, tryAgain, notNow, finishUninstallingWGEX, finishUninstallExplanation,
         finishUninstallResumeExplanation, finishUninstall, uninstallDaemonFailed, uninstallServiceFailed, uninstallAppDataFailed,

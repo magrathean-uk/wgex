@@ -45,6 +45,8 @@ public struct DaemonFailure: Error, Sendable, Equatable, CustomStringConvertible
         case disconnected = 18
         /// subscriptionLimit; never renumber or reuse.
         case subscriptionLimit = 19
+        /// appTooOld; never renumber or reuse.
+        case appTooOld = 20
         /// tunnelAnotherActive; never renumber or reuse.
         case tunnelAnotherActive = 30
         /// tunnelProfileMissing; never renumber or reuse.
