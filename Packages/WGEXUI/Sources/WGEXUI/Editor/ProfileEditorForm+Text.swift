@@ -13,7 +13,7 @@
             editorSection(MacStrings.editAsText, showsHeader: false) {
                 Button(MacStrings.editAsText, action: openText)
                     .wgexControl(.editor, "editAsText", label: MacStrings.editAsText)
-                    .buttonStyle(.iosRowAction)
+                    .buttonStyle(.borderless)
                     .disabled(!model.canEditAsText)
                 ForEach(textSession.notice, id: \.self) { EditorMessage($0, tone: .note) }
                 if let textFailure {

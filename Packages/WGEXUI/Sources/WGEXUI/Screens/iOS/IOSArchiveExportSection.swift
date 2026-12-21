@@ -62,7 +62,7 @@
                 case .ready:
                     Label(ExportCopy.archiveReadyNote, systemImage: "checkmark.circle")
                 case .failed:
-                    Text(ExportCopy.archiveFailed).foregroundStyle(.red)
+                    Text(ExportCopy.archiveFailed).foregroundStyle(IOSDesign.error)
                     Button(ExportCopy.archiveRetry) { flow.request() }
                         .disabled(disabled)
                         .accessibilityIdentifier("wgex.general.exportArchiveRetry")

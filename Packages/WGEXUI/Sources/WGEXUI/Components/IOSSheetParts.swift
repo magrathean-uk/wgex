@@ -3,171 +3,37 @@
 #if os(iOS)
     import SwiftUI
 
-    // MARK: Buttons
+    // MARK: Row links
 
-    /// The sheet's compact buttons: primary (gradient, only a sheet's default action), secondary (tinted) and destructive
-    /// (error text); subheadline semibold, radius 8, 32 pt tall at the default text size with 12 pt side padding, and a hit
-    /// area that still reaches 44 pt. A secondary button whose role is destructive looks destructive.
-    public struct IOSSheetButtonStyle: ButtonStyle {
-        public enum Kind: Sendable {
-            case primary, secondary, destructive
+    /// The label of a navigation link that is a whole card row: the content, then a chevron in the tertiary label colour, as
+    /// a list navigation link shows it. The link itself takes the system `.plain` style, and the whole row, padding
+    /// included, answers a tap.
+    public struct IOSRowLinkLabel<Content: View>: View {
+        private let content: Content
+
+        public init(@ViewBuilder content: () -> Content) {
+            self.content = content()
         }
 
-        private let kind: Kind
-
-        public init(_ kind: Kind) {
-            self.kind = kind
-        }
-
-        public func makeBody(configuration: Configuration) -> some View {
-            IOSSheetButtonBody(
-                label: configuration.label, kind: configuration.role == .destructive && kind == .secondary ? .destructive : kind,
-                pressed: configuration.isPressed,
-            )
-        }
-    }
-
-    public extension ButtonStyle where Self == IOSSheetButtonStyle {
-        /// Solid accent-to-indigo gradient with onAccent text.
-        static var iosPrimary: IOSSheetButtonStyle {
-            IOSSheetButtonStyle(.primary)
-        }
-
-        /// Accent at 12% with a 0.8 pt accent border at 30% and accent text.
-        static var iosSecondary: IOSSheetButtonStyle {
-            IOSSheetButtonStyle(.secondary)
-        }
-
-        /// Error-colour text, no fill.
-        static var iosDestructive: IOSSheetButtonStyle {
-            IOSSheetButtonStyle(.destructive)
-        }
-    }
-
-    private struct IOSSheetButtonBody<Label: View>: View {
-        let label: Label
-        let kind: IOSSheetButtonStyle.Kind
-        let pressed: Bool
-        @Environment(\.isEnabled) private var isEnabled
-        @ScaledMetric(relativeTo: .subheadline) private var height = IOSDesign.Grid.buttonHeight
-
-        private var shape: RoundedRectangle {
-            RoundedRectangle(cornerRadius: IOSDesign.Radius.button)
-        }
-
-        var body: some View {
-            label
-                .font(IOSDesign.button)
-                .foregroundStyle(foreground)
-                .multilineTextAlignment(.center)
-                // Destructive has no fill or border, so side padding would only push its text off the row's text edge.
-                .padding(.vertical, IOSDesign.Grid.step).padding(.horizontal, kind == .destructive ? 0 : IOSDesign.Grid.buttonPadding)
-                .frame(minHeight: height)
-                .background { fill }
-                .overlay {
-                    if kind == .secondary {
-                        shape.strokeBorder(
-                            IOSDesign.accent.opacity(DesignSheet.Parts.secondaryBorderOpacity), lineWidth: IOSDesign.Stroke.button,
-                        )
-                    }
-                }
-                .iosTouchTarget(height: height)
-                .opacity(isEnabled ? (pressed ? 0.72 : 1) : 0.45)
-        }
-
-        private var foreground: Color {
-            switch kind {
-            case .primary: IOSDesign.onAccent
-            case .secondary: IOSDesign.accent
-            case .destructive: IOSDesign.error
-            }
-        }
-
-        @ViewBuilder private var fill: some View {
-            switch kind {
-            case .primary:
-                shape.fill(LinearGradient(
-                    colors: [IOSDesign.accent, IOSDesign.indigo], startPoint: .topLeading, endPoint: .bottomTrailing,
-                ))
-            case .secondary:
-                shape.fill(IOSDesign.accent.opacity(DesignSheet.Parts.secondaryFillOpacity))
-            case .destructive:
-                Color.clear
-            }
-        }
-    }
-
-    /// A button or navigation link that is a whole card row: `action` shows its title in accent (error for a destructive
-    /// role) as a list button does; `link` shows it in the text colour with a chevron, as a list navigation link does.
-    /// Inside an ``IOSCardRows`` card the whole row, padding included, answers a tap and shows the press.
-    public struct IOSRowButtonStyle: ButtonStyle {
-        public enum Kind: Sendable {
-            case action, link
-        }
-
-        private let kind: Kind
-
-        public init(_ kind: Kind) {
-            self.kind = kind
-        }
-
-        public func makeBody(configuration: Configuration) -> some View {
-            IOSRowButtonBody(
-                label: configuration.label, kind: kind, destructive: configuration.role == .destructive,
-                pressed: configuration.isPressed,
-            )
-        }
-    }
-
-    private struct IOSRowButtonBody<Label: View>: View {
-        let label: Label
-        let kind: IOSRowButtonStyle.Kind
-        let destructive: Bool
-        let pressed: Bool
-        @Environment(\.iosCardRowPadding) private var rowPadding
-
-        var body: some View {
-            let padding = rowPadding ?? EdgeInsets()
+        public var body: some View {
             HStack(spacing: IOSDesign.Space.medium) {
-                label
+                content
                     .labeledContentStyle(IOSRowLabeledContentStyle())
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if kind == .link {
-                    Image(systemName: "chevron.right")
-                        .font(IOSDesign.footer.weight(.semibold))
-                        .foregroundStyle(IOSDesign.label3)
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "chevron.right")
+                    .font(IOSDesign.footer.weight(.semibold))
+                    .foregroundStyle(IOSDesign.label3)
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(kind == .link ? IOSDesign.text : destructive ? IOSDesign.error : IOSDesign.accent)
-            // A whole row, not a compact button: the row's height between its padding, so with the padding below the hit
-            // area and press fill cover the whole 44 pt row.
-            .frame(minHeight: IOSDesignScale.minimumTouchHeight - 2 * IOSDesign.Space.rowVertical)
-            // The button owns the row's padding (in a card or a List card row): its hit area and press fill cover the whole
-            // row (the card clips the fill to its corners), while the negative padding leaves the row's layout as it was.
-            .padding(padding)
-            .contentShape(.rect)
-            .background { Rectangle().fill(pressed ? IOSDesign.hairline : .clear) }
-            .padding(padding.negated)
-        }
-    }
-
-    public extension ButtonStyle where Self == IOSRowButtonStyle {
-        /// A card row that acts: accent title, error for a destructive role.
-        static var iosRowAction: IOSRowButtonStyle {
-            IOSRowButtonStyle(.action)
-        }
-
-        /// A card row that opens a page: text-colour title (and value) with a chevron.
-        static var iosRowLink: IOSRowButtonStyle {
-            IOSRowButtonStyle(.link)
+            .foregroundStyle(IOSDesign.text)
+            .iosRowHitArea()
         }
     }
 
     // MARK: Cards
 
     /// A page of cards (layout C): each form section as a group heading, a card whose rows are divided by hairlines, and a
-    /// footnote footer. `Form { Section … }` keeps its structure; buttons default to ``IOSRowButtonStyle/iosRowAction``.
+    /// footnote footer. `Form { Section … }` keeps its structure; buttons default to the system `.borderless` style.
     public struct IOSCardFormStyle: FormStyle {
         public init() {}
 
@@ -185,7 +51,7 @@
             .background(IOSDesign.pageBackground)
             .labeledContentStyle(IOSRowLabeledContentStyle())
             .toggleStyle(IOSRowToggleStyle())
-            .buttonStyle(.iosRowAction)
+            .buttonStyle(.borderless)
             .font(IOSDesign.body)
             .foregroundStyle(IOSDesign.text)
             .tint(IOSDesign.accent)

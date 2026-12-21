@@ -132,13 +132,13 @@ public struct ImportReviewScreen: View {
 }
 
 private extension View {
-    /// Add and Add and Activate: the sheet's secondary and primary buttons on iPhone and iPad (layout C), glass elsewhere.
+    /// Add and Add and Activate: system bordered and bordered-prominent buttons on iPhone and iPad, glass elsewhere.
     @ViewBuilder func importReviewButton(prominent: Bool) -> some View {
         #if os(iOS)
             if prominent {
-                buttonStyle(.iosPrimary)
+                buttonStyle(.borderedProminent)
             } else {
-                buttonStyle(.iosSecondary)
+                buttonStyle(.bordered)
             }
         #else
             if prominent {

@@ -219,7 +219,7 @@
                 }
             }
             .menuStyle(.button)
-            .buttonStyle(.iosRowAction)
+            .buttonStyle(.borderless)
             .accessibilityLabel(Text(PlatformStrings.dnsPolicy))
             .accessibilityValue(Text(name))
         }
