@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # `just build <mac|ios|ios-device|tv|all> [debug|release]` (plan 03 §7). Writes
 # the build identifiers for the configuration first, regenerates the project when
-# project.yml is newer, and builds into $(build_root)/derived-data.
+# the project inputs changed (project.yml, or the source file set), and builds into $(build_root)/derived-data.
 # iOS and tvOS build for the generic simulator destinations, which need the
 # simulator SDK but no installed runtime.
 # ios-device (M06-T09) builds WGEX-iOS Debug for generic/platform=iOS with
@@ -43,9 +43,7 @@ fi
 require_current_engine
 configure_caches
 
-if [[ ! -d WGEX.xcodeproj ]] || [[ project.yml -nt WGEX.xcodeproj/project.pbxproj ]]; then
-  bash Config/Scripts/gen.sh
-fi
+ensure_project_generated
 bash Config/Scripts/generate-build-identifiers.sh --configuration "$configuration"
 
 build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild arguments...]

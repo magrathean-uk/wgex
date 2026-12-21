@@ -1189,6 +1189,39 @@ class ToolingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 helper.build_root(root, base_env | {"WGEX_BUILD_ROOT": base})
 
+    def test_project_is_regenerated_when_the_source_file_set_changes(self):
+        """A rebase that adds a Swift file under Apps/ must regenerate WGEX.xcodeproj; no change must not."""
+        root = self.work / "project-stamp-tree"
+        (root / "Config/Scripts").mkdir(parents=True)
+        for name in ("Apps/WGEXMac", "Extensions", "Daemon"):
+            (root / name).mkdir(parents=True)
+        (root / "WGEX.xcodeproj").mkdir()
+        self.copy_source(ROOT / "Config/Scripts/lib.sh", root / "Config/Scripts/lib.sh")
+        (root / "project.yml").write_text("name: WGEX\n")
+        (root / "Apps/WGEXMac/App.swift").write_text("")
+        (root / "WGEX.xcodeproj/project.pbxproj").write_text("")
+        # A stand-in gen.sh that stamps the way the real one does.
+        (root / "Config/Scripts/gen.sh").write_text(
+            'source Config/Scripts/lib.sh; echo ran >>gen.log; project_inputs_digest >WGEX.xcodeproj/wgex-inputs.sha256\n')
+        env = {key: value for key, value in os.environ.items() if key != "WGEX_BUILD_ROOT"} | {"TMPDIR": str(self.work)}
+
+        def ensure():
+            result = self.shell(f'cd "{root}"; source Config/Scripts/lib.sh; ensure_project_generated', env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            log = root / "gen.log"
+            return len(log.read_text().split()) if log.exists() else 0
+
+        self.assertEqual(ensure(), 1, "no stamp: generate")
+        self.assertEqual(ensure(), 1, "nothing changed: no regeneration")
+        added = root / "Apps/WGEXMac/New.swift"
+        added.write_text("")
+        self.assertEqual(ensure(), 2, "added file: regenerate")
+        self.assertEqual(ensure(), 2)
+        added.unlink()
+        self.assertEqual(ensure(), 3, "removed file: regenerate")
+        (root / "project.yml").write_text("name: WGEX2\n")
+        self.assertEqual(ensure(), 4, "project.yml content changed: regenerate")
+
     def test_lab_python_paths_and_helper_publication_use_tree_root(self):
         state = self.module("Tools/lab/state.py")
         verdict = self.module("Tools/lab/verdict-run.py")
