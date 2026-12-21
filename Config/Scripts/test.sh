@@ -40,7 +40,7 @@ package_test() { # package_test <name>
     scratch="$(build_root)/spm/lab"
     flags+=(-Xswiftc -DWGEX_LAB_BUILD)
   fi
-  WGEX_ENGINE_TEST_SUPPORT="$test_support" swift test -j "$WGEX_JOBS" --package-path "Packages/$1" --scratch-path "$scratch" \
+  WGEX_ENGINE_TEST_SUPPORT="$test_support" swift test -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path "Packages/$1" --scratch-path "$scratch" \
     --cache-path "$(dependency_cache)/swiftpm" ${flags[@]+"${flags[@]}"}
 }
 
@@ -58,7 +58,7 @@ xcode() { # xcode <action> <scheme> <destination> [extra...]
   # Output is filtered (no environment dumps, M1-23); the status is xcodebuild's own, never the filter's.
   set +e
   [[ "$action" != test* ]] || workers=(-parallel-testing-worker-count "$WGEX_JOBS")
-  xcodebuild "$action" -jobs "$WGEX_JOBS" ${workers[@]+"${workers[@]}"} -project WGEX.xcodeproj -scheme "$scheme" -configuration Debug \
+  xcodebuild "$action" -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} ${workers[@]+"${workers[@]}"} -project WGEX.xcodeproj -scheme "$scheme" -configuration Debug \
     -destination "$destination" -derivedDataPath "$(derived_data)" "$@" 2>&1 | xcodebuild_filter "$label"
   codes=("${PIPESTATUS[@]}")
   set -e
@@ -90,7 +90,7 @@ case "$what" in
     echo "test: every package passed"
     ;;
   tsan)
-    WGEX_ENGINE_TEST_SUPPORT=1 WGEX_ENGINE_CYCLES=100 swift test -j "$WGEX_JOBS" --package-path Packages/WGEXEngine \
+    WGEX_ENGINE_TEST_SUPPORT=1 WGEX_ENGINE_CYCLES=100 swift test -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path Packages/WGEXEngine \
       --scratch-path "$(build_root)/spm/engine-tsan" --cache-path "$(dependency_cache)/swiftpm" \
       --sanitize thread -Xswiftc -enable-actor-data-race-checks
     ;;

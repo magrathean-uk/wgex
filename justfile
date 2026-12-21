@@ -118,7 +118,7 @@ packages-matrix *packages:
 # Run tests: a package name, all (every package), mac, ios or tv [P0-04, P0-21]
 test target="all":
     bash Config/Scripts/test.sh {{target}}
-    @if [ "{{target}}" = mac ]; then bash -c 'source Config/Scripts/lib.sh && cd "$WGEX_ROOT" && configure_caches && echo "test: compiling the Mac previews (WGEXUITesting)" && swift build -j "$WGEX_JOBS" --package-path Packages/WGEXUITesting --scratch-path "$(build_root)/spm/shared" --cache-path "$(dependency_cache)/swiftpm"'; fi
+    @if [ "{{target}}" = mac ]; then bash -c 'source Config/Scripts/lib.sh && cd "$WGEX_ROOT" && configure_caches && echo "test: compiling the Mac previews (WGEXUITesting)" && swift build -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path Packages/WGEXUITesting --scratch-path "$(build_root)/spm/shared" --cache-path "$(dependency_cache)/swiftpm"'; fi
 
 # Delete stale WGEX simulator devices: dry run unless --apply; manual, never part of check or check-full [M1-26]
 sim-prune *args:

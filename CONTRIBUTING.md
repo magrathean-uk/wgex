@@ -208,6 +208,10 @@ source of the public docs; edit it directly. `just docs-check` fails closed on a
 missing or empty source, a cited repository path that does not exist and a
 relative link that does not resolve.
 
+## Running inside an outer sandbox
+
+SwiftPM manifest evaluation, xcodebuild package resolution, Xcode run-script phases and Swift macro plugins each wrap themselves in `sandbox-exec`, which fails with `sandbox_apply: Operation not permitted` when the session already runs under a macOS Seatbelt fence. `Config/Scripts/lib.sh` probes once with `/usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true`; only when that fails does it add `-IDEPackageSupportDisableManifestSandbox=YES`, `-IDEPackageSupportDisablePluginExecutionSandbox=YES`, `OTHER_SWIFT_FLAGS='$(inherited) -disable-sandbox'` and `ENABLE_USER_SCRIPT_SANDBOXING=NO` to xcodebuild (`WGEX_XCODEBUILD_SANDBOX_FLAGS`) and `--disable-sandbox` to `swift build`/`swift test` (`WGEX_SWIFTPM_SANDBOX_FLAGS`). Outside a fence both lists are empty and nothing changes. The outer fence still applies, and `TMPDIR` must be set (for example `TMPDIR=/tmp`) for the WGEXCore compile-check tests.
+
 ## Gate evidence and test keys
 
 Gates emit `gate-step:` records with an exit status and elapsed seconds. Keep raw

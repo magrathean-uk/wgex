@@ -55,7 +55,7 @@ build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild a
   echo "build: $scheme ($configuration, $destination)"
   # The status is xcodebuild's own, never the filter's (M1-23).
   set +e
-  xcodebuild build -jobs "$WGEX_JOBS" \
+  xcodebuild build -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} \
     -project WGEX.xcodeproj \
     -scheme "$scheme" \
     -configuration "$configuration" \
