@@ -17,8 +17,9 @@
 
     public extension MacAppModel {
         func openImport() {
-            // A session that is saving or reading is not cleared: the sheet that holds it comes forward instead.
-            if importing, importSaving || importSession.isPreparing {
+            // A session that is saving or reading is not cleared: the sheet that holds it comes forward instead. So is one
+            // that holds an added file whose Keep or Move to Trash choice is still open: that choice is never lost.
+            if importing, importSaving || importSession.isPreparing || hasUndecidedSources {
                 return
             }
             resetImportSession()
@@ -55,9 +56,26 @@
             }
         }
 
+        /// Files whose tunnels were all added and whose Keep or Move to Trash choice has not been made: the session is
+        /// reset on every answer, so any such file is still waiting.
+        private var hasUndecidedSources: Bool { importSession.sources.contains(where: \.fullyAdded) }
+
+        /// Cancel leaves what an earlier import in this sheet already added. If a file from it still awaits its choice,
+        /// the result sheet comes back with it; nothing is trashed by cancelling, and closing without a choice keeps it.
         func cancelImport() {
-            resetImportSession()
-            importing = false; importReviews = []; importErrorMessage = nil
+            guard hasUndecidedSources else {
+                resetImportSession()
+                importing = false; importReviews = []; importErrorMessage = nil
+                return
+            }
+            importSession.task?.cancel(); importSession.task = nil
+            importSession.request += 1
+            importSession.progress = nil; importSession.queue = []; importSession.skipped = []
+            importSession.sources.removeAll { !$0.fullyAdded }
+            importReviews = []; importErrorMessage = nil
+            if !offerTrashForAddedSources() {
+                resetImportSession(); importing = false
+            }
         }
 
         /// Import from File…: the file picker, then Review Tunnel for what it returns. No image or QR source on the Mac (D8).

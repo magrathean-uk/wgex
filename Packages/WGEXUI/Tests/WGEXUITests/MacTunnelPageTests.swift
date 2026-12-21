@@ -399,9 +399,9 @@
             profile.protection.killSwitch = true
             let signIn = try shell(.signIn, profiles: [profile])
             #expect(signIn.killSwitchWord(for: profile) == "Paused")
-            // Another tunnel is the active one: this tunnel's own setting is not in force.
+            // Another tunnel is the active one: this tunnel's page still shows its own saved setting.
             let other = try shell(.active, profiles: [home(), profile])
-            #expect(other.killSwitchWord(for: other.profiles[1]) == "Off")
+            #expect(other.killSwitchWord(for: other.profiles[1]) == "On")
             // The app-wide Protection page still follows the measured state.
             #expect(try shell(.active).killSwitchWord(for: nil) == "On")
             #expect(try shell(.unknown).killSwitchWord(for: nil) == "Unavailable")

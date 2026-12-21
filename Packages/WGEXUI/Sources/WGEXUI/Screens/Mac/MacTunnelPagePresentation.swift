@@ -243,7 +243,7 @@
 
     public extension MacShellModel {
         /// The kill switch as a state word (SPEC 5.2; the Mac has no kill switch setting). With a tunnel it is Off while
-        /// another tunnel is the active one; without one it reads the app-wide state (the Protection page, M07-T05).
+        /// never from another tunnel's state; without one it reads the app-wide state (the Protection page, M07-T05).
         func killSwitchWord(for profile: TunnelProfile?) -> String {
             if let profile {
                 return effectiveKillSwitchWord(for: profile)
@@ -260,21 +260,24 @@
             }
         }
 
-        /// A tunnel's own row: the saved policy (kill switch or Lockdown), which is what the daemon's pf rules follow, so
-        /// it reads the same idle, connected and after a relaunch. The daemon's report adds only what it measures while
-        /// that policy is in force (or no tunnel is active, as under Lockdown): traffic blocked now, or the sign-in window
-        /// open. Another tunnel being the active one means nothing of this tunnel is in force.
+        /// A tunnel's own row: always its own saved policy (kill switch or Lockdown), so a page never shows another
+        /// tunnel's value. Only the connected tunnel's page adds what the daemon reports: traffic blocked now, the sign-in
+        /// window open, or an applied state that differs from the saved one, which it says in words.
         private func effectiveKillSwitchWord(for profile: TunnelProfile) -> String {
-            if let activeProfileID, activeProfileID != profile.id {
-                return MacStrings.off
-            }
             let inForce = profile.protection.killSwitchInForce
+            let saved = inForce ? MacStrings.killSwitchOn : MacStrings.off
+            guard activeProfileID == nil || activeProfileID == profile.id, tunnelState != .unknown else { return saved }
             let reported = inForce || activeProfileID == nil
             switch status.protection {
-            case .blocked where reported && tunnelState != .unknown: return MacStrings.killSwitchBlocking
-            case .captiveWindow where reported && tunnelState != .unknown: return MacStrings.killSwitchPaused
-            default: return inForce ? MacStrings.killSwitchOn : MacStrings.off
+            case .blocked where reported: return MacStrings.killSwitchBlocking
+            case .captiveWindow where reported: return MacStrings.killSwitchPaused
+            default: break
             }
+            // Applied differs from saved only for a connected tunnel whose daemon answers with fresh verification.
+            guard activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
+                  status.policyEnforcing != inForce
+            else { return saved }
+            return inForce ? MacStrings.killSwitchOnNextConnect : MacStrings.killSwitchOffUntilReconnect
         }
     }
 #endif
