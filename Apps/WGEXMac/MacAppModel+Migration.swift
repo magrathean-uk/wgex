@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #if os(macOS)
+    import AppKit
     import Foundation
     import Observation
     import WGEXCore
@@ -14,6 +15,14 @@
             guard !shell.simulated else { return }
             let scanner = ScutilNCScanner(runner: MacScutilRunner())
             shell.migration.scan = { await scanner.scan() }
+            // Opening the app is all WGEX ever does to it: its tunnel is switched by the user.
+            let workspace = NSWorkspace.shared
+            let appURL = { workspace.urlForApplication(withBundleIdentifier: OfficialWireGuardIdentity.macAppBundleID) }
+            shell.migration.wireGuardInstalled = { appURL() != nil }
+            shell.migration.openWireGuard = {
+                guard let url = appURL() else { return }
+                workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
         }
 
         // MARK: Setup hand-over
@@ -51,19 +60,32 @@
 
         // MARK: Watching
 
-        /// App start: one look for the "WireGuard is on again" warning, and the observer of the migration's next step (a
-        /// tunnel's first connection, then its kill-switch save). Neither polls; the menu's `menuOpened` makes the later looks.
+        /// App start: one look for the "WireGuard is on again" warning, the observer of the migration's next step (a
+        /// tunnel's first connection, then its kill-switch save), and the observer of network changes and wakes. None polls: the
+        /// later looks come from the menu opening and from the engine's own report that the network changed or the Mac woke.
         /// The task holds the shell and a weak hook back to this model, so it does not keep the model alive.
         func startMigrationWatching() {
             guard migrationTask == nil else { return }
             let shell = shell
             migrationTask = Task { [weak self] in
                 await shell.migration.refreshWatch()
+                // One task, so `stopObserving` ends both observers.
+                async let network: Void = Self.observeNetworkEvents(shell: shell)
                 await Self.observeMigrationWork(
                     shell: shell,
                     editorOpenOn: { self?.editor?.profileID },
                     apply: { await self?.applyKillSwitch(to: $0) ?? .failed },
                 )
+                await network
+            }
+        }
+
+        /// A new network-change or wake reassertion of the running tunnel is one more look. Ends when the task is cancelled.
+        private static func observeNetworkEvents(shell: MacShellModel) async {
+            for await trigger in Observations({ shell.watchTrigger }) {
+                guard !Task.isCancelled else { return }
+                guard trigger != nil else { continue }
+                await shell.networkOrWakeObserved()
             }
         }
 

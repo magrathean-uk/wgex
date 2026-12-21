@@ -8,6 +8,7 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .onboarding, id: "wgex.onboarding.importedSummary", requiredAtLaunch: false),
         Entry(screen: .onboarding, id: "wgex.onboarding.wireGuardState", requiredAtLaunch: false),
         Entry(screen: .onboarding, id: "wgex.onboarding.checkAgain", requiredAtLaunch: false),
+        Entry(screen: .onboarding, id: "wgex.onboarding.reconciliation", requiredAtLaunch: false),
         Entry(screen: .onboarding, id: "wgex.onboarding.confirmOff", requiredAtLaunch: false),
         Entry(screen: .onboarding, id: "wgex.onboarding.killSwitch", requiredAtLaunch: false),
         Entry(screen: .onboarding, id: "wgex.onboarding.finish", requiredAtLaunch: false),
@@ -19,6 +20,9 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.migrationNotice", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.migrationCheckAgain", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.migrationDismiss", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.openWireGuard", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.killSwitchOffer", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.killSwitchOfferDone", requiredAtLaunch: false),
         // Rows for an interrupted tunnel save that is still pending, with Retry (shown above the page).
         Entry(screen: .main, id: "wgex.main.repairNotice", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.retryRepair", requiredAtLaunch: false),

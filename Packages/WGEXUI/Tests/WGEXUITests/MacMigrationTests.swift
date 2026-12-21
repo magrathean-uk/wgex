@@ -96,12 +96,14 @@
             shell.migration.scan = { looks += 1; return .scanned(MigrationVPNScan(
                 verdict: .clear, activeOfficial: [], armedOfficial: [], unverifiedOfficial: [], otherActiveVPNs: [],
             )) }
-            await shell.enteredOnboardingStep(.bringTunnels)
+            await shell.enteredOnboardingStep(.killSwitch)
             #expect(looks == 0)
-            await shell.enteredOnboardingStep(.turnOffWireGuard)
+            await shell.enteredOnboardingStep(.bringTunnels) // one look, to list what WireGuard has
             #expect(looks == 1)
             await shell.enteredOnboardingStep(.turnOffWireGuard)
-            #expect(looks == 2, "an earlier result is never reused")
+            #expect(looks == 2)
+            await shell.enteredOnboardingStep(.turnOffWireGuard)
+            #expect(looks == 3, "an earlier result is never reused")
         }
 
         // MARK: Step order

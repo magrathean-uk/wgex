@@ -54,12 +54,35 @@ public nonisolated enum MigrationCopy {
         "On-Demand is still on for \(names). WireGuard would turn the tunnel back on by itself. Turn On-Demand off in the WireGuard app, then choose Check Again."
     }
 
+    // MARK: Reconciliation
+
+    public static let stateOn = "on"
+    public static let stateOff = "off"
+    public static let stateOffOnDemand = "off, On-Demand on"
+    public static let stateUnknown = "state unknown"
+    public static let notImportedHint = "A tunnel you renamed while importing may still be listed here under its old name."
+
+    public static func foundListing(_ items: [String]) -> String {
+        "In WireGuard: " + items.joined(separator: ", ") + "."
+    }
+
+    public static func reconciled(found: Int, imported: Int) -> String {
+        "\(found) found in WireGuard, \(imported) imported"
+    }
+
+    public static func notImported(_ names: String) -> String {
+        "Not imported: \(names)."
+    }
+
     // MARK: Step: kill switch
 
     public static let killSwitchTitle = "Choose your protection"
     public static let killSwitchMessage = "One last choice for the tunnels you brought in."
     public static let killSwitchToggle = "Block internet if the tunnel drops"
     public static let killSwitchTiming = "Applies after your first successful connection."
+    public static let killSwitchOfferTitle = "Choose your protection"
+    public static let killSwitchOfferMessage = "One choice for your first tunnel."
+    public static let killSwitchOfferDone = "Done"
 
     // MARK: Warning when WireGuard comes back
 
@@ -74,16 +97,45 @@ public nonisolated enum MigrationCopy {
         "On-Demand is on again in WireGuard for \(names). It can turn a tunnel on and conflict with WGEX. Turn On-Demand off in the WireGuard app."
     }
 
+    public static let menuOtherVPNTitle = "Another VPN is on"
+
+    public static func returnedOtherVPN(_ names: String) -> String {
+        "Another VPN is on: \(names). Two VPNs fight over routes, so traffic can go the wrong way or WGEX can lose its connection. Turn it off in its own app, or disconnect WGEX."
+    }
+
     // MARK: After the first connection
 
-    public static let removeOldSetup = "Your tunnels work in WGEX. You can remove the old setup: delete your tunnels in the WireGuard app, or move the app to the Trash. WGEX won't do it for you."
+    public static let removeOldSetupTitle = "Your tunnels work in WGEX."
+    public static let removeOldSetupSteps = [
+        "Open the WireGuard app and choose Manage Tunnels.",
+        "Select each tunnel and delete it, or move the WireGuard app to the Trash.",
+    ]
+    public static let goBackTitle = "To go back to WireGuard:"
+    public static let goBackSteps = [
+        "Disconnect in WGEX.",
+        "Open the WireGuard app and turn your tunnel on, and On-Demand if you used it.",
+    ]
+    public static let removeOldSetupFooter = "WGEX keeps watching and warns you if another VPN comes back. It never changes the WireGuard app for you."
+
+    /// The suggestion as one text: numbered steps for removing the old tunnels, then for going back.
+    public static var removeOldSetup: String {
+        func numbered(_ steps: [String]) -> String {
+            steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        }
+        return [removeOldSetupTitle, numbered(removeOldSetupSteps), goBackTitle, numbered(goBackSteps), removeOldSetupFooter]
+            .joined(separator: "\n")
+    }
+
     public static let killSwitchNotApplied = "WGEX couldn't turn on blocking. You can turn it on in Settings."
 
+    public static let openWireGuard = "Open WireGuard"
+    private static let switchBack = "To get back online, open WireGuard and turn your tunnel back on, and On-Demand too if you used it. WGEX never starts or stops WireGuard for you."
+
     public static func selfTestFailed(_ reason: String) -> String {
-        "The test failed: \(reason). WGEX disconnected and removed its changes, so nothing on this Mac was changed. You can keep using the WireGuard app."
+        "The test failed: \(reason). WGEX has disconnected and removed its changes. \(switchBack)"
     }
 
     public static func selfTestInterrupted(_ reason: String) -> String {
-        "WGEX couldn't finish the test: \(reason). WGEX ends an unfinished test by itself and removes its changes. You can keep using the WireGuard app."
+        "WGEX couldn't finish the test: \(reason). WGEX ends an unfinished test by itself and removes its changes. \(switchBack)"
     }
 }
