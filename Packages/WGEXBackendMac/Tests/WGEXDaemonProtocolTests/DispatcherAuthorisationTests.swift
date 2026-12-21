@@ -25,7 +25,7 @@ private struct DispatcherAuthorisationTests {
             .startCutover(profileID: id, confirmWithin: 600, hasSecrets: false), .confirmCutover, .abortCutover,
             .armOnDemand(profileID: id, hasSecrets: false), .disarmOnDemand(profileID: id),
             .reportWiFiNetwork(WiFiObservation(interfaceName: "en0", reading: .notAssociated, observedAtContinuous: 1)),
-            .quiesceForUnregister(seconds: 15),
+            .quiesceForUnregister(seconds: 15), .runSelfTest(deadlineSeconds: 120),
         ]
     }
 

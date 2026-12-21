@@ -141,7 +141,7 @@ private struct PFTokenRecoveryTests {
             registry: harness.registry, secureInstall: VerifiedSecureInstall(), journal: harness.journal, secrets: harness.store,
             ports: DaemonPorts(
                 engineFactory: ports, routes: ports, dns: ports, policy: policy, resolver: ports,
-                device: ports, verifier: ports, reality: ports,
+                device: ports, verifier: ports, reality: ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: .init(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"]),
             clock: harness.clock, operationClock: harness.clock,
@@ -206,7 +206,7 @@ private struct PFTokenRecoveryTests {
                 resolver: ports,
                 device: ports,
                 verifier: ports,
-                reality: ports,
+                reality: ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: UnderlaySnapshot(v4: 4, v6: nil, resolvers: ["192.0.2.53"], interfaceNames: ["en0"]),
             clock: harness.clock,

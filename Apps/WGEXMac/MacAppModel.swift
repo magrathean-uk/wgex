@@ -66,7 +66,7 @@
         #if DEBUG || WGEX_LAB_BUILD
             @ObservationIgnored private let fakeService: FakeServiceController?
         #endif
-        @ObservationIgnored private let daemon: MacDaemonComposition?
+        @ObservationIgnored internal let daemon: MacDaemonComposition?
         /// Relays the Wi-Fi network name to the daemon for on-demand rules (ADR-030 section 3).
         @ObservationIgnored internal let onDemandRelay: MacOnDemandRelay?
         /// One store for the editor, import, export and the daemon composition: the Keychain with the

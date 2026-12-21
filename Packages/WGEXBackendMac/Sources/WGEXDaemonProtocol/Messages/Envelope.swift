@@ -7,8 +7,9 @@ import WGEXCore
 /// the separate ``SecretsWireLayout`` argument.
 public struct Envelope: Codable, Sendable, Hashable {
     /// Protocol version written by this build. Version 7 adds cutover requests and status to the CAS protocol; version 8 adds
-    /// the ADR-030 on-demand requests, the Wi-Fi report and its request event, and on-demand status.
-    public static let currentProtocolVersion = 8
+    /// the ADR-030 on-demand requests, the Wi-Fi report and its request event, and on-demand status; version 9 adds the
+    /// self-test request and its reply.
+    public static let currentProtocolVersion = 9
 
     /// Wire protocol version.
     public var protocolVersion: Int

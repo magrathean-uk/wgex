@@ -98,6 +98,8 @@ internal struct CutoverBookkeeping {
     /// trial is not armed under it until it ends (`startCutover` is refused meanwhile). In this process only: a restart ends
     /// the requests too.
     internal var guardedRequests = 0
+    /// A self-test is waiting on its probes (one at a time; a second is refused).
+    internal var selfTestRunning = false
 }
 
 /// A bounded startup stage ran out of its own budget. The controller has already published the measured state and

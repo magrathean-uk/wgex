@@ -123,6 +123,7 @@
                 device: SystemTunnelDevice(identities: identities, journal: journal),
                 verifier: NetworkProtectionVerifier(routes: routes, dns: dns, identities: identities, policy: policy),
                 reality: NetworkRealityInspector(routes: routes, dns: dns, identities: identities),
+                selfTest: SystemSelfTestProbes(),
             )
         }
     }

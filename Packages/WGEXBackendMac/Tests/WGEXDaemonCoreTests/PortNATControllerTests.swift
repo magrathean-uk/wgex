@@ -65,6 +65,7 @@ internal struct PortNATStopTests {
                 DaemonPorts(
                     engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
                     resolver: ports.resolver, device: ports.device, verifier: verifier, reality: ports.reality,
+                    selfTest: UnavailableSelfTestProbes(),
                 )
             },
         )
@@ -242,6 +243,7 @@ internal struct PortNATDisconnectTableTests {
                 DaemonPorts(
                     engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
                     resolver: ports.resolver, device: ports.device, verifier: S.EngineVerifier(), reality: ports.reality,
+                    selfTest: UnavailableSelfTestProbes(),
                 )
             },
             policyFactory: { journal in
@@ -433,6 +435,7 @@ private struct PortNATAddressTests {
                 DaemonPorts(
                     engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
                     resolver: ports.resolver, device: ports.device, verifier: S.EngineVerifier(), reality: ports.reality,
+                    selfTest: UnavailableSelfTestProbes(),
                 )
             },
         )

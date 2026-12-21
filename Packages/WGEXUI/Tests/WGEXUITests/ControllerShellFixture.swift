@@ -68,6 +68,7 @@
                     device: ports,
                     verifier: ports,
                     reality: ports,
+                    selfTest: UnavailableSelfTestProbes(),
                 ),
                 underlay: .init(v4: 4, v6: nil, resolvers: ["192.0.2.53"], interfaceNames: ["fixture"]), clock: clock, steps: steps,
             )

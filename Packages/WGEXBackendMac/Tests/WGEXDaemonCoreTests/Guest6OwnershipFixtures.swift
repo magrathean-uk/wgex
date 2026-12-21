@@ -62,6 +62,7 @@ package final class ModelStack: Sendable {
                 engineFactory: ModelEngineFactory(model: model, trace: host.trace, engineName: engineName), routes: table, dns: dns,
                 policy: policy, resolver: host.ports, device: DriftingDevice(model: model, journal: journal, drift: drift),
                 verifier: verifier, reality: NetworkRealityInspector(routes: table, dns: dns, identities: model),
+                selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: .init(
                 v4: 4, v6: nil, resolvers: ["192.0.2.53"], interfaceNames: ["en0"], interfaceV4Name: "en0", ipv4Router: "192.0.2.254",

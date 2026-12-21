@@ -161,7 +161,7 @@ private struct CrashReplay {
             registry: harness.registry, secureInstall: VerifiedSecureInstall(), journal: harness.journal, secrets: harness.store,
             ports: DaemonPorts(
                 engineFactory: ports, routes: ports, dns: ports, policy: policy, resolver: ports,
-                device: ports, verifier: ports, reality: ports,
+                device: ports, verifier: ports, reality: ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: underlay, clock: harness.clock, operationClock: harness.clock,
         )

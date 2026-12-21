@@ -76,7 +76,8 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     ) {
         self.ipv4Router = ipv4Router; self.ipv4Address = ipv4Address
         self.ipv6Router = ipv6Router; self.ipv6NATAddress = ipv6NATAddress
-        self.v4 = v4; self.v6 = v6; self.resolvers = resolvers; self.supplementalResolvers = supplementalResolvers; self.interfaceNames = interfaceNames
+        self.v4 = v4; self.v6 = v6; self.resolvers = resolvers; self.supplementalResolvers = supplementalResolvers; self
+            .interfaceNames = interfaceNames
         self.interfaceV4Name = interfaceV4Name; self.interfaceV6Name = interfaceV6Name
         self.lanSubnets = Array(Set(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network))).sorted()
         self.ipv6DefaultRouteAvailable = ipv6DefaultRouteAvailable ?? (v6 != nil)
@@ -246,12 +247,16 @@ public struct DaemonPorts: Sendable {
     public let device: any TunnelDeviceConfiguring
     public let verifier: any ProtectionVerifying
     public let reality: any DaemonRealityInspecting
+    /// The self-test's probes (protocol 9). Required, so a composition cannot forget them: probes where nothing answers would
+    /// fail every first connect (and roll its trial back).
+    public let selfTest: any SelfTestProbing
     public init(
         engineFactory: any DaemonEngineCreating, routes: any DaemonRouteProgramming, dns: any DaemonDNSConfiguring,
         policy: any DaemonPolicyManaging, resolver: any DaemonUnderlayResolving, device: any TunnelDeviceConfiguring,
-        verifier: any ProtectionVerifying, reality: any DaemonRealityInspecting,
+        verifier: any ProtectionVerifying, reality: any DaemonRealityInspecting, selfTest: any SelfTestProbing,
     ) {
         self.engineFactory = engineFactory; self.routes = routes; self.dns = dns; self.policy = policy
         self.resolver = resolver; self.device = device; self.verifier = verifier; self.reality = reality
+        self.selfTest = selfTest
     }
 }

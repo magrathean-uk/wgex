@@ -215,7 +215,7 @@ The existing trial confirms only on a human's word. Three checks are new and bel
 |---|---|---|
 | Handshake | `TunnelHealth.lastHandshake` is newer than the start of the trial | existing health in `TunnelStatus` |
 | DNS through the tunnel | one UDP query, socket bound to the tunnel interface as the daemon's other resolver sockets are (`IP_BOUND_IF`, ADR-011), to the profile's first tunnel DNS server, for an `A` record of `captive.apple.com`, gets a well-formed answer with at least one address. If the profile has **no DNS**, the step is skipped, reported "not applicable" and the UI row says "Skipped: this tunnel has no DNS server" | new probe |
-| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Without a DNS step the daemon cannot resolve it through the tunnel, so the step reports "not applicable" and the handshake plus `rxBytes` growth is the only evidence; the UI says so | new probe |
+| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Without a DNS step, a **split** tunnel reports "not applicable" and the handshake plus `rxBytes` growth is the only evidence; the UI says so. A **full** tunnel (a peer routes all IPv4) must still pass the HEAD: the daemon resolves the name with its own resolver (only that lookup leaves the tunnel) and the HEAD goes through the tunnel; keepalive growth alone never passes a full tunnel, and an answer with no usable address fails the step | new probe |
 
 Lead decision (owner question 7 closed): the probe is handshake, then the DNS query, then the HTTPS HEAD. **Gap to confirm:** for a split tunnel the resolved address is usually outside `AllowedIPs`, so a socket bound to the tunnel interface would be dropped by the engine and the HEAD would fail through no fault of the tunnel. Proposed rule: if no resolved address is inside `AllowedIPs`, the HEAD is "not applicable (split tunnel)" and the fallback is a TCP connect to the DNS server's port 53 (or the first tunnelled address) with `rxBytes` growth. The UI shows which evidence was used.
 
@@ -292,7 +292,8 @@ Source: wireguard-apple the files ZipExporter.swift, ZipArchive.swift and ZipImp
 | Test | start refused (`slotRefused`: another trial, lockdown, unregister lease) | "WGEX is busy with another change. Finish or end it, then try again." |
 | Test | foreign route | cause "another VPN is active on this Mac" |
 | Test | app quits or crashes mid-test | daemon rolls back at the awake deadline or at restart; next launch shows the failure copy |
-| Test | Mac sleeps mid-test | the trial deadline is on the awake clock; the 120 s test budget restarts on wake |
+| Test | Mac sleeps mid-test | the trial deadline is on the awake clock; the test budget runs on the continuous clock, the clock the client's own wait uses, so a long sleep ends the test (and the request) instead of leaving the daemon testing for nobody; a failed or unfinished test rolls the trial back, and a pass whose confirm never arrived rolls back at the trial deadline |
+| Test | reassert (endpoint rotation, path change, wake) or captive window mid-test | the same tunnel: the test goes on and a late handshake still passes; a failed counter read skips that pass |
 | Test | rollback incomplete | `cutoverRollbackFailures` shown; End Trial / `wgex cutover abort` |
 | After | kill-switch apply fails | tunnel stays up; Settings pointer (4.4) |
 | After | Trash move fails | "WGEX couldn't move the file to the Trash. It contains your private keys, so please delete it yourself." |
@@ -314,6 +315,8 @@ No UI, no daemon request, no XPC change, no `Package.swift` change, no strings a
 8. ~~Meaning of "kill switch"~~ **Decided:** per-tunnel kill switch (pf on the Mac, `includeAllNetworks` on iOS), not Lockdown; always-on lockdown is separate, off by default (8a). Implemented on `p1-killswitch`, not here.
 9. Per-user visibility of NE configurations under fast user switching.
 10. IPv6 policy for IPv4-only official exports: owner decision 6a, preselect "block IPv6" (2.6). Not yet in any UI.
+11. Self-test probes (lab, not unit-testable): whether `NWPathMonitor(requiredInterfaceType: .other)` lists the utun by index (if it does not, every test fails and rolls its trial back); whether `preferNoProxies` is honoured for the HEAD with a system proxy configured (the HEAD must not leave over the underlay); whether a pf local-port exclusion that covers the ephemeral port range (`PacketFilterRenderer.swift:606-609`) sends a utun-bound probe out of the physical interface.
+12. Self-test no-DNS evidence: whether the peer's passive keepalive answers the one datagram within the retry window on a real server (the evidence is weak by design; idle split tunnels without DNS may still fail it).
 
 ## Lead decision, 20 December 2026: split-tunnel probe
 

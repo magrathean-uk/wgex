@@ -250,6 +250,7 @@ private struct PortNATTeardownGateTests {
         let ports = DaemonPorts(
             engineFactory: harness.ports, routes: harness.ports, dns: harness.ports, policy: enforcer,
             resolver: harness.ports, device: harness.ports, verifier: S.EngineVerifier(), reality: harness.ports,
+            selfTest: UnavailableSelfTestProbes(),
         )
         return TunnelController(
             registry: harness.registry, secureInstall: VerifiedSecureInstall(), journal: transform(journal),

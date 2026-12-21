@@ -70,9 +70,8 @@ extension TunnelController: DaemonService {
                 return try await manualStart(id, transport: transport, context: context, payload: Self.pendingSecrets(consume secrets))
             case let .setStartBeforeLoginIntent(id, enabled):
                 return try await changeBootIntent(id, enabled: enabled, context: context, payload: Self.pendingSecrets(consume secrets))
-            case let .quiesceForUnregister(seconds):
-                try quiesceForUnregister(seconds: seconds)
-                return .ok
+            case .quiesceForUnregister, .runSelfTest:
+                return try await handleLeaseOrSelfTest(request, context: context)
             default:
                 return try await handlePublic(request, context: context)
             }
@@ -81,6 +80,21 @@ extension TunnelController: DaemonService {
                 DaemonDiagnostics.log(error, context: "request")
             #endif
             return await .error(wireError(error, profileID: request.profileID))
+        }
+    }
+
+    /// The unregister lease and the self-test (protocol 9): split from `handle` to keep its branching small.
+    private func handleLeaseOrSelfTest(_ request: Request, context: DaemonRequestContext) async throws -> Reply {
+        switch request {
+        case let .quiesceForUnregister(seconds):
+            try quiesceForUnregister(seconds: seconds)
+            return .ok
+        case let .runSelfTest(deadlineSeconds):
+            return try await .selfTestResult(runSelfTest(
+                connectionUID: context.peer.uid, deadlineSeconds: deadlineSeconds, onlyTrial: context.onlyCutoverTrial,
+                expectedGeneration: context.expectedGeneration,
+            ))
+        default: throw DaemonError.malformedMessage
         }
     }
 
@@ -249,7 +263,8 @@ extension TunnelController: DaemonService {
         return .ok
     }
 
-    private func stopCurrentIfNeeded(reason: StopReason, uid: UInt32) async throws {
+    // swiftformat:disable:next redundantInternal
+    internal func stopCurrentIfNeeded(reason: StopReason, uid: UInt32) async throws {
         if cutoverNeedsRollback {
             try await abortCutover(connectionUID: uid, via: .stopCurrent)
             return

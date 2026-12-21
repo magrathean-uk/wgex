@@ -385,7 +385,7 @@ private struct DaemonCompositionPFTests {
                 resolver: harness.ports,
                 device: harness.ports,
                 verifier: verifier,
-                reality: harness.ports,
+                reality: harness.ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: underlay,
             clock: clock,

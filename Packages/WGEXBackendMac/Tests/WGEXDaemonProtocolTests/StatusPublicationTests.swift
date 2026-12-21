@@ -77,6 +77,27 @@ private struct StatusPublicationTests {
     }
 
     @Test
+    func `a waiting self-test is no operation in flight`() async throws {
+        let service = DispatcherService()
+        await service.setWaiting(for: .runSelfTest)
+        let dispatcher = DaemonDispatcher(
+            service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }),
+        )
+        let transport = try await handshaken(dispatcher)
+        let pending = Task { try await call(transport, .runSelfTest(deadlineSeconds: 10)) }
+        for _ in 0 ..< 10000 where await service.waiting == nil {
+            await Task.yield()
+        }
+        #expect(await service.waiting != nil, "the request must reach the service")
+        // The test waits for minutes on probes and holds no admission: a CLI disconnect meanwhile must not see "in flight".
+        #expect(await dispatcher.operationsInFlight == 0)
+        await service.release()
+        _ = try await pending.value
+        await transport.invalidate()
+    }
+
+    @Test
     func `heartbeat keeps publishing while start is suspended and recovery is pending`() async throws {
         let service = DispatcherService()
         await service.setWaiting()

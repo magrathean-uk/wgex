@@ -27,6 +27,12 @@ package enum UnderlayDNSCodec {
         return bytes + [0, UInt8(type >> 8), UInt8(type & 255), 0, 1]
     }
 
+    /// Whether `bytes` is a reply to `query` at all: same transaction id, the response bit set, a standard opcode. Any response
+    /// code passes (NXDOMAIN and REFUSED from a split-DNS resolver are replies); the self-test only needs the round trip.
+    package static func isReply(_ bytes: [UInt8], to query: [UInt8]) -> Bool {
+        bytes.count >= 12 && query.count >= 12 && bytes[0 ..< 2] == query[0 ..< 2] && bytes[2] & 0xF8 == 0x80
+    }
+
     package static func answer(_ bytes: [UInt8], query: [UInt8]) throws -> Answer {
         guard bytes.count >= query.count, query.count >= 17, bytes.count <= 65535,
               bytes[0 ..< 2] == query[0 ..< 2], bytes[2] & 0xF8 == 0x80, bytes[3] & 0x0F == 0,

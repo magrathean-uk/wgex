@@ -37,6 +37,7 @@ private struct WireMessagesTests {
         .disarmOnDemand(profileID: profileID),
         .reportWiFiNetwork(WiFiObservation(interfaceName: "en0", reading: .ssid("Home"), observedAtContinuous: 12)),
         .quiesceForUnregister(seconds: 15),
+        .runSelfTest(deadlineSeconds: 120),
     ]
 
     @Test(arguments: requests)
@@ -49,7 +50,7 @@ private struct WireMessagesTests {
 
     @Test
     func `protocol seven refuses the previous protocol six envelope`() throws {
-        #expect(Envelope.currentProtocolVersion == 8)
+        #expect(Envelope.currentProtocolVersion == 9)
         var previous = Envelope(body: .status)
         previous.protocolVersion = 6
         #expect(throws: DaemonError.unsupportedProtocolVersion(6)) { _ = try Envelope.decode(previous.encoded()) }
@@ -79,7 +80,7 @@ private struct WireMessagesTests {
         #expect(decoded.unlessCutoverArmed == nil)
         #expect(decoded.body == stop && decoded.requestID == older.requestID)
         let read = try WireCodec.decode(EnvelopeBeforeTrialGuard.self, from: guarded.encoded())
-        #expect(read.body == stop && read.protocolVersion == 8)
+        #expect(read.body == stop && read.protocolVersion == Envelope.currentProtocolVersion)
         #expect(try Envelope.decode(Envelope(body: stop).encoded()).unlessCutoverArmed == nil)
         // Fix round 1: End Trial's trial name is optional in the same way; the older envelope reads as unnamed.
         let trial = UUID()
@@ -110,6 +111,13 @@ private struct WireMessagesTests {
             )),
             .logs([RedactedLogLine(date: Date(timeIntervalSince1970: 2), category: "daemon", message: "started", profileID: nil)]),
             .diagnostics(DiagnosticsBundle(createdAt: Date(timeIntervalSince1970: 3), archive: Data([0x50, 0x4B]))),
+            .selfTestResult(SelfTestResult(
+                handshake: .passed, dns: .notApplicable(.noDNS), traffic: .notApplicable(.splitTunnel), fallback: .failed(.timedOut),
+                elapsedSeconds: 120, disconnected: true,
+            )),
+            .selfTestResult(SelfTestResult(
+                handshake: .passed, dns: .passed, traffic: .notApplicable(.noUsableAddress), fallback: .passed, elapsedSeconds: 3,
+            )),
             .error(.notAuthorised(.notOwner)),
             .error(.tunnel(.anotherTunnelActive)),
         ]
