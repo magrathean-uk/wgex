@@ -238,7 +238,9 @@
         }
 
         @Test func `blocked keeps the handshake and one unavailable transfer row`() throws {
-            let model = try shell(.blocked)
+            var saved = try home()
+            saved.protection.killSwitch = true
+            let model = try shell(.blocked, profiles: [saved, cabin])
             let traffic = try #require(page(model).groups.first)
             #expect(traffic.id == "traffic")
             #expect(traffic.rows.map(\.label) == ["Last handshake", "Download and upload"])
@@ -370,15 +372,39 @@
             #expect(try word(profile) == "Not allowed")
         }
 
-        @Test private func `the kill switch word follows protection on this tunnel's page`() throws {
-            let cases: [(State, String)] = [
-                (.active, "On"), (.blocked, "Blocking"), (.signIn, "Paused"), (.inactive, "Off"), (.unknown, "Unavailable"),
-            ]
-            for (state, word) in cases {
-                let model = try shell(state)
-                #expect(model.killSwitchWord(for: model.profiles[0]) == word)
-                #expect(model.killSwitchWord(for: nil) == word)
+        @Test private func `the kill switch row shows the saved setting in every state`() throws {
+            for saved in [false, true] {
+                var profile = try home()
+                profile.protection.killSwitch = saved
+                for state in [State.active, .inactive, .unknown, .notProtected] {
+                    let model = try shell(state, profiles: [profile])
+                    #expect(
+                        model.killSwitchWord(for: profile) == (saved ? "On" : "Off"),
+                        "saved \(saved), state \(state)",
+                    )
+                    #expect(value(page(model, 0), "killSwitch") == (saved ? "On" : "Off"), "saved \(saved), state \(state)")
+                }
             }
+        }
+
+        @Test private func `the kill switch row adds what the daemon measures and ignores other tunnels`() throws {
+            var profile = try home()
+            profile.protection.killSwitch = true
+            let blocked = try shell(.blocked, profiles: [profile])
+            #expect(blocked.killSwitchWord(for: profile) == "Blocking")
+            // Blocking measured with the setting off (a connect in progress) does not turn the setting on.
+            profile.protection.killSwitch = false
+            let connecting = try shell(.activating, profiles: [profile])
+            #expect(connecting.killSwitchWord(for: profile) == "Off")
+            profile.protection.killSwitch = true
+            let signIn = try shell(.signIn, profiles: [profile])
+            #expect(signIn.killSwitchWord(for: profile) == "Paused")
+            // Another tunnel is the active one: this tunnel's own setting is not in force.
+            let other = try shell(.active, profiles: [home(), profile])
+            #expect(other.killSwitchWord(for: other.profiles[1]) == "Off")
+            // The app-wide Protection page still follows the measured state.
+            #expect(try shell(.active).killSwitchWord(for: nil) == "On")
+            #expect(try shell(.unknown).killSwitchWord(for: nil) == "Unavailable")
         }
 
         @Test private func `durations read in hours and minutes and handshakes in words`() {

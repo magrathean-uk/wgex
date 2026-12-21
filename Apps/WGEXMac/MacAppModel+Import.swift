@@ -114,10 +114,12 @@
         /// A review holds at most this many tunnels (one full archive, DEC-010); more are listed as not read.
         static let maximumReviews = ZipArchiveReader.maximumEntries
 
-        /// Open With. A file that arrives while tunnels are saving, or while the Trash question is showing, is not read; the
-        /// sheet says so in its Not read list, so the file never just vanishes.
+        /// Open With. A file that arrives while tunnels are saving is not read; the sheet says so in its Not read list, so
+        /// the file never just vanishes. One that arrives while the Trash question is showing is read like a drop on the
+        /// sheet: the unanswered offers are cleared (the earlier files stay where they are, nothing is deleted) and the
+        /// new file's review is added to the list.
         func openWith(_ urls: [URL]) {
-            guard importSaving || importSession.showsTrashScreen else { importURLs(urls); return }
+            guard importSaving else { importURLs(urls); return }
             for url in urls
                 where !importSession.skipped
                 .contains(where: { $0.name == url.lastPathComponent && $0.reason == ImportCopy.notReadWhileSaving })
