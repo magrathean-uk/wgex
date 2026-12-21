@@ -53,6 +53,25 @@ case "$name" in
         ;;
       list) printf 'Source Name State\nlocal macos26-wgex-approved stopped\nlocal macos27-wgex stopped\nlocal macos27-base stopped\n' ;;
       run) printf 'running\n' >"$FAKE_STATE" ;;
+      exec)
+        shift
+        if [[ "$1" == -i ]]; then
+          shift
+          cat >>"${FAKE_STDIN:?}"
+        fi
+        shift
+        command="$*"
+        case "$command" in
+          'sw_vers -productVersion') printf '%s\n' "${FAKE_GUEST_VERSION:-26.6.2}" ;;
+          'sw_vers -buildVersion') printf '25G100\n' ;;
+          *kern.hv_vmm_present*)
+            [[ "${FAKE_HV:-1}" == 1 ]] || exit 1
+            if [[ "$command" == *wgex-lab-host* ]]; then [[ "${FAKE_MARKER:-1}" == 1 ]] || exit 1; fi
+            ;;
+          *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
+          *'launchctl print'*) printf '\tstate = running\n' ;;
+        esac
+        ;;
       delete) [[ "$2" == macos2[67]-wgex ]] || exit 1; printf 'stopped\n' >"$FAKE_STATE" ;;
     esac
     ;;
@@ -91,7 +110,7 @@ esac
 FAKE
 chmod +x "$work/bin/fake"
 for tool in vm-tart ssh ssh-keyscan scp sw_vers codesign shasum ditto sysctl; do ln -s fake "$work/bin/$tool"; done
-export WGEX_LAB_TEST_BIN="$work/bin" FAKE_LOG="$work/argv.log" FAKE_STATE="$work/state"
+export WGEX_LAB_TEST_BIN="$work/bin" FAKE_LOG="$work/argv.log" FAKE_STATE="$work/state" FAKE_STDIN="$work/guest-stdin"
 export PATH="$work/bin:$PATH"
 pass=0
 fail=0
@@ -676,5 +695,31 @@ if ((scan_status == 1)); then ok 'no lab script pipes into grep -q or head'; els
   bad "lab script pipes into grep -q or head (rg status $scan_status)"
   printf '%s\n' "$early_exit"
 fi
+# Clean-guest route (prebuilt image, `tart exec`): no SSH, and nothing leaves the host before its checks.
+clean="$base/clean-guest.sh"
+run_ok 'clean create without approval only plans' bash "$clean" --dry-run create
+absent 'clean create pulls nothing without --yes-pull' 'vm-tart (clone|set|run)'
+run_ok 'clean create from the prebuilt image' bash "$clean" --dry-run create --yes-pull
+lifecycle_sequence 'clean create clones, sizes, then starts' $'vm-tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest macos26-wgex\nvm-tart set macos26-wgex --cpu 4 --memory 8192\nvm-tart run --vnc-experimental --no-graphics macos26-wgex'
+contains 'clean create clones the cirruslabs Tahoe image' 'vm-tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest macos26-wgex'
+run_refuse 'clean create refuses an image outside cirruslabs' 'image must be' bash "$clean" --dry-run create --yes-pull --image ghcr.io/example/macos-tahoe-base:latest
+run_ok 'clean marker pipes the bootstrap script to the guest and re-checks it' bash "$clean" --dry-run marker
+contains 'marker runs as admin through exec' 'vm-tart exec -i macos26-wgex bash -s -- admin'
+absent 'clean route never uses SSH' '^(ssh|scp|ssh-keyscan) '
+run_refuse 'clean marker refuses a guest that fails the hypervisor check' 'marker check failed' env FAKE_HV=0 bash "$clean" --dry-run marker
+run_refuse 'clean install refuses a mismatched receipt before any guest call' 'receipt does not match' env FAKE_RECEIPT=0 bash "$clean" --dry-run install "$work/WGEX.app"
+absent 'receipt refusal precedes exec' 'vm-tart exec'
+run_ok 'clean install' bash "$clean" --dry-run install "$work/WGEX.app"
+contains 'bundle goes over the agent stdin' 'vm-tart exec -i macos26-wgex bash -c cat'
+# A profile is secret: its bytes reach the guest on stdin and appear in no argv, log or output.
+printf '[Interface]\nPrivateKey = SYNTHETIC-NOT-A-KEY-0000000000000000000000000=\n' >"$work/profile.conf"
+: >"$FAKE_STDIN"
+run_ok 'clean import pipes a host file into a private guest file' bash "$clean" --dry-run import default "$work/profile.conf"
+contains 'import writes the guest file 0600 under the lab directory' '/Users/admin/lab/wgex-lab-default.conf'
+if [[ "$(cat "$FAKE_STDIN")" == "$(cat "$work/profile.conf")" ]]; then ok 'profile bytes arrive on guest stdin'; else bad 'profile bytes did not arrive on guest stdin'; fi
+absent 'profile content never appears in argv' 'SYNTHETIC-NOT-A-KEY'
+output_lacks 'profile content never appears in output' 'SYNTHETIC-NOT-A-KEY'
+ln -s "$work/profile.conf" "$work/profile-link.conf"
+run_refuse 'clean import refuses a symlinked source' 'regular file' bash "$clean" --dry-run import default "$work/profile-link.conf"
 printf 'tests: %d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

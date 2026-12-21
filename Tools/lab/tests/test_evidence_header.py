@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+"""The evidence header binds evidence to one revision (issue #5): it must refuse rather than name a wrong one."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+LAB = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("evidence_header", LAB / "evidence-header.py")
+H = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(H)
+REVISION, SOURCE = "a" * 40, "b" * 40
+
+
+class Checker:
+    def __init__(self, status="", receipt_ok=True, path=None):
+        self.status, self.receipt_ok, self.path = status, receipt_ok, path
+
+    def git(self, *args, root=None):
+        return REVISION if args[0] == "rev-parse" else self.status
+
+    def inspect_build(self, app, root=None):
+        if not self.receipt_ok:
+            raise ValueError("buildInputs/sourceCommit: Lab receipt differs from checkout")
+        return {"sourceCommit": SOURCE}
+
+    def receipt_path(self, app, pending=False):
+        return self.path
+
+
+class EvidenceHeaderTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.receipt = Path(self.dir.name) / "WGEX.app.lab-provenance.json"
+        self.receipt.write_text('{"sourceCommit": "%s"}\n' % SOURCE)
+
+    def make(self, checker=None, **overrides):
+        args = dict(app=Path("WGEX.app"), vm="macos26-wgex", version="26.2", build="25C56",
+                    checker=checker or Checker(path=self.receipt))
+        args.update(overrides)
+        return H.header(args.pop("app"), args.pop("vm"), args.pop("version"), args.pop("build"), root=Path(self.dir.name), **args)
+
+    def test_header_binds_revision_receipt_hash_and_guest_build(self):
+        text = self.make()
+        self.assertIn("git-revision: " + REVISION, text)
+        self.assertIn("build-receipt-sha256: " + hashlib.sha256(self.receipt.read_bytes()).hexdigest(), text)
+        self.assertIn("guest-os: 26.2 (25C56)", text)
+        self.assertIn("git-tree: clean", text)
+
+    def test_dirty_tree_is_refused_unless_allowed_and_then_said(self):
+        dirty = Checker(status=" M Apps/x.swift", path=self.receipt)
+        with self.assertRaisesRegex(ValueError, "uncommitted"):
+            self.make(dirty)
+        self.assertIn("git-tree: dirty", self.make(dirty, allow_dirty=True))
+
+    def test_receipt_that_does_not_match_the_checkout_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.make(Checker(receipt_ok=False, path=self.receipt))
+
+    def test_guest_values_cannot_add_header_lines(self):
+        with self.assertRaises(ValueError):
+            self.make(build="25C56\ngit-revision: " + "c" * 40)
+        with self.assertRaises(ValueError):
+            self.make(vm="macos26-wgex\nx")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,57 @@
 # macOS 26 VM lab
 
+## Default route: clean guest from the prebuilt image
+
+The default way to get a clean macOS guest is the prebuilt Tart image
+`ghcr.io/cirruslabs/macos-tahoe-base` (user `admin`, Tart guest agent, no Setup
+Assistant). The guest is driven with `tart exec`: no SSH key, no `labuser`, no
+sshd, no host-key pinning. Everything below is `just lab clean ...`
+(`bash Tools/lab/tart/clean-guest.sh ...`); each step takes `--dry-run` first.
+Nothing here launches WGEX on the host, and the wrapper must pass `exec`
+through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
+
+1. `just lab clean create --yes-pull` clones the image as `macos26-wgex`
+   (4 CPUs, 8192 MiB; about 25 GB on first pull; refused if the guest exists),
+   then starts it headless with the VNC console. Without `--yes-pull` it only
+   prints the plan. `--image REF` (or `WGEX_LAB_BASE_IMAGE`) may name another
+   `ghcr.io/cirruslabs/macos-*-base` image.
+2. `just lab clean wait` polls the guest agent until `sw_vers` answers (macOS 26
+   accepted, 27 with the usual note).
+3. `just lab clean marker` runs `guest/clean-marker.sh` as `admin` (passwordless
+   sudo on the image): VM and OS checks, then the root-owned 0644 marker
+   `/var/db/wgex-lab-host` naming `{"user":"admin"}`. The guard is then re-read.
+4. `just lab build`, then `just lab clean install [WGEX.app]` runs the same host
+   checks as the legacy install (signature, build receipt, provenance receipt),
+   sends the bundle over the agent's stdin, installs `/Applications/WGEX.app`
+   and runs `guest/wrapping-key.sh`.
+5. `just lab clean bootstrap` loads the bundle's daemon plist into the system
+   domain if it is not loaded and reads `launchctl print system/<label>` back.
+   If the daemon is still not loaded it fails and points at the approval path in
+   "First registration and approval" (Login Items approval is the app's, not
+   the script's).
+6. `just lab clean import VARIANT FILE|-` pipes a profile from a host file (or
+   stdin) into `/Users/admin/lab/wgex-lab-VARIANT.conf` (0600). The profile is
+   never printed, put in argv or logged; a symlinked source is refused.
+7. `just lab clean header [--out FILE] [--require-published]` prints the
+   evidence header (`Tools/lab/evidence-header.py`): git revision, tree state
+   (a dirty tree is refused), whether the revision is on `origin/main`, the Lab
+   build's source commit and receipt SHA-256, and the guest VM, ProductVersion
+   and build. Put it at the top of every evidence file of the run (or in one
+   `header.txt` beside them) so build and VM evidence name one revision.
+   `WGEX_LAB_APP` selects a non-default bundle.
+
+Everything after step 7 in this README (snapshots, `gui`, `verdict`, captures)
+still runs through the SSH helpers and is unchanged; `WGEX_LAB_USER=admin` and
+`WGEX_LAB_VM` apply as in "macOS 27 guest".
+
+## Legacy SSH route
+
+The sections from "One-time owner setup" on describe the older route: an IPSW or
+cloned guest, Setup Assistant by hand, a `labuser` account, Remote Login, an SSH
+key and `just lab trust`. It stays supported where the scripts are shared
+(`provision.sh`, `install-app.sh`, `snapshot.sh`, `gui`, `verdict`) but is
+**legacy** for creating and provisioning a clean guest.
+
 These scripts prepare the VM lab. They have been checked offline; the guest,
 its registration, approval and the `approved` snapshot were done by the owner on 26 October 2026 (see "First registration and approval" below); no restore-to-SSH timing from step 10 is recorded here; later `ready*` snapshots follow the manual app path section. Nothing
 here launches WGEX on the host. Run commands from the repository unless a
