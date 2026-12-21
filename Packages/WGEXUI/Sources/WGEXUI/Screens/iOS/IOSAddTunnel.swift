@@ -248,7 +248,7 @@
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 IOSSheetActionBar {
                     Button { Task { await add(ticked) } } label: { Text(addTitle).frame(maxWidth: .infinity) }
-                        .buttonStyle(.iosPrimary)
+                        .buttonStyle(.borderedProminent)
                         .disabled(ticked.isEmpty || model.isBusy)
                         .accessibilityIdentifier("wgex.importReview.addAll")
                 }
@@ -487,7 +487,7 @@
                     } label: {
                         Text(PlatformStrings.reviewConfiguration).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.iosPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(text.isEmpty)
                     .accessibilityIdentifier("wgex.reviewConfiguration")
                 }

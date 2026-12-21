@@ -271,7 +271,7 @@
                 }
                 .padding(.vertical, (IOSDesign.Grid.fieldHeight - IOSDesign.Grid.buttonHeight) / 2)
             }
-            .buttonStyle(.iosSecondary)
+            .buttonStyle(.bordered)
             .iosRowKind(continues ? .continuation : .row)
         }
     }
@@ -281,85 +281,6 @@
             self.content = content()
             label = EmptyView()
             continues = true
-        }
-    }
-
-    // MARK: Icon buttons
-
-    /// A 32 pt square icon button (radius 8, the secondary look) whose hit area is 44 pt high and reaches half the 8 pt gap
-    /// to each side (40 pt wide), so two icon buttons side by side never share a tap; the button keeps its title as its
-    /// accessibility label.
-    public struct IOSIconButtonStyle: ButtonStyle {
-        public init() {}
-
-        public func makeBody(configuration: Configuration) -> some View {
-            IOSIconButtonBody(label: configuration.label, pressed: configuration.isPressed)
-        }
-    }
-
-    public extension ButtonStyle where Self == IOSIconButtonStyle {
-        /// The secondary look as a 32 pt square around the button's symbol.
-        static var iosIcon: IOSIconButtonStyle {
-            IOSIconButtonStyle()
-        }
-    }
-
-    private struct IOSIconButtonBody<Label: View>: View {
-        let label: Label
-        let pressed: Bool
-        @Environment(\.isEnabled) private var isEnabled
-        @ScaledMetric(relativeTo: .subheadline) private var side = IOSDesign.Grid.iconButton
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: IOSDesign.Radius.button)
-            label
-                .labelStyle(.iconOnly)
-                .font(IOSDesign.button)
-                .foregroundStyle(IOSDesign.accent)
-                .frame(width: side, height: side)
-                .background { shape.fill(IOSDesign.accent.opacity(DesignSheet.Parts.secondaryFillOpacity)) }
-                .overlay {
-                    shape.strokeBorder(
-                        IOSDesign.accent.opacity(DesignSheet.Parts.secondaryBorderOpacity), lineWidth: IOSDesign.Stroke.button,
-                    )
-                }
-                .iosTouchTarget(height: side, width: side, sideReach: IOSDesign.Grid.buttonGap / 2)
-                .opacity(isEnabled ? (pressed ? 0.72 : 1) : 0.45)
-        }
-    }
-
-    // MARK: Glyph buttons
-
-    /// An inline glyph button in a field box (an address's remove glyph): the symbol alone in a 20 pt square at the
-    /// default text size, its hit area widened to a 44 pt touch target; the button keeps its title as its accessibility
-    /// label. The caller sets the colour.
-    public struct IOSGlyphButtonStyle: ButtonStyle {
-        public init() {}
-
-        public func makeBody(configuration: Configuration) -> some View {
-            IOSGlyphButtonBody(label: configuration.label, pressed: configuration.isPressed)
-        }
-    }
-
-    public extension ButtonStyle where Self == IOSGlyphButtonStyle {
-        /// The symbol alone in a 20 pt square with a 44 pt hit area.
-        static var iosGlyph: IOSGlyphButtonStyle {
-            IOSGlyphButtonStyle()
-        }
-    }
-
-    private struct IOSGlyphButtonBody<Label: View>: View {
-        let label: Label
-        let pressed: Bool
-        @Environment(\.isEnabled) private var isEnabled
-        @ScaledMetric(relativeTo: .subheadline) private var side = IOSDesign.Grid.glyph
-
-        var body: some View {
-            label
-                .labelStyle(.iconOnly)
-                .frame(width: side, height: side)
-                .iosTouchTarget(height: side, width: side)
-                .opacity(isEnabled ? (pressed ? 0.72 : 1) : 0.45)
         }
     }
 
@@ -391,21 +312,6 @@
         /// column's right line.
         func iosMenuPicker() -> some View {
             labelsHidden().padding(.trailing, -IOSDesign.Grid.menuInset)
-        }
-    }
-
-    // MARK: Touch targets
-
-    package extension View {
-        /// Widens this compact control's hit area to a touch target (44 pt) without changing its layout. Pass `width` for
-        /// a control narrower than a touch target (a text button is wide enough already), and `sideReach` to stop the
-        /// widening short, where a neighbour sits closer than the touch target would reach.
-        func iosTouchTarget(height: CGFloat, width: CGFloat? = nil, sideReach: CGFloat = .infinity) -> some View {
-            let vertical = max(0, (IOSDesignScale.minimumTouchHeight - height) / 2)
-            let horizontal = min(sideReach, width.map { max(0, (IOSDesignScale.minimumTouchHeight - $0) / 2) } ?? 0)
-            let insets = EdgeInsets(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal)
-            return padding(insets).contentShape(.rect)
-                .padding(EdgeInsets(top: -vertical, leading: -horizontal, bottom: -vertical, trailing: -horizontal))
         }
     }
 #endif

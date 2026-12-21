@@ -368,8 +368,8 @@
                     }
                     Section {
                         LabeledContent("Tunnel address", value: "10.8.0.2/32")
-                        NavigationLink {} label: { LabeledContent("Routes", value: "All traffic") }
-                            .buttonStyle(.iosRowLink)
+                        NavigationLink {} label: { IOSRowLinkLabel { LabeledContent("Routes", value: "All traffic") } }
+                            .buttonStyle(.plain)
                     } header: {
                         Text("Addresses")
                     } footer: {
@@ -377,8 +377,8 @@
                     }
                     Section("Buttons") {
                         HStack(spacing: IOSDesign.Space.medium) {
-                            Button("Add") {}.buttonStyle(.iosSecondary)
-                            Button("Add and Activate") {}.buttonStyle(.iosPrimary)
+                            Button("Add") {}.buttonStyle(.bordered)
+                            Button("Add and Activate") {}.buttonStyle(.borderedProminent)
                             Spacer(minLength: 0)
                         }
                         Button("Delete Tunnel…", role: .destructive) {}
@@ -386,7 +386,7 @@
                     Section {
                         // As the tunnel page has it: full width, centred.
                         Button(role: .destructive) {} label: { Text("Delete Tunnel…").frame(maxWidth: .infinity) }
-                            .buttonStyle(.iosDestructive)
+                            .buttonStyle(.bordered)
                     }
                 }
                 .formStyle(.iosCards)

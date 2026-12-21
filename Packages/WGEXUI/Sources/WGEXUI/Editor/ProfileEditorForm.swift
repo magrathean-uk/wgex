@@ -342,11 +342,16 @@ extension ProfileEditorForm {
                     }
                     saveButton
                 }
+                .dynamicTypeSize(...Self.toolbarTypeLimit)
             }
         #else
             ToolbarItem(placement: .confirmationAction) { saveButton.buttonStyle(.glassProminent) }
         #endif
     }
+
+    #if os(iOS)
+        private static let toolbarTypeLimit = DynamicTypeSize.accessibility1
+    #endif
 
     private var cancelButton: some View {
         Button(EditorStrings.cancel) {
@@ -515,11 +520,11 @@ extension ProfileEditorForm {
             }
             Section {
                 Button(EditorStrings.newLink) { model.addPeer() }.wgexControl(.editor, "addPeer", label: EditorStrings.newLink)
-                    .buttonStyle(.iosRowAction)
+                    .buttonStyle(.borderless)
                     .iosCardRow(.first)
                 Button(EditorStrings.existingServer) { model.addPeer(intent: .existingServer) }
                     .wgexControl(.editor, "addExistingPeer", label: EditorStrings.existingServer)
-                    .buttonStyle(.iosRowAction)
+                    .buttonStyle(.borderless)
                     .iosCardRow(.last)
             }
         }
@@ -567,7 +572,7 @@ extension ProfileEditorForm {
                     "removePeer",
                     label: EditorStrings.removePeer,
                 )
-                .buttonStyle(.iosDestructive)
+                .buttonStyle(.bordered)
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(EditorStrings.peer((model.draft.peers.firstIndex { $0.id == id } ?? 0) + 1))

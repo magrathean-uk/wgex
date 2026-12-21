@@ -132,10 +132,10 @@
         private var actions: some View {
             VStack(spacing: IOSDesign.Space.medium) {
                 Button(continueTitle, action: advance)
-                    .buttonStyle(.iosPrimary)
+                    .buttonStyle(.borderedProminent)
                     .disabled(!canAdvance)
                 if let previous = step.preceding(imported: hasImported) {
-                    Button("Back") { go(to: previous) }.buttonStyle(.iosSecondary)
+                    Button("Back") { go(to: previous) }.buttonStyle(.bordered)
                 }
             }.frame(maxWidth: .infinity)
         }
@@ -154,7 +154,7 @@
                 Label("Set on-demand rules with Edit on the tunnel's page.", systemImage: "antenna.radiowaves.left.and.right")
             case .forceAllTraffic:
                 LabeledContent("Force all traffic", value: model.protection.effectiveIOS.includeAllNetworks ? "On" : "Off")
-                Button("Read the warning") { warning = true }.buttonStyle(.iosSecondary)
+                Button("Read the warning") { warning = true }.buttonStyle(.bordered)
             case .welcome:
                 Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised")
             }

@@ -192,12 +192,12 @@ public struct AllowedIPsEditor: View {
             }
         }
 
-        /// The remove glyph inside an address box: a 20 pt square in the error colour, its hit area a 44 pt touch target.
+        /// The remove glyph inside an address box: a system borderless icon button with the destructive role.
         private func removeButton(_ id: AllowedIPsModel.Entry.ID) -> some View {
-            Button(MacStrings.remove, systemImage: "minus.circle") {
+            Button(MacStrings.remove, systemImage: "minus.circle", role: .destructive) {
                 model.remove(id: id)
             }.wgexControl(.editor, "remove", label: MacStrings.remove)
-                .buttonStyle(.iosGlyph).foregroundStyle(IOSDesign.error)
+                .buttonStyle(.borderless).labelStyle(.iconOnly)
         }
     #else
         private var content: some View {
@@ -207,7 +207,7 @@ public struct AllowedIPsEditor: View {
                 ForEach($model.entries) { $entry in
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.small) {
                         CIDRField(MacStrings.allowedIP, text: $entry.text)
-                        Button(MacStrings.remove, systemImage: "minus.circle") {
+                        Button(MacStrings.remove, systemImage: "minus.circle", role: .destructive) {
                             model.remove(id: entry.id)
                         }.wgexControl(.editor, "remove", label: MacStrings.remove)
                             .labelStyle(.iconOnly)

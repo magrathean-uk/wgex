@@ -104,7 +104,7 @@
                     Button(role: .destructive) { requestDelete(profile) } label: {
                         Text(MacStrings.deleteTunnel).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.iosDestructive)
+                    .buttonStyle(.bordered)
                     .disabled(model.isBusy)
                     .accessibilityIdentifier("wgex.tunnel.delete")
                 }
@@ -149,21 +149,21 @@
         @ViewBuilder private func rowView(_ row: TunnelPageRow, profile: TunnelProfile, page: IOSTunnelPagePresentation) -> some View {
             switch row.link {
             case .routes:
-                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { labelled(row, page: page) }
-                    .buttonStyle(.iosRowLink)
+                NavigationLink { IOSListPage(title: MacStrings.routes, items: page.routes) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
+                    .buttonStyle(.plain)
                     .contextMenu { copyButton(row) }
             case .exclusions:
-                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { labelled(row, page: page) }
-                    .buttonStyle(.iosRowLink)
+                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
+                    .buttonStyle(.plain)
                     .contextMenu { copyButton(row) }
             case .protectionPage:
-                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { labelled(row, page: page) }
-                    .buttonStyle(.iosRowLink)
+                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { IOSRowLinkLabel { labelled(row, page: page) } }
+                    .buttonStyle(.plain)
             case .onDemand:
                 NavigationLink {
                     IOSOnDemandPage(profile: profile) { edit(profile) }
-                } label: { labelled(row, page: page) }
-                    .buttonStyle(.iosRowLink)
+                } label: { IOSRowLinkLabel { labelled(row, page: page) } }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("wgex.tunnel.onDemand")
             case .startup, nil:
                 labelled(row, page: page).contextMenu { copyButton(row) }

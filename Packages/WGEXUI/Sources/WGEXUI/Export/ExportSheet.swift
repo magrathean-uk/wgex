@@ -127,9 +127,20 @@ public struct ExportSheet: View {
 
     @ViewBuilder private func outcomeRow(_ outcome: ExportOutcome) -> some View {
         Label(outcome.message, systemImage: symbol(outcome))
-            .foregroundStyle(outcome.isFailure ? Color.red : Color.primary)
+            .foregroundStyle(outcome.isFailure ? Self.failureColour : Color.primary)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("wgex.export.outcome")
+    }
+
+    /// The error token of the platform's design sheet; tvOS has no token set, so its semantic error colour.
+    private static var failureColour: Color {
+        #if os(iOS)
+            IOSDesign.error
+        #elseif os(macOS)
+            MacDesign.error
+        #else
+            Color(.systemRed)
+        #endif
     }
 
     private func symbol(_ outcome: ExportOutcome) -> String {

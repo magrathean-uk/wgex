@@ -42,7 +42,7 @@ package struct EditorPeerStack<Content: View>: View {
     }
 }
 
-/// The editor's in-form button looks on iOS (secondary, destructive); other platforms keep their system buttons.
+/// The editor's in-form button looks on iOS (system bordered; a destructive button carries `role: .destructive`); other platforms keep their system buttons.
 package enum EditorButtonKind {
     case secondary, destructive
 }
@@ -51,8 +51,8 @@ package extension View {
     @ViewBuilder func editorButton(_ kind: EditorButtonKind) -> some View {
         #if os(iOS)
             switch kind {
-            case .secondary: buttonStyle(.iosSecondary)
-            case .destructive: buttonStyle(.iosDestructive)
+            case .secondary: buttonStyle(.bordered)
+            case .destructive: buttonStyle(.bordered)
             }
         #else
             self

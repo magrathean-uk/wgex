@@ -148,7 +148,7 @@ public struct SecretField: View {
                         revealButton
                         copyButton
                     }
-                    .buttonStyle(.iosIcon)
+                    .buttonStyle(.bordered).labelStyle(.iconOnly).controlSize(.small)
                 } label: {
                     Text(title)
                 }
