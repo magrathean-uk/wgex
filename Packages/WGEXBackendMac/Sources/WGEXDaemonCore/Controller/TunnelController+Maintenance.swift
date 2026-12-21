@@ -275,6 +275,7 @@ extension TunnelController {
         }
         let evaluation = health.evaluate()
         snapshot.health.level = evaluation.level
+        try await checkPeerLost(epoch: epoch)
         publishIfChanged(from: before)
         guard rotation.retryTask == nil, let started = rotation.attemptStarted, clock.now - started >= .seconds(10) else { return }
         let pending = rotation.candidates.keys.filter { !rotation.handshakePeers.contains($0) }

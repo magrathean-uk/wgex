@@ -70,6 +70,33 @@
             #expect(model.operationMessage == UserStrings.downgradeDetected)
         }
 
+        /// A request refused because the connection was refused for its version reaches the shell as `backendUnavailable`; the
+        /// message names the real cause and next step, not "check approval".
+        @Test(arguments: [
+            ("downgradeDetected", MacErrorCopy.Kind.downgrade),
+            ("appTooOld", .appTooOld),
+            ("protocolMismatch", .protocolMismatch)
+        ])
+        func `a request failed by a version refusal says so instead of service unavailable`(
+            lastError: String, kind: MacErrorCopy.Kind,
+        ) async {
+            let model = model()
+            model.daemonHooks.refreshStatus = { throw TunnelError.backendUnavailable }
+            model.receiveService(.enabled)
+            var active = TunnelStatus.idle
+            active.phase = .active(Generation(rawValue: 1)); active.protection = .protected
+            model.receive(active, at: Date())
+            model.receiveConnection(.disconnected(lastError: lastError))
+            await model.toggleConnection()
+            #expect(model.operationMessage == MacErrorCopy(kind).message)
+            #expect(model.operationMessage != MacErrorCopy(.service).message)
+
+            // Any other failed connection keeps the generic service copy.
+            model.receiveConnection(.disconnected(lastError: "unavailable"))
+            await model.toggleConnection()
+            #expect(model.operationMessage == MacErrorCopy(.service).message)
+        }
+
         @Test
         func `secure install gate keeps service reachable and exposes repair action`() async {
             let model = model(operations: MacShellOperations(secureInstall: { .verified }))

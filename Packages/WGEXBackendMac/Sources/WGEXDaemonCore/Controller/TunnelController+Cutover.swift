@@ -517,7 +517,8 @@ package extension TunnelController {
             self.unjournalledTeardown = nil
         }
         incomplete = recordFailed || incomplete
-        rotation.candidates = [:]; rotation.hosts = [:]; rotation.indices = [:]; rotation.handshakePeers = []; rotation.attemptStarted = nil
+        rotation.candidates = [:]; rotation.hosts = [:]; rotation.indices = [:]; rotation.handshakePeers = []; rotation
+            .attemptStarted = nil; rotation.peerLossCheckAt = nil
         maintenanceState.retryAt = nil; startup.tickRetryAt = nil; maintenanceState.securePolicyPending = false; maintenanceState
             .stableActiveSince = nil
         if incomplete, retrying {

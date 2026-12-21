@@ -249,7 +249,21 @@
             if (error as? TunnelError) == .serviceRecovering {
                 operationMessage = MacErrorCopy(.serviceRecovering, protection: status.protection).message
             } else {
-                operationMessage = operations.errorCopy(error).message
+                let copy = operations.errorCopy(error)
+                operationMessage = (refusedConnectionCopy(replacing: copy) ?? copy).message
+            }
+        }
+
+        /// A failed start or stop reaches the shell flattened to `backendUnavailable`, which reads "check approval". When the
+        /// connection itself was refused for its version (the service older than the trusted floor, or the app and service
+        /// not matching), the connection state names which; say that instead, with its own next step.
+        private func refusedConnectionCopy(replacing copy: MacErrorCopy) -> MacErrorCopy? {
+            guard copy == MacErrorCopy(.service), case let .disconnected(lastError) = daemonConnection else { return nil }
+            switch lastError {
+            case "downgradeDetected": return MacErrorCopy(.downgrade)
+            case "appTooOld": return MacErrorCopy(.appTooOld)
+            case "protocolMismatch": return MacErrorCopy(.protocolMismatch)
+            default: return nil
             }
         }
 

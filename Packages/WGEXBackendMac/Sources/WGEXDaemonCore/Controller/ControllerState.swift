@@ -12,6 +12,8 @@ internal struct EndpointRotationState {
     internal var indices: [PublicKey: Int] = [:]
     internal var handshakePeers: Set<PublicKey> = []
     internal var attemptStarted: Duration?
+    /// When an unanswered first txWithoutRx window becomes a lost peer unless a handshake arrives first.
+    internal var peerLossCheckAt: Duration?
     internal var backoffSeconds: Int = 5
     internal var awaitingIPv6 = false
     internal var retryTask: Task<Void, Never>?
