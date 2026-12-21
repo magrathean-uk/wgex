@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: MIT
 """Evidence header: binds one evidence set to one public revision (issue #5).
 
-Prints the git revision, the Lab build receipt hash and the guest OS build, after checking that the receipt matches
+Prints the git revision, the Lab build receipt hash, the guest OS build, the lab fixtures in force and the UTC time, after checking that the receipt matches
 this checkout and bundle. Refuses on a dirty tree, so a header never names a revision the evidence was not produced from.
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -19,6 +20,7 @@ VM = re.compile(r"macos(26|27)-wgex(-[a-zA-Z0-9_-]+)?")
 VERSION = re.compile(r"[0-9]+\.[0-9]+(\.[0-9]+)?")
 BUILD = re.compile(r"[0-9A-Za-z]{3,12}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
+FIXTURE = re.compile(r"[a-z][a-z0-9-]{0,40}")
 
 
 def acceptance():
@@ -36,9 +38,9 @@ def published(root):
     return git("merge-base", "--is-ancestor", "HEAD", "origin/main").returncode == 0
 
 
-def header(app, vm, version, build, root=ROOT, allow_dirty=False, require_published=False, checker=None):
+def header(app, vm, version, build, root=ROOT, allow_dirty=False, require_published=False, checker=None, fixtures=(), now=None):
     # Guest values come from the guest: one plain token each, so a line can never be added to the header.
-    if not (VM.fullmatch(vm) and VERSION.fullmatch(version) and BUILD.fullmatch(build)):
+    if not (VM.fullmatch(vm) and VERSION.fullmatch(version) and BUILD.fullmatch(build) and all(map(FIXTURE.fullmatch, fixtures))):
         raise ValueError("guest identity is not in the expected form")
     checker = checker or acceptance()
     revision = checker.git("rev-parse", "HEAD", root=root)
@@ -62,6 +64,10 @@ def header(app, vm, version, build, root=ROOT, allow_dirty=False, require_publis
         "build-receipt-sha256: " + digest,
         "guest-vm: " + vm,
         "guest-os: %s (%s)" % (version, build),
+        # Lab fixtures in force in the guest when the file was written ("none" says so), never a static copy.
+        "lab-fixtures: " + (", ".join(sorted(fixtures)) or "none"),
+        # Taken now, when the evidence file is written: each file carries its own time.
+        "written-utc: " + (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )) + "\n"
 
 
@@ -71,12 +77,13 @@ def main(argv=None):
     parser.add_argument("--vm", required=True)
     parser.add_argument("--guest-version", required=True)
     parser.add_argument("--guest-build", required=True)
+    parser.add_argument("--fixture", action="append", default=[], help="lab fixture in force in the guest (repeatable)")
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--require-published", action="store_true")
     args = parser.parse_args(argv)
     try:
         sys.stdout.write(header(args.app, args.vm, args.guest_version, args.guest_build,
-                                allow_dirty=args.allow_dirty, require_published=args.require_published))
+                                allow_dirty=args.allow_dirty, fixtures=args.fixture, require_published=args.require_published))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.TimeoutExpired) as error:
         print("evidence-header: " + str(error), file=sys.stderr)
         return 1

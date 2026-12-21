@@ -24,9 +24,15 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    checks as the legacy install (signature, build receipt, provenance receipt),
    sends the bundle over the agent's stdin, installs `/Applications/WGEX.app`
    and runs `guest/wrapping-key.sh`.
-5. `just lab clean bootstrap` loads the bundle's daemon plist into the system
-   domain if it is not loaded and reads `launchctl print system/<label>` back.
-   If the daemon is still not loaded it fails and points at the approval path in
+5. `just lab clean bootstrap [--reset-floor]` loads the bundle's daemon plist
+   into the system domain if it is not loaded and reads `launchctl print
+   system/<label>` back (it must be running). If it is not, the script says why.
+   On a reused guest the usual cause is the daemon's build floor: the daemon
+   refuses a bundle older than the highest build it ever admitted (`FloorError`,
+   `downgradeDetected`, state file `min-build`). The message then names the
+   floor and the bundle's build; rerun with `--reset-floor` (lab guests only:
+   it removes `min-build` in the guest and starts the daemon) or install a newer
+   Lab build. Any other cause points at the daemon log and the approval path in
    "First registration and approval" (Login Items approval is the app's, not
    the script's).
 6. `just lab clean import VARIANT FILE|-` pipes a profile from a host file (or
@@ -36,9 +42,65 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    evidence header (`Tools/lab/evidence-header.py`): git revision, tree state
    (a dirty tree is refused), whether the revision is on `origin/main`, the Lab
    build's source commit and receipt SHA-256, and the guest VM, ProductVersion
-   and build. Put it at the top of every evidence file of the run (or in one
-   `header.txt` beside them) so build and VM evidence name one revision.
-   `WGEX_LAB_APP` selects a non-default bundle.
+   and build, the lab fixtures in force and the UTC time. The measurement commands below write
+   it themselves at the top of each file they create, at the moment they create
+   it, and save the exact scripts used (with their SHA-256) in `FILE.scripts/`
+   beside it; nothing is a static copy. `WGEX_LAB_APP` selects a non-default
+   bundle.
+
+### Measurements and fixtures on this route
+
+All of these run through `tart exec`, take `--dry-run` first, need the guest
+from steps 1 to 7, and write evidence outside the repository (`--out DIR` or
+`WGEX_LAB_EVIDENCE_DIR`). A failure is a `FAIL` line and a non-zero exit, never
+a blank figure.
+
+- `just lab peerloss plan` prints the 24 variants: profile `split` (the
+  `default` import) or `full` (`full4`), kill switch `off`/`on` (a saved profile
+  setting, grouped so it is flipped once), traffic `idle`/`traffic`, block
+  `out`/`in`/`both`. `just lab peerloss run --profile P --kill-switch K
+  --traffic T --block D --out DIR` does one variant:
+  1. It reads the saved kill switch from the profile document and stops if it is
+     not the variant's.
+  2. A status sampler starts in the guest (one sample per second, stamped, any
+     failure written as `FAIL`; it runs until a time limit, not a sample count).
+  3. After the baseline it loads a pf anchor and **reads everything back**
+     (`pfctl -s info`, the main ruleset, the anchor list, the anchor's rules).
+     `Tools/lab/measure.py verify` fails the run, with no measurement taken, if
+     pf is off, a rule is not read back, the main ruleset has no `anchor
+     "com.apple/*"`, a `pass ... quick` rule precedes it, or another anchor is
+     evaluated before the lab anchor.
+  4. The mechanism: the product's own anchor `com.apple/wgex` may pass endpoint
+     traffic (kill switch on), so the lab anchor is `com.apple/000.wgex-lab`
+     (children of `com.apple` are evaluated in name order, so it comes first)
+     and its rules are `block drop quick` on the underlay interface for the
+     endpoint's UDP address and port, outbound, inbound or both. `quick` makes
+     the match final, so no later pass rule can reopen the path. The block is
+     inside the guest; nothing is changed on the host bridge. If pf is off (kill
+     switch off), the script takes its own pf reference and releases it at lift.
+  5. At the end of the block the drop counters are read: a blocked direction
+     that dropped nothing fails (an idle inbound count of 0 is reported, not
+     failed: the peer sends nothing unprompted).
+  6. The block is lifted (a guest-side timer lifts it even if the host is lost),
+     the run waits for recovery, and the report prints the baseline, the
+     first-flip time after the block, the recovery time after the lift, failed
+     samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
+     phases (20, 60 and 60 s by default).
+  Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
+- `just lab restart-up --out DIR [--trials N] [--surface cli|app|both]
+  [--profile split|full]` restarts the daemon (`launchctl kickstart -k`; the
+  product has no restart control) and, per trial and surface, records the
+  restart-to-up delay: CLI = `wgex up` accepted, app = the Connect button
+  (`wgex.main.connectionCommand`, pressed through the in-guest accessibility
+  helper only while the tunnel is idle) moved the tunnel out of idle. It also
+  records when the tunnel becomes `active`, and every attempt's rc and message.
+  The app needs the console session logged in with the TCC rows from `gui
+  seed-tcc`.
+- `just lab check killswitch --profile P --expect on|off` reads the saved kill
+  switch from the profile document in the guest (no literal). `just lab check
+  exclusions --out DIR` captures the product's pf rules and the routes right
+  before and right after the UI dump (one guest read each, stamped) and fails if
+  they differ, so the dump and the rules are one moment.
 
 Everything after step 7 in this README (snapshots, `gui`, `verdict`, captures)
 still runs through the SSH helpers and is unchanged; `WGEX_LAB_USER=admin` and
@@ -253,21 +315,42 @@ Root-owned PID records scope stop signals to recorded tcpdump processes.
 symlink destinations are rejected. Fetch before a suite resets the guest, or
 use `test smoke --keep`. The host never captures traffic.
 
-`Tools/lab/lima/wg-peer.yaml` describes a separate 2 CPU, 2 GiB RAM, 12 GiB Linux
-peer with kernel WireGuard and iperf3. It references a local Debian 13 ARM64
-cloud image; the path is a preparation placeholder. No image exists or has
-been inspected for this ticket, so no download-size claim is made. Before
-creating it, report the chosen image's actual size and guest package download
-requirements to the owner and obtain approval. Supply the image at the stated
-path or edit the definition to an approved local path. Creation must use the
-lab's `vm-lima` wrapper and its external store, with host mounts disabled.
-Its guest-only provision block installs WireGuard tools and iperf3 and probes
-the kernel driver. Access goes through `./vm-lima shell wg-peer` (Lima's own
-instance key); the Mac public key is not authorised inside the peer.
+`just lab peer up` makes and drives the Linux peer with `limactl` directly; no
+`vm-lima` wrapper directory is involved (`Tools/lab/lima/vm-lima` is the one
+`limactl shell wg-peer -- COMMAND` the other scripts use). `wg-peer.yaml` is a 2
+CPU, 2 GiB, 12 GiB vz VM with no mounts. The image is pinned in
+`Tools/lab/lima/peer-image.pin` (`location=` an https URL or absolute path,
+`digest=sha256:...` or `sha512:...`, which Lima verifies). It names the Debian 13
+arm64 release image with the SHA-512 from the template shipped with Lima 2.3.1;
+`peer up` refuses to create anything if either line is empty. `peer up` then:
 
-`wg-peer` was created on 26 October 2026 from the Debian 13.x genericcloud
-arm64 image (336 MB, SHA-512 verified against the published sums, stored at
-`Lima/media/wg-peer-debian13-arm64.qcow2`). Two things to know:
+1. creates (first time) and starts the instance,
+2. installs `wireguard-tools`, `iperf3`, `python3`, `iproute2`, `tcpdump`
+   (`WGEX_LAB_APT_MIRROR` overrides the apt source),
+3. generates **new** server and client keys inside the peer (every run; nothing
+   secret is in the repository or in evidence), brings up `wg0` (`10.77.0.1/24`)
+   and persists the wg-quick boot configuration,
+4. writes the matching client `.conf` for the macOS guest to
+   `$(python3 Tools/lab/state.py path)/peer/client-VARIANT.conf` (or
+   `--client-conf FILE`), mode 0600, never inside the repository and never
+   printed, and prints the next steps: `just lab clean import VARIANT FILE` and
+   `WGEX_LAB_PEER_ADDRESS=<peer 192.168.64.x> just lab relay start`.
+
+`just lab peer client-conf --variant V` writes the profile again for another
+variant with the same keys; `just lab peer down` stops the VM. Because the keys
+are new on every `peer up`, import the profile again afterwards.
+
+Far-end observer: `just lab peer observe start [PORT]` starts a TCP and a UDP
+listener on `10.77.0.1:PORT` (default 7777) and `tcpdump -i wg0` in the peer;
+`peer observe show` prints what arrived (listener lines and wg0 packets) and
+`peer observe stop` ends it. From the macOS guest, for example
+`nc -u 10.77.0.1 7777`, then `peer observe show`: the datagram arriving there
+came through the tunnel. The cutover rehearsal and the verdict driver reach the
+peer through the same `vm-lima`.
+
+`wg-peer` was previously created on 26 October 2026 from the Debian 13.x
+genericcloud arm64 image (336 MB, SHA-512 verified against the published sums).
+Two things to know:
 
 - The image's default `https://deb.debian.org` apt mirror did not answer from
   the guest, so the first-boot provision block hung on `apt-get update`; the

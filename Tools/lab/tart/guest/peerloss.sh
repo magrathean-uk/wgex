@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Peer-loss measurement, guest side. It observes and injects; measure.py judges. Run with guard.sh in front (stdin).
+# The injection is a pf anchor whose rules are `block drop quick`. The product's own anchor (com.apple/wgex) may pass
+# endpoint traffic, so the lab anchor is named to sort before it and `quick` makes its match final: a later pass rule
+# cannot reopen the path. measure.py checks that order from the ruleset listing printed here, not from this script's say-so.
+set -euo pipefail
+guest_guard
+stage="$HOME/lab/peerloss"
+cli=/Applications/WGEX.app/Contents/Helpers/wgex
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
+block() { printf '== %s\n' "$1"; }
+show_anchors() { sudo -n pfctl -a com.apple -s Anchors 2>/dev/null || true; }
+umask 077
+mkdir -p "$stage"
+case "${1:?action required}" in
+  endpoint)
+    # The Endpoint line of the imported profile only; nothing else of the private file is read out.
+    ep="$(awk -F'[ =:]+' '$1 == "Endpoint" {print $2, $3}' "$HOME/lab/wgex-lab-${2:?variant}.conf")"
+    [[ "$ep" =~ ^([0-9]+\.){3}[0-9]+\ [0-9]+$ ]] || {
+      echo 'FAIL the profile endpoint is not an IPv4 address and port' >&2
+      exit 1
+    }
+    iface="$(route -n get "${ep% *}" | awk '$1 == "interface:" {print $2}')"
+    [[ "$iface" =~ ^[a-z]+[0-9]+$ ]] || exit 1
+    printf '%s %s\n' "$ep" "$iface"
+    ;;
+  sampler-start)
+    # Time-bounded, not count-bounded (L7): one status per second, each line stamped, failures written as FAIL (L5).
+    rm -f "$stage/stop" "$stage/samples"
+    cat >"$stage/sampler.sh" <<'SAMPLER'
+end=$(($(date +%s) + $1)) cli=$2 stage=$3
+while (($(date +%s) < end)) && [[ ! -e "$stage/stop" ]]; do
+  t="$(perl -MTime::HiRes=time -e 'printf q(%.3f), time')"
+  if json="$(perl -e 'alarm 5; exec @ARGV' "$cli" status --json 2>&1)" && phase="$(plutil -extract phase raw -o - - <<<"$json" 2>&1)" &&
+    prot="$(plutil -extract protection raw -o - - <<<"$json" 2>&1)"; then
+    printf 'S %s ok phase=%s protection=%s\n' "$t" "$phase" "$prot"
+  else
+    line="${json:-no output}"
+    line="${line%%$'\n'*}"
+    printf 'S %s FAIL %s\n' "$t" "${line:0:120}"
+  fi
+  perl -MTime::HiRes=time,sleep -e '$t = time; sleep(1 - ($t - int $t))'
+done
+SAMPLER
+    nohup bash "$stage/sampler.sh" "${2:?seconds}" "$cli" "$stage" >"$stage/samples" 2>&1 </dev/null &
+    disown
+    echo "sampler started for ${2}s"
+    ;;
+  sampler-stop)
+    touch "$stage/stop"
+    sleep 2
+    cat "$stage/samples"
+    ;;
+  traffic-start)
+    sudo -n nohup ping -q -i 0.2 -c 100000 "${2:?peer address}" >/dev/null 2>&1 </dev/null &
+    echo $! >"$stage/ping.pid"
+    echo "traffic started to $2"
+    ;;
+  traffic-stop)
+    if [[ -f "$stage/ping.pid" ]]; then
+      sudo -n kill "$(<"$stage/ping.pid")" 2>/dev/null || true
+      rm -f "$stage/ping.pid"
+    fi
+    ;;
+  inject)
+    # inject MAXSECONDS ANCHOR RULE... : load the rules, then print everything needed to judge them.
+    max="${2:?}" anchor="${3:?}"
+    shift 3
+    [[ "$anchor" =~ ^com\.apple/[0-9a-z.-]+$ && "$max" =~ ^[0-9]+$ ]] || exit 1
+    # Dead-man switch: the block lifts by itself even if the host loses the guest, so a run never strands the guest.
+    nohup bash -c 'sleep "$1"; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || sudo -n pfctl -X "$(cat "$3")"' _ "$max" "$anchor" "$stage/pf-token" >/dev/null 2>&1 </dev/null &
+    block info
+    sudo -n pfctl -s info 2>/dev/null || true
+    info="$(sudo -n pfctl -s info 2>/dev/null || true)"
+    if [[ "$info" != *'Status: Enabled'* ]]; then
+      # pf is off (kill switch off, no product reference): take our own reference, released at lift.
+      sudo -n pfctl -E 2>&1 | awk '$1 == "Token" && $2 == ":" {print $3}' >"$stage/pf-token" || true
+      block info-after-enable
+      sudo -n pfctl -s info 2>/dev/null || true
+    fi
+    block main-rules
+    sudo -n pfctl -sr 2>/dev/null || true
+    block anchors-before
+    show_anchors
+    block load
+    printf '%s\n' "$@" | sudo -n pfctl -o none -a "$anchor" -f - 2>&1 || echo 'FAIL pfctl could not load the lab rules'
+    printf 'E inject %s\n' "$(now)"
+    block anchors-after
+    show_anchors
+    block lab-rules
+    sudo -n pfctl -a "$anchor" -sr 2>/dev/null || true
+    ;;
+  block-end)
+    block lab-rules-end
+    sudo -n pfctl -a "${2:?anchor}" -vsr 2>/dev/null || true
+    ;;
+  lift)
+    sudo -n pfctl -a "${2:?anchor}" -F all >/dev/null 2>&1 || echo 'FAIL the lab anchor could not be flushed'
+    printf 'E lift %s\n' "$(now)"
+    if [[ -s "$stage/pf-token" ]]; then
+      sudo -n pfctl -X "$(<"$stage/pf-token")" >/dev/null 2>&1 || echo 'FAIL the pf reference could not be released'
+      rm -f "$stage/pf-token"
+    fi
+    block lab-rules-after-lift
+    sudo -n pfctl -a "$2" -sr 2>/dev/null || true
+    ;;
+  *) exit 2 ;;
+esac
