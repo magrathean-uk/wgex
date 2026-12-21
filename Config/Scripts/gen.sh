@@ -12,6 +12,9 @@ cd "$WGEX_ROOT"
 derived="$(derived_data)"
 
 bash Config/Scripts/generate-build-identifiers.sh --configuration Debug
+# The stamp is removed first and written only after the post-checks pass, so a failed generation is retried.
+rm -f WGEX.xcodeproj/wgex-inputs.sha256
+inputs_digest="$(project_inputs_digest)"
 xcodegen generate --spec project.yml --quiet
 echo "gen: generated WGEX.xcodeproj"
 
@@ -75,4 +78,5 @@ if ((failed)); then
   echo "gen: post-checks FAILED" >&2
   exit 1
 fi
+printf '%s\n' "$inputs_digest" >WGEX.xcodeproj/wgex-inputs.sha256
 echo "gen: post-checks passed"

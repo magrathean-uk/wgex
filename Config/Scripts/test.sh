@@ -45,9 +45,7 @@ package_test() { # package_test <name>
 }
 
 ensure_project() {
-  if [[ ! -d WGEX.xcodeproj ]] || [[ project.yml -nt WGEX.xcodeproj/project.pbxproj ]]; then
-    bash Config/Scripts/gen.sh
-  fi
+  ensure_project_generated
   bash Config/Scripts/generate-build-identifiers.sh --configuration Debug
 }
 

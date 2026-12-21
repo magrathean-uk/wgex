@@ -100,6 +100,28 @@ derived_data() {
   printf '%s/derived-data' "$root"
 }
 
+# project_inputs_digest: sha256 of project.yml's content and the sorted list of files under the directories XcodeGen
+# globs for sources (Apps, Extensions, Daemon). Adding, removing or renaming a source file changes it; editing a file's
+# body does not (the project does not record bodies). Run from $WGEX_ROOT.
+project_inputs_digest() {
+  {
+    shasum -a 256 <project.yml
+    LC_ALL=C find Apps Extensions Daemon -type f ! -name .DS_Store | LC_ALL=C sort
+  } | shasum -a 256 | cut -d' ' -f1
+}
+
+# project_is_current: succeeds when WGEX.xcodeproj exists and was generated from the current project inputs.
+project_is_current() {
+  local stamp=WGEX.xcodeproj/wgex-inputs.sha256
+  [[ -f WGEX.xcodeproj/project.pbxproj && -f "$stamp" ]] || return 1
+  [[ "$(<"$stamp")" == "$(project_inputs_digest)" ]]
+}
+
+# ensure_project_generated: runs gen.sh when the project is missing or stale (gen.sh writes the stamp on success).
+ensure_project_generated() {
+  project_is_current || bash Config/Scripts/gen.sh
+}
+
 # configuration_name <debug|release>: Xcode configuration name.
 configuration_name() {
   case "$1" in
