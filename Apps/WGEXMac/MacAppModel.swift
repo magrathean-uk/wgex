@@ -125,8 +125,7 @@
             #endif
             MacDaemonBridge.configure(daemon, shell: shell)
             uiWork = MacUIWork(shell: shell)
-            installMigrationScanner()
-            installFirstConnectSelfTest()
+            installShellHooks()
             // After an uninstall nothing may write preferences or profiles back on the way out.
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving() }
         }
@@ -296,6 +295,7 @@
             guard shell.serviceState == .enabled, !repository.isBusy else { return }
             do { try await repository.reconcile() }
             catch { shell.reportError(error) }
+            refreshPendingRepairs()
             do {
                 let baseline = shell.profiles
                 let loaded = try await profileStore.list()

@@ -200,7 +200,7 @@ public nonisolated extension MacStrings {
         unknownTitle, unknownConsequence, unknownAction,
         deleteProfileAction,
 
-        quarantinedProfiles,
+        quarantinedProfiles, repairUnnamedTunnel, repairRetry, repairRetrying, repairStillPending,
         menuUnknown, menuOpenWGEX, manageTunnels, importTunnelsFromFile, menuSignInConfirmation, menuSignInWarning, menuSignIn,
         menuEndSignIn,
         menuBlocked,

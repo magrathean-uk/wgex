@@ -38,6 +38,15 @@
         public internal(set) var updateHandoff: MacUpdateHandoffState = .idle
         public private(set) var downgradeDetected = false
         public internal(set) var operationMessage: String?
+        /// Tunnels whose save was interrupted and has not been finished or undone yet (`MacProfileRepository.pendingRepairs`).
+        public internal(set) var pendingRepairs: [UUID] = []
+        /// Set while a retry runs, and holds the reason the last retry left a repair pending.
+        public internal(set) var repairRetrying = false
+        public internal(set) var repairFailure: String?
+        /// Resolves the pending saves and returns the ones still pending; installed by the app.
+        @ObservationIgnored public var retryRepairs: (@MainActor () async throws -> [UUID])?
+        /// Re-reads what is pending without running a pass; used when a retry throws.
+        @ObservationIgnored public var readRepairs: (@MainActor () -> [UUID]?)?
         public internal(set) var busy = false
         /// The control command awaiting the daemon's acknowledgement, if any (DEC-008 serialises them).
         public internal(set) var pendingAction: MacPendingAction?

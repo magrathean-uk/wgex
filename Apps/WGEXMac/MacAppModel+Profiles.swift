@@ -411,4 +411,24 @@
         }
     }
 
+    public extension MacAppModel {
+        /// Whatever reconcile could not finish stays listed in the window until a retry or a later pass completes it. The
+        /// Retry action runs one reconcile pass and reports what is still pending; a row only exists after this has run.
+        func installShellHooks() {
+            installMigrationScanner()
+            installFirstConnectSelfTest()
+            repository.operationEnded = { [weak self] in self?.refreshPendingRepairs() }
+        }
+
+        func refreshPendingRepairs() {
+            shell.retryRepairs = { [repository] in
+                guard !repository.isBusy else { throw MacWorkflowError.operationInProgress }
+                try await repository.reconcile()
+                return try repository.pendingRepairs()
+            }
+            shell.readRepairs = { [repository] in try? repository.pendingRepairs() }
+            if let pending = try? repository.pendingRepairs() { shell.showPendingRepairs(pending) }
+        }
+    }
+
 #endif

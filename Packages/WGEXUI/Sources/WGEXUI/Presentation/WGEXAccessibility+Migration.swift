@@ -19,5 +19,8 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.migrationNotice", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.migrationCheckAgain", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.migrationDismiss", requiredAtLaunch: false),
+        // Rows for an interrupted tunnel save that is still pending, with Retry (shown above the page).
+        Entry(screen: .main, id: "wgex.main.repairNotice", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.retryRepair", requiredAtLaunch: false),
     ]
 }
