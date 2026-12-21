@@ -82,7 +82,7 @@
                 return dropProfiles(urls)
             }
             .buttonStyle(.macSecondary)
-            .padding(20).frame(width: 520).background(MacDesign.pageBackground)
+            .padding(20).frame(minWidth: 440, idealWidth: 520, maxWidth: 700).background(MacDesign.pageBackground)
             .accessibilityElement(children: .contain)
             .wgexAX(.importReview, "surface", label: title)
         }

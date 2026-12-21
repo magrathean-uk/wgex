@@ -218,7 +218,6 @@
     #Preview("Mac setup addTunnel, light") { MacScreenPreview(.onboarding(.addTunnel)).preferredColorScheme(.light) }
     #Preview("Mac settings general, light") { MacScreenPreview(.settings(.general)).preferredColorScheme(.light) }
     #Preview("Mac settings protection, light") { MacScreenPreview(.settings(.protection)).preferredColorScheme(.light) }
-    #Preview("Mac settings network, light") { MacScreenPreview(.settings(.network)).preferredColorScheme(.light) }
     #Preview("Mac settings service, light") { MacScreenPreview(.settings(.service)).preferredColorScheme(.light) }
     #Preview("Mac settings diagnostics, light") { MacScreenPreview(.settings(.diagnostics)).preferredColorScheme(.light) }
     #Preview("Mac settings about, light") { MacScreenPreview(.settings(.about)).preferredColorScheme(.light) }
@@ -253,7 +252,6 @@
     #Preview("Mac setup addTunnel, dark") { MacScreenPreview(.onboarding(.addTunnel)).preferredColorScheme(.dark) }
     #Preview("Mac settings general, dark") { MacScreenPreview(.settings(.general)).preferredColorScheme(.dark) }
     #Preview("Mac settings protection, dark") { MacScreenPreview(.settings(.protection)).preferredColorScheme(.dark) }
-    #Preview("Mac settings network, dark") { MacScreenPreview(.settings(.network)).preferredColorScheme(.dark) }
     #Preview("Mac settings service, dark") { MacScreenPreview(.settings(.service)).preferredColorScheme(.dark) }
     #Preview("Mac settings diagnostics, dark") { MacScreenPreview(.settings(.diagnostics)).preferredColorScheme(.dark) }
     #Preview("Mac settings about, dark") { MacScreenPreview(.settings(.about)).preferredColorScheme(.dark) }

@@ -62,7 +62,7 @@
                 .padding([.horizontal, .bottom], 16)
             }
             .buttonStyle(.macSecondary)
-            .frame(width: 460)
+            .frame(minWidth: 400, idealWidth: 460, maxWidth: 600)
             .background(MacDesign.pageBackground)
         }
 

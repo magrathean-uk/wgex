@@ -34,7 +34,7 @@
         @ViewBuilder private func content(_ tab: MacSettingsTab) -> some View {
             switch tab {
             case .general: MacGeneralPage(model: model)
-            case .protection, .network: MacProtectionPage(model: model)
+            case .protection: MacProtectionPage(model: model)
             case .service: MacBackgroundServicePage(model: model, simulateApproval: simulateApproval)
             case .diagnostics: MacLogPage(model: model)
             case .about: MacAboutPage(acknowledgements: acknowledgements)

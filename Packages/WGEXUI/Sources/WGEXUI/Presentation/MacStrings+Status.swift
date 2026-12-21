@@ -16,7 +16,6 @@ public nonisolated extension MacStrings {
     /// Shares the Core inactive label with other platforms.
     static let inactive = UserStrings.inactive
     /// Copy used in the Mac details grid.
-    static let unknownServiceStatusIsStale = "Unknown - service status is stale"
     /// Shares the Core unsupported label with other platforms.
     static let unsupported = UserStrings.unsupported
     /// Shares the Core protected label with other platforms.

@@ -49,7 +49,7 @@
             }
             .buttonStyle(.macSecondary)
             .tint(MacDesign.accent)
-            .frame(width: 640, height: height)
+            .frame(minWidth: 520, idealWidth: 640, maxWidth: 820, minHeight: 440, idealHeight: height, maxHeight: 960)
             .background(MacDesign.pageBackground)
             .disabled(model.isSaving)
             .interactiveDismissDisabled(model.isDirty || model.isSaving || session.isEdited)

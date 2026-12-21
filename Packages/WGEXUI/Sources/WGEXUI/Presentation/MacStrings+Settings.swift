@@ -45,7 +45,6 @@ public nonisolated extension MacStrings {
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let service = "Service"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
-    static let network = "Network"
     /// Copy used in Mac Settings.
     static let automatic = "Automatic"
     /// Menu command that opens the Settings window.

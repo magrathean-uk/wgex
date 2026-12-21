@@ -28,14 +28,6 @@ public nonisolated extension MacStrings {
     static let lockdown = "Lockdown"
     /// Copy used in the Mac protection controls and the shared profile editor string facade.
     static let allowLocalNetwork = "Allow local network"
-    /// Copy used in the Mac details grid.
-    static let armed = "Armed"
-    /// Copy used in the Mac details grid.
-    static let blockingTraffic = "Blocking traffic"
-    /// Copy used in the Mac details grid.
-    static let suspendedDuringCaptiveWindow = "Suspended during sign-in window"
-    /// Copy used in the Mac details grid.
-    static let offNotConnected = "Off (inactive)"
     /// Explains the remaining unprotected network sign-in duration.
     static func captiveWindowDuration(_ duration: String) -> String {
         "Unprotected for \(duration) to sign in to this network"

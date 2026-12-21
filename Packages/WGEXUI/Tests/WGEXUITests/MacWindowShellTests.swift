@@ -117,12 +117,10 @@
             #expect(shell.windowSelection == nil)
         }
 
-        @Test func `unavailable tunnels and retired Network page cannot change selection`() {
+        @Test func `unavailable tunnels cannot change selection`() {
             let shell = model()
             shell.windowSelection = .settings(.general)
             shell.windowSelection = .tunnel(UUID())
-            #expect(shell.windowSelection == .settings(.general))
-            shell.windowSelection = .settings(.network)
             #expect(shell.windowSelection == .settings(.general))
             shell.busy = true
             shell.windowSelection = .tunnel(cabin.id)
@@ -133,7 +131,7 @@
             shell.busy = false
             shell.windowSelection = .tunnel(cabin.id)
             #expect(shell.windowSelection == .tunnel(cabin.id))
-            print("Negative navigation: FAIL rejected missing tunnel, busy tunnel selection and retired Network page; retry passed")
+            print("Negative navigation: FAIL rejected missing tunnel and busy tunnel selection; retry passed")
         }
 
         @Test func `inactive tunnels have no annotation even when another tunnel is active`() {

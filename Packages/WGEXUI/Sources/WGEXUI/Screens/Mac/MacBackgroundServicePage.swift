@@ -73,12 +73,12 @@
         private func factRow(_ fact: MacAppPagesPresentation.Fact) -> some View {
             LabeledContent {
                 HStack(spacing: 12) {
-                    Text(fact.value).foregroundStyle(MacDesign.textSecondary).monospacedDigit().lineLimit(1).fixedSize()
+                    Text(fact.value).foregroundStyle(MacDesign.textSecondary).monospacedDigit().lineLimit(1).truncationMode(.middle)
                         .wgexAX(.service, "fact", label: fact.label, item: fact.id)
                         .accessibilityValue(fact.value)
                 }
             } label: {
-                Text(fact.label).lineLimit(1)
+                Text(fact.label).lineLimit(1).layoutPriority(1)
                 if let detail = fact.detail {
                     Text(detail)
                 }

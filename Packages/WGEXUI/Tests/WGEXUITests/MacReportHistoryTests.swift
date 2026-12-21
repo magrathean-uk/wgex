@@ -40,7 +40,6 @@
                     )],
                 ))
             }
-            #expect(model.killSwitchDescription == "Armed")
             #expect(!model.detailPresentation.isStale)
             #expect(model.traffic.hasMeasurements)
             if streamEnds {
@@ -53,14 +52,9 @@
             #expect(model.presentation.verdict == .stale)
             #expect(model.presentation.primary == "Service not responding")
             #expect(model.presentation.provenanceTitle == "Last known")
-            #expect(model.killSwitchDescription != "Armed")
             #expect(model.detailPresentation.isStale)
             #expect(model.presentation.isStale)
             #expect(model.traffic.hasMeasurements)
-            for (title, value) in [(MacStrings.download, model.downloadValue), (MacStrings.upload, model.uploadValue)] {
-                #expect(StatTile.accessibilityLabel(title: title, value: value, isStale: model.detailPresentation.isStale)
-                    .hasSuffix(", stale"))
-            }
             model.receiveConnection(.connected(daemonBuild: 43))
             #expect(model.presentation.isStale)
             model.receive(protectedStatus, at: date.addingTimeInterval(20))
@@ -83,9 +77,6 @@
             #expect(model.presentation.provenanceTitle == "Status unknown")
             #expect(model.lastReceivedReportAt == nil)
             #expect(model.presentation.isStale)
-            #expect(model.killSwitchDescription != "Armed")
-            #expect(model.downloadValue == .unavailable)
-            #expect(model.uploadValue == .unavailable)
             #expect(!model.traffic.hasMeasurements)
         }
 
@@ -100,7 +91,6 @@
             #expect(model.lastReceivedReportAt == date)
             #expect(model.presentation.provenanceTitle == "Last known")
             #expect(model.presentation.isStale)
-            #expect(model.killSwitchDescription != "Armed")
         }
 
         private func model(reports: [TunnelStatus]) -> MacShellModel {
