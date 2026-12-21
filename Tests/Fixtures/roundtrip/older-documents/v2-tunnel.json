@@ -1,0 +1,138 @@
+{
+ "profile": {
+  "createdAt": 788918400.0,
+  "hooks": [
+   {
+    "classification": {
+     "category": "linuxOnly",
+     "proposals": [],
+     "tool": "sysctl"
+    },
+    "line": 9,
+    "phase": "preUp",
+    "retained": true,
+    "text": "sysctl -w net.ipv4.ip_forward=1"
+   },
+   {
+    "classification": {
+     "category": "notConvertible",
+     "proposals": []
+    },
+    "line": 10,
+    "phase": "postUp",
+    "retained": true,
+    "text": "echo up"
+   },
+   {
+    "classification": {
+     "category": "notConvertible",
+     "proposals": []
+    },
+    "line": 11,
+    "phase": "postDown",
+    "retained": true,
+    "text": "echo down"
+   }
+  ],
+  "id": "5EED0001-0000-4000-8000-000000000013",
+  "interface": {
+   "addresses": [
+    "10.77.2.2/32"
+   ],
+   "dns": [
+    "10.77.0.1"
+   ],
+   "installsNoRoutes": true,
+   "publicKey": "wAxPjsWHi21UM9qzfTgxMVkMTRcyfXrtBwaAjCme7yM=",
+   "searchDomains": []
+  },
+  "macOptions": {
+   "autoConnectAtLogin": false,
+   "startBeforeLogin": false
+  },
+  "name": "Old tunnel",
+  "onDemand": {
+   "off": {}
+  },
+  "peers": [
+   {
+    "allowedIPs": [
+     "10.78.0.0/24"
+    ],
+    "endpoint": {
+     "host": "192.0.2.1",
+     "port": 51820
+    },
+    "hasPresharedKey": true,
+    "persistentKeepalive": 25,
+    "publicKey": "N46lKX9hYLFImFMyESvR7B3snl3ME+8xPNYIuwI91G4="
+   }
+  ],
+  "protection": {
+   "dnsPolicy": {
+    "tunnelAll": {}
+   },
+   "ios": {
+    "excludeAPNs": true,
+    "excludeCellularServices": true,
+    "excludeDeviceCommunication": true,
+    "excludeLocalNetworks": true,
+    "includeAllNetworks": false
+   },
+   "ipv6Policy": "blockOutside",
+   "killSwitch": false,
+   "tv": {
+    "allowLAN": true,
+    "enforceRoutes": true
+   }
+  },
+  "schemaVersion": 1,
+  "secrets": {
+   "carrierCredentials": {},
+   "presharedKeys": {
+    "N46lKX9hYLFImFMyESvR7B3snl3ME+8xPNYIuwI91G4=": {
+     "daemonStore": {
+      "id": "B97C6297-AA75-46A1-9BA3-2BDA2947A671"
+     }
+    }
+   },
+   "privateKey": {
+    "daemonStore": {
+     "id": "AABA4059-238D-42CE-B29E-620A76DC02F4"
+    }
+   }
+  },
+  "transport": {
+   "candidates": [
+    {
+     "id": "5EED0001-0000-4000-8000-000000000013",
+     "name": "UDP",
+     "spec": {
+      "udp": {}
+     }
+    }
+   ],
+   "selection": {
+    "automatic": {
+     "_0": {
+      "automaticFailback": false,
+      "failedEpisodeBackoff": [
+       32,
+       9704189641294348288
+      ],
+      "order": [
+       "5EED0001-0000-4000-8000-000000000013"
+      ],
+      "recoveryWindow": [
+       1,
+       11553255926290448384
+      ],
+      "unhealthyWindows": 2
+     }
+    }
+   }
+  },
+  "updatedAt": 788918400.0
+ },
+ "schemaVersion": 2
+}
