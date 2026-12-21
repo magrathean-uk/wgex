@@ -9,13 +9,17 @@
         /// `reason` is the plain cause the user reads ("no handshake with the server"). The test implementation has already
         /// disconnected and removed WGEX's own changes.
         case failed(reason: String)
+        /// The test gave no verdict (no daemon, a refusal, a dropped connection) or its rollback could not be confirmed. The
+        /// implementation has asked the daemon to end the trial, which also ends it by itself at its deadline; the flow says so
+        /// and applies nothing. `reason` is the plain cause.
+        case interrupted(reason: String)
         /// No test is available in this build. The flow carries on as if it passed.
         case notRun
     }
 
-    /// THE SEAM for the first-connect self-test. A separate change adds the daemon request (`runSelfTest`, design
-    /// section 4.2) and supplies an implementation that starts the cutover trial, runs the three checks, then confirms or
-    /// aborts. Until then `NoOpFirstConnectSelfTest` is installed and reports `.notRun`.
+    /// THE SEAM for the first-connect self-test. The Mac app installs the daemon-backed conformer
+    /// (`MacFirstConnectSelfTest`): it restarts the tunnel as a cutover trial, runs the checks and confirms or rolls back.
+    /// Without a daemon (previews, tests) `NoOpFirstConnectSelfTest` stays and reports `.notRun`.
     ///
     /// Contract: called once per migrated tunnel, after that tunnel is up from an ordinary start (the trial is not armed
     /// before it; moving the seam ahead of the first start is the daemon change's call). Pass or `.notRun` lets the flow
