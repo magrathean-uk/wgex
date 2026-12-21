@@ -5,20 +5,6 @@
     import WGEXDaemonProtocol
     import WGEXUI
 
-    /// What the first connect with self-test came to, for the onboarding step that asked for it.
-    public enum MacSelfTestOutcome: Sendable {
-        /// Every needed step passed and the trial is confirmed: the tunnel stays up.
-        case passed(SelfTestResult)
-        /// A step failed. The daemon rolled the trial back (`SelfTestResult.disconnected` says it did) as a normal abort, which
-        /// removed the trial's own blocks; the caller shows the per-step outcomes and the instruction to switch the other
-        /// WireGuard app back on.
-        case failed(SelfTestResult)
-        /// The flow did not complete (no daemon, a refusal, a dropped connection, a trial that changed). Nothing is known
-        /// about the tunnel's state from this beyond that the daemon ended or will end its trial at its deadline, so the caller
-        /// reads the status as it does after any failed request.
-        case couldNotRun(MacErrorCopy)
-    }
-
     /// The real conformer for the onboarding seam (docs/design/migration.md section 4). It only asks the daemon, which owns
     /// the trial, the probes and the rollback on failure; the app holds no tunnel sockets and keeps no timer, so nothing here
     /// can leave a tunnel half-tested if the app dies (the daemon's trial rollback is the safety net).
@@ -56,6 +42,21 @@
         /// trial on a pass, and on a failure lets the daemon's abort run. This is what the migration onboarding calls.
         func runSelfTest(profileID: UUID, deadlineSeconds: Int = 120) async -> MacSelfTestOutcome {
             await selfTestClient.firstConnect(profileID, deadlineSeconds: deadlineSeconds)
+        }
+
+        private func refreshShellStatus() async {
+            try? await shell.daemonHooks.refreshStatus?()
+        }
+
+        /// Installs the daemon-backed self-test. Without a daemon (fake service, host guard) the no-op stays.
+        func installFirstConnectSelfTest() {
+            guard !shell.simulated, !shell.hostGuarded, let client = daemon?.client else { return }
+            let selfTest = selfTestClient
+            shell.migration.selfTest = MacFirstConnectSelfTest(
+                prepare: { try? await client.stopCurrent() },
+                trial: { await selfTest.firstConnect($0) },
+                finish: { [weak self] in await self?.refreshShellStatus() },
+            )
         }
     }
 #endif

@@ -248,9 +248,14 @@
             migration.workInProgress = true
             defer { migration.workInProgress = false }
             let outcome = await migration.selfTest.run(profileID: id)
-            if case let .failed(reason) = outcome {
+            switch outcome {
+            case let .failed(reason):
                 migration.selfTestFailure = MigrationCopy.selfTestFailed(reason)
                 return
+            case let .interrupted(reason):
+                migration.selfTestFailure = MigrationCopy.selfTestInterrupted(reason)
+                return
+            case .passed, .notRun: break
             }
             // The test can take minutes: the connection must still be this one, settled and (without a real test) proven.
             // Otherwise nothing is applied and the tunnel keeps waiting for its first connection.

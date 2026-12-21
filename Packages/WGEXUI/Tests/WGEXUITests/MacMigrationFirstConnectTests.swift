@@ -111,7 +111,7 @@
             #expect(await log.ran == [ids[0]])
             #expect(applied == 0)
             #expect(shell.migration.selfTestFailure == MigrationCopy.selfTestFailed("no handshake with the server"))
-            #expect(shell.migration.selfTestFailure?.contains("Switch the tunnel back on in the WireGuard app") == true)
+            #expect(shell.migration.selfTestFailure?.contains("keep using the WireGuard app") == true)
             #expect(shell.preferences.migration.killSwitchPending == ids)
             #expect(shell.preferences.migration.firstConnectIDs == ids)
             #expect(!shell.preferences.migration.suggestionPending)

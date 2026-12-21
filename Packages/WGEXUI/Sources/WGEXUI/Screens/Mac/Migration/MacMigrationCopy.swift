@@ -80,6 +80,10 @@ public nonisolated enum MigrationCopy {
     public static let killSwitchNotApplied = "WGEX couldn't turn on blocking. You can turn it on in Settings."
 
     public static func selfTestFailed(_ reason: String) -> String {
-        "The test failed: \(reason). WGEX disconnected and removed its changes. Switch the tunnel back on in the WireGuard app to keep your connection."
+        "The test failed: \(reason). WGEX disconnected and removed its changes, so nothing on this Mac was changed. You can keep using the WireGuard app."
+    }
+
+    public static func selfTestInterrupted(_ reason: String) -> String {
+        "WGEX couldn't finish the test: \(reason). WGEX ends an unfinished test by itself and removes its changes. You can keep using the WireGuard app."
     }
 }

@@ -126,6 +126,7 @@
             MacDaemonBridge.configure(daemon, shell: shell)
             uiWork = MacUIWork(shell: shell)
             installMigrationScanner()
+            installFirstConnectSelfTest()
             // After an uninstall nothing may write preferences or profiles back on the way out.
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving() }
         }
