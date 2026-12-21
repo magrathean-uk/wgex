@@ -2,6 +2,7 @@
 
 #if os(macOS)
     import Foundation
+    import Observation
     import Synchronization
     import Testing
     import WGEXCore
@@ -13,12 +14,26 @@
 
     @MainActor @Suite(.timeLimit(.minutes(1)))
     private struct MacClientShellTests {
+        /// A client on the frozen shell clock: no report ages however long the host stalls the test.
+        private func frozenClient(_ transport: ShellTransport, build: Int = 10) -> DaemonClient {
+            DaemonClient(transport: transport, clientVersion: "1", clientBuild: build, clock: ShellClock.frozen)
+        }
+
+        /// Suspends until `condition` holds, waking on the model's own change notifications rather than polling.
+        private func until(_ condition: @MainActor () -> Bool) async {
+            while !condition() {
+                await withCheckedContinuation { (wake: CheckedContinuation<Void, Never>) in
+                    withObservationTracking { _ = condition() } onChange: { wake.resume() }
+                }
+            }
+        }
+
         private func shell(client: DaemonClient, profiles: [TunnelProfile]) -> MacShellModel {
             let shell = MacShellModel(
                 dependencies: .init(backend: client, service: FakeServiceController(initial: .enabled), simulated: false),
                 profiles: profiles,
             )
-            shell.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
+            shell.daemonHooks.continuousNow = { ShellClock.continuous }
             shell.daemonHooks.refreshStatus = { try await client.refreshStatus() }
             shell.daemonHooks.stopCurrent = { try await client.stopCurrent() }
             shell.daemonHooks.secureInstallStatus = {
@@ -52,9 +67,7 @@
             }
             let observation = Task { await MacDaemonBridge.observeConnection(daemon.client, shell: model) }
             _ = try await daemon.client.connect()
-            while !model.updateAvailable {
-                await Task.yield()
-            }
+            await until { model.updateAvailable }
             #expect(grants.withLock { $0 } == 0)
             await model.finishUpdate()
             #expect(grants.withLock { $0 } == 1)
@@ -76,17 +89,12 @@
             let first = TunnelProfile(name: "First")
             let active = TunnelProfile(name: "Active")
             let transport = ShellTransport(active: active.id)
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [first, active])
             let observation = Task { await model.observeTunnel() }
             _ = try await client.connect()
             model.receiveConnection(.connected(daemonBuild: 10))
-            for _ in 0 ..< 1000 {
-                if model.activeProfileID == active.id, model.secureInstall == .verified {
-                    break
-                }
-                await Task.yield()
-            }
+            await until { model.activeProfileID == active.id && model.secureInstall == .verified }
             #expect(model.activeProfileID == active.id)
             #expect(model.secureInstall == .verified)
             model.busy = true
@@ -106,19 +114,14 @@
         func `missed heartbeat stays unknown while connected and check again cannot freshen cached evidence`() async throws {
             let profile = TunnelProfile(name: "Fixture")
             let transport = ShellTransport(active: profile.id)
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [profile])
             let observation = Task { await model.observeTunnel() }
             _ = try await client.connect()
             model.receiveConnection(.connected(daemonBuild: 10))
             await transport.ageMeasurement()
             try await client.refreshStatus()
-            for _ in 0 ..< 1000 {
-                if model.status.notReportingSince != nil {
-                    break
-                }
-                await Task.yield()
-            }
+            await until { model.status.notReportingSince != nil }
             // The transport stamps the measurement 20 s before its own wall clock and the model reads the wall clock
             // again on receipt; pin the presenter's clock so host load between the two cannot age the copy.
             let since = try #require(model.status.notReportingSince)
@@ -138,7 +141,7 @@
         func `the window settles on the daemon's active tunnel after the client's replayed launch seed`() async throws {
             let first = TunnelProfile(name: "First"), second = TunnelProfile(name: "Second")
             let transport = ShellTransport(active: second.id)
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [])
             model.profiles = [first, second, TunnelProfile(name: "Third")]
             model.applyInitialTunnel()
@@ -163,22 +166,14 @@
             let profile = TunnelProfile(name: "Fixture")
             let transport = ShellTransport()
             await transport.pauseInstallation()
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [profile])
             let observation = Task { await model.observeTunnel() }
             _ = try await client.connect()
             model.receiveConnection(.connected(daemonBuild: 10))
-            for _ in 0 ..< 1000 {
-                if model.status.measuredAt != nil {
-                    break
-                }; await Task.yield()
-            }
+            await until { model.status.measuredAt != nil }
             let connecting = Task { await model.toggleConnection() }
-            for _ in 0 ..< 1000 {
-                if await transport.installationPending {
-                    break
-                }; await Task.yield()
-            }
+            await transport.untilInstallationPending()
             #expect(model.presentation.action == .cancel)
             #expect(model.canConnect)
             await model.toggleConnection()
@@ -194,16 +189,14 @@
             profile.macOptions.autoConnectAtLogin = true
             let transport = ShellTransport()
             await transport.pauseInstallation()
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [profile])
             let observation = Task { await model.observeTunnel() }
             _ = try await client.connect()
             model.receiveService(.enabled)
             model.receiveConnection(.connected(daemonBuild: 10))
             let connecting = Task { await model.connectAtLogin() }
-            while await !transport.installationPending {
-                await Task.yield()
-            }
+            await transport.untilInstallationPending()
             #expect(model.busy)
             #expect(model.canConnect)
             #expect(model.presentation.action == .cancel)
@@ -220,24 +213,14 @@
         func `cancel bypasses busy while start reply is still suspended`() async throws {
             let profile = TunnelProfile(name: "Fixture")
             let transport = ShellTransport()
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let model = shell(client: client, profiles: [profile])
             let observation = Task { await model.observeTunnel() }
             _ = try await client.connect()
             model.receiveConnection(.connected(daemonBuild: 10))
-            for _ in 0 ..< 1000 {
-                if model.status.measuredAt != nil {
-                    break
-                }
-                await Task.yield()
-            }
+            await until { model.status.measuredAt != nil }
             let connecting = Task { await model.toggleConnection() }
-            for _ in 0 ..< 1000 {
-                if model.status.operationInFlight {
-                    break
-                }
-                await Task.yield()
-            }
+            await until { model.status.operationInFlight }
             #expect(model.busy)
             #expect(model.canConnect)
             #expect(model.presentation.action == .cancel)
@@ -254,7 +237,7 @@
             profile.onDemand = .interfaces(.wifiOrEthernet(.anySSID))
             let transport = ShellTransport(active: profile.id)
             await transport.delayStartUntilReleased()
-            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let client = frozenClient(transport)
             let arms = Mutex(0)
             let model = MacShellModel(
                 dependencies: .init(
@@ -270,7 +253,7 @@
             active.activeProfileID = profile.id; active.measuredAt = Date()
             model.receive(active, at: Date())
             let restarting = Task { await model.restartRunningTunnel(profile, rearming: true) }
-            while await !transport.startPending { await Task.yield() }
+            await transport.untilStartPending()
             await model.toggleMenuTunnel(profile.id)
             #expect(await transport.requests.contains(.stopCurrent(reason: .userRequested)))
             try await transport.releaseLateStart()
@@ -280,6 +263,13 @@
             #expect(arms.withLock { $0 } == 0)
             await client.disconnect()
         }
+    }
+
+    /// One fixed instant for everything the daemon stamps and the client and shell judge, so freshness is a property of
+    /// the test and not of how long the host takes to run it. The sleep only ends by cancellation.
+    private nonisolated enum ShellClock {
+        static let continuous: TimeInterval = 50000
+        static let frozen = XPCClock(now: { continuous }, sleep: { _ in try await Task.sleep(for: .seconds(86400)) })
     }
 
     private actor ShellTransport: XPCTransport {
@@ -295,8 +285,26 @@
         private var verifiedAtContinuous: TimeInterval?
         private var pausedInstall = false
         private var installation: CheckedContinuation<Data, any Error>?
-        var installationPending: Bool {
-            installation != nil
+        private var pendingWaiters: [CheckedContinuation<Void, Never>] = []
+        /// Returns once a request is suspended at the transport (an install or a start), however the scheduler orders it.
+        func untilInstallationPending() async {
+            if installation == nil { await waitForPending { self.installation != nil } }
+        }
+
+        func untilStartPending() async {
+            if start == nil { await waitForPending { self.start != nil } }
+        }
+
+        private func waitForPending(_ ready: () -> Bool) async {
+            while !ready() {
+                await withCheckedContinuation { pendingWaiters.append($0) }
+            }
+        }
+
+        private func wakeWaiters() {
+            let waiters = pendingWaiters
+            pendingWaiters = []
+            waiters.forEach { $0.resume() }
         }
 
         func pauseInstallation() {
@@ -312,8 +320,7 @@
         private var start: CheckedContinuation<Data, any Error>?
         private var lateStart = false
         private var lateStartID: UUID?
-        var startPending: Bool { start != nil }
-        var activeProfile: UUID? { active }
+            var activeProfile: UUID? { active }
         func delayStartUntilReleased() { lateStart = true }
         func releaseLateStart() throws {
             active = lateStartID
@@ -324,7 +331,7 @@
         init(active: UUID? = nil) {
             self.active = active
             if active != nil {
-                verifiedAt = Date(); verifiedAtContinuous = XPCClock.continuousSeconds
+                verifiedAt = Date(); verifiedAtContinuous = ShellClock.continuous
             }
         }
 
@@ -348,8 +355,7 @@
             }
             sequence += 1
             status.sequence = sequence; status.activeProfileID = active; status.operationInFlight = pending
-            status.measuredAt = Date().addingTimeInterval(-measurementAge); status.measuredAtContinuous = XPCClock
-                .continuousSeconds - measurementAge
+            status.measuredAt = Date().addingTimeInterval(-measurementAge); status.measuredAtContinuous = ShellClock.continuous - measurementAge
             status.policyEnforcing = active != nil
             status.verifiedAt = verifiedAt
             status.verifiedAtContinuous = verifiedAtContinuous
@@ -381,19 +387,19 @@
                 )))
             case .profileRevision: return try WireCodec.encode(Reply.profileRevision(nil))
             case .installProfileCAS where pausedInstall:
-                return try await withCheckedThrowingContinuation { installation = $0 }
+                return try await withCheckedThrowingContinuation { installation = $0; wakeWaiters() }
             case .installProfileCAS: return try WireCodec.encode(Reply.profileRevision(1))
             case let .startIntent(id, _, _):
                 if lateStart {
                     lateStartID = id
-                    return try await withCheckedThrowingContinuation { start = $0 }
+                    return try await withCheckedThrowingContinuation { start = $0; wakeWaiters() }
                 }
                 active = id
-                verifiedAt = Date(); verifiedAtContinuous = XPCClock.continuousSeconds
+                verifiedAt = Date(); verifiedAtContinuous = ShellClock.continuous
                 let event = try WireCodec.encode(Event.status(status(pending: true)))
                 // Install the reply gate before delivering the preparing event.
                 return try await withCheckedThrowingContinuation { continuation in
-                    start = continuation
+                    start = continuation; wakeWaiters()
                     Task { await callbacks?.event(event) }
                 }
             case .stopCurrent:

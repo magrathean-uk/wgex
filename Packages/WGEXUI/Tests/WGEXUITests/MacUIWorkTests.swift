@@ -132,7 +132,10 @@
                 now: now,
             )
             let (messages, continuation) = AsyncStream<String>.makeStream()
-            let work = MacUIWork(shell: model, announce: { continuation.yield($0) })
+            // The stale deadline (15 s after the last report) is real time by default; a host stalled that long would tick the
+            // model and announce an extra change. Deadlines never fire here; only the two changes below do.
+            let never = MacUIClock(now: { now }, sleep: { _ in try await Task.sleep(for: .seconds(86400)) })
+            let work = MacUIWork(shell: model, clock: never, announce: { continuation.yield($0) })
             work.observePreferences()
             work.observePreferences()
             var iterator = messages.makeAsyncIterator()
