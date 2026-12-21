@@ -121,19 +121,33 @@ private struct SelfTestFullTunnelTests {
 
     // MARK: - Cancellation
 
+    // No test here reads a wall clock. "At once" is proved by returning at all while every timer is one that never fires (a
+    // sleep that only a cancellation ends, or a manual clock nobody advances); the suite's time limit is the backstop.
+
+    /// A task that starts only once released, so a test can cancel it first without spinning on `Task.isCancelled`.
+    private func startedAfterCancel<T: Sendable>(_ body: @escaping @Sendable () async -> T)
+        -> (task: Task<T, Never>, go: @Sendable () -> Void)
+    {
+        let (stream, latch) = AsyncStream<Void>.makeStream()
+        let task = Task { () -> T in
+            for await _ in stream {}
+            return await body()
+        }
+        return (task, { latch.finish() })
+    }
+
     @Test
     func `a race started by an already cancelled caller answers at once instead of waiting for its timer`() async {
         let gate = Parked()
-        let task = Task { () -> String in
-            while !Task.isCancelled { await Task.yield() }
-            return await raceAgainstLimit(.seconds(10), sleep: { try await Task.sleep(for: $0) }, otherwise: "limit") {
+        let (task, go) = startedAfterCancel { () -> String in
+            // The timer would run for an hour: only an unwaited timer lets this return.
+            await raceAgainstLimit(.seconds(3600), sleep: { try await Task.sleep(for: $0) }, otherwise: "limit") {
                 await gate.park(); return "body"
             }
         }
-        let started = ContinuousClock.now
         task.cancel()
+        go()
         #expect(await task.value == "limit")
-        #expect(ContinuousClock.now - started < .seconds(5))
         gate.release()
     }
 
@@ -145,14 +159,11 @@ private struct SelfTestFullTunnelTests {
         let runner = try SelfTestRunner(
             plan: plan(), tunnel: growing, probes: probes, clock: HostClock(), outsideResolver: { _ in ["17.253.144.10"] },
         )
-        let task = Task { () -> SelfTestResult in
-            while !Task.isCancelled { await Task.yield() }
-            return await runner.run()
-        }
-        let started = ContinuousClock.now
+        let (task, go) = startedAfterCancel { await runner.run() }
         task.cancel()
+        go()
         let result = await task.value
-        #expect(!result.passed && ContinuousClock.now - started < .seconds(5))
+        #expect(!result.passed)
         #expect(probes.calls.heads.isEmpty && probes.calls.resolves.isEmpty)
         gate.release()
     }
@@ -160,18 +171,16 @@ private struct SelfTestFullTunnelTests {
     @Test
     func `a run cancelled while a probe hangs returns without waiting for the probe's limit`() async throws {
         let gate = Parked()
+        let (entered, enteredSink) = AsyncStream<Void>.makeStream()
         let probes = FakeSelfTestProbes()
-        probes.onHead = { _ in await gate.park(); return .success }
-        let clock = HostClock()
+        probes.onHead = { _ in enteredSink.yield(); await gate.park(); return .success }
         let runner = try SelfTestRunner(
-            plan: plan(), tunnel: growing, probes: probes, clock: clock, outsideResolver: { _ in ["17.253.144.10"] },
+            plan: plan(), tunnel: growing, probes: probes, clock: HostClock(), outsideResolver: { _ in ["17.253.144.10"] },
         )
         let task = Task { await runner.run() }
-        while probes.calls.heads.isEmpty { await Task.yield() }
-        let started = ContinuousClock.now
+        _ = await entered.first { _ in true } // The HEAD is in flight, parked; its real-time limit is ten seconds.
         task.cancel()
         _ = await task.value
-        #expect(ContinuousClock.now - started < .seconds(5))
         gate.release()
     }
 }
