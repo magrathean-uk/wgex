@@ -552,12 +552,9 @@ package extension TunnelPhase {
     }
 }
 
-/// A bounded wait that reports, rather than records, a timeout: the caller states what the failure means.
-package func eventually(within limit: Duration = .seconds(3), _ condition: @Sendable () async -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + limit
+/// Waits, with no wall-clock deadline, until the condition holds; the caller's suite time limit reports a hang.
+package func eventually(_ condition: @Sendable () async -> Bool) async {
     while await !condition() {
-        guard ContinuousClock.now < deadline else { return false }
         try? await Task.sleep(for: .milliseconds(1))
     }
-    return true
 }

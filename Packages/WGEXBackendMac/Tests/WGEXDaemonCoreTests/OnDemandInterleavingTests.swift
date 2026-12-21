@@ -257,7 +257,7 @@ private struct OnDemandInterleavingTests {
             #expect(rig.requested.withLock { $0 }.isEmpty, "the retired continuation asked a reporter that is gone")
         case .continuationFirst:
             gate.open(); try await rig.settling()
-            #expect(rig.requested.withLock { $0 } == ["en0"])
+            #expect(try await rig.requests(1) == ["en0"])
             rig.reporters.withLock { $0 = 0 }
             await rig.controller.wifiReporterLost(); await rig.idle()
         }
@@ -292,7 +292,7 @@ private struct OnDemandInterleavingTests {
         try await second.waited()
         first.open()
         second.open()
-        try await waitForCondition(timeout: .seconds(5)) { await rig.controller.onDemand.scheduled.isEmpty }
+        try await waitForCondition { await rig.controller.onDemand.scheduled.isEmpty }
         #expect(rig.requested.withLock { $0 }.isEmpty, "a count read before the loss asked a reporter that is gone")
         #expect(await rig.onDemand?.decision == .hold(.ssidUnavailable))
         #expect(await rig.onDemand?.ssid == .unavailable(.noReporter))
@@ -354,7 +354,7 @@ private struct OnDemandTransitionTests {
         let rearm = Task { try await rig.arm() }
         try await gate.reached()
         try await rig.path(OnDemandRig.ethernet)
-        try await waitForCondition(timeout: .seconds(5)) { await rig.controller.onDemand.scheduled.isEmpty }
+        try await waitForCondition { await rig.controller.onDemand.scheduled.isEmpty }
         #expect(!gate.seen.withLock { $0.contains(.actionDecided(.connect)) }, "a decision was taken while the arm was pending")
         #expect(rig.intent == nil)
         gate.open()
@@ -405,7 +405,7 @@ private struct OnDemandTransitionTests {
         await rig.controller.updateStartupUnderlay(UnderlayEvent(snapshot: roamed, satisfied: true))
         try await rig.controller.reconcileAtStartup()
         try await rig.settling()
-        #expect(rig.requested.withLock { $0 }.count == 2)
+        #expect(try await rig.requests(2).count == 2)
         #expect(await rig.onDemand?.ssid == .settling)
         #expect(rig.intent == nil)
         // No fresh reading: an exclude list treats the unconfirmed network as untrusted and connects.

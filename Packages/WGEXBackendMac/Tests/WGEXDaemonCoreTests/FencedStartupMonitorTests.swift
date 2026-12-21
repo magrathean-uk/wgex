@@ -26,6 +26,7 @@ private final class CountingUnderlayMonitor: UnderlayMonitoring {
 /// M05-T18: a daemon launched with the uninstall marker stays inert, and the fresh install that clears the marker runs the
 /// same startup sequence a normal launch runs (underlay read, startup protection, monitors, reconciliation) through
 /// DaemonRuntime and DaemonComposition. Fakes only, at runtime level.
+@Suite(.timeLimit(.minutes(1)))
 private struct FencedStartupMonitorTests {
     /// The interface the system reports after the fenced launch; the harness controller launches on index 4.
     static let current = UnderlaySnapshot(v4: 8, v6: nil, resolvers: ["198.51.100.53"], interfaceNames: ["current0"])
@@ -195,14 +196,7 @@ private final class FencedRig: Sendable {
     }
 
     static func until(_ condition: @Sendable () async -> Bool) async throws {
-        for _ in 0 ..< 15000 { // At least 30 s: the full suite runs in parallel under host load.
-            if await condition() {
-                return
-            }
-            try await Task.sleep(for: .milliseconds(2))
-        }
-        Issue.record("condition not reached")
-        throw HostTestError.injected
+        try await waitForCondition(condition)
     }
 
     /// Calls that would mean the daemon touched pf, routes, DNS or an engine.

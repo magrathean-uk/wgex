@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 
-/// Leave time to record a timeout before the shortest caller suite's one-minute limit.
-package func waitForCondition(timeout: Duration = .seconds(30), _ condition: @Sendable () async -> Bool) async throws {
-    let deadline = ContinuousClock.now + timeout
+/// Waits for a condition with no wall-clock deadline. A deadline here only measures how loaded the machine is; a condition
+/// that never comes true is a hang, and every caller's suite `.timeLimit` reports it. The 1 ms sleep is a polling interval.
+package func waitForCondition(_ condition: @Sendable () async -> Bool) async throws {
     while await !condition() {
-        guard ContinuousClock.now < deadline else {
-            Issue.record("Timed out waiting for the required test state")
-            throw HostTestError.injected
-        }
         try await Task.sleep(for: .milliseconds(1))
     }
 }
@@ -19,8 +16,9 @@ package func waitForCondition(timeout: Duration = .seconds(30), _ condition: @Se
 @Suite(.timeLimit(.minutes(1)))
 private struct ControllerConditionsTests {
     @Test func `condition wait tolerates delayed publication`() async throws {
-        let readyAt = ContinuousClock.now + .seconds(6)
-        try await waitForCondition { ContinuousClock.now >= readyAt }
+        let polls = Mutex(0)
+        try await waitForCondition { polls.withLock { $0 += 1; return $0 > 50 } }
+        #expect(polls.withLock { $0 } == 51)
     }
 }
 

@@ -169,9 +169,10 @@ private struct VerifierRecoveryTests {
     }
 }
 
+/// No wall-clock deadline: recovery runs on the runtime's own tasks, so how long it takes depends on machine load; the
+/// suite's time limit reports a recovery that never ends.
 private func waitForRecovery(_ runtime: DaemonRuntime) async {
-    let deadline = ContinuousClock.now + .seconds(5)
-    while await runtime.isRecovering, ContinuousClock.now < deadline, !Task.isCancelled {
+    while await runtime.isRecovering, !Task.isCancelled {
         await Task.yield()
     }
 }

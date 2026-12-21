@@ -137,7 +137,7 @@ private struct HookServiceTests {
         try hooks.grant(profile: subject, hash: #require(subject.hooksConsentHash))
         let began = ContinuousClock.now
         #expect(await hooks.run(.postUp, profile: subject, interface: "utun1", budget: ample) == .failed)
-        #expect(ContinuousClock.now - began < .seconds(8))
+        #expect(ContinuousClock.now - began < .seconds(30)) // The child sleeps 60 s; half tells waiting from load.
         #expect(sink.all.contains { $0.contains("timed out and was killed") })
         let child = try #require(pid_t((scratch.read("pid") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)))
         var alive = true

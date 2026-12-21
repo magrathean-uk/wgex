@@ -37,12 +37,10 @@ private struct OffActorSuspensionTests {
             _ = await harness.controller.status; _ = await harness.controller.currentGeneration
             answered.withLock { $0 = true }
         }
-        // Together with the 30 s adapter-entry wait, leave 10 s of the suite's minute for setup and cleanup.
-        let probeDeadline = ContinuousClock.now + .seconds(20)
-        while !answered.withLock({ $0 }), ContinuousClock.now < probeDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(answered.withLock { $0 }, "the controller actor did not answer while \(point.rawValue) held its thread")
+        // An actor that cannot answer while the adapter holds its thread never gets here; the suite's time limit reports it
+        // ("the controller actor did not answer while \(point.rawValue) held its thread").
+        defer { block.open() }
+        try await waitForCondition { answered.withLock { $0 } }
         block.open()
         _ = try await start.value
         await probe.value

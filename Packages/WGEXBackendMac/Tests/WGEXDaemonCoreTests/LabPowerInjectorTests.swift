@@ -193,11 +193,9 @@
                 finished.withLock { $0 = true }
             }
             await inner.stop()
-            let deadline = ContinuousClock.now + .seconds(2)
-            while !finished.withLock({ $0 }), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(finished.withLock { $0 }, "inner completion must finish the merged stream without injector.stop()")
+            defer { reader.cancel() }
+            // Inner completion must finish the merged stream without injector.stop(); otherwise this never returns.
+            try await waitForCondition { finished.withLock { $0 } }
             reader.cancel()
             await monitor.stop()
             await reader.value
@@ -207,10 +205,9 @@
             /// These tests share process-wide signal dispositions and sources; serialize their signal delivery.
             @Suite(.serialized)
             private struct SignalAdapterTests {
-                /// kqueue registration may follow resume(). Retry until observed, with a hard two-second deadline.
+                /// kqueue registration may follow resume(). Retry until observed; the suite's time limit bounds a lost signal.
                 private func signalUntil(_ number: Int32, delivered: () -> Bool) async throws -> Bool {
-                    let deadline = ContinuousClock.now + .seconds(2)
-                    while !delivered(), ContinuousClock.now < deadline {
+                    while !delivered() {
                         #expect(kill(getpid(), number) == 0)
                         try await Task.sleep(for: .milliseconds(10))
                     }

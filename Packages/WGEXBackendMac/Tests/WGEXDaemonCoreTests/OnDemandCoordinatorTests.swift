@@ -72,6 +72,14 @@ internal final class OnDemandRig: Sendable {
 
     deinit { observer.cancel() }
 
+    /// The Wi-Fi names the daemon has asked a reporter for, once `count` of them have been delivered. The controller
+    /// publishes the request, but `requested` is filled by a separate observer task, so reading it straight after the
+    /// call that caused the request races that delivery.
+    internal func requests(_ count: Int) async throws -> [String] {
+        try await waitForCondition { [requested] in requested.withLock { $0.count } >= count }
+        return requested.withLock { $0 }
+    }
+
     internal var context: DaemonRequestContext {
         DaemonRequestContext(
             peer: VerifiedPeerIdentity(uid: Self.uid, pid: 1, auditSessionID: 1, codeSigningVerdict: .requirementSatisfied),
@@ -377,7 +385,7 @@ private struct OnDemandSSIDAndRestartTests {
         rig.reporters.withLock { $0 = 1 }
         try await rig.arm()
         try await rig.settling()
-        #expect(rig.requested.withLock { $0 } == ["en0"])
+        #expect(try await rig.requests(1) == ["en0"])
         #expect(await rig.onDemand?.ssid == .settling)
         await rig.report(.ssid("Home"))
         await rig.idle()
@@ -424,7 +432,7 @@ private struct OnDemandSSIDAndRestartTests {
         var edited = rig.profile; edited.onDemand = .interfaces(.wifiOnly(.onlySSIDs(["Office"])))
         #expect(await rig.controller.installProfileCAS(edited, expectedRevision: 1, context: rig.context) == .profileRevision(2))
         try await rig.settling()
-        #expect(rig.requested.withLock { $0 } == ["en0", "en0"])
+        #expect(try await rig.requests(2) == ["en0", "en0"])
         await rig.report(.ssid("Home")); await rig.idle()
         #expect(rig.intent == nil) // "Home" is no longer listed: disconnect.
     }
@@ -452,7 +460,7 @@ private struct OnDemandSSIDAndRestartTests {
         rig.reporters.withLock { $0 = 1 }
         await rig.controller.wifiReporterLost()
         try await rig.settling()
-        #expect(rig.requested.withLock { $0 }.count == 2)
+        #expect(try await rig.requests(2).count == 2)
         #expect(await rig.onDemand?.ssid == .settling)
         #expect(rig.intent == nil)
         await rig.report(.ssid("Home")); await rig.idle()

@@ -59,10 +59,9 @@ private struct BootStage2LivenessTests {
         install.release()
         // The runtime either backs off (a retry sleeping 5 s) or has declared recovery over: both end the wait at once.
         let runtime = rig.runtime
-        let settled = await eventually(within: .seconds(10)) {
+        await eventually {
             await !runtime.isRecovering || harness.clock.pendingSleeps.contains(.seconds(5))
         }
-        #expect(settled, "neither a retry nor a recovery verdict followed the release")
         let isRecovering = await runtime.isRecovering
         var outcome = Outcome()
         outcome.isRecovering = isRecovering

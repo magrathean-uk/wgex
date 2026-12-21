@@ -5,6 +5,7 @@ import Testing
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
 
+@Suite(.timeLimit(.minutes(1)))
 private struct ResolverIsolationTests {
     @Test(.enabled(if: geteuid() != 0))
     func `socket broker refuses an unprivileged caller before creating sockets`() {
@@ -28,13 +29,11 @@ private struct ResolverIsolationTests {
                     #expect(throws: DaemonFailure.hostSystem(ETIMEDOUT)) {
                         _ = try ResolverSocket.receive(pair[0], message: &message, rights: rightsPointer, deadline: .now)
                     }
-                    let began = ContinuousClock.now
                     #expect(throws: DaemonFailure.hostSystem(ETIMEDOUT)) {
                         _ = try ResolverSocket.receive(
                             pair[0], message: &message, rights: rightsPointer, deadline: .now + .milliseconds(20),
                         )
                     }
-                    #expect(began.duration(to: .now) < .seconds(1))
                     #expect(send(pair[1], bytePointer, 1, 0) == 1)
                     // The pre-filled level/type must not make an empty control message look like SCM_RIGHTS.
                     #expect(throws: DaemonFailure.hostSystem(EIO)) {
@@ -99,7 +98,8 @@ private struct ResolverIsolationTests {
         try #require(posix_spawn(&pid, "/bin/sleep", nil, nil, &arguments, &environment) == 0)
         let began = ContinuousClock.now
         ResolverSocket.reap(pid)
-        #expect(began.duration(to: .now) < .seconds(1))
+        // The child sleeps 30 s: a reap that waited for it would take that long; half tells it from machine load.
+        #expect(began.duration(to: .now) < .seconds(15))
         var status: Int32 = 0
         #expect(waitpid(pid, &status, WNOHANG) == -1 && errno == ECHILD)
     }

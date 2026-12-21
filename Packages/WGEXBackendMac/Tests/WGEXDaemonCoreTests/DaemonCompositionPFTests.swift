@@ -154,6 +154,7 @@ private struct CompositionNetwork: OwnedRouteInspecting, DaemonDNSConfiguring {
     }
 }
 
+@Suite(.timeLimit(.minutes(1)))
 private struct DaemonCompositionPFTests {
     @Test(arguments: ["engine.up", "routes.install"])
     func `failed generations retry once from intent within one start budget`(fault: String) async throws {

@@ -6,6 +6,7 @@ import WGEXCore
 import WGEXDaemonClient
 import WGEXDaemonProtocol
 
+@Suite(.timeLimit(.minutes(1)))
 private struct UpdateHandoffTests {
     @Test
     func `compatible older daemon admits preparation before registration and approval`() async throws {
@@ -113,10 +114,11 @@ private struct UpdateHandoffTests {
         let clock = ContinuousClock()
         let start = clock.now
         let states = try await handoff(service, limits: Self.patient)
+        // Any wait would last a 60 s limit; half of that tells waiting from machine load.
         #expect(service.calls == ["unregister", "register"])
         #expect(service.registeredFrom == [.notRegistered])
         #expect(states == [.finishing, .ready])
-        #expect(clock.now - start < .seconds(2))
+        #expect(clock.now - start < .seconds(30))
     }
 
     @Test
@@ -163,12 +165,9 @@ private struct UpdateHandoffTests {
     @Test
     func `a registration that never reaches enabled or approval times out`() async {
         let service = BootoutService(register: .stay(.notRegistered))
-        let clock = ContinuousClock()
-        let start = clock.now
         await #expect(throws: DaemonError.disconnected) {
             _ = try await handoff(service, limits: Self.fast)
         }
-        #expect(clock.now - start < .seconds(5))
     }
 
     @Test

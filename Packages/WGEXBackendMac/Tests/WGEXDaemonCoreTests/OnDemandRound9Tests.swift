@@ -24,9 +24,9 @@ private struct OnDemandRound9Tests {
         try await gate.reached()
         #expect(rig.intent == TunnelIntent(profileID: rig.profile.id, ownerUID: OnDemandRig.uid), "the connect did not reserve")
         let disarm = Task { await rig.send(.disarmOnDemand(profileID: rig.profile.id)) }
-        let stopped = await (try? waitForCondition(timeout: .seconds(5)) { rig.intent == nil }) != nil
+        // The disarm must not defer to an older manual connect that already reserved; a regression hangs here.
+        try await waitForCondition { rig.intent == nil }
         gate.open()
-        #expect(stopped, "the disarm deferred to an older manual connect that had already reserved")
         #expect(await disarm.value == .ok)
         _ = try? await connect.value
         await rig.idle()

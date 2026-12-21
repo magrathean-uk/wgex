@@ -4,6 +4,7 @@ import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
 
+@Suite(.timeLimit(.minutes(1)))
 private struct Guest5CaptiveTests {
     #if WGEX_LAB_BUILD
         @Test(arguments: [DaemonFailure.Code.captiveUnavailable, .captiveDNSFailed, .captiveRoutesFailed, .captivePolicyFailed])

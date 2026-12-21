@@ -29,9 +29,8 @@ private final class ConsoleRepositoryControl: Sendable {
         guard action.1 else { return }
         condition.lock(); defer { condition.unlock() }
         state.withLock { $0.entered = true }
-        let deadline = Date().addingTimeInterval(5)
         while !state.withLock({ $0.released }) {
-            guard condition.wait(until: deadline) else { throw HostTestError.injected }
+            condition.wait() // Released by `release()`; the suite's time limit reports a hold nobody releases.
         }
     }
 
