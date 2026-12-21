@@ -24,7 +24,7 @@ private struct OffActorSuspensionTests {
                 device: point == .create ? ports.device : BlockingDevice(
                     base: ports.device, point: point == .configure ? .configure : .confirm, block: block,
                 ),
-                verifier: ports.verifier, reality: ports.reality,
+                verifier: ports.verifier, reality: ports.reality, selfTest: UnavailableSelfTestProbes(),
             )
         })
         try await harness.install()

@@ -94,14 +94,32 @@ package actor HostEngine: EngineControlling {
     }
 
     package func statistics() throws(EngineError) -> TunnelStatistics {
-        guard alive else { throw .invalidHandle }
+        statisticsHang?.wait() // A hung engine call: blocks this actor's executor until the gate opens.
+        guard alive, !statisticsFail else { throw .invalidHandle }
         return TunnelStatistics(
             generation: 0,
             sampledAt: Date(timeIntervalSince1970: 0),
             interfaceName: interfaceName,
             listenPort: nil,
-            peers: [],
+            peers: peers,
         )
+    }
+
+    /// The peer counters `statistics()` reports (self-test host tests); none by default.
+    private var peers: [PeerStatistics] = []
+    private var statisticsFail = false
+    private var statisticsHang: BlockingGate?
+    /// Blocks `statistics()` (ignoring cancellation) until the gate opens: a hung engine call (self-test host tests).
+    package func hangStatistics(_ gate: BlockingGate?) {
+        statisticsHang = gate
+    }
+    /// Makes `statistics()` throw while set (self-test host tests: a failed read must skip a pass, not end the test).
+    package func setStatisticsFailing(_ failing: Bool) {
+        statisticsFail = failing
+    }
+
+    package func setPeers(_ peers: [PeerStatistics]) {
+        self.peers = peers
     }
 
     package func shutdown() async {
@@ -524,5 +542,25 @@ package actor StepGate: DaemonStepObserving {
 
     package func release() {
         parking.release()
+    }
+}
+
+/// A synchronous gate: callers of `wait` block their thread until `open`, as a hung call into the engine would.
+package final class BlockingGate: Sendable {
+    private let semaphore = DispatchSemaphore(value: 0)
+    private let waiting = Mutex(0)
+    package init() {}
+    package func wait() {
+        waiting.withLock { $0 += 1 }
+        semaphore.wait()
+        semaphore.signal() // Stays open for every later caller.
+    }
+
+    package var waiters: Int {
+        waiting.withLock { $0 }
+    }
+
+    package func open() {
+        semaphore.signal()
     }
 }

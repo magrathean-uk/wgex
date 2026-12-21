@@ -329,7 +329,7 @@ extension ExportPathRedactionTests {
             registry: registry, secureInstall: ExportVerifiedInstall(), journal: DaemonJournal(directory: directory), secrets: store,
             ports: DaemonPorts(
                 engineFactory: ports, routes: ports, dns: ports, policy: ports, resolver: ports, device: ports, verifier: ports,
-                reality: ports,
+                reality: ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: UnderlaySnapshot(v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["underlay-test"]),
             diagnostics: adapter,

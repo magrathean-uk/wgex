@@ -168,7 +168,8 @@ public actor DaemonDispatcher: XPCDaemonTransport {
     private func trackedRoute(_ request: Request, context: DaemonRequestContext, secrets: Data) async throws -> Reply {
         let tracksOperation = switch request {
         case .status, .statusTelemetry, .protectionReasons, .profileRevision, .statistics, .logs, .secureInstallStatus, .diagnostics,
-             .reportWiFiNetwork:
+             .reportWiFiNetwork, .runSelfTest:
+            // The self-test waits up to minutes and holds no admission: it is no operation in flight (a Disconnect meanwhile works).
             false
         default: true
         }
@@ -229,7 +230,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         } else {
             switch envelope.body {
             case .status, .statusTelemetry, .protectionReasons, .statistics, .openCaptiveWindow, .extendCaptiveWindow, .setGlobalSettings,
-                 .confirmCutover, .abortCutover, .quiesceForUnregister:
+                 .confirmCutover, .abortCutover, .quiesceForUnregister, .runSelfTest:
                 await service.protectionOwnerUID()
             default: connection.peer.uid
             }

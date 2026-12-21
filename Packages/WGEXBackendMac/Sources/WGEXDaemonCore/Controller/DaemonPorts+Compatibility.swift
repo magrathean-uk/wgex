@@ -9,10 +9,12 @@ public extension DaemonPorts {
         engineFactory: any DaemonEngineCreating, routes: any RouteProgramming, dns: any DNSConfigurating,
         policy: any DaemonPolicyManaging, resolver: any UnderlayResolving, device: any TunnelDeviceConfiguring,
         verifier: any ProtectionVerifying, reality: any DaemonRealityInspecting,
+        selfTest: any SelfTestProbing,
     ) {
         self.init(
             engineFactory: engineFactory, routes: LegacyRoutePort(base: routes), dns: LegacyDNSPort(base: dns), policy: policy,
             resolver: LegacyResolverPort(base: resolver), device: device, verifier: verifier, reality: reality,
+            selfTest: selfTest,
         )
     }
 }

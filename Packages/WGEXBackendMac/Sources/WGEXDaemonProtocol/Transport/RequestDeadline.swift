@@ -16,6 +16,8 @@ public struct RequestDeadline: Sendable {
     public static func duration(for request: Request) -> Duration {
         switch request {
         case .hello: .seconds(10)
+        // The test's own budget (the daemon clamps it to 10...300), plus the stop a failed test performs.
+        case let .runSelfTest(seconds): .seconds(min(max(seconds, 10), 300) + 35)
         case .startIntent, .startCutover, .abortCutover, .stop, .stopCurrent, .performSecureInstall, .armOnDemand, .disarmOnDemand:
             .seconds(30)
         default: .seconds(5)

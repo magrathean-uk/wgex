@@ -299,6 +299,7 @@ private struct PortNATIPv6ControllerTests {
                 DaemonPorts(
                     engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
                     resolver: ports.resolver, device: ports.device, verifier: S.EngineVerifier(), reality: ports.reality,
+                    selfTest: UnavailableSelfTestProbes(),
                 )
             },
         )

@@ -36,6 +36,7 @@ package final class ControllerHarness: Sendable {
         secretsTransform: (@Sendable (any TunnelSecretStoring) -> any TunnelSecretStoring)? = nil,
         executableIdentity: DaemonExecutableIdentity? = nil,
         killSwitch: Bool = true,
+        selfTestProbes: (any SelfTestProbing)? = nil,
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
         directory = try StateDirectory(root: root)
@@ -53,7 +54,7 @@ package final class ControllerHarness: Sendable {
             resolver: ports,
             device: ports,
             verifier: ports,
-            reality: ports,
+            reality: ports, selfTest: selfTestProbes ?? UnavailableSelfTestProbes(),
         )
         let spy = ControllerSecretSpy(base: store, trace: trace)
         controller = TunnelController(
@@ -107,7 +108,7 @@ package final class ControllerHarness: Sendable {
             resolver: ports,
             device: ports,
             verifier: ports,
-            reality: ports,
+            reality: ports, selfTest: UnavailableSelfTestProbes(),
         )
         return TunnelController(
             registry: freshRegistry, secureInstall: secureInstall,
@@ -115,7 +116,8 @@ package final class ControllerHarness: Sendable {
             secrets: freshStore,
             ports: portsTransform?(seams) ?? seams,
             underlay: underlay,
-            clock: clock, steps: steps, operationClock: operationClock ?? clock, operationLog: operationLog, interfaces: interfaces, executableIdentity: executableIdentity,
+            clock: clock, steps: steps, operationClock: operationClock ?? clock, operationLog: operationLog, interfaces: interfaces,
+            executableIdentity: executableIdentity,
         )
     }
 

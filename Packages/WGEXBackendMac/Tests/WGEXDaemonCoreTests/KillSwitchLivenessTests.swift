@@ -178,7 +178,7 @@ private struct KillSwitchLivenessTests {
                 resolver: h.ports,
                 device: h.ports,
                 verifier: LivenessEngineVerifier(),
-                reality: h.ports,
+                reality: h.ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: .init(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"]),
             clock: h.clock,
@@ -257,7 +257,7 @@ private struct KillSwitchLivenessTests {
                 resolver: harness.ports,
                 device: harness.ports,
                 verifier: harness.ports,
-                reality: harness.ports,
+                reality: harness.ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: UnderlaySnapshot(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"]),
         )
@@ -298,6 +298,7 @@ private struct KillSwitchLivenessTests {
             ports: DaemonPorts(
                 engineFactory: harness.ports, routes: harness.ports, dns: harness.ports, policy: policy,
                 resolver: harness.ports, device: harness.ports, verifier: LivenessEngineVerifier(), reality: harness.ports,
+                selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: UnderlaySnapshot(v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["en0"]), clock: harness.clock,
         )

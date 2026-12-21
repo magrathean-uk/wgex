@@ -51,6 +51,9 @@ public enum AuthorisationTable {
         // peer is the owner, and a signed non-app peer outside the console session could otherwise keep renewing the lease
         // and so keep another user's cutover starts refused.
         .quiesceForUnregister: .ownerAndAppOrConsoleUser,
+        // Protocol 9: a failed test rolls back only the armed trial it was asked about (an abort of that trial), so it is authorised as the
+        // start that preceded it; the owner is the protection owner.
+        .runSelfTest: .ownerAndConsoleUserOrRoot,
     ]
 
     /// Decides a request.

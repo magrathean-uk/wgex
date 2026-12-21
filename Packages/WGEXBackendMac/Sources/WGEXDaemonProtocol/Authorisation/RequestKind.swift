@@ -58,4 +58,6 @@ public enum RequestKind: String, Codable, Sendable, Hashable, CaseIterable {
     case reportWiFiNetwork
     /// ``Request/quiesceForUnregister(seconds:)``.
     case quiesceForUnregister
+    /// ``Request/runSelfTest(deadlineSeconds:)``.
+    case runSelfTest
 }

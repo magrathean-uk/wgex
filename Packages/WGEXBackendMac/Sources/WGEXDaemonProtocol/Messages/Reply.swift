@@ -28,6 +28,8 @@ public enum Reply: Codable, Sendable, Hashable {
     case logs([RedactedLogLine])
     /// Diagnostics bundle.
     case diagnostics(DiagnosticsBundle)
+    /// The self-test's typed outcome per step (protocol 9).
+    case selfTestResult(SelfTestResult)
     /// Failure.
     case error(DaemonError)
 }

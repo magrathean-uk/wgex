@@ -334,6 +334,8 @@ Limits: envelope ≤ 256 KiB (as built; the 1 MiB figure of revision 2 was never
 
 On macOS the daemon evaluates on-demand rules (ADR-030 section 1); nothing in the system does it for a launch daemon (ADR-003), and the app never connects or disconnects for a rule. `OnDemandCompiler` (WGEXPolicy) compiles a profile's policy to ordered rules, a pure `OnDemandEvaluator` maps rules plus network context to connect, disconnect or hold, and `OnDemandCoordinator` (WGEXDaemonCore) runs it on path changes and drives `TunnelController`. The SSID cannot be read by a launch daemon, so the app, which can hold Location authorisation, relays it: the daemon asks with `Event.wifiNetworkRequested` and the app answers with `Request.reportWiFiNetwork` (new policy `consoleUserApp`). Without SSID access an exclude list skips its disconnect rule, so the tunnel connects, and an include list holds the current state (ADR-030 section 4). Protocol 7 moves to 8 with `armOnDemand`, `disarmOnDemand` and `reportWiFiNetwork`; the implementation uses the admission fences, epoch and durable selection described in the ADR-030 structural addendum.
 
+Protocol 8 moves to 9 with `runSelfTest` (first-connect self-test, docs/design/migration.md section 4): the daemon probes the armed cutover trial's tunnel, bound to the trial id and the started generation, and a failed test ends only that trial through the normal rollback. Pairing stays exact-match.
+
 ## 6. Go engine and bridge (`Engine/go`)
 
 ### 6.1 Package layout

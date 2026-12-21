@@ -72,6 +72,12 @@ public enum Request: Codable, Sendable, Hashable {
     /// is refused for `seconds` (1 to 60) or until this daemon process ends. Never persisted. Additive case; the protocol
     /// stays at version 8 (an older daemon cannot decode it and answers `malformedMessage`).
     case quiesceForUnregister(seconds: Int)
+    /// Protocol 9: the first-connect self-test of the tunnel of an armed cutover trial (handshake, DNS, HTTPS HEAD or the
+    /// split-tunnel fallback). `deadlineSeconds` is clamped by the daemon to 10 through 300. The envelope must carry the trial
+    /// (``Envelope/onlyCutoverTrial``) and the tunnel's generation (``Envelope/expectedGeneration``); any other trial, or none,
+    /// is refused with ``DaemonError/cutoverTrialChanged`` and nothing runs. Answered once with ``Reply/selfTestResult(_:)``;
+    /// a failed test ends only that trial, as an abort.
+    case runSelfTest(deadlineSeconds: Int)
 
     /// The request's row in the authorisation table.
     public var kind: RequestKind {
@@ -107,6 +113,7 @@ public enum Request: Codable, Sendable, Hashable {
         case .disarmOnDemand: .disarmOnDemand
         case .reportWiFiNetwork: .reportWiFiNetwork
         case .quiesceForUnregister: .quiesceForUnregister
+        case .runSelfTest: .runSelfTest
         }
     }
 }

@@ -158,6 +158,7 @@ package actor RecordingClientTransport: XPCTransport {
     package var failuresRemaining = 0
     package var replyOverride: Reply?
     private var requestOverrides: [RequestKind: Reply] = [:]
+    private var queuedReplies: [RequestKind: [Reply]] = [:]
     package var secretsObserved = false
     package var lostCASReply: DaemonError?
 
@@ -191,6 +192,10 @@ package actor RecordingClientTransport: XPCTransport {
         let request = try Envelope.decode(envelope).body
         requests.append(request)
         secretsObserved = secretsObserved || !(secrets?.isEmpty ?? true)
+        if var queue = queuedReplies[request.kind], !queue.isEmpty {
+            let next = queue.removeFirst(); queuedReplies[request.kind] = queue
+            return try WireCodec.encode(next)
+        }
         if let reply = requestOverrides[request.kind] {
             return try WireCodec.encode(reply)
         }
@@ -219,6 +224,11 @@ package actor RecordingClientTransport: XPCTransport {
 
     package func loseNextCASReply(_ error: DaemonError) {
         lostCASReply = error
+    }
+
+    /// Replies served once each, in order, before the override of the kind applies.
+    package func queue(_ replies: [Reply], for kind: RequestKind) {
+        queuedReplies[kind] = replies
     }
 
     package func override(_ reply: Reply, for kind: RequestKind) {

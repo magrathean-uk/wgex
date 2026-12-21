@@ -397,7 +397,7 @@ package extension DaemonPorts {
     func gatingPolicy(_ gate: PolicyReadGate) -> DaemonPorts {
         DaemonPorts(
             engineFactory: engineFactory, routes: routes, dns: dns, policy: GatedPolicy(base: policy, gate: gate),
-            resolver: resolver, device: device, verifier: verifier, reality: reality,
+            resolver: resolver, device: device, verifier: verifier, reality: reality, selfTest: UnavailableSelfTestProbes(),
         )
     }
 
@@ -405,7 +405,7 @@ package extension DaemonPorts {
     func replacingEngineFactory(_ factory: any DaemonEngineCreating) -> DaemonPorts {
         DaemonPorts(
             engineFactory: factory, routes: routes, dns: dns, policy: policy,
-            resolver: resolver, device: device, verifier: verifier, reality: reality,
+            resolver: resolver, device: device, verifier: verifier, reality: reality, selfTest: UnavailableSelfTestProbes(),
         )
     }
 }

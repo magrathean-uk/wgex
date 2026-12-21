@@ -29,7 +29,7 @@ private struct Guest5CanaryRouteTests {
                 resolver: host.ports,
                 device: host.ports,
                 verifier: host.ports,
-                reality: host.ports,
+                reality: host.ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: .init(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"], interfaceV4Name: "en0", ipv4Router: "192.0.2.253"),
             clock: host.clock,

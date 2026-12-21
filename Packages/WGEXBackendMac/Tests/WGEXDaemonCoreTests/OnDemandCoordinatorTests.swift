@@ -166,7 +166,7 @@ private struct OnDemandCoordinatorTests {
         #expect(status.armedProfileID == rig.profile.id && status.activated && status.network == .ethernet)
         #expect(status.decision == .connect && status.ssid == .notRequired && status.evaluatedAtContinuous != nil)
         #expect(try await rig.armedInRegistry())
-        #expect(Envelope.currentProtocolVersion == 8)
+        #expect(Envelope.currentProtocolVersion == 9)
     }
 
     @Test

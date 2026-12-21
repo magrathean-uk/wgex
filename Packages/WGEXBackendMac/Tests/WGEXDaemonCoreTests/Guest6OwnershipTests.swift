@@ -157,7 +157,7 @@ private struct Guest6OwnershipTests {
             registry: host.registry, secureInstall: VerifiedSecureInstall(), journal: h.journal, secrets: host.store,
             ports: .init(
                 engineFactory: host.ports, routes: table, dns: host.ports, policy: host.ports, resolver: host.ports,
-                device: host.ports, verifier: host.ports, reality: host.ports,
+                device: host.ports, verifier: host.ports, reality: host.ports, selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: .init(
                 v4: interfaceChange ? 5 : 4, v6: nil, resolvers: [], interfaceNames: [interfaceChange ? "en1" : "en0"],

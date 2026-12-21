@@ -22,6 +22,7 @@ private struct CutoverStartupJournalTests {
             ports: DaemonPorts(
                 engineFactory: harness.ports, routes: harness.ports, dns: harness.ports, policy: harness.ports,
                 resolver: harness.ports, device: harness.ports, verifier: harness.ports, reality: harness.ports,
+                selfTest: UnavailableSelfTestProbes(),
             ),
             underlay: ControllerHarness.underlay, clock: harness.clock, operationClock: harness.clock,
         )

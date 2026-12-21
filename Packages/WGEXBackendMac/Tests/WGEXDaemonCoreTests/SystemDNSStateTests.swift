@@ -221,6 +221,7 @@ private struct SystemDNSStateTests {
             DaemonPorts(
                 engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
                 resolver: resolver, device: ports.device, verifier: PortNATStopTests.EngineVerifier(), reality: ports.reality,
+                selfTest: UnavailableSelfTestProbes(),
             )
         })
         await h.ports.setInterfaceName("utun4")
