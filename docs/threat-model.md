@@ -1,4 +1,6 @@
-# 04. Security and threat model
+# Security and threat model
+
+Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) ship. Apple TV is parked, Linux is paused, and only plain UDP transport exists. Parts of this model that mention carriers (REALITY, WebSocket, VLESS), pairing and Sparkle describe designs that do not ship; they are kept as the threat analysis for when they do.
 
 ## 1. Assets
 
@@ -48,25 +50,20 @@
 - Pairing (protocol v2 only, ADR-022): hybrid post-quantum HPKE (X-Wing: ML-KEM-768 with X25519) so a recorded pairing exchange stays confidential against a future quantum attacker; QR pins the TV key by digest, manual mode uses commit-then-reveal; in both modes the same six digits are compared and accepted on both devices before sealing; nonce commitments stop SAS steering; role-bound confirmations and a transcript-bound receipt; the version is pinned by the scan or the local manual choice, with no negotiation or fallback and v1 rejected; no session ID in Bonjour TXT; attempts counted after the SAS stage; one invitation per HPKE context; 15 s pre-authentication window; no system URL scheme; ≤ 64 KiB; 120 s lifetime. A lost receipt is an unknown outcome, never a resend.
 - Preshared keys: a new link gets a freshly generated 256-bit PSK by default and the guidance to set it on the server's peer; existing links, imports and paired copies keep their exact PSK state. A PSK adds protection for recorded WireGuard traffic only while it stays secret, so exports, configuration QR codes and paired copies carry the same custody as the private key.
 - Mac app validates the daemon's identity before sending secrets; shows explicit states for unapproved, missing, mismatched, downgraded and insecure-install.
-- No analytics, no crash SDK; network use limited to tunnel, pairing, Sparkle.
+- No analytics, no crash SDK; network use limited to the tunnel itself (pairing is not reachable while Apple TV is parked, and there is no update check).
 - Live Activity never shows a protection colour when stale; profile name hidden by default on the Lock Screen.
 - Pasteboard copies local-only with expiry; `SecretField` reveal-once (iPhone, iPad and TV).
 - Mac Edit sheet: the private and preshared key rows show fixed-length dots and reveal on click; a second click or Space hides the key again. A revealed key is read from the editor model, never copied into a field of its own; Paste replaces it only with a valid key. It hides on focus loss, when its window resigns key or is minimised, on sheet close, on app deactivation and when the key changes elsewhere, and it is never placed in an accessibility label or value while hidden. Edit as Text holds the configuration with its keys only while that view is open and drops it on return to the form, close, window resign and app deactivation; text dropped unparsed is announced.
 
 ### 3.4 Engine and transports
+- Only plain UDP ships; the carrier bullets below are design.
 - wireguard-go pinned and vendored; `govulncheck` in `just lint`; pin-bump checklist.
 - Carriers: utls pinned; fingerprints restricted to MLKEM-capable presets; REALITY failure surfaced once with backoff (no probing pattern); WebSocket/TLS validates the named certificate against system roots; no `insecure` option exists.
 - Framing validated; oversize frames dropped and counted; write deadlines; bounded queues.
 
 ## 4. Protection semantics (what the UI may claim)
 
-| Claim | macOS | iOS/iPadOS | tvOS |
-|---|---|---|---|
-| Protected | Routes, DNS key, pf connected policy verified, canary hit, engine up | NE settings applied; on-demand armed | NE settings applied; on-demand armed |
-| Blocked | pf connecting/error/lockdown verified and canary hit | Only lifecycle states measured as blocking by P4-13a with `includeAllNetworks` on | never claimed |
-| Unprotected | Disconnected, no lockdown; manual stop | Disconnected or manual stop | Disconnected |
-| Captive window | Routes and DNS withdrawn, narrowed pass-out, countdown | not available | not available |
-| Unknown | Verification failed, canary not hit, pf disabled, stock anchor missing, secure install pending | Settings pending | Settings pending |
+The table of claims per platform is in [protection semantics](protection-semantics.md), which is the single source.
 
 Known gaps shown in Settings → Protection: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; interim admin-to-root exposure before secure install.
 

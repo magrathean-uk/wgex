@@ -1,6 +1,8 @@
 # Architecture decision records
 
-All records are Accepted; ADR-030 was accepted after the M02 cross-vendor review.
+These records are a historical account of decisions taken from 25 October 2026. They are not rewritten when the product moves on; a note under a record's status says where it no longer matches `main`. For what ships today read [docs/overview.md](../overview.md) and [docs/support-matrix.md](../support-matrix.md). ADR-030 was accepted after the M02 cross-vendor review.
+
+Marked historical or partly historical: ADR-009, ADR-014, ADR-018, ADR-020, ADR-022 and ADR-029.
 
 - [ADR-001 Product, name, licence, trademark](ADR-001-product-name-licence-trademark.md)
 - [ADR-002 OS floors, architectures, toolchain](ADR-002-os-floors-architectures-toolchain.md)

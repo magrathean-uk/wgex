@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-10-25; amended 2026-12-05 (protocol version 2 replaces version 1)
 
+> Historical. The pairing library exists, but no shipping app has a sender and Apple TV is parked.
+
 **Decision.** LAN pairing has exactly one version, **version 2**, built on CryptoKit's hybrid post-quantum HPKE suite `XWingMLKEM768X25519_SHA256_AES_GCM_256` (X-Wing: ML-KEM-768 with X25519, HKDF-SHA256, AES-256-GCM) in base mode. There is no suite negotiation and no fallback: a v2 endpoint rejects any other version byte as `unsupportedVersion` before reading anything else, and a sender never retries with another version after an error, timeout or declined comparison. The version is pinned by the scanned QR or by the user choosing manual pairing on both devices; Bonjour (`_wgex-pair._tcp`, TXT `v=2`, no session ID) is an unauthenticated discovery hint only. Version 1 (Curve25519 HPKE, `wgex-pair://v1/...`) is removed from the product; two recorded v1 sessions are kept only as rejection fixtures (`Tests/Fixtures/pairing/v1/`).
 
 - **QR mode.** The TV shows `wgex-pair://v2/<lowercase UUID>/<base64url SHA-256>` (95 bytes): the digest covers a domain label, the version, the session ID and the TV's 1,216-byte X-Wing public key. The full key travels in the LAN Reveal, and the sender checks it against the scanned digest before any HPKE context exists.

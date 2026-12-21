@@ -1,6 +1,17 @@
-# 02. Architecture
+# Architecture
 
-This document is the contract implementers build against. Names are binding. Changes to this contract go through an ADR draft, never as a silent edit by an implementer. Revision 2 (25 October 2026) incorporates the five-lens adversarial review; the superseded revision-1 designs are noted where it helps a reader of the research.
+This document describes the structure of WGEX. Names are binding. Changes to this contract go through an ADR, never as a silent edit by an implementer. It began as the design contract of 25 October 2026 and has been corrected to match `main`.
+
+## Status of this document
+
+What `main` ships today:
+
+- **macOS**: app plus a root launch daemon (`WGEXDaemon`) that embeds the Go engine and owns the utun, routes, DNS and a `pf` kill switch. The kill switch is per tunnel and off by default.
+- **iPhone and iPad**: app plus a NetworkExtension packet tunnel provider (`PacketTunnelProvider`).
+- **Linux**: paused. `Engine/go/wgexd` holds the service contract and Linux helpers and `Engine/go/cmd/wgexctl` is the client, but no `package main` composes a daemon.
+- **Apple TV**: parked. The extension target exists and shares the provider source, but a release build of the app uses an unwired backend.
+
+Sections below that describe designs which do not ship are marked **Not shipped**: transports other than UDP (§8), the Apple TV pairing sender (§11) and the Sparkle update flow (§15). Where a section and the code differ, the code and [protection semantics](protection-semantics.md) are right. Decision records in `docs/adr/` are historical; see their [index](adr/README.md).
 
 ## 1. Component map
 
@@ -17,7 +28,7 @@ This document is the contract implementers build against. Names are binding. Cha
       macOS                          iOS / iPadOS                       tvOS
 ┌────────────────────┐        ┌────────────────────────┐        ┌────────────────────┐
 │ WGEX.app (user)    │        │ WGEX.app               │        │ WGEX.app           │
-│  SwiftUI, Sparkle  │        │  SwiftUI, Live Activity│        │  SwiftUI, focus UI │
+│  SwiftUI           │        │  SwiftUI, Live Activity│        │  SwiftUI, focus UI │
 │  MenuBarExtra      │        │  QR camera, pairing tx │        │  pairing rx, paste │
 │  Helpers/wgex CLI  │        └──────────┬─────────────┘        └──────────┬─────────┘
 └─────────┬──────────┘                   │ NETunnelProviderManager          │
@@ -114,8 +125,8 @@ public struct ProtectionPolicy: Codable, Sendable, Hashable {
 /// Daemon-global Mac settings, not per profile (XPC `setGlobalSettings`).
 public struct MacGlobalSettings: Codable, Sendable, Hashable {
     public var lockdown: Bool                     // ADR-009
-    public var allowLAN: Bool                     // default true
-    public var captiveWindowSeconds: Int          // default 300
+    public var allowLAN: Bool                     // default true; no longer read by the packet filter
+    public var captiveWindowSeconds: Int          // default 120
     public var notifications: Bool                // default true
 }
 
@@ -232,7 +243,7 @@ States: `Idle → Preparing → Configuring → Active ⇄ Reasserting → Stopp
 
 **Start contract** for `start(profileID, secrets)`:
 1. Validate the registered profile again (defence in depth) and store the secrets in the daemon secret store (ADR-008: intended-up secrets persist until explicit disconnect or removal, so a crashed daemon can recover without the app).
-2. pf → `connecting(resolvers: underlay resolvers, endpoints: [])`: block all, allow loopback, DHCP/NDP, LAN per global setting, and **root DNS to the underlay's resolvers only**.
+2. pf → `connecting(resolvers: underlay resolvers, endpoints: [])`: block all, allow loopback, DHCP/NDP (no LAN pass: a kill switch blocks the local network, see [protection semantics](protection-semantics.md)), and **root DNS to the underlay's resolvers only**.
 3. Resolve endpoints with the `UnderlayResolver` (§7.5): root sockets bound with `IP_BOUND_IF`/`IPV6_BOUND_IF` to the underlay, resolvers from `State:/Network/Service/<primary>/DNS`; last-known-good addresses from the journal are tried first and used as fallback. Candidates are ordered per RFC 8305 (IPv6 first only when the underlay has an IPv6 primary).
 4. pf → `connecting(resolvers, endpoints: all candidates)`.
 5. `EngineActor` create (`tun_kind = 2`, bind interfaces = underlay v4/v6 indexes), `setConfiguration` (first candidate per peer), `up`.
@@ -462,7 +473,7 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
 - Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor (P4-23) sends one datagram and checks the counter with `pfctl -a com.apple/wgex -vsr` at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
-Rule order (connected policy; `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
+Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
 
 ```
 pass quick on lo0 all
@@ -481,7 +492,7 @@ pass quick on <ulay> inet6 proto icmp6 from {fe80::/10, ::} to {fe80::/10, ff02:
 pass in quick on <ulay> inet6 proto icmp6 from <endpoint-ip6> icmp6-type 2                                 # packet too big, endpoint flow only
 pass in quick on <ulay> inet proto icmp from <endpoint-ip4> icmp-type unreach code needfrag
 block drop out quick on <ulay> to <wgex_tunnel_ranges>                                                      # table: AllowedIPs minus 0/0 and ::/0, tunnel DNS, interface addresses; prevents tunnel-bound traffic reaching the LAN while the tunnel is down
-pass quick on <ulay> from (<ulay>:network) to (<ulay>:network)                                              # allowLAN: this interface's own subnet only, plus:
+pass quick on <ulay> from (<ulay>:network) to (<ulay>:network)                         
 pass quick on <ulay> from any to {169.254.0.0/16, 224.0.0.0/24, 255.255.255.255, fe80::/10, ff02::/16}
 block drop quick all
 ```
@@ -513,7 +524,9 @@ The deployment floor is macOS 26.0 (ADR-002 amendment); iOS and tvOS remain 27.0
 
 The legacy `SecKeychainOpen` call remains isolated in the key-provider method under its deprecation annotation. It is not a 27-only API. macOS 26 runtime testing, including the pf and DNS matrix, runs in the Tahoe guest; the 27 matrix must be rerun before the owner cutover.
 
-## 8. Transport layer (phase 6)
+## 8. Transport layer (phase 6, **not shipped**)
+
+Only plain UDP exists (`TransportSpec.udp`). The relay carriers below are a design; the `relayTransports` flag is off by default and has no implementation behind it.
 
 ### 8.1 Profile schema
 
@@ -578,7 +591,9 @@ Import pipeline: `ImportSource` (`.file(URL, securityScoped)`, `.documentOpen(UR
 
 ZIP import permits at most 1,024 entries including ignored files and directories, 256 KiB per configuration entry, and 256 MiB each for compressed input and total advertised expanded data (`Packages/WGEXProfileStore/Sources/WGEXProfileStore/ZipArchiveReader.swift:10`, `Packages/WGEXCore/Sources/WGEXCore/Configuration/ConfigDiagnostic.swift:33`). Stored and deflate entries are supported (`Packages/WGEXProfileStore/Sources/WGEXProfileStore/ZipArchiveReader.swift:18`). On Mac, Export All Tunnels is available in the main window and File menu; it warns about keys before the save panel and writes flat `.conf` entries in a ZIP (`Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacStatusViews.swift:296`, `Apps/WGEXMac/WGEXMacApp.swift:37`, `Apps/WGEXMac/WGEXMacApp.swift:268`, `Apps/WGEXMac/MacAppModel+ExportAll.swift:12`, `Apps/WGEXMac/MacTunnelArchive.swift:9`, `Packages/WGEXUI/Sources/WGEXUI/Presentation/MacStrings+Export.swift:29`). The menu-bar Import Tunnels command opens the main window's importer (`Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacStatusViews.swift:112`, `Apps/WGEXMac/WGEXMacApp.swift:183`, `Apps/WGEXMac/MacAppModel+Import.swift:17`).
 
-## 11. Pairing (`WGEXPairing`)
+## 11. Pairing (`WGEXPairing`, **not shipped to users**)
+
+The library and its tests exist. Apple TV is parked, so no app reaches it.
 
 Protocol version 2 is the only LAN version (ADR-022). Hybrid post-quantum HPKE, suite `XWingMLKEM768X25519_SHA256_AES_GCM_256`, base mode. **QR mode**: the scanned code pins the TV's key by digest. **Manual mode** (no camera, or chosen on both devices): commit-then-reveal of the TV's key. Both modes compare the same six digits on both screens before anything secret is sent.
 
@@ -611,7 +626,7 @@ No shipping app offers a sender yet (the Mac action is removed; the iPhone sende
 
 ## 12. CLI (`wgex`)
 
-Embedded at `WGEX.app/Contents/Helpers/wgex` (identifier `<base>.cli`, embedded Info.plist via `CREATE_INFOPLIST_SECTION_IN_BINARY`). Commands: `status [--json]`, `up <profile>`, `down`, `profiles`, `lockdown on|off`, `captive open [minutes]|close`, `transport <profile> <id|auto>`, `logs [--follow]`, `diagnostics export <path>`, `downgrade --allow`, `doctor`. The CLI never reads the Keychain: `up` succeeds when the daemon holds the profile's secrets (intended-up or start-before-login); otherwise the daemon asks the console user's running app over `provideSecrets`, and if no app is running `up` exits 3 with `secretsUnavailable: open WGEX to connect`. Settings shows an `alias` line instead of creating a symlink under `/usr/local/bin`.
+Embedded at `WGEX.app/Contents/Helpers/wgex` (identifier `<base>.cli`, embedded Info.plist via `CREATE_INFOPLIST_SECTION_IN_BINARY`). Commands (`WGEXCLICore`): `status`, `doctor`, `up <profile>`, `down [profile]`, `on-demand <profile> on|off`, `boot-intent <profile> on|off`, `cutover start|confirm|abort|status` and `uninstall [--purge] [--yes]`; `--json` for machine output. The CLI never reads the Keychain: `up` succeeds when the daemon holds the profile's secrets (intended-up or start-before-login); otherwise the daemon asks the console user's running app over `provideSecrets`, and if no app is running `up` exits 3 with `secretsUnavailable: open WGEX to connect`.
 
 ## 13. Live Activity (iOS)
 
@@ -619,9 +634,11 @@ Embedded at `WGEX.app/Contents/Helpers/wgex` (identifier `<base>.cli`, embedded 
 
 ## 14. Diagnostics (`WGEXDiagnostics`)
 
-Categories: `app`, `daemon`, `provider`, `engine`, `routes`, `dns`, `pf`, `xpc`, `store`, `pairing`, `transport`, `policy`. Ring buffer per process (4096 lines × 512 bytes; long lines are split with a continuation marker so the redactor sees them whole). The diagnostics bundle format `wgex-diagnostics-<date>.zip` uses stored entries written by `WGEXDiagnostics` without external tools, with redacted ring buffers, system info, profile summaries without keys, pf anchor dump (Mac), route excerpt and DNS configuration read through SCDynamicStore. The Mac app no longer offers diagnostics bundle export (`Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacSettingsView.swift:98`). Redaction is exact-match first (every secret, UUID, SSID, profile name, endpoint host, WS path and SNI loaded from the store, including 12-character partial matches) and pattern second (base64 and base64url 42–44 chars with or without padding, 64-hex, UUIDs, IPv4/IPv6 literals and CIDR shorthand unless "include endpoints" is ticked). Daemon diagnostics and log subscriptions are filtered per uid (§5).
+Categories: `app`, `daemon`, `provider`, `engine`, `routes`, `dns`, `pf`, `xpc`, `store`, `pairing`, `transport`, `policy`. Ring buffer per process (4096 lines × 512 bytes; long lines are split with a continuation marker so the redactor sees them whole). The diagnostics bundle format `wgex-diagnostics-<date>.zip` uses stored entries written by `WGEXDiagnostics` without external tools, with redacted ring buffers, system info, profile summaries without keys, pf anchor dump (Mac), route excerpt and DNS configuration read through SCDynamicStore. The Mac app offers it as Export Diagnostics… on the Log page. Redaction is exact-match first (every secret, UUID, SSID, profile name, endpoint host, WS path and SNI loaded from the store, including 12-character partial matches) and pattern second (base64 and base64url 42–44 chars with or without padding, 64-hex, UUIDs, IPv4/IPv6 literals and CIDR shorthand unless "include endpoints" is ticked). Daemon diagnostics and log subscriptions are filtered per uid (§5).
 
-## 15. Update flow (macOS)
+## 15. Update flow (macOS, **not shipped**)
+
+WGEX has no update check and Sparkle is not linked. The steps below are the design the daemon's update hand-off (`DaemonUpdateHandoff`) was built for.
 
 1. Sparkle downloads and verifies (EdDSA + Developer ID), replaces `WGEX.app` atomically (root-owned after secure install; authorised installer), relaunches.
 2. New app `hello` → `protocolMismatch` or `versionMismatch`.

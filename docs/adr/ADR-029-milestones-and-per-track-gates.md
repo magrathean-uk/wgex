@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-10-25
 
+> Historical. The milestone plan is not the current roadmap; see [docs/overview.md](../overview.md).
+
 **Decision.** Phase gates are split by track so the NE track never waits for the VM lab and no gate waits for hardware a contributor may not have. Milestones: **M1 macOS** (daemon, routes, DNS, pf, menu bar extra, onboarding, the cutover runbook with a dead-man rollback `wgex cutover --confirm-within 10m` and the previous client left installed), **M2 iOS/iPadOS** (engine, provider, domain, direct WireGuard on iOS, minimal UI, development signing), **M3 v1.0**. The cutover runbook and dead-man rollback are exercised in the VM lab before any real machine uses them.
 
 

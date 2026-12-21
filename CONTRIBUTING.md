@@ -1,5 +1,21 @@
 # Contributing
 
+WGEX is free and open source so that anyone can check what it does. Builders use their own Apple accounts; the checks do not try to support every setup.
+
+## What the project is today
+
+The Mac app with its root launch daemon and optional `pf` kill switch, and the iPhone and iPad app with its NetworkExtension provider, ship. Linux is paused (a service contract and `wgexctl` exist, no daemon entry point) and Apple TV is parked. Read [docs/overview.md](docs/overview.md) and [docs/support-matrix.md](docs/support-matrix.md) first.
+
+Product rules a change must keep:
+
+- Standard WireGuard `.conf` only.
+- Hooks are off by default. On the Mac the choices are convert to a native setting or run anyway after consent; nothing runs a hook today.
+- No telemetry, accounts or update check.
+- English only, native platform controls only.
+- A new tunnel has its kill switch off.
+
+Docs describe what `main` ships. Check every claim against the code, and mark an ADR historical rather than rewriting it.
+
 ## Toolchain
 
 Toolchain minimum versions live in [`Toolchain.lock`](Toolchain.lock); newer is fine. Install the Homebrew tools
