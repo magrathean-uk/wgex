@@ -51,7 +51,11 @@
                 }
                 .background(MacDesign.pageBackground)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    MacMigrationNotices(model: model).padding(.horizontal, 24)
+                    VStack(spacing: 8) {
+                        MacRepairRows(model: model)
+                        MacMigrationNotices(model: model)
+                    }
+                    .padding(.horizontal, 24)
                 }
                 .toolbar(removing: .title)
                 .navigationTitle(model.showsSettings ? model.settingsTab.title : model.shownProfile?.name ?? MacStrings.appName)

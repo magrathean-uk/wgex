@@ -166,4 +166,15 @@ public nonisolated extension MacStrings {
     static let deleteProfileAction = "Delete Tunnel…"
     /// Copy used by the Mac profile and service workflow.
     static let quarantinedProfiles = "Some saved tunnels could not be read. They have been skipped; other tunnels remain available. Import valid configurations to restore them."
+    /// Name used for an interrupted save whose tunnel has no saved document.
+    static let repairUnnamedTunnel = "A tunnel that was being saved"
+    /// Row text for a save that was interrupted and could not be finished or undone yet.
+    static func repairRow(_ name: String) -> String {
+        "The last save of \u{201C}\(name)\u{201D} was interrupted and is not finished. WGEX keeps one complete saved version and never replaces a newer one."
+    }
+
+    static let repairRetry = "Retry"
+    static let repairRetrying = "Retrying…"
+    /// After a retry that did not clear the repair and gave no more specific reason.
+    static let repairStillPending = "The repair could not be completed yet. Try again."
 }
