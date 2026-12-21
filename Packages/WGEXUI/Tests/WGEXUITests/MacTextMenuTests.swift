@@ -127,6 +127,7 @@
 
         @Test func `active details use measured endpoint saved configuration and app rates`() throws {
             let model = try shell()
+            model.profiles[0].protection.killSwitch = true
             try model.receiveStatistics(sample(model, at: -2, received: 1000, sent: 100))
             try model.receiveStatistics(sample(model, at: 0, received: 3000, sent: 300))
             // Browsing another tunnel in the window must not steal the menu's active statistics.

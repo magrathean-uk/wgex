@@ -272,7 +272,7 @@
     }
 
     private extension MacImportFollowUpTests {
-        @Test func `open with on the trash screen leaves a not-read line and keeps the offer`() async throws {
+        @Test func `open with on the trash screen reads the file and offers both files together afterwards`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
@@ -281,12 +281,12 @@
             await model.confirmAllImports()?.value
             #expect(model.importSession.showsTrashScreen)
             model.openWith([late])
-            #expect(model.importSession.trashOffers.map(\.name) == ["a.conf"] && model.importReviews.isEmpty)
-            #expect(model.importSession.skipped.map(\.reason) == [ImportCopy.notReadWhileSaving])
-            // Outside a save and the trash screen it reads as before.
-            model.keepImportSources()
-            model.openWith([late])
+            // Read, not skipped: the review is up and nothing was moved or lost.
             #expect(model.importReviews.count == 1 && model.importSession.skipped.isEmpty)
+            #expect(model.importErrorMessage == nil && !model.importSession.showsTrashScreen)
+            await model.confirmAllImports()?.value
+            #expect(model.importSession.trashOffers.map(\.name).sorted() == ["a.conf", "b.conf"])
+            #expect(model.importSession.skipped.isEmpty)
         }
 
         @Test func `a pasted tunnel that replaces a file's tunnel marks that file`() throws {
