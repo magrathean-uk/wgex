@@ -58,11 +58,14 @@ build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild a
     -scheme "$scheme" \
     -configuration "$configuration" \
     -destination "$destination" \
+    -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
     -derivedDataPath "$(derived_data)" ${@+"$@"} 2>&1 |
     xcodebuild_filter "$label"
   codes=("${PIPESTATUS[@]}")
   set -e
   xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}" || return
+  # What Xcode resolved must still be the reviewed Package.resolved (Sparkle revision, no other remote package).
+  python3 -I -B Config/Scripts/verify-package-resolved.py --generated || return
   echo "build: $scheme -> $(derived_data)/Build/Products/$products"
   # The TV app has no About page, so it carries no WGEXEngineRevision.
   [[ "$scheme" == WGEX-TV ]] || assert_engine_revision "$(derived_data)/Build/Products/$products/WGEX.app"

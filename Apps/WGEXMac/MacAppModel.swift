@@ -63,6 +63,8 @@
         }
 
         @ObservationIgnored private let persistence: MacPersistence
+        /// Sparkle updates (ADR-020); inert in Debug and Lab builds and without a configured feed.
+        @ObservationIgnored internal let updates = MacUpdateController()
         #if DEBUG || WGEX_LAB_BUILD
             @ObservationIgnored private let fakeService: FakeServiceController?
         #endif
@@ -127,7 +129,7 @@
             uiWork = MacUIWork(shell: shell)
             installShellHooks()
             // After an uninstall nothing may write preferences or profiles back on the way out.
-            shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving() }
+            shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving(); self?.updates.discardForUninstall() }
         }
 
         /// Decides the launch kind from the launch Apple event at will-finish-launching, before any window is

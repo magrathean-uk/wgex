@@ -11,7 +11,7 @@ What `main` ships today:
 - **Linux**: paused. `Engine/go/wgexd` holds the service contract and Linux helpers and `Engine/go/cmd/wgexctl` is the client, but no `package main` composes a daemon.
 - **Apple TV**: parked. The extension target exists and shares the provider source, but a release build of the app uses an unwired backend.
 
-Sections below that describe designs which do not ship are marked **Not shipped**: transports other than UDP (§8), the Apple TV pairing sender (§11) and the Sparkle update flow (§15). Where a section and the code differ, the code and [protection semantics](protection-semantics.md) are right. Decision records in `docs/adr/` are historical; see their [index](adr/README.md).
+Sections below that describe designs which do not ship are marked **Not shipped**: transports other than UDP (§8), the Apple TV pairing sender (§11) and the Sparkle update flow (§15, prepared but unreleased). Where a section and the code differ, the code and [protection semantics](protection-semantics.md) are right. Decision records in `docs/adr/` are historical; see their [index](adr/README.md).
 
 ## 1. Component map
 
@@ -636,9 +636,9 @@ Embedded at `WGEX.app/Contents/Helpers/wgex` (identifier `<base>.cli`, embedded 
 
 Categories: `app`, `daemon`, `provider`, `engine`, `routes`, `dns`, `pf`, `xpc`, `store`, `pairing`, `transport`, `policy`. Ring buffer per process (4096 lines × 512 bytes; long lines are split with a continuation marker so the redactor sees them whole). The diagnostics bundle format `wgex-diagnostics-<date>.zip` uses stored entries written by `WGEXDiagnostics` without external tools, with redacted ring buffers, system info, profile summaries without keys, pf anchor dump (Mac), route excerpt and DNS configuration read through SCDynamicStore. The Mac app offers it as Export Diagnostics… on the Log page. Redaction is exact-match first (every secret, UUID, SSID, profile name, endpoint host, WS path and SNI loaded from the store, including 12-character partial matches) and pattern second (base64 and base64url 42–44 chars with or without padding, 64-hex, UUIDs, IPv4/IPv6 literals and CIDR shorthand unless "include endpoints" is ticked). Daemon diagnostics and log subscriptions are filtered per uid (§5).
 
-## 15. Update flow (macOS, **not shipped**)
+## 15. Update flow (macOS, **prepared, not released**)
 
-WGEX has no update check and Sparkle is not linked. The steps below are the design the daemon's update hand-off (`DaemonUpdateHandoff`) was built for.
+Sparkle 2.9.3 is linked in the Mac app and the install policy exists ([docs/updates.md](updates.md)), but no release is signed or published and no feed or key is configured, so no update is checked. A downloaded update installs only while no tunnel is active, connecting or in a trial, or when the user approves; the steps below then follow, with step 3 as the user's explicit "Update service" action.
 
 1. Sparkle downloads and verifies (EdDSA + Developer ID), replaces `WGEX.app` atomically (root-owned after secure install; authorised installer), relaunches.
 2. New app `hello` → `protocolMismatch` or `versionMismatch`.

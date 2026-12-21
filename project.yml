@@ -44,9 +44,10 @@ packages:
   WGEXTesting: { path: Packages/WGEXTesting }
   WGEXUITesting: { path: Packages/WGEXUITesting }
   CWGEXSysShim: { path: Packages/CWGEXSysShim }
-  # Sparkle (exactVersion 2.9.3, plan 03 §4) is added with its first use in
-  # phase 7 together with the Package.resolved verification (P0-23); adding it
-  # now would make every clean build fetch it from the network.
+  # Sparkle is pinned to the exact version in Toolchain.lock [sparkle]. The committed Config/Package.resolved holds the
+  # reviewed revision; gen.sh installs it into the generated project and Config/Scripts/verify-package-resolved.py
+  # fails when the version, the URL or the revision differ from the pin (P0-23). Only the Mac app links it (ADR-020).
+  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.9.3 }
 
 settingGroups:
   signing:
@@ -90,6 +91,7 @@ targets:
       - package: WGEXProfileStore
       - package: WGEXPairing
       - package: WGEXDiagnostics
+      - package: Sparkle
       # XcodeGen order-only package dependency plus config-scoped object linking (M1-01).
       - package: WGEXTesting
         link: false # Build-order dependency; appTesting links objects only in Debug/Lab.

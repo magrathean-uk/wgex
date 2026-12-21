@@ -8,7 +8,19 @@ WGEX_BUNDLE_ID_BASE[config=Lab] = com.magrathean.WGEXApp.dev
 // Config/Local.xcconfig (copy Config/Local.xcconfig.example); the include below
 // overrides this value.
 WGEX_TEAM = ABCDE12345
+// Sparkle updates for the Mac app (ADR-020, docs/updates.md). Placeholder defaults sit above the include so the git-ignored
+// Config/Local.xcconfig of the release machine can set the real appcast URL and EdDSA public key. The app starts the updater
+// only in a Release build whose feed is https and whose key is set, and not the placeholders below.
+// `//` would start an xcconfig comment, so URLs spell the second slash through $(WGEX_SLASH).
+WGEX_SLASH = /
+WGEX_SPARKLE_FEED_URL = https:/$(WGEX_SLASH)updates.example.invalid/wgex/appcast.xml
+WGEX_SPARKLE_PUBLIC_ED_KEY = REPLACE_WITH_BASE64_ED25519_PUBLIC_KEY
 #include? "Local.xcconfig"
+// Debug and Lab never check: these empty overrides come after the include so Local.xcconfig cannot enable them.
+WGEX_SPARKLE_FEED_URL[config=Debug] =
+WGEX_SPARKLE_FEED_URL[config=Lab] =
+WGEX_SPARKLE_PUBLIC_ED_KEY[config=Debug] =
+WGEX_SPARKLE_PUBLIC_ED_KEY[config=Lab] =
 WGEX_MAC_APP_GROUP = group.$(WGEX_BUNDLE_ID_BASE)
 
 // WGEX_ENGINE_REVISION comes from the git-ignored file that generate-build-identifiers.sh writes from Engine/go/go.mod.

@@ -9,3 +9,8 @@ WGEX_TEAM = ABCDE12345
 // provisioning profile for it.
 WGEX_OWN_MAC_LEAF = Apple Development: Example Developer (A1B2C3D4E5)
 WGEX_OWN_MAC_PROFILE = 00000000-0000-4000-8000-000000000000
+
+// Release machine only: the Sparkle appcast URL and the EdDSA public key (from Sparkle's generate_keys). Spell the second
+// slash of the URL as $(WGEX_SLASH), because `//` starts an xcconfig comment. Debug and Lab builds ignore both.
+// WGEX_SPARKLE_FEED_URL = https:/$(WGEX_SLASH)updates.example.org/wgex/appcast.xml
+// WGEX_SPARKLE_PUBLIC_ED_KEY = <base64 of the 32-byte public key>

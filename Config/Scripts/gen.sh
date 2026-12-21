@@ -17,6 +17,8 @@ rm -f WGEX.xcodeproj/wgex-inputs.sha256
 inputs_digest="$(project_inputs_digest)"
 xcodegen generate --spec project.yml --quiet
 echo "gen: generated WGEX.xcodeproj"
+# The reviewed Sparkle revision goes in before anything resolves packages (P0-23).
+python3 -I Config/Scripts/verify-package-resolved.py --install
 
 failed=0
 check() { # check <description> <condition-command...>
@@ -32,6 +34,7 @@ check() { # check <description> <condition-command...>
 
 no_swift5() { ! grep -qE 'SWIFT_VERSION = "?5' WGEX.xcodeproj/project.pbxproj; }
 check "no SWIFT_VERSION = 5.x in project.pbxproj" no_swift5
+# -showBuildSettings below resolves packages; the pins must still be the committed ones afterwards.
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/wgex-gen.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -73,6 +76,9 @@ for configuration in Debug Release Lab; do
   no_environment() { ! plutil -extract EnvironmentVariables xml1 -o /dev/null "$1" 2>/dev/null; }
   check "$configuration: preprocessed daemon plist has no EnvironmentVariables" no_environment "$plist"
 done
+
+check "Package.resolved pins Sparkle at the Toolchain.lock version and the reviewed revision" \
+  python3 -I Config/Scripts/verify-package-resolved.py --generated
 
 if ((failed)); then
   echo "gen: post-checks FAILED" >&2

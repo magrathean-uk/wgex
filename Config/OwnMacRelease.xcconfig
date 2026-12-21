@@ -8,3 +8,6 @@ WGEX_RESTRICTED_ENTITLEMENTS = YES
 TeamIdentifierPrefix = $(DEVELOPMENT_TEAM).
 WGEX_MAC_APP_GROUP = $(TeamIdentifierPrefix)$(WGEX_BUNDLE_ID_BASE)
 OTHER_CODE_SIGN_FLAGS = $(inherited) --timestamp=none
+// The own-Mac build is signed for this Mac only and never updates itself.
+WGEX_SPARKLE_FEED_URL =
+WGEX_SPARKLE_PUBLIC_ED_KEY =
