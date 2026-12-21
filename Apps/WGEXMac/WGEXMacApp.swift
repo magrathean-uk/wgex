@@ -141,7 +141,10 @@ private struct MacMainScene: View {
             model.presentInitialOnboarding()
         }
         .sheet(
-            isPresented: Binding(get: { model.shell.showsOnboarding }, set: { model.shell.showsOnboarding = $0 }),
+            // Esc is "Finish Later": the run stays resumable. Programmatic hand-overs (Choose Files…) do not come through here.
+            isPresented: Binding(get: { model.shell.showsOnboarding }, set: { shown in
+                if shown { model.shell.showsOnboarding = true } else { model.shell.finishSetupLater() }
+            }),
             onDismiss: model.setupSheetDismissed,
         ) {
             MacOnboardingSheet(model: model)
@@ -172,20 +175,30 @@ private struct MacMainScene: View {
 private struct MacOnboardingSheet: View {
     let model: MacAppModel
     var body: some View {
-        MacOnboardingView(model: model.shell, finished: {
-            model.shell.showsOnboarding = false
-            model.shell.routeWindow(.manageTunnels)
-        }, addProfile: {
-            model.leaveSetup(then: .chooseFile)
-        }, paste: {
-            model.leaveSetup(then: .paste)
-        }, createEmpty: {
-            model.leaveSetup(then: .createEmpty)
-        }, dropProfiles: { urls in
-            model.leaveSetup(then: .drop(urls)); return !urls.isEmpty
-        }, simulateApproval: model.simulateApproval)
-            .macSurfaceActivity { model.uiWork?.visibility($0, surface: "onboarding", measures: false) }
-            .task { await model.start() }
+        MacOnboardingView(
+            model: model.shell,
+            finished: {
+                model.shell.showsOnboarding = false
+                model.shell.routeWindow(.manageTunnels)
+            },
+            addProfile: {
+                model.leaveSetup(then: .chooseFile)
+            },
+            paste: {
+                model.leaveSetup(then: .paste)
+            },
+            createEmpty: {
+                model.leaveSetup(then: .createEmpty)
+            },
+            dropProfiles: { urls in
+                model.leaveSetup(then: .drop(urls)); return !urls.isEmpty
+            },
+            simulateApproval: model.simulateApproval,
+            chooseTunnelFiles: model.chooseMigrationFiles,
+            importTunnelFiles: model.importMigrationFiles,
+        )
+        .macSurfaceActivity { model.uiWork?.visibility($0, surface: "onboarding", measures: false) }
+        .task { await model.start() }
     }
 }
 
@@ -203,6 +216,7 @@ private struct MacImportScene: View {
                 _ = try model.confirmImport(profile, secrets: secrets, connect: connect, replacing: replacing)
             },
             confirmAll: { _ = model.confirmAllImports(only: $0) },
+            addOnly: model.setupImportHolds,
         )
     }
 }

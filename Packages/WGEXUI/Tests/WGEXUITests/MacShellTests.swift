@@ -124,10 +124,10 @@
             #expect(model.canAdvance)
             #expect(model.secureInstall != .verified)
             await model.advanceOnboarding()
-            #expect(model.onboardingStep == .addTunnel)
+            #expect(model.onboardingStep == .bringTunnels)
             #expect(model.preferences.onboardingComplete)
             #expect(!model.canAdvance)
-            await model.advanceOnboarding(); #expect(model.onboardingStep == .addTunnel)
+            await model.advanceOnboarding(); #expect(model.onboardingStep == .bringTunnels)
             #expect(service.calls == [.register, .openApproval])
             for step in MacOnboardingStep.allCases {
                 model.revisit(step); #expect(model.onboardingStep == step)

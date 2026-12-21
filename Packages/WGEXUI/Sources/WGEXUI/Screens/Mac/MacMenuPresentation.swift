@@ -44,7 +44,7 @@
     /// Plain menu rows, with stable identities so AppKit can update an open menu in place.
     public struct MacMenuPresentation {
         public enum Command: Equatable {
-            case tunnel(UUID), signIn, endSignIn, open, manage, importFile, about, quit
+            case tunnel(UUID), signIn, endSignIn, open, manage, importFile, about, quit, finishSetup
         }
 
         public struct Row: Equatable {
@@ -69,22 +69,8 @@
             let verdict = summary.verdict
             let unknown = verdict == .unknown || verdict == .stale
             let state = model.tunnelState.word(now: model.now)
-            rows.append(Row(id: "status", title: summary.title))
-            // M04-T34: an armed cutover trial is shown, so a row click is not mistaken for an ordinary disconnect.
-            if !unknown, case let .armed(deadline) = model.status.cutover {
-                rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline), help: MacStrings.menuCutoverTrialHelp))
-            }
+            headerRows(model, summary: summary)
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
-            if unknown {
-                rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
-                action("stateAction", MacStrings.menuOpenWGEX, .open)
-            } else if verdict == .blocked {
-                rows.append(Row(id: "reason", title: MacStrings.menuBlocked))
-                action("stateAction", MacStrings.menuSignIn, .signIn, enabled: available && model.showsCaptiveButton)
-            } else if verdict == .captiveWindow {
-                rows.append(Row(id: "reason", title: MacStrings.menuSignInOpen))
-                action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)
-            }
             divider("tunnels")
             // One owner: the tunnel the daemon reports as running owns the tick and every measurement. A tunnel being switched
             // to is only named on its own line, so it never shows the owner's counters or status.
@@ -124,12 +110,48 @@
                     rows.append(Row(id: Self.rowID(profile, "waiting"), title: MacStrings.menuWaiting, indentation: 1))
                 }
             }
+            // An official WireGuard tunnel, or its On-Demand, is on again while a WGEX tunnel is wanted: said here, no action. It
+            // sits after the tunnel rows so a look that finishes while the menu is open never moves a row under the cursor.
+            if !unknown { appendMigrationWarning(model) }
+            if model.migrationSetupUnfinished, !model.showsOnboarding {
+                rows.append(Row(
+                    id: "finishSetup", title: MigrationCopy.finishSetup, command: .finishSetup, enabled: true,
+                    help: MigrationCopy.finishSetupNotice,
+                ))
+            }
             divider("management")
             action("manage", MacStrings.manageTunnels, .manage)
             action("import", MacStrings.importTunnelsFromFile, .importFile)
             divider("app")
             action("about", MacStrings.aboutWGEX, .about)
             action("quit", MacStrings.quitWGEX, .quit)
+        }
+
+        private mutating func appendMigrationWarning(_ model: MacShellModel) {
+            guard let warning = model.migration.returnWarning else { return }
+            rows.append(Row(id: "migrationWarning", title: warning.menuTitle, help: warning.message))
+        }
+
+        /// The status line, an armed trial, and the one reason row with its action.
+        private mutating func headerRows(_ model: MacShellModel, summary: MacStatusSummary) {
+            let verdict = summary.verdict
+            let unknown = verdict == .unknown || verdict == .stale
+            rows.append(Row(id: "status", title: summary.title))
+            // M04-T34: an armed cutover trial is shown, so a row click is not mistaken for an ordinary disconnect.
+            if !unknown, case let .armed(deadline) = model.status.cutover {
+                rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline), help: MacStrings.menuCutoverTrialHelp))
+            }
+            let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
+            if unknown {
+                rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
+                action("stateAction", MacStrings.menuOpenWGEX, .open)
+            } else if verdict == .blocked {
+                rows.append(Row(id: "reason", title: MacStrings.menuBlocked))
+                action("stateAction", MacStrings.menuSignIn, .signIn, enabled: available && model.showsCaptiveButton)
+            } else if verdict == .captiveWindow {
+                rows.append(Row(id: "reason", title: MacStrings.menuSignInOpen))
+                action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)
+            }
         }
 
         /// Detail rows belong to one tunnel: their identity says which, so an item never moves between tunnels' groups.

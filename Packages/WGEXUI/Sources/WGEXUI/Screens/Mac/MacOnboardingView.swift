@@ -4,17 +4,20 @@
     import SwiftUI
     import WGEXCore
 
-    /// First-run setup (SPEC 7): three sheets on the main window with three progress dots. Welcome; Allow WGEX in the
-    /// Background, whose Continue waits for macOS to report the service running; Add a Tunnel, the SPEC 6.1 content with
-    /// "Not Now". Install checks, start-up and protection choices live on their own pages, not here.
+    /// First-run setup (SPEC 7): sheets on the main window with progress dots. Welcome; Allow WGEX in the Background, whose
+    /// Continue waits for macOS to report the service running; then the guided migration off the official WireGuard app
+    /// (bring tunnels, turn WireGuard off, one kill-switch choice, in `MacOnboardingView+Migration.swift`); a skipped import
+    /// ends on Add a Tunnel, the SPEC 6.1 content with "Not Now". Install checks and start-up live on their own pages.
     public struct MacOnboardingView: View {
-        @Bindable private var model: MacShellModel
-        private let finished: () -> Void
+        @Bindable package var model: MacShellModel
+        package let finished: () -> Void
         private let addProfile: () -> Void
         private let paste: () -> Void
         private let createEmpty: () -> Void
         private let dropProfiles: ([URL]) -> Bool
         private let simulateApproval: () -> Void
+        package let chooseTunnelFiles: () -> Void
+        package let importTunnelFiles: ([URL]) -> Bool
 
         /// `finished` is "Not Now"; the step 3 rows and a dropped file leave setup and run the window's own Add actions.
         public init(
@@ -25,7 +28,10 @@
             createEmpty: @escaping () -> Void = {},
             dropProfiles: @escaping ([URL]) -> Bool = { _ in false },
             simulateApproval: @escaping () -> Void = {},
+            chooseTunnelFiles: @escaping () -> Void = {},
+            importTunnelFiles: @escaping ([URL]) -> Bool = { _ in false },
         ) {
+            self.chooseTunnelFiles = chooseTunnelFiles; self.importTunnelFiles = importTunnelFiles
             self.paste = paste; self.createEmpty = createEmpty; self.dropProfiles = dropProfiles
             self.model = model; self.finished = finished; self.addProfile = addProfile; self.simulateApproval = simulateApproval
         }
@@ -34,10 +40,13 @@
             let step = model.onboardingStep
             VStack(alignment: .leading, spacing: 14) {
                 Text(step.title).font(MacDesign.heading).lineLimit(1)
-                // One builder per step: the migration steps add a case here and a function below, nothing else.
+                // One builder per step; the migration steps are in `MacOnboardingView+Migration.swift`.
                 switch step {
                 case .welcome: welcomeStep(step)
                 case .backgroundService: serviceStep(step)
+                case .bringTunnels: bringTunnelsStep(step)
+                case .turnOffWireGuard: turnOffWireGuardStep(step)
+                case .killSwitch: killSwitchStep(step)
                 case .addTunnel: addTunnelStep()
                 }
                 // Feedback sits in the flow above the footer, never over the buttons.
@@ -49,9 +58,16 @@
             .padding(20).frame(width: 520, alignment: .leading)
             .background(MacDesign.pageBackground)
             .dropDestination(for: URL.self) { urls, _ in
-                guard model.onboardingStep == .addTunnel, !urls.isEmpty else { return false }
-                return dropProfiles(urls)
+                guard !urls.isEmpty else { return false }
+                switch model.onboardingStep {
+                case .addTunnel: return dropProfiles(urls)
+                case .bringTunnels: return importTunnelFiles(urls)
+                case .welcome, .backgroundService, .turnOffWireGuard, .killSwitch: return false
+                }
             }
+            .task(id: step) { await model.enteredOnboardingStep(step) }
+            // The window's close button takes the sheet with it while the flag is still set: that is "Finish Later" too.
+            .onDisappear { if model.migrationRunActive, model.showsOnboarding { model.finishSetupLater() } }
             .accessibilityElement(children: .contain)
             .wgexAX(.onboarding, "surface", label: step.title)
         }
@@ -86,12 +102,12 @@
             }
         }
 
-        private func message(_ step: MacOnboardingStep) -> some View {
+        package func message(_ step: MacOnboardingStep) -> some View {
             Text(step.message).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                 .fixedSize(horizontal: false, vertical: true)
         }
 
-        private func footer(@ViewBuilder _ buttons: () -> some View) -> some View {
+        package func footer(@ViewBuilder _ buttons: () -> some View) -> some View {
             HStack(spacing: 8) {
                 progressDots
                 Spacer(minLength: 12)
@@ -101,14 +117,15 @@
         }
 
         /// Display only: the filled dot is the current step.
-        private var progressDots: some View {
-            HStack(spacing: 6) {
-                ForEach(MacOnboardingStep.ordered) { step in
+        package var progressDots: some View {
+            let path = MacOnboardingStep.path(imported: model.migration.importedCount > 0)
+            return HStack(spacing: 6) {
+                ForEach(path) { step in
                     Circle().fill(step == model.onboardingStep ? MacDesign.label : MacDesign.label3).frame(width: 7, height: 7)
                 }
             }
             .accessibilityElement(children: .ignore)
-            .wgexAX(.onboarding, "step", label: model.onboardingStep.progressLabel)
+            .wgexAX(.onboarding, "step", label: model.onboardingStep.progressLabel(in: path))
         }
 
         private var continueButton: some View {

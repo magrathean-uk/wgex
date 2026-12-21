@@ -209,7 +209,7 @@
             await relaunched.applicationActivated()
             relaunched.shell.revisit(.backgroundService)
             await relaunched.shell.advanceOnboarding()
-            #expect(relaunched.shell.onboardingStep == .addTunnel)
+            #expect(relaunched.shell.onboardingStep == .bringTunnels)
             #expect(try await MacPersistence(container: root, simulated: true).load().onboardingComplete)
         }
 

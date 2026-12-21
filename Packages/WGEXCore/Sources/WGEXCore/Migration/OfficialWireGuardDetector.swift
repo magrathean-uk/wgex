@@ -11,11 +11,19 @@ public enum OfficialWireGuardIdentity {
     public static let iosAppBundleID = "com.wireguard.ios"
     public static let iosProviderBundleID = "com.wireguard.ios.network-extension"
 
-    /// Exact match on the list's `(com.wireguard.macos)` or the show block's `NEProviderBundleIdentifier`. Either one
-    /// is enough, so a half-read service is still treated as official. A prefix match would also catch look-alikes.
+    /// Exact match on the list's `(com.wireguard.macos)`, the list's `[VPN:com.wireguard.macos]` tag, or the show block's
+    /// `NEProviderBundleIdentifier`. Any one is enough, so a half-read service is still treated as official. A prefix match
+    /// would also catch look-alikes.
     public static func isOfficialMac(_ service: NCService) -> Bool {
         service.kind == .vpn
-            && (service.appBundleID == macAppBundleID || service.providerBundleID == macProviderBundleID)
+            && (service.appBundleID == macAppBundleID || service.listTag == macAppBundleID
+                || service.providerBundleID == macProviderBundleID)
+    }
+
+    /// A VPN service no signal names: no app id, no list tag and no provider id (its `--nc show` failed or carried none). It
+    /// may be the official app, so it is never read as "another vendor" or ignored.
+    public static func isUnidentifiedVPN(_ service: NCService) -> Bool {
+        service.kind == .vpn && service.appBundleID == nil && service.listTag == nil && service.providerBundleID == nil
     }
 }
 
@@ -25,8 +33,9 @@ public enum OfficialWireGuardVerdict: Sendable, Hashable {
     case tunnelActive
     /// No tunnel is up, but an official tunnel has on-demand armed and would re-connect on a network change.
     case onDemandArmed
-    /// An official tunnel exists, is down, and its on-demand state could not be read; or the list had lines this parser
-    /// did not understand. The flow must fall back to the user's confirmation and must not report "clear".
+    /// An official tunnel exists, is down, and its on-demand state could not be read; a VPN service's owner could not be
+    /// identified; or the list had lines this parser did not understand. The flow must fall back to the user's confirmation and must not
+    /// report "clear".
     case unverified
     /// No official tunnel is up, none is armed, and the evidence was complete.
     case clear
@@ -40,6 +49,14 @@ public struct MigrationVPNScan: Sendable, Hashable {
     public var unverifiedOfficial: [NCService]
     /// Connected or connecting VPN services of other vendors, for "another VPN reappeared" warnings.
     public var otherActiveVPNs: [NCService]
+
+    public init(
+        verdict: OfficialWireGuardVerdict, activeOfficial: [NCService] = [], armedOfficial: [NCService] = [],
+        unverifiedOfficial: [NCService] = [], otherActiveVPNs: [NCService] = [],
+    ) {
+        self.verdict = verdict; self.activeOfficial = activeOfficial; self.armedOfficial = armedOfficial
+        self.unverifiedOfficial = unverifiedOfficial; self.otherActiveVPNs = otherActiveVPNs
+    }
 }
 
 public enum OfficialWireGuardDetector {
@@ -53,6 +70,8 @@ public enum OfficialWireGuardDetector {
                 if service.state.mayBeActive { active.append(service) }
                 else if service.onDemand == .armed { armed.append(service) }
                 else if service.onDemand == .unknown { unverified.append(service) }
+            } else if OfficialWireGuardIdentity.isUnidentifiedVPN(service), service.state != .invalid {
+                unverified.append(service)
             } else if service.state == .connected || service.state == .connecting, !ignored(service, ignoredBundleIDs) {
                 others.append(service)
             }

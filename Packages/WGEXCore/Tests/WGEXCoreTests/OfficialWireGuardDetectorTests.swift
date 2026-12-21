@@ -7,7 +7,7 @@ private struct OfficialWireGuardDetectorTests {
     private func scan(
         _ fixture: String, show: [String: String] = [:], ignoring: Set<String> = [],
     ) throws -> MigrationVPNScan {
-        var list = ScutilNCParser.parseList(try ScutilFixture.text(fixture))
+        var list = try ScutilNCParser.parseList(ScutilFixture.text(fixture))
         list.services = list.services.map { $0.applying(show: show[$0.name]) }
         return OfficialWireGuardDetector.scan(list, ignoredBundleIDs: ignoring)
     }
@@ -55,7 +55,8 @@ private struct OfficialWireGuardDetectorTests {
     @Test
     func `no official service is clear, but an unparsed list is not`() throws {
         #expect(try scan("nc-list-empty").verdict == .clear)
-        #expect(try scan("nc-list-unexpected-format", show: ["home-full": ScutilFixture.text("nc-show-ondemand-off")]).verdict == .unverified)
+        #expect(try scan("nc-list-unexpected-format", show: ["home-full": ScutilFixture.text("nc-show-ondemand-off")])
+            .verdict == .unverified)
     }
 
     @Test
@@ -75,19 +76,52 @@ private struct OfficialWireGuardDetectorTests {
     }
 
     @Test
-    func `either the list app id or the show provider id identifies the official app`() {
+    func `the list app id, the list tag or the show provider id identifies the official app`() {
         let provider = OfficialWireGuardIdentity.macProviderBundleID
         let appOnly = NCService(id: "x", name: "a", kind: .vpn, isEnabled: true, state: .disconnected, appBundleID: "com.wireguard.macos")
         let providerOnly = NCService(id: "y", name: "b", kind: .vpn, isEnabled: true, state: .disconnected, providerBundleID: provider)
-        let neither = NCService(id: "z", name: "c", kind: .vpn, isEnabled: true, state: .disconnected, listTag: "com.wireguard.macos")
+        let tagOnly = NCService(id: "z", name: "c", kind: .vpn, isEnabled: true, state: .disconnected, listTag: "com.wireguard.macos")
         #expect(OfficialWireGuardIdentity.isOfficialMac(appOnly))
         #expect(OfficialWireGuardIdentity.isOfficialMac(providerOnly))
-        #expect(!OfficialWireGuardIdentity.isOfficialMac(neither))
+        #expect(OfficialWireGuardIdentity.isOfficialMac(tagOnly)) // lead decision N1: the list tag is an identity signal too
     }
 
     @Test
     func `identity constants are the official ids`() {
         #expect(OfficialWireGuardIdentity.macAppBundleID == "com.wireguard.macos")
         #expect(OfficialWireGuardIdentity.macProviderBundleID == "com.wireguard.macos.network-extension")
+    }
+
+    private func service(
+        _ state: NCConnectionState, app: String? = nil, tag: String? = nil, provider: String? = nil, kind: NCService.Kind = .vpn,
+    ) -> NCService {
+        NCService(
+            id: UUID().uuidString, name: "svc", kind: kind, isEnabled: true, state: state,
+            appBundleID: app, listTag: tag, providerBundleID: provider, onDemand: .off,
+        )
+    }
+
+    @Test
+    func `the list tag alone names the official app`() {
+        let tagged = service(.connected, tag: "com.wireguard.macos")
+        #expect(OfficialWireGuardIdentity.isOfficialMac(tagged))
+        #expect(!OfficialWireGuardIdentity.isOfficialMac(service(.connected, tag: "com.wireguard.macos.lookalike")))
+        let result = OfficialWireGuardDetector.scan(NCList(services: [tagged], unrecognisedLineCount: 0))
+        #expect(result.verdict == .tunnelActive)
+    }
+
+    @Test
+    func `a VPN no signal names is unverified, never another vendor and never clear`() {
+        for state in [NCConnectionState.connected, .connecting, .disconnected] {
+            let result = OfficialWireGuardDetector.scan(NCList(services: [service(state)], unrecognisedLineCount: 0))
+            #expect(result.verdict == .unverified, "\(state)")
+            #expect(result.otherActiveVPNs.isEmpty)
+            #expect(result.unverifiedOfficial.count == 1)
+        }
+        // Named by another vendor, or not a VPN-kind service: identified, so not in doubt.
+        let other = service(.connected, app: "com.example.othervpn")
+        #expect(OfficialWireGuardDetector.scan(NCList(services: [other], unrecognisedLineCount: 0)).verdict == .clear)
+        let ipsec = service(.connected, kind: .ipsec)
+        #expect(OfficialWireGuardDetector.scan(NCList(services: [ipsec], unrecognisedLineCount: 0)).verdict == .clear)
     }
 }

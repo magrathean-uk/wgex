@@ -89,6 +89,12 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         initialPrivateKey = privateKey; initialPresharedKeys = presharedKeys
     }
 
+    /// The tunnel this editor opened on (a fresh id for a new one). Lets the app tell whether an edit of that tunnel is open.
+    public var profileID: UUID { sourceProfile.id }
+
+    /// The kill switch the editor opened with. The app compares it with the saved profile before the editor's own save.
+    public var openedKillSwitch: Bool { sourceProfile.protection.killSwitch }
+
     public var description: String {
         "ProfileEditorModel(<redacted>)"
     }

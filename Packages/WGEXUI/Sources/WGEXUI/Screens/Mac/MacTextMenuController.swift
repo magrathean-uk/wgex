@@ -166,6 +166,7 @@
                             case .importFile: addProfile()
                             case .about: model.routeWindow(.about); openWindow()
                             case .manage, .open: model.routeWindow(.manageTunnels); openWindow()
+                            case .finishSetup: model.routeWindow(.setup); openWindow()
                             default: openWindow()
                             }
                         }.disabled(!row.enabled)

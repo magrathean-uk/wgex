@@ -25,6 +25,10 @@
             guard item == nil else { return }
             let controller = MacTextMenuController(model: model.shell, visibility: { [weak model] visible in
                 model?.uiWork?.visibility(visible, surface: "menu")
+                // Opening the menu is one of the two moments WGEX looks for an official WireGuard tunnel coming back.
+                if visible, let shell = model?.shell {
+                    Task { await shell.menuOpened() }
+                }
             }, perform: { [weak self] in self?.perform($0) })
             self.controller = controller
             // The menu, the window and deletion all ask through this before ending an armed cutover trial (M04-T34).
@@ -64,6 +68,9 @@
             switch command {
             case let .tunnel(id): Task { await model.shell.toggleMenuTunnel(id) }
             case .manage, .open: showMain()
+            case .finishSetup:
+                model.requestWindow(.setup)
+                activate()
             case .importFile:
                 showMain()
                 model.chooseImportFile()

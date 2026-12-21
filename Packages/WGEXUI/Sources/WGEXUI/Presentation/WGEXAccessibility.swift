@@ -28,7 +28,7 @@ public nonisolated enum WGEXAccessibility {
     /// Every identifier used by the Mac UI and shared editor controls: the base list minus the identifiers M07-T04, T05 and
     /// T06 retire, plus the ones they and M08-T03 add (`WGEXAccessibility+TunnelSheets|AppPages|Setup|Exclusions.swift`).
     public static let catalogue: [Entry] = baseCatalogue.filter { !retired.contains($0.id) } + tunnelSheetsEntries + appPagesEntries +
-        setupEntries + exclusionsEntries
+        setupEntries + exclusionsEntries + migrationEntries
 
     private static let retired = tunnelSheetsRetired.union(appPagesRetired).union(setupRetired)
 

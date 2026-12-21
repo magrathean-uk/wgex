@@ -20,6 +20,8 @@
         private let keepFiles: () -> Void
         private let confirm: (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void
         private let confirmAll: ([ImportReviewModel]) -> Void
+        /// Setup's migration import: the final buttons only add (nothing connects before the turn-off check).
+        private let addOnly: Bool
         @State private var selection = MacImportSelection()
 
         /// No review shows Add a Tunnel; one review shows Review Tunnel; several show the ticked list, whose Add button passes
@@ -39,7 +41,9 @@
             keepFiles: @escaping () -> Void = {},
             confirm: @escaping (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void = { _, _, _, _ in },
             confirmAll: @escaping ([ImportReviewModel]) -> Void = { _ in },
+            addOnly: Bool = false,
         ) {
+            self.addOnly = addOnly
             self.reviews = reviews.isEmpty ? review.map { [$0] } ?? [] : reviews
             self.chooseFile = chooseFile; self.paste = paste; self.createEmpty = createEmpty; self.cancel = cancel
             self.dropProfiles = dropProfiles; self.saving = saving; self.errorMessage = errorMessage
@@ -128,7 +132,7 @@
                 HStack {
                     cancelButton
                     Spacer()
-                    let actions = MacImportAction.actions(for: review)
+                    let actions = MacImportAction.actions(for: review, addOnly: addOnly)
                     if let plain = actions.plain {
                         Button(plain) { accept(review, activate: false) }
                             .wgexControl(.importReview, "importLabel", label: plain)
@@ -477,10 +481,14 @@
             }
         }
 
-        public static func actions(for review: ImportReviewModel) -> Actions {
+        /// `addOnly` is setup's migration import: the only way to finish is the plain save, which never connects.
+        public static func actions(for review: ImportReviewModel, addOnly: Bool = false) -> Actions {
             guard let name = review.replacementName else {
+                if addOnly { return Actions(plain: nil, primary: MacStrings.add, activates: false) }
                 return Actions(plain: MacStrings.add, primary: MacStrings.addAndActivate, activates: true)
             }
+            // Setup's import offers Replace only, even for a running tunnel: no "Replace and Restart" during the migration.
+            if addOnly { return Actions(plain: nil, primary: MacStrings.replaceAction(name), activates: false) }
             if review.replacementRestartsTunnel {
                 return Actions(plain: nil, primary: MacStrings.replaceAndRestartAction(name), activates: false)
             }
