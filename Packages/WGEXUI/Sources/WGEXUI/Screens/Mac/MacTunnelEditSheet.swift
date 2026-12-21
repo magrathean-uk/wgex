@@ -112,8 +112,10 @@
             let issues = model.diagnostics
             let nameIsEmpty = model.draft.name.isEmpty
             let texts = { (atRow: Bool) in
-                Set(issues.filter { $0.fields.contains(where: MacFieldCaptions.isShownAtRow) == atRow }
-                    .map { MacTunnelProblems.text($0.diagnostic, nameIsEmpty: nameIsEmpty) })
+                Set(
+                    issues.filter { $0.fields.contains(where: MacFieldCaptions.isShownAtRow) == atRow }
+                        .map { MacTunnelProblems.text($0.diagnostic, nameIsEmpty: nameIsEmpty) },
+                )
             }
             return Set(lines).intersection(texts(true).subtracting(texts(false)))
         }

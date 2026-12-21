@@ -199,7 +199,7 @@ private struct HookServiceTests {
     }
 
     @Test
-    func `a hook naming a file that does not exist yet is judged by the folders above it`() async throws {
+    func `a hook naming a file that does not exist yet is judged by the folders above it`() {
         let table: [String: HookPathMetadata] = [
             "/": .init(owner: 0, mode: 0o755), "/private": .init(owner: 0, mode: 0o755), "/private/tmp": .init(owner: 0, mode: 0o1777),
             "/tmp": .init(owner: 0, mode: 0o755), "/Users": .init(owner: 0, mode: 0o755), "/Users/x": .init(owner: 501, mode: 0o755),
@@ -229,7 +229,13 @@ private struct HookServiceTests {
         }
         let shell = Flipping()
         let safety = HookPathSafety(
-            inspect: { $0 == "/opt/second" ? .init(owner: shell.tampered.withLock { $0 } ? 501 : 0, mode: 0o755) : $0 == "/opt" || $0 == "/" ? .init(owner: 0, mode: 0o755) : nil },
+            inspect: {
+                $0 == "/opt/second" ? .init(owner: shell.tampered.withLock { $0 } ? 501 : 0, mode: 0o755) : $0 == "/opt" || $0 == "/" ?
+                    .init(
+                        owner: 0,
+                        mode: 0o755,
+                    ) : nil
+            },
             resolve: { $0 },
         )
         let hooks = HookService(store: store, shell: shell, paths: safety)

@@ -51,3 +51,22 @@ public struct EditorSaveUnconfirmed: EditorSaveMessage, Equatable {
         self.message = message
     }
 }
+
+/// Save-stage reporting and the discard check: moved out of the model body unchanged.
+public extension ProfileEditorModel {
+    /// The owner reports that the saved edit is now being applied to a running tunnel.
+    func noteApplying() {
+        if saveStage == .saving {
+            saveStage = .applying
+        }
+    }
+
+    static func failureText(_ error: any Error) -> String {
+        (error as? any EditorSaveMessage)?.message ?? MacStrings.theProfileCouldNotBeSavedCheck
+    }
+
+    func requestDiscard() -> Bool {
+        showsDiscardConfirmation = isDirty
+        return !isDirty
+    }
+}

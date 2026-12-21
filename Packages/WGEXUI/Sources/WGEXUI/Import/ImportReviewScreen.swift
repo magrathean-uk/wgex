@@ -113,7 +113,7 @@ public struct ImportReviewScreen: View {
             outcomes.contains(.retained) ? EditorStrings.hookRetainedNotRun : nil,
             outcomes.contains(.removedKeyMaterial) ? EditorStrings.hookRemovedKeyMaterial : nil,
             outcomes.contains(.removedEmpty) ? EditorStrings.hookRemovedEmpty : nil,
-        ].compactMap { $0 }
+        ].compactMap(\.self)
     }
 
     /// The same facts as the Mac review: destination, peers, addresses, routes and DNS.

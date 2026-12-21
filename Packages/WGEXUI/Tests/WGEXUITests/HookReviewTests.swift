@@ -25,7 +25,8 @@ private struct HookReviewTests {
     @Test func `the import review shows the exact hook lines and converts only what a setting replaces`() throws {
         let review = try ImportReviewModel(parsed: parsed())
         #expect(review.hooks.map(\.text) == [
-            "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down",
+            "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -i %i -j ACCEPT",
+            "/usr/local/bin/notify --down",
         ])
         #expect(review.hooks[1].classification.tool == "iptables")
         review.convertHooks()

@@ -76,7 +76,7 @@ public struct MacDaemonComposition: Sendable {
     public func secureInstallStatus() async throws -> SecureInstallState {
         try checkGuard()
         let report = try await client.secureInstallStatus()
-        if report.state == .verified, (try? await client.statusTelemetry().uninstall).map({ $0.completed && !$0.relaunched }) == true {
+        if report.state == .verified, await (try? client.statusTelemetry().uninstall).map({ $0.completed && !$0.relaunched }) == true {
             return .needsAttention(.serviceNotVerified)
         }
         return Self.installState(report)
@@ -87,13 +87,12 @@ public struct MacDaemonComposition: Sendable {
         let initial = try await client.secureInstallStatus()
         // Ownership, ACL, mode and wrapping-key faults are repairable; never raise an admin prompt for a
         // bundle outside /Applications or one whose identity the daemon rejected.
-        let repairable: Bool
-        if case let .needsAttention(reason) = initial.state {
-            repairable = [.notRootOwned, .bundleWritable, .aclWritable, .wrappingKeyUnavailable, .wrappingKeyRepairFailed].contains(reason)
+        let repairable: Bool = if case let .needsAttention(reason) = initial.state {
+            [.notRootOwned, .bundleWritable, .aclWritable, .wrappingKeyUnavailable, .wrappingKeyRepairFailed].contains(reason)
         } else if initial.state == .verified {
-            repairable = (try? await client.statusTelemetry().uninstall).map({ $0.completed && !$0.relaunched }) == true
+            await (try? client.statusTelemetry().uninstall).map { $0.completed && !$0.relaunched } == true
         } else {
-            repairable = false
+            false
         }
         guard repairable else { return Self.installState(initial) }
         // The grant stays alive until the daemon has verified the external form and replied.

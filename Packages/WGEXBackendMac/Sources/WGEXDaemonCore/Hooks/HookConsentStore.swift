@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import Synchronization
 import WGEXCore
@@ -15,7 +16,7 @@ public struct HookConsentRecord: Codable, Sendable, Hashable {
         }
 
         /// See ``HookLine/hasUnsafeCharacters``.
-        var hasUnsafeCharacters: Bool {
+        internal var hasUnsafeCharacters: Bool {
             HookLine(phase: phase, text: text, classification: .init(category: .notConvertible)).hasUnsafeCharacters
         }
     }

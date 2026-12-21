@@ -12,15 +12,26 @@ private struct HookClassifierTests {
     }
 
     static let vectors: [Vector] = [
-        Vector(text: "resolvectl dns %i 10.77.0.1 10.77.0.53", category: .convertible, proposals: [.dnsServers(["10.77.0.1", "10.77.0.53"])]),
+        Vector(
+            text: "resolvectl dns %i 10.77.0.1 10.77.0.53",
+            category: .convertible,
+            proposals: [.dnsServers(["10.77.0.1", "10.77.0.53"])],
+        ),
         Vector(text: "resolvectl domain %i corp.example", category: .convertible, proposals: [.searchDomains(["corp.example"])]),
-        Vector(text: "echo \"nameserver 10.77.0.1\" | resolvconf -a %i -m 0 -x", category: .convertible, proposals: [.dnsServers(["10.77.0.1"])]),
+        Vector(
+            text: "echo \"nameserver 10.77.0.1\" | resolvconf -a %i -m 0 -x",
+            category: .convertible,
+            proposals: [.dnsServers(["10.77.0.1"])],
+        ),
         Vector(text: "networksetup -setdnsservers Wi-Fi 10.77.0.1", category: .convertible, proposals: [.dnsServers(["10.77.0.1"])]),
         Vector(text: "ip route add 10.88.0.0/16 dev %i", category: .convertible, proposals: [.route("10.88.0.0/16")]),
         Vector(text: "ip -6 route add fd77:88::/48 dev %i", category: .convertible, proposals: [.route("fd77:88::/48")]),
         Vector(text: "route add -net 10.88.0.0/16 -interface %i", category: .convertible, proposals: [.route("10.88.0.0/16")]),
-        Vector(text: "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i", category: .convertible,
-               proposals: [.dnsServers(["10.77.0.1"]), .route("10.88.0.0/16")]),
+        Vector(
+            text: "resolvectl dns %i 10.77.0.1; ip route add 10.88.0.0/16 dev %i",
+            category: .convertible,
+            proposals: [.dnsServers(["10.77.0.1"]), .route("10.88.0.0/16")],
+        ),
         Vector(text: "resolvconf -d %i", category: .convertible, proposals: []),
         Vector(text: "ip route del 10.88.0.0/16 dev %i", category: .convertible, proposals: []),
         Vector(text: "iptables -A FORWARD -i %i -j ACCEPT", category: .linuxOnly, proposals: [], tool: "iptables"),

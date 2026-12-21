@@ -364,6 +364,50 @@
             return status
         }
 
+        private func installReply(_ request: Request) throws -> Data {
+            switch request {
+            case .hello:
+                try WireCodec.encode(Reply.hello(.init(
+                    daemonVersion: "1",
+                    daemonBuild: 10,
+                    protocolVersion: Envelope.currentProtocolVersion,
+                    minimumClientBuild: 1,
+                )))
+            default:
+                try WireCodec.encode(Reply.secureInstall(.init(
+                    state: .verified,
+                    bundlePath: "/Applications/WGEX.app",
+                    isUnderApplications: true,
+                    bundleIdentity: .matched,
+                    daemonIdentity: .matched,
+                )))
+            }
+        }
+
+        private func startIntent(_ id: UUID) async throws -> Data {
+            if lateStart {
+                lateStartID = id
+                return try await withCheckedThrowingContinuation { start = $0; wakeWaiters() }
+            }
+            active = id
+            verifiedAt = Date(); verifiedAtContinuous = ShellClock.continuous
+            let event = try WireCodec.encode(Event.status(status(pending: true)))
+            // Install the reply gate before delivering the preparing event.
+            return try await withCheckedThrowingContinuation { continuation in
+                start = continuation; wakeWaiters()
+                Task { await callbacks?.event(event) }
+            }
+        }
+
+        private func stopCurrent() throws -> Data {
+            active = nil
+            try installation?.resume(returning: WireCodec.encode(Reply.profileRevision(1))); installation = nil
+            if !lateStart {
+                try start?.resume(returning: WireCodec.encode(Reply.error(.tunnel(.cancelled)))); start = nil
+            }
+            return try WireCodec.encode(Reply.ok)
+        }
+
         func send(_ envelope: Data, secrets _: Data?) async throws -> Data {
             let request = try Envelope.decode(envelope).body
             requests.append(request)
@@ -371,46 +415,14 @@
             case .prepareForUpdate:
                 await preparationObserver?()
                 return try WireCodec.encode(Reply.error(.notAuthorised(.adminRightRequired)))
-            case .hello:
-                return try WireCodec.encode(Reply.hello(.init(
-                    daemonVersion: "1",
-                    daemonBuild: 10,
-                    protocolVersion: Envelope.currentProtocolVersion,
-                    minimumClientBuild: 1,
-                )))
             case .status: return try WireCodec.encode(Reply.status(status()))
-            case .secureInstallStatus:
-                return try WireCodec.encode(Reply.secureInstall(.init(
-                    state: .verified,
-                    bundlePath: "/Applications/WGEX.app",
-                    isUnderApplications: true,
-                    bundleIdentity: .matched,
-                    daemonIdentity: .matched,
-                )))
+            case .hello, .secureInstallStatus: return try installReply(request)
             case .profileRevision: return try WireCodec.encode(Reply.profileRevision(nil))
             case .installProfileCAS where pausedInstall:
                 return try await withCheckedThrowingContinuation { installation = $0; wakeWaiters() }
             case .installProfileCAS: return try WireCodec.encode(Reply.profileRevision(1))
-            case let .startIntent(id, _, _):
-                if lateStart {
-                    lateStartID = id
-                    return try await withCheckedThrowingContinuation { start = $0; wakeWaiters() }
-                }
-                active = id
-                verifiedAt = Date(); verifiedAtContinuous = ShellClock.continuous
-                let event = try WireCodec.encode(Event.status(status(pending: true)))
-                // Install the reply gate before delivering the preparing event.
-                return try await withCheckedThrowingContinuation { continuation in
-                    start = continuation; wakeWaiters()
-                    Task { await callbacks?.event(event) }
-                }
-            case .stopCurrent:
-                active = nil
-                try installation?.resume(returning: WireCodec.encode(Reply.profileRevision(1))); installation = nil
-                if !lateStart {
-                    try start?.resume(returning: WireCodec.encode(Reply.error(.tunnel(.cancelled)))); start = nil
-                }
-                return try WireCodec.encode(Reply.ok)
+            case let .startIntent(id, _, _): return try await startIntent(id)
+            case .stopCurrent: return try stopCurrent()
             case .stop:
                 active = nil
                 return try WireCodec.encode(Reply.ok)

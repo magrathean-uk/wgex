@@ -9,7 +9,8 @@
     // MARK: - Editor and export
 
     /// A protection save was asked while a connect, switch or restart is in flight; it waits.
-    struct ProtectionSaveDeferred: Error {}
+    // swiftformat:disable:next redundantInternal
+    internal struct ProtectionSaveDeferred: Error {}
 
     public extension MacAppModel {
         /// Create Empty Tunnel (SPEC 6.1, DEC-088): the editor opens on a new tunnel with a generated key pair, as the official
@@ -265,12 +266,7 @@
                             try await self.shell.installRunningEdit(saved)
                         }
                     }
-                    if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
-                        shell.profiles[index] = saved
-                    } else {
-                        shell.profiles.append(saved)
-                    }
-                    shell.selectByAction(saved.id)
+                    storeImported(saved)
                     if let reviewed {
                         await applyImportHookChoice(reviewed, to: saved)
                         importDidAdd(reviewed, as: saved.name, id: saved.id)
@@ -278,9 +274,7 @@
                     if !importReviews.isEmpty {
                         importReviews.removeFirst()
                     }
-                    for review in importReviews {
-                        review.existingProfiles = shell.profiles
-                    }
+                    refreshReviewedProfiles()
                     if importReviews.isEmpty, !offerTrashForAddedSources() {
                         importing = false
                     }
@@ -294,6 +288,23 @@
                     reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
                     shell.reportError(error)
                 }
+            }
+        }
+
+        /// A saved import replaces its row in the list or is appended, and becomes the selection.
+        private func storeImported(_ saved: TunnelProfile) {
+            if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
+                shell.profiles[index] = saved
+            } else {
+                shell.profiles.append(saved)
+            }
+            shell.selectByAction(saved.id)
+        }
+
+        /// Every open review compares against the current list of tunnels.
+        private func refreshReviewedProfiles() {
+            for review in importReviews {
+                review.existingProfiles = shell.profiles
             }
         }
 
@@ -338,12 +349,7 @@
                     do {
                         let secrets = try pack.secrets()
                         let saved = try await repository.save(profile, secrets: secrets, previous: nil)
-                        if let index = shell.profiles.firstIndex(where: { $0.id == saved.id }) {
-                            shell.profiles[index] = saved
-                        } else {
-                            shell.profiles.append(saved)
-                        }
-                        shell.selectByAction(saved.id)
+                        storeImported(saved)
                         await applyImportHookChoice(review, to: saved)
                         importDidAdd(review, as: saved.name, id: saved.id)
                         importReviews.removeAll { $0 === review }
@@ -353,9 +359,7 @@
                         shell.reportError(error)
                     }
                 }
-                for review in importReviews {
-                    review.existingProfiles = shell.profiles
-                }
+                refreshReviewedProfiles()
                 // Only reviews with errors or unticked ones left: the list named them and they are not added.
                 if !importReviews.contains(where: { review in review.canImport && chosen.contains { $0 === review } }) {
                     // The unticked and blocked ones go with the sheet; nothing added since the save began is touched.

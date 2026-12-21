@@ -5,7 +5,7 @@ import WGEXCore
 
 /// One route description for the import review, the editor and the tunnel page (#32), and the daemon's exclusion report
 /// on the tunnel page (#11).
-struct RouteSummaryTests {
+private struct RouteSummaryTests {
     private func summary(_ ranges: [String], blocked: Bool = false, tableOff: Bool = false) throws -> String {
         try RouteSummary.text(
             allowedIPs: ranges.map { try IPAddressRange($0) }, installsNoRoutes: tableOff, ipv6Blocked: blocked,
