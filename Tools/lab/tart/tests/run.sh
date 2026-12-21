@@ -448,7 +448,7 @@ stage="$work/guest-stage"
 mkdir -p "$stage"
 cp "$base"/guest/*.sh "$base"/guest/*.pl "$base"/capture/*.sh "$stage/"
 for case in 'asu.sh|true' 'seed-tcc.sh|/bin/sh' 'gap-actions.sh|none' 'verdict-actions.sh|none' 'wrapping-key.sh|' \
-  "pfctl-capture.sh|$work/pfctl-out" 'provision.sh|' 'start-capture.sh|en0 audit' 'stop-capture.sh|'; do
+  "pfctl-capture.sh|$work/pfctl-out" 'smoke-launch.sh|1' 'provision.sh|' 'start-capture.sh|en0 audit' 'stop-capture.sh|'; do
   IFS='|' read -r script args <<<"$case"
   read -r -a argv <<<"$args"
   for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do

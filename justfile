@@ -120,6 +120,11 @@ test target="all":
     bash Config/Scripts/test.sh {{target}}
     @if [ "{{target}}" = mac ]; then bash -c 'source Config/Scripts/lib.sh && cd "$WGEX_ROOT" && configure_caches && echo "test: compiling the Mac previews (WGEXUITesting)" && swift build -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path Packages/WGEXUITesting --scratch-path "$(build_root)/spm/shared" --cache-path "$(dependency_cache)/swiftpm"'; fi
 
+# UI smoke test in the WGEX simulator: launch, onboarding, import, tunnel pages, relaunch. Only ios for now.
+smoke platform="ios":
+    @if [ "{{platform}}" != ios ]; then echo "smoke: only ios; the Mac smoke runs in the guest (Tools/lab/tart/guest/smoke-launch.sh)" >&2; exit 2; fi
+    bash Config/Scripts/test.sh smoke
+
 # Delete stale WGEX simulator devices: dry run unless --apply; manual, never part of check or check-full [M1-26]
 sim-prune *args:
     bash -c 'source Config/Scripts/lib.sh && simulator_prune "$@"' sim-prune {{args}}
