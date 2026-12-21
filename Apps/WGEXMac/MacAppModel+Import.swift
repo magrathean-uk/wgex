@@ -326,6 +326,8 @@
             importSession.addedNames.append(name)
             if setupImportHolds {
                 shell.recordMigrationImport(id: id, name: name)
+            } else {
+                shell.tunnelAddedOutsideMigration(id)
             }
             let sourceID = review.sourceID
             let index = sourceID.flatMap { id in importSession.sources.firstIndex { $0.id == id } }

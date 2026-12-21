@@ -49,13 +49,16 @@ public struct MigrationVPNScan: Sendable, Hashable {
     public var unverifiedOfficial: [NCService]
     /// Connected or connecting VPN services of other vendors, for "another VPN reappeared" warnings.
     public var otherActiveVPNs: [NCService]
+    /// Every official WireGuard tunnel the list shows, in list order and in any state: name and state only are meant to be
+    /// read (the settings of another app's tunnel are not readable). Used to account for what a migration left behind.
+    public var officialTunnels: [NCService]
 
     public init(
         verdict: OfficialWireGuardVerdict, activeOfficial: [NCService] = [], armedOfficial: [NCService] = [],
-        unverifiedOfficial: [NCService] = [], otherActiveVPNs: [NCService] = [],
+        unverifiedOfficial: [NCService] = [], otherActiveVPNs: [NCService] = [], officialTunnels: [NCService] = [],
     ) {
         self.verdict = verdict; self.activeOfficial = activeOfficial; self.armedOfficial = armedOfficial
-        self.unverifiedOfficial = unverifiedOfficial; self.otherActiveVPNs = otherActiveVPNs
+        self.unverifiedOfficial = unverifiedOfficial; self.otherActiveVPNs = otherActiveVPNs; self.officialTunnels = officialTunnels
     }
 }
 
@@ -65,8 +68,10 @@ public enum OfficialWireGuardDetector {
     ///   - ignoredBundleIDs: app or provider ids that are never reported as "other" (for example WGEX's own).
     public static func scan(_ list: NCList, ignoredBundleIDs: Set<String> = []) -> MigrationVPNScan {
         var active: [NCService] = [], armed: [NCService] = [], unverified: [NCService] = [], others: [NCService] = []
+        var official: [NCService] = []
         for service in list.services {
             if OfficialWireGuardIdentity.isOfficialMac(service) {
+                official.append(service)
                 if service.state.mayBeActive { active.append(service) }
                 else if service.onDemand == .armed { armed.append(service) }
                 else if service.onDemand == .unknown { unverified.append(service) }
@@ -82,7 +87,7 @@ public enum OfficialWireGuardDetector {
         else { .clear }
         return MigrationVPNScan(
             verdict: verdict, activeOfficial: active, armedOfficial: armed,
-            unverifiedOfficial: unverified, otherActiveVPNs: others,
+            unverifiedOfficial: unverified, otherActiveVPNs: others, officialTunnels: official,
         )
     }
 

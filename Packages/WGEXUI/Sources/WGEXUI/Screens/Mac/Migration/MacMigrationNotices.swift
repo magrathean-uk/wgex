@@ -13,6 +13,7 @@
         /// Whether any notice shows. The inset above the page exists only then: an empty row costs no space.
         package var showsAny: Bool {
             model.migration.returnWarning != nil || model.migration.selfTestFailure != nil || model.killSwitchNotApplied
+                || model.migration.killSwitchOfferID != nil
                 || model.preferences.migration.suggestionPending || showsFinishSetup
         }
 
@@ -39,8 +40,9 @@
                 if let warning = migration.returnWarning {
                     notice(warning.message, check: true) { migration.dismissReturnWarning() }
                 }
+                if migration.killSwitchOfferID != nil { killSwitchOffer }
                 if let failure = migration.selfTestFailure {
-                    notice(failure) { migration.selfTestFailure = nil }
+                    notice(failure, opensWireGuard: migration.wireGuardInstalled()) { migration.selfTestFailure = nil }
                 }
                 if model.killSwitchNotApplied {
                     notice(MigrationCopy.killSwitchNotApplied) { model.dismissKillSwitchNotApplied() }
@@ -52,11 +54,43 @@
             .padding(.top, showsAny ? 8 : 0)
         }
 
-        private func notice(_ text: String, check: Bool = false, dismiss: @escaping () -> Void) -> some View {
+        /// The one switch, off by default, with the same warning as setup. Done keeps whatever the switch shows.
+        private var killSwitchOffer: some View {
+            @Bindable var migration = model.migration
+            return GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(MigrationCopy.killSwitchOfferTitle).font(.headline)
+                    Text(MigrationCopy.killSwitchOfferMessage)
+                    Toggle(MigrationCopy.killSwitchToggle, isOn: $migration.killSwitchOfferChoice)
+                        .wgexControl(.main, "killSwitchOffer", label: MigrationCopy.killSwitchToggle)
+                    if let warning = ProtectionWarnings.killSwitchTurnedOn(platform: .mac) {
+                        Text(warning).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    }
+                    Text(MigrationCopy.killSwitchTiming).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    HStack {
+                        Spacer()
+                        Button(MigrationCopy.killSwitchOfferDone) { model.finishKillSwitchOffer() }
+                            .wgexControl(.main, "killSwitchOfferDone", label: MigrationCopy.killSwitchOfferDone)
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .contain)
+            .wgexAX(.main, "migrationNotice", label: MigrationCopy.killSwitchOfferTitle)
+        }
+
+        private func notice(
+            _ text: String, check: Bool = false, opensWireGuard: Bool = false, dismiss: @escaping () -> Void,
+        ) -> some View {
             GroupBox {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text(text).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)
+                    if opensWireGuard {
+                        Button(MigrationCopy.openWireGuard) { model.migration.openWireGuard() }
+                            .wgexControl(.main, "openWireGuard", label: MigrationCopy.openWireGuard)
+                    }
                     if check {
                         Button(MigrationCopy.checkAgain) { Task { await model.migration.refreshWatch() } }
                             .wgexControl(.main, "migrationCheckAgain", label: MigrationCopy.checkAgain)

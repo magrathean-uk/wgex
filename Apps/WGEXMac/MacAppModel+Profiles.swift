@@ -96,6 +96,7 @@
                 } else {
                     shell.profiles.append(saved)
                     shell.selectedProfileID = saved.id
+                    shell.tunnelAddedOutsideMigration(saved.id)
                 }
                 // An edit of the open tunnel keeps the window on it.
                 if shell.selectedProfileID == saved.id {

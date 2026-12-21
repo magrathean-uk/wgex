@@ -30,6 +30,12 @@
         /// The suggestion was shown and dismissed once; it never returns.
         public var suggestionDismissed = false
 
+        /// The one-time kill-switch choice has been made, in migration setup or with the first tunnel added outside it.
+        public var killSwitchOffered = false
+        /// Tunnels in `firstConnectIDs` that were not migrated: they wait for a handshake of their own, with no self-test (there
+        /// is no WireGuard setup to go back to) and no "remove the old setup" suggestion.
+        public var plainFirstConnectIDs: [UUID] = []
+
         public init() {}
 
         public init(from decoder: any Decoder) throws {
@@ -43,6 +49,8 @@
             killSwitchNotApplied = try values.decodeIfPresent(Bool.self, forKey: .killSwitchNotApplied) ?? false
             suggestionPending = try values.decodeIfPresent(Bool.self, forKey: .suggestionPending) ?? false
             suggestionDismissed = try values.decodeIfPresent(Bool.self, forKey: .suggestionDismissed) ?? false
+            killSwitchOffered = try values.decodeIfPresent(Bool.self, forKey: .killSwitchOffered) ?? false
+            plainFirstConnectIDs = try values.decodeIfPresent([UUID].self, forKey: .plainFirstConnectIDs) ?? []
         }
     }
 

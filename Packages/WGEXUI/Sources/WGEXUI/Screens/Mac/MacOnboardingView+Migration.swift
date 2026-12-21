@@ -25,6 +25,7 @@
             }
             .accessibilityElement(children: .combine)
             .wgexAX(.onboarding, "importedSummary", label: count > 0 ? MigrationCopy.imported(count) : MigrationCopy.nothingImportedYet)
+            reconciliationNotes
             footer {
                 if count == 0 {
                     Button(MigrationCopy.skip) { model.skipBringingTunnels() }
@@ -41,6 +42,24 @@
                 }
             }
             leaveRow
+        }
+
+        /// Every tunnel the official app lists, by name and state; once something is imported, "N found in WireGuard, M imported"
+        /// and the names left. Names only: WGEX cannot read another app's tunnel settings.
+        @ViewBuilder private var reconciliationNotes: some View {
+            if let reconciliation = model.migration.reconciliation {
+                let imported = model.migration.importedCount > 0
+                VStack(alignment: .leading, spacing: 2) {
+                    if imported { Text(reconciliation.summary) }
+                    note(reconciliation.listing)
+                    if imported, let missing = reconciliation.notImportedLine {
+                        note(missing)
+                        note(MigrationCopy.notImportedHint)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .wgexAX(.onboarding, "reconciliation", label: reconciliation.summary)
+            }
         }
 
         // MARK: Turn off WireGuard

@@ -19,17 +19,25 @@
             case onDemandArmed([String])
         }
 
-        /// A warning that an official WireGuard tunnel, or its On-Demand, is active again.
+        /// A warning that an official WireGuard tunnel, or its On-Demand, is active again, or that another VPN is on. Either
+        /// part or both; equal warnings are the same warning, which is what a dismissal covers.
         public struct ReturnWarning: Equatable {
             public var names: [String]
             public var tunnelIsOn: Bool
+            /// Other vendors' VPNs that are connected or connecting.
+            public var otherVPNs: [String] = []
 
             public var message: String {
-                let list = MigrationNames.list(names)
-                return tunnelIsOn ? MigrationCopy.returnedActive(list) : MigrationCopy.returnedOnDemand(list)
+                var parts: [String] = []
+                if !names.isEmpty {
+                    let list = MigrationNames.list(names)
+                    parts.append(tunnelIsOn ? MigrationCopy.returnedActive(list) : MigrationCopy.returnedOnDemand(list))
+                }
+                if !otherVPNs.isEmpty { parts.append(MigrationCopy.returnedOtherVPN(MigrationNames.list(otherVPNs))) }
+                return parts.joined(separator: " ")
             }
 
-            public var menuTitle: String { MigrationCopy.menuWarningTitle }
+            public var menuTitle: String { names.isEmpty ? MigrationCopy.menuOtherVPNTitle : MigrationCopy.menuWarningTitle }
         }
 
         // MARK: Setup
@@ -52,6 +60,10 @@
         public private(set) var dismissedWarning: ReturnWarning?
         /// The self-test failed; the cause in words.
         public internal(set) var selfTestFailure: String?
+        /// The "keep the kill switch off or on" choice offered with a first tunnel added outside migration, and the tunnel it
+        /// is offered for. Nil while no offer is showing.
+        public internal(set) var killSwitchOfferID: UUID?
+        public var killSwitchOfferChoice = false
 
         /// Looks at the Mac's VPN services. The app installs the `scutil` scanner; the default sees nothing.
         @ObservationIgnored public var scan: () async -> MigrationScanResult = { .unavailable }
@@ -59,6 +71,10 @@
         @ObservationIgnored public var selfTest: any FirstConnectSelfTesting = NoOpFirstConnectSelfTest()
         /// Whether a WGEX tunnel is running, starting or set to start by itself; the shell installs it.
         @ObservationIgnored public var tunnelWanted: () -> Bool = { false }
+        /// Whether the official WireGuard app is installed, and a way to open it (never to start or stop its tunnel). The app
+        /// installs both; the defaults say "not installed", so no button shows.
+        @ObservationIgnored public var wireGuardInstalled: () -> Bool = { false }
+        @ObservationIgnored public var openWireGuard: () -> Void = {}
         /// A first-connect or kill-switch step is running (the self-test takes minutes once real): no second one starts.
         public internal(set) var workInProgress = false
         /// Tunnels whose kill-switch save failed in this app run; retried after a relaunch, not in a loop.
@@ -71,6 +87,12 @@
         // MARK: Import
 
         public var importedCount: Int { importedIDs.count }
+
+        /// Every official tunnel the last look saw, against what this run imported. Nil without a readable look.
+        public var reconciliation: MigrationReconciliation? {
+            guard case let .scanned(scan)? = lastScan else { return nil }
+            return MigrationReconciliation(scan: scan, importedNames: importedNames)
+        }
 
         public func recordImported(id: UUID, name: String) {
             guard !importedIDs.contains(id) else { return }
@@ -133,7 +155,7 @@
 
         // MARK: Watcher
 
-        /// One look, for the watcher: on app start and when the menu opens. No timer and no loop.
+        /// One look, for the watcher: on app start, when the menu opens, and when the network changes or the Mac wakes. No timer.
         public func refreshWatch() async {
             watchLook += 1
             let mine = watchLook
@@ -146,11 +168,13 @@
         /// A dismissal only covers the warning that was dismissed while it stays up. Once a look shows no warning, or another
         /// one, the next appearance of the first is new.
         private func clearStaleDismissal() {
+            // A look that could not be made says nothing about the state: a dismissal survives it.
+            if case .unavailable? = lastScan { return }
             if scanWarning != dismissedWarning { dismissedWarning = nil }
         }
 
-        /// Shown while an official WireGuard tunnel, or its On-Demand, is on and a WGEX tunnel is wanted. Dismissing hides
-        /// that exact warning; a different one (other tunnels, or On-Demand turning into a running tunnel) shows again.
+        /// Shown while an official WireGuard tunnel, its On-Demand, or another vendor's VPN is on and a WGEX tunnel is wanted.
+        /// Dismissing hides that exact warning; a different one (other tunnels, or On-Demand turning into a running tunnel) shows again.
         public var returnWarning: ReturnWarning? {
             guard tunnelWanted(), let warning = scanWarning else { return nil }
             return warning == dismissedWarning ? nil : warning
@@ -159,9 +183,14 @@
         /// What the last look says, whatever the user dismissed and whether or not a WGEX tunnel is wanted.
         private var scanWarning: ReturnWarning? {
             guard case let .scanned(scan)? = lastScan else { return nil }
-            if !scan.activeOfficial.isEmpty { return ReturnWarning(names: scan.activeOfficial.map(\.name), tunnelIsOn: true) }
-            if !scan.armedOfficial.isEmpty { return ReturnWarning(names: scan.armedOfficial.map(\.name), tunnelIsOn: false) }
-            return nil
+            let others = scan.otherActiveVPNs.map(\.name)
+            if !scan.activeOfficial.isEmpty {
+                return ReturnWarning(names: scan.activeOfficial.map(\.name), tunnelIsOn: true, otherVPNs: others)
+            }
+            if !scan.armedOfficial.isEmpty {
+                return ReturnWarning(names: scan.armedOfficial.map(\.name), tunnelIsOn: false, otherVPNs: others)
+            }
+            return others.isEmpty ? nil : ReturnWarning(names: [], tunnelIsOn: false, otherVPNs: others)
         }
 
         public func dismissReturnWarning() {

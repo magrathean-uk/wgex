@@ -168,6 +168,7 @@
             }
             preferences.migration.suggestionPending = false
             preferences.migration.killSwitchNotApplied = false
+            preferences.migration.killSwitchOffered = true
             migration.selfTestFailure = nil
             migration.applyAttempted = []
             closeMigrationRun()
@@ -219,7 +220,7 @@
 
         /// While no real self-test exists (`.notRun`), the tunnel's own handshake stands in for it.
         private func firstConnectProven(_ id: UUID) -> Bool {
-            migration.selfTest.performsTest || handshakeSinceStart(id)
+            (migration.selfTest.performsTest && !preferences.migration.plainFirstConnectIDs.contains(id)) || handshakeSinceStart(id)
         }
 
         /// The tunnel that just came up, while its first connection after migration is still to be handled.
@@ -247,7 +248,9 @@
             guard preferences.migration.firstConnectIDs.contains(id), !migration.workInProgress else { return }
             migration.workInProgress = true
             defer { migration.workInProgress = false }
-            let outcome = await migration.selfTest.run(profileID: id)
+            // A tunnel that did not come from the migration has no WireGuard to go back to: no self-test, just its own handshake.
+            let plain = preferences.migration.plainFirstConnectIDs.contains(id)
+            let outcome = plain ? .notRun : await migration.selfTest.run(profileID: id)
             switch outcome {
             case let .failed(reason):
                 migration.selfTestFailure = MigrationCopy.selfTestFailed(reason)
@@ -261,7 +264,8 @@
             // Otherwise nothing is applied and the tunnel keeps waiting for its first connection.
             guard connectionSettled(id), outcome == .passed || handshakeSinceStart(id) else { return }
             preferences.migration.firstConnectIDs.removeAll { $0 == id }
-            if !preferences.migration.suggestionDismissed {
+            preferences.migration.plainFirstConnectIDs.removeAll { $0 == id }
+            if !plain, !preferences.migration.suggestionDismissed {
                 preferences.migration.suggestionPending = true
             }
             if preferences.migration.killSwitchPending.contains(id) {
@@ -290,10 +294,32 @@
         }
 
         /// A setup step came on screen. "Turn off WireGuard" looks on every arrival, also a resume, and never reuses an earlier look; the
-        /// button looks again.
+        /// button looks again. "Bring your WireGuard tunnels" looks once so it can list what WireGuard has.
         func enteredOnboardingStep(_ step: MacOnboardingStep) async {
-            guard step == .turnOffWireGuard else { return }
-            await migration.checkWireGuard()
+            switch step {
+            case .turnOffWireGuard: await migration.checkWireGuard()
+            case .bringTunnels: await migration.refreshWatch()
+            case .welcome, .backgroundService, .killSwitch, .addTunnel: break
+            }
+        }
+
+        /// The network changed or the Mac woke while a tunnel runs: one look at the VPN services, unless setup is open (it has
+        /// its own check). The reason comes from the status the engine already reports; WGEX adds no monitor of its own.
+        func networkOrWakeObserved() async {
+            guard !showsOnboarding else { return }
+            await migration.refreshWatch()
+        }
+
+        /// The reassertion the engine is reporting for the running tunnel, when it is a network change or a wake. Each new
+        /// reassertion is a new value, so an observer of this fires once per event.
+        var watchTrigger: WatchTrigger? {
+            guard case let .reasserting(generation, reason) = status.phase, reason == .pathChanged || reason == .wake else { return nil }
+            return WatchTrigger(generation: generation, reason: reason)
+        }
+
+        struct WatchTrigger: Equatable, Sendable {
+            package var generation: Generation
+            package var reason: ReassertReason
         }
 
         /// Runs when the menu opens: one look at the Mac's VPN services, never a timer.
