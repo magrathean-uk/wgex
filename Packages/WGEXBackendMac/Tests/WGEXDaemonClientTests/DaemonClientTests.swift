@@ -103,6 +103,23 @@ private struct DaemonClientTests {
         await client.disconnect()
     }
 
+    /// After a daemon restart the daemon can fetch secrets only over the app's live connection, so the app must be back
+    /// within seconds, not after a 30 s backoff (about a minute of `secretsUnavailable` seen on a real VM).
+    @Test
+    func `reconnect after a restart never waits longer than five seconds`() async throws {
+        let clock = AdvancingClock()
+        let (_, _, transport, client) = clientFixture(clock: clock.clock)
+        _ = try await client.connect()
+        var connections = await client.connectionStates().makeAsyncIterator()
+        #expect(await connections.next() == .connected(daemonBuild: 10))
+        await transport.failConnections(6)
+        await transport.interrupt()
+        while await connections.next() != .connected(daemonBuild: 10) {}
+        #expect(clock.delays.count == 7)
+        #expect(clock.delays.allSatisfy { $0 <= .seconds(5) })
+        await client.disconnect()
+    }
+
     @Test
     func `install strips Keychain references and caches daemon revisions across clients`() async throws {
         let (service, dispatcher, transport, client) = clientFixture()

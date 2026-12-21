@@ -190,6 +190,7 @@ public nonisolated extension MacStrings {
         hostGuardTitle, hostGuardConsequence, hostGuardAction,
         unsupportedTitle, unsupportedConsequence, unsupportedAction,
         protocolMismatchTitle, protocolMismatchConsequence, protocolMismatchAction,
+        appTooOldTitle, appTooOldConsequence, appTooOldAction,
         downgradeTitle, downgradeConsequence, downgradeAction,
         secureRequiredTitle, secureRequiredConsequence, secureRequiredAction,
         busyTitle, busyConsequence, busyAction,

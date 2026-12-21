@@ -96,6 +96,11 @@ extension DaemonClient {
         reconnectTask = Task { await self.reconnect() }
     }
 
+    /// Longest pause between reconnect attempts. The daemon asks the app for secrets only over a live, subscribed connection,
+    /// so after a daemon restart the first `up` works only once the app is back: a 30 s ceiling (1, 2, 4, 8, 16, 30 s, about a
+    /// minute in total) left `secretsUnavailable` for that long. A refused connection costs one local XPC attempt.
+    package static let reconnectCeiling = 5.0
+
     package func reconnect() async {
         defer {
             reconnectTask = nil
@@ -106,19 +111,20 @@ extension DaemonClient {
         var seconds = 1.0
         while !stopped, surfaceVisible, !Task.isCancelled {
             do {
-                try await clock.sleep(.seconds(min(30, seconds * max(0.8, min(1.2, jitter())))))
+                try await clock.sleep(.seconds(min(Self.reconnectCeiling, seconds * max(0.8, min(1.2, jitter())))))
                 guard !stopped, surfaceVisible, !Task.isCancelled else { return }
                 _ = try await connect()
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                if error as? DaemonClientError == .appTooOld { return }
                 if let error = error as? DaemonError {
                     switch error {
                     case .downgradeDetected, .unsupportedProtocolVersion, .unauthorised: return
                     default: break
                     }
                 }
-                seconds = min(30, seconds * 2)
+                seconds = min(Self.reconnectCeiling, seconds * 2)
             }
         }
     }

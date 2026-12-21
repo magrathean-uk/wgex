@@ -34,7 +34,8 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
     /// Stable copy rows shared by the shell and app-specific error adapters.
     public enum Kind: Sendable, CaseIterable {
         case configuration, missingProfile, secrets, service, permission, timeout, engine, cancelled, secureCancelled, hostGuard,
-             importSource, unsupported, protocolMismatch, downgrade, secureRequired, busy, activeProfile, document, store, unknown,
+             importSource, unsupported, protocolMismatch, downgrade, appTooOld, secureRequired, busy, activeProfile, document, store,
+             unknown,
              loginItem, fixtureUnavailable, deletionBlocked, serviceRecovering
         /// A different client accepted a newer profile revision.
         case revisionConflict
@@ -85,6 +86,7 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
                 MacStrings.protocolMismatchConsequence,
                 MacStrings.protocolMismatchAction,
             )
+        case .appTooOld: (MacStrings.appTooOldTitle, MacStrings.appTooOldConsequence, MacStrings.appTooOldAction)
         case .downgrade: (MacStrings.downgradeTitle, MacStrings.downgradeConsequence, MacStrings.downgradeAction)
         case .secureRequired: (MacStrings.secureRequiredTitle, MacStrings.secureRequiredConsequence, MacStrings.secureRequiredAction)
         case .busy: (MacStrings.busyTitle, MacStrings.busyConsequence, MacStrings.busyAction)

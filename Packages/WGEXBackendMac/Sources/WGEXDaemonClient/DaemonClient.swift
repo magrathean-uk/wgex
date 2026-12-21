@@ -302,12 +302,7 @@ extension DaemonClient {
             ))
             let reply = try await exchange(.hello(clientVersion: version, clientBuild: build))
             guard case let .hello(hello) = reply else { throw DaemonError.malformedMessage }
-            guard hello.protocolVersion == Envelope.currentProtocolVersion else {
-                throw DaemonError.unsupportedProtocolVersion(hello.protocolVersion)
-            }
-            guard hello.daemonBuild >= minimumDaemonBuild, build >= hello.minimumClientBuild, build >= hello.daemonBuild else {
-                throw DaemonError.downgradeDetected
-            }
+            try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
             guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
             if daemonInstanceID != hello.instanceID {
                 daemonInstanceID = hello.instanceID

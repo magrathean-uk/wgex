@@ -281,9 +281,31 @@ extension TunnelController {
             do { try await engines[generation]?.forceHandshake() }
             catch { await consumeEngineFailure(error, generation: generation) }
         }
+        if case .txWithoutRx = event, evaluation.requests.contains(.forceHandshake) { armPeerLossCheck(generation: generation) }
         try? await restoreAfterHandshake(generation)
         guard generation == self.generation else { return }
         publish()
+    }
+
+    /// The first txWithoutRx window is not proof of a dead peer: a healthy idle tunnel with PersistentKeepalive (or a socket
+    /// bump after wake) sends keepalives the peer never answers, so tx grows without rx. The forced handshake is already on
+    /// its way; one RekeyTimeout later `checkPeerLost` flips status only if no handshake completed in between. Detection
+    /// stays about 20 s; a live peer never leaves `protected`.
+    private func armPeerLossCheck(generation: Generation) {
+        guard generation == self.generation, case .active = snapshot.phase, rotation.peerLossCheckAt == nil else { return }
+        rotation.peerLossCheckAt = clock.now + Self.peerLossGrace
+    }
+
+    package static let peerLossGrace = Duration.seconds(5)
+
+    /// Runs inside `maintenance` (from `performTick`). `rotation.handshakePeers` is emptied when the window opens (see
+    /// `evaluate`) and refilled by every handshake, so empty means no handshake since.
+    package func checkPeerLost(epoch: Generation) async throws {
+        guard let due = rotation.peerLossCheckAt, clock.now >= due else { return }
+        rotation.peerLossCheckAt = nil
+        guard rotation.handshakePeers.isEmpty, case .active = snapshot.phase, engines[epoch] != nil else { return }
+        try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: epoch)
+        transition(.reasserting(epoch, reason: .endpointRotation), protection: .blocked)
     }
 
     private func evaluate(_ event: EngineEvent) -> (HealthEvaluation, TunnelEvent.Kind?) {
@@ -293,7 +315,7 @@ extension TunnelController {
         case .engine:
             evaluation = health.evaluate(); kind = nil // Lifecycle is consumed before health queuing.
         case let .handshakeCompleted(peer, at):
-            rotation.handshakePeers.insert(peer); rotation.backoffSeconds = 5
+            rotation.handshakePeers.insert(peer); rotation.backoffSeconds = 5; rotation.peerLossCheckAt = nil
             if rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }) {
                 rotation.retryTask?.cancel(); rotation.retryTask = nil
             }
