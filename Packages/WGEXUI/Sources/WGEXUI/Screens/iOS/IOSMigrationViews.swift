@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: MIT
+
+#if os(iOS)
+    import Network
+    import Observation
+    import SwiftUI
+    import WGEXCore
+
+    /// Watches the system's network path for a VPN-like interface while the Turn off WireGuard step is on screen. It reads
+    /// the path on appearance, on each path update and on Check Again, never on a timer. What it reports is a hint only.
+    @MainActor @Observable
+    final class IOSVPNHintWatcher {
+        private(set) var seemsOn = false
+        @ObservationIgnored private var monitor: NWPathMonitor?
+
+        func start() {
+            stop()
+            let monitor = NWPathMonitor()
+            monitor.pathUpdateHandler = { [weak self] path in
+                let names = path.availableInterfaces.map(\.name)
+                let other = path.usesInterfaceType(.other)
+                Task { @MainActor in self?.seemsOn = IOSVPNHint.seemsActive(interfaceNames: names, usesOtherInterface: other) }
+            }
+            monitor.start(queue: DispatchQueue(label: "wgex.migration.vpn-hint"))
+            self.monitor = monitor
+        }
+
+        func stop() {
+            monitor?.cancel()
+            monitor = nil
+        }
+    }
+
+    /// Bring your WireGuard tunnels: the export instruction and the sources. Nothing here connects.
+    struct IOSBringTunnelsRows: View {
+        let importedNames: [String]
+        let choose: (IOSImportSource) -> Void
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
+                Button(PlatformStrings.migrationChooseFiles, systemImage: "folder") { choose(.files) }
+                    .accessibilityIdentifier("wgex.migration.files")
+                Button(PlatformStrings.scanQRCode, systemImage: "qrcode.viewfinder") { choose(.scan) }
+                    .accessibilityIdentifier("wgex.migration.scan")
+                Button(PlatformStrings.pasteConfiguration, systemImage: "doc.on.clipboard") { choose(.paste) }
+                    .accessibilityIdentifier("wgex.migration.paste")
+                if importedNames.isEmpty {
+                    Text(PlatformStrings.migrationNoneAdded).foregroundStyle(IOSDesign.textSecondary)
+                } else {
+                    Label(PlatformStrings.migrationAddedCount(importedNames.count), systemImage: "checkmark.circle")
+                    Text(importedNames.joined(separator: ", ")).foregroundStyle(IOSDesign.textSecondary)
+                }
+            }
+            .buttonStyle(.bordered)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Turn off WireGuard: two confirmations the person must make, and a hint beside them.
+    struct IOSTurnOffRows: View {
+        @Binding var confirmation: IOSTurnOffConfirmation
+        let hint: IOSVPNHintWatcher
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
+                Toggle(PlatformStrings.migrationTunnelOffToggle, isOn: $confirmation.tunnelOff)
+                    .accessibilityIdentifier("wgex.migration.tunnelOff")
+                Toggle(PlatformStrings.migrationOnDemandOffToggle, isOn: $confirmation.onDemandOff)
+                    .accessibilityIdentifier("wgex.migration.onDemandOff")
+                if hint.seemsOn {
+                    Label(PlatformStrings.migrationVPNHint, systemImage: "questionmark.circle")
+                        .foregroundStyle(IOSDesign.textSecondary)
+                }
+                Button(PlatformStrings.migrationCheckAgain) { hint.start() }
+                    .buttonStyle(.bordered)
+            }
+            .task { hint.start() }
+            .onDisappear { hint.stop() }
+        }
+    }
+
+    /// The kill switch offer: one switch, off by default, with the local-network warning always visible.
+    struct IOSKillSwitchRows: View {
+        let isOn: Bool
+        let setOn: (Bool) -> Void
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
+                Toggle(PlatformStrings.migrationKillSwitchToggle, isOn: Binding(get: { isOn }, set: { setOn($0) }))
+                    .accessibilityIdentifier("wgex.migration.killSwitch")
+                Text(PlatformStrings.migrationKillSwitchWarning).foregroundStyle(IOSDesign.textSecondary)
+            }
+        }
+    }
+
+    /// Finish Later and Stop Migration, on every migration step.
+    struct IOSMigrationExits: View {
+        let finishLater: () -> Void
+        let stop: () -> Void
+        @State private var confirmingStop = false
+
+        var body: some View {
+            HStack {
+                Button(PlatformStrings.migrationFinishLater, action: finishLater)
+                    .accessibilityIdentifier("wgex.migration.finishLater")
+                Spacer()
+                Button(PlatformStrings.migrationStop, role: .destructive) { confirmingStop = true }
+                    .accessibilityIdentifier("wgex.migration.stop")
+            }
+            .confirmationDialog(PlatformStrings.migrationStopTitle, isPresented: $confirmingStop, titleVisibility: .visible) {
+                Button(PlatformStrings.migrationStop, role: .destructive, action: stop)
+                Button(MacStrings.cancel, role: .cancel) {}
+            } message: {
+                Text(PlatformStrings.migrationStopMessage)
+            }
+        }
+    }
+
+    /// The one-time suggestion after the first successful connection of a finished migration.
+    private struct IOSMigrationCleanupSuggestion<Model: IOSAppState>: ViewModifier {
+        let model: Model
+        @State private var showing = false
+
+        private var due: Bool {
+            var connected = false
+            if case .active = model.status.phase { connected = model.activeProfileID != nil }
+            return model.migration?.suggestsCleanup(connected: connected, knownIDs: model.profiles.map(\.id)) ?? false
+        }
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: due, initial: true) { _, due in
+                    guard due else { return }
+                    showing = true
+                    model.migration?.shownSuggestion()
+                    Task { await model.savePreferences() }
+                }
+                .alert(PlatformStrings.migrationCleanupTitle, isPresented: $showing) {
+                    Button(PlatformStrings.migrationCleanupDismiss, role: .cancel) {}
+                } message: {
+                    Text(PlatformStrings.migrationCleanupMessage)
+                }
+        }
+    }
+
+    /// Saves the kill switch on a migrated tunnel after its first successful connection: the tunnel is connected on a
+    /// current report and shows a handshake newer than the start of this connection. Each tunnel is tried once per launch,
+    /// so a failed save stays marked and is retried at the next launch. Sampling runs only while a save is waiting.
+    private struct IOSMigrationKillSwitchApplier<Model: IOSAppState>: ViewModifier {
+        let model: Model
+        @State private var start = IOSMigrationConnectionStart()
+        @State private var attempted: Set<UUID> = []
+
+        private struct Check: Equatable {
+            var observation: IOSMigrationKillSwitch.Observation
+            var pending: [UUID]
+            var busy: Bool
+        }
+
+        private var observation: IOSMigrationKillSwitch.Observation {
+            var active = false
+            if case .active = model.status.phase { active = true }
+            let handshake = model.statistics?.peers.compactMap(\.lastHandshake).max() ?? model.status.health.lastHandshake
+            let id = model.activeProfileID
+            return .init(
+                profileID: id, isActive: active && id.map { model.isTunnelOn($0) } == true,
+                reportIsCurrent: model.reportState == .current, handshake: handshake,
+            )
+        }
+
+        /// The tunnel that is up or on its way up.
+        private var runningID: UUID? {
+            guard let id = model.activeProfileID, model.isTunnelOn(id) else { return nil }
+            return id
+        }
+
+        private var check: Check {
+            Check(observation: observation, pending: model.migration?.killSwitchPending ?? [], busy: model.isBusy)
+        }
+
+        /// Samples only while the tunnel that is up still waits for its kill switch.
+        private var waiting: Bool {
+            guard let id = model.activeProfileID, model.isTunnelOn(id) else { return false }
+            return model.migration?.killSwitchPending.contains(id) ?? false
+        }
+
+        func body(content: Content) -> some View {
+            content
+                .onChange(of: runningID, initial: true) { _, on in
+                    start.observe(on: on, now: .now)
+                }
+                .onChange(of: check, initial: true) { _, check in
+                    guard !check.busy else { return }
+                    Task { await applyIfDue() }
+                }
+                .task(id: waiting) {
+                    if waiting { await model.watchStatistics() }
+                }
+        }
+
+        private func applyIfDue() async {
+            guard let progress = model.migration else { return }
+            let seen = observation
+            guard let id = IOSMigrationKillSwitch.due(
+                progress: progress, observation: seen, connectionStart: start.start(for: seen.profileID),
+                attempted: attempted, knownIDs: model.profiles.map(\.id),
+            ), let profile = model.profiles.first(where: { $0.id == id }) else { return }
+            attempted.insert(id)
+            let saved = await model.saveProtection(IOSMigrationKillSwitch.armed(profile.protection), for: id)
+            if saved { model.migration?.appliedKillSwitch(to: id) } else { model.migration?.failedKillSwitch(for: id) }
+            await model.savePreferences()
+        }
+    }
+
+    public extension View {
+        /// Saves a migrated tunnel's kill switch once that tunnel has connected; see the applier for the rules.
+        func iosMigrationKillSwitchApplier(model: some IOSAppState) -> some View {
+            modifier(IOSMigrationKillSwitchApplier(model: model))
+        }
+
+        /// Offers the one-time clean-up suggestion once, after a finished migration's first successful connection.
+        func iosMigrationCleanupSuggestion(model: some IOSAppState) -> some View {
+            modifier(IOSMigrationCleanupSuggestion(model: model))
+        }
+    }
+#endif

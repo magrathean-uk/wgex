@@ -103,6 +103,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var pendingOnDemandActivation: Set<UUID> = []
     internal var notifications = true
     internal var onboardingComplete = false
+    /// The guided migration's saved progress (see `ShellPreferences.migration`).
+    internal var migration: IOSMigrationProgress?
     /// True until one launch has read the stored profiles and preferences; the first-run flow waits instead of asking again.
     internal private(set) var restorationPending = true
     internal var operationMessage: String?
@@ -166,6 +168,7 @@ internal final class AppModel: IOSAppState {
             onDemandActivation: pendingOnDemandActivation.isEmpty ? nil : pendingOnDemandActivation
                 .sorted { $0.uuidString < $1.uuidString },
             automaticFailover: automaticFailover,
+            migration: migration,
         )
     }
 
@@ -224,6 +227,9 @@ internal final class AppModel: IOSAppState {
             if FileManager.default.fileExists(atPath: preferencesURL.path) {
                 let preferences = try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: preferencesURL))
                 onboardingComplete = preferences.onboardingComplete
+                migration = preferences.migration
+                // A run that was left for later, or interrupted, comes back at the step it was on.
+                if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection
                 legacyOnDemand = preferences.legacyOnDemand
                 legacyProfileID = preferences.legacyOnDemandProfileID

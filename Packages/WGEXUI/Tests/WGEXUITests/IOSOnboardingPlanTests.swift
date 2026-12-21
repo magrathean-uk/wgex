@@ -46,7 +46,7 @@ struct IOSOnboardingPlanTests {
 
     @Test func `Setup explains before any step that can install`() {
         #expect(IOSOnboardingStep.explainsBeforeInstall)
-        #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.addTunnel.rawValue)
+        #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
         #expect(IOSOnboardingStep.forceAllTraffic.next == nil)
         #expect(IOSOnboardingStep.allCases.filter(\.showsMark) == [.welcome])
@@ -103,7 +103,8 @@ struct IOSOnboardingPlanTests {
     }
 
     @Test func `New copy is present`() {
-        #expect(PlatformStrings.onboardingCatalogue.allSatisfy { !$0.isEmpty })
-        #expect(Set(PlatformStrings.onboardingCatalogue).count == PlatformStrings.onboardingCatalogue.count)
+        let all = PlatformStrings.onboardingCatalogue + PlatformStrings.migrationCatalogue
+        #expect(all.allSatisfy { !$0.isEmpty })
+        #expect(Set(all).count == all.count)
     }
 }

@@ -47,6 +47,8 @@
                 NavigationStack { page(selection) }
             }
             .tint(IOSDesign.accent)
+            .iosMigrationCleanupSuggestion(model: model)
+            .iosMigrationKillSwitchApplier(model: model)
             .fullScreenCover(isPresented: Binding(get: { !model.onboardingComplete }, set: { model.onboardingComplete = !$0 })) {
                 IOSOnboardingScreen(model: model)
             }
@@ -212,8 +214,16 @@
             (.log, MacStrings.rawLog), (.about, MacStrings.about),
         ]
 
+        /// A run left for later can be picked up again in this session; the first-run screen resumes at its saved step.
+        private var offersFinish: Bool { IOSMigrationHome.offersFinish(model.migration) }
+
+        private func finishSettingUp() {
+            model.onboardingComplete = false
+        }
+
         var body: some View {
             List(selection: $selection) {
+                migrationNoticeSection
                 noticeSection
                 tunnelsSection
                 settingsSection
@@ -259,6 +269,34 @@
                     if notice.action == .checkAgain {
                         Button("Check Again") { Task { await model.checkStatusAgain() } }
                             .accessibilityIdentifier("wgex.status.checkAgain")
+                    }
+                }
+            }
+        }
+
+        /// Setup left for later, and a kill switch that could not be saved. Both stay until dealt with.
+        @ViewBuilder private var migrationNoticeSection: some View {
+            let failed = IOSMigrationHome.failedKillSwitchCount(model.migration, knownIDs: model.profiles.map(\.id))
+            if offersFinish || failed > 0 {
+                Section {
+                    if offersFinish {
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(PlatformStrings.migrationUnfinishedTitle).font(IOSDesign.body.weight(.semibold))
+                            Text(PlatformStrings.migrationUnfinishedDetail).font(IOSDesign.footer)
+                                .foregroundStyle(IOSDesign.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        Button(PlatformStrings.migrationFinishSettingUp, action: finishSettingUp)
+                            .accessibilityIdentifier("wgex.migration.finishSettingUp.notice")
+                    }
+                    if failed > 0 {
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(PlatformStrings.migrationKillSwitchNotSavedTitle).font(IOSDesign.body.weight(.semibold))
+                            Text(PlatformStrings.migrationKillSwitchNotSaved).font(IOSDesign.footer)
+                                .foregroundStyle(IOSDesign.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("wgex.migration.killSwitchNotSaved")
                     }
                 }
             }
@@ -316,9 +354,16 @@
 
         private var settingsSection: some View {
             Section {
+                let rows = settingsPages.count + (offersFinish ? 1 : 0)
                 ForEach(Array(settingsPages.enumerated()), id: \.offset) { index, entry in
                     NavigationLink(value: entry.page) { Text(entry.title).foregroundStyle(IOSDesign.text) }
-                        .iosCardRow(IOSCardRowPosition(index: index, count: settingsPages.count), selected: isSelected(entry.page))
+                        .iosCardRow(IOSCardRowPosition(index: index, count: rows), selected: isSelected(entry.page))
+                }
+                if offersFinish {
+                    Button(PlatformStrings.migrationFinishSettingUp, action: finishSettingUp)
+                        .accessibilityIdentifier("wgex.migration.finishSettingUp")
+                        .foregroundStyle(IOSDesign.accent)
+                        .iosCardRow(IOSCardRowPosition(index: settingsPages.count, count: rows))
                 }
             } header: {
                 IOSFirstScreenHeading(PlatformStrings.settingsGroup).iosListHeader()
