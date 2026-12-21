@@ -88,7 +88,7 @@ public struct OnDemandStatus: Codable, Sendable, Hashable {
     public enum HoldReason: String, Codable, Sendable, Hashable { case noNetwork, ssidUnavailable, anotherTunnelActive }
 
     /// Why evaluation is paused.
-    public enum PauseReason: String, Codable, Sendable, Hashable { case ownerNotConsoleUser, recovering, cutoverArmed }
+    public enum PauseReason: String, Codable, Sendable, Hashable { case ownerNotConsoleUser, recovering, cutoverArmed, captiveSignIn }
 
     /// The last evaluation's outcome.
     public enum Decision: Codable, Sendable, Hashable {

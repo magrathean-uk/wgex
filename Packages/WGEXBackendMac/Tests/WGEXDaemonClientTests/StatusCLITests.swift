@@ -44,7 +44,7 @@ private struct StatusCLITests {
         #expect(uninstall["pendingStep"] is NSNull)
         #expect(await cli.run(["status"]) == CLIResult(
             exitCode: 0,
-            output: "idle (unprotected)\nuninstall: completed; the service is uninstalled; \(removalHint)\n",
+            output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\nuninstall: completed; the service is uninstalled; \(removalHint)\n",
         ))
         await client.disconnect()
     }
@@ -54,7 +54,9 @@ private struct StatusCLITests {
         let (cli, client) = await statusRig(uninstall: .init(completed: true, purgeState: false, pendingStep: nil, relaunched: true))
         let uninstall = try #require(await jsonFields(cli.run(["status", "--json"]))["uninstall"] as? [String: Any])
         #expect(uninstall["relaunched"] as? Bool == true)
-        #expect(await cli.run(["status"]).output == "idle (unprotected)\nservice reinstalled; open WGEX to finish setting up\n")
+        #expect(await cli.run(["status"])
+            .output ==
+            "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\nservice reinstalled; open WGEX to finish setting up\n")
         await client.disconnect()
     }
 
@@ -66,7 +68,8 @@ private struct StatusCLITests {
         #expect(uninstall["completed"] as? Bool == true)
         #expect(uninstall["purgeState"] as? Bool == true)
         #expect(await cli.run(["status"]).output
-            == "idle (unprotected)\nuninstall: completed (purge); the service is uninstalled; \(removalHint)\n")
+            ==
+            "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\nuninstall: completed (purge); the service is uninstalled; \(removalHint)\n")
         await client.disconnect()
     }
 
@@ -81,6 +84,8 @@ private struct StatusCLITests {
         #expect(text.exitCode == 0)
         #expect(text.output == """
         idle (unprotected)
+        status: Inactive
+        next: Connect (wgex up <profile-id>)
         uninstall: in progress; step removeRoutes pending; run wgex uninstall again to resume
 
         """)
@@ -92,7 +97,10 @@ private struct StatusCLITests {
         let (cli, client) = await statusRig(uninstall: nil)
         let json = await cli.run(["status", "--json"])
         #expect(try jsonFields(json)["uninstall"] is NSNull)
-        #expect(await cli.run(["status"]) == CLIResult(exitCode: 0, output: "idle (unprotected)\n"))
+        #expect(await cli.run(["status"]) == CLIResult(
+            exitCode: 0,
+            output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
+        ))
         await client.disconnect()
     }
 

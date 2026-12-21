@@ -23,6 +23,10 @@ public extension TunnelController {
                 current, seconds: seconds, maximum: settings.captiveWindowSeconds, continuous: clock.now, wall: clock.wallNow,
             )
         }
+        // On-demand waits out the sign-in (ADR-030 section 7): an action decided before the window opens is voided, and the
+        // window's end evaluates again on the network as it is then.
+        onDemandInputReceived()
+        defer { onDemandInputApplied(.inputSettled) }
         try await maintenance { controller, epoch in try await controller.performOpenCaptive(seconds: seconds, generation: epoch) }
     }
 
@@ -74,6 +78,8 @@ public extension TunnelController {
     func closeCaptiveWindow() async throws {
         await drainLifecycle()
         guard journal.snapshot().captiveWindow != nil else { return }
+        onDemandInputReceived()
+        defer { onDemandInputApplied(.inputSettled) }
         let epoch = generation
         let restart = engines[epoch] == nil ? intended : nil
         try await maintenance { controller, epoch in try await controller.performCloseCaptive(generation: epoch) }

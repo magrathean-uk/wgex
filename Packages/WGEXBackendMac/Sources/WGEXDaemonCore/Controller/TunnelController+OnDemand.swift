@@ -279,6 +279,10 @@ internal extension TunnelController {
         if !armed.startBeforeLogin, !onDemandOwnerIsConsole(armed) {
             return .paused(.ownerNotConsoleUser)
         }
+        // The user is signing in to a portal: neither a connect nor a disconnect may cut that short. The close evaluates again.
+        if journal.snapshot().captiveWindow != nil {
+            return .paused(.captiveSignIn)
+        }
         let ssid: OnDemandNetworkContext.SSID = if case let .known(value) = onDemand.ssid {
             .known(value)
         } else {

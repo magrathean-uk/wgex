@@ -103,7 +103,10 @@ private struct StatusTelemetryCLITests {
         #expect(fields["phase"] as? String == "idle")
         #expect(fields["protection"] as? String == "unprotected")
         #expect(fields["policyEnforcing"] as? Bool == false)
-        #expect(await cli.run(["status"]) == CLIResult(exitCode: 0, output: "idle (unprotected)\n"))
+        #expect(await cli.run(["status"]) == CLIResult(
+            exitCode: 0,
+            output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
+        ))
         await client.disconnect()
     }
 

@@ -8,45 +8,28 @@ public nonisolated extension ProtectionPresentation {
     /// ADR-009, `docs/protection-semantics.md`). Stale and unknown states
     /// never carry a protection colour.
     init(status: TunnelStatus, context: ProtectionContext = ProtectionContext()) {
+        let assessment = StatusAssessment(
+            status: status, platform: context.platform.assessed, freshness: context.staleness.freshness,
+            reporterSilent: context.reporterSilent(for: status),
+        )
         if context.staleness.since == .distantPast {
             self = ProtectionPresentation(
                 verdict: .unknown, glyph: ProtectionVerdict.unknown.glyph, ring: .none, colour: .unknown,
-                primary: MacStrings.statusUnknown, secondary: MacStrings.noReportYet, action: .checkAgain, isStale: true,
+                primary: MacStrings.statusUnknown, secondary: MacStrings.noReportYet, isStale: true,
             )
         } else if let since = context.staleness.since {
             self = Self.stale(since: since, now: context.now)
         } else {
-            self = Self.fresh(status, verdict: Self.verdict(for: status, platform: context.platform), context: context)
+            self = Self.fresh(status, verdict: ProtectionVerdict(assessment.standing), context: context)
             if let reason = status.recoveryFailureReason {
                 secondary = Self.joinSentences([secondary, MacStrings.serviceRecoveringTitle])
                 recoveryDetail = Self.joinSentences([Self.recoveryLine(reason)])
             }
             applyPhase(status, now: context.now)
         }
+        // The next action is the shared assessment's, so the menu, the window and the command line offer the same one.
+        action = ProtectionAction(assessment.nextAction)
         applyReporter(status)
-    }
-
-    /// The verdict for a status, before staleness is applied.
-    static func verdict(for status: TunnelStatus, platform: ProtectionContext.Platform) -> ProtectionVerdict {
-        if let operation = operationVerdict(status) {
-            return operation
-        }
-        switch status.protection {
-        case .unknown:
-            return .unknown
-        case .captiveWindow:
-            return platform == .mac ? .captiveWindow : .unknown
-        case .protected, .blocked, .unprotected, .unsupported:
-            break
-        }
-        switch status.phase {
-        case .preparing, .configuring:
-            return .connecting
-        case .reasserting:
-            return .reasserting
-        case .idle, .active, .captiveWindow, .stopping, .failed:
-            return settledVerdict(status.protection, platform: platform)
-        }
     }
 
     /// Phase and health shown together with the protection verdict (#30). A stopping tunnel is not a settled one, and a lost
@@ -63,7 +46,6 @@ public nonisolated extension ProtectionPresentation {
             colour = .unknown
             feedback = .none
             healthChip = nil
-            action = .disconnect
         case .active, .reasserting:
             switch verdict {
             case .blocked, .unprotected, .unsupported, .reasserting:
@@ -81,24 +63,6 @@ public nonisolated extension ProtectionPresentation {
     private mutating func applyReporter(_ status: TunnelStatus) {
         guard status.serviceResponding else { return }
         reporterDetail = MacStrings.serviceResponding
-        guard !isStale, action == .checkAgain else { return }
-        switch status.phase {
-        case .idle: action = .connect
-        case .preparing, .configuring: action = .cancel
-        case .active, .reasserting, .stopping: action = .disconnect
-        case .captiveWindow: action = .endCaptiveWindow
-        case .failed(_, blockedByPolicy: true, _): action = .disconnect
-        case .failed: action = .reconnect
-        }
-    }
-
-    private static func operationVerdict(_ status: TunnelStatus) -> ProtectionVerdict? {
-        guard status.serviceResponding, status.operationInFlight else { return nil }
-        switch status.phase {
-        case .preparing, .configuring: return .connecting
-        case .reasserting: return .reasserting
-        default: return nil
-        }
     }
 
     private static func fresh(_ status: TunnelStatus, verdict: ProtectionVerdict, context: ProtectionContext) -> ProtectionPresentation {
@@ -111,17 +75,6 @@ public nonisolated extension ProtectionPresentation {
         case .unprotected: unprotected(userInitiated: context.userInitiated)
         case .unsupported: unsupported(status, context: context)
         case .unknown, .stale, .inactive: unknown(unknownReason(status, context: context), context: context)
-        }
-    }
-
-    private static func settledVerdict(_ protection: ProtectionState, platform: ProtectionContext.Platform) -> ProtectionVerdict {
-        switch protection {
-        case .protected: .protected
-        // tvOS never claims blocked (ADR-009): a report of it is inconsistent.
-        case .blocked: platform == .tvOS ? .unknown : .blocked
-        case .unprotected: .unprotected
-        case .unsupported: .unsupported
-        case .captiveWindow, .unknown: .unknown
         }
     }
 
@@ -140,7 +93,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .protected,
             primary: MacStrings.protected,
             secondary: HealthDescription.line(for: health, now: now),
-            action: .disconnect,
             feedback: .success,
             healthChip: HealthDescription.chip(for: health),
         )
@@ -154,7 +106,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unknown,
             primary: MacStrings.connecting,
             secondary: MacStrings.checkingTheTunnelAndProtection + meanwhile(protection),
-            action: .cancel,
         )
     }
 
@@ -170,7 +121,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unknown,
             primary: MacStrings.reconnecting,
             secondary: reassertLine(reason) + meanwhile(status.protection),
-            action: .disconnect,
         )
     }
 
@@ -192,11 +142,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .blocked,
             primary: MacStrings.trafficBlocked,
             secondary: secondary,
-            action: {
-                if case .failed = phase {
-                    return .disconnect
-                }; return .reconnect
-            }(),
             feedback: .warning,
         )
     }
@@ -213,7 +158,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unprotected,
             primary: MacStrings.signInToThisNetwork,
             secondary: CaptiveWindowCopy.message(remaining: expires.timeIntervalSince(now)),
-            action: .endCaptiveWindow,
             feedback: userInitiated ? .none : .warning,
             countdownExpiry: expires,
         )
@@ -227,7 +171,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unprotected,
             primary: MacStrings.unprotected,
             secondary: MacStrings.trafficCanLeaveOutsideTheTunnel,
-            action: .connect,
             feedback: userInitiated ? .none : .warning,
         )
     }
@@ -247,7 +190,6 @@ public nonisolated extension ProtectionPresentation {
             primary: connected ? MacStrings.connected : MacStrings.notConnected,
             secondary: connected ? MacStrings.trafficCanLeaveOutsideThe(String(cannot)) :
                 MacStrings.trafficLeavesOutsideTheTunnel(String(cannot)),
-            action: connected ? .disconnect : .connect,
             healthChip: connected ? HealthDescription.chip(for: status.health) : nil,
         )
     }
@@ -260,7 +202,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unknown,
             primary: MacStrings.protectionCannotBeVerified,
             secondary: reasonLine(reason, context: context),
-            action: .checkAgain,
         )
         if case .notReporting = reason {
             presentation.isStale = true
@@ -277,7 +218,6 @@ public nonisolated extension ProtectionPresentation {
             colour: .unknown,
             primary: UserStrings.serviceNotResponding,
             secondary: secondary,
-            action: .checkAgain,
             isStale: true,
         )
     }
