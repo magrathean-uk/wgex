@@ -45,12 +45,18 @@
             // Nothing is saved before Add, and one file that cannot be added stops no other.
             #expect(rig.app.shell.profiles.isEmpty)
             await rig.addAll()
-            #expect(rig.app.shell.profiles.map(\.name).sorted() == ["legacy-settings", "same-key-a", "same-key-b", "wgex-comments-multi-peer"])
+            #expect(rig.app.shell.profiles.map(\.name).sorted() == [
+                "legacy-settings",
+                "same-key-a",
+                "same-key-b",
+                "wgex-comments-multi-peer",
+            ])
             let multi = try #require(rig.app.shell.profiles.first { $0.name == "wgex-comments-multi-peer" })
             #expect(multi.peers.count == 4 && multi.interface.dns.count == 2)
             #expect(multi.interface.mtu == 1380 && multi.interface.listenPort == 51999)
             #expect(multi.peers[0].persistentKeepalive == 25 && multi.peers[0].hasPresharedKey && !multi.peers[1].hasPresharedKey)
-            #expect(multi.exclusions.ranges.count == 1 && multi.exclusions.hostNames == ["example.test"] && multi.exclusions.ports.count == 1)
+            let exclusions = multi.exclusions
+            #expect(exclusions.ranges.count == 1 && exclusions.hostNames == ["example.test"] && exclusions.ports.count == 1)
             // The export still carries the WGEX comment and the recognised settings, and the hook text is verbatim.
             let exports = try await rig.exports()
             let text = try #require(exports["wgex-comments-multi-peer"])
@@ -61,7 +67,7 @@
         }
 
         @Test
-        func `the second file with a key already in the app is warned about, and a saved selection is exactly what was ticked`() async throws {
+        func `a key already in the app is warned about, and a saved selection is exactly what was ticked`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.importURLs([Self.corpus("conf/same-key-a.conf")])

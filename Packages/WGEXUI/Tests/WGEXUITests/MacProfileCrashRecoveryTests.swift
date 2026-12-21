@@ -248,7 +248,9 @@
                 try rig.noKeyBytes()
             }
         }
+    }
 
+    private extension MacProfileCrashRecoveryTests {
         // MARK: Faults
 
         @Test func `denied key access fails the save before anything changes`() async throws {

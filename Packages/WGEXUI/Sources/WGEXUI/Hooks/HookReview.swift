@@ -145,7 +145,7 @@ public struct HookReviewSection: View {
 
 private extension View {
     /// Hook lines are selectable where the platform supports text selection; tvOS has none.
-    @ViewBuilder func hookTextSelection() -> some View {
+    func hookTextSelection() -> some View {
         #if os(tvOS)
             self
         #else
