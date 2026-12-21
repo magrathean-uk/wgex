@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import WGEXCore
 
 /// Inputs to the status mapping that are not part of ``WGEXCore/TunnelStatus``.
 public nonisolated struct ProtectionContext: Sendable, Hashable {
@@ -24,6 +25,15 @@ public nonisolated struct ProtectionContext: Sendable, Hashable {
             #endif
         }
 
+        /// The platform as the shared assessment knows it.
+        public var assessed: StatusAssessment.Platform {
+            switch self {
+            case .mac: .mac
+            case .iOS: .iOS
+            case .tvOS: .tvOS
+            }
+        }
+
         /// Name of the component that reports status.
         public var reporterName: String {
             self == .mac ? MacStrings.backgroundService : MacStrings.vpnExtension
@@ -40,6 +50,14 @@ public nonisolated struct ProtectionContext: Sendable, Hashable {
     public var userInitiated: Bool
     /// Why protection is unknown, when the backend says so.
     public var unknownReason: UnknownReason?
+
+    /// The service stopped reporting while protection is unknown, so a received status proves nothing.
+    public func reporterSilent(for status: TunnelStatus) -> Bool {
+        if case .unknown = status.protection, case .notReporting? = unknownReason {
+            return true
+        }
+        return false
+    }
 
     /// Creates a context.
     public init(
@@ -63,6 +81,14 @@ public nonisolated enum Staleness: Sendable, Hashable {
     case fresh
     /// Last update at `since`; the UI shows the stale variant.
     case stale(since: Date)
+
+    /// The freshness the shared assessment takes.
+    public var freshness: StatusAssessment.Freshness {
+        switch self {
+        case .fresh: .fresh
+        case let .stale(since): since == .distantPast ? .neverReceived : .stale
+        }
+    }
 
     /// Time of the last update when stale.
     public var since: Date? {

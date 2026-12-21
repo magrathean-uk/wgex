@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import WGEXCore
 
 /// Copy for the standard Mac status menu.
 public nonisolated extension MacStrings {
-    static let menuUnknown = "Unknown"
+    static let menuUnknown = StatusWords.unknown
     static let menuOpenWGEX = "Open WGEX…"
     static let manageTunnels = "Manage Tunnels…"
     static let importTunnelsFromFile = "Import Tunnels from File…"
@@ -16,10 +17,10 @@ public nonisolated extension MacStrings {
     static let menuSignInOpen = "Sign-in window is open"
     static let menuServiceUnavailable = "Background service is not answering"
     static let menuWaiting = "Waiting for the server to answer"
-    static let menuActivating = "Activating…"
-    static let menuReconnecting = "Reconnecting…"
-    static let menuTrafficBlocked = "Traffic blocked"
-    static let menuNotProtected = "Not protected"
+    static let menuActivating = StatusWords.activating
+    static let menuReconnecting = StatusWords.reconnectingState
+    static let menuTrafficBlocked = StatusWords.trafficBlocked
+    static let menuNotProtected = StatusWords.notProtected
     static let menuInterface = "Interface"
     static let menuAddress = "Address"
     static let menuIPv6Address = "IPv6 Address"
@@ -63,7 +64,8 @@ public nonisolated extension MacStrings {
 
     /// Why ending the trial is asked first: the rollback restores the network from before the trial, without the tunnel.
     static func endTrialWarning(until deadline: Date?) -> String {
-        let window = deadline.map { " until \($0.formatted(date: .omitted, time: .shortened)) (\(trialAwakeTime); \(trialSleepPauses))" } ?? ""
+        let window = deadline
+            .map { " until \($0.formatted(date: .omitted, time: .shortened)) (\(trialAwakeTime); \(trialSleepPauses))" } ?? ""
         return "This tunnel is on trial\(window). Ending the trial now rolls the network back to how it was before the trial: "
             + "the tunnel goes down and traffic leaves without it. To keep the tunnel, run wgex cutover confirm."
     }

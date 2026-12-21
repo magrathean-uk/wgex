@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+import WGEXCore
+
+package extension WGEXCLICore {
+    /// The CLI reads the same assessment as the window and the menu bar: same standing, same words, same next action.
+    static func assessment(_ status: TunnelStatus) -> StatusAssessment {
+        // The status came from the daemon's own answer, so the service is responding by definition.
+        var answered = status
+        answered.serviceResponding = true
+        return StatusAssessment(status: answered, platform: .mac)
+    }
+
+    /// The JSON fields of the assessment.
+    static func assessmentFields(_ status: TunnelStatus) -> [String: Any] {
+        let assessment = assessment(status)
+        return [
+            "standing": assessment.standing.rawValue, "stateWord": assessment.stateWord, "headline": assessment.headline,
+            "nextAction": assessment.nextAction.rawValue,
+        ]
+    }
+
+    static func assessmentText(_ status: TunnelStatus) -> String {
+        let assessment = assessment(status)
+        return "status: \(assessment.stateWord)\nnext: \(assessment.nextAction.title) (\(command(for: assessment.nextAction)))\n"
+    }
+
+    /// Where the app's action lives on the command line.
+    static func command(for action: StatusAssessment.NextAction) -> String {
+        switch action {
+        case .connect, .reconnect: "wgex up <profile-id>"
+        case .disconnect, .cancel: "wgex down"
+        case .checkAgain: "wgex status"
+        case .endCaptiveWindow: "use WGEX in the menu bar"
+        }
+    }
+
+    /// ADR-030 status fields; the SSID itself is never part of status.
+    static func onDemandFields(_ status: OnDemandStatus?) -> Any {
+        guard let status else { return NSNull() }
+        var fields: [String: Any] = [
+            "armedProfileID": status.armedProfileID?.uuidString ?? NSNull() as Any,
+            "activated": status.activated,
+            "network": status.network.rawValue,
+            "evaluatedAtContinuous": status.evaluatedAtContinuous ?? NSNull() as Any,
+        ]
+        switch status.ssid {
+        case .notRequired: fields["ssid"] = ["state": "notRequired"]
+        case .known: fields["ssid"] = ["state": "known"]
+        case .settling: fields["ssid"] = ["state": "settling"]
+        case let .unavailable(reason): fields["ssid"] = ["state": "unavailable", "reason": reason.rawValue]
+        }
+        switch status.decision {
+        case .connect: fields["decision"] = ["state": "connect"]
+        case .disconnect: fields["decision"] = ["state": "disconnect"]
+        case let .hold(reason): fields["decision"] = ["state": "hold", "reason": reason.rawValue]
+        case let .paused(reason): fields["decision"] = ["state": "paused", "reason": reason.rawValue]
+        case nil: fields["decision"] = NSNull()
+        }
+        return fields
+    }
+
+    static func onDemandText(_ status: OnDemandStatus) -> String {
+        var text = "onDemand: " + (status.armedProfileID.map { "armed \($0.uuidString)" } ?? "disarmed")
+        text += status.activated ? "; activated" : ""
+        text += "; network " + status.network.rawValue
+        switch status.decision {
+        case .connect: text += "; connect"
+        case .disconnect: text += "; disconnect"
+        case let .hold(reason): text += "; hold (" + reason.rawValue + ")"
+        case let .paused(reason): text += "; paused (" + reason.rawValue + ")"
+        case nil: break
+        }
+        if case let .unavailable(reason) = status.ssid {
+            text += "; SSID unavailable (" + reason.rawValue + ")"
+        }
+        return text + "\n"
+    }
+}

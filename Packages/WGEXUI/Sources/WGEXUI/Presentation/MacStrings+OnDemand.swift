@@ -97,6 +97,8 @@ public nonisolated extension MacStrings {
     static let onDemandPausedRecovering = "Paused while the service recovers."
     /// Evaluation paused: cutover.
     static let onDemandPausedCutover = "Paused while a cutover is armed."
+    /// Evaluation paused: the sign-in window is open. Names the exposure and when the rules apply again.
+    static let onDemandPausedSignIn = "Paused while the sign-in window is open. Your traffic is not protected until it ends, then the rules apply again."
 
     /// Primary control of a profile with a rule that is not armed (the official app's "Enable On-Demand", in the Mac copy deck's
     /// lower-case form).
@@ -149,7 +151,8 @@ public nonisolated extension MacStrings {
         onDemandHoldNoNetwork, onDemandHoldAnotherTunnel, onDemandNoEvaluation, onDemandSettling, onDemandNameNoReporter,
         onDemandNameNotAuthorised, onDemandNameTimedOut, onDemandNameUnreadable, onDemandConnectNameNoReporter,
         onDemandConnectNameNotAuthorised, onDemandConnectNameTimedOut, onDemandConnectNameUnreadable, onDemandPausedOwner,
-        onDemandPausedRecovering, onDemandPausedCutover, enableOnDemand, disableOnDemand, disableOnDemandAndDeactivate,
+        onDemandPausedRecovering, onDemandPausedCutover, onDemandPausedSignIn, enableOnDemand, disableOnDemand,
+        disableOnDemandAndDeactivate,
         pendingArming,
         pendingDisarming, pendingConnecting, pendingDisconnecting, pendingWaitingForStop, pendingWaitingForStopShort, pendingWorking,
         onDemandNotConfiguredTitle, onDemandNotConfiguredConsequence, onDemandNotConfiguredAction,

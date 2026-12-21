@@ -29,7 +29,7 @@ private struct Guest6StopCLITests {
             #expect(result.output.contains("\"result\":\"stopped\"") && result.output.contains("\"phase\":\"idle\""))
             #expect(result.output.contains("\"protectionNote\":null") && !result.output.contains("recoveryFailureReason"))
         } else {
-            #expect(result.output == "stopped: idle (unprotected)\n")
+            #expect(result.output == "stopped: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n")
         }
         await client.disconnect()
     }

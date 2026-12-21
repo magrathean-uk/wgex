@@ -40,7 +40,10 @@ private struct CLITests {
     func `status text and JSON goldens`() async throws {
         let (_, _, _, client) = clientFixture()
         let cli = WGEXCLICore(client: client, service: CLIServiceState())
-        #expect(await cli.run(["status"]) == CLIResult(exitCode: 0, output: "idle (unprotected)\n"))
+        #expect(await cli.run(["status"]) == CLIResult(
+            exitCode: 0,
+            output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
+        ))
         let result = await cli.run(["status", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
         #expect(result.exitCode == 0)
@@ -85,7 +88,10 @@ private struct CLITests {
             exitCode: 3,
             output: "{\"error\":\"secretsUnavailable\"}\n",
         ))
-        #expect(await cli.run(["down"]) == CLIResult(exitCode: 0, output: "stopped: idle (unprotected)\n"))
+        #expect(await cli.run(["down"]) == CLIResult(
+            exitCode: 0,
+            output: "stopped: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
+        ))
         let stopped = await cli.run(["down", service.id.uuidString, "--json"])
         #expect(stopped.exitCode == 0)
         #expect(stopped.output.contains("\"result\":\"stopped\""))
@@ -153,7 +159,10 @@ private struct CLIFailureCategoriesTests {
         let (service, _, _, client) = clientFixture()
         await service.configureStop(status: .idle, error: .tunnel(.backendUnavailable))
         let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down"])
-        #expect(result == CLIResult(exitCode: 0, output: "stopped: idle (unprotected)\n"))
+        #expect(result == CLIResult(
+            exitCode: 0,
+            output: "stopped: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
+        ))
         #expect(await service.requests.contains(.stop(profileID: service.id, reason: .userRequested)))
         await client.disconnect()
     }
@@ -186,8 +195,8 @@ private struct CLIFailureCategoriesTests {
         let text = await cli.run(["down", service.id.uuidString])
         #expect(text == CLIResult(
             exitCode: failedStatus ? 18 : 0,
-            output:
-            failedStatus ? "stop accepted: failed (unknown)\n" : "stopped: idle (unprotected)\n",
+            output: failedStatus ? "stop accepted: failed (unknown)\nstatus: Unknown\nnext: Reconnect (wgex up <profile-id>)\n" :
+                "stopped: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
         ))
         let json = await cli.run(["down", service.id.uuidString, "--json"])
         #expect(json.exitCode == (failedStatus ? 18 : 0))
@@ -210,8 +219,8 @@ private struct CLIFailureCategoriesTests {
         let text = await cli.run(["down", service.id.uuidString])
         #expect(text == CLIResult(
             exitCode: 12,
-            output:
-            failed ? "protectionUnknown: failed (unknown)\n" : "protectionUnknown: idle (unprotected)\n",
+            output: failed ? "protectionUnknown: failed (unknown)\nstatus: Unknown\nnext: Reconnect (wgex up <profile-id>)\n" :
+                "protectionUnknown: idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
         ))
         let json = await cli.run(["down", service.id.uuidString, "--json"])
         #expect(json.exitCode == 12)

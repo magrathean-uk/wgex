@@ -10,7 +10,7 @@ public nonisolated extension MacStrings {
     /// Event wording when more than one profile is marked to start before login (M1-02).
     static let moreThanOneProfileStartsBeforeLogin = "more than one tunnel is set to start before login"
     /// Copy used in the event description presenter and the session traffic chart.
-    static let trafficBlocked = "Traffic blocked"
+    static let trafficBlocked = StatusWords.trafficBlocked
     /// Copy used in the Mac details grid and Mac import review.
     static let unavailable = "Unavailable"
     /// Shares the Core inactive label with other platforms.
@@ -22,11 +22,11 @@ public nonisolated extension MacStrings {
     /// Shares the Core protected label with other platforms.
     static let protected = UserStrings.protected
     /// Copy used in the shared protection presenter and verdict chip labels.
-    static let connecting = "Connecting"
+    static let connecting = StatusWords.connecting
     /// Copy used in the shared protection presenter.
     static let checkingTheTunnelAndProtection = "Checking the tunnel and protection"
     /// Copy used in the shared protection presenter and verdict chip labels.
-    static let reconnecting = "Reconnecting"
+    static let reconnecting = StatusWords.reconnecting
     /// Copy used in the shared protection presenter.
     static let openWGEXToReconnectTraffic = "Open WGEX to reconnect. Traffic stays blocked until then"
     /// Copy used in the shared protection presenter.
@@ -36,7 +36,7 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared protection presenter.
     static let theKillSwitchIsBlockingTraffic = "The kill switch is blocking traffic outside the tunnel"
     /// Copy used in the shared protection presenter.
-    static let signInToThisNetwork = "Sign in to this network"
+    static let signInToThisNetwork = StatusWords.signInToThisNetwork
     /// Shares the Core unprotected label with other platforms.
     static let unprotected = UserStrings.unprotected
     /// Copy used in the shared protection presenter.
@@ -44,9 +44,9 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared protection presenter.
     static let thisDeviceCannotEnforceAKill = "This device cannot enforce a kill switch"
     /// Copy used in the shared protection presenter.
-    static let connected = "Connected"
+    static let connected = StatusWords.connected
     /// Copy used in shared profile rows and the shared protection presenter.
-    static let notConnected = "Not connected"
+    static let notConnected = StatusWords.notConnected
     /// Combines the platform limitation with the consequence of a dropped tunnel.
     static func trafficCanLeaveOutsideThe(_ limitation: String) -> String {
         "\(limitation). Traffic can leave outside the tunnel if it drops"
@@ -133,9 +133,9 @@ public nonisolated extension MacStrings {
     /// Fallback name when there is no active profile metadata.
     static let activeTunnel = "the active tunnel"
     /// Copy used in the event description presenter and the Mac details grid.
-    static let protectionCannotBeVerified = "Protection cannot be verified"
+    static let protectionCannotBeVerified = StatusWords.protectionCannotBeVerified
     /// Qualifier for last-known evidence when the service stops reporting.
     static let lastKnown = "Last known"
     /// Menu row value for the profile that owns the current session.
-    static let active = "Active"
+    static let active = StatusWords.active
 }

@@ -28,6 +28,23 @@ public nonisolated enum ProtectionVerdict: String, CaseIterable, Sendable, Hasha
     case stale
 }
 
+public nonisolated extension ProtectionVerdict {
+    /// The verdict for a standing from the shared assessment (`StatusAssessment`, WGEXCore).
+    init(_ standing: StatusAssessment.Standing) {
+        self = switch standing {
+        case .active: .protected
+        case .connecting: .connecting
+        case .reconnecting: .reasserting
+        case .blocked: .blocked
+        case .signInWindow: .captiveWindow
+        case .unprotected: .unprotected
+        case .unsupported: .unsupported
+        case .unverified: .unknown
+        case .stale: .stale
+        }
+    }
+}
+
 /// The orb ring (plan 06 §3).
 public nonisolated enum RingStyle: String, CaseIterable, Sendable, Hashable {
     /// No ring.
@@ -66,6 +83,18 @@ public nonisolated enum ProtectionAction: String, CaseIterable, Sendable, Hashab
     case endCaptiveWindow
     /// Ask the backend for a fresh status.
     case checkAgain
+
+    /// The action the shared assessment names.
+    public init(_ action: StatusAssessment.NextAction) {
+        self = switch action {
+        case .connect: .connect
+        case .disconnect: .disconnect
+        case .cancel: .cancel
+        case .reconnect: .reconnect
+        case .endCaptiveWindow: .endCaptiveWindow
+        case .checkAgain: .checkAgain
+        }
+    }
 
     /// Button and accessibility title.
     public var title: String {
@@ -177,7 +206,7 @@ public nonisolated struct ProtectionPresentation: Sendable, Hashable {
         colour: StateColor,
         primary: String,
         secondary: String,
-        action: ProtectionAction,
+        action: ProtectionAction = .checkAgain,
         feedback: FeedbackKind = .none,
         isStale: Bool = false,
         countdownExpiry: Date? = nil,

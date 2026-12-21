@@ -175,7 +175,7 @@ public struct WGEXCLICore: Sendable {
     }
 
     private static func statusText(_ status: TunnelStatus, prefix: String, uninstall: UninstallProgress?) -> String {
-        var text = "\(prefix)\(phase(status.phase)) (\(protection(status.protection)))\n"
+        var text = "\(prefix)\(phase(status.phase)) (\(protection(status.protection)))\n" + assessmentText(status)
         if let note = protectionNote(status.protectionNote) {
             text += "protectionNote: " + note + "\n"
         }
@@ -385,6 +385,7 @@ extension WGEXCLICore {
     private static func publicationFields(_ publication: StatusPublication) -> [String: Any] {
         let status = publication.status
         var fields: [String: Any] = ["phase": Self.phase(status.phase), "protection": Self.protection(status.protection)]
+        fields.merge(Self.assessmentFields(status)) { $1 }
         fields["protectionNote"] = Self.protectionNote(status.protectionNote) ?? NSNull() as Any
         // DNS-free profiles: where the system resolvers are routed (tunnel, outsideTunnel), null with no claim.
         fields["systemDNSRoute"] = status.systemDNSRoute?.rawValue ?? NSNull() as Any
@@ -436,48 +437,6 @@ extension WGEXCLICore {
         case .canaryFailed: "canaryFailed"
         case nil: nil
         }
-    }
-
-    /// ADR-030 status fields; the SSID itself is never part of status.
-    private static func onDemandFields(_ status: OnDemandStatus?) -> Any {
-        guard let status else { return NSNull() }
-        var fields: [String: Any] = [
-            "armedProfileID": status.armedProfileID?.uuidString ?? NSNull() as Any,
-            "activated": status.activated,
-            "network": status.network.rawValue,
-            "evaluatedAtContinuous": status.evaluatedAtContinuous ?? NSNull() as Any,
-        ]
-        switch status.ssid {
-        case .notRequired: fields["ssid"] = ["state": "notRequired"]
-        case .known: fields["ssid"] = ["state": "known"]
-        case .settling: fields["ssid"] = ["state": "settling"]
-        case let .unavailable(reason): fields["ssid"] = ["state": "unavailable", "reason": reason.rawValue]
-        }
-        switch status.decision {
-        case .connect: fields["decision"] = ["state": "connect"]
-        case .disconnect: fields["decision"] = ["state": "disconnect"]
-        case let .hold(reason): fields["decision"] = ["state": "hold", "reason": reason.rawValue]
-        case let .paused(reason): fields["decision"] = ["state": "paused", "reason": reason.rawValue]
-        case nil: fields["decision"] = NSNull()
-        }
-        return fields
-    }
-
-    private static func onDemandText(_ status: OnDemandStatus) -> String {
-        var text = "onDemand: " + (status.armedProfileID.map { "armed \($0.uuidString)" } ?? "disarmed")
-        text += status.activated ? "; activated" : ""
-        text += "; network " + status.network.rawValue
-        switch status.decision {
-        case .connect: text += "; connect"
-        case .disconnect: text += "; disconnect"
-        case let .hold(reason): text += "; hold (" + reason.rawValue + ")"
-        case let .paused(reason): text += "; paused (" + reason.rawValue + ")"
-        case nil: break
-        }
-        if case let .unavailable(reason) = status.ssid {
-            text += "; SSID unavailable (" + reason.rawValue + ")"
-        }
-        return text + "\n"
     }
 
     private static func cutoverFields(_ state: CutoverState?) -> [String: Any] {

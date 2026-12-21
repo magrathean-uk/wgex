@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import WGEXCore
 
 /// Words for phase, health-alongside-protection, report lifecycle and inspectable rows (issues #30, #31, #44). English
 /// only. Kept apart from `MacStrings` so the catalogue regression suite of the other workers is untouched.
@@ -10,7 +11,7 @@ public nonisolated enum PhaseStrings {
     /// Headline for a tunnel that is stopping; the orb and the page word agree with it.
     public static let disconnecting = "Disconnecting"
     /// The page and list word while the tunnel is stopping (matches "Activating…").
-    public static let deactivating = "Deactivating…"
+    public static let deactivating = StatusWords.deactivating
     public static let stoppingTheTunnel = "Stopping the tunnel"
     public static let protectedWhenLastVerified = "It was protected when last verified"
     /// Supporting duration; omitted when no start was observed.

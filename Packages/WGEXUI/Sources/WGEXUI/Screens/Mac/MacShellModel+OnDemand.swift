@@ -104,9 +104,16 @@
             case .hold(.noNetwork): return MacStrings.onDemandHoldNoNetwork
             case .hold(.anotherTunnelActive): return MacStrings.onDemandHoldAnotherTunnel
             case .hold(.ssidUnavailable): return unavailableDetail(state.ssid)
-            case .paused(.ownerNotConsoleUser): return MacStrings.onDemandPausedOwner
-            case .paused(.recovering): return MacStrings.onDemandPausedRecovering
-            case .paused(.cutoverArmed): return MacStrings.onDemandPausedCutover
+            case let .paused(reason): return pausedDetail(reason)
+            }
+        }
+
+        private static func pausedDetail(_ reason: OnDemandStatus.PauseReason) -> String {
+            switch reason {
+            case .ownerNotConsoleUser: MacStrings.onDemandPausedOwner
+            case .recovering: MacStrings.onDemandPausedRecovering
+            case .cutoverArmed: MacStrings.onDemandPausedCutover
+            case .captiveSignIn: MacStrings.onDemandPausedSignIn
             }
         }
 
