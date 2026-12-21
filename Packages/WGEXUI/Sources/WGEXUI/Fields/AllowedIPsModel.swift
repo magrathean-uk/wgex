@@ -93,9 +93,13 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
 
     /// One-line description of the list, read through ``privateNetworkExclusion(dnsServers:)``
     /// so the DNS host routes for `dnsServers` do not change it.
-    public func summaryText(dnsServers: [String]) -> String {
+    ///
+    /// `ipv6Blocked` is the profile's effective IPv6 policy (IPv6 outside the tunnel is blocked), which lets a full IPv4 list say
+    /// "All traffic"; `installsNoRoutes` is Table = off. Both come from the profile; the default is the claim-nothing-more reading.
+    public func summaryText(dnsServers: [String], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false) -> String {
+        if installsNoRoutes { return MacStrings.noRoutesInstalled }
         switch privateNetworkExclusion(dnsServers: dnsServers) {
-        case .off where coversAllIPv6:
+        case .off where coversAllIPv6 || ipv6Blocked:
             return MacStrings.allTraffic
         case .on:
             return coversAllIPv6 ? MacStrings.allTrafficExceptPrivateNetworks : MacStrings.allIPv4TrafficExceptPrivate

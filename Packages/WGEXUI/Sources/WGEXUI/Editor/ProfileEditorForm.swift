@@ -247,7 +247,11 @@ public struct ProfileEditorForm: View {
                 validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
             )
             EditorFieldBadge(model: model, field: .endpoint(id))
-            AllowedIPsEditor(model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns))
+            AllowedIPsEditor(
+                model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns),
+                ipv6Blocked: model.candidateProfile.effectiveIPv6Policy == .blockOutside,
+                installsNoRoutes: model.candidateProfile.interface.installsNoRoutes,
+            )
             EditorFieldBadge(model: model, field: .allowedIPs(id))
             EditorMessage(EditorStrings.privateRanges, tone: .note)
             field(EditorStrings.keepalive, text: peer.keepalive, target: .keepalive(id))
@@ -552,7 +556,11 @@ extension ProfileEditorForm {
                     validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
                 )
                 EditorFieldBadge(model: model, field: .endpoint(id)).iosRowKind(.caption)
-                AllowedIPsEditor(model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns))
+                AllowedIPsEditor(
+                    model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns),
+                    ipv6Blocked: model.candidateProfile.effectiveIPv6Policy == .blockOutside,
+                    installsNoRoutes: model.candidateProfile.interface.installsNoRoutes,
+                )
                 EditorFieldBadge(model: model, field: .allowedIPs(id)).iosRowKind(.caption)
                 EditorMessage(EditorStrings.privateRanges, tone: .note)
                 field(

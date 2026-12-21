@@ -24,10 +24,7 @@ public extension ImportReviewModel {
         } else {
             ImportCopy.destinationNew
         }
-        let ranges = profile.peers.flatMap(\.allowedIPs).map(\.stringRepresentation)
-        let rest = Set(ranges).subtracting(["0.0.0.0/0", "::/0"])
-        let routes = ranges.isEmpty ? MacStrings.unavailable
-            : ranges.contains("0.0.0.0/0") && rest.isEmpty ? MacStrings.allTraffic : ranges.joined(separator: ", ")
+        let routes = RouteSummary.text(profile)
         let addresses = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
         let dns = profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")
         return ImportReviewSummary(

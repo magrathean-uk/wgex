@@ -210,7 +210,7 @@ public extension TunnelController {
         switch await ports.policy.verification() {
         case .protected:
             if case .active = snapshot.phase {
-                snapshot.protection = .protected
+                snapshot.protection = honest(.protected)
             }
         case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
         case .unprotected: snapshot.protection = .unprotected

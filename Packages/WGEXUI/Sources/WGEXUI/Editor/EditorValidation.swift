@@ -77,6 +77,8 @@ extension ProfileEditorModel {
             listenPort: UInt16(draft.listenPort), mtu: UInt16(draft.mtu),
             dns: Self.parts(draft.dns).compactMap { try? DNSServer($0) },
             searchDomains: Self.parts(draft.searchDomains), publicKey: publicKey,
+            // The editor has no control for Table = off; saving must not drop it.
+            installsNoRoutes: sourceProfile.interface.installsNoRoutes,
         )
         result.peers = draft.peers.compactMap { peer in
             guard let key = try? PublicKey(base64: peer.publicKey) else { return nil }

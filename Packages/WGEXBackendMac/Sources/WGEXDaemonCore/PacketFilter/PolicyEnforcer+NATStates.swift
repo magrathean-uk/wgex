@@ -149,6 +149,7 @@ internal extension PolicyEnforcer {
             appleServices: modifiers.appleServices, ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary,
             exclusions: modifiers.exclusions, exclusionPorts: modifiers.exclusionPorts, portNAT: modifiers.portNAT,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
+            routesUnmanaged: modifiers.routesUnmanaged,
         )
     }
 }

@@ -55,7 +55,8 @@
             let sample = up || (isActive && state == .blocked) ? model.liveSample : nil
             status = Self.status(model: model, profile: profile, state: state)
             routes = TunnelPageRows.uniqueRoutes(profile)
-            exclusions = profile.exclusions.entries.map(\.text)
+            let plainExclusions = profile.exclusions.entries.map(\.text)
+            exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: up ? model.status : nil)
             var groups: [Group] = []
             if up {
                 groups.append(Self.traffic(model: model, sample: sample))
@@ -77,6 +78,7 @@
                 let rows = TunnelPageRows.server(peer, index: index, up: up, sample: sample)
                 groups.append(Group(id: "server.\(index)", title: title, rows: rows))
             }
+            let notes = up ? TunnelPageRows.routeNotes(profile) + TunnelPageRows.exclusionNotes(model.status) : []
             groups.append(Group(id: "protection", title: MacStrings.protection, rows: [
                 Row("killSwitch", MacStrings.killSwitch, model.killSwitchWord(for: profile), link: .protectionPage),
                 Row(
@@ -84,10 +86,10 @@
                     profile.protection.killSwitchInForce ? MacStrings.localNetworkNotAllowed : MacStrings.localNetworkAllowed,
                     link: .protectionPage,
                 ),
-                TunnelPageRows.exclusionsRow(exclusions),
+                TunnelPageRows.exclusionsRow(plainExclusions, shown: exclusions),
                 Row("onDemand", MacStrings.connectOnDemand, Self.onDemandSummary(profile.onDemand), link: .onDemand),
                 Row("startup", MacStrings.connectAutomatically, MacStartupOption(options: profile.macOptions).pageWord, link: .startup),
-            ], note: up ? Self.unresolvedNote(model.status.unresolvedExclusions) : nil))
+            ], note: notes.isEmpty ? nil : notes.joined(separator: "\n")))
             var advanced: [Row] = []
             if up {
                 advanced.append(Row("interface", MacStrings.interface, sample?.interfaceName ?? MacStrings.unavailable))
@@ -178,8 +180,16 @@
             // Without a fresh sample the last one of this run shows as stale, never as live or as zero (#44).
             let old = sample == nil ? model.statistics.flatMap { $0.generation == model.status.phase.generation?.rawValue ? $0 : nil } : nil
             return Group(id: "traffic", title: MacStrings.trafficGroup, rows: [
-                Row("download", MacStrings.download, transfer(rates?.download, MacLiveTunnelValues.total(sample, received: true), old, true, model.now)),
-                Row("upload", MacStrings.upload, transfer(rates?.upload, MacLiveTunnelValues.total(sample, received: false), old, false, model.now)),
+                Row(
+                    "download",
+                    MacStrings.download,
+                    transfer(rates?.download, MacLiveTunnelValues.total(sample, received: true), old, true, model.now),
+                ),
+                Row(
+                    "upload",
+                    MacStrings.upload,
+                    transfer(rates?.upload, MacLiveTunnelValues.total(sample, received: false), old, false, model.now),
+                ),
                 TunnelPageRows.handshakeRow(sample, now: model.now),
             ])
         }
@@ -217,14 +227,6 @@
             case .only: MacStrings.onDemandOnlyNetworks(base, form.networks.count)
             case .except: MacStrings.onDemandExceptNetworks(base, form.networks.count)
             }
-        }
-    }
-
-    /// Exclusions on the tunnel page (DEC-087, M08-T03); the row itself is shared in `TunnelPageRows`.
-    extension MacTunnelPagePresentation {
-        /// The warning line while the tunnel is up and some excluded host names could not be looked up.
-        private static func unresolvedNote(_ names: [String]) -> String? {
-            names.isEmpty ? nil : MacStrings.exclusionsUnresolved(names)
         }
     }
 

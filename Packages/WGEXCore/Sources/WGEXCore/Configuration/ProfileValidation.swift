@@ -222,7 +222,8 @@ private struct ProfileValidator {
         }
         // The Mac plan also carries ::/0 for blockOutside without IPv6 routes (TunnelController.routes).
         let planned = profile.routesIPv6DefaultIntoTunnel ? routes + [.allIPv6] : routes
-        if TunnelExclusions.carve(planned, excluding: ranges).count > 4096 {
+        // Table = off installs no route, so there is nothing to count against the limit.
+        if !profile.interface.installsNoRoutes, TunnelExclusions.carve(planned, excluding: ranges).count > 4096 {
             issue(.limitExceeded, message: UserStrings.exclusionLimit)
         }
     }

@@ -247,6 +247,13 @@ private struct PFRuleBuilder {
         context.underlay
     }
 
+    /// Where the tunnel-range and outside-IPv6 blocks bind: the primary underlay, or nothing (every interface) when no
+    /// route enforces them (Table = off, kill switch off). The tunnel's own pass is earlier and quick, so its traffic is
+    /// never reached by them.
+    var blockInterface: PFInterface? {
+        modifiers.routesUnmanaged && !modifiers.killSwitch ? nil : underlay
+    }
+
     mutating func add(
         _ action: PFRule.Action = .pass, _ direction: PFRule.Direction? = nil,
         on interface: PFInterface? = nil, family: PFRule.Family? = nil,
@@ -487,7 +494,7 @@ private struct PFRuleBuilder {
         if !context.tunnelRanges.isEmpty {
             let family: PFRule.Family? = context.tunnelRanges.allSatisfy { !$0.isIPv6 } ? .ipv4
                 : (context.tunnelRanges.allSatisfy(\.isIPv6) ? .ipv6 : nil)
-            add(.block, .outbound, on: underlay, family: family, to: .literal("<\(PacketFilterRenderer.tunnelTable(context))>"))
+            add(.block, .outbound, on: blockInterface, family: family, to: .literal("<\(PacketFilterRenderer.tunnelTable(context))>"))
         }
     }
 
@@ -520,7 +527,7 @@ private struct PFRuleBuilder {
     mutating func ipv6AndAppleServices(phase: PFPhase) {
         // Infrastructure and tunnel-range blocks precede outside-family passes; DNS stays blocked.
         if modifiers.ipv6Policy == .blockOutside {
-            add(.block, .outbound, on: underlay, family: .ipv6)
+            add(.block, .outbound, on: blockInterface, family: .ipv6)
         }
         if phase == .connected, !modifiers.captiveWindow, let apple = modifiers.appleServices {
             for destination in apple.destinations {

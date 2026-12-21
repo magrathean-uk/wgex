@@ -144,15 +144,20 @@ public struct PFModifiers: Sendable, Equatable {
     /// `.disconnecting` renders just the canary and loopback pass. `.lockdown` always blocks. The default is on: a caller that
     /// does not know fails closed.
     public let killSwitch: Bool
+    /// Table = off with the kill switch off: no route sends anything into the tunnel, so the tunnel-range and outside-IPv6
+    /// blocks cannot rely on a route (the `::/0` blackhole is gone) or on the primary underlay alone. They render without an
+    /// interface binding, so they hold on every interface; the tunnel's own pass precedes them.
+    public let routesUnmanaged: Bool
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
         appleServices: AppleServiceRouteTo? = nil,
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
         exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
-        allowOutsideIPv4: Bool = false, killSwitch: Bool = true,
+        allowOutsideIPv4: Bool = false, killSwitch: Bool = true, routesUnmanaged: Bool = false,
     ) {
         self.killSwitch = killSwitch
+        self.routesUnmanaged = routesUnmanaged
         self.canary = canary
         self.portNAT = portNAT; self.portNAT6 = portNAT6
         self.exclusions = Array(Set(exclusions.filter { $0.prefixLength > 0 }.map(\.network))).sorted()

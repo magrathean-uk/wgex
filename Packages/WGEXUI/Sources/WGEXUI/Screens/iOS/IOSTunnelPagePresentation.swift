@@ -89,7 +89,8 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         let sample = up || (isActive && report == .current && state == .blocked) ? statistics : nil
         handshakeAt = MacLiveTunnelValues.handshake(sample)
         routes = TunnelPageRows.uniqueRoutes(profile)
-        exclusions = profile.exclusions.entries.map(\.text)
+        let plainExclusions = profile.exclusions.entries.map(\.text)
+        exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: up ? status : nil)
         var groups: [TunnelPageGroup] = []
         if up {
             groups.append(TunnelPageGroup(id: "traffic", title: MacStrings.trafficGroup, rows: [
@@ -112,14 +113,14 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
             let rows = TunnelPageRows.server(peer, index: index, up: up, sample: sample)
             groups.append(TunnelPageGroup(id: "server.\(index)", title: title, rows: rows))
         }
-        let notes = up ? Self.exclusionNotes(status) : []
-        groups.append(Self.protectionGroup(profile, exclusions: exclusions, protection: protection, notes: notes))
+        let notes = up ? TunnelPageRows.exclusionNotes(status) : []
+        groups.append(Self.protectionGroup(profile, exclusions: plainExclusions, shown: exclusions, protection: protection, notes: notes))
         groups.append(Self.advancedGroup(profile, up: up, sample: sample, device: device))
         self.groups = groups
     }
 
     private static func protectionGroup(
-        _ profile: TunnelProfile, exclusions: [String], protection: ProtectionPolicy, notes: [String],
+        _ profile: TunnelProfile, exclusions: [String], shown: [String], protection: ProtectionPolicy, notes: [String],
     ) -> TunnelPageGroup {
         TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
             TunnelPageRow(
@@ -131,27 +132,11 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
                 protection.effectiveIOS.excludeLocalNetworks ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed,
                 link: .protectionPage,
             ),
-            TunnelPageRows.exclusionsRow(exclusions),
+            TunnelPageRows.exclusionsRow(exclusions, shown: shown),
             TunnelPageRow(
                 "onDemand", MacStrings.connectOnDemand, IOSOnDemandForm(policy: profile.onDemand).activationSummary, link: .onDemand,
             ),
         ], note: notes.isEmpty ? nil : notes.joined(separator: "\n"))
-    }
-
-    /// Warning lines under the Exclusions row while the tunnel is up: exclusions not applied under Force all traffic,
-    /// port exclusions this device ignores, and host names that did not resolve (DEC-127).
-    private static func exclusionNotes(_ status: TunnelStatus) -> [String] {
-        var notes: [String] = []
-        if !status.forceAllIgnoredExclusions.isEmpty {
-            notes.append(UserStrings.exclusionsForceAllTraffic)
-        }
-        if !status.unsupportedExclusionPorts.isEmpty {
-            notes.append(UserStrings.exclusionPortsUnsupported(status.unsupportedExclusionPorts))
-        }
-        if !status.unresolvedExclusions.isEmpty {
-            notes.append(UserStrings.exclusionUnresolved(status.unresolvedExclusions))
-        }
-        return notes
     }
 
     private static func advancedGroup(_ profile: TunnelProfile, up: Bool, sample: TunnelStatistics?, device: Device) -> TunnelPageGroup {
