@@ -17,7 +17,7 @@
 - **Mac**: the tunnel runs in a root launch daemon, with an optional `pf` firewall kill switch (off by default).
 - **iPhone and iPad**: the tunnel runs in a NetworkExtension packet tunnel provider.
 - **Linux** is paused and **Apple TV** is parked; see the [support matrix](docs/support-matrix.md).
-- Standard WireGuard `.conf` files only. Hooks (`PreUp`, `PostUp` and the like) are never run by default. No accounts, no provided servers and no telemetry. The Mac app has an update check that can be turned off; the iPhone and iPad app has none. English only.
+- Standard WireGuard `.conf` files only. Hooks (`PreUp`, `PostUp` and the like) are never run by default. No accounts, no provided servers and no telemetry. A future signed Mac release will check for updates, and you can turn that off. Builds you make yourself have no update check unless you set up a feed of your own, and the iPhone and iPad app has none. English only.
 
 > [!WARNING]
 > Pre-alpha. There is no public notarised release; you build it yourself with your own Apple account. The Mac daemon and kill switch have connected end to end only inside the project's macOS 26 lab VM with ad hoc signing.

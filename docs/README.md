@@ -17,6 +17,7 @@ historical record of decisions made before that; where they differ, these pages 
 - [Architecture](architecture.md)
 - [Protection semantics](protection-semantics.md)
 - [Threat model](threat-model.md)
+- [Linux: what exists and what remains](linux-remaining-work.md) (paused)
 - [WGEX on the Mac](mac-app.md)
 - [The `wgex` command line tool](command-line.md)
 - [Architecture decision records](adr/README.md)

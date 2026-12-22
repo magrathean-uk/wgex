@@ -9,8 +9,10 @@ The Mac app with its root launch daemon and optional `pf` kill switch, and the i
 Product rules a change must keep:
 
 - Standard WireGuard `.conf` only.
-- Hooks are off by default. On the Mac the choices are convert to a native setting or run anyway after consent; nothing runs a hook today.
-- No telemetry, accounts or update check.
+- Hooks are off by default. On the Mac the choices are to convert them to native settings or to run them anyway. The daemon then runs them as root
+  through `/bin/sh`, only after the person and an administrator agreed to the exact text; any change to the text withdraws the consent. Hooks
+  never run on iPhone or iPad. Review a change to this path as a change to root code.
+- No telemetry and no accounts. Only a signed Mac release with an update feed checks for updates; Debug and Lab builds and the iPhone and iPad app never do.
 - English only, native platform controls only.
 - A new tunnel has its kill switch off.
 
@@ -113,14 +115,14 @@ to `check-verdicts.py --run-id`, and runs the reader even after a failed or kill
 ## Public revision evidence
 
 Apple build and Mac VM evidence names one commit: a full SHA that a remote branch contains, checked out clean. No tag stands in for it
-(`chk e1 --candidate SHA` takes the SHA; the historical `M04-rc` tag is not public and is not a candidate). Use a separate scratch
+(`python3 -I Tools/lab/sitting/checks.py e1 --candidate SHA` takes the SHA; the historical `M04-rc` tag is not public and is not a candidate). Use a separate scratch
 root per guest and per class, never the daily Mac's own build, and no hosted job. Keep three classes apart: **Lab** (guest, `WGEX_LAB_BUILD`),
 **signed test** and **Release** (which must carry no Lab code: `just check-release-link`). `Tools/lab/gate-ledger.py` records, for one class
 and guest OS, the candidate, OS and Xcode/Swift versions, every step's exit (kept when non-zero), omissions with reasons, digests of the
 installed app, helper and CLI before and after, and the hosted tests actually executed (names and counts; a build-for-testing log executed
 none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and run
 `gate-ledger.py verify --qualification --initial FIRST --require-tests NAME`; changed binaries, stale logs, omissions and a missing step fail.
-Before any matrix row is credited, `chk protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
+Before any matrix row is credited, `python3 -I Tools/lab/sitting/checks.py protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
 `Tools/lab/corpus/corpus.py` and the corpus client.
 
 ## Hooks
@@ -172,8 +174,8 @@ path; engine integration, TSan and Lab flags use separate paths. Go and SwiftPM
 dependency caches live under `${CLEAN_DEVELOPMENT_CACHE_ROOT:-<build-root>}/wgex-deps`.
 
 `just engine` hashes tracked and non-ignored unstaged engine sources and scripts,
-vendor module metadata and the resolved APP_VERSION/APP_BUILD values passed to
-the Go linker. Toolchain.lock minimum versions are eligibility policy, so floor
+the vendored modules (their metadata and their files) and the resolved
+APP_VERSION/APP_BUILD values passed to the Go linker. Toolchain.lock minimum versions are eligibility policy, so floor
 edits do not invalidate engine sources; preflight enforces the floors before reuse.
 Provenance and build logs record the found tool versions. Unrelated Base.xcconfig
 settings also leave the digest unchanged. It reuses a complete archive only when provenance and

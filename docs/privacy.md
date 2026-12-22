@@ -1,6 +1,6 @@
 # Privacy policy
 
-Applies to WGEX for iPhone and iPad, and to the Mac app where stated. Last updated 21 December 2026.
+Applies to WGEX for iPhone and iPad, and to the Mac app where stated. Last updated 22 December 2026.
 
 WGEX is a free, open-source client for a VPN that you set up with your own server. The project has no accounts, no servers of its own and no way to see what you do with the app.
 
@@ -12,8 +12,10 @@ Nothing. WGEX has no telemetry, no analytics, no advertising, no crash reporting
 
 - **Tunnel settings** (names, addresses, endpoints, routes, and the Wi-Fi network names you choose for connect-on-demand rules) are stored as files in the app's private storage, which the app shares only with its own tunnel extension.
 - **Private keys and preshared keys** are stored in the Keychain on this device only. They do not sync to other devices.
-- **A local log** of connection events is kept on the device, limited to 256 KiB, with the oldest lines removed first. It never contains private keys. It leaves the device only if you choose to share or export it.
+- **A local log** of connection events is kept on the device, limited to 256 KiB, with the oldest lines removed first. It never contains private keys. It leaves the device only if you choose to share or export it, or as part of a device backup (see below).
 - **App settings**, such as the order of your tunnels and your protection choices, are stored on the device.
+
+If you back up your iPhone or iPad to iCloud or to a computer, the backup includes the app's storage: your tunnel settings, the log and the app settings. Private keys and preshared keys are marked for this device only, so a backup does not move them to another device.
 
 Deleting a tunnel in the app removes its settings and its keys from the Keychain. iOS can keep Keychain items after an app is deleted, so delete your tunnels in the app before you delete the app.
 
@@ -22,9 +24,12 @@ Deleting a tunnel in the app removes its settings and its keys from the Keychain
 - **Tunnel traffic**, sent to the server in your own configuration. That server is run by you or by someone you chose. Its operator's policy applies to what it sees. WGEX has no part in it.
 - **DNS requests**, as your configuration sets them: through the tunnel to the DNS servers you listed, or otherwise as the system does.
 - **Connection attempts to the endpoint** in your configuration, to set the tunnel up.
-- **On the Mac build only: an update check.** The Mac app asks the update server whose address is built into the app for a signed list of releases, and downloads an update from it when you allow that. The request carries no system profile. The server operator can see the usual details of a web request, such as your IP address. This can be turned off on the app's General page. The iPhone and iPad app has no update check and makes no such request.
+- **A test of the first connection.** The first time a tunnel you brought in through the setup guide connects, WGEX checks that it works. If the tunnel has a DNS server that can be reached through it, WGEX asks that server for the address of `captive.apple.com`, a host of Apple that your device already uses to detect sign-in pages. If the tunnel carries all IPv4 traffic, or on the Mac traffic to that host, WGEX also sends a small HTTPS request to that host through the tunnel. A step that fails is tried again every five seconds, for up to two minutes. If a tunnel that carries all IPv4 traffic has no such DNS server, the name is looked up without it: on the Mac outside the tunnel, on iPhone and iPad as the system does. WGEX adds no identifier to these requests. Apple can see the usual details of a web request, such as the address it comes from, which is normally that of your VPN server.
+- **On the Mac only, in a signed release with an update address: an update check.** The app asks the update server whose address is built into it for a signed list of releases. It does this once a day and downloads a new release in the background, without asking first, until you turn off **Check for updates automatically** on the General page. The downloads are hosted on GitHub. The requests carry no system profile. The operators of the update server and of GitHub can see the usual details of a web request, such as your IP address. Builds without an update address make no such request, and no release has been published yet. The iPhone and iPad app has no update check and makes no such request.
 
 WGEX uses the camera only if you choose to scan a QR code that holds a configuration. The picture is not stored or sent anywhere. It reads files only that you pick or open with the app.
+
+On the Mac, WGEX asks for Location access only so that macOS lets it read the name of your current Wi-Fi network for on-demand rules. It does not read your position, and the name stays on this Mac. On iPhone and iPad, WGEX reads the name of the current network only to add it to a rule, without Location access.
 
 ## Sharing
 

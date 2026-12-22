@@ -31,7 +31,8 @@ public enum HookStrings {
     public static let runAnywayButton = "Run anyway"
     public static let runAnywayHelp = "Asks for your administrator password when you save. WGEX then runs this text as root with /bin/sh, "
         + "when the tunnel connects and disconnects. It approves the text only, not the programs and files the text names: "
-        + "WGEX refuses to run a hook that names a file, or a folder that holds or would hold it, that root does not own or that others can write to, even if the file does not exist yet. "
+        + "WGEX refuses to run a hook when a full path written in the text, or a folder above it, is not owned by root or can be written to by others, even if the file does not exist yet. "
+        + "It does not check paths built with ~, variables or wildcards: approve such a hook only if you know what it runs. "
         + "Any change to the text turns hooks off and asks again."
     public static let consentUnknown = "WGEX could not read whether hooks are approved for this tunnel. Their state is unknown, not off."
     public static func userWritable(_ path: String) -> String {
