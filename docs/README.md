@@ -8,6 +8,7 @@ Contributor instructions live in [CONTRIBUTING.md](../CONTRIBUTING.md).
 These pages describe what `main` ships today. Architecture decision records are a
 historical record of decisions made before that; where they differ, these pages win.
 
+- [User guide](guide.md): how to use the Mac and the iPhone and iPad apps
 - [Overview](overview.md): product rules and what ships
 - [Support matrix](support-matrix.md)
 - [Build guide](build.md)

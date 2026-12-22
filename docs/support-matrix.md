@@ -11,13 +11,14 @@ Each cell was checked against the code on `main`. "Not wired" means the code exi
 | Sign-in window | Yes (default two minutes) | No | No | No |
 | Connect on demand | Yes (ADR-030) | Yes | Not wired | No |
 | Import | `.conf`, clipboard, ZIP | `.conf`, ZIP, QR, paste | Paste only; fake backend | `wgexctl` connects only profiles already registered |
-| Hooks | Never run today; convert or run anyway is the Mac rule | Never run | Never run | Linux-only hook lines are classified, never run |
+| Hooks | Off by default; **Convert** or **Run anyway** (administrator consent, pinned to the text) | Never run | Never run | Linux-only hook lines are classified, never run |
 | Command line | `wgex` (`status`, `doctor`, `list`, `up`, `down`, `on-demand`, `boot-intent`, `killswitch`, `import`, `export`, `cutover`, `uninstall`; [details](command-line.md)) | None | None | `wgexctl status`, `connect`, `disconnect` |
 | Transport | Plain UDP | Plain UDP | Plain UDP | Plain UDP |
-| Updates | None (no update check) | Builder's own install | None | None |
+| Updates | Sparkle check in a signed release build with a feed; can be turned off; none in Debug or Lab builds ([updates](updates.md)) | Builder's own install | None | None |
 
 Notes:
 
+- The Mac app is a menu bar app by default: no Dock icon unless **Show WGEX in the Dock** is on (`LSUIElement` in `Apps/WGEXMac/Info.plist`, `MacLaunchPresentation`).
 - Floors come from `project.yml`: macOS 26.0, iOS 27.0, tvOS 27.0, Apple silicon only.
 - Relay transports are a settings flag, off by default, with no transport behind it (`TransportSpec` has only `.udp`).
 - Send to Apple TV pairing (`WGEXPairing`) is a tested library. No shipping app has a sender, and the TV receiver is not reachable while the TV backend is unwired.

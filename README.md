@@ -24,6 +24,7 @@
 
 ## Documentation
 
+- [User guide](docs/guide.md): install, add a tunnel, move from the official WireGuard app, protection, updates and troubleshooting
 - [Overview](docs/overview.md): product rules and what ships
 - [Support matrix](docs/support-matrix.md)
 - [Build guide](docs/build.md)
@@ -49,7 +50,7 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 - Import tunnels from a `.conf` file, a ZIP of them or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text.
 - Per-tunnel kill switch (off by default) and, as an advanced option, lockdown. On the Mac, lockdown holds after a restart and a timed sign-in window reaches Wi-Fi captive pages.
 - Connect on demand, and on the Mac connect automatically at login or start-up.
-- On the Mac, a background service keeps the tunnel running after the window closes.
+- On the Mac, WGEX is a menu bar app with no Dock icon by default, and a background service keeps the tunnel running after the window closes.
 - Event log and diagnostics export that never include private keys.
 - Private keys are shown as dots in the editor until you click them.
 

@@ -5,8 +5,8 @@ WGEX is a WireGuard client for Apple devices. It is free and open source. The so
 ## Product rules
 
 - **Standard WireGuard `.conf` only.** The importer reads the standard format (`WgQuickParser`). Fields it cannot honour are reported by name, not guessed. WGEX's own exclusions travel in a comment line that other WireGuard apps ignore.
-- **Hooks are off by default.** `PreUp`, `PostUp`, `PreDown` and `PostDown` lines are classified, kept verbatim and never run (`HookClassifier`, `TunnelProfile.hooks`). On the Mac the intended choices are to **convert** a hook to a native setting (DNS, `AllowedIPs`, exclusions) or to **run it anyway** after consent, pinned by `hooksConsentHash`. Today the classification and the consent pin exist; the convert action and the run-anyway runner do not, so no hook runs.
-- **No telemetry.** No accounts, analytics, crash reports or update check. Network use is the tunnel itself.
+- **Hooks are off by default.** `PreUp`, `PostUp`, `PreDown` and `PostDown` lines are classified, kept verbatim and never run (`HookClassifier`, `TunnelProfile.hooks`). On the Mac the review offers **Convert**, which replaces lines that only set DNS or routes with native settings (`HookConversion`), and **Run anyway**, which needs administrator authentication and a consent pinned to the exact hook text (`hooksConsentHash`, `HookConsentStore`). Only a consented tunnel runs hooks, as root through `/bin/sh` in the daemon (`HookService`, `HookShell`). Any change to the text withdraws the consent. iPhone and iPad never run hooks.
+- **No telemetry.** No accounts, analytics or crash reports. Network use is the tunnel itself, plus one more request in the Mac download: its update check, which asks only the update server and can be turned off (see [updates](updates.md)).
 - **English only.** Strings are in English; there is no localisation.
 - **Free, open source.** MIT licence. No paid tier, no provided servers.
 - **Native platform controls.** System menus, toolbars and controls; state is said in words.
@@ -15,7 +15,7 @@ WGEX is a WireGuard client for Apple devices. It is free and open source. The so
 
 | Platform | Status |
 |---|---|
-| macOS 26 | App plus a root launch daemon (`WGEXDaemon`) that owns the tunnel, routes, DNS and a `pf` kill switch. The kill switch is a per-tunnel option, **off by default**. |
+| macOS 26 | A menu bar app (no Dock icon unless you turn it on) plus a root launch daemon (`WGEXDaemon`) that owns the tunnel, routes, DNS and a `pf` kill switch. The kill switch is a per-tunnel option, **off by default**. |
 | iPhone and iPad (iOS 27) | App plus a packet tunnel provider (NetworkExtension). The kill switch maps to `includeAllNetworks`. |
 | Linux | **Paused.** A service contract, Linux helpers and `wgexctl` exist; there is no daemon entry point, so nothing runs. |
 | Apple TV (tvOS 27) | **Parked.** The target and a shared provider build, but a release build of the app uses an unwired backend and reports protection as unknown. |
@@ -24,4 +24,6 @@ See the [support matrix](support-matrix.md) for detail and the [architecture](ar
 
 ## Status
 
-Pre-alpha. There is no public notarised release and no update mechanism. Builders compile and sign it themselves.
+Pre-alpha. There is no public notarised release yet. The Mac app has an update check for the download, which only a signed release build with a configured feed has ([updates](updates.md)). Builders compile and sign it themselves.
+
+For how to use the apps, see the [user guide](guide.md).
