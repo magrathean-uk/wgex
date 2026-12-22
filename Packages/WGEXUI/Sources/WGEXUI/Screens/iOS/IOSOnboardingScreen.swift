@@ -257,7 +257,9 @@
                 }
                 go(to: next)
             } else {
-                model.migration?.complete()
+                // A run that brought nothing in is no migration: its empty baseline would make every tunnel added later look
+                // migrated, and the first tunnel would never be offered the kill switch or tested as a migrated one.
+                if hasImported { model.migration?.complete() } else { model.migration = nil }
                 model.onboardingComplete = true
                 Task { await model.savePreferences() }
             }

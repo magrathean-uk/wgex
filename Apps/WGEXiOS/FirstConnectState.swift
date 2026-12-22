@@ -10,6 +10,10 @@ import WGEXUI
 internal final class FirstConnectState {
     /// The kill switch answer at the first tunnel added outside the migration; nil until answered.
     internal var firstTunnelOffer: IOSFirstTunnelOffer?
+    /// Whether the list was empty when the stored state was read, recorded with that read (see `IOSAppState`).
+    internal var listWasEmptyWhenRead = false
+    /// A save asked for before the stored state was read; it is made once the read has finished.
+    @ObservationIgnored internal var saveRefusedBeforeRead = false
     /// The self-test while it runs; nil otherwise.
     internal var selfTestProgress: IOSSelfTestProgress?
     /// A failed test, shown until dismissed.
@@ -51,6 +55,7 @@ internal extension AppModel {
         set { watch.takeoverInputs = newValue }
     }
 
+    var listWasEmptyWhenRead: Bool { watch.listWasEmptyWhenRead }
     var firstTunnelOffer: IOSFirstTunnelOffer? {
         get { watch.firstTunnelOffer }
         set { watch.firstTunnelOffer = newValue }

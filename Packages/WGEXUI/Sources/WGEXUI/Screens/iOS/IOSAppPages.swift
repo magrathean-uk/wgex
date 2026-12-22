@@ -354,6 +354,8 @@
             Section {
                 Link(HelpCopy.reportTitle, destination: HelpCopy.reportURL)
                     .accessibilityIdentifier("wgex.about.reportProblem")
+                Link(HelpCopy.privacyTitle, destination: HelpCopy.privacyURL)
+                    .accessibilityIdentifier("wgex.about.privacyPolicy")
                 if let exportLog {
                     let version = AboutText.versionLine(Bundle.main.infoDictionary)
                     ShareLink(

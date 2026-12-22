@@ -413,6 +413,11 @@
             if let url = MacHelp.issuesURL { open(url) }
         }
 
+        /// Help > Privacy Policy: opens the policy page in the browser.
+        func showPrivacyPolicy(open: (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+            open(MacHelp.privacyURL)
+        }
+
         /// Help > Export Diagnostics…: the window opens on the Log page with the existing export sheet.
         func showDiagnosticsExport() {
             requestWindow(.settings)

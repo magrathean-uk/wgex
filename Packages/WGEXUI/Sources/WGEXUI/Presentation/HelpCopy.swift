@@ -10,6 +10,9 @@ public nonisolated enum HelpCopy {
     public static let reportTitle = "Report a problem"
     public static let reportNote =
         "Opens the WGEX issues page on GitHub in your browser. WGEX sends nothing itself. Export the diagnostics, then attach the file to your report yourself."
+    /// The privacy policy in the project's repository; opening it is all the row does.
+    public static let privacyURL = URL(string: "https://github.com/magrathean-uk/wgex/blob/main/docs/privacy.md")!
+    public static let privacyTitle = "Privacy Policy"
     public static let exportTitle = "Export diagnostics"
     public static let exportNote =
         "Saves a text file with the app and engine versions and the app and tunnel log. Keys and configuration text are not in it. Nothing is uploaded."

@@ -252,7 +252,7 @@ internal final class AppModel: IOSAppState {
                 await migrateOnDemand(legacyOnDemand, to: legacyProfileID ?? selectedProfileID)
             }
             await retryOnDemandActivations()
-            restorationPending = false
+            await finishRestoration()
             // A configuration that no longer matches its saved profile is written back now, restarting nothing, so a start
             // by anyone (Settings, Control Centre, connect on demand, a restart of the phone) reads what the person saved.
             await reconcileInstalledConfigurations()
@@ -341,6 +341,22 @@ internal extension AppModel {
             operationMessage = Self.profilesUnavailableMessage
             return false
         }
+    }
+
+    /// Ends the launch's read of the stored state. Two things are settled here, in this order and before anything can draw
+    /// between them: whether the list was empty when it was read, and the saves that were refused until now.
+    func finishRestoration() async {
+        if restorationPending { watch.listWasEmptyWhenRead = profiles.isEmpty }
+        restorationPending = false
+        if watch.saveRefusedBeforeRead {
+            watch.saveRefusedBeforeRead = false
+            await savePreferences()
+        }
+    }
+
+    /// A save asked for before the stored state was read is refused, not dropped: the read that is still to come makes it.
+    func noteRefusedSave() {
+        if restorationPending { watch.saveRefusedBeforeRead = true }
     }
 
     /// The list follows the system: a tunnel started or stopped in Settings > VPN or by on-demand names its profile here.
@@ -484,7 +500,7 @@ internal extension AppModel {
     func savePreferences() async {
         // An untrusted (empty) list must never overwrite the stored order or selection.
         // Nor may the defaults of a launch that has not read the stored state yet.
-        guard profilesUnavailable == nil, !restorationPending else { return }
+        guard profilesUnavailable == nil, !restorationPending else { return noteRefusedSave() }
         settings.app.featureFlags = featureFlags
         settings.app.selectedProfileID = selectedProfileID
         settings.macGlobal.notifications = notifications

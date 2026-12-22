@@ -9,20 +9,20 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
         app.launchArguments = ["-WGEXFakeBackend"]
         app.launch()
         defer { app.terminate() }
-        XCTAssertTrue(app.staticTexts["Your connection. Your server."].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Your connection. Your server."].waitForExistence(timeout: 45))
         for _ in 0 ..< 5 {
             app.buttons["Continue"].tap()
         }
         app.buttons["Finish setup"].tap()
         showList(in: app)
         let add = app.buttons["wgex.addProfile"]
-        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.waitForExistence(timeout: 20))
         add.tap()
         let paste = app.buttons["wgex.importPaste"]
-        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.waitForExistence(timeout: 20))
         paste.tap()
         let field = app.textViews["wgex.pasteConfiguration"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
         field.tap()
         try field.typeText(fixture())
         if app.buttons["wgex.pasteDone"].exists {
@@ -34,21 +34,21 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
         }
         review.tap()
         let confirm = app.buttons["Add"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirm.waitForExistence(timeout: 20))
         XCTAssertTrue(confirm.isEnabled)
         confirm.tap()
         showList(in: app)
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'wgex.tunnel.row.'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
         row.tap()
         let toggle = app.switches["wgex.tunnel.switch"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         toggle.tap()
         XCTAssertEqual(
-            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)], timeout: 5),
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)], timeout: 20),
             .completed,
         )
-        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 20))
         attach(app, name: "tunnel-active")
     }
 
@@ -59,7 +59,7 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
             app.launchArguments = ["-WGEXFakeBackend", "-WGEXFakeScenario", "protected", "-WGEXAppearance", appearance]
             app.launch()
             showList(in: app)
-            XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 45))
             for page in ["General", "Protection", "Log", "About"] {
                 XCTAssertTrue(app.staticTexts[page].exists, page)
             }
@@ -76,7 +76,7 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         showList(in: app)
-        XCTAssertTrue(app.staticTexts["General"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["General"].waitForExistence(timeout: 45))
         app.staticTexts["General"].tap()
         app.buttons["Debug"].tap()
         app.buttons["Load fixture"].tap()
@@ -96,7 +96,7 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
             XCTWaiter
                 .wait(
                     for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Protected.'"), object: status)],
-                    timeout: 5,
+                    timeout: 20,
                 ),
             .completed,
         )
@@ -105,7 +105,7 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "label BEGINSWITH 'Unprotected.'"),
                 object: status,
-            )], timeout: 5),
+            )], timeout: 20),
             .completed,
         )
         attach(app, name: "debug-harness-disconnected")

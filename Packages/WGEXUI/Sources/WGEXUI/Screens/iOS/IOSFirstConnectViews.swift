@@ -121,15 +121,16 @@
 
         private var due: Bool {
             IOSFirstTunnelOffer.isDue(
-                offer: model.firstTunnelOffer, sawEmptyList: sawEmptyList, profileIDs: model.profiles.map(\.id),
-                migration: model.migration, onboardingComplete: model.onboardingComplete,
+                offer: model.firstTunnelOffer, sawEmptyList: sawEmptyList || model.listWasEmptyWhenRead,
+                profileIDs: model.profiles.map(\.id), migration: model.migration, onboardingComplete: model.onboardingComplete,
                 restorationPending: model.restorationPending, addSheetOpen: sheetOpen, editorOpen: model.editor != nil,
             )
         }
 
         func body(content: Content) -> some View {
             content
-                // Only a list that was empty once the stored tunnels were read can have its first tunnel added.
+                // Only a list that was empty once the stored tunnels were read can have its first tunnel added. The model records
+                // the empty list it read; this adds a list emptied later in the session.
                 .onChange(of: model.profiles.isEmpty && !model.restorationPending, initial: true) { _, empty in
                     if empty { sawEmptyList = true }
                 }
