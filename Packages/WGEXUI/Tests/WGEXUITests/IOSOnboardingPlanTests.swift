@@ -33,11 +33,12 @@ private struct IOSOnboardingPlanTests {
     }
 
     @Test func `The warning is grouped by consequence and recovery without losing a paragraph`() {
-        let content = WarningContent.forceAllTraffic
+        let content = WarningContent.killSwitch
         #expect(content.sections.map(\.heading) == [
             PlatformStrings.warningWhatChanges, PlatformStrings.warningWhatCanGoWrong, PlatformStrings.warningHowToRecover,
         ])
-        #expect(Set(content.paragraphs).count == 7)
+        #expect(Set(content.paragraphs).count == 8)
+        #expect(content.paragraphs.contains(PlatformStrings.killSwitchHotelWiFi))
         #expect(content.paragraphs.contains(PlatformStrings.ifYouLoseInternetAfterAnUpdate))
         #expect(WarningContent(title: "T", paragraphs: ["a", "b"], confirmTitle: "Y", cancelTitle: "N").paragraphs == ["a", "b"])
     }
@@ -48,7 +49,7 @@ private struct IOSOnboardingPlanTests {
         #expect(IOSOnboardingStep.explainsBeforeInstall)
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
-        #expect(IOSOnboardingStep.forceAllTraffic.next == nil)
+        #expect(IOSOnboardingStep.onDemand.next == nil, "The optional Force all traffic step is gone: the kill switch is one control")
         #expect(IOSOnboardingStep.allCases.filter(\.showsMark) == [.welcome])
     }
 

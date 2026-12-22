@@ -7,8 +7,11 @@ import Testing
 private struct ProtectionWarningTests {
     @Test(arguments: [ProtectionContext.Platform.mac, .iOS])
     func `turning the kill switch on warns that local devices become unreachable`(platform: ProtectionContext.Platform) {
-        #expect(ProtectionWarnings.killSwitchTurnedOn(platform: platform)
-            == "Printers, NAS and other local devices will be unreachable while this tunnel is active.")
+        let local = "Printers, NAS and other local devices will be unreachable while this tunnel is active."
+        let warning = ProtectionWarnings.killSwitchTurnedOn(platform: platform)
+        #expect(warning?.hasPrefix(local) == true)
+        // Only iPhone and iPad add the hotel Wi-Fi sentence: they have Pause for Sign-In, the Mac has its sign-in window.
+        #expect((warning?.contains("hotel or airport Wi-Fi") == true) == (platform == .iOS))
         #expect(ProtectionWarnings.alwaysOnLockdownTurnedOn(platform: platform)?.contains("unreachable") == true)
     }
 

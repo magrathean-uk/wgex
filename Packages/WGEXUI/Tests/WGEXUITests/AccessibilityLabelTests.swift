@@ -91,7 +91,7 @@ private struct AccessibilityLabelTests {
             #expect(!state.detail.isEmpty)
             #expect((state.actionTitle == nil) == (state == .checking || state == .verified))
         }
-        #expect(WarningSheet.accessibilityLabel(for: .forceAllTraffic) == "Warning: Force all traffic")
+        #expect(WarningSheet.accessibilityLabel(for: .killSwitch) == "Warning: Kill switch")
         #expect(OnboardingCopy.stepLabel(index: 2, count: 7) == "Step 2 of 7")
     }
 

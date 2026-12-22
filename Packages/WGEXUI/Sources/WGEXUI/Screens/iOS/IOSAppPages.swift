@@ -28,8 +28,8 @@
         }
     }
 
-    /// Protection (SPEC 8.2 where iOS has the setting): Force all traffic, Allow local network and DNS, each a control on
-    /// this page only, then what WGEX cannot protect. iOS has no kill switch, Lockdown or sign-in window setting.
+    /// Protection (SPEC 8.2 where iOS has the setting): Kill switch, Allow local network and DNS, each a control on
+    /// this page only, then what WGEX cannot protect. iOS has no sign-in window setting; Pause for Sign-In is on the tunnel page.
     /// The page belongs to one tunnel, named at the top and fixed for as long as it is open: its draft is that tunnel's own
     /// saved policy, so another tunnel running, or a change of the system's selection, never moves it. Save and Cancel
     /// appear with the first edit; nothing is written before Save.
@@ -95,7 +95,7 @@
         private func form(_ current: IOSProtectionDraft) -> some View {
             Form {
                 summarySection(current)
-                forceAllTrafficSection
+                killSwitchSection
                 localNetworkSection
                 dnsSection(current)
                 if let message = model.operationMessage {
@@ -109,8 +109,8 @@
             .formStyle(.iosCards)
             .disabled(saving)
             .sheet(isPresented: $warning) {
-                WarningSheet(content: .forceAllTraffic, onConfirm: {
-                    draft?.includeAllNetworks = true; warning = false
+                WarningSheet(content: .killSwitch, onConfirm: {
+                    draft?.chooseKillSwitch(true); warning = false
                 }, onCancel: { warning = false })
                     .modifier(ShellZoomTransition(id: "force", namespace: transitions))
             }
@@ -133,31 +133,50 @@
             }
         }
 
-        /// Force all traffic, behind its confirmation.
-        private var forceAllTrafficSection: some View {
+        /// The Kill switch, behind its confirmation. It can be turned off here as well as on; only always-on lockdown holds it,
+        /// and the caption says so.
+        private var killSwitchSection: some View {
             Section {
+                // The saved setting stays as it is during a Pause for Sign-In; the page says what is in force.
+                if let pause = model.signInPause, pause.profileID == profileID {
+                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                        Label(PlatformStrings.killSwitchPaused, systemImage: "pause.circle").font(IOSDesign.body.weight(.semibold))
+                        IOSClockText(follows: true) { now in
+                            Text(pause.countdown(at: now)).monospacedDigit()
+                                .accessibilityIdentifier("wgex.protection.signInPause.countdown")
+                        }
+                        Text(PlatformStrings.signInPauseOpen).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("wgex.protection.signInPause")
+                }
                 Toggle(
-                    PlatformStrings.forceAllTraffic,
-                    isOn: Binding(get: { draft?.policy.effectiveIOS.includeAllNetworks ?? false }, set: {
+                    PlatformStrings.killSwitch,
+                    isOn: Binding(get: { draft?.killSwitchIsOn ?? false }, set: {
                         if $0 {
                             warning = true
                         } else {
-                            draft?.includeAllNetworks = false
+                            draft?.chooseKillSwitch(false)
                         }
                     }),
                 )
                 .matchedTransitionSource(id: "force", in: transitions)
-                .disabled(draft?.policy.killSwitchInForce ?? false)
-                .accessibilityIdentifier("wgex.protection.forceAllTraffic")
+                .disabled(!(draft?.killSwitchIsEditable ?? true))
+                .accessibilityIdentifier("wgex.protection.killSwitch")
             } footer: {
                 VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
                     // The running session has not taken the saved setting: the switch is not shown as simply on or off.
-                    if let saved = pendingForceAll {
-                        Text(saved ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
+                    if model.signInPause?.profileID != profileID, let saved = pendingKillSwitch {
+                        Text(saved ? PlatformStrings.killSwitchOnAfterRestart : PlatformStrings.killSwitchOffAfterRestart)
                             .font(IOSDesign.footer.weight(.semibold))
-                            .accessibilityIdentifier("wgex.protection.forceAllPending")
+                            .accessibilityIdentifier("wgex.protection.killSwitchPending")
                     }
-                    Text(PlatformStrings.forceAllTrafficNote)
+                    Text(PlatformStrings.killSwitchNote)
+                    if draft?.killSwitchIsEditable == false {
+                        Text(PlatformStrings.killSwitchHeldByLockdown)
+                    } else if let warning = ProtectionWarnings.killSwitchTurnedOn(platform: .iOS) {
+                        Text(warning)
+                    }
                 }
             }
         }
@@ -169,15 +188,16 @@
             return saved.protection
         }
 
-        private var pendingForceAll: Bool? {
+        /// The saved Kill switch value while it waits for the running tunnel to restart; nil when nothing waits.
+        private var pendingKillSwitch: Bool? {
             pendingSaved?.effectiveIOS.includeAllNetworks
         }
 
-        /// Allow Local Network follows what Force all traffic leaves open.
+        /// Allow Local Network follows what the Kill switch leaves open.
         private var localNetworkSection: some View {
             Section {
-                // With Force all traffic in force (the setting, or the tunnel's kill switch or lockdown) the local network
-                // is blocked and the toggle shows it, disabled: it is not a choice then.
+                // With the kill switch in force (the setting, or the tunnel's lockdown) the local network is blocked and the
+                // toggle shows it, disabled, with the reason in its caption: it is not a choice then.
                 Toggle(
                     MacStrings.allowLocalNetwork,
                     isOn: Binding(get: { draft?.policy.effectiveIOS.excludeLocalNetworks ?? false }, set: {
@@ -195,6 +215,9 @@
                             .accessibilityIdentifier("wgex.protection.localNetworkPending")
                     }
                     Text(MacStrings.allowLocalNetworkNote)
+                    if draft?.policy.effectiveIOS.includeAllNetworks == true {
+                        Text(PlatformStrings.localNetworkHeldByKillSwitch)
+                    }
                 }
             }
         }

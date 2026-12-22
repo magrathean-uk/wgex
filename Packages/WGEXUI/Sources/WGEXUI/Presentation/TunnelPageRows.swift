@@ -202,12 +202,12 @@ package nonisolated enum TunnelPageRows {
     }
 
     /// Warning lines under the Exclusions row while the tunnel is up, all from the daemon's report: exclusions not applied
-    /// under Force all traffic, port exclusions this backend ignores, port exclusions held to IPv4 and host names that did not
+    /// under the kill switch, port exclusions this backend ignores, port exclusions held to IPv4 and host names that did not
     /// resolve (DEC-087, DEC-127, DEC-189).
     package static func exclusionNotes(_ status: TunnelStatus) -> [String] {
         var notes: [String] = []
         if !status.forceAllIgnoredExclusions.isEmpty {
-            notes.append(UserStrings.exclusionsForceAllTraffic)
+            notes.append(PlatformStrings.exclusionsIgnoredWhileKillSwitch)
         }
         if !status.unsupportedExclusionPorts.isEmpty {
             notes.append(UserStrings.exclusionPortsUnsupported(status.unsupportedExclusionPorts))

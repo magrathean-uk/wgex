@@ -73,9 +73,9 @@
                         }
                     }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: fileTypes) { result in
-                if case let .success(url) = result {
-                    model.importFile(at: url)
+            .fileImporter(isPresented: $picking, allowedContentTypes: fileTypes, allowsMultipleSelection: true) { result in
+                if case let .success(urls) = result, !urls.isEmpty {
+                    model.importFiles(at: urls)
                 }
             }
             // A review replaces whatever source page is showing.
@@ -86,7 +86,8 @@
             }
             .onChange(of: model.profiles.count) { old, new in
                 // Add and Activate keeps the sheet open to report the start; a plain Add closes it.
-                if new > old, model.review == nil, model.importOutcome == nil {
+                // The offer to delete the picked files is answered first.
+                if new > old, model.review == nil, model.importOutcome == nil, model.pickedFileOffer == nil {
                     onDone()
                 }
             }
@@ -111,6 +112,8 @@
                 IOSRestoringView()
             } else if noticeNeeded {
                 installNotice
+            } else if let offer = model.pickedFileOffer, model.review == nil {
+                pickedFileView(offer)
             } else if let outcome = model.importOutcome {
                 outcomeView(outcome)
             } else if let review = model.review {
@@ -289,6 +292,51 @@
     }
 
     extension IOSAddTunnelSheet {
+        // MARK: Delete the picked files
+
+        /// After the last review of picked files was added: an export from the official app holds every private key in plain
+        /// text, so the files are offered for deletion. Nothing is removed until Delete File; a refused removal keeps the
+        /// offer and says where to delete the file.
+        private func pickedFileView(_ offer: IOSPickedFileOffer) -> some View {
+            let many = offer.names.count > 1
+            return Form {
+                Section {
+                    if offer.offersDeletion {
+                        Text(PlatformStrings.pickedFileBody(offer.names))
+                    }
+                    ForEach(offer.notices, id: \.self) { Text($0) }
+                    if offer.failed {
+                        Text(PlatformStrings.pickedFileNotRemoved).foregroundStyle(IOSDesign.textSecondary)
+                            .accessibilityIdentifier("wgex.pickedFiles.notRemoved")
+                    }
+                } header: {
+                    Text(PlatformStrings.pickedFileTitle).textCase(nil)
+                }
+                Section {
+                    if offer.offersDeletion {
+                        // No default action: the destructive choice is never the one a stray tap lands on.
+                        Button(many ? PlatformStrings.pickedFilesDelete : PlatformStrings.pickedFileDelete, role: .destructive) {
+                            model.deletePickedFiles()
+                            if model.pickedFileOffer == nil { onDone() }
+                        }
+                        .accessibilityIdentifier("wgex.pickedFiles.delete")
+                        Button(many ? PlatformStrings.pickedFilesKeep : PlatformStrings.pickedFileKeep) {
+                            model.keepPickedFiles(); onDone()
+                        }
+                        .accessibilityIdentifier("wgex.pickedFiles.keep")
+                    } else {
+                        Button(PlatformStrings.pickedFileDone) { model.keepPickedFiles(); onDone() }
+                            .accessibilityIdentifier("wgex.pickedFiles.done")
+                    }
+                }
+            }
+            .formStyle(.iosCards)
+            .navigationTitle(MacStrings.addATunnelTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden()
+            .accessibilityIdentifier("wgex.pickedFiles")
+        }
+
         // MARK: Before the first VPN request
 
         /// Shown before any source, review or draft can reach a save: the first save makes iOS ask to add a VPN.

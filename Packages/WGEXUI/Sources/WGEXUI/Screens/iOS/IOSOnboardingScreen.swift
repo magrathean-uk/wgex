@@ -8,7 +8,6 @@
         private let model: Model
         @State private var step: IOSOnboardingStep
         @State private var importing = false
-        @State private var warning = false
         @State private var editing = false
         @State private var importSource = IOSImportSource.review
         @State private var turnOff = IOSTurnOffConfirmation()
@@ -74,8 +73,17 @@
                     .frame(maxWidth: .infinity)
                 }
                 .background(IOSDesign.pageBackground)
+                // A file dragged onto the Bring tunnels step is imported like a picked file.
+                .iosFileDrop { urls in
+                    guard step == .bringTunnels else { return false }
+                    model.importFiles(at: urls)
+                    importSource = .review
+                    importing = true
+                    return true
+                }
                 .tint(IOSDesign.accent)
                 .navigationTitle("Welcome to WGEX")
+                .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $importing, onDismiss: {
                     if model.editor == nil {
                         model.cancelImport()
@@ -92,14 +100,9 @@
                 .iosEditorSheet(model: model, isPresented: $editing)
                 .task(id: model.restorationPending) { resumeIfNeeded() }
                 .sheet(isPresented: $killSwitchWarning) {
-                    WarningSheet(content: .forceAllTraffic, onConfirm: {
+                    WarningSheet(content: .killSwitch, onConfirm: {
                         killSwitchOn = true; killSwitchWarning = false
                     }, onCancel: { killSwitchWarning = false })
-                }
-                .sheet(isPresented: $warning) {
-                    WarningSheet(content: .forceAllTraffic, onConfirm: {
-                        model.protection.ios.includeAllNetworks = true; warning = false
-                    }, onCancel: { warning = false })
                 }
             }
             .interactiveDismissDisabled()
@@ -156,9 +159,6 @@
                 #endif
             case .onDemand:
                 Label("Set on-demand rules with Edit on the tunnel's page.", systemImage: "antenna.radiowaves.left.and.right")
-            case .forceAllTraffic:
-                LabeledContent("Force all traffic", value: model.protection.effectiveIOS.includeAllNetworks ? "On" : "Off")
-                Button("Read the warning") { warning = true }.buttonStyle(.bordered)
             case .welcome:
                 Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised")
             }
@@ -172,7 +172,6 @@
             case .turnOffWireGuard: PlatformStrings.migrationTurnOffTitle
             case .killSwitch: PlatformStrings.migrationKillSwitchTitle
             case .onDemand: "Connect on demand"
-            case .forceAllTraffic: "Force all traffic is optional"
             }
         }
 
@@ -184,7 +183,6 @@
             case .turnOffWireGuard: PlatformStrings.migrationTurnOffBody
             case .killSwitch: PlatformStrings.migrationKillSwitchBody
             case .onDemand: "Each tunnel can connect on its own on cellular, on Wi-Fi, or on chosen Wi-Fi networks. Set this in the tunnel's editor. A hostile network can imitate a listed Wi-Fi name."
-            case .forceAllTraffic: "Force all traffic starts off. It changes routing for system services and can interrupt connectivity during updates, CarPlay, Personal Hotspot and local DNS. Read the warning before enabling it."
             }
         }
 
@@ -198,7 +196,7 @@
                     importing = true
                 }
             case .turnOffWireGuard:
-                IOSTurnOffRows(confirmation: $turnOff, hint: hint)
+                IOSTurnOffRows(confirmation: $turnOff, hint: hint, wgexTunnelOn: model.profiles.contains { model.isTunnelOn($0.id) })
             default:
                 IOSKillSwitchRows(isOn: killSwitchOn, setOn: { on in
                     if on { killSwitchWarning = true } else { killSwitchOn = false }

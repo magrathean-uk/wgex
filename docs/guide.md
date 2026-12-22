@@ -123,9 +123,11 @@ WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, 
 Choose **Add Tunnel…**. The **Add a Tunnel** screen offers:
 
 - **Scan QR Code…**. Fit the QR code inside the frame. If the camera is off, WGEX says **Camera access is off**. Choose **Open Settings**, or add the tunnel another way.
-- **Import from File…** for a `.conf` or ZIP file.
+- **Import from File…** for `.conf` or ZIP files. The picker takes several files at once. On an iPad you can also drag a file onto the tunnel list or onto the **Bring your WireGuard tunnels** step.
 - **Paste Configuration…**, then **Review Configuration**.
 - **Create Empty Tunnel**.
+
+After the last tunnel from the files you picked or dropped is added, WGEX offers **Delete File** or **Keep File**, because an export from the official WireGuard app holds every private key in plain text. It uses the system's trash for the file where there is one and deletes it otherwise. If WGEX has no permission to remove the file it says so; delete it in Files.
 
 You can also open a `.conf` or ZIP file with WGEX from Files or another app.
 
@@ -283,7 +285,7 @@ When it is on, traffic that does not use the tunnel is blocked while the tunnel 
 Where to change it:
 
 - **Mac:** **Edit…** on the tunnel's page, then the **Protection** group, then **Kill switch: block internet if the tunnel drops**.
-- **iPhone and iPad:** Settings > **Protection**, then **Force all traffic**. WGEX asks you to confirm, because of what it can do. App Store and TestFlight updates can leave the device without internet until you restart it. Traffic can leave outside the tunnel during an update. With local access allowed, CarPlay and Personal Hotspot can stop working. If you lose internet after an update, restart the device.
+- **iPhone and iPad:** Settings > **Protection**, then **Kill switch**, or **Edit** on the tunnel's page. It is the same switch in both places and you can turn it off again there. WGEX asks you to confirm, because of what it can do. App Store and TestFlight updates can leave the device without internet until you restart it. Traffic can leave outside the tunnel during an update. With local access allowed, CarPlay and Personal Hotspot can stop working. If you lose internet after an update, restart the device.
 
   WGEX saves the change at once, also while the tunnel is connected, so a start from Settings, Control Centre, connect on demand or after a restart of the phone uses it. A tunnel that is already connected keeps the setting it started with: its page says **On after the tunnel restarts**, with **Restart now**, until it restarts. That note survives closing WGEX.
 
@@ -294,6 +296,12 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. With it off, the tunnel may still not come up until you have signed in, and apps get no name resolution in the meantime. So the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…** whenever traffic is blocked, or a tunnel that is meant to be up is connecting, reconnecting or has failed. The menu offers the same. Both ask you to confirm first and warn that your traffic is not protected.
 
 Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
+
+### Pause for Sign-In (iPhone and iPad)
+
+With the kill switch on, a hotel or airport sign-in page cannot load. While the kill switch is on and the tunnel is up, the tunnel's page offers **Pause for Sign-In**. WGEX shows the same warning as the Mac: "Your traffic is not protected until the window ends. Use it only to sign in." It restarts the tunnel without the kill switch for two minutes and shows a countdown with **End Now**. When the window ends, WGEX restarts the tunnel again with the kill switch.
+
+Your saved kill switch never changes; only the VPN configuration does. WGEX can end the window only while it is open: **Open WGEX to end the pause early.** If you leave WGEX for longer than two minutes, it ends the window as soon as you open it again, and until then a start of the tunnel from Settings or Control Centre does not have the kill switch.
 
 ### Lockdown
 
@@ -340,7 +348,7 @@ Open the **Exclusions** row on the tunnel's page to see the state of each one:
 | applies when connected | Applies when connected | The tunnel is not up, so nothing is applied yet. |
 | applied | Applied | Traffic to it skips the tunnel. |
 | applied to IPv4 only, IPv6 traffic stays in the tunnel | Applied to IPv4 only. Its IPv6 traffic stays in the tunnel. | A port exclusion holds for IPv4 only. |
-| not applied: Force all traffic is on | Not applied: Force all traffic is on. | iPhone and iPad do not apply exclusions while Force all traffic is on. |
+| not applied: the kill switch is on | Not applied: the kill switch is on. | iPhone and iPad do not apply exclusions while the kill switch is on. |
 | not applied: port exclusions are not supported here | Not applied: port exclusions are not supported on this device. | Port exclusions work on the Mac only. |
 | not applied: the name could not be looked up, so its traffic stays in the tunnel | Not applied: the name could not be resolved, so its traffic stays in the tunnel. | WGEX could not find the address of the host name. |
 

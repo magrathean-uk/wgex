@@ -65,6 +65,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var abandonedEdits: Set<Int> = []
     /// The tunnels whose running session started before a saved protection change (AppModel+Protection.swift).
     internal let applied = ProtectionApplyState()
+    /// The files picked or dropped for import and the offer to delete them (AppModel+PickedFiles.swift).
+    internal let picked = PickedFileState()
     /// True on a device build that cannot open the app group: nothing is read or written, and a blocking page is shown.
     internal let storageUnavailable: Bool
     /// Listed tunnels whose private-key item is not in the Keychain; they cannot be started (AppModel+KeyCleanup.swift).
@@ -172,6 +174,7 @@ internal final class AppModel: IOSAppState {
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
             protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
+            signInPause: applied.signInPause,
         )
     }
 
@@ -186,7 +189,12 @@ internal final class AppModel: IOSAppState {
         backend = composition.backend
         if let backend = composition.backend {
             readStatistics = { try await backend.statistics() }
-            installProfile = { try await backend.install($0) }
+            // A window open on a tunnel keeps its configuration paused through an edit; the saved setting is what changes.
+            let pauseState = applied
+            installProfile = { profile in
+                let configured = await pauseState.effective(profile)
+                try await backend.install(configured)
+            }
         } else {
             readStatistics = { throw TunnelError.backendUnavailable }
             installProfile = { _ in }
@@ -206,6 +214,8 @@ internal final class AppModel: IOSAppState {
         }
         if !usesFakeBackend {
             status.protection = .unknown
+        } else {
+            applied.pauseNotices = NoSignInPauseNotices()
         }
     }
 
@@ -234,6 +244,7 @@ internal final class AppModel: IOSAppState {
                 migration = preferences.migration
                 watch.firstTunnelOffer = preferences.firstTunnelOffer
                 applied.pending = Set(preferences.protectionPending ?? [])
+                applied.signInPause = preferences.signInPause
                 // A run that was left for later, or interrupted, comes back at the step it was on.
                 if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection
@@ -253,6 +264,8 @@ internal final class AppModel: IOSAppState {
             }
             await retryOnDemandActivations()
             await finishRestoration()
+            // A Pause for Sign-In window left open by the last run goes on or ends now, before the check below.
+            await resumeSignInPause()
             // A configuration that no longer matches its saved profile is written back now, restarting nothing, so a start
             // by anyone (Settings, Control Centre, connect on demand, a restart of the phone) reads what the person saved.
             await reconcileInstalledConfigurations()
@@ -462,6 +475,7 @@ internal extension AppModel {
             manualStopRequested = true
             try await backend.stop(id)
             operationMessage = nil
+            endSignInPauseAfterStop(id)
         } catch { operationMessage = "The connection request failed. Protection cannot be assumed." }
     }
 

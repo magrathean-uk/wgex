@@ -65,7 +65,7 @@ public final nonisolated class WGEXiOSScreenshotTests: XCTestCase {
 
         flow.showList()
         flow.openSettings("Protection")
-        XCTAssertTrue(app.switches["wgex.protection.forceAllTraffic"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.switches["wgex.protection.killSwitch"].waitForExistence(timeout: 20))
         try shoot("04-protection")
 
         // A third tunnel under review, not added: the review is the last screen, so nothing needs closing.

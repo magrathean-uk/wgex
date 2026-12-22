@@ -6,7 +6,7 @@ import SwiftUI
 import WGEXCore
 
 /// The editor's Protection section: IPv6 and DNS policy, the per-tunnel kill switch, always-on lockdown (advanced), and on
-/// iPhone and iPad the Force all traffic flags.
+/// iPhone and iPad the flags that stay apart from it.
 extension ProfileEditorForm {
     internal var protectionSection: some View {
         editorSection(EditorStrings.protection) {
@@ -29,11 +29,13 @@ extension ProfileEditorForm {
                 splitDomainsField
             }
             EditorFieldBadge(model: model, field: .dnsPolicy)
-            #if !os(tvOS)
+            #if os(iOS)
+                iosFlagRows
+            #elseif !os(tvOS)
                 killSwitchRows
             #endif
             #if os(iOS)
-                iosFlagRows
+                iosOptionRows
             #elseif os(tvOS)
                 Toggle(EditorStrings.allowLAN, isOn: $model.draft.protection.tv.allowLAN).wgexControl(
                     .editor,
@@ -45,7 +47,7 @@ extension ProfileEditorForm {
         }
     }
 
-    #if !os(tvOS)
+    #if os(macOS)
         /// The kill switch, off by default for a new tunnel, with the warning that the local network is blocked too. It reads
         /// on, and is not a choice, while always-on lockdown implies it.
         @ViewBuilder private var killSwitchRows: some View {
@@ -62,27 +64,36 @@ extension ProfileEditorForm {
     #endif
 
     #if os(iOS)
-        /// Force all traffic shows the flags the provider runs with: on, and not a choice, while the kill switch or lockdown
-        /// forces it; the local network is blocked then too, so Allow local network reads off.
+        /// The one switch, called Kill switch: on when the provider will block traffic outside the tunnel, whatever set it. It
+        /// can be turned off again here; only always-on lockdown holds it, and the caption says so. Turning it on asks first.
         @ViewBuilder private var iosFlagRows: some View {
-            Toggle(EditorStrings.forceAll, isOn: Binding(get: { model.draft.protection.forceAllTrafficSwitchIsOn }, set: {
+            Toggle(EditorStrings.killSwitch, isOn: Binding(get: { model.draft.protection.phoneKillSwitchIsOn }, set: {
                 if $0 {
-                    confirmsForceAll = true
+                    confirmsKillSwitch = true
                 } else {
-                    model.draft.protection.ios.includeAllNetworks = false
+                    model.draft.protection.choosePhoneKillSwitch(false)
                 }
             }))
-            .disabled(!model.draft.protection.forceAllTrafficSwitchIsEditable)
-            .wgexControl(.editor, "forceAll", label: EditorStrings.forceAll)
-            if !model.draft.protection.forceAllTrafficSwitchIsEditable {
-                EditorMessage(MacStrings.forcedByKillSwitch, tone: .note)
+            .disabled(!model.draft.protection.phoneKillSwitchIsEditable)
+            .wgexControl(.editor, "killSwitch", label: EditorStrings.killSwitch)
+            if !model.draft.protection.phoneKillSwitchIsEditable {
+                EditorMessage(PlatformStrings.killSwitchHeldByLockdown, tone: .note)
+            } else if let warning = EditorProtectionCopy.killSwitchWarning(platform: .iOS) {
+                EditorMessage(warning, tone: .note)
             }
+        }
+
+        /// What stays apart from the kill switch. The local network is blocked with it, so Allow local network reads off and says why.
+        @ViewBuilder private var iosOptionRows: some View {
             Toggle(EditorStrings.allowLAN, isOn: Binding(
                 get: { model.draft.protection.effectiveIOS.excludeLocalNetworks },
                 set: { model.draft.protection.ios.excludeLocalNetworks = $0 },
             ))
             .disabled(model.draft.protection.effectiveIOS.includeAllNetworks)
             .wgexControl(.editor, "allowLAN", label: EditorStrings.allowLAN)
+            if model.draft.protection.effectiveIOS.includeAllNetworks {
+                EditorMessage(PlatformStrings.localNetworkHeldByKillSwitch, tone: .note)
+            }
             Toggle(EditorStrings.cellular, isOn: $model.draft.protection.ios.excludeCellularServices)
                 .wgexControl(.editor, "cellular", label: EditorStrings.cellular)
             Toggle(EditorStrings.apns, isOn: $model.draft.protection.ios.excludeAPNs)

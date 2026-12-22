@@ -101,6 +101,21 @@
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
         /// True while `armKillSwitch` restarts the tunnel; the shell shows "Turning on the kill switch…".
         var killSwitchRestarting: Bool { get }
+        /// The Pause for Sign-In window that is open, if any. The saved kill switch never changes; the VPN configuration does,
+        /// until the window ends (AppModel+SignInPause.swift).
+        var signInPause: IOSSignInPause? { get }
+        /// Restarts the tunnel without the kill switch for the window's length. Only while the kill switch is in force.
+        func startSignInPause(_ id: UUID) async
+        /// Ends the window now: the saved setting is written back and the tunnel restarts with the kill switch.
+        func endSignInPause() async
+        /// Reads each file, queues one review per tunnel in them all, and tracks the files for the deletion offer.
+        func importFiles(at urls: [URL])
+        /// The files to offer for deletion after the last review was added; nil while nothing is offered.
+        var pickedFileOffer: IOSPickedFileOffer? { get }
+        /// Delete File: removes the offered files (the system's trash where the file has one, else deleting it).
+        func deletePickedFiles()
+        /// Keep File: leaves them where they are.
+        func keepPickedFiles()
         /// When the system says this tunnel's current connection began; nil when unknown or not connected.
         func connectedDate(of id: UUID) async -> Date?
         /// True when this tunnel's private key is not in the Keychain (a backup restored to another device): it is listed as
@@ -144,6 +159,13 @@
         var storageUnavailable: Bool { false }
         func keyIsMissing(_: UUID) -> Bool { false }
         var killSwitchRestarting: Bool { false }
+        var signInPause: IOSSignInPause? { nil }
+        func startSignInPause(_: UUID) async {}
+        func endSignInPause() async {}
+        func importFiles(at urls: [URL]) { for url in urls { importFile(at: url) } }
+        var pickedFileOffer: IOSPickedFileOffer? { nil }
+        func deletePickedFiles() {}
+        func keepPickedFiles() {}
         func connectedDate(of _: UUID) async -> Date? { nil }
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }

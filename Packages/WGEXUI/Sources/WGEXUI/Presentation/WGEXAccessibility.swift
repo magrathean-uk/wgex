@@ -66,7 +66,6 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .editor, id: "wgex.editor.dnsPolicy", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.excludePrivateNetworks", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.field", requiredAtLaunch: false),
-        Entry(screen: .editor, id: "wgex.editor.forceAll", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.generate", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.generateKeypair", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.ipv6", requiredAtLaunch: false),

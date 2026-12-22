@@ -30,7 +30,7 @@ private struct IOSMigrationTests {
         #expect(IOSOnboardingStep.bringTunnels.following(imported: true) == .turnOffWireGuard)
         #expect(IOSOnboardingStep.onDemand.preceding(imported: false) == .bringTunnels)
         #expect(IOSOnboardingStep.onDemand.preceding(imported: true) == .killSwitch)
-        #expect(IOSOnboardingStep.forceAllTraffic.following(imported: true) == nil)
+        #expect(IOSOnboardingStep.onDemand.following(imported: true) == nil)
         #expect(IOSOnboardingStep.onDemand.position(imported: false) == 4 && IOSOnboardingStep.onDemand.position(imported: true) == 6)
     }
 

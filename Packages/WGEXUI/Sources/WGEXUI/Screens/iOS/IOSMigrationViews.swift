@@ -62,6 +62,8 @@
     internal struct IOSTurnOffRows: View {
         @Binding internal var confirmation: IOSTurnOffConfirmation
         internal let hint: IOSVPNHintWatcher
+        /// Whether a WGEX tunnel is up: its own interface looks like another VPN, so then the hint says nothing.
+        internal let wgexTunnelOn: Bool
 
         internal var body: some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.medium) {
@@ -69,7 +71,7 @@
                     .accessibilityIdentifier("wgex.migration.tunnelOff")
                 Toggle(PlatformStrings.migrationOnDemandOffToggle, isOn: $confirmation.onDemandOff)
                     .accessibilityIdentifier("wgex.migration.onDemandOff")
-                if hint.seemsOn {
+                if IOSVPNHint.shows(seemsOn: hint.seemsOn, wgexTunnelOn: wgexTunnelOn) {
                     Label(PlatformStrings.migrationVPNHint, systemImage: "questionmark.circle")
                         .foregroundStyle(IOSDesign.textSecondary)
                 }

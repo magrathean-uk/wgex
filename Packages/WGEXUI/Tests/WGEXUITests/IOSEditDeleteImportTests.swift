@@ -63,7 +63,7 @@ private struct IOSEditDeleteImportTests {
         other.dnsPolicy = .systemDefault
         let untouched = IOSProtectionDraft(profile: profile("B", protection: other))
         var draft = IOSProtectionDraft(profile: profile("A"))
-        draft.includeAllNetworks = true
+        draft.chooseKillSwitch(true)
         draft.dnsPolicy = .split([])
         draft.splitText = "x.example"
         #expect(draft.isDirty)

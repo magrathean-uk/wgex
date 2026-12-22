@@ -18,6 +18,16 @@ internal final class ProtectionApplyState {
     internal var pending: Set<UUID> = []
     /// True while the kill switch is being turned on by a restart of the tunnel.
     internal var killSwitchRestarting = false
+    /// The Pause for Sign-In window that is open (saved with the preferences; AppModel+SignInPause.swift).
+    internal var signInPause: IOSSignInPause?
+    /// The ordinary text of the notification that ends a pause (scheduled and removed through this seam; tests substitute it).
+    @ObservationIgnored internal var pauseNotices: any SignInPauseNotifying = SystemSignInPauseNotices()
+    /// The tunnel whose window ended while the app was not running: it restarts once it is seen up.
+    @ObservationIgnored internal var restartForEndedPause: UUID?
+    @ObservationIgnored internal var signInTimer: Task<Void, Never>?
+    /// The clock and the check interval of the window; tests substitute them.
+    @ObservationIgnored internal var signInNow: @Sendable () -> Date = { Date() }
+    @ObservationIgnored internal var signInPoll: Duration = .seconds(1)
     /// The system's saved configurations; tests substitute fixed values.
     @ObservationIgnored internal var access = SavedConfigurationAccess.none
     @ObservationIgnored internal var reconciling = false
@@ -25,6 +35,11 @@ internal final class ProtectionApplyState {
     @ObservationIgnored internal var settleTimeout: Duration = .seconds(45)
 
     internal init() {}
+
+    /// The profile as its VPN configuration is written now: the saved one, or its paused copy while a window is open on it.
+    internal func effective(_ profile: TunnelProfile) -> TunnelProfile {
+        signInPause?.profileID == profile.id ? IOSSignInPause.paused(profile) : profile
+    }
 
     internal func forget(_ id: UUID) {
         pending.remove(id)
@@ -59,6 +74,8 @@ internal extension AppModel {
     /// configuration. A tunnel that went down also gets its saved configuration checked once more.
     func noteSession(previous: TunnelPhase, update: TunnelStatus) {
         switch update.phase {
+        case .active, .reasserting:
+            restartIfPauseEnded(update)
         case .idle, .failed:
             if !applied.pending.isEmpty {
                 applied.pending = []
@@ -123,8 +140,10 @@ internal extension AppModel {
         }
         for profile in profiles {
             guard let saved = await applied.access.installed(profile.id) else { continue }
-            let wanted = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
-            guard saved != wanted, let predates = try? await applied.access.write(profile) else { continue }
+            // While a Pause for Sign-In window is open the configuration is meant to differ from the saved setting.
+            let effective = effectiveConfigurationProfile(profile)
+            let wanted = ProtocolConfigurationBuilder.build(effective, platform: .iOS)
+            guard saved != wanted, let predates = try? await applied.access.write(effective) else { continue }
             if predates, saved.ios != wanted.ios {
                 marks.insert(profile.id)
             }
@@ -144,8 +163,11 @@ internal extension AppModel {
         let outcome = WriteOutcome()
         let write = applied.access.write
         let installNow = installProfile
+        let state = applied
         let writeNow: @Sendable (TunnelProfile) async throws -> Void = { profile in
-            let predates = try await write(profile)
+            // A window open on this tunnel keeps its configuration paused; the saved setting is what changes.
+            let configured = await state.effective(profile)
+            let predates = try await write(configured)
             await outcome.note(predates)
         }
         let install: @Sendable (TunnelProfile) async throws -> Void = whileRunning ? writeNow : installNow

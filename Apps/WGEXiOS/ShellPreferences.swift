@@ -36,9 +36,12 @@ internal struct ShellPreferences: Codable, Hashable {
     /// The tunnels whose session started before a saved protection change, kept until that session ends, so a relaunch of the
     /// app while the tunnel runs still tells that a restart is waiting.
     internal var protectionPending: [UUID]?
+    /// The open Pause for Sign-In window, so a relaunch during it goes on with it or ends it (AppModel+SignInPause.swift).
+    internal var signInPause: IOSSignInPause?
 
     private enum CodingKeys: String, CodingKey {
         case onboardingComplete, profileOrder, protection, automaticFailover, migration, firstTunnelOffer, protectionPending
+        case signInPause
         case legacyOnDemand = "onDemand"
         case legacyOnDemandProfileID = "onDemandProfile"
         case onDemandActivation

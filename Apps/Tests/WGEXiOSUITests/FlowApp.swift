@@ -142,7 +142,11 @@ internal final class FlowApp {
 
     /// Turns the offer's switch on through the warning, which only unlocks once its end has been read.
     internal func turnOnKillSwitchInOffer() {
-        let toggle = app.switches["wgex.migration.killSwitch"]
+        turnOnKillSwitch(app.switches["wgex.migration.killSwitch"])
+    }
+
+    /// Turns a Kill switch on through its warning, which only unlocks once its end has been read.
+    internal func turnOnKillSwitch(_ toggle: XCUIElement) {
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         toggle.tap()
         let confirm = app.buttons["Turn on"]

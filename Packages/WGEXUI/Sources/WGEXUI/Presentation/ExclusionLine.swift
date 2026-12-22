@@ -57,7 +57,7 @@ public nonisolated enum ExclusionStateCopy {
 
     public static func notApplied(_ reason: ExclusionLine.Reason) -> String {
         switch reason {
-        case .forceAllTraffic: "Not applied: Force all traffic is on."
+        case .forceAllTraffic: "Not applied: the kill switch is on."
         case .portsUnsupported: "Not applied: port exclusions are not supported on this device."
         case .notResolved: "Not applied: the name could not be resolved, so its traffic stays in the tunnel."
         }

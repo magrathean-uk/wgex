@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
+
 #if os(iOS)
     import SwiftUI
     import UIKit
@@ -13,6 +15,7 @@
         private let profileID: UUID
         @State private var editing = false
         @State private var deletion: IOSDeletionRequest?
+        @State private var confirmingPause = false
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.dismiss) private var dismiss
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -86,6 +89,7 @@
                 now: Date(),
                 report: model.reportState,
                 restartPending: model.protectionRestartID == profileID,
+                signInPause: model.signInPause,
             )
             return Form {
                 statusSection(page.status, profile: profile)
@@ -139,6 +143,7 @@
                     Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                         .accessibilityIdentifier("wgex.tunnel.keyMissing")
                 }
+                signInPauseRows(profile)
                 if model.applyingProfileID == profileID {
                     HStack(spacing: IOSDesign.Space.medium) {
                         ProgressView()
@@ -149,6 +154,37 @@
                 if let message = model.operationMessage {
                     Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                 }
+            }
+        }
+
+        /// Pause for Sign-In: offered while the kill switch is in force on this running tunnel; while the window is open, the
+        /// warning, the countdown and End Now. The Mac's sign-in window has this one place on iPhone and iPad.
+        @ViewBuilder private func signInPauseRows(_ profile: TunnelProfile) -> some View {
+            if let pause = model.signInPause, pause.profileID == profileID {
+                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    Label(PlatformStrings.signInPauseOpen, systemImage: "pause.circle").font(IOSDesign.body.weight(.semibold))
+                    Text(PlatformStrings.signInPauseWarning).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    IOSClockText(follows: true) { now in
+                        Text(pause.countdown(at: now)).monospacedDigit().accessibilityIdentifier("wgex.tunnel.signInPause.countdown")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                Button(PlatformStrings.signInPauseEnd) { Task { await model.endSignInPause() } }
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("wgex.tunnel.signInPause.end")
+            } else if IOSSignInPause.isOffered(for: profile, tunnelOn: model.isTunnelOn(profileID), pause: model.signInPause) {
+                Button(PlatformStrings.signInPause) { confirmingPause = true }
+                    .disabled(model.isBusy)
+                    .accessibilityIdentifier("wgex.tunnel.signInPause")
+                    .confirmationDialog(
+                        PlatformStrings.signInPause, isPresented: $confirmingPause, titleVisibility: .visible,
+                    ) {
+                        Button(PlatformStrings.signInPause) { Task { await model.startSignInPause(profileID) } }
+                            .accessibilityIdentifier("wgex.tunnel.signInPause.confirm")
+                        Button(MacStrings.cancel, role: .cancel) {}
+                    } message: {
+                        Text(PlatformStrings.signInPauseWarning)
+                    }
             }
         }
 
@@ -236,11 +272,11 @@
 
     /// Content that reads a clock only where it says so: a one-second timeline for a countdown or an age, and a plain
     /// view, with no timer, for everything else.
-    private struct IOSClockText<Content: View>: View {
-        let follows: Bool
-        @ViewBuilder let content: (Date) -> Content
+    internal struct IOSClockText<Content: View>: View {
+        internal let follows: Bool
+        @ViewBuilder internal let content: (Date) -> Content
 
-        var body: some View {
+        internal var body: some View {
             if follows {
                 TimelineView(.periodic(from: .now, by: 1)) { content($0.date) }
             } else {

@@ -151,9 +151,9 @@ expect "an iPhone record refuses an iPad's identifier" 1 "but the record is for 
   --udid 00008110-SYNTHETICUDID0001
 
 # Finished: every step answered gives exit 0 and counts every step.
-answers="$(python3 -I -c 'print("p\n\n" * 59, end="")')"
+answers="$(python3 -I -c 'print("p\n\n" * 61, end="")')"
 expect "a finished sitting exits 0" 0 "Complete." -- rec "$WORK/r6" "$answers"$'\n'
-grep -q 'Progress | 59 of 59 answered: 59 pass, 0 fail, 0 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
+grep -q 'Progress | 61 of 61 answered: 61 pass, 0 fail, 0 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
 echo "ok: a finished record counts every step"
 
 # --- the checklist document and the template list the same steps ---------------------------------------------------------

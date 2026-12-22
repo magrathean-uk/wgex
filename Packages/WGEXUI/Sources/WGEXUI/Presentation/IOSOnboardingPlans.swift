@@ -67,7 +67,7 @@ public nonisolated enum IOSPendingReviewPlan {
 /// The first-run steps in order. The migration steps (`bringTunnels`, `turnOffWireGuard`, `killSwitch`) belong to the guided
 /// migration off the official WireGuard app; `sequence(imported:)` is what a run actually shows.
 public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
-    case welcome, explainVPN, bringTunnels, turnOffWireGuard, killSwitch, onDemand, forceAllTraffic
+    case welcome, explainVPN, bringTunnels, turnOffWireGuard, killSwitch, onDemand
 
     /// The step before it in the full order, if any.
     public var previous: IOSOnboardingStep? { Self(rawValue: rawValue - 1) }

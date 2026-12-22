@@ -28,7 +28,7 @@ public nonisolated enum EditorStrings {
     public static let systemDNS = MacStrings.systemDNS
     public static let splitDomains = MacStrings.dnsMatchDomains
     public static let allowLAN = MacStrings.allowLocalNetwork
-    public static let forceAll = PlatformStrings.forceAllTraffic
+    public static let killSwitch = PlatformStrings.killSwitch
     public static let forceWarning = [
         PlatformStrings.appUpdatesCanLeaveThisPhone,
         PlatformStrings.withLocalSharingAllowedCarPlay,

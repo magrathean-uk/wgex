@@ -3,6 +3,7 @@
 // swiftformat:disable redundantInternal
 import Foundation
 import WGEXProfileStore
+import WGEXUI
 
 /// Bounded, in-memory source decoding for the iOS add menu. Archives are never extracted to disk.
 internal nonisolated enum IOSImportSources {
@@ -30,6 +31,35 @@ internal nonisolated enum IOSImportSources {
     internal static var inboxDirectory: URL? {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("Inbox", isDirectory: true)
+    }
+
+    /// Whether the file is the copy iOS staged in the app container (Open In, the share sheet), which is deleted after reading.
+    internal static func isStaged(_ url: URL) -> Bool {
+        guard url.isFileURL, let inbox = inboxDirectory?.resolvingSymlinksInPath().pathComponents else { return false }
+        let parts = url.resolvingSymlinksInPath().pathComponents
+        return parts.count > inbox.count && Array(parts.prefix(inbox.count)) == inbox
+    }
+
+    /// Which file a path leads to (links followed): device, inode, size and modification time. Compared again before the file
+    /// is deleted, so a file rewritten in between is never removed. Refuses anything that is not a regular file.
+    internal static func identity(of url: URL) throws -> ImportFileIdentity {
+        let access = url.startAccessingSecurityScopedResource()
+        defer {
+            if access {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        var info = stat()
+        let status: Int32 = url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return -1 }
+            return stat(path, &info)
+        }
+        guard status == 0 else { throw CocoaError(errno == ENOENT ? .fileReadNoSuchFile : .fileReadUnknown) }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadUnknown) }
+        return ImportFileIdentity(
+            device: Int(info.st_dev), inode: UInt64(info.st_ino), size: Int(info.st_size),
+            seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec),
+        )
     }
 
     /// Deletes the copy iOS staged in the app container, whether the import worked or not. Files picked from outside it are left alone.

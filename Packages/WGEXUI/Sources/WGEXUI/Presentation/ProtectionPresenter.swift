@@ -277,7 +277,12 @@ public nonisolated extension ProtectionPresentation {
 public nonisolated enum ProtectionWarnings {
     /// Where the kill switch is turned on: it also blocks the local network. Nil on Apple TV, which cannot enforce one.
     public static func killSwitchTurnedOn(platform: ProtectionContext.Platform) -> String? {
-        platform == .tvOS ? nil : MacStrings.killSwitchLocalNetworkWarning
+        switch platform {
+        case .tvOS: nil
+        case .mac: MacStrings.killSwitchLocalNetworkWarning
+        // A sign-in page cannot load behind the kill switch; iPhone and iPad offer Pause for Sign-In for it.
+        case .iOS: "\(MacStrings.killSwitchLocalNetworkWarning) \(PlatformStrings.killSwitchHotelWiFi)"
+        }
     }
 
     /// Where always-on lockdown is turned on: no traffic at all unless the tunnel is up, so the local network goes too.
