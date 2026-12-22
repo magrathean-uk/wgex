@@ -13,6 +13,23 @@
         .planned, .intentWritten, .keyStored(0), .documentSaved, .installed, .configured, .committed, .retired,
     ]
 
+    /// One run of the crash matrix: a kill point, on a profile with one key or with a private key and two preshared keys
+    /// (so the kills after the second and the third key write exist).
+    private nonisolated struct CrashCase: CustomTestStringConvertible, Sendable {
+        let point: MacProfileRepository.SavePoint
+        let presharedKeys: Bool
+        var testDescription: String {
+            "\(point)\(presharedKeys ? " with preshared keys" : "")"
+        }
+    }
+
+    /// Create and edit write the private key and both preshared keys; draft completion writes only the two preshared keys,
+    /// because the draft already holds the private key.
+    private nonisolated let crashCases: [CrashCase] = crashPoints.map { CrashCase(point: $0, presharedKeys: false) }
+        + (crashPoints + [.keyStored(1), .keyStored(2)]).map { CrashCase(point: $0, presharedKeys: true) }
+    private nonisolated let draftCrashCases: [CrashCase] = crashPoints.map { CrashCase(point: $0, presharedKeys: false) }
+        + (crashPoints + [.keyStored(1)]).map { CrashCase(point: $0, presharedKeys: true) }
+
     /// Issue #2: a profile replacement is copy-on-write and journalled, so a process killed at any step leaves either the old
     /// or the new complete revision, with keys that load. Termination is simulated by abandoning the repository instance
     /// through the injected crash point; a fresh repository on the same stores then reconciles.
@@ -125,6 +142,21 @@
             }
         }
 
+        /// `multi-peer-split` (one preshared key), or that profile with a second preshared key on its other peer.
+        private static func fixture(presharedKeys: Bool) throws -> ParsedConfiguration {
+            guard presharedKeys else { return try EditorFixtures.parsed("multi-peer-split") }
+            let text = try String(decoding: EditorFixtures.bytes("multi-peer-split"), as: UTF8.self)
+            let lines = text.components(separatedBy: "\n")
+            let preshared = try #require(lines.first { $0.hasPrefix("PresharedKey") })
+            let secondPeer = try #require(lines.indices.last { lines[$0].hasPrefix("PublicKey") })
+            var changed = lines
+            changed.insert(preshared, at: secondPeer + 1)
+            var input = Array(changed.joined(separator: "\n").utf8)
+            let parsed = try parseWgQuick(&input, name: "Home")
+            #expect(parsed.profile.secrets.presharedKeys.count == 2)
+            return parsed
+        }
+
         /// A second revision of `profile` with a different private key, built the way the editor does.
         /// Termination after the commit is swallowed (the save already reported success); every earlier point must surface.
         private static func expectTerminated(_ point: MacProfileRepository.SavePoint) {
@@ -145,16 +177,26 @@
                 try replacement.withUnsafeMutableBytes { try ByteCodec.encode(raw, into: $0, encoding: .base64) }
             }
             try editor.setPrivateKey(replacement)
+            // Every preshared key changes too, so the edit writes a key per slot and can be killed between them.
+            for (index, peer) in editor.draft.peers.enumerated() where peer.presharedReference != nil {
+                let raw = (0 ..< 32).map { UInt8(truncatingIfNeeded: $0 &* 3 &+ index &+ 90) }
+                var encoded = try SecretBytes(zeroedCount: 44)
+                try raw.withUnsafeBytes { source in
+                    try encoded.withUnsafeMutableBytes { try ByteCodec.encode(source, into: $0, encoding: .base64) }
+                }
+                try editor.setPresharedKey(encoded, peerID: peer.id)
+            }
             return try Edit(profile: editor.validatedProfile(), secrets: editor.makeSecrets())
         }
 
         // MARK: Edit (also covers same-key import replacement, which passes the stored document as previous)
 
-        @Test(arguments: crashPoints)
-        func `edit survives termination at every step`(_ point: MacProfileRepository.SavePoint) async throws {
+        @Test(arguments: crashCases)
+        func `edit survives termination at every step`(_ run: CrashCase) async throws {
+            let point = run.point
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
-            let parsed = try EditorFixtures.parsed()
+            let parsed = try run.presharedKeys ? Self.fixture(presharedKeys: true) : EditorFixtures.parsed()
             let original = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
             let edit = try edited(parsed, of: original)
             let oldAccounts = rig.accounts(original)
@@ -223,11 +265,12 @@
 
         // MARK: Create and draft completion
 
-        @Test(arguments: crashPoints)
-        func `create survives termination at every step`(_ point: MacProfileRepository.SavePoint) async throws {
+        @Test(arguments: crashCases)
+        func `create survives termination at every step`(_ run: CrashCase) async throws {
+            let point = run.point
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
-            let parsed = try EditorFixtures.parsed()
+            let parsed = try run.presharedKeys ? Self.fixture(presharedKeys: true) : EditorFixtures.parsed()
             do {
                 _ = try await rig.repository(crashAt: point).save(parsed.profile, secrets: parsed.secrets, previous: nil)
                 Self.expectTerminated(point)
@@ -249,11 +292,12 @@
             }
         }
 
-        @Test(arguments: crashPoints)
-        func `draft completion survives termination at every step`(_ point: MacProfileRepository.SavePoint) async throws {
+        @Test(arguments: draftCrashCases)
+        func `draft completion survives termination at every step`(_ run: CrashCase) async throws {
+            let point = run.point
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
-            let parsed = try EditorFixtures.parsed("multi-peer-split")
+            let parsed = try Self.fixture(presharedKeys: run.presharedKeys)
             var empty = parsed.profile
             empty.interface.addresses = []
             empty.peers = []

@@ -159,14 +159,40 @@ private struct DiagnosticsTests {
         // No OS log emission in tests; inspect the exact payload passed to os.Logger.
     }
 
+    private struct Partial: Decodable {
+        let partial: Bool
+        let notes: [String]
+    }
+
+    /// Each failure kind leaves a labelled note in the section's place and a partial manifest; the archive is still produced.
+    @Test(arguments: [
+        (SectionFault.unreadable, "sections: unavailable (unreadable)"),
+        (.tooLarge, "systemInfo: unavailable (too-large)"),
+        (.toolFailed, "pf: unavailable (tool-failed)"),
+    ])
+    func `an unavailable section yields a labelled partial archive`(fault: SectionFault, note: String) throws {
+        let source = FaultySection(fault: fault)
+        let archive = try DiagnosticsBundleBuilder(redactor: Redactor(), maximumBytes: 64 * 1024)
+            .build(rings: [], sources: [source, SmallSection()])
+        let entries = try ZIPInspection.entries(archive.archive)
+        let manifest = try JSONDecoder().decode(Partial.self, from: #require(entries["manifest.json"]))
+        #expect(manifest.partial)
+        #expect(manifest.notes == [note])
+        let placeholder = entries.filter { $0.key.hasPrefix("sections/0-") }.values.map { String(decoding: $0, as: UTF8.self) }
+        #expect(placeholder.count == 1)
+        #expect(placeholder.allSatisfy { $0.contains("unavailable") && $0.utf8.count < 200 })
+        // Sections after the unavailable one are still collected.
+        #expect(entries.keys.contains("sections/1-dns-0.txt"))
+    }
+
+    @Test
+    func `a failing section's raw error text never reaches the archive`() throws {
+        let archive = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [], sources: [FaultySection(fault: .unreadable)])
+        #expect(!String(decoding: archive.archive, as: UTF8.self).contains("sensitive-source-detail"))
+    }
+
     @Test
     func `bundle cap includes zip metadata and source errors never reflect caller text`() throws {
-        #expect(throws: DiagnosticsError.sizeLimit) {
-            _ = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [], sources: [LargeSection()])
-        }
-        #expect(throws: DiagnosticsError.sectionUnavailable) {
-            _ = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [], sources: [FailingSection()])
-        }
         #expect(throws: DiagnosticsError.sizeLimit) {
             _ = try StoredZIP.archive([StoredZIP.Entry(name: "a", data: Data(count: 40))], maximumBytes: 100)
         }
@@ -179,22 +205,23 @@ private struct DiagnosticsTests {
     }
 }
 
-private struct LargeSection: DiagnosticsSectionSource {
-    func diagnosticsSections() -> [DiagnosticsSection] {
-        [DiagnosticsSection(kind: .systemInfo, text: String(repeating: ".", count: DiagnosticsBundleBuilder.maximumBytes))]
+private enum SectionFault { case unreadable, tooLarge, toolFailed }
+
+private struct FaultySection: DiagnosticsSectionSource {
+    private struct Failure: Error { let text = "sensitive-source-detail" }
+    let fault: SectionFault
+    func diagnosticsSections() throws -> [DiagnosticsSection] {
+        switch fault {
+        case .unreadable: throw Failure()
+        case .tooLarge: [DiagnosticsSection(kind: .systemInfo, text: String(repeating: ".", count: 64 * 1024))]
+        case .toolFailed: [.unavailable(.pf, reason: .toolFailed)]
+        }
     }
 }
 
 private struct SmallSection: DiagnosticsSectionSource {
     func diagnosticsSections() -> [DiagnosticsSection] {
         [DiagnosticsSection(kind: .dns, text: "host=private.example.test")]
-    }
-}
-
-private struct FailingSection: DiagnosticsSectionSource {
-    private struct Failure: Error { let text = "sensitive-source-detail" }
-    func diagnosticsSections() throws -> [DiagnosticsSection] {
-        throw Failure()
     }
 }
 
