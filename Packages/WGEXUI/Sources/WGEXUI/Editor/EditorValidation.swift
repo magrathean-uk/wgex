@@ -14,6 +14,12 @@ public extension ProfileEditorModel {
         result += candidate.validate(publicKeysInUse: publicKeysInUse).map { issue in
             EditorDiagnostic(incompleteAllowed ? Self.allowingIncomplete(issue) : issue, fields: fields(for: issue))
         }
+        // A written MTU the tunnel cannot apply is replaced in the candidate; say so, and never block Save for it.
+        if let resolution = TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: candidate.interface.addresses.contains(where: \.isIPv6)),
+           resolution.isAdjusted, let note = TunnelMTU.warning(resolution)
+        {
+            result.append(EditorDiagnostic(note, fields: [.mtu]))
+        }
         if incompleteAllowed, !candidate.isComplete,
            candidate.macOptions != MacProfileOptions() || MacOnDemandForm(policy: candidate.onDemand).isEnabled
         {
@@ -61,7 +67,8 @@ public extension ProfileEditorModel {
         .noAddresses: [.addresses], .invalidCIDR: [.addresses], .noPeers: [.peers], .duplicatePeer: [.peers],
         .carrierRequiresSinglePeer: [.peers], .invalidKey: [.privateKey], .keyInUseElsewhere: [.privateKey],
         .invalidPort: [.listenPort], .invalidMTU: [.mtu], .dnsOutsideAllowedIPs: [.dns, .dnsPolicy],
-        .ipv6PolicyRequired: [.ipv6Policy], .limitExceeded: [.name, .addresses, .dns, .peers],
+        .ipv6PolicyRequired: [.ipv6Policy], .ipv6BlockedIPv4Only: [.ipv6Policy], .unusualMTU: [.mtu], .adjustedMTU: [.mtu],
+        .unreadableComment: [.summary], .notUTF8Text: [.summary], .limitExceeded: [.name, .addresses, .dns, .peers],
         .controlCharacter: [.name, .searchDomains, .dnsPolicy], .invalidEndpoint: [.peers, .transport],
         .keepaliveClampedByCarrier: [.peers, .transport], .exclusionPortEphemeral: [.exclusions],
         .missingDNS: [.dns], .noAllowedIPs: [.peers],
@@ -69,12 +76,18 @@ public extension ProfileEditorModel {
 }
 
 extension ProfileEditorModel {
+    /// The MTU the draft stands for: as written when the tunnel can apply it, else the nearest value it can (see `TunnelMTU`).
+    private var candidateMTU: UInt16? {
+        let hasIPv6 = Self.parts(draft.addresses).contains { (try? IPAddressRange($0))?.isIPv6 == true }
+        return TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: hasIPv6)?.value
+    }
+
     package var candidateProfile: TunnelProfile {
         var result = sourceProfile
         result.name = draft.name
         result.interface = InterfaceConfiguration(
             addresses: Self.parts(draft.addresses).compactMap { try? IPAddressRange($0) },
-            listenPort: UInt16(draft.listenPort), mtu: UInt16(draft.mtu),
+            listenPort: UInt16(draft.listenPort), mtu: candidateMTU,
             dns: Self.parts(draft.dns).compactMap { try? DNSServer($0) },
             searchDomains: Self.parts(draft.searchDomains), publicKey: publicKey,
             // The editor has no control for Table = off; saving must not drop it.
@@ -140,7 +153,7 @@ extension ProfileEditorModel {
         if !draft.listenPort.isEmpty, Self.number(draft.listenPort, minimum: 1) == nil {
             issue(.invalidPort, .listenPort)
         }
-        if !draft.mtu.isEmpty, Self.number(draft.mtu, minimum: 1) == nil {
+        if TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: true) == nil {
             issue(.invalidMTU, .mtu)
         }
         for peer in draft.peers {

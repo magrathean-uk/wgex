@@ -20,7 +20,7 @@ private struct EditorModelTests {
         model.draft.protection.dnsPolicy = .systemDefault
         #expect(model.canSave)
         #expect(model.diagnostics.contains { $0.diagnostic.severity == .warning })
-        model.draft.mtu = "9001"
+        model.draft.mtu = "9001x"
         #expect(!model.canSave)
         #expect(throws: (any Error).self) { _ = try model.validatedProfile() }
     }
@@ -37,7 +37,8 @@ private struct EditorModelTests {
             (.dnsOutsideAllowedIPs, [.dns, .dnsPolicy]), (.noAddresses, [.addresses]), (.noPeers, [.peers]),
             (.ipv6PolicyRequired, [.ipv6Policy]), (.keyInUseElsewhere, [.privateKey]), (.carrierRequiresSinglePeer, [.peers]),
             (.keepaliveClampedByCarrier, [.peers, .transport]), (.exclusionPortEphemeral, [.exclusions]),
-            (.missingDNS, [.dns]), (.noAllowedIPs, [.peers]),
+            (.missingDNS, [.dns]), (.noAllowedIPs, [.peers]), (.unusualMTU, [.mtu]), (.adjustedMTU, [.mtu]),
+            (.ipv6BlockedIPv4Only, [.ipv6Policy]), (.unreadableComment, [.summary]), (.notUTF8Text, [.summary]),
         ]
         #expect(Set(mappings.map(\.0)) == Set(ConfigDiagnostic.Code.allCases))
         for (code, fields) in mappings {
@@ -72,10 +73,11 @@ private struct EditorModelTests {
         model.draft.protection.dnsPolicy = .split([])
         model.draft.addresses = "10.0.0.2/32"
         model.draft.peers[0].allowedIPs.setAllTraffic()
+        model.draft.peers[0].allowedIPs.entries.removeLast() // IPv4 only: ::/0 would carry IPv6 into the tunnel
         model.draft.protection.ipv6Policy = .tunnel
         model.draft.peers.append(model.draft.peers[0])
         let codes = Set(model.diagnostics.map(\.diagnostic.code))
-        #expect(codes.isSuperset(of: [.controlCharacter, .invalidDNS, .ipv6PolicyRequired, .duplicatePeer]))
+        #expect(codes.isSuperset(of: [.controlCharacter, .invalidDNS, .ipv6BlockedIPv4Only, .duplicatePeer]))
         var profile = try EditorFixtures.parsed().profile
         profile.schemaVersion = 99
         let unsupported = ProfileEditorModel(profile: profile)

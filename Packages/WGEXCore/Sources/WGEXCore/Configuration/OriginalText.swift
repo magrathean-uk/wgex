@@ -99,7 +99,7 @@ public struct OriginalText: Codable, Sendable, Hashable {
             publicBytes.append(contentsOf: replacement.utf8); cursor = range.upperBound
         }
         publicBytes.append(contentsOf: raw[cursor ..< raw.count])
-        text = String(decoding: publicBytes, as: UTF8.self)
+        text = ConfigurationUTF8.cleaningComments(String(decoding: publicBytes, as: UTF8.self))
         sha256OfOriginal = OriginalKeyRedactor.hash(raw, replacing: [])
         sha256OfRedactedOriginal = irreversible.isEmpty ? nil : OriginalKeyRedactor.hash(raw, replacing: irreversible)
     }

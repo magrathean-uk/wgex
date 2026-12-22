@@ -116,7 +116,7 @@ You can also drop a `.conf` file, a ZIP or a folder anywhere on the window. The 
 
 A folder is read as the `.conf` and ZIP files directly inside it. WGEX does not look in subfolders and skips hidden files. It follows nothing: a link, a subfolder, a bundle or a device inside the folder is listed as not read and never opened, and so is a file that was swapped for one of those while WGEX was reading. Any other file is also listed as not read. The folder's files are read one after another with a progress bar, and **Cancel** stops the rest. A folder is refused whole, and the **Not read** list says which limit it went over: more than 16,384 items to look through (hidden ones count), more than 1,024 `.conf` and ZIP files, a `.conf` file larger than 256 KiB, a ZIP larger than a ZIP may be (a ZIP inside a folder has the ZIP limits), or more than a ZIP's total in all. A folder with nothing to read is named in the **Not read** list: "Nothing to import: it holds no .conf or .zip files directly inside it."
 
-WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, which is what a PowerShell redirect on Windows writes. It does the same inside a ZIP.
+WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, which is what a PowerShell redirect on Windows writes. It does the same inside a ZIP. Keys and values must be UTF-8 text. A comment (everything after a `#` on a line) may hold any bytes, such as an accented name saved in an old Windows code page: the file is still imported, and the review says so (see the warnings table).
 
 ### On iPhone and iPad
 
@@ -164,12 +164,16 @@ If a tunnel with the same name or key already exists, you see **A tunnel with th
 | Needs a server before it can connect. | The file has no `[Peer]`. It is added, and you add a server in the editor. |
 | No server has an AllowedIPs range, so nothing would use the tunnel and it cannot connect. | No peer has an `AllowedIPs` range. It is added, and you add one in the editor. |
 | This peer routes nothing. | One peer's `AllowedIPs` is empty but another peer has a range. The tunnel can run. |
-| IPv6 traffic may leave outside this IPv4 tunnel. Choose how WGEX should handle IPv6 before connecting. | See [IPv6 on IPv4-only tunnels](#ipv6-on-ipv4-only-tunnels). |
+| IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy. | Nothing is required. See [IPv6 on IPv4-only tunnels](#ipv6-on-ipv4-only-tunnels). |
+| MTU = 1200 is outside the usual 1280 to 1500. It is unusual, kept as written. | WGEX can apply the value, so it keeps it. Check it only if the tunnel is slow or drops large packets. |
+| WGEX cannot apply MTU = 9000 to this tunnel and will use 1500 instead. The original line is kept. | The value is below what the tunnel can use (1280 with an IPv6 address, 576 with IPv4 only) or above 1500. The tunnel is still added with the nearest value, and you can change it in the editor. `MTU = 0` means the MTU is chosen automatically. |
+| A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected. | A comment held bytes that are not UTF-8 text, or control characters. Only WGEX's saved copy of the comment changes; every setting is read as written. |
 | Two servers have the same public key. Remove one of them. | A configuration with duplicate peers cannot be used. |
 | Another tunnel uses this key. Using one key twice can interrupt both tunnels. | Use a separate key for each tunnel. |
-| This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. | The tool that made the file must save it as UTF-8 text. WGEX cannot convert it for you. |
+| This line is not UTF-8 text. Keys and values must be UTF-8; only a comment (after #) may hold other characters. | The line number is shown. The tool that made the file must save it as UTF-8 text. WGEX cannot convert it for you. |
+| This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. | The file is UTF-16 without a byte-order mark, UTF-32, or damaged. Save it as UTF-8 text. |
 
-Errors stop you from importing. WGEX says "Import unavailable until errors are fixed." Warnings do not stop you. An MTU below 1280 is an error: WGEX's tunnels need 1280 to 1500.
+Errors stop you from importing. WGEX says "Import unavailable until errors are fixed." Warnings do not stop you. An MTU never stops an import: write a whole number (or leave it empty) and the tunnel is added. Only text that is not a number, such as `MTU = abc`, is an error.
 
 ### Editing a tunnel
 
@@ -308,7 +312,7 @@ With Lockdown on, printers, NAS and other local devices are unreachable. The mig
 
 If a tunnel routes all IPv4 traffic but not IPv6, IPv6 traffic could leave outside it. WGEX blocks IPv6 outside the tunnel while that tunnel is connected. This holds with the kill switch on or off.
 
-On import, WGEX asks you to choose. The choice is **Block IPv6 outside the tunnel** by default. You can also choose **Tunnel IPv6** or **Allow IPv6 outside the tunnel** in the editor, under **IPv6 policy**. On iPhone and iPad the review says "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
+On import, WGEX does not ask. It blocks IPv6 outside the tunnel and says so in one line ("IPv6 is blocked while this tunnel is on, because it carries IPv4 only"). The command line does the same. The choice is **Block IPv6 outside the tunnel** by default. In the review and in the editor you can also choose **Tunnel IPv6** or **Allow IPv6 outside the tunnel** in the editor, under **IPv6 policy**. On iPhone and iPad the review says "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
 
 ### What WGEX cannot protect
 

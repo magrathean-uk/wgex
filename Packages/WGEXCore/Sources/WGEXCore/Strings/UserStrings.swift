@@ -96,6 +96,21 @@ public enum UserStrings {
         "Could not look up \(names.joined(separator: ", ")). Traffic to \(names.count == 1 ? "it" : "them") stays in the tunnel."
     }
 
+    /// An MTU WGEX replaced: the line stays in the stored original, and the tunnel uses `value` (nil: it picks the size itself).
+    public static func mtuAdjusted(written: UInt, to value: UInt16?) -> String {
+        guard let value else {
+            return "MTU = \(written) is not a size, so WGEX will pick the MTU itself. The original line is kept."
+        }
+        return "WGEX cannot apply MTU = \(written) to this tunnel and will use \(value) instead. The original line is kept."
+    }
+
+    public static func mtuUnusual(_ value: UInt16) -> String {
+        "MTU = \(value) is outside the usual 1280 to 1500. It is unusual, kept as written."
+    }
+
+    public static let ipv6BlockedIPv4Only = "IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy."
+    public static let unreadableComment = "A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected."
+
     /// Copy only. Notification delivery must filter user-initiated transitions and apply rate limits (P5-32).
     public static func diagnostic(_ code: ConfigDiagnostic.Code) -> String {
         diagnosticCatalogue[code] ?? "The configuration cannot be applied."
@@ -116,7 +131,12 @@ public enum UserStrings {
         .invalidEndpoint: "The endpoint is invalid. Use a hostname or IP address with a port; bracket IPv6 addresses.",
         .exclusionPortEphemeral: exclusionPortEphemeral,
         .invalidPort: "The port must be between 1 and 65535.",
-        .invalidMTU: "The MTU must be 1280 to 1500 on Apple platforms to support IPv6 and fit the tunnel interface.",
+        .invalidMTU: "The MTU must be a whole number, such as 1420, or left empty.",
+        .unusualMTU: "This MTU is outside the usual 1280 to 1500. It is unusual, kept as written.",
+        .adjustedMTU: "WGEX cannot apply this MTU and will use a different one. The original line is kept.",
+        .ipv6BlockedIPv4Only: ipv6BlockedIPv4Only,
+        .unreadableComment: unreadableComment,
+        .notUTF8Text: "This line is not UTF-8 text. Keys and values must be UTF-8; only a comment (after #) may hold other characters. Save the configuration as UTF-8 text in the tool that made it, then import it again.",
         .limitExceeded: "This configuration exceeds a supported limit. Reduce its size before importing.",
         .controlCharacter: "Control characters are not allowed in configuration fields. Remove them before importing.",
         .dnsOutsideAllowedIPs: "DNS traffic to a configured resolver may leave outside the tunnel because its address is outside AllowedIPs.",

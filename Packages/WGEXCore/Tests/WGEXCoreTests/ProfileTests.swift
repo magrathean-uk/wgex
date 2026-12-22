@@ -72,7 +72,6 @@ private struct ProfileTests {
         .noPeers,
         .duplicatePeer,
         .dnsOutsideAllowedIPs,
-        .ipv6PolicyRequired,
         .carrierRequiresSinglePeer,
         .keepaliveClampedByCarrier,
         .keyInUseElsewhere,
@@ -80,7 +79,6 @@ private struct ProfileTests {
         .invalidPort,
         .invalidEndpoint,
         .controlCharacter,
-        .invalidMTU,
     ])
     func `each cross-field invariant has its named diagnostic`(code: ConfigDiagnostic.Code) throws {
         var profile = try ProfileFixture.make()
@@ -108,12 +106,17 @@ private struct ProfileTests {
         #expect(profile.validate().contains { $0.code == .controlCharacter })
     }
 
-    @Test(arguments: [575, 576, 1279, 1280, 1500, 1501])
-    func `MTU boundaries depend on IPv6 use`(mtu: UInt16) throws {
+    @Test(arguments: [575, 576, 1279, 1280, 1500, 1501, 9000])
+    func `an MTU is a warning, never an error, and the floor follows IPv6`(mtu: UInt16) throws {
         var profile = try ProfileFixture.make(); profile.interface.mtu = mtu
-        #expect(profile.validate().contains { $0.code == .invalidMTU } == !(1280 ... 1500).contains(mtu))
-        try profile.interface.addresses.append(IPAddressRange("2001:db8::1/64"))
-        #expect(profile.validate().contains { $0.code == .invalidMTU } == !(1280 ... 1500).contains(mtu))
+        for hasIPv6 in [false, true] {
+            if hasIPv6 { try profile.interface.addresses.append(IPAddressRange("2001:db8::1/64")) }
+            let notes = profile.validate().filter { $0.code == .unusualMTU || $0.code == .adjustedMTU }
+            #expect(notes.allSatisfy { $0.severity == .warning })
+            let applicable = (TunnelMTU.floor(hasIPv6Address: hasIPv6) ... TunnelMTU.ceiling).contains(mtu)
+            #expect(notes.contains { $0.code == .adjustedMTU } == !applicable)
+            #expect(notes.contains { $0.code == .unusualMTU } == (applicable && !(1280 ... 1500).contains(mtu)))
+        }
     }
 
     @Test(arguments: [64, 65])
@@ -144,7 +147,6 @@ private struct ProfileTests {
         case .noPeers: profile.peers = []
         case .duplicatePeer, .carrierRequiresSinglePeer: profile.peers.append(profile.peers[0])
         case .dnsOutsideAllowedIPs: profile.interface.dns = try [DNSServer("198.51.100.53")]
-        case .ipv6PolicyRequired: profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/0")]; profile.protection.ipv6Policy = .tunnel
         case .keepaliveClampedByCarrier: profile.peers[0].persistentKeepalive = 26
         default: breakValueInvariant(code, in: &profile)
         }
@@ -157,7 +159,6 @@ private struct ProfileTests {
         case .invalidPort: profile.peers[0].endpoint = Endpoint(host: "peer.test", port: 0)
         case .invalidEndpoint: profile.peers[0].endpoint = Endpoint(host: "bad host", port: 80)
         case .controlCharacter: profile.name = "Bad\nname"
-        case .invalidMTU: profile.interface.mtu = 575
         default: Issue.record("Unhandled test mutation")
         }
     }
@@ -190,21 +191,16 @@ private struct PolicyTests {
     }
 
     @Test(arguments: [IPv6Policy.tunnel, .blockOutside, .allowOutside])
-    func `v4 full tunnel requires a usable IPv6 choice including split defaults`(policy: IPv6Policy) throws {
+    func `a full IPv4 tunnel without IPv6 is never asked about, and says it blocks IPv6 unless allowed`(policy: IPv6Policy) throws {
         var profile = try ProfileFixture.make(); profile.protection.ipv6Policy = policy
         profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/1"), IPAddressRange("128.0.0.0/1")]
-        #expect(profile.validate().contains { $0.code == .ipv6PolicyRequired } == (policy == .tunnel))
+        var codes = Set(profile.validate().map(\.code))
+        #expect(!codes.contains(.ipv6PolicyRequired))
+        #expect(codes.contains(.ipv6BlockedIPv4Only) == (policy != .allowOutside))
+        #expect(profile.validate().filter { $0.code == .ipv6BlockedIPv4Only }.allSatisfy { $0.severity == .warning })
         try profile.interface.addresses.append(IPAddressRange("2001:db8::1/64"))
-        #expect(!profile.validate().contains { $0.code == .ipv6PolicyRequired })
-    }
-
-    @Test
-    func `blockOutside installs IPv6 routes and requires an IPv6-capable MTU`() throws {
-        var profile = try ProfileFixture.make(); profile.interface.mtu = 1279
-        profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/0")]
-        #expect(profile.validate().contains { $0.code == .invalidMTU })
-        profile.protection.ipv6Policy = .allowOutside
-        #expect(profile.validate().contains { $0.code == .invalidMTU })
+        codes = Set(profile.validate().map(\.code))
+        #expect(!codes.contains(.ipv6BlockedIPv4Only))
     }
 
     @Test

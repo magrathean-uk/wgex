@@ -110,8 +110,6 @@ internal enum CLIImportReader {
         var profile = parsed.profile
         let diagnostics = parsed.diagnostics
         profile.name = name
-        // As the review does: an IPv4-only full tunnel defaults to blocking IPv6 outside the tunnel.
-        if profile.validate().contains(where: { $0.code == .ipv6PolicyRequired }) { profile.protection.ipv6Policy = .blockOutside }
         let evaluation = ImportRules.evaluate(
             profile: profile, name: name, sourceDiagnostics: diagnostics, existing: existing, replacing: nil, admitsDrafts: true,
         )

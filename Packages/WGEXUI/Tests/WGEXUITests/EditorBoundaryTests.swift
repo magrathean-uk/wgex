@@ -64,7 +64,7 @@ private struct EditorBoundaryTests {
 
     @Test(arguments: [
         ConfigDiagnostic.Code.unknownKey, .duplicatePeer, .invalidCIDR, .invalidKey, .invalidEndpoint, .invalidPort,
-        .invalidMTU, .limitExceeded, .controlCharacter, .dnsOutsideAllowedIPs, .noAddresses, .noPeers, .ipv6PolicyRequired,
+        .invalidMTU, .limitExceeded, .controlCharacter, .dnsOutsideAllowedIPs, .noAddresses, .noPeers,
         .keyInUseElsewhere, .invalidDNS, .invalidKeepalive,
     ])
     func `every diagnostic reachable from a UDP editor has a live badge and summary`(_ code: ConfigDiagnostic.Code) throws {
@@ -96,7 +96,7 @@ private struct EditorBoundaryTests {
             let bad = try SecretBytes(zeroedCount: 44)
             do { try model.setPrivateKey(bad) } catch { /* The field reports a safe validation error. */ }
         case .invalidPort: model.draft.listenPort = "65536"
-        case .invalidMTU: model.draft.mtu = "1279"
+        case .invalidMTU: model.draft.mtu = "12x"
         case .limitExceeded: model.draft.name = String(repeating: "a", count: 129)
         case .controlCharacter: model.draft.name = "bad\nname"
         case .dnsOutsideAllowedIPs: model.draft.protection.dnsPolicy = .systemDefault
@@ -113,10 +113,6 @@ private struct EditorBoundaryTests {
         case .invalidEndpoint: model.draft.peers[0].endpoint = "[bad]:123"
         case .invalidKeepalive: model.draft.peers[0].keepalive = "65536"
         case .noPeers: model.draft.peers = []
-        case .ipv6PolicyRequired:
-            model.draft.addresses = "10.0.0.2/32"
-            model.draft.peers[0].allowedIPs.setAllTraffic()
-            model.draft.protection.ipv6Policy = .tunnel
         default: break
         }
     }
@@ -137,13 +133,35 @@ private struct EditorBoundaryTests {
         #expect(!model.canSave)
     }
 
-    @Test(arguments: ["1279", "1501", "9000", "65536", "+1280", "1280.0"])
-    func `MTU editor retains and rejects values outside the Core contract`(text: String) throws {
+    @Test(arguments: ["+1280", "1280.0", "-1", "12 80", "0x500"])
+    func `MTU text that is not a number is retained and rejected`(text: String) throws {
         let parsed = try EditorFixtures.parsed()
         let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
         model.draft.mtu = text
         #expect(!model.canSave)
-        #expect(model.diagnostics(for: .mtu).contains { $0.code == .invalidMTU })
+        #expect(model.diagnostics(for: .mtu).contains { $0.code == .invalidMTU && $0.severity == .error })
+        #expect(model.draft.mtu == text)
+    }
+
+    @Test(arguments: [
+        ("1279", "10.0.0.2/32", UInt16?.some(1279), ConfigDiagnostic.Code.unusualMTU),
+        ("1279", "fd77::2/128", 1280, .adjustedMTU),
+        ("575", "10.0.0.2/32", 576, .adjustedMTU),
+        ("9000", "10.0.0.2/32", 1500, .adjustedMTU),
+        ("65536", "10.0.0.2/32", 1500, .adjustedMTU),
+        ("0", "10.0.0.2/32", nil, .adjustedMTU),
+    ])
+    func `an MTU the tunnel cannot use is a warning, Save stays available and the tunnel gets the nearest value`(
+        text: String, address: String, saved: UInt16?, warning: ConfigDiagnostic.Code,
+    ) throws {
+        let parsed = try EditorFixtures.parsed()
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
+        model.draft.addresses = address; model.draft.mtu = text
+        #expect(model.canSave)
+        let notes = model.diagnostics(for: .mtu)
+        #expect(notes.contains { $0.code == warning && $0.severity == .warning })
+        #expect(!notes.contains { $0.severity == .error })
+        #expect(try model.validatedProfile().interface.mtu == saved)
         #expect(model.draft.mtu == text)
     }
 

@@ -162,7 +162,10 @@ public struct ConfigDiagnostic: Sendable, Hashable, Codable {
     public enum Severity { case error, warning }
     public enum Code: String { case unknownKey, forbiddenHook, amneziaField, duplicateKey, duplicatePeer, invalidCIDR,
         invalidKey, invalidEndpoint, invalidPort, invalidMTU, limitExceeded, controlCharacter, dnsOutsideAllowedIPs,
-        noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier }
+        noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier,
+        unusualMTU, adjustedMTU, ipv6BlockedIPv4Only, unreadableComment, notUTF8Text }
+    // ipv6PolicyRequired is kept for stored documents and is no longer raised: an IPv4-only full tunnel blocks IPv6 by
+    // default and reports ipv6BlockedIPv4Only. An MTU never stops an import: unusualMTU and adjustedMTU are warnings.
     public var severity: Severity; public var code: Code; public var line: Int?; public var message: String
 }
 public func parseWgQuick(_ bytes: borrowing [UInt8], limits: ParseLimits = .default) throws(ConfigParseError) -> ParsedConfiguration

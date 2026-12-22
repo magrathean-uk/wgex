@@ -123,13 +123,6 @@ private struct M114HardeningTests {
         case let .invalidConfiguration(reason): #expect(reason == "invalidProfile")
         }
     }
-
-    @Test(arguments: [1279, 1280, 1500, 1501])
-    func `apple MTU bounds`(_ mtu: Int) throws {
-        let text = try CodecFixtures.minimal(interface: "MTU=\(mtu)")
-        let accepted = (try? parseWgQuick(Array(text.utf8))) != nil
-        #expect(accepted == (1280 ... 1500).contains(mtu))
-    }
 }
 
 /// The previous client representation, retained only to prove the wire contract.
