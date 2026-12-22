@@ -158,6 +158,7 @@ private struct ExclusionTests {
         let harness = try ControllerHarness()
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24", "excluded.example.test"])
+        profile.interface.dns = [] // No tunnel DNS: the local network is the only resolver (see ExclusionTunnelDNSTests).
         try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         let epoch = try await harness.controller.start(
             profileID: profile.id, connectionUID: ControllerHarness.uid, secrets: ControllerHarness.bundle(),
@@ -186,8 +187,9 @@ private struct ExclusionTests {
     @Test
     func `a name that resolves only to the tunnel's own addresses warns and never blocks the start`() async throws {
         let harness = try ControllerHarness()
-        await harness.ports.setAnswers(["10.77.0.1"])
+        await harness.ports.setAnswers(["10.77.0.2"])
         var profile = try ControllerHarness.makeProfile()
+        profile.interface.dns = []
         profile.exclusions = try TunnelExclusions(entries: ["dns.example.test"])
         try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         _ = try await harness.controller.start(

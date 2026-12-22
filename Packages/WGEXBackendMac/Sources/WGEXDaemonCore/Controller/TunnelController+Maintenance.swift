@@ -284,6 +284,8 @@ extension TunnelController {
         snapshot.health.level = evaluation.level
         try await checkPeerLost(epoch: epoch)
         publishIfChanged(from: before)
+        // Excluded names resolve through the tunnel's DNS only once the tunnel is active, and again when due.
+        try await refreshTunnelExclusions(generation: epoch)
         guard rotation.retryTask == nil, let started = rotation.attemptStarted, clock.now - started >= .seconds(10) else { return }
         let pending = rotation.candidates.keys.filter { !rotation.handshakePeers.contains($0) }
         guard !pending.isEmpty else { return }

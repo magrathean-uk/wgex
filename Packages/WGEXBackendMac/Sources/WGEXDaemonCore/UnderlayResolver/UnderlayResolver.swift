@@ -10,6 +10,9 @@ public protocol DaemonUnderlayResolving: Sendable {
     func resolve(host: String, interfaceIndex: UInt32) async throws(DaemonFailure) -> [String]
     /// Resolves using both physical families and the primary service's DNS servers.
     func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String]
+    /// Resolves through the tunnel: the query leaves on the tunnel interface `interfaceIndex` and goes to `servers`, the
+    /// tunnel's own DNS servers. Nothing is ever sent to the physical network.
+    func resolve(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> [String]
     /// Discards cached answers after a path or service change.
     func invalidate() async
 }
@@ -18,6 +21,11 @@ public extension DaemonUnderlayResolving {
     /// Legacy stateless ports resolve on the preferred physical interface.
     func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String] {
         try await resolve(host: host, interfaceIndex: underlay.v6 ?? underlay.v4 ?? 0)
+    }
+
+    /// A port that cannot resolve through the tunnel answers nothing; the caller never falls back to the physical network.
+    func resolve(host _: String, throughTunnel _: UInt32, servers _: [String]) async throws(DaemonFailure) -> [String] {
+        throw .portNoAnswer
     }
 
     /// Stateless resolvers have no cache to invalidate.
@@ -78,6 +86,29 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
             if revision == queryRevision {
                 cache[key] = Cached(expires: clock.now + .seconds(decoded.ttl), addresses: addresses)
             }
+            return addresses
+        } catch let error as DaemonFailure where error.isPortFailure { throw error }
+        catch { throw .portNoAnswer }
+    }
+
+    /// Binds the engine's lookup to the tunnel interface for both families and asks only the tunnel's servers. Answers are
+    /// never cached: the caller times its own refreshes, and a physical-network cache entry can never answer for it.
+    public func resolve(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> [String] {
+        guard interfaceIndex > 0, !servers.isEmpty, !host.isEmpty, host.utf8.count <= 253, !host.utf8.contains(0) else {
+            throw .portNoAnswer
+        }
+        do {
+            let literals = try servers.map { text -> String in
+                guard !text.contains("/"), !text.contains("%"),
+                      let address = try? IPAddressRange(text) else { throw DaemonFailure.portNoAnswer }
+                return address.address
+            }
+            let data = try await engine.resolve(host: host, v4: interfaceIndex, v6: interfaceIndex, resolvers: literals)
+            guard data.count <= 65536 else { throw DaemonFailure.portNoAnswer }
+            let decoded = try JSONDecoder().decode(EngineResolution.self, from: data)
+            guard decoded.error == nil || decoded.error == "" else { throw DaemonFailure.portNoAnswer }
+            let addresses = Self.order((decoded.aaaa ?? []) + (decoded.a ?? []), prefersIPv6: false)
+            guard !addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
             return addresses
         } catch let error as DaemonFailure where error.isPortFailure { throw error }
         catch { throw .portNoAnswer }

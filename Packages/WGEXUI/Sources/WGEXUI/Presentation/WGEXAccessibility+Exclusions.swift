@@ -15,5 +15,6 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .editor, id: "wgex.editor.addExclusion", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.removeExclusion", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.exclusionsNote", requiredAtLaunch: false),
+        Entry(screen: .editor, id: "wgex.editor.exclusionNameOnLocalNetwork", requiredAtLaunch: false),
     ]
 }

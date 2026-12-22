@@ -11,6 +11,8 @@
         public enum State: Equatable, Sendable {
             case appliesWhenConnected
             case applied
+            /// A host name with the addresses it stands for and who resolved it.
+            case appliedResolved(addresses: [String], source: ExclusionResolution.Source)
             /// A port exclusion whose IPv4 traffic is excluded and whose IPv6 traffic stays in the tunnel.
             case appliedIPv4Only
             case notApplied(reason: String)
@@ -28,6 +30,7 @@
             switch state {
             case .appliesWhenConnected: MacStrings.exclusionAppliesWhenConnected
             case .applied: MacStrings.exclusionApplied
+            case let .appliedResolved(addresses, source): "\(MacStrings.exclusionApplied): \(MacStrings.exclusionResolved(addresses, source))"
             case .appliedIPv4Only: MacStrings.exclusionAppliedIPv4Only
             case let .notApplied(reason): MacStrings.exclusionNotAppliedBecause(reason)
             }
@@ -55,6 +58,8 @@
                 .notApplied(reason: MacStrings.exclusionReasonNotResolved)
             } else if report.unsupportedIPv6ExclusionPorts.contains(entry) {
                 .appliedIPv4Only
+            } else if let answer = report.resolvedExclusions?.first(where: { $0.name == entry }) {
+                .appliedResolved(addresses: answer.addresses, source: answer.source)
             } else {
                 .applied
             }

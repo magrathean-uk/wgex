@@ -30,6 +30,15 @@ package struct ExclusionResolutionState {
     package var unresolved: [String] = []
     /// The profile's excluded local ports (DEC-126); literal, nothing to resolve.
     package var ports: [PortExclusion] = []
+    /// Who resolves this profile's names: the tunnel's DNS when it sets one, else the local network (DEC-087).
+    package var source: ExclusionResolution.Source = .network
+    /// The applied answer of each resolved name, for the status.
+    package var answers: [ExclusionResolution] = []
+    /// A tunnel-DNS profile only: when the next lookup through the tunnel is due (zero = as soon as it is up). Nil when no
+    /// lookup is wanted. Names are excluded only after the first answer through the tunnel.
+    package var tunnelLookupAt: Duration?
+    /// A tunnel-DNS profile only: when the last lookup through the tunnel ran, which bounds how often a network change may ask.
+    package var lastTunnelLookup: Duration?
 
     /// Literal and resolved ranges, canonical and sorted.
     package var ranges: [IPAddressRange] {

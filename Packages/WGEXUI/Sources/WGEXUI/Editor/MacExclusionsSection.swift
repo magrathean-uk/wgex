@@ -18,16 +18,23 @@
             let validation = model.exclusionValidation(input)
             Section {
                 ForEach(model.draft.exclusions, id: \.self) { entry in
-                    HStack(spacing: 8) {
-                        Text(entry).font(.body.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                            .wgexAX(.editor, "exclusion", label: entry, item: entry)
-                        Spacer(minLength: 8)
-                        Button(MacStrings.removeExclusion, role: .destructive) { model.removeExclusion(entry) }
-                            .wgexControl(
-                                .editor, "removeExclusion", label: MacStrings.removeExclusionNamed(entry), item: entry,
-                                inputLabel: MacStrings.removeExclusion,
-                            )
-                            .lineLimit(1).fixedSize()
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            Text(entry).font(.body.monospaced()).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                                .wgexAX(.editor, "exclusion", label: entry, item: entry)
+                            Spacer(minLength: 8)
+                            Button(MacStrings.removeExclusion, role: .destructive) { model.removeExclusion(entry) }
+                                .wgexControl(
+                                    .editor, "removeExclusion", label: MacStrings.removeExclusionNamed(entry), item: entry,
+                                    inputLabel: MacStrings.removeExclusion,
+                                )
+                                .lineLimit(1).fixedSize()
+                        }
+                        if model.exclusionResolvesOnLocalNetwork(entry) {
+                            Text(MacStrings.exclusionNameOnLocalNetwork).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .wgexAX(.editor, "exclusionNameOnLocalNetwork", label: MacStrings.exclusionNameOnLocalNetwork, item: entry)
+                        }
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {

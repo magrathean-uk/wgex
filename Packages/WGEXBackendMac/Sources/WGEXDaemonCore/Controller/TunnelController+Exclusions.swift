@@ -2,14 +2,22 @@
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
+import WGEXPolicy
 
 /// Tunnel exclusions (DEC-087). Excluded ranges are carved out of the tunnel's routes, so their traffic follows the
 /// system's default route on the physical interface, and the packet filter passes them there as it passes LAN ranges.
-/// Host names resolve on the physical resolvers (the endpoint resolver) at activation, and again on network change and
-/// reconnect; a name that does not resolve stays in the tunnel and is reported in `TunnelStatus.unresolvedExclusions`.
+/// Host names resolve through the tunnel's own DNS servers once the tunnel is up (a hostile network must not choose what
+/// leaves the tunnel), and again on reconnect, network change and a timer. Only a tunnel that sets no DNS server resolves
+/// them on the physical network's resolver, and the status says so. A name that does not resolve stays in the tunnel and is
+/// reported in `TunnelStatus.unresolvedExclusions`; `resolvedExclusions` says what each other name became and who answered.
 package extension TunnelController {
     /// The whole lookup of every excluded name shares this much awake time; it never fails a start.
     static let exclusionResolutionSeconds = 5
+    /// Through the tunnel: the soonest a network change may trigger another lookup, the wait after a lookup that left a name
+    /// unresolved, and the wait after one that resolved every name.
+    static let exclusionMinimumGapSeconds = 10
+    static let exclusionRetrySeconds = 30
+    static let exclusionRefreshSeconds = 300
 
     /// The ranges the packet filter passes: only for the intended tunnel whose profile the policy port holds (as
     /// `policyAllowsLAN`), so a lockdown with no intended tunnel never passes a former tunnel's exclusions.
@@ -57,23 +65,80 @@ package extension TunnelController {
         exclusionState.profileID == profile.id ? exclusionState.ranges : profile.exclusions.effectiveRanges()
     }
 
-    /// Resolves the profile's excluded host names and records the result for the policy, routes and status.
-    func resolveExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
-        let names = profile.exclusions.hostNames
-        let found: [String: [IPAddressRange]] = names.isEmpty ? [:] : await lookUpExclusions(names)
-        try check(generation)
-        exclusionState = Self.exclusionState(profile, found: found)
-        snapshot.unresolvedExclusions = exclusionState.unresolved
+    /// True when the tunnel sets DNS servers: its excluded names then resolve only through them, once the tunnel is up.
+    static func resolvesThroughTunnel(_ profile: TunnelProfile) -> Bool {
+        !profile.interface.dns.isEmpty && !profile.exclusions.hostNames.isEmpty
     }
 
-    /// Re-resolves the excluded host names on a network change or reconnect and replaces the tunnel routes that changed.
-    /// Skipped during a captive window, which keeps its withdrawn routes, and before the tunnel interface exists.
+    /// Records the state for `profile` and its excluded host names for the policy, routes and status. A tunnel that sets
+    /// DNS servers excludes no name here (nothing leaves the tunnel for a name until the tunnel's own DNS has answered);
+    /// one that sets none resolves on the local network, the only resolver it has.
+    func resolveExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
+        let names = profile.exclusions.hostNames
+        if Self.resolvesThroughTunnel(profile) {
+            var state = Self.exclusionState(profile, found: [:], source: .tunnel)
+            state.tunnelLookupAt = .zero
+            exclusionState = state
+        } else {
+            let found: [String: [IPAddressRange]] = names.isEmpty ? [:] : await lookUpExclusions(names) { [ports, underlay] host in
+                try await ports.resolver.resolve(host: host, underlay: underlay)
+            }
+            try check(generation)
+            exclusionState = Self.exclusionState(profile, found: found, source: .network)
+        }
+        publishExclusionReport()
+    }
+
+    func publishExclusionReport() {
+        snapshot.unresolvedExclusions = exclusionState.unresolved
+        snapshot.resolvedExclusions = exclusionState.answers.isEmpty ? nil : exclusionState.answers
+    }
+
+    /// Network change and reconnect. A tunnel with DNS servers keeps what the tunnel last answered and asks again through
+    /// the tunnel once it is up (never on the local network); one without them looks up on the local network again and
+    /// replaces the tunnel routes that changed. Skipped during a captive window, which keeps its withdrawn routes, and
+    /// before the tunnel interface exists.
     func refreshExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
         guard !profile.exclusions.hostNames.isEmpty, journal.snapshot().captiveWindow == nil,
               let identity = resource(generation).identity else { return }
+        if Self.resolvesThroughTunnel(profile), exclusionState.profileID == profile.id, exclusionState.source == .tunnel {
+            exclusionState.tunnelLookupAt = exclusionState.lastTunnelLookup.map { $0 + .seconds(Self.exclusionMinimumGapSeconds) } ?? .zero
+            return
+        }
         try await resolveExclusions(profile, generation: generation)
         let next = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
         try await replaceTunnelRoutes(next, generation: generation)
+        publish()
+    }
+
+    /// The tick's step for a tunnel that sets DNS servers: once the tunnel is active and a lookup is due, asks the tunnel's
+    /// DNS for every excluded name, applies what changed (routes first, then the packet filter) and schedules the next lookup
+    /// between `exclusionRetrySeconds` (a name unresolved) and `exclusionRefreshSeconds` (all resolved). A failed lookup leaves
+    /// the name unresolved, so its traffic stays in the tunnel; the local network's resolver is never asked.
+    func refreshTunnelExclusions(generation: Generation) async throws {
+        guard case .active = snapshot.phase, let due = exclusionState.tunnelLookupAt, clock.now >= due,
+              let profile = policyProfile, exclusionState.profileID == profile.id, Self.resolvesThroughTunnel(profile),
+              journal.snapshot().captiveWindow == nil, let identity = resource(generation).identity else { return }
+        let servers = profile.interface.dns.map(\.stringRepresentation)
+        let index = identity.interfaceIndex
+        let found = await lookUpExclusions(profile.exclusions.hostNames) { [ports] host in
+            try await ports.resolver.resolve(host: host, throughTunnel: index, servers: servers)
+        }
+        try check(generation)
+        var next = Self.exclusionState(profile, found: found, source: .tunnel)
+        next.lastTunnelLookup = clock.now
+        let seconds = next.unresolved.isEmpty ? Self.exclusionRefreshSeconds : Self.exclusionRetrySeconds
+        next.tunnelLookupAt = clock.now + .seconds(seconds)
+        let changed = next.ranges != exclusionState.ranges
+        guard changed else {
+            exclusionState = next
+            publishExclusionReport(); publish()
+            return
+        }
+        exclusionState = next
+        publishExclusionReport()
+        try await replaceTunnelRoutes(Self.routes(profile, interfaceName: identity.name, excluding: next.ranges), generation: generation)
+        try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: generation)
         publish()
     }
 
@@ -99,13 +164,16 @@ package extension TunnelController {
         try updateResource(resources, generation: generation)
     }
 
-    /// The state for `profile` given the addresses each name resolved to. Resolved addresses that touch the tunnel's own
+    /// The state for `profile` given the addresses each name resolved to, answered by `source`. Resolved addresses that touch the tunnel's
+    /// own
     /// addresses or DNS servers are dropped; when the carved plan would exceed the route limit, only the literals apply
     /// and every name is reported unresolved.
-    static func exclusionState(_ profile: TunnelProfile, found: [String: [IPAddressRange]]) -> ExclusionResolutionState {
+    static func exclusionState(
+        _ profile: TunnelProfile, found: [String: [IPAddressRange]], source: ExclusionResolution.Source = .network,
+    ) -> ExclusionResolutionState {
         let own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
         var state = ExclusionResolutionState(
-            profileID: profile.id, literal: profile.exclusions.effectiveRanges(), ports: profile.exclusions.ports,
+            profileID: profile.id, literal: profile.exclusions.effectiveRanges(), ports: profile.exclusions.ports, source: source,
         )
         for name in profile.exclusions.hostNames {
             let usable = (found[name] ?? []).filter { address in !own.contains { $0.overlaps(address) } }
@@ -113,19 +181,23 @@ package extension TunnelController {
                 state.unresolved.append(name)
             }
             state.resolved += usable
+            if !usable.isEmpty {
+                state.answers.append(ExclusionResolution(name: name, addresses: usable.map(\.address), source: source))
+            }
         }
         state.resolved = Array(Set(state.resolved)).sorted()
         if routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
-            state.resolved = []; state.unresolved = profile.exclusions.hostNames
+            state.resolved = []; state.answers = []; state.unresolved = profile.exclusions.hostNames
         }
         return state
     }
 
     /// Looks every name up concurrently within `exclusionResolutionSeconds`; on the deadline every name counts as
     /// unresolved. At most `TunnelExclusions.maximumAddressesPerHost` literal addresses per name.
-    private func lookUpExclusions(_ names: [String]) async -> [String: [IPAddressRange]] {
-        let resolver = ports.resolver, underlay = underlay
-        let task = Task { await Self.lookUp(names, resolver: resolver, underlay: underlay) }
+    private func lookUpExclusions(
+        _ names: [String], using resolve: @escaping @Sendable (String) async throws -> [String],
+    ) async -> [String: [IPAddressRange]] {
+        let task = Task { await Self.lookUp(names, resolve: resolve) }
         let result: Result<[String: [IPAddressRange]], any Error> = await withCheckedContinuation { continuation in
             let completion = ControllerCompletion(continuation)
             let deadline = Task { [operationClock] in
@@ -145,12 +217,12 @@ package extension TunnelController {
     }
 
     private static func lookUp(
-        _ names: [String], resolver: any DaemonUnderlayResolving, underlay: UnderlaySnapshot,
+        _ names: [String], resolve: @escaping @Sendable (String) async throws -> [String],
     ) async -> [String: [IPAddressRange]] {
         await withTaskGroup(of: (String, [IPAddressRange]).self) { group in
             for name in names {
                 group.addTask {
-                    let answers = await (try? resolver.resolve(host: name, underlay: underlay)) ?? []
+                    let answers = await (try? resolve(name)) ?? []
                     let ranges = UnderlayResolver.validLiterals(answers).compactMap { try? IPAddressRange($0) }
                     return (name, Array(ranges.prefix(TunnelExclusions.maximumAddressesPerHost)))
                 }

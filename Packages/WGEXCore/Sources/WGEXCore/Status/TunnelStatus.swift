@@ -207,6 +207,9 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var onDemand: OnDemandStatus?
     /// Excluded host names the last resolution could not look up; their traffic stays in the tunnel (DEC-087 warning).
     public var unresolvedExclusions: [String] = []
+    /// What each resolved excluded host name stands for and who answered (through the tunnel, or the local network when the
+    /// tunnel sets no DNS server). Nil from older daemons and backends that do not report it.
+    public var resolvedExclusions: [ExclusionResolution]?
     /// Port exclusions this backend ignores (NetworkExtension devices, DEC-126), canonical text; shown with
     /// `UserStrings.exclusionPortsUnsupported`. Empty on the Mac, which applies them.
     public var unsupportedExclusionPorts: [String] = []
@@ -258,6 +261,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         cutoverRollbackFailures = try container.decodeIfPresent([String].self, forKey: .cutoverRollbackFailures) ?? []
         onDemand = try container.decodeIfPresent(OnDemandStatus.self, forKey: .onDemand)
         unresolvedExclusions = try container.decodeIfPresent([String].self, forKey: .unresolvedExclusions) ?? []
+        resolvedExclusions = try container.decodeIfPresent([ExclusionResolution].self, forKey: .resolvedExclusions)
         unsupportedExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedExclusionPorts) ?? []
         unsupportedIPv6ExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedIPv6ExclusionPorts) ?? []
         forceAllIgnoredExclusions = try container.decodeIfPresent([String].self, forKey: .forceAllIgnoredExclusions) ?? []
@@ -329,7 +333,8 @@ public extension TunnelStatus {
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&
             cutoverRollbackFailures == other.cutoverRollbackFailures && onDemand == other.onDemand &&
-            unresolvedExclusions == other.unresolvedExclusions && unsupportedExclusionPorts == other.unsupportedExclusionPorts &&
+            unresolvedExclusions == other.unresolvedExclusions && resolvedExclusions == other.resolvedExclusions &&
+            unsupportedExclusionPorts == other.unsupportedExclusionPorts &&
             unsupportedIPv6ExclusionPorts == other.unsupportedIPv6ExclusionPorts &&
             forceAllIgnoredExclusions == other.forceAllIgnoredExclusions && systemDNSRoute == other.systemDNSRoute
     }

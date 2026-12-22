@@ -35,6 +35,17 @@ public nonisolated extension MacStrings {
         UserStrings.exclusionUnresolved(names)
     }
 
+    /// Under a host-name exclusion in the Edit sheet when the tunnel sets no DNS server.
+    static let exclusionNameOnLocalNetwork =
+        "This tunnel sets no DNS server, so the network you are on decides which addresses this name stands for."
+    /// What an applied host name became, on the tunnel page: "203.0.113.5 (looked up through the tunnel)".
+    static let exclusionViaTunnel = "looked up through the tunnel"
+    static let exclusionViaNetwork = "looked up on the local network"
+
+    static func exclusionResolved(_ addresses: [String], _ source: ExclusionResolution.Source) -> String {
+        "\(addresses.joined(separator: ", ")) (\(source == .tunnel ? exclusionViaTunnel : exclusionViaNetwork))"
+    }
+
     /// Warning line for port exclusions whose IPv6 traffic the Mac daemon keeps in the tunnel (IPv6 port exclusion is not
     /// supported yet); their IPv4 traffic is excluded.
     static func exclusionPortsIPv6Held(_ ports: [String]) -> String {
