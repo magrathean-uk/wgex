@@ -45,6 +45,7 @@
                 return person.answer
             }
             server.present = {}
+            rig.app.mainWindowVisibility(true)
             server.pollInterval = .milliseconds(10)
             return Setup(rig: rig, server: server, spool: spool, person: person)
         }

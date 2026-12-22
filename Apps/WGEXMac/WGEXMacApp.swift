@@ -17,6 +17,7 @@ public struct WGEXMacApp: App {
             isActive: { NSApplication.shared.isActive },
             activation: { loginLaunch in
                 await model.start()
+                model.startCLIRequests()
                 await model.applicationActivated()
                 if loginLaunch {
                     await model.shell.connectAtLogin()
@@ -138,7 +139,7 @@ private struct MacMainScene: View {
             Text(model.exportAllMessage ?? "")
         }
         .macStatusTime(model.shell)
-        .macSurfaceActivity { model.uiWork?.visibility($0, surface: "main", measures: false) }
+        .macSurfaceActivity { model.mainWindowVisibility($0) }
         .onChange(of: model.shell.preferences.showDockIcon) { model.applyDock() }
         .dropDestination(for: URL.self) { urls, _ in
             model.routeWindow(.importTunnel)
@@ -147,7 +148,6 @@ private struct MacMainScene: View {
         }
         .task {
             await model.start()
-            model.startCLIRequests()
             model.presentInitialOnboarding()
         }
         .sheet(

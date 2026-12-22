@@ -46,24 +46,37 @@
         /// After a refusal, requests of the same kind are ignored for this long. Tests shorten it.
         internal var quietPeriod: TimeInterval = 600
         internal var pollInterval: Duration = .milliseconds(400)
+        /// How long an export waits for the main window to show. Tests shorten it.
+        internal var windowWait: Duration = .seconds(5)
 
         internal init(model: MacAppModel, spool: CLIAppSpool = .standard) {
             self.model = model; self.spool = spool
         }
 
-        /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one.
+        /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one; the
+        /// app calls this again each time it becomes active, so a repaired folder is picked up then.
         internal func start() {
             guard source == nil, (try? spool.prepareDirectory()) != nil else { return }
             let descriptor = open(spool.directory.path, O_EVTONLY | O_CLOEXEC)
             guard descriptor >= 0 else { return }
-            let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+            let watcher = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor, eventMask: [.write, .delete, .rename], queue: .main,
+            )
             watcher.setEventHandler { [weak self] in
-                MainActor.assumeIsolated { self?.wake() }
+                MainActor.assumeIsolated { self?.folderChanged() }
             }
             watcher.setCancelHandler { close(descriptor) }
             watcher.resume()
             source = watcher
             wake()
+        }
+
+        /// A folder that was removed or moved away gets no more requests, so the one now at its path is watched instead.
+        private func folderChanged() {
+            guard let source, !source.data.isDisjoint(with: [.delete, .rename]) else { wake(); return }
+            source.cancel()
+            self.source = nil
+            start()
         }
 
         internal func stop() {
@@ -103,7 +116,7 @@
             switch request.action {
             case .setKillSwitch: return await setKillSwitch(request, received: received ?? Date())
             case .openExport: return await openExport(request, received: received ?? Date())
-            case .openExportAll: return openExportAll(received: received ?? Date())
+            case .openExportAll: return await openExportAll(received: received ?? Date())
             }
         }
 
@@ -177,6 +190,17 @@
             exportClosedAt.map { Date() < $0.addingTimeInterval(quietPeriod) } ?? false
         }
 
+        /// Opens the main window, which carries the export sheets, and waits until it shows. Without it nothing would appear.
+        private func openMainWindow() async -> Bool {
+            model.requestWindow(.manageTunnels)
+            present()
+            let deadline = ContinuousClock.now + windowWait
+            while !model.mainWindowVisible {
+                guard ContinuousClock.now < deadline, await (try? Task.sleep(for: .milliseconds(20))) != nil else { return false }
+            }
+            return true
+        }
+
         /// Opens the app's own export sheet for the tunnel: its normal save panel and keys confirmation do the rest. Nothing
         /// is written for the request.
         private func openExport(_ request: CLIAppRequest, received: Date) async -> CLIAppResponse.Status {
@@ -191,22 +215,21 @@
                 action: "Open Export",
             )
             if let refusal = refusesToOpen(question, received: received) { return refusal }
+            guard await openMainWindow() else { return .failed }
             do {
                 let secrets = try await model.storedSecrets(profile)
                 // The tunnel is read again: the sheet must show what is saved now, and nothing else may have opened meanwhile.
                 guard windowFree, let fresh = model.shell.profiles.first(where: { $0.id == id }), fresh == profile else { return .busy }
-                model.routeWindow(.manageTunnels)
                 model.shell.windowSelection = .tunnel(id)
                 let sheet = ExportModel(profile: fresh, secrets: secrets)
                 model.exportModel = sheet
-                present()
                 let window = model
                 watch { window.exportModel === sheet } closed: { !sheet.keysWereReleased }
                 return .opened
             } catch { return .failed }
         }
 
-        private func openExportAll(received: Date) -> CLIAppResponse.Status {
+        private func openExportAll(received: Date) async -> CLIAppResponse.Status {
             let count = model.shell.profiles.count
             guard count > 0 else { return .failed }
             guard !exportRefusedRecently else { return .declinedRecently }
@@ -219,11 +242,10 @@
                 action: "Continue",
             )
             if let refusal = refusesToOpen(question, received: received) { return refusal }
+            guard await openMainWindow() else { return .failed }
             guard windowFree, !model.shell.profiles.isEmpty else { return .busy }
-            model.routeWindow(.manageTunnels)
             model.requestExportAll()
             guard model.exportAllConfirming else { return .busy }
-            present()
             let window = model
             watch { window.exportAllConfirming || window.exportAllChoosingFile || window.exportAllRunning } closed: {
                 // A saved or failed archive is an attempt; a cancelled or abandoned flow ends with neither.
@@ -270,10 +292,11 @@
     }
 
     internal extension MacAppModel {
-        /// Starts serving the command line's requests once the real daemon composition exists; previews do not.
+        /// Starts serving the command line's requests once the real daemon composition exists; previews do not. Safe to repeat:
+        /// a server that is already watching its folder is left alone.
         func startCLIRequests() {
-            guard daemon != nil, MacCLIRequestServer.running == nil else { return }
-            let server = MacCLIRequestServer(model: self)
+            guard daemon != nil else { return }
+            let server = MacCLIRequestServer.running ?? MacCLIRequestServer(model: self)
             MacCLIRequestServer.running = server
             server.start()
         }
