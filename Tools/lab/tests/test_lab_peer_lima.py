@@ -17,6 +17,7 @@ case "$1" in
     args="$*"
     case "$args" in
       *"provision.sh profile"*) printf '[Interface]\\nPrivateKey = SECRET-KEY-MARKER\\n' ;;
+      *"wg show wg0 public-key"*) [[ -n "$FAKE_NO_DIGEST" ]] || echo "0123456789ab" ;;
       *"ip -4 -o addr show"*) echo '2: eth1    inet 192.168.64.12/24 brd 192.168.64.255 scope global eth1' ;;
     esac ;;
 esac
@@ -62,7 +63,30 @@ class PeerUpTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(conf.stat().st_mode), 0o600)
         self.assertIn("SECRET-KEY-MARKER", conf.read_text())
         self.assertNotIn(b"SECRET-KEY-MARKER", result.stdout + result.stderr)
-        self.assertIn(b"192.168.64.12", result.stdout)
+        # The command printed is the one that works on this host: Lima's forward, not the vmnet address the host cannot reach.
+        self.assertIn(b"next: WGEX_LAB_PEER_ADDRESS=127.0.0.1 just lab relay start", result.stdout)
+        self.assertNotIn(b"WGEX_LAB_PEER_ADDRESS=192.168.64", result.stdout)
+        self.assertIn(b"may not reach the peer's vmnet address (192.168.64.12)", result.stdout)
+
+    def test_peer_up_records_the_digest_of_the_peers_own_key_and_never_the_key(self):
+        (self.root / "pin").write_text("location=https://example.invalid/d.qcow2\ndigest=sha256:" + "ab" * 32 + "\n")
+        result = self.up("--client-conf", str(self.root / "keep/client.conf"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        records = list(self.root.glob(".local/state/wgex-lab/*/peer/server-key-hash"))
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].read_text(), "0123456789ab\n")
+        self.assertEqual(stat.S_IMODE(records[0].stat().st_mode), 0o600)
+        # The digest is made by the command the live check compares with, so the two can only differ by the peer's key.
+        import test_live_replay as replay
+        self.assertIn(replay.LIVE.PEER_KEY_DIGEST_SCRIPT, self.log.read_text().replace("\\", ""))
+        # An unreadable key digest is a failure of peer up, not an empty record.
+        for record in records:
+            record.unlink()
+        self.env["FAKE_NO_DIGEST"] = "1"
+        failed = self.up("--client-conf", str(self.root / "keep/client2.conf"))
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"key digest could not be read", failed.stderr)
+        self.assertFalse(list(self.root.glob(".local/state/wgex-lab/*/peer/server-key-hash")))
 
     def test_the_client_profile_cannot_be_written_into_the_repository(self):
         (self.root / "pin").write_text("location=https://example.invalid/d.qcow2\ndigest=sha256:" + "cd" * 32 + "\n")

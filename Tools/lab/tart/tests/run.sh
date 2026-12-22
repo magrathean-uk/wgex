@@ -60,6 +60,13 @@ case "$name" in
           cat >>"${FAKE_STDIN:?}"
         fi
         shift
+        # lab_exec runs every guest command as `env PATH=... COMMAND` (the guest agent's PATH has no /sbin): a command
+        # without the prefix is a failure here, so the prefix cannot be dropped unnoticed. The cases see the bare command.
+        [[ "$1" == env && "$2" == PATH=/bin:/usr/bin:/usr/sbin:/sbin:* ]] || {
+          echo 'fake: guest command without the lab PATH prefix' >&2
+          exit 97
+        }
+        shift 2
         command="$*"
         case "$command" in
           'sw_vers -productVersion') printf '%s\n' "${FAKE_GUEST_VERSION:-26.6.2}" ;;
@@ -72,11 +79,42 @@ case "$name" in
             [[ "${FAKE_ADMIN_FAIL:-0}" != 1 ]] || exit 1
             printf '%s\n' "${FAKE_ADMIN:-system-dialog}"
             ;;
+          # The guest's daemon (a guest script's name travels on stdin, so its first argument is what the command line shows): facts come from the files 1, 2, ... of FAKE_FACTS_DIR (one per call, the last file repeats),
+          # the build floor from FAKE_FLOOR (1: it is the cause) and FAKE_RESET_FAIL (1: floor.sh reset fails).
+          *' bash facts '*)
+            n=0
+            if [[ -f "$FAKE_FACTS_DIR/n" ]]; then read -r n <"$FAKE_FACTS_DIR/n"; fi
+            n=$((n + 1))
+            printf '%s\n' "$n" >"$FAKE_FACTS_DIR/n"
+            if [[ -f "$FAKE_FACTS_DIR/$n" ]]; then cat "$FAKE_FACTS_DIR/$n"; else cat "$FAKE_FACTS_DIR/last"; fi
+            ;;
+          # settings-check.sh: the saved kill switch (FAKE_KILLSWITCH true|false, FAKE_KILLSWITCH_FAIL=1 unreadable) and the pf and
+          # route read, whose neighbour row carries an Expire countdown that differs on every call (FAKE_RULES_CHANGE=1: the
+          # rules differ from the second read on).
+          *' bash killswitch '*)
+            [[ "${FAKE_KILLSWITCH_FAIL:-0}" != 1 ]] || exit 1
+            printf 'killSwitch=%s\n' "${FAKE_KILLSWITCH:-true}"
+            ;;
+          *' bash pf-routes'*)
+            n=0
+            if [[ -f "$FAKE_FACTS_DIR/reads" ]]; then read -r n <"$FAKE_FACTS_DIR/reads"; fi
+            n=$((n + 1))
+            printf '%s\n' "$n" >"$FAKE_FACTS_DIR/reads"
+            rule='block drop quick on en0 proto udp to 192.0.2.10 port = 51820'
+            if [[ "${FAKE_RULES_CHANGE:-0}" == 1 && "$n" -gt 1 ]]; then rule='pass quick all'; fi
+            printf 'at %s.5\n== pf anchor\n%s\n== routes\nInternet:\nDestination        Gateway            Flags               Netif Expire\ndefault            192.168.64.1       UGScg                 en0\n192.168.64.1       0:1c:42:11:22:33   UHLWIir               en0   %s\n' "$n" "$rule" "$((1200 - n * 31))"
+            ;;
+          *' bash cause'*)
+            [[ "${FAKE_FLOOR:-0}" == 1 ]] || exit 1
+            printf 'floor: daemon build floor 3 is above this bundle (build 1): FloorError downgradeDetected\n'
+            ;;
+          *' bash reset'*) [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1 ;;
           *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
           *'launchctl print'*) printf '\tstate = running\n' ;;
         esac
         ;;
       delete) [[ "$2" == macos2[67]-wgex ]] || exit 1; printf 'stopped\n' >"$FAKE_STATE" ;;
+      stop) printf 'stopped\n' >"$FAKE_STATE" ;;
     esac
     ;;
   ssh)
@@ -701,6 +739,8 @@ if ((scan_status == 1)); then ok 'no lab script pipes into grep -q or head'; els
 fi
 # Clean-guest route (prebuilt image, `tart exec`): no SSH, and nothing leaves the host before its checks.
 clean="$base/clean-guest.sh"
+# Every guest command lab_exec sends starts with this (the guest agent's PATH has no /sbin: pfctl, ping, ifconfig).
+gp='env PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin'
 run_ok 'clean create without approval only plans' bash "$clean" --dry-run create
 absent 'clean create pulls nothing without --yes-pull' 'vm-tart (clone|set|run)'
 run_ok 'clean create from the prebuilt image' bash "$clean" --dry-run create --yes-pull
@@ -708,13 +748,13 @@ lifecycle_sequence 'clean create clones, sizes, then starts' $'vm-tart clone ghc
 contains 'clean create clones the cirruslabs Tahoe image' 'vm-tart clone ghcr.io/cirruslabs/macos-tahoe-base:latest macos26-wgex'
 run_refuse 'clean create refuses an image outside cirruslabs' 'image must be' bash "$clean" --dry-run create --yes-pull --image ghcr.io/example/macos-tahoe-base:latest
 run_ok 'clean marker pipes the bootstrap script to the guest and re-checks it' bash "$clean" --dry-run marker
-contains 'marker runs as admin through exec' 'vm-tart exec -i macos26-wgex bash -s -- admin'
+contains 'marker runs as admin through exec' "vm-tart exec -i macos26-wgex $gp bash -s -- admin"
 absent 'clean route never uses SSH' '^(ssh|scp|ssh-keyscan) '
 run_refuse 'clean marker refuses a guest that fails the hypervisor check' 'marker check failed' env FAKE_HV=0 bash "$clean" --dry-run marker
 run_refuse 'clean install refuses a mismatched receipt before any guest call' 'receipt does not match' env FAKE_RECEIPT=0 bash "$clean" --dry-run install "$work/WGEX.app"
 absent 'receipt refusal precedes exec' 'vm-tart exec'
 run_ok 'clean install' bash "$clean" --dry-run install "$work/WGEX.app"
-contains 'bundle goes over the agent stdin' 'vm-tart exec -i macos26-wgex bash -c cat'
+contains 'bundle goes over the agent stdin' "vm-tart exec -i macos26-wgex $gp bash -c cat"
 # A profile is secret: its bytes reach the guest on stdin and appear in no argv, log or output.
 printf '[Interface]\nPrivateKey = SYNTHETIC-NOT-A-KEY-0000000000000000000000000=\n' >"$work/profile.conf"
 : >"$FAKE_STDIN"
@@ -727,20 +767,119 @@ ln -s "$work/profile.conf" "$work/profile-link.conf"
 run_refuse 'clean import refuses a symlinked source' 'regular file' bash "$clean" --dry-run import default "$work/profile-link.conf"
 # Lab admin grant fixture: guest-guarded on both ends, and the grant is the only thing the script creates.
 run_ok 'admin-grant pipes the guarded guest script with grant' bash "$base/lab.sh" --dry-run admin-grant
-contains 'admin-grant runs as the lab user through exec' 'vm-tart exec -i macos26-wgex bash -s -- admin grant'
+contains 'admin-grant runs as the lab user through exec' "vm-tart exec -i macos26-wgex $gp bash -s -- admin grant"
 run_ok 'admin-grant --restore asks the guest to remove the fixture' bash "$base/lab.sh" --dry-run admin-grant --restore
-contains 'restore is passed to the guest script' 'vm-tart exec -i macos26-wgex bash -s -- admin restore'
+contains 'restore is passed to the guest script' "vm-tart exec -i macos26-wgex $gp bash -s -- admin restore"
 run_refuse 'admin-grant refuses an unknown argument' 'usage: clean-guest.sh' bash "$base/lab.sh" --dry-run admin-grant --force
 run_refuse 'admin-grant refuses a guest that fails the hypervisor or marker check before the script goes over' 'marker check failed' env FAKE_HV=0 bash "$base/lab.sh" --dry-run admin-grant
-absent 'no guest script ran after the refused check' 'vm-tart exec -i macos26-wgex bash -s'
+absent 'no guest script ran after the refused check' "vm-tart exec -i macos26-wgex $gp bash -s"
 run_refuse 'admin-grant refuses a host that is not a VM, before sudo' 'VM required' bash "$base/guest/admin-grant.sh" admin grant
 run_refuse 'admin-grant guest script refuses a mode other than grant or restore' 'mode must be' bash "$base/guest/admin-grant.sh" admin create
 run_ok 'admin-grant --void-earlier-headers is passed to the guest script' bash "$base/lab.sh" --dry-run admin-grant --void-earlier-headers
-contains 'the void choice reaches the guest' 'vm-tart exec -i macos26-wgex bash -s -- admin grant void'
+contains 'the void choice reaches the guest' "vm-tart exec -i macos26-wgex $gp bash -s -- admin grant void"
 run_refuse 'admin-grant --restore cannot void headers' 'usage: clean-guest.sh' bash "$base/lab.sh" --dry-run admin-grant --restore --void-earlier-headers
 # The header's admin line: the guest answers exactly lab-fixture or system-dialog; anything else or a failed call stops it (no fail-open).
 run_refuse 'header dies on a guest answer that is neither word' 'unexpected admin authorisation answer' env FAKE_ADMIN=maybe bash "$clean" --dry-run header
 run_refuse 'header dies when the guest call fails, never defaulting to system dialog' 'cannot tell how admin steps were authorised' env FAKE_ADMIN_FAIL=1 bash "$clean" --dry-run header
 contains 'the guest decision also consults the daemon record since boot' 'admin authorisation: lab fixture'
+# Bootstrap must leave the INSTALLED build running, and prove it. The guest's answers are recorded facts (installed at 1000):
+# a daemon started at 500 is the previous build, one started at 1010 is the installed one.
+facts_dir="$work/facts"
+set_facts() { # set_facts START... : one facts file per call; the last repeats
+  local n=0 started
+  rm -rf "$facts_dir"
+  mkdir -p "$facts_dir"
+  for started in "$@"; do
+    n=$((n + 1))
+    printf 'installed_exe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\ninstalled_at=1000\nbuild=7\nloaded=1\npid=321\nexe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\nstarted=%s\n' "$started" >"$facts_dir/$n"
+  done
+  cp "$facts_dir/$n" "$facts_dir/last"
+}
+set_facts 1010
+run_ok 'bootstrap passes when the running daemon is the installed build' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
+output_has 'bootstrap says which process it proved' 'daemon: ok pid 321 started 10 s after the install, build 7'
+absent 'a current daemon is not restarted' ' bash restart '
+set_facts 500 1010
+run_ok 'bootstrap restarts a daemon that is older than the install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
+contains 'the stale daemon is kickstarted' ' bash restart com.magrathean.WGEXApp.dev.daemon'
+output_has 'bootstrap names the old build before it restarts' 'FAIL older-than-install'
+output_has 'bootstrap ends on the proof' 'daemon: ok'
+set_facts 500
+run_refuse 'bootstrap fails when the restart does not give the installed build, and says why' 'older-than-install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
+absent 'a failed plain route does not reboot without --reboot' 'vm-tart (stop|run)'
+run_refuse 'a floor refusal names --reset-floor' 'refused this older bundle .build floor.. Rerun bootstrap with --reset-floor' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 bash "$clean" --dry-run bootstrap
+absent 'a floor refusal changes nothing without --reset-floor' ' bash (reset|clear)|vm-tart (stop|run)'
+run_refuse 'a floor refusal with --reboot alone still needs --reset-floor' '--reset-floor' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 bash "$clean" --dry-run bootstrap --reboot
+absent 'the floor is never cleared by --reboot alone' ' bash (reset|clear)|vm-tart stop'
+run_refuse 'a failed floor reset names --reboot' 'cannot load a booted-out background-item daemon again .error 5.. Rerun bootstrap with --reset-floor --reboot' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor
+absent 'no reboot without --reboot' 'vm-tart (stop|run)'
+set_facts 500 500 500 1010
+run_ok 'reset-floor with --reboot: floor file removed, guest stopped and started, then the installed daemon is proved' env FAKE_FACTS_DIR="$facts_dir" FAKE_FLOOR=1 FAKE_RESET_FAIL=1 bash "$clean" --dry-run bootstrap --reset-floor --reboot
+lifecycle_actions="$(rg -o ' bash (reset|clear)$|^vm-tart (stop|run) ' "$FAKE_LOG" | tr '\n' ',' || true)"
+if [[ "$lifecycle_actions" == ' bash reset, bash clear,vm-tart stop ,vm-tart run ,' ]]; then ok 'reset, clear the floor file, stop, start, in that order'; else bad "reboot route order (got $lifecycle_actions)"; fi
+output_has 'the reboot route ends on the proof' 'daemon: ok'
+set_facts 500 500 1010
+run_ok 'a plain failure that is not the floor reboots when --reboot was given' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap --reboot
+contains 'the guest is stopped through the wrapper' 'vm-tart stop macos26-wgex'
+absent 'the floor file is left alone when the floor is not the cause' ' bash (reset|clear)'
+set_facts 500
+run_refuse 'a daemon that is still old after the reboot fails with the reason' 'older-than-install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap --reboot
+run_refuse 'bootstrap refuses an unknown argument' 'usage: clean-guest.sh' bash "$clean" --dry-run bootstrap --force
+# Header: WGEX_LAB_ALLOW_DIRTY=1 reaches the evidence header as --allow-dirty (the measurement commands cannot pass a flag);
+# what the header then says about a dirty tree is tested in test_evidence_header.py.
+mkdir -p "$work/py-bin"
+cat >"$work/py-bin/python3" <<PY
+#!/usr/bin/env bash
+case "\$*" in *evidence-header.py*) printf 'python3 %s\\n' "\$*" >>"\$FAKE_LOG"; echo 'header: fake' ;; *) exec '$(command -v python3)' "\$@" ;; esac
+PY
+chmod +x "$work/py-bin/python3"
+run_ok 'a header without WGEX_LAB_ALLOW_DIRTY does not allow a dirty tree' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" bash "$clean" --dry-run header
+absent 'no dirty allowance by default' 'allow-dirty'
+run_ok 'WGEX_LAB_ALLOW_DIRTY=1 allows a dirty tree in the header' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" WGEX_LAB_ALLOW_DIRTY=1 bash "$clean" --dry-run header
+contains 'the allowance reaches the header tool' '--allow-dirty'
+run_ok 'any other value of WGEX_LAB_ALLOW_DIRTY is not an allowance' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" WGEX_LAB_ALLOW_DIRTY=yes bash "$clean" --dry-run header
+absent 'only the value 1 allows' 'allow-dirty'
+# lab build installs the reviewed Package.resolved after generating the project and before anything resolves packages.
+run_ok 'lab build dry run lists its steps' env -u WGEX_LAB_TEST_BIN bash "$base/lab.sh" --dry-run build
+output_has 'Package.resolved is installed, as gen.sh does' 'dry-run: python3 -I Config/Scripts/verify-package-resolved.py --install'
+if [[ "$(rg -o 'xcodegen generate|verify-package-resolved.py --install|xcodebuild build' "$work/output" | tr '\n' ',')" == 'xcodegen generate,verify-package-resolved.py --install,xcodebuild build,' ]]; then ok 'generate, then install Package.resolved, then build'; else bad 'build step order'; fi
+# The new measurement steps plan with --dry-run and refuse bad arguments before any guest call.
+ev="$work/evidence"
+run_ok 'clean smoke plans without touching the guest' bash "$base/lab.sh" --dry-run clean smoke --out "$ev" --launches 3 --timeout 20
+output_has 'the smoke plan names launches, timeout and evidence file' 'dry-run: smoke: 3 launches .* 20s each.* evidence in .*/evidence/smoke.txt'
+absent 'a smoke plan runs nothing' 'vm-tart'
+run_refuse 'clean smoke needs an evidence directory' 'usage: just lab .--dry-run. clean smoke' bash "$base/lab.sh" --dry-run clean smoke --launches 3
+run_refuse 'clean smoke refuses zero launches' 'usage: just lab' bash "$base/lab.sh" --dry-run clean smoke --out "$ev" --launches 0
+run_refuse 'clean smoke refuses more than 1000 launches' 'usage: just lab' bash "$base/lab.sh" --dry-run clean smoke --out "$ev" --launches 1001
+run_refuse 'clean smoke refuses a timeout above 600 s' 'usage: just lab' bash "$base/lab.sh" --dry-run clean smoke --out "$ev" --timeout 601
+run_refuse 'clean smoke refuses an unknown option' 'usage: just lab' bash "$base/lab.sh" --dry-run clean smoke --out "$ev" --launches 3 --force
+run_ok 'reset-onboarding plans to keep tunnels and keys' bash "$base/lab.sh" --dry-run clean reset-onboarding --out "$ev"
+output_has 'the default plan keeps tunnels and keys' 'tunnels and keys stay'
+run_ok 'reset-onboarding --wipe-tunnels plans the removal' bash "$base/lab.sh" --dry-run clean reset-onboarding --out "$ev" --wipe-tunnels
+output_has 'the wipe plan names what goes' 'remove the tunnel documents, lab key files and journal'
+absent 'a reset-onboarding plan runs nothing' 'vm-tart'
+run_refuse 'reset-onboarding needs an evidence directory' 'usage: just lab .--dry-run. clean reset-onboarding' bash "$base/lab.sh" --dry-run clean reset-onboarding
+run_refuse 'reset-onboarding refuses an unknown option' 'usage: just lab' bash "$base/lab.sh" --dry-run clean reset-onboarding --out "$ev" --everything
+run_refuse 'check killswitch now needs --out for its evidence file' 'usage: just lab' bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on
+run_ok 'check killswitch plans' env -u WGEX_LAB_TEST_BIN bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+output_has 'the killswitch plan names the evidence file' 'evidence in .*/evidence/killswitch-split-on.txt'
+# check killswitch and check exclusions with a fake guest: the evidence file carries the header and one line per check.
+mkdir -p "$facts_dir"
+rm -f "$facts_dir/reads"
+rm -rf "$ev"
+run_ok 'check killswitch passes when the saved value is the expected one' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_KILLSWITCH=true bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+output_has 'killswitch prints its one check line' '^killswitch: ok$'
+if [[ "$(head -n 1 "$ev/killswitch-split-on.txt")" == 'header: fake' ]] && rg -q '^killswitch: ok$' "$ev/killswitch-split-on.txt"; then ok 'the killswitch evidence file has the header and the check line'; else bad 'killswitch evidence file'; fi
+rm -rf "$ev"
+run_refuse 'check killswitch fails when the saved value differs' 'killswitch: FAIL the saved kill switch is killSwitch=false, expected killSwitch=true' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_KILLSWITCH=false bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+if rg -q '^killswitch: FAIL ' "$ev/killswitch-split-on.txt"; then ok 'the failing check is in the evidence file too'; else bad 'failing killswitch evidence'; fi
+rm -rf "$ev"
+run_refuse 'check killswitch fails, and says so, when the value cannot be read' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_KILLSWITCH_FAIL=1 bash "$base/lab.sh" --dry-run check killswitch --profile split --expect on --out "$ev"
+rm -rf "$ev" "$facts_dir/reads"
+run_ok 'check exclusions passes when only the Expire countdown moved' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
+output_has 'exclusions prints its check line' '^exclusions: ok pf rules and routes unchanged across the dump$'
+rm -rf "$ev" "$facts_dir/reads"
+run_refuse 'check exclusions fails when a rule changed between the reads' 'exclusions: FAIL pf rules or routes changed while the UI was dumped' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_RULES_CHANGE=1 bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
+rm -rf "$ev"
 printf 'tests: %d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

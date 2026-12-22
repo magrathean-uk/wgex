@@ -484,6 +484,37 @@ class ProducerTests(unittest.TestCase):
                     C.record_build(Path("WGEX.app"), "finish")
                     self.assertEqual(json.loads(write.call_args.args[0])["artefacts"], record()["artefacts"])
 
+    def test_a_failed_build_phase_prints_the_tools_own_error_and_acceptance_output_does_not(self):
+        # The run that found this: xcodebuild -showBuildSettings failed for a missing Package.resolved and the operator saw only
+        # "prepare provenance failed". The cause is printed bounded and without credential-shaped text.
+        error = (b"xcodebuild: error: a resolved file is required when automatic dependency resolution is disabled "
+                 b"and should be placed at /w/WGEX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved\n"
+                 b"fetching https://user:hunter2@example.invalid/x.git token " + b"A" * 40 + b"\n")
+        failed = subprocess.CompletedProcess(["xcodebuild"], 74, stdout=b"", stderr=error)
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(C, "SHOW_COMMAND_CAUSE", False), patch.object(C, "source_commit", return_value=SOURCE), \
+                patch.object(C.subprocess, "run", return_value=failed), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = C.main(["--prepare-build", "WGEX.app"])
+            self.assertTrue(C.SHOW_COMMAND_CAUSE)
+        lines = err.getvalue().splitlines()
+        self.assertEqual((status, lines[0]), (1, "build: prepare provenance failed"))
+        self.assertRegex(lines[1], r"^build: cause: ValueError: command failed: xcodebuild: .*a resolved file is required")
+        self.assertIn("Package.resolved", lines[1])
+        self.assertNotIn("hunter2", err.getvalue())
+        self.assertNotIn("A" * 32, err.getvalue())
+        with patch.object(C, "SHOW_COMMAND_CAUSE", False), patch.object(C.subprocess, "run", return_value=failed):
+            with self.assertRaises(ValueError) as raised:
+                C.command(["xcodebuild"])
+        self.assertEqual(str(raised.exception), "command failed: xcodebuild")
+
+    def test_a_refused_source_commit_is_named_in_the_cause_line(self):
+        err = io.StringIO()
+        with patch.object(C, "SHOW_COMMAND_CAUSE", False), patch.object(C, "git", side_effect=[SOURCE]), \
+                patch.object(C, "product_changes", return_value="Tools/lab/tart/build.sh"), contextlib.redirect_stderr(err):
+            self.assertEqual(C.main(["--prepare-build", "WGEX.app"]), 1)
+        self.assertIn("build: cause: ValueError: sourceCommit: product paths differ from merge-base with main", err.getvalue())
+
     def test_missing_effective_target_flags_signing_and_version_refused(self):
         for key in ("WGEXDaemon", "CODE_SIGN_IDENTITY", "EXPANDED_CODE_SIGN_IDENTITY", "CURRENT_PROJECT_VERSION", "SWIFT_ACTIVE_COMPILATION_CONDITIONS"):
             value = inputs()

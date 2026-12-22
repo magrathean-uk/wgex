@@ -56,6 +56,7 @@ if [[ "$ks" == on ]]; then want=true; fi
 found="$(run endpoint "$variant")" || measure_die "cannot read the endpoint of $name; import it first (just lab clean import)"
 read -r endpoint port iface <<<"$found"
 log "endpoint $endpoint:$port via $iface"
+log "the endpoint was read once; this run no longer needs ~/lab/wgex-lab-$variant.conf, the private profile copy can be removed from the guest"
 anchor="$(python3 -I -B "$measure" anchor)"
 rules=()
 while IFS= read -r line; do rules+=("$line"); done < <(python3 -I -B "$measure" rules "$direction" "$endpoint" "$port" "$iface")
@@ -74,7 +75,7 @@ sleep "$baseline"
 
 # 3. Inject, read back, and refuse to measure if the block is not in force.
 capture="$(mktemp)"
-run inject "$((hold + 30))" "$anchor" "${rules[@]}" >"$capture"
+run inject "$((hold + 30))" "$anchor" "$endpoint" "${rules[@]}" >"$capture"
 cat "$capture" >>"$file"
 if ! verdict="$(python3 -I -B "$measure" verify "$direction" "$endpoint" "$port" "$iface" "$capture")"; then
   log "$verdict"

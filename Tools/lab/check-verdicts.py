@@ -47,12 +47,32 @@ CONDITIONS = "$(inherited) DEBUG WGEX_LAB_BUILD"
 UPDATE_ROW = "M5.3-07"
 
 
+# Set only by the three build phases (lab build, lab clean install), which an operator runs by hand: a failed command then
+# carries its own error text, so the one-line "provenance failed" says why. Acceptance output never gets it.
+SHOW_COMMAND_CAUSE = False
+
+
+def cause_text(raw, lines=6, width=200):
+    """A failed tool's error text, bounded and without anything credential-shaped: at most `lines` lines of `width`
+    characters, control characters dropped, URL credentials and long token-like words replaced."""
+    text = raw.decode(errors="replace") if isinstance(raw, bytes) else str(raw)
+    kept = []
+    for line in text.splitlines():
+        line = "".join(ch for ch in line if ch.isprintable()).strip()
+        line = re.sub(r"://[^/\s@]+@", "://<redacted>@", line)
+        line = re.sub(r"[A-Za-z0-9]{32,}", "<redacted>", line)
+        if line:
+            kept.append(line[:width])
+    return " | ".join(kept[-lines:])
+
+
 def command(argv, root=ROOT):
     result = subprocess.run(argv, cwd=root, env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120, check=False)
     if result.returncode:
         # Tool output can contain credentials. Never echo it into acceptance output.
-        raise ValueError("command failed: " + argv[0])
+        detail = cause_text(result.stderr) if SHOW_COMMAND_CAUSE else ""
+        raise ValueError("command failed: " + argv[0] + (": " + detail if detail else ""))
     return result.stdout.decode()
 
 
@@ -437,14 +457,17 @@ def main(argv=None):
     for phase in ("inspect", "prepare", "finish"):
         app = getattr(args, phase + "_build")
         if app is not None:
+            global SHOW_COMMAND_CAUSE
+            SHOW_COMMAND_CAUSE = True
             try:
                 if phase == "inspect":
                     print(json.dumps(inspect_build(app), sort_keys=True))
                 else:
                     record_build(app, phase)
                 return 0
-            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as error:
                 print("build: " + phase + " provenance failed", file=sys.stderr)
+                print("build: cause: " + cause_text(f"{type(error).__name__}: {error}", lines=1, width=600), file=sys.stderr)
                 return 1
     if not args.catalogue_only and (not args.guest_os or not re.fullmatch(r"[1-9][0-9]*", args.guest_os)):
         parser.error("--guest-os MAJOR is required")

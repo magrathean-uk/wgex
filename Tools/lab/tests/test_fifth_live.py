@@ -127,13 +127,30 @@ class PeerKeyCheckTests(unittest.TestCase):
         self.assertIn("peerKeyMismatch", steps)
         self.assertTrue(replay.SERVER_PUBLIC not in steps, "only digests are recorded")
 
+    def test_a_live_run_expects_the_digest_peer_up_recorded_never_the_fixture(self):
+        # `peer up` makes new keys every time: the fixture digest can never match, the recorded one must.
+        recorded = hashlib.sha256(b"a peer made by peer up").hexdigest()[:12]
+        for live, recorded_digest, ok in ((recorded, recorded, True), (replay.FIXTURE_KEY_HASH, recorded, False), (recorded, None, False)):
+            with self.subTest(live=live == recorded, recorded=recorded_digest is not None):
+                runner = replay.RecordedRunner()
+                runner.offline_fixtures, runner.peer_key_hash = False, live
+                with patch.object(LIVE.PEER_KEY, "recorded", return_value=recorded_digest), tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+                    session = LIVE.Session("IPERF3", {}, runner, Path(directory) / "p", Path(directory) / "f", False, Path(directory) / "i")
+                    if ok:
+                        session.check_peer_key()
+                        self.assertEqual(session.ledger[-1], dict(peerKeyCheck="match", liveKeyHash=recorded, expectedKeyHash=recorded, expectedFrom="peer up"))
+                    else:
+                        with self.assertRaises(LIVE.RowFailure) as raised:
+                            session.check_peer_key()
+                        self.assertIn("just lab peer up", str(raised.exception.args))
+
     def test_matching_key_is_recorded_as_digests_and_an_unreadable_key_fails(self):
         matched, result = replay.LiveReplayTests().run_recorded("IPERF3")
         listing = commands(matched)
         check = next(i for i, c in enumerate(listing) if "wg show wg0 public-key" in c)
         self.assertLess(check, next(i for i, c in enumerate(listing) if "lab restore ready" in c))
         ledger = json.loads((Path(result["buildRoot"]) / "steps.json").read_text())
-        self.assertIn(dict(peerKeyCheck="match", liveKeyHash=replay.FIXTURE_KEY_HASH, fixtureKeyHash=replay.FIXTURE_KEY_HASH), ledger)
+        self.assertIn(dict(peerKeyCheck="match", liveKeyHash=replay.FIXTURE_KEY_HASH, expectedKeyHash=replay.FIXTURE_KEY_HASH, expectedFrom="fixture"), ledger)
         runner = replay.RecordedRunner()
         runner.peer_key_hash, runner.peer_key_code = "", 1
         _, result = replay.LiveReplayTests().run_recorded("IPERF3", runner, accepted=False)
