@@ -8,13 +8,13 @@ import WGEXDaemonProtocol
 /// What one subscriber received, in order. `marker` is a statistics sample with no scope, which every subscriber gets: once
 /// it has arrived, everything published before it has been delivered or withheld.
 private final class EventRecorder: Sendable {
-    private let events = Mutex<[Event]>([])
+    /// Nil stands for a delivery that could not be decoded: it reached the subscriber, so it must not look withheld.
+    private let events = Mutex<[Event?]>([])
 
     var callbacks: XPCClientCallbacks {
         XPCClientCallbacks(event: { [self] data in
-            if let event = try? WireCodec.decode(Event.self, from: data) {
-                events.withLock { $0.append(event) }
-            }
+            let event = try? WireCodec.decode(Event.self, from: data)
+            events.withLock { $0.append(event) }
         })
     }
 
@@ -25,9 +25,10 @@ private final class EventRecorder: Sendable {
     var received: [String] {
         events.withLock { $0 }.map { event in
             switch event {
-            case let .log(line): line.message
-            case .status: "status"
-            case .statistics: "marker"
+            case let .log(line)?: line.message
+            case .status?: "status"
+            case .statistics?: "marker"
+            case nil: "undecodable"
             default: "unexpected"
             }
         }

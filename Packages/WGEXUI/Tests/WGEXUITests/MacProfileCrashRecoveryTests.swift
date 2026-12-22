@@ -444,6 +444,8 @@
             try FileManager.default.removeItem(at: rig.journal)
             #expect(try await rig.store.load(original.id) == original)
             try await rig.expectIntact([original])
+            // No key was written before the journal either: nothing would name it, so no restart could remove it.
+            try await rig.expectOnlyKeys(of: original)
         }
 
         @Test func `failed rollback stays pending and is finished by reconcile without rolling forward`() async throws {
@@ -452,6 +454,7 @@
             let parsed = try EditorFixtures.parsed()
             let original = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
             let edit = try edited(parsed, of: original)
+            let requested = edit.profile
             rig.daemon.failInstall = TunnelError.backendUnavailable
             // The rollback cannot delete the fresh key either.
             let repository = rig.repository()
@@ -466,7 +469,10 @@
             // A restart while the fault persists: still pending, still explicit, and a complete revision still loads.
             await #expect(throws: (any Error).self) { try await rig.repository().reconcile() }
             #expect(try rig.repository().pendingRepairs() == [original.id])
-            try await rig.expectIntact([original, rig.store.load(original.id)])
+            let pending = try await rig.store.load(original.id)
+            let isKnown = pending == original || Self.sameContent(pending, requested)
+            #expect(isKnown, "the document of the pending repair is neither the original nor the edit")
+            try await rig.expectIntact([pending])
             rig.secrets.deleteError = nil
             rig.daemon.failInstall = nil
             try await rig.restartTwice([original])
