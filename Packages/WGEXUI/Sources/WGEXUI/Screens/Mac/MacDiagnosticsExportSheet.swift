@@ -31,7 +31,7 @@
                     Text(message).foregroundStyle(MacDesign.error).accessibilityIdentifier("wgex.settings.diagnosticsError")
                 }
                 if export.phase == .saved {
-                    Text(export.savedMessage)
+                    Text(export.savedMessage).wgexAX(.settings, "diagnosticsResult", label: export.savedMessage)
                     Text(MacStrings.diagnosticsAttachNote).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
                         .fixedSize(horizontal: false, vertical: true)
                         .wgexAX(.settings, "diagnosticsAttachNote", label: MacStrings.diagnosticsAttachNote)

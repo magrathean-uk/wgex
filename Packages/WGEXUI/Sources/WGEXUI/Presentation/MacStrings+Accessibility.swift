@@ -66,8 +66,6 @@ public nonisolated extension MacStrings {
 
     /// Spoken suffix qualifying a statistic as last-known data.
     static let staleQualifier = ", stale"
-    /// Introduces the captive-window warning to VoiceOver.
-    static let captiveAnnouncementPrefix = "Sign-in window. "
     /// Reads an event timestamp and its description; never contains key material.
     static func eventAnnouncement(_ time: String, _ description: String) -> String {
         "\(time), \(description)"

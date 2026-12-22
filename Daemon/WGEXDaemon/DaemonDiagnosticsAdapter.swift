@@ -29,6 +29,13 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         self.startedAt = startedAt
     }
 
+    /// Lines taken by the daemon-wide ring and every profile's ring since this process started; a count, no content.
+    public var logLinesTaken: UInt64? {
+        rings.withLock { state in
+            state.profiles.values.reduce(state.global.linesTaken) { $0 &+ $1.linesTaken }
+        }
+    }
+
     /// Preserves the concrete diagnostics boundary for deferred profile registration.
     public func sectionUnavailableFailure() -> any Error {
         DiagnosticsError.sectionUnavailable

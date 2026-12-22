@@ -163,6 +163,15 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     /// open and from a service older than the field: the app then offers no extension, as an absent key must never read as
     /// "not yet extended". Additive optional field; the protocol version does not change.
     public var captiveWindowExtended: Bool?
+    /// Whether a blocking kill switch is in force in the packet filter right now (the tunnel's own kill switch, its always-on
+    /// option or the global Lockdown), as the service applied it at the last connect. `policyEnforcing` cannot say this: it is
+    /// true for every connected tunnel, kill switch on or off. `nil` from a service older than the field: the app then says
+    /// nothing about the applied state, as an absent key must never read as "off". Additive optional field; the protocol
+    /// version does not change.
+    public var killSwitchActive: Bool?
+    /// How many lines the service's log rings have taken since it started (a count only, never content; it keeps rising after
+    /// the rings wrap). `nil` from a service older than the field. Bookkeeping like `measuredAt`: not part of `hasSameState`.
+    public var logLinesTaken: UInt64?
     /// Local reporting gap, preserving the original daemon measurement time for copy.
     public var notReportingSince: Date?
     /// Local invalidation marker; no protection claim can be made from this snapshot.
@@ -266,6 +275,8 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         policyEnforcing = try container.decodeIfPresent(Bool.self, forKey: .policyEnforcing) ?? false
         lockdownActive = try container.decodeIfPresent(Bool.self, forKey: .lockdownActive)
         captiveWindowExtended = try container.decodeIfPresent(Bool.self, forKey: .captiveWindowExtended)
+        killSwitchActive = try container.decodeIfPresent(Bool.self, forKey: .killSwitchActive)
+        logLinesTaken = try container.decodeIfPresent(UInt64.self, forKey: .logLinesTaken)
         notReportingSince = try container.decodeIfPresent(Date.self, forKey: .notReportingSince)
         reportingUnavailable = try container.decodeIfPresent(Bool.self, forKey: .reportingUnavailable) ?? false
     }
@@ -313,7 +324,7 @@ public extension TunnelStatus {
         phase == other.phase && protection == other.protection && transport == other.transport && health == other.health &&
             activeProfileID == other.activeProfileID && operationInFlight == other.operationInFlight && policyEnforcing == other
             .policyEnforcing && lockdownActive == other.lockdownActive &&
-            captiveWindowExtended == other.captiveWindowExtended &&
+            captiveWindowExtended == other.captiveWindowExtended && killSwitchActive == other.killSwitchActive &&
             recoveryFailureReason == other.recoveryFailureReason && recentEvents == other.recentEvents &&
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&

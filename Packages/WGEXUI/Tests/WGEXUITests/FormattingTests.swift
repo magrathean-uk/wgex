@@ -81,7 +81,6 @@ private struct FormattingTests {
         #expect(UIFormat.spokenDuration(60) == "1 minute")
         #expect(UIFormat.spokenDuration(61) == "1 minute 1 second")
         #expect(UIFormat.spokenDuration(1) == "1 second")
-        #expect(CaptiveWindowCopy.spokenMessage(remaining: 272) == "Unprotected for 4 minutes 32 seconds to sign in to this network")
     }
 
     @Test

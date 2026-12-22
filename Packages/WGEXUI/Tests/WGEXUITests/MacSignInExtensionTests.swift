@@ -61,6 +61,19 @@
             #expect(asked == [model.preferences.global.captiveWindowSeconds])
         }
 
+        @Test func `the real page says the traffic is unprotected with the countdown while the window is open`() {
+            let model = shell(status(extended: false, remaining: 90))
+            let page = MacTunnelPagePresentation(model: model, profile: model.profiles[0]).status
+            #expect(page.warning == "Your traffic is not protected until the window ends. Use it only to sign in.")
+            #expect(page.detail?.contains("1:30") == true)
+            #expect(page.extra == .signInOpen(.offered))
+            // Only while a window is open.
+            var closed = status(extended: false)
+            closed.phase = .active(generation); closed.protection = .protected
+            let other = shell(closed)
+            #expect(MacTunnelPagePresentation(model: other, profile: other.profiles[0]).status.warning == nil)
+        }
+
         @Test func `after the extension the control is gone and a short line says it was used`() async throws {
             var asked = 0
             let model = shell(status(extended: true), operations: MacShellOperations(extendCaptiveWindow: { _ in asked += 1 }))

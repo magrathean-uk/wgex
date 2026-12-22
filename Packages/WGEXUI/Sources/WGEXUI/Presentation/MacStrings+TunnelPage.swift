@@ -44,7 +44,9 @@ public nonisolated extension MacStrings {
     /// Kill switch row: enforcing while the tunnel is up.
     static let killSwitchOn = "On"
     /// Kill switch row: saved on, but the running connection was started without it.
-    static let killSwitchOnNextConnect = "On when you next connect"
+    static let killSwitchOnAfterReconnect = "On after you reconnect"
+    /// Kill switch row: saved off, but the running connection was started with it, so it still blocks.
+    static let killSwitchOffAfterReconnect = "Off after you reconnect"
     /// Kill switch row: blocking traffic.
     static let killSwitchBlocking = "Blocking"
     /// Kill switch row: suspended for the sign-in window.

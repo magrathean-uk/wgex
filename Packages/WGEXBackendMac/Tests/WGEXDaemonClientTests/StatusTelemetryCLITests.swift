@@ -62,13 +62,15 @@ private actor TelemetryCLIService: DaemonService {
 }
 
 private func telemetryFixture(
-    journalPolicy: JournalPolicyName? = nil, ownerToken: String? = nil,
+    journalPolicy: JournalPolicyName? = nil, ownerToken: String? = nil, killSwitchActive: Bool? = nil, logLinesTaken: UInt64? = nil,
 ) -> (TelemetryCLIService, WGEXCLICore, DaemonClient) {
     let service = TelemetryCLIService()
     var measured = TunnelStatus.idle
     measured.sequence = 1
     measured.measuredAt = Date(timeIntervalSince1970: 1000)
     measured.measuredAtContinuous = 50
+    measured.killSwitchActive = killSwitchActive
+    measured.logLinesTaken = logLinesTaken
     let status = measured
     let dispatcher = DaemonDispatcher(
         service: service, daemonVersion: "1.0", daemonBuild: 10, minimumClientBuild: 5,
@@ -108,6 +110,21 @@ private struct StatusTelemetryCLITests {
             output: "idle (unprotected)\nstatus: Inactive\nnext: Connect (wgex up <profile-id>)\n",
         ))
         await client.disconnect()
+    }
+
+    @Test
+    func `status says the kill switch is on only when the service reports it in force`() async throws {
+        for (reported, line) in [(true, true), (false, false), (nil, false)] as [(Bool?, Bool)] {
+            let (_, cli, client) = telemetryFixture(killSwitchActive: reported, logLinesTaken: reported == true ? 5000 : nil)
+            let text = await cli.run(["status"]).output
+            #expect(text.contains("kill switch: on\n") == line, "reported \(String(describing: reported))")
+            let json = await cli.run(["status", "--json"])
+            let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+            #expect(fields["killSwitchActive"] as? Bool == reported)
+            #expect((fields["killSwitchActive"] is NSNull) == (reported == nil))
+            #expect(fields["logLinesTaken"] as? UInt64 == (reported == true ? 5000 : nil))
+            await client.disconnect()
+        }
     }
 
     @Test

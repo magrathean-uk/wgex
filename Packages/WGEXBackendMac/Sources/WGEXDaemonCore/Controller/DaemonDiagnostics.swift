@@ -20,6 +20,8 @@ public protocol DaemonDiagnosticsProviding: Sendable {
     func sectionUnavailableFailure() -> any Error
     /// Fails exports closed after an incomplete registration.
     func disableExports()
+    /// How many lines the log rings have taken since the process started; a count only. `nil` when there are no rings.
+    var logLinesTaken: UInt64? { get }
     func logs(since: Date?, limit: Int, visibleProfileIDs: Set<UUID>) async throws -> [RedactedLogLine]
     func bundle(_ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>) async throws -> DiagnosticsBundle
 }
@@ -36,6 +38,11 @@ public struct UnavailableDaemonDiagnostics: DaemonDiagnosticsProviding {
 }
 
 public extension DaemonDiagnosticsProviding {
+    /// An unavailable diagnostics port has no rings.
+    var logLinesTaken: UInt64? {
+        nil
+    }
+
     /// The unavailable production port keeps exports closed using its existing failure category.
     func sectionUnavailableFailure() -> any Error {
         DaemonFailure.integrationNotImplemented("diagnostics")

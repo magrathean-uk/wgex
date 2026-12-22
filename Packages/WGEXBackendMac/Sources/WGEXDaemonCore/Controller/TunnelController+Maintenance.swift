@@ -18,6 +18,10 @@ extension TunnelController {
         let document = journal.snapshot()
         status.policyEnforcing = document.pfPolicy != .disconnected
         status.lockdownActive = settings.lockdown
+        // What the applied filter blocks now, not the saved setting: the policy profile is read at connect, so a saved change
+        // shows here only after the next start. No policy applied (disconnected) is not a kill switch in force.
+        status.killSwitchActive = document.pfPolicy != .disconnected && policyBlocksTraffic
+        status.logLinesTaken = diagnostics.logLinesTaken
         status.captiveWindowExtended = document.captiveWindow?.extended
         status.sequence = try nextSequence()
         let owner = intended?.ownerUID ?? document.protectionOwnerUID

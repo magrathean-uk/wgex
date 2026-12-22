@@ -11,6 +11,16 @@ import WGEXTesting
 
 private struct DaemonAdapterLeakTests {
     @Test
+    func `daemon adapter counts the lines every ring has taken`() {
+        let adapter = DaemonDiagnosticsAdapter()
+        #expect(adapter.logLinesTaken == 0)
+        adapter.recordEngine("global one", date: Date(), profileID: nil)
+        adapter.recordEngine("profile one", date: Date(), profileID: UUID())
+        adapter.recordEngine("profile two", date: Date(), profileID: UUID())
+        #expect(adapter.logLinesTaken == 3)
+    }
+
+    @Test
     func `export retries failed startup registration before collecting sections`() async throws {
         let adapter = DaemonDiagnosticsAdapter()
         adapter.disableExports()

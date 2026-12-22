@@ -20,7 +20,7 @@
 
         /// A model started (as after a relaunch) with `connected` up and the daemon reporting its applied kill switch.
         private func shell(
-            _ profiles: [TunnelProfile], connected: TunnelProfile, applied: Bool, responding: Bool = true,
+            _ profiles: [TunnelProfile], connected: TunnelProfile, applied: Bool?, responding: Bool = true, lockdown: Bool? = nil,
         ) -> MacShellModel {
             var report = TunnelStatus(
                 phase: .active(Generation(rawValue: 1)), protection: .protected, transport: nil, health: .idle,
@@ -29,7 +29,10 @@
             report.activeProfileID = connected.id
             report.measuredAt = date
             report.serviceResponding = responding
-            report.policyEnforcing = applied
+            // A connected tunnel always has the filter applied (`policyEnforcing`), kill switch or not; only `killSwitchActive` says which.
+            report.policyEnforcing = true
+            report.killSwitchActive = applied
+            report.lockdownActive = lockdown
             return MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
                 profiles: profiles, status: report, now: date,
@@ -51,17 +54,30 @@
         }
 
         @Test private func `the connected tunnel says when the applied kill switch differs from the saved one`() {
-            func word(saved: Bool, applied: Bool, responding: Bool = true) -> String {
+            func word(saved: Bool, applied: Bool?, responding: Bool = true, lockdown: Bool? = nil) -> String {
                 let one = profile("one", killSwitch: saved)
-                return shell([one], connected: one, applied: applied, responding: responding).killSwitchWord(for: one)
+                return shell([one], connected: one, applied: applied, responding: responding, lockdown: lockdown).killSwitchWord(for: one)
             }
-            #expect(word(saved: true, applied: false) == "On when you next connect")
-            // A connected tunnel always has the daemon's filter applied, kill switch or not: a saved Off stays Off.
-            #expect(word(saved: false, applied: true) == "Off")
-            #expect(word(saved: true, applied: true) == "On")
+            #expect(word(saved: true, applied: false) == "On after you reconnect")
+            #expect(word(saved: false, applied: true) == "Off after you reconnect")
             #expect(word(saved: false, applied: false) == "Off")
+            #expect(word(saved: true, applied: true) == "On")
+            // An older service does not report the field: nothing extra, the saved value shows.
+            #expect(word(saved: true, applied: nil) == "On")
+            #expect(word(saved: false, applied: nil) == "Off")
             // A daemon that does not answer says nothing about what is applied: the saved value shows.
             #expect(word(saved: true, applied: false, responding: false) == "On")
+            #expect(word(saved: false, applied: true, responding: false) == "Off")
+            // The global Lockdown blocks whatever the tunnel says, so a saved Off with Lockdown on reads On, not "after you reconnect".
+            #expect(word(saved: false, applied: true, lockdown: true) == "On")
+        }
+
+        @Test private func `another tunnel's page never takes the connected tunnel's applied kill switch`() {
+            let dns = profile("dns", killSwitch: false)
+            let full = profile("full", killSwitch: true)
+            let model = shell([dns, full], connected: dns, applied: true)
+            #expect(model.killSwitchWord(for: full) == "On")
+            #expect(model.killSwitchWord(for: dns) == "Off after you reconnect")
         }
     }
 #endif

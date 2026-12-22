@@ -19,7 +19,7 @@ public nonisolated extension MacStrings {
     ]
 
     private static let accessibilityCatalogue: [String] = [
-        staleQualifier, captiveAnnouncementPrefix, connectionStatus,
+        staleQualifier, connectionStatus,
     ]
 
     private static let detailsCatalogue: [String] = [
@@ -124,7 +124,7 @@ public nonisolated extension MacStrings {
         trafficGroup, serverGroup, advancedGroup, lastHandshake, downloadAndUpload,
         tunnelAddress, ipv6Address, keepalive, localNetwork, connectOnDemand,
         connectAutomatically, thisMacsPublicKey, killSwitchOn, killSwitchBlocking, killSwitchPaused,
-        killSwitchOnNextConnect,
+        killSwitchOnAfterReconnect, killSwitchOffAfterReconnect,
         localNetworkAllowed, localNetworkNotAllowed, startupNever, startupAtLogin, startupAtStartUp,
         startupNote, onDemandEthernetAndWiFi, editEllipsis, deleteTunnel,
     ]

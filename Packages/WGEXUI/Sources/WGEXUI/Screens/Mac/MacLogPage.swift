@@ -14,6 +14,8 @@
         @State private var log: MacActivityLog
         @State private var eventsFollow = HistoryFollow()
         @State private var rawFollow = HistoryFollow()
+        /// The last Save Log failed; the page says so under the log until the next attempt. Its own message, not the shared toast.
+        @State private var saveFailed = false
 
         /// Time between log reads while Raw is shown.
         package static let logRefreshInterval: Duration = .seconds(1)
@@ -43,6 +45,10 @@
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .macCard(padding: 0)
+                if saveFailed {
+                    Text(MacStrings.theLogCouldNotBeSaved).foregroundStyle(MacDesign.error).padding(.horizontal, 4)
+                        .wgexAX(.events, "saveLogError", label: MacStrings.theLogCouldNotBeSaved)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(MacStrings.logFooter)
                     Text(HistoryCopy.note(raw: showsRaw))
@@ -177,6 +183,7 @@
 
         /// Asks for a .txt destination and writes what the shown tab shows only there.
         private func saveLog() {
+            saveFailed = false
             let text = showsRaw ? log.buffer.text : MacAppPagesPresentation.eventsText(lines)
             let panel = NSSavePanel()
             panel.nameFieldStringValue = MacLogFile.suggestedName(at: Date())
@@ -185,7 +192,7 @@
             panel.message = HistoryCopy.saveNote(raw: showsRaw)
             guard panel.runModal() == .OK, let url = panel.url else { return }
             do { try MacAppPagesPresentation.saveLog(text, to: url) }
-            catch { model.operationMessage = MacStrings.theLogCouldNotBeSaved }
+            catch { saveFailed = true }
         }
     }
 #endif
