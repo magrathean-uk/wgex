@@ -407,7 +407,7 @@ pf_sparkle() {
   bin="${WGEX_SPARKLE_BIN-}"
   for tool in generate_appcast sign_update generate_keys; do
     if [[ -z "$bin" || ! -x "$bin/$tool" ]]; then
-      pf_fail sparkle-tools "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.3 tools ($tool missing)"
+      pf_fail sparkle-tools "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.6 tools ($tool missing)"
       return
     fi
   done
@@ -895,7 +895,7 @@ stage_appcast() {
     bin="${bin:-UNSET-WGEX_SPARKLE_BIN}"
     plan "require the zip and DMG to match the hashes in $(quote "$vdir/NOTARISED"); remove an older APPCAST-OK and appcast/"
   else
-    [[ -x "$bin/generate_appcast" && -x "$bin/sign_update" ]] || die "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.3 tools"
+    [[ -x "$bin/generate_appcast" && -x "$bin/sign_update" ]] || die "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.6 tools"
     if is_placeholder "$repo"; then die "WGEX_RELEASE_REPO is not set"; fi
     rm -rf "$vdir/APPCAST-OK" "$dir"
     [[ -f "$vdir/NOTARISED" ]] || die "the appcast describes the stapled zip: run the notarise stage first"

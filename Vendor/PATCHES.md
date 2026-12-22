@@ -54,7 +54,12 @@ repository-relative path at the pinned commit; no files remain to be fetched.
 ## Go modules
 
 Go dependencies live in `Engine/go/vendor/` (P0-05) and are covered by
-`go-licenses report` in `Tools/lint/notices.py`, not by this table. The
+`go-licenses report` in `Tools/lint/notices.py`, not by this table.
+The notices also reproduce each distributed module's licence text and the Go
+standard library's. Remote Swift packages (today only Sparkle, linked into the
+Mac app) are not Vendor/ files: `notices.py` reads `Config/Package.resolved`,
+fails for any pin with no entry in its `SWIFT_PACKAGES` table, and embeds the
+licence copied unchanged into `Config/Licences/`. The
 `golang.zx2c4.com/wireguard` pin (ADR-005) is recorded in `Engine/go/go.mod`;
 pin bumps add a line to the history below after the pin-bump checklist.
 

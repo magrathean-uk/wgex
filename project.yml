@@ -47,7 +47,7 @@ packages:
   # Sparkle is pinned to the exact version in Toolchain.lock [sparkle]. The committed Config/Package.resolved holds the
   # reviewed revision; gen.sh installs it into the generated project and Config/Scripts/verify-package-resolved.py
   # fails when the version, the URL or the revision differ from the pin (P0-23). Only the Mac app links it (ADR-020).
-  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.9.3 }
+  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.9.6 }
 
 settingGroups:
   signing:

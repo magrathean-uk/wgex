@@ -638,7 +638,7 @@ Categories: `app`, `daemon`, `provider`, `engine`, `routes`, `dns`, `pf`, `xpc`,
 
 ## 15. Update flow (macOS, **prepared, not released**)
 
-Sparkle 2.9.3 is linked in the Mac app and the install policy exists ([docs/updates.md](updates.md)), but no release is signed or published and no feed or key is configured, so no update is checked. A downloaded update installs only while no tunnel is active, connecting or in a trial, or when the user approves; the steps below then follow, with step 3 as the user's explicit "Update service" action.
+Sparkle 2.9.6 is linked in the Mac app and the install policy exists ([docs/updates.md](updates.md)), but no release is signed or published and no feed or key is configured, so no update is checked. A downloaded update installs only while no tunnel is active, connecting or in a trial, or when the user approves; the steps below then follow, with step 3 as the user's explicit "Update service" action.
 
 1. Sparkle downloads and verifies (EdDSA + Developer ID), replaces `WGEX.app` atomically (root-owned after secure install; authorised installer), relaunches.
 2. New app `hello` → `protocolMismatch` or `versionMismatch`.

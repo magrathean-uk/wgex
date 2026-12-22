@@ -5,12 +5,15 @@
 Run as `python3 -I Tools/lint/notices.py [--check] [--output PATH]`.
 
 Default: write THIRD_PARTY_NOTICES.md at the repository root.
---check: verify test-support notices and the ledger (every listed file exists; every row whose
+--check: verify test-support and Swift package notices and the ledger (every listed file exists; every row whose
          Modifications cell is "none yet" still matches its SHA-256; every file
          under an origin directory is listed) and write nothing.
 --output PATH: write somewhere else ("-" for stdout).
 
 Sources:
+  * Config/Package.resolved: every Swift package linked into a shipped product must
+    have an entry in SWIFT_PACKAGES (version and licence-text digest pinned) and its
+    licence text under Config/Licences/. A pin with no entry is an error.
   * Vendor/PATCHES.md (Files table) plus each origin's licence text.
   * `go-licenses report` in Engine/go (distributed) and Tools/testpeer
     (test-only, listed separately as not distributed). If the module is absent
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -43,6 +47,27 @@ TEST_MODULES = {
     "github.com/google/btree": ("Apache-2.0", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
     "golang.org/x/time": ("BSD-3-Clause", "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"),
 }
+
+# Remote Swift packages linked into shipped products, keyed by the identity in Config/Package.resolved.
+# (display name, pinned version, licence summary, text file under Config/Licences/, SHA-256 of that file).
+# The text is copied unchanged from the pinned source checkout. A version bump must re-read the upstream
+# licence file, replace the copy and update the digest here.
+SWIFT_PACKAGES = {
+    "sparkle": (
+        "Sparkle",
+        "2.9.6",
+        "MIT, plus the notices of the components its LICENSE file lists (bsdiff and SUSignatureVerifier BSD-style, sais-lite MIT, ed25519 zlib-style)",
+        "Sparkle/LICENSE",
+        "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe",
+    ),
+}
+RESOLVED = ROOT / "Config" / "Package.resolved"
+LICENCE_DIR = ROOT / "Config" / "Licences"
+
+# The Go standard library is linked into every engine build. Its licence is byte-identical to the
+# golang.org/x/* licence files; the digest below is the Go distribution's LICENSE.
+GO_STDLIB_DIGEST = "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
+GO_STDLIB_SOURCE = "Engine/go/vendor/golang.org/x/sys/LICENSE"
 
 # Vendored modules compiled only for Windows targets (never linked into a shipped product).
 WINDOWS_MODULES = {
@@ -260,13 +285,67 @@ def go_table(rows: list[tuple[str, str, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def go_section(title: str, rel_dir: str, preface: str) -> str:
+def resolved_pins(resolved: Path = RESOLVED) -> list[tuple[str, str]]:
+    """(identity, version) of every remote Swift package pinned in Package.resolved."""
+    try:
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+        return sorted((pin["identity"], pin["state"].get("version", pin["state"].get("revision", ""))) for pin in data["pins"])
+    except (OSError, ValueError, KeyError, AttributeError) as exc:
+        raise LedgerError(f"cannot read {resolved.name}: {type(exc).__name__}") from exc
+
+
+def swift_section(resolved: Path = RESOLVED) -> str:
+    """Notices for the remote Swift packages the apps link; fails for any pin with no entry."""
+    out = ["## Swift packages (distributed)\n",
+           "Remote Swift packages pinned in `Config/Package.resolved` and linked into the Mac app. "
+           "Each licence file is reproduced unchanged, including the notices of the components it lists.\n"]
+    for identity, version in resolved_pins(resolved):
+        entry = SWIFT_PACKAGES.get(identity)
+        if entry is None:
+            raise LedgerError(f"Swift package '{identity}' is linked but has no notice; add it to SWIFT_PACKAGES and Config/Licences/")
+        name, pinned, licence, filename, digest = entry
+        if version != pinned:
+            raise LedgerError(f"Swift package '{identity}' is pinned at {version} but its notice covers {pinned}; re-read the licence, replace the copy and update SWIFT_PACKAGES")
+        path = LICENCE_DIR / filename
+        if not path.is_file() or sha256(path) != digest:
+            raise LedgerError(f"licence text for Swift package '{identity}' is missing or changed: {path.relative_to(ROOT)}")
+        out += [f"### {name}\n", f"- Version: `{version}`", f"- Licence: {licence}",
+                f"- Source: `{path.relative_to(ROOT)}` (copied unchanged from the pinned source)\n",
+                "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+    return "\n".join(out)
+
+
+def go_texts(rows: list[tuple[str, str, str, str]]) -> str:
+    """Full licence text of each distributed Go module, plus the Go standard library."""
+    out = ["### Licence texts\n"]
+    seen: set[str] = set()
+    for name, version, lic, url in rows:
+        if url in seen:
+            continue
+        seen.add(url)
+        path = ROOT / url
+        if not path.is_file():
+            raise LedgerError(f"licence file for distributed Go module {name} not found: {url}")
+        out += [f"#### {name}\n", f"- Version: `{version}`", f"- Licence: {lic}", f"- Source: `{url}`\n",
+                "```text\n" + path.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+    std = ROOT / GO_STDLIB_SOURCE
+    if sha256(std) != GO_STDLIB_DIGEST:
+        raise LedgerError("Go standard library licence digest changed; review before updating it")
+    out += ["#### Go standard library\n", "- Licence: BSD-3-Clause",
+            "- Linked into the engine by the Go toolchain; its licence file is identical to the one above for `golang.org/x/*`.\n",
+            "```text\n" + std.read_text(encoding="utf-8").rstrip("\n") + "\n```\n"]
+    return "\n".join(out)
+
+
+def go_section(title: str, rel_dir: str, preface: str, texts: bool = False) -> str:
     rows, note = go_licences(rel_dir)
     out = [f"## {title}\n", preface + "\n"]
     if rows is None:
         out.append(f"> **PLACEHOLDER: Go licence report unavailable.** {note}. Regenerate with `python3 -I Tools/lint/notices.py` once the module builds; do not ship this file as it stands.\n")
     else:
         out.append(go_table(rows))
+        if texts:
+            out.append(go_texts(rows))
         if any(r[2] == "Unknown" for r in rows):
             out.append("> **Warning:** at least one package above has an unidentified licence; resolve before release.\n")
     return "\n".join(out)
@@ -324,10 +403,12 @@ def render() -> str:
         vendored_section(rows),
         engine_test_section(),
         windows_section(),
+        swift_section(),
         go_section(
             "Go modules (distributed)",
             "Engine/go",
             "Reported by `go-licenses report ./...` in `Engine/go`. These modules are linked into the shipped engine archive.",
+            texts=True,
         ),
         go_section(
             "Go modules (not distributed)",
@@ -341,6 +422,8 @@ def render() -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true", help="verify the ledger and test-support notices; write nothing")
+    ap.add_argument("--resolved", default=str(RESOLVED), help="Package.resolved to check (fixtures)")
+    ap.add_argument("--notices", default=str(ROOT / "THIRD_PARTY_NOTICES.md"), help="notices file --check compares (fixtures)")
     ap.add_argument("--output", default=str(ROOT / "THIRD_PARTY_NOTICES.md"), help="output path or - for stdout")
     args = ap.parse_args()
     try:
@@ -355,16 +438,20 @@ def main() -> int:
         return 1
     if args.check:
         try:
-            notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
-            for expected in (engine_test_section().rstrip(), windows_section().rstrip()):
+            notices = Path(args.notices).read_text(encoding="utf-8")
+            for expected in (engine_test_section().rstrip(), windows_section().rstrip(), swift_section(Path(args.resolved)).rstrip()):
                 if expected not in notices:
-                    raise LedgerError("test-support or Windows-only notices stale; regenerate THIRD_PARTY_NOTICES.md")
+                    raise LedgerError("test-support, Windows-only or Swift package notices stale; regenerate THIRD_PARTY_NOTICES.md")
         except (LedgerError, OSError) as exc:
             print(f"notices: {exc}", file=sys.stderr)
             return 1
         print(f"notices: ledger ok ({len(rows)} files)")
         return 0
-    text = render()
+    try:
+        text = render()
+    except LedgerError as exc:
+        print(f"notices: {exc}", file=sys.stderr)
+        return 1
     if args.output == "-":
         sys.stdout.write(text)
     else:

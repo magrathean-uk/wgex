@@ -28,6 +28,8 @@ extend-ignore-re = [
 [default.extend-words]
 # WireGuard and Apple terms
 wg = "wg"
+# sais-lite, a component named in the Sparkle licence text (reproduced unchanged in the notices)
+sais = "sais"
 udid = "udid"
 
 [default.extend-identifiers]
