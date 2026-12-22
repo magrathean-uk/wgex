@@ -54,7 +54,7 @@
             .sheet(item: $sheet, onDismiss: runAfterSheet) { sheet in
                 switch sheet {
                 case .routes: listSheet(MacStrings.routes, page.routes)
-                case .exclusions: listSheet(MacStrings.exclusions, page.exclusions, identified: true)
+                case .exclusions: exclusionsSheet(page.exclusions)
                 case .onDemand:
                     MacOnDemandSheet(model: model, profile: profile, edit: { close(then: edit) }, done: { close() })
                 case .startup: startupSheet
@@ -230,30 +230,48 @@
             action?()
         }
 
-        /// The Routes and Exclusions sheets: one copyable line per item. Exclusion lines carry `wgex.main.exclusion`.
-        func listSheet(_ title: String, _ items: [String], identified: Bool = false) -> some View {
-            VStack(alignment: .leading, spacing: 0) {
-                Form {
-                    Section(title) {
-                        ForEach(items, id: \.self) { item in
-                            if identified {
-                                Text(item).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-                                    .contextMenu { copyButton(.init("item", title, item)) }
-                                    .wgexAX(.main, "exclusion", label: item, item: item)
-                            } else {
-                                Text(item).monospacedDigit().fixedSize(horizontal: false, vertical: true)
-                                    .contextMenu { copyButton(.init("item", title, item)) }
-                            }
-                        }
+        /// The Routes sheet: one copyable line per item.
+        func listSheet(_ title: String, _ items: [String]) -> some View {
+            sheetFrame(count: items.count) {
+                Section(title) {
+                    ForEach(items, id: \.self) { item in
+                        Text(item).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                            .contextMenu { copyButton(.init("item", title, item)) }
                     }
                 }
-                .formStyle(.macCards)
-                .textSelection(.enabled)
+            }
+        }
+
+        /// The Exclusions sheet: each entry with its explicit state ("applied", "not applied: <reason>", or "applies when
+        /// connected"). Copy carries the entry alone. Lines carry `wgex.main.exclusion`.
+        func exclusionsSheet(_ lines: [MacExclusionLine]) -> some View {
+            sheetFrame(count: lines.count) {
+                Section(MacStrings.exclusions) {
+                    ForEach(lines) { line in
+                        LabeledContent {
+                            Text(line.stateText).foregroundStyle(MacDesign.textSecondary)
+                                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                        } label: {
+                            Text(line.entry).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+                        }
+                        .contextMenu { copyButton(.init("item", MacStrings.exclusions, line.entry)) }
+                        .accessibilityElement(children: .ignore)
+                        .wgexAX(.main, "exclusion", label: line.accessibilityText, item: line.entry)
+                    }
+                }
+            }
+        }
+
+        private func sheetFrame(count: Int, @ViewBuilder content: () -> some View) -> some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Form { content() }
+                    .formStyle(.macCards)
+                    .textSelection(.enabled)
                 sheetFoot
             }
             .frame(
                 minWidth: 320, idealWidth: 420, maxWidth: 560,
-                minHeight: 220, idealHeight: min(max(CGFloat(items.count) * 26 + 150, 260), 480), maxHeight: 640,
+                minHeight: 220, idealHeight: min(max(CGFloat(count) * 26 + 150, 260), 480), maxHeight: 640,
             )
             .background(MacDesign.pageBackground)
         }

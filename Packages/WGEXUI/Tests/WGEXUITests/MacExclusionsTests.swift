@@ -68,7 +68,8 @@
             #expect(row.value == "3 exclusions")
             #expect(row.link == .exclusions)
             #expect(row.copyValue == "192.0.2.0/24, 2001:db8::/32, example.com")
-            #expect(page.exclusions == ["192.0.2.0/24", "2001:db8::/32", "example.com"])
+            #expect(page.exclusions.map(\.entry) == ["192.0.2.0/24", "2001:db8::/32", "example.com"])
+            #expect(page.exclusions.allSatisfy { $0.stateText == "applies when connected" })
             let one = try protection(shell(home(exclusions: ["198.51.100.7"]), active: false))
             #expect(one.rows.first { $0.id == "exclusions" }?.value == "1 exclusion")
         }

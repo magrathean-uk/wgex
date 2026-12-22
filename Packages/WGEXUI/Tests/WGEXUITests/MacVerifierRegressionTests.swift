@@ -75,7 +75,7 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let data = Data(#"{"onboardingComplete":true,"hideDockIcon":true,"global":{"lockdown":"future"},"flags":{"future":true}}"#.utf8)
+            let data = Data(#"{"onboardingComplete":true,"showDockIcon":true,"global":{"lockdown":"future"},"flags":{"future":true}}"#.utf8)
             let decoded = try JSONDecoder().decode(MacPreferences.self, from: data)
             #expect(decoded.onboardingComplete)
             #expect(decoded.global == .defaults)
@@ -84,7 +84,7 @@
             try Data("invalid settings".utf8).write(to: root.appendingPathComponent("settings.json"))
             let loaded = try await MacPersistence(container: root, simulated: true).load()
             #expect(loaded.onboardingComplete)
-            #expect(loaded.hideDockIcon)
+            #expect(loaded.showDockIcon)
         }
 
         @Test func `non idle status refuses deletion of any profile when identity is uncertain`() async {
@@ -199,7 +199,7 @@
             }
         }
 
-        @Test func `hidden Dock login launch performs the full pass without an activation notification`() async throws {
+        @Test func `hidden-Dock login launch performs the full pass without an activation notification`() async throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             var dock: [Bool] = []
@@ -209,7 +209,7 @@
                 fakeServiceFactory: { FakeServiceController(initial: .enabled) },
                 preferencesLoader: {
                     var preferences = MacPreferences()
-                    preferences.hideDockIcon = true
+                    preferences.showDockIcon = false
                     return preferences
                 },
                 applyDockPolicy: { dock.append($0) },

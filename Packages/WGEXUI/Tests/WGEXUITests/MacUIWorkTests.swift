@@ -28,7 +28,7 @@
             ))
             let work = MacUIWork(shell: model, announce: { _ in })
             work.observePreferences()
-            model.preferences.hideDockIcon = true
+            model.preferences.showDockIcon = true
             model.preferences.onboardingComplete = true
             await work.flushPreferences()
             #expect(saved == [model.preferences])
@@ -55,7 +55,7 @@
             ))
             let work = MacUIWork(shell: model, announce: { _ in })
             work.observePreferences()
-            model.preferences.hideDockIcon = true
+            model.preferences.showDockIcon = true
             let first = Task { await work.flushPreferences() }
             var iterator = started.makeAsyncIterator()
             await iterator.next()

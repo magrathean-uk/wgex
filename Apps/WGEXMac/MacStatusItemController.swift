@@ -78,8 +78,22 @@
                 model.requestWindow(.about)
                 activate()
             case .quit: model.shell.quit { NSApplication.shared.terminate(nil) }
+            case .openLoginItems, .checkForUpdates, .reportProblem, .exportDiagnostics: performApp(command)
             case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
             case .signIn: confirmSignIn()
+            }
+        }
+
+        /// The commands that act on the app rather than on a tunnel: Login Items, updates and Help.
+        private func performApp(_ command: MacMenuPresentation.Command) {
+            switch command {
+            case .openLoginItems: model.shell.openApproval()
+            case .checkForUpdates: model.shell.runUpdateCommand?()
+            case .reportProblem: model.reportProblem()
+            case .exportDiagnostics:
+                model.showDiagnosticsExport()
+                activate()
+            default: break
             }
         }
 

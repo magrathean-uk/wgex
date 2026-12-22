@@ -217,9 +217,10 @@
             status.activeProfileID = active ? a.id : nil
             status.measuredAt = date
             let model = MacShellModel(
-                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(initial: .enabled), simulated: true),
                 profiles: [a, b], status: status, now: date,
             )
+            model.receiveService(.enabled)
             model.refusesIncompleteTunnels = refuses
             let sample = try TunnelStatistics(
                 generation: 1, sampledAt: date, interfaceName: "utun7", listenPort: nil,
@@ -282,6 +283,11 @@
                         "tunnels",
                         "management",
                         "app",
+                        "help",
+                        "exit",
+                        "updates",
+                        "reportProblem",
+                        "exportDiagnostics",
                         "manage",
                         "import",
                         "about",
@@ -302,8 +308,10 @@
             #expect(row.title.count <= MacMenuPresentation.titleLimit)
             #expect(row.title.contains("…"))
             #expect(row.help?.contains(long) == true)
-            #expect(rows.suffix(5).filter { !$0.separator }.map(\.title) ==
-                ["Manage Tunnels…", "Import Tunnels from File…", "About WGEX", "Quit WGEX"])
+            #expect(rows.filter { !$0.separator }.suffix(6).map(\.title) == [
+                "Manage Tunnels…", "Import Tunnels from File…", "About WGEX", "Report a Problem…", "Export Diagnostics…",
+                "Quit WGEX (Tunnel Stays Up)",
+            ])
             #expect(rows.filter { $0.indentation == 1 }.allSatisfy { $0.title.count <= MacMenuPresentation.titleLimit + 20 })
         }
 

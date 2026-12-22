@@ -32,6 +32,11 @@
                 }
                 if export.phase == .saved {
                     Text(MacStrings.diagnosticsSaved)
+                    Text(MacStrings.diagnosticsAttachNote).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .wgexAX(.settings, "diagnosticsAttachNote", label: MacStrings.diagnosticsAttachNote)
+                    Button(MacStrings.revealInFinder) { export.revealInFinder() }
+                        .wgexControl(.settings, "revealDiagnostics", label: MacStrings.revealInFinder)
                 }
                 HStack {
                     Spacer()
@@ -64,17 +69,16 @@
 
     /// The "Export Diagnostics…" button with its sheet; the sheet never blocks the main window.
     package struct MacDiagnosticsExportButton: View {
-        private let model: MacShellModel
-        @State private var presented = false
+        @Bindable private var model: MacShellModel
 
         package init(model: MacShellModel) {
             self.model = model
         }
 
         package var body: some View {
-            Button(MacStrings.exportDiagnosticsEllipsis) { presented = true }
+            Button(MacStrings.exportDiagnosticsEllipsis) { model.presentsDiagnosticsExport = true }
                 .wgexControl(.settings, "exportDiagnosticsOpen", label: MacStrings.exportDiagnostics)
-                .sheet(isPresented: $presented) { MacDiagnosticsExportSheet(model: model) }
+                .sheet(isPresented: $model.presentsDiagnosticsExport) { MacDiagnosticsExportSheet(model: model) }
         }
     }
 #endif

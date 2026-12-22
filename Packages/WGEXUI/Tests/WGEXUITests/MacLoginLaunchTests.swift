@@ -49,30 +49,22 @@
             #expect(!MacLoginLaunch.isLoginLaunch(nil))
         }
 
-        // MARK: Silent login launch (parity X3)
+        // MARK: Menu bar shape: no launch opens the window, the Dock follows its setting alone
 
-        @Test func `a login launch hides the Dock and shows no window even when the preference shows the Dock`() {
-            let presentation = MacLaunchPresentation(isLoginLaunch: true)
-            #expect(presentation.silent)
-            #expect(presentation.hidesDock(hideDockIcon: false))
-            #expect(presentation.activationPolicy(hideDockIcon: false) == .accessory)
-            #expect(presentation.activationPolicy(hideDockIcon: true) == .accessory)
+        @Test(arguments: [true, false])
+        func `the Dock follows Show WGEX in the Dock alone, at a login launch and an ordinary one`(login: Bool) {
+            let presentation = MacLaunchPresentation(isLoginLaunch: login)
+            #expect(presentation.silent == login)
+            #expect(presentation.activationPolicy(showDockIcon: false) == .accessory)
+            #expect(presentation.activationPolicy(showDockIcon: true) == .regular)
         }
 
-        @Test func `an ordinary launch follows the Hide Dock icon preference`() {
-            let presentation = MacLaunchPresentation(isLoginLaunch: false)
-            #expect(!presentation.silent)
-            #expect(presentation.activationPolicy(hideDockIcon: false) == .regular)
-            #expect(presentation.activationPolicy(hideDockIcon: true) == .accessory)
-        }
-
-        @Test func `opening the window ends the silent launch and restores the Dock unless it is hidden`() {
+        @Test func `opening the window ends the silent launch and leaves the Dock as it was`() {
             var presentation = MacLaunchPresentation(isLoginLaunch: true)
             let changed = presentation.windowRequested()
             #expect(changed)
             #expect(!presentation.silent)
-            #expect(presentation.activationPolicy(hideDockIcon: false) == .regular)
-            #expect(presentation.activationPolicy(hideDockIcon: true) == .accessory)
+            #expect(presentation.activationPolicy(showDockIcon: false) == .accessory)
             let again = presentation.windowRequested()
             #expect(!again)
             var ordinary = MacLaunchPresentation(isLoginLaunch: false)
@@ -80,88 +72,93 @@
             #expect(!ordinaryChanged)
         }
 
-        @Test func `the model applies accessory at a login launch, keeps it through the load, restores on open`() async throws {
+        @Test(arguments: [false, true])
+        func `the Dock stays hidden through launch and load, and shows only when the setting is on`(showDockIcon: Bool) async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
-            model.beginLaunch(isLoginLaunch: true)
-            #expect(model.launchPresentation.silent)
-            #expect(policies == [true])
-            await model.start()
-            defer { model.stopObserving() }
-            #expect(policies.last == true)
-            model.windowRequested()
-            #expect(!model.launchPresentation.silent)
-            #expect(policies.last == false)
-            let count = policies.count
-            model.windowRequested()
-            #expect(policies.count == count)
-        }
-
-        @Test func `an ordinary launch never hides the Dock and a hidden-Dock preference survives opening the window`() async throws {
-            var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: showDockIcon) { policies.append($0) }
             model.beginLaunch(isLoginLaunch: false)
-            #expect(policies.isEmpty)
+            // Hidden at once, whatever the setting: it is not known until the preferences load.
+            #expect(policies == [true])
             await model.start()
             defer { model.stopObserving() }
-            #expect(policies == [false])
-
-            var hidden: [Bool] = []
-            let hiding = try Self.model(hideDockIcon: true) { hidden.append($0) }
-            hiding.beginLaunch(isLoginLaunch: true)
-            await hiding.start()
-            defer { hiding.stopObserving() }
-            hiding.windowRequested()
-            #expect(!hidden.contains(false))
-            #expect(!hiding.launchPresentation.silent)
+            #expect(policies.last == !showDockIcon)
+            model.windowRequested()
+            #expect(policies.last == !showDockIcon)
         }
 
-        @Test func `the launch kind is decided at will-finish-launching from the Apple event, before any start`() throws {
-            var policies: [Bool] = []
-            let login = try Self.model(hideDockIcon: false) { policies.append($0) }
-            #expect(login.willFinishLaunching(event: Self.openEvent(login: true)))
-            #expect(login.launchPresentation.silent)
-            #expect(policies == [true])
-            #expect(login.pendingWindowOpens == 0)
-
-            var ordinaryPolicies: [Bool] = []
-            let ordinary = try Self.model(hideDockIcon: false) { ordinaryPolicies.append($0) }
-            #expect(!ordinary.willFinishLaunching(event: Self.openEvent(login: false)))
-            #expect(!ordinary.launchPresentation.silent)
-            #expect(ordinaryPolicies.isEmpty)
-            let missing = try Self.model(hideDockIcon: false) { _ in }
-            #expect(!missing.willFinishLaunching(event: nil))
+        @Test func `a user's old Hide Dock icon value is not read and the Dock icon is off by default`() throws {
+            let old = Data(#"{"hideDockIcon":false,"onboardingComplete":true}"#.utf8)
+            #expect(try !JSONDecoder().decode(MacPreferences.self, from: old).showDockIcon)
+            let chosen = Data(#"{"showDockIcon":true}"#.utf8)
+            #expect(try JSONDecoder().decode(MacPreferences.self, from: chosen).showDockIcon)
+            #expect(!MacPreferences().showDockIcon)
         }
 
-        @Test func `an ordinary launch requests the main window exactly once`() throws {
-            let model = try Self.model(hideDockIcon: false) { _ in }
+        @Test func `an ordinary launch never opens the window by itself once setup is done`() async throws {
+            let model = try Self.model(showDockIcon: false) { _ in }
             model.willFinishLaunching(event: Self.openEvent(login: false))
+            #expect(!model.takePendingWindowOpen())
+            await model.start()
+            defer { model.stopObserving() }
+            #expect(!model.takePendingWindowOpen())
+            model.windowRequested()
+            #expect(!model.takePendingWindowOpen())
+        }
+
+        @Test func `first launch opens the window once for setup, after the preferences load`() async throws {
+            let model = try Self.model(showDockIcon: false, onboardingComplete: false) { _ in }
+            model.willFinishLaunching(event: Self.openEvent(login: false))
+            #expect(!model.takePendingWindowOpen())
+            await model.start()
+            defer { model.stopObserving() }
             #expect(model.takePendingWindowOpen())
             #expect(!model.takePendingWindowOpen())
-            model.windowRequested()
+            await model.start()
             #expect(!model.takePendingWindowOpen())
         }
 
-        @Test func `a login launch requests the main window zero times until the user asks`() throws {
-            let model = try Self.model(hideDockIcon: false) { _ in }
+        @Test func `a login launch does not open setup by itself, and the user asking for the window still does`() async throws {
+            let model = try Self.model(showDockIcon: false, onboardingComplete: false) { _ in }
             model.willFinishLaunching(event: Self.openEvent(login: true))
+            await model.start()
+            defer { model.stopObserving() }
+            #expect(model.launchPresentation.silent)
             #expect(!model.takePendingWindowOpen())
-            #expect(!model.takePendingWindowOpen())
-            model.reopenRequested(hasVisibleWindows: true)
+            model.reopenRequested(hasVisibleWindows: false)
             #expect(!model.launchPresentation.silent)
+            #expect(model.takePendingWindowOpen())
+        }
+
+        @Test func `a launch with no current event settles as ordinary at did-finish and still opens nothing`() throws {
+            let model = try Self.model(showDockIcon: false) { _ in }
+            #expect(!model.willFinishLaunching(event: nil))
+            #expect(model.launchPresentation.silent && !model.launchPresentation.settled)
+            #expect(!model.didFinishLaunching(event: nil))
+            #expect(model.launchPresentation.settled && !model.launchPresentation.silent)
             #expect(!model.takePendingWindowOpen())
-            let again = try Self.model(hideDockIcon: false) { _ in }
-            again.willFinishLaunching(event: Self.openEvent(login: true))
-            again.reopenRequested(hasVisibleWindows: false)
-            #expect(again.takePendingWindowOpen())
-            #expect(!again.takePendingWindowOpen())
+        }
+
+        @Test func `opening a configuration file opens the window on the import even with no window at launch`() throws {
+            let model = try Self.model(showDockIcon: false) { _ in }
+            model.willFinishLaunching(event: Self.openEvent(login: true))
+            let delegate = Self.delegate(model: model, event: nil)
+            #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApplication.shared))
+            delegate.application(NSApplication.shared, open: [URL(string: "https://example.net/a.conf") ?? URL(filePath: "/")])
+            #expect(model.pendingWindowOpens == 0)
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-open-\(UUID().uuidString).conf")
+            defer { try? FileManager.default.removeItem(at: file) }
+            try Data("[Interface]\n".utf8).write(to: file)
+            delegate.application(NSApplication.shared, open: [file])
+            #expect(model.takePendingWindowOpen())
+            #expect(!model.launchPresentation.silent)
+            #expect(model.windowEntryPoint == .importTunnel)
         }
 
         // MARK: Production delegate and open dispatch
 
         @Test func `the delegate decides a login launch at will-finish-launching alone`() throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let delegate = Self.delegate(model: model, event: Self.openEvent(login: true))
             delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             #expect(model.launchPresentation.silent)
@@ -169,19 +166,19 @@
             #expect(model.pendingWindowOpens == 0)
         }
 
-        @Test func `the delegate decides an ordinary launch at will-finish-launching with one queued open`() throws {
+        @Test func `the delegate decides an ordinary launch at will-finish-launching and queues no open`() throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let delegate = Self.delegate(model: model, event: Self.openEvent(login: false))
             delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             #expect(!model.launchPresentation.silent)
-            #expect(policies.isEmpty)
-            #expect(model.pendingWindowOpens == 1)
+            #expect(policies == [true])
+            #expect(model.pendingWindowOpens == 0)
         }
 
         @Test func `did-finish-launching alone settles a launch that will-finish left undecided`() throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let delegate = Self.delegate(model: model, event: Self.openEvent(login: true))
             delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
             #expect(model.launchPresentation.silent)
@@ -197,10 +194,10 @@
 
         @Test(arguments: [false, true])
         func `a login event first current at did-finish keeps the launch silent and activates as login`(
-            hideDockIcon: Bool,
+            showDockIcon: Bool,
         ) async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: hideDockIcon) { policies.append($0) }
+            let model = try Self.model(showDockIcon: showDockIcon) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [nil, Self.openEvent(login: true)])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             #expect(model.launchPresentation.silent)
@@ -215,87 +212,79 @@
         }
 
         @Test(arguments: [false, true])
-        func `an ordinary event first current at did-finish opens the window once and keeps the Dock preference`(
-            hideDockIcon: Bool,
+        func `an ordinary event first current at did-finish opens no window and keeps the Dock setting`(
+            showDockIcon: Bool,
         ) async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: hideDockIcon) { policies.append($0) }
+            let model = try Self.model(showDockIcon: showDockIcon) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [nil, Self.openEvent(login: false)])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             rig.delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
             #expect(!model.launchPresentation.silent)
             #expect(!model.launchedAtLogin)
-            var opens = 0
-            model.dispatchPendingWindowOpens { opens += 1 }
-            model.dispatchPendingWindowOpens { opens += 1 }
-            #expect(opens == 1)
-            // Silent while undecided; the Dock is shown only once the Hide Dock icon preference is known.
+            #expect(model.pendingWindowOpens == 0)
+            // Hidden until the setting is known; shown only when the user turned it on.
             #expect(policies == [true])
             await rig.coordinator.didFinishLaunching(isLoginLaunch: true).value
             #expect(rig.activations() == [false])
             await model.start()
             defer { model.stopObserving() }
-            #expect(policies.last == hideDockIcon)
-            #expect(policies.contains(false) == !hideDockIcon)
+            #expect(policies.last == !showDockIcon)
         }
 
-        @Test func `no event at either stage is an ordinary launch with one window open`() async throws {
+        @Test func `no event at either stage is an ordinary launch with no window open`() async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [nil, nil])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             rig.delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
             #expect(!model.launchPresentation.silent)
-            #expect(model.pendingWindowOpens == 1)
+            #expect(model.pendingWindowOpens == 0)
             #expect(policies == [true])
             await rig.coordinator.didFinishLaunching(isLoginLaunch: true).value
             #expect(rig.activations() == [false])
             await model.start()
             defer { model.stopObserving() }
-            #expect(policies == [true, false])
+            #expect(policies == [true])
         }
 
         @Test func `a launch decided at will-finish is not re-decided by the did-finish event`() async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [Self.openEvent(login: true), Self.openEvent(login: false)])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             rig.delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
             #expect(model.launchPresentation.silent)
             #expect(model.pendingWindowOpens == 0)
-            #expect(policies == [true])
             await rig.coordinator.didFinishLaunching(isLoginLaunch: false).value
             #expect(rig.activations() == [true])
             await model.start()
             defer { model.stopObserving() }
-            #expect(!policies.contains(false))
-            // The user then asks for the window: the Dock comes back and the login decision stays recorded.
+            // The user then asks for the window: it opens, the login decision stays recorded, the Dock stays hidden.
             #expect(rig.delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
             #expect(!model.launchPresentation.silent)
             #expect(model.launchedAtLogin)
             #expect(model.pendingWindowOpens == 1)
-            #expect(policies.last == false)
+            #expect(policies == [true])
         }
 
         @Test func `a reopen while the launch is undecided settles it as ordinary before did-finish`() async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: false) { policies.append($0) }
+            let model = try Self.model(showDockIcon: false) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [nil, Self.openEvent(login: true)])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             #expect(rig.delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
             rig.delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
             #expect(!model.launchPresentation.silent)
             #expect(model.pendingWindowOpens == 1)
-            // The Dock waits for the preference load before it shows.
-            #expect(policies == [true])
             await model.start()
             defer { model.stopObserving() }
-            #expect(policies == [true, false])
+            #expect(policies == [true])
         }
 
-        @Test func `a Hide Dock icon preference keeps the Dock hidden when the window opens after a login launch`() async throws {
+        @Test func `with the Dock icon on, opening the window after a login launch keeps it shown`() async throws {
             var policies: [Bool] = []
-            let model = try Self.model(hideDockIcon: true) { policies.append($0) }
+            let model = try Self.model(showDockIcon: true) { policies.append($0) }
             let rig = Self.stagedDelegate(model: model, events: [nil, Self.openEvent(login: true)])
             rig.delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             rig.delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -303,12 +292,11 @@
             defer { model.stopObserving() }
             model.windowRequested()
             #expect(!model.launchPresentation.silent)
-            #expect(!policies.isEmpty)
-            #expect(!policies.contains(false))
+            #expect(policies == [true, false])
         }
 
         @Test func `the delegate reopen reaches the model and queues one open only without a visible window`() throws {
-            let model = try Self.model(hideDockIcon: false) { _ in }
+            let model = try Self.model(showDockIcon: false) { _ in }
             let delegate = Self.delegate(model: model, event: Self.openEvent(login: true))
             delegate.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
             #expect(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true))
@@ -318,32 +306,21 @@
             #expect(model.pendingWindowOpens == 1)
         }
 
-        @Test func `the dispatch opens the window once for an ordinary launch, never for a login launch`() throws {
-            let ordinary = try Self.model(hideDockIcon: false) { _ in }
-            ordinary.willFinishLaunching(event: Self.openEvent(login: false))
-            var ordinaryOpens = 0
-            ordinary.dispatchPendingWindowOpens { ordinaryOpens += 1 }
-            ordinary.dispatchPendingWindowOpens { ordinaryOpens += 1 }
-            #expect(ordinaryOpens == 1)
-
-            let login = try Self.model(hideDockIcon: false) { _ in }
-            login.willFinishLaunching(event: Self.openEvent(login: true))
-            var loginOpens = 0
-            login.dispatchPendingWindowOpens { loginOpens += 1 }
-            #expect(loginOpens == 0)
-        }
-
-        @Test func `the dispatch opens once for a reopen with no visible window and not with one`() throws {
-            let model = try Self.model(hideDockIcon: false) { _ in }
-            model.willFinishLaunching(event: Self.openEvent(login: true))
-            var opens = 0
-            model.reopenRequested(hasVisibleWindows: true)
-            model.dispatchPendingWindowOpens { opens += 1 }
-            #expect(opens == 0)
-            model.reopenRequested(hasVisibleWindows: false)
-            model.dispatchPendingWindowOpens { opens += 1 }
-            #expect(opens == 1)
-            #expect(model.pendingWindowOpens == 0)
+        @Test func `the dispatch opens nothing at launch, login or ordinary, and once for a reopen with no window`() throws {
+            for login in [true, false] {
+                let model = try Self.model(showDockIcon: false) { _ in }
+                model.willFinishLaunching(event: Self.openEvent(login: login))
+                var opens = 0
+                model.dispatchPendingWindowOpens { opens += 1 }
+                #expect(opens == 0)
+                model.reopenRequested(hasVisibleWindows: true)
+                model.dispatchPendingWindowOpens { opens += 1 }
+                #expect(opens == 0)
+                model.reopenRequested(hasVisibleWindows: false)
+                model.dispatchPendingWindowOpens { opens += 1 }
+                #expect(opens == 1)
+                #expect(model.pendingWindowOpens == 0)
+            }
         }
 
         private static func delegate(model: MacAppModel, event: NSAppleEventDescriptor?) -> MacApplicationDelegate {
@@ -351,6 +328,7 @@
             delegate.launch = { model.willFinishLaunching(event: $0) }
             delegate.finishLaunch = { model.didFinishLaunching(event: $0) }
             delegate.reopen = { model.reopenRequested(hasVisibleWindows: $0) }
+            delegate.openFiles = { model.openFiles($0) }
             return delegate
         }
 
@@ -364,6 +342,7 @@
             delegate.launch = { model.willFinishLaunching(event: $0) }
             delegate.finishLaunch = { model.didFinishLaunching(event: $0) }
             delegate.reopen = { model.reopenRequested(hasVisibleWindows: $0) }
+            delegate.openFiles = { model.openFiles($0) }
             let recorder = ActivationRecorder()
             let coordinator = MacAppActivationCoordinator(isActive: { false }) { recorder.flags.append($0) }
             delegate.activation = coordinator
@@ -384,10 +363,13 @@
             return event
         }
 
-        private static func model(hideDockIcon: Bool, applyDockPolicy: @escaping (Bool) -> Void) throws -> MacAppModel {
+        private static func model(
+            showDockIcon: Bool, onboardingComplete: Bool = true, applyDockPolicy: @escaping (Bool) -> Void,
+        ) throws -> MacAppModel {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-login-\(UUID().uuidString)")
             var preferences = MacPreferences()
-            preferences.hideDockIcon = hideDockIcon
+            preferences.showDockIcon = showDockIcon
+            preferences.onboardingComplete = onboardingComplete
             return MacAppModel(
                 arguments: ["-WGEXFakeBackend"],
                 container: root,

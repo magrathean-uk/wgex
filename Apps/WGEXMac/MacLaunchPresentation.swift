@@ -45,11 +45,12 @@
         public var opensWindow: Bool
     }
 
-    /// How the app presents itself after launch: a login launch stays in the menu bar with no Dock icon and no
-    /// main window until the user opens the window (parity X3, official AppDelegate `.prohibited` start).
+    /// How the app presents itself after launch. WGEX's home is its menu bar item (as in the official app): no launch opens
+    /// the main window and no Dock icon shows unless "Show WGEX in the Dock" is on. The window opens when the user asks
+    /// for it (the menu bar item, a reopen), for first-run setup and for a .conf or .zip the user opens.
     public struct MacLaunchPresentation: Equatable, Sendable {
         /// True from a login launch until the user opens the window or reactivates the app, and while the
-        /// launch kind is still undecided.
+        /// launch kind is still undecided. It keeps first-run setup from opening by itself at login.
         public private(set) var silent: Bool
         /// False until the launch event decided the kind (or the user asked for the window first).
         public private(set) var settled: Bool
@@ -65,44 +66,43 @@
 
         /// Before the delegate has seen any launch event: nothing hidden, nothing decided.
         public static let unlaunched = MacLaunchPresentation(silent: false, settled: false)
-        /// No launch event was current yet: stay silent (no window, no Dock icon) until one decides.
+        /// No launch event was current yet: stay silent until one decides.
         public static let awaitingEvent = MacLaunchPresentation(silent: true, settled: false)
 
-        /// The pure launch decision. A launch event decides once; a missing event keeps the launch silent and
-        /// undecided; a later launch event never re-decides a settled launch. A reopen is the user asking for the
-        /// window: it ends a silent launch and opens the window only when none is visible.
+        /// The pure launch decision. A launch event decides once and never opens the window by itself; a missing event
+        /// keeps the launch silent and undecided; a later launch event never re-decides a settled launch. A reopen is the
+        /// user asking for the window: it ends a silent launch and opens the window only when none is visible.
         public static func decide(
-            _ request: MacLaunchRequest, from current: MacLaunchPresentation, hideDockIcon: Bool,
+            _ request: MacLaunchRequest, from current: MacLaunchPresentation, showDockIcon: Bool,
         ) -> MacLaunchDecision {
+            let hidesDock = !showDockIcon
             switch request {
             case let .launch(signals):
                 guard !current.settled else {
-                    let hidesDock = current.hidesDock(hideDockIcon: hideDockIcon)
                     return MacLaunchDecision(presentation: current, hidesDock: hidesDock, opensWindow: false)
                 }
                 guard let signals else {
-                    return MacLaunchDecision(presentation: .awaitingEvent, hidesDock: true, opensWindow: false)
+                    return MacLaunchDecision(presentation: .awaitingEvent, hidesDock: hidesDock, opensWindow: false)
                 }
-                let login = signals.isLoginLaunch
                 return MacLaunchDecision(
-                    presentation: MacLaunchPresentation(isLoginLaunch: login),
-                    hidesDock: login || hideDockIcon,
-                    opensWindow: !login,
+                    presentation: MacLaunchPresentation(isLoginLaunch: signals.isLoginLaunch),
+                    hidesDock: hidesDock,
+                    opensWindow: false,
                 )
             case let .reopen(hasVisibleWindows):
                 var next = current
                 next.windowRequested()
-                return MacLaunchDecision(presentation: next, hidesDock: hideDockIcon, opensWindow: !hasVisibleWindows)
+                return MacLaunchDecision(presentation: next, hidesDock: hidesDock, opensWindow: !hasVisibleWindows)
             }
         }
 
-        /// The Dock follows Hide Dock icon, and a silent launch hides it regardless of that preference.
-        public func hidesDock(hideDockIcon: Bool) -> Bool {
-            silent || hideDockIcon
+        /// The Dock follows "Show WGEX in the Dock" alone, off by default.
+        public func hidesDock(showDockIcon: Bool) -> Bool {
+            !showDockIcon
         }
 
-        public func activationPolicy(hideDockIcon: Bool) -> NSApplication.ActivationPolicy {
-            hidesDock(hideDockIcon: hideDockIcon) ? .accessory : .regular
+        public func activationPolicy(showDockIcon: Bool) -> NSApplication.ActivationPolicy {
+            hidesDock(showDockIcon: showDockIcon) ? .accessory : .regular
         }
 
         /// The menu's Open, a reopen or any other request for the window ends the silent launch and settles an

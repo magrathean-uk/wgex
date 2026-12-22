@@ -48,61 +48,44 @@ private struct MacLaunchDecisionTests {
     // MARK: Decision
 
     @Test(arguments: [false, true])
-    func `a login-item launch shows no window and no Dock icon`(hideDockIcon: Bool) {
-        let decision = MacLaunchPresentation.decide(.launch(Self.loginItem), from: .unlaunched, hideDockIcon: hideDockIcon)
-        #expect(decision.presentation.silent)
-        #expect(decision.presentation.settled)
-        #expect(decision.hidesDock)
-        #expect(!decision.opensWindow)
+    func `no launch opens the window, and the Dock follows Show WGEX in the Dock alone`(showDockIcon: Bool) {
+        for signals in [Self.loginItem, Self.ordinary] {
+            let decision = MacLaunchPresentation.decide(.launch(signals), from: .unlaunched, showDockIcon: showDockIcon)
+            #expect(decision.presentation.settled)
+            #expect(decision.presentation.silent == signals.isLoginLaunch)
+            #expect(decision.hidesDock == !showDockIcon)
+            #expect(!decision.opensWindow)
+        }
     }
 
     @Test(arguments: [false, true])
-    func `an ordinary launch opens the window and the Dock follows Hide Dock icon`(hideDockIcon: Bool) {
-        let decision = MacLaunchPresentation.decide(.launch(Self.ordinary), from: .unlaunched, hideDockIcon: hideDockIcon)
-        #expect(!decision.presentation.silent)
-        #expect(decision.hidesDock == hideDockIcon)
-        #expect(decision.opensWindow)
+    func `a reopen opens the window only when none is visible and never changes the Dock`(showDockIcon: Bool) {
+        for login in [true, false] {
+            let current = MacLaunchPresentation(isLoginLaunch: login)
+            let hidden = MacLaunchPresentation.decide(.reopen(hasVisibleWindows: false), from: current, showDockIcon: showDockIcon)
+            #expect(!hidden.presentation.silent)
+            #expect(hidden.hidesDock == !showDockIcon)
+            #expect(hidden.opensWindow)
+            let visible = MacLaunchPresentation.decide(.reopen(hasVisibleWindows: true), from: current, showDockIcon: showDockIcon)
+            #expect(!visible.presentation.silent)
+            #expect(!visible.opensWindow)
+        }
     }
 
     @Test(arguments: [false, true])
-    func `a reopen after a login launch opens the window and the Dock follows Hide Dock icon`(hideDockIcon: Bool) {
-        let login = MacLaunchPresentation(isLoginLaunch: true)
-        let hidden = MacLaunchPresentation.decide(.reopen(hasVisibleWindows: false), from: login, hideDockIcon: hideDockIcon)
-        #expect(!hidden.presentation.silent)
-        #expect(hidden.hidesDock == hideDockIcon)
-        #expect(hidden.opensWindow)
-        let visible = MacLaunchPresentation.decide(.reopen(hasVisibleWindows: true), from: login, hideDockIcon: hideDockIcon)
-        #expect(!visible.presentation.silent)
-        #expect(!visible.opensWindow)
-    }
-
-    @Test(arguments: [false, true])
-    func `a reopen after an ordinary launch keeps the Dock preference`(hideDockIcon: Bool) {
-        let decision = MacLaunchPresentation.decide(
-            .reopen(hasVisibleWindows: false), from: MacLaunchPresentation(isLoginLaunch: false), hideDockIcon: hideDockIcon,
-        )
-        #expect(!decision.presentation.silent)
-        #expect(decision.hidesDock == hideDockIcon)
-        #expect(decision.opensWindow)
-    }
-
-    @Test(arguments: [false, true])
-    func `a launch without a current event stays silent until an event decides, once`(hideDockIcon: Bool) {
-        let waiting = MacLaunchPresentation.decide(.launch(nil), from: .unlaunched, hideDockIcon: hideDockIcon)
+    func `a launch without a current event stays undecided until an event decides, once`(showDockIcon: Bool) {
+        let waiting = MacLaunchPresentation.decide(.launch(nil), from: .unlaunched, showDockIcon: showDockIcon)
         #expect(waiting.presentation == .awaitingEvent)
-        #expect(waiting.hidesDock)
         #expect(!waiting.opensWindow)
 
-        let login = MacLaunchPresentation.decide(.launch(Self.loginItem), from: waiting.presentation, hideDockIcon: hideDockIcon)
+        let login = MacLaunchPresentation.decide(.launch(Self.loginItem), from: waiting.presentation, showDockIcon: showDockIcon)
         #expect(login.presentation == MacLaunchPresentation(isLoginLaunch: true))
-        #expect(!login.opensWindow)
-        let ordinary = MacLaunchPresentation.decide(.launch(Self.ordinary), from: waiting.presentation, hideDockIcon: hideDockIcon)
+        let ordinary = MacLaunchPresentation.decide(.launch(Self.ordinary), from: waiting.presentation, showDockIcon: showDockIcon)
         #expect(ordinary.presentation == MacLaunchPresentation(isLoginLaunch: false))
-        #expect(ordinary.hidesDock == hideDockIcon)
-        #expect(ordinary.opensWindow)
+        #expect(!ordinary.opensWindow)
 
         // A settled launch is never re-decided by a later event.
-        let again = MacLaunchPresentation.decide(.launch(Self.ordinary), from: login.presentation, hideDockIcon: hideDockIcon)
+        let again = MacLaunchPresentation.decide(.launch(Self.ordinary), from: login.presentation, showDockIcon: showDockIcon)
         #expect(again.presentation == login.presentation)
         #expect(!again.opensWindow)
     }
@@ -112,7 +95,7 @@ private struct MacLaunchDecisionTests {
         let changed = presentation.windowRequested()
         #expect(changed)
         #expect(presentation == MacLaunchPresentation(isLoginLaunch: false))
-        let late = MacLaunchPresentation.decide(.launch(Self.loginItem), from: presentation, hideDockIcon: false)
+        let late = MacLaunchPresentation.decide(.launch(Self.loginItem), from: presentation, showDockIcon: false)
         #expect(!late.presentation.silent)
         #expect(!late.opensWindow)
     }
