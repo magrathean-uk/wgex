@@ -49,6 +49,9 @@ public final nonisolated class WGEXiOSSmokeTests: XCTestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 10))
         XCTAssertTrue(add.isEnabled)
         add.tap()
+        // The first tunnel added outside the migration is offered the kill switch once; leave it off.
+        let offerDone = app.buttons["wgex.firstTunnel.killSwitch.done"]
+        if offerDone.waitForExistence(timeout: 8) { offerDone.tap() }
     }
 
     /// Tunnel listed; open its page.

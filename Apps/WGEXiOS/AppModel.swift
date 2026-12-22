@@ -35,11 +35,7 @@ internal final class AppModel: IOSAppState {
             settings.app.selectedProfileID = selectedProfileID
             if let profile = selectedProfile {
                 protection = profile.protection
-                if case .automatic = profile.transport.selection {
-                    automaticFailover = true
-                } else {
-                    automaticFailover = false
-                }
+                automaticFailover = if case .automatic = profile.transport.selection { true } else { false }
             }
         }
     }
@@ -105,6 +101,8 @@ internal final class AppModel: IOSAppState {
     internal var onboardingComplete = false
     /// The guided migration's saved progress (see `ShellPreferences.migration`).
     internal var migration: IOSMigrationProgress?
+    /// The self-test's and the takeover watcher's state (AppModel+SelfTest.swift, AppModel+Takeover.swift).
+    internal let watch = FirstConnectState()
     /// True until one launch has read the stored profiles and preferences; the first-run flow waits instead of asking again.
     internal private(set) var restorationPending = true
     internal var operationMessage: String?
@@ -169,6 +167,7 @@ internal final class AppModel: IOSAppState {
                 .sorted { $0.uuidString < $1.uuidString },
             automaticFailover: automaticFailover,
             migration: migration,
+            firstTunnelOffer: watch.firstTunnelOffer,
         )
     }
 
@@ -228,6 +227,7 @@ internal final class AppModel: IOSAppState {
                 let preferences = try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: preferencesURL))
                 onboardingComplete = preferences.onboardingComplete
                 migration = preferences.migration
+                watch.firstTunnelOffer = preferences.firstTunnelOffer
                 // A run that was left for later, or interrupted, comes back at the step it was on.
                 if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection

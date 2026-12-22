@@ -31,12 +31,14 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
     public private(set) var killSwitchFailed: [UUID]
     /// True once the one-time suggestion to delete the old WireGuard tunnels was shown.
     public private(set) var suggestionShown: Bool
+    /// Imported tunnels that passed the first-connect self-test. The kill switch and the clean-up suggestion wait for it.
+    public private(set) var selfTestPassed: [UUID]
 
     /// A new run, started with the tunnels that already exist.
     public init(existing: [UUID]) {
         phase = .running; stepName = IOSOnboardingStep.bringTunnels.name; baseline = existing
         killSwitchApplied = []; killSwitchChosen = false; killSwitchPending = []; killSwitchFailed = []
-        suggestionShown = false
+        suggestionShown = false; selfTestPassed = []
     }
 
     /// Saved files from before the kill switch was deferred have none of the new keys.
@@ -50,6 +52,7 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
         killSwitchPending = try values.decodeIfPresent([UUID].self, forKey: .killSwitchPending) ?? []
         killSwitchFailed = try values.decodeIfPresent([UUID].self, forKey: .killSwitchFailed) ?? []
         suggestionShown = try values.decodeIfPresent(Bool.self, forKey: .suggestionShown) ?? false
+        selfTestPassed = try values.decodeIfPresent([UUID].self, forKey: .selfTestPassed) ?? []
     }
 
     /// The step the first-run screen opens at: the saved one for a run that comes back, otherwise the start.
@@ -108,10 +111,24 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
 
     public mutating func shownSuggestion() { suggestionShown = true }
 
+    /// Whether `id` is a tunnel this run brought in that has not passed the first-connect self-test. A stopped run is over:
+    /// its tunnels are ordinary ones. Passing is final; a failed or interrupted test leaves the tunnel due, so the next
+    /// connection tests it again.
+    public func selfTestDue(for id: UUID) -> Bool {
+        phase != .stopped && !baseline.contains(id) && !selfTestPassed.contains(id)
+    }
+
+    public mutating func passedSelfTest(_ id: UUID) {
+        if !selfTestPassed.contains(id) { selfTestPassed.append(id) }
+    }
+
     /// Whether the one-time suggestion to delete the old WireGuard tunnels is due: the run was finished, brought a tunnel
     /// in, has not suggested yet, and a tunnel just connected for the first time since.
-    public func suggestsCleanup(connected: Bool, knownIDs: [UUID]) -> Bool {
-        phase == .completed && !suggestionShown && connected && !imported(in: knownIDs).isEmpty
+    /// `connectedID` is the tunnel that is up on a current report. The suggestion follows a passed self-test, never a failed
+    /// or missing one, and only for a tunnel the run brought in.
+    public func suggestsCleanup(connectedID: UUID?, knownIDs: [UUID]) -> Bool {
+        guard phase == .completed, !suggestionShown, let id = connectedID else { return false }
+        return imported(in: knownIDs).contains(id) && !selfTestDue(for: id)
     }
 }
 
@@ -168,13 +185,17 @@ public nonisolated enum IOSMigrationKillSwitch {
     /// The tunnel whose kill switch should be saved now, or nil. A tunnel qualifies when it is pending, still exists, is
     /// connected on a current report with a handshake newer than when this connection began, and has not been tried in this
     /// launch. One try per tunnel per launch means a failed save is retried at the next launch, not in a loop.
+    ///
+    /// `pending` is every tunnel waiting for its kill switch (the migration's and the first-tunnel offer's). `untested` is
+    /// the migrated tunnels that have not passed the self-test: arming the kill switch under a test that may fail would
+    /// black-hole the device, so such a tunnel is never due.
     public static func due(
-        progress: IOSMigrationProgress, observation: Observation, connectionStart: Date?,
+        pending: [UUID], untested: Set<UUID> = [], observation: Observation, connectionStart: Date?,
         attempted: Set<UUID>, knownIDs: [UUID],
     ) -> UUID? {
         guard let id = observation.profileID, observation.isActive, observation.reportIsCurrent,
               let start = connectionStart, let handshake = observation.handshake, handshake > start,
-              progress.killSwitchPending.contains(id), knownIDs.contains(id), !attempted.contains(id)
+              pending.contains(id), !untested.contains(id), knownIDs.contains(id), !attempted.contains(id)
         else { return nil }
         return id
     }

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+
+// swiftformat:disable redundantInternal
+import Foundation
+import Observation
+import WGEXUI
+
+/// What the app shows of the first-connect self-test and of the takeover watch, and what tests may substitute.
+@MainActor @Observable
+internal final class FirstConnectState {
+    /// The kill switch answer at the first tunnel added outside the migration; nil until answered.
+    internal var firstTunnelOffer: IOSFirstTunnelOffer?
+    /// The self-test while it runs; nil otherwise.
+    internal var selfTestProgress: IOSSelfTestProgress?
+    /// A failed test, shown until dismissed.
+    internal var selfTestFailure: IOSSelfTestFailureNotice?
+    /// WGEX's configuration seems replaced by another VPN.
+    internal var takeoverNotice: IOSVPNTakeover.Notice?
+    /// The probes the self-test sends; tests substitute fakes.
+    @ObservationIgnored internal var selfTestProbes: any IOSSelfTestProbing = SystemSelfTestProbes()
+    /// Bumped by every run, so a run that was cancelled and is still finishing never clears a newer run's progress.
+    @ObservationIgnored internal var selfTestEpoch = 0
+    /// The test's budget and retry interval (two minutes and five seconds); tests shorten them.
+    @ObservationIgnored internal var selfTestTiming: (budget: Duration, retry: Duration) = (.seconds(120), .seconds(5))
+    /// What the takeover check reads instead of the system; tests substitute fixed values.
+    @ObservationIgnored internal var takeoverInputs: TakeoverInputs?
+
+    internal init() {}
+}
+
+internal extension AppModel {
+    var selfTestProgress: IOSSelfTestProgress? { watch.selfTestProgress }
+    var selfTestFailure: IOSSelfTestFailureNotice? { watch.selfTestFailure }
+    var takeoverNotice: IOSVPNTakeover.Notice? { watch.takeoverNotice }
+    var selfTestProbes: any IOSSelfTestProbing {
+        get { watch.selfTestProbes }
+        set { watch.selfTestProbes = newValue }
+    }
+
+    var selfTestTiming: (budget: Duration, retry: Duration) {
+        get { watch.selfTestTiming }
+        set { watch.selfTestTiming = newValue }
+    }
+
+    var takeoverInputs: TakeoverInputs {
+        get { watch.takeoverInputs ?? (usesFakeBackend ? .none : .system) }
+        set { watch.takeoverInputs = newValue }
+    }
+
+    var firstTunnelOffer: IOSFirstTunnelOffer? {
+        get { watch.firstTunnelOffer }
+        set { watch.firstTunnelOffer = newValue }
+    }
+}

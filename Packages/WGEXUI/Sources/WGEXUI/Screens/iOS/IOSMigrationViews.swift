@@ -124,9 +124,9 @@
         @State private var showing = false
 
         private var due: Bool {
-            var connected = false
-            if case .active = model.status.phase { connected = model.activeProfileID != nil }
-            return model.migration?.suggestsCleanup(connected: connected, knownIDs: model.profiles.map(\.id)) ?? false
+            var connectedID: UUID?
+            if case .active = model.status.phase, model.reportState == .current { connectedID = model.activeProfileID }
+            return model.migration?.suggestsCleanup(connectedID: connectedID, knownIDs: model.profiles.map(\.id)) ?? false
         }
 
         func body(content: Content) -> some View {
@@ -156,7 +156,19 @@
         private struct Check: Equatable {
             var observation: IOSMigrationKillSwitch.Observation
             var pending: [UUID]
+            var untested: Set<UUID>
             var busy: Bool
+        }
+
+        /// Every tunnel waiting for its kill switch: the migration's, and the first tunnel's offer.
+        private var pending: [UUID] {
+            (model.migration?.killSwitchPending ?? []) + (model.firstTunnelOffer?.pending ?? [])
+        }
+
+        /// Migrated tunnels that have not passed the self-test; the kill switch is never saved under a test that may fail.
+        private var untested: Set<UUID> {
+            guard let progress = model.migration else { return [] }
+            return Set(model.profiles.map(\.id).filter { progress.selfTestDue(for: $0) })
         }
 
         private var observation: IOSMigrationKillSwitch.Observation {
@@ -177,13 +189,13 @@
         }
 
         private var check: Check {
-            Check(observation: observation, pending: model.migration?.killSwitchPending ?? [], busy: model.isBusy)
+            Check(observation: observation, pending: pending, untested: untested, busy: model.isBusy)
         }
 
         /// Samples only while the tunnel that is up still waits for its kill switch.
         private var waiting: Bool {
             guard let id = model.activeProfileID, model.isTunnelOn(id) else { return false }
-            return model.migration?.killSwitchPending.contains(id) ?? false
+            return pending.contains(id)
         }
 
         func body(content: Content) -> some View {
@@ -201,15 +213,20 @@
         }
 
         private func applyIfDue() async {
-            guard let progress = model.migration else { return }
             let seen = observation
             guard let id = IOSMigrationKillSwitch.due(
-                progress: progress, observation: seen, connectionStart: start.start(for: seen.profileID),
+                pending: pending, untested: untested, observation: seen, connectionStart: start.start(for: seen.profileID),
                 attempted: attempted, knownIDs: model.profiles.map(\.id),
             ), let profile = model.profiles.first(where: { $0.id == id }) else { return }
             attempted.insert(id)
             let saved = await model.saveProtection(IOSMigrationKillSwitch.armed(profile.protection), for: id)
-            if saved { model.migration?.appliedKillSwitch(to: id) } else { model.migration?.failedKillSwitch(for: id) }
+            if saved {
+                model.migration?.appliedKillSwitch(to: id)
+                model.firstTunnelOffer?.applied(to: id)
+            } else {
+                model.migration?.failedKillSwitch(for: id)
+                model.firstTunnelOffer?.failedSave(for: id)
+            }
             await model.savePreferences()
         }
     }

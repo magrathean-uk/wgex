@@ -49,6 +49,9 @@
             .tint(IOSDesign.accent)
             .iosMigrationCleanupSuggestion(model: model)
             .iosMigrationKillSwitchApplier(model: model)
+            .iosFirstConnectTest(model: model)
+            .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
+            .iosTakeoverWatcher(model: model)
             .fullScreenCover(isPresented: Binding(get: { !model.onboardingComplete }, set: { model.onboardingComplete = !$0 })) {
                 IOSOnboardingScreen(model: model)
             }
@@ -223,6 +226,8 @@
 
         var body: some View {
             List(selection: $selection) {
+                IOSTakeoverSection(model: model)
+                IOSSelfTestSection(model: model)
                 migrationNoticeSection
                 noticeSection
                 tunnelsSection
@@ -276,7 +281,9 @@
 
         /// Setup left for later, and a kill switch that could not be saved. Both stay until dealt with.
         @ViewBuilder private var migrationNoticeSection: some View {
-            let failed = IOSMigrationHome.failedKillSwitchCount(model.migration, knownIDs: model.profiles.map(\.id))
+            let known = model.profiles.map(\.id)
+            let failed = IOSMigrationHome.failedKillSwitchCount(model.migration, knownIDs: known)
+                + (model.firstTunnelOffer?.failed.filter { known.contains($0) }.count ?? 0)
             if offersFinish || failed > 0 {
                 Section {
                     if offersFinish {
