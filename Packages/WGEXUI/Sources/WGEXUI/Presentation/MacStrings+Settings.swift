@@ -17,6 +17,11 @@ public nonisolated extension MacStrings {
     static let protection = "Protection"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let diagnostics = "Diagnostics"
+    /// General page: the switch that opens WGEX when the person logs in, and what needs WGEX to be running.
+    static let openWGEXAtLogin = "Open WGEX at login"
+    static let openAtLoginNote = "Wi-Fi network rules and automatic update checks only work while WGEX is running."
+    /// Shown with the switch while a tunnel set to connect at login keeps WGEX opening at login anyway.
+    static let openAtLoginKeptByTunnel = "A tunnel is set to connect at login, so WGEX opens at login."
     /// Copy used in Mac Settings.
     static let standard = "Standard"
     /// Diagnostics export sheet and its buttons.

@@ -14,6 +14,9 @@
     public struct MacStatusSummary: Equatable {
         public let verdict: ProtectionVerdict
         public let icon: MenuBarIconState
+        /// The mark carries the small attention dot: another VPN or the official app is back while a WGEX tunnel is wanted, or the
+        /// background service must be updated. It clears when the warning is dismissed or fixed; nothing else is raised.
+        public let needsAttention: Bool
         /// The menu's first line; also the accessibility label.
         public let title: String
         /// The title, plus the report's age when only an old report is left.
@@ -37,12 +40,25 @@
             case .unknown: .unknown
             case .other: verdict.menuBarIcon
             }
+            let attention = Self.attentionLines(model)
+            needsAttention = !attention.isEmpty
             if verdict == .stale, let reported = model.lastReceivedReportAt {
                 title = MacStrings.menuStatusLastReport(word, age: UIFormat.ago(reported, now: model.now))
             } else {
                 title = MacStrings.menuStatus(word)
             }
-            toolTip = verdict == .stale ? title + "\n" + presentation.secondary : title
+            toolTip = ([verdict == .stale ? title + "\n" + presentation.secondary : title] + attention).joined(separator: "\n")
+        }
+    }
+
+    private extension MacStatusSummary {
+        /// What raises the attention dot, in words for the tooltip: the warning that another VPN or the official app is back,
+        /// and the service update.
+        static func attentionLines(_ model: MacShellModel) -> [String] {
+            var lines: [String] = []
+            if let returned = model.migration.returnWarning { lines.append(returned.menuTitle) }
+            if model.serviceNotice?.action == .updateService { lines.append(MacStrings.serviceNeedsUpdate) }
+            return lines
         }
     }
 

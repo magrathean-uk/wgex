@@ -244,6 +244,7 @@ private struct MacEditorScene: View {
                 errorCopy: { MacAppErrorCopy.resolve($0).message },
                 connectedNetwork: { await model.connectedNetwork() },
             )
+            .environment(\.macOpenAtLoginShell, model.shell)
         }
     }
 }

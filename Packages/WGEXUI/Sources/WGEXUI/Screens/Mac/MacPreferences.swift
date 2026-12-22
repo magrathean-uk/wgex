@@ -36,6 +36,9 @@
         /// default showed the Dock icon), so it cannot tell a user who chose the Dock from one who never touched it, and
         /// an old `false` must not keep the Dock icon the new default removes.
         public var showDockIcon = false
+        /// "Open WGEX at login". Off by default: WGEX never adds a login item by itself. A tunnel set to connect at login
+        /// also keeps the item, whatever this says.
+        public var openAtLogin = false
         /// What the guided migration leaves for later launches (first connection, kill-switch choice, the one-time suggestion).
         public var migration = MacMigrationRecord()
         public init() {}
@@ -47,6 +50,7 @@
             flags = (try? values.decodeIfPresent(FeatureFlags.self, forKey: .flags)) ?? .defaults
             onboardingComplete = try values.decodeIfPresent(Bool.self, forKey: .onboardingComplete) ?? false
             showDockIcon = try values.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
+            openAtLogin = try values.decodeIfPresent(Bool.self, forKey: .openAtLogin) ?? false
             migration = (try? values.decodeIfPresent(MacMigrationRecord.self, forKey: .migration)) ?? MacMigrationRecord()
         }
     }

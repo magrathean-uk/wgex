@@ -11,6 +11,7 @@
         private let setLoginItem: (Bool) async throws -> Void
         private let saveDocument: (TunnelProfile) async throws -> Void
         private let loadProfiles: () async throws -> [TunnelProfile]
+        private let keepsLoginItem: () async -> Bool
 
         /// Injects daemon, login-item and storage operations.
         public init(
@@ -18,16 +19,20 @@
             setLoginItem: @escaping (Bool) async throws -> Void,
             saveDocument: @escaping (TunnelProfile) async throws -> Void,
             loadProfiles: @escaping () async throws -> [TunnelProfile] = { [] },
+            keepsLoginItem: @escaping () async -> Bool = { false },
         ) {
             self.saveDaemon = saveDaemon; self.setLoginItem = setLoginItem; self.saveDocument = saveDocument
-            self.loadProfiles = loadProfiles
+            self.loadProfiles = loadProfiles; self.keepsLoginItem = keepsLoginItem
         }
 
         /// Commits an exclusive startup choice, restoring the previous choice if a later step fails.
         public func save(_ profile: TunnelProfile, option: MacStartupOption) async throws {
             var updated = profile
             updated.macOptions = option.profileOptions
-            let otherLogin = try await loadProfiles().contains { $0.id != profile.id && $0.macOptions.autoConnectAtLogin }
+            // The person's own "Open WGEX at login" choice keeps the item whatever the tunnels say.
+            let keeps = await keepsLoginItem()
+            let others = try await loadProfiles().contains { $0.id != profile.id && $0.macOptions.autoConnectAtLogin }
+            let otherLogin = keeps || others
             do {
                 try await saveDaemon(updated, option)
                 try await applyLoginItem(otherLogin || option == .login)
@@ -43,7 +48,19 @@
 
         /// Deleting the final login profile also removes the app-wide login entry.
         public func synchronizeLoginItem() async throws {
-            try await applyLoginItem(loadProfiles().contains { $0.macOptions.autoConnectAtLogin })
+            try await applyLoginItem(loginItemWanted())
+        }
+
+        /// The "Open WGEX at login" switch: on registers the item; off removes it unless a tunnel connects at login.
+        public func setOpenAtLogin(_ enabled: Bool) async throws {
+            let tunnels = try await loadProfiles().contains { $0.macOptions.autoConnectAtLogin }
+            try await applyLoginItem(enabled || tunnels)
+        }
+
+        private func loginItemWanted() async throws -> Bool {
+            let keeps = await keepsLoginItem()
+            let tunnels = try await loadProfiles().contains { $0.macOptions.autoConnectAtLogin }
+            return keeps || tunnels
         }
 
         private func applyLoginItem(_ enabled: Bool) async throws {

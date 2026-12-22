@@ -52,7 +52,7 @@
             withObservationTracking {
                 // Only the status summary is read here: the profile rows are built when the menu opens or refreshes.
                 let summary = MacStatusSummary(model: model.shell)
-                item?.button?.image = MacStatusImage.make(for: summary.icon)
+                item?.button?.image = MacStatusImage.make(for: summary.icon, attention: summary.needsAttention)
                 item?.button?.toolTip = summary.toolTip
                 item?.button?.setAccessibilityIdentifier("wgex.menu.statusItem")
                 item?.button?.setAccessibilityLabel(summary.toolTip)

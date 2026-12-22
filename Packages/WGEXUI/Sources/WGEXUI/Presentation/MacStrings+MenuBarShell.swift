@@ -7,6 +7,14 @@ public nonisolated extension MacStrings {
     /// One line in the menu and the window while macOS has not approved the background service.
     /// After an update: the app is newer than the background service, which an administrator must update before connecting works.
     static let serviceNeedsUpdate = "WGEX was updated. The background service must be updated before a tunnel can connect."
+
+    /// The line with the hand-off sentence, as the menu and the window show it.
+    static func serviceNeedsUpdateLine(tunnelActive: Bool) -> String {
+        tunnelActive ? serviceNeedsUpdate + " " + serviceUpdateReconnects : serviceNeedsUpdate
+    }
+
+    /// Added to that line while a tunnel is active: what the hand-off does to it.
+    static let serviceUpdateReconnects = "The active tunnel disconnects while the service is replaced and connects again afterwards, with any kill switch rules staying loaded."
     /// The button for that line (asks for an administrator password).
     static let updateServiceEllipsis = "Update Service…"
     static let serviceNotApproved = "The background service is not approved yet."
@@ -42,7 +50,8 @@ public nonisolated extension MacStrings {
 
     /// Static copy of this file, appended to ``catalogue``.
     static let menuBarShellCatalogue: [String] = [
-        serviceNeedsUpdate, updateServiceEllipsis, serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis, reportAProblemHelp,
+        serviceNeedsUpdate, serviceUpdateReconnects, updateServiceEllipsis, serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis,
+        reportAProblemHelp,
         revealInFinder, diagnosticsAttachNote,
         quitWGEXTunnelStaysUp, exclusionApplied, exclusionAppliesWhenConnected, exclusionReasonForceAll,
         exclusionReasonPortsUnsupported, exclusionReasonNotResolved, exclusionAppliedIPv4Only,

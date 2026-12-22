@@ -131,7 +131,7 @@ public nonisolated extension MacStrings {
 
     private static let settingsCatalogue: [String] = [
         backgroundServicePage, logPage, addTunnel, sidebarBlocked,
-        general, hideDockIcon, protection,
+        general, hideDockIcon, openWGEXAtLogin, openAtLoginNote, openAtLoginKeptByTunnel, protection,
         diagnostics, standard,
         exportDiagnostics, exportDiagnosticsEllipsis, exportEllipsis, includeLogs, theArchiveHoldsTheseRedactedItems,
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
