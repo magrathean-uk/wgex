@@ -43,6 +43,7 @@ private let package = Package(
             dependencies: [
                 "WGEXUI",
                 .product(name: "WGEXCore", package: "WGEXCore"),
+                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
                 .product(name: "WGEXTesting", package: "WGEXTesting"),
                 .product(name: "WGEXProfileStore", package: "WGEXProfileStore"),
                 .product(name: "WGEXAppComposition", package: "WGEXAppComposition"),

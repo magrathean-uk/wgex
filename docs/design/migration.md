@@ -1,6 +1,6 @@
 # Guided migration off the official WireGuard app
 
-Status: design plus a small prototype (branch `p2-migration-spike`). Nothing here is wired into an app. Owner decisions of 20 December 2026 are binding and are restated in section 1; everything else is a recommendation for the lead to accept or change.
+Status: built on the Mac (guided setup, first-connect self-test, watcher) and on iPhone and iPad (guided setup, first-connect self-test, takeover banner). This note began as the design and prototype of branch `p2-migration-spike` and was corrected against the code on 22 December 2026; where it still says "proposed" or "unmeasured", that is the state of the evidence, not of the code. Owner decisions of 20 December 2026 are binding and are restated in section 1.
 
 Evidence labels used below:
 
@@ -14,12 +14,13 @@ The author of this spike ran no `scutil` command, simulator, VM or network setti
 
 1. **Import.** First run on Mac and iOS asks the user to pick, or on Mac drag-drop, exported `.conf` files or the official app's export zip, and imports them. Standard WireGuard `.conf` only; English only; native controls only; no telemetry.
 2. **Turn the other app off.** WGEX tells the user to turn off the WireGuard app's tunnel **and** its On-Demand, then double-checks both before going on. WGEX never stops, edits or removes another app's VPN configuration.
-3. **Last step: kill switch.** One native switch, default off. It is the per-tunnel kill switch: it blocks traffic while that tunnel is meant to be up (pf on the Mac, `includeAllNetworks` on iOS). It is **not** Lockdown; "always-on lockdown" is a separate advanced option, off by default (owner decision 8a), and onboarding does not offer it. Another worker builds both on `p1-killswitch`. Optional offer to move the export file to the Trash.
-4. **First connect = self-test**, about 2 minutes: handshake, a DNS query through the tunnel's DNS server, an HTTPS HEAD to `captive.apple.com` (section 4.2). On failure WGEX disconnects, removes its own blocks and tells the user to switch WireGuard back on.
-5. **After success:** suggest deleting the old WireGuard tunnels or uninstalling the app.
-6. **Keep watching:** warn if another VPN reappears.
+3. **Last step: kill switch.** One native switch, default off. It is the per-tunnel kill switch: it blocks traffic while that tunnel is meant to be up (pf on the Mac, `includeAllNetworks` on iOS). It is **not** Lockdown; "always-on lockdown" is a separate advanced option, off by default (owner decision 8a), and onboarding does not offer it. The switch carries the same warning text as the Settings switch. The offer to move the export file to the Trash is **not** a step here: on the Mac the import sheet makes it right after files were added, per file and only for a file whose tunnels were all added (section 2.6). iPhone and iPad make no such offer (section 3.3).
+4. **First connect = self-test**, up to about 2 minutes. There is no "Connect and Test" button: the person connects an imported tunnel the ordinary way, and on that tunnel's first successful connection WGEX runs the test: handshake, a DNS query through the tunnel's DNS server, an HTTPS HEAD to `captive.apple.com` (section 4.2). On the Mac the app stops the tunnel and starts it again as a cutover trial that carries the test (section 4.1). On failure WGEX disconnects, removes its own blocks and tells the user to switch WireGuard back on.
+5. **After success:** a one-time notice suggests deleting the old WireGuard tunnels or uninstalling the app, and says how to go back to WireGuard.
+6. **Keep watching:** warn if another VPN, or the official app's tunnel or On-Demand, is on again while a WGEX tunnel is wanted. The Mac scans `scutil`; iPhone and iPad can only see a hint (section 3).
+7. **Leaving and coming back.** "Finish Later" (or Esc, or closing the window) keeps an unfinished run; the main window then shows "Finish setting up" (a banner on the Mac with a "Finish Setting Up…" button, plus a menu row; on iPhone and iPad a row in Settings and on the home list). "Stop Migration" ends the run and keeps what was imported. A run is saved with the preferences (step, imported tunnel ids and names, kill-switch choice), so a relaunch resumes it. The Mac resumes on "Turn off WireGuard" and scans again when the saved step was the kill-switch step: a look is never reused.
 
-Order matters in one place: the kill-switch choice made on the last onboarding step is **stored and applied only after the self-test passes** (section 4.4). A failing test with blocking armed would black-hole the device, and on the Mac the existing cutover trial is refused while Lockdown is on (`!settings.lockdown` in `armCutover`, `TunnelController+Cutover.swift`). The ordering holds whichever way `p1-killswitch` reshapes that check.
+Order matters in one place: the kill-switch choice made on the last onboarding step is **stored and applied only after the self-test passes** (section 4.4), per tunnel, on that tunnel's own first connection. A failing test with blocking armed would black-hole the device, and on the Mac the existing cutover trial is refused while Lockdown is on (`!settings.lockdown` in `armCutover`, `TunnelController+Cutover.swift`).
 
 ## 2. macOS
 
@@ -33,7 +34,7 @@ Other apps' Network Extension configurations are readable through System Configu
 | Current state of one service | `/usr/sbin/scutil --nc status <service UUID>` | none (first lines verified on macOS 27.2) |
 | Service details incl. on-demand | `/usr/sbin/scutil --nc show <service UUID>` | none (shape verified on macOS 27.2) |
 | Same data in process | `SCNetworkServiceCopyAll` over `SCPreferencesCreate` (read-only), `SCNetworkInterfaceGetInterfaceType == kSCNetworkInterfaceTypeVPN`, `SCNetworkConnectionCreateWithServiceID`, `SCNetworkConnectionGetStatus`, `SCNetworkConnectionCopyExtendedStatus` | none (recalled) |
-| Change notifications | `SCDynamicStore` watching `State:/Network/Global/IPv4`, `State:/Network/Interface`, `State:/Network/Connection/.*` and `Setup:/Network/Service/.*` (the last two patterns are unmeasured) | none |
+| Change notifications | Not built. The design proposed an `SCDynamicStore` session on `State:/Network/Global/IPv4`, `State:/Network/Interface`, `State:/Network/Connection/.*` and `Setup:/Network/Service/.*`; the app uses none. It scans at app start, when the menu opens and when the running tunnel reports a network change or a wake (section 2.7). | none |
 
 What does **not** work:
 
@@ -79,7 +80,7 @@ Per-user caveat (recalled, unmeasured): NE configurations belong to the user ses
 | Starting the trial, rollback, probes, kill-switch apply | **daemon** (existing XPC) | the daemon owns tunnel sockets, routes, pf and the journal. UI processes hold no tunnel sockets (`docs/architecture.md` section 1). |
 | Refusing to run beside a foreign route | daemon, existing | section 4.5. |
 
-The in-process `SCNetworkConnection` route is the preferred production path (no process spawn, typed values). `scutil` text parsing stays as the fallback and as the diagnostics format, and is what the prototype implements because it is testable from text.
+The in-process `SCNetworkConnection` route is the preferred production path (no process spawn, typed values). `scutil` text parsing stays as the fallback and as the diagnostics format, and is what the app uses today (`ScutilNCScanner`, `MacScutilRunner`). The in-process route is not built. One whole look (the list and every show) is cut off after 10 s and then reads as "could not look".
 
 ### 2.3 Identifying the official app
 
@@ -98,7 +99,7 @@ The in-process `SCNetworkConnection` route is the preferred production path (no 
 - Consequence for WGEX (unmeasured, section 8 item 4): a re-armed official tunnel starting while WGEX is up would install its own routes and DNS next to ours. WGEX's full tunnel uses `/1` splits (ADR-011), which are more specific than a `/0` and would still win for IPv4, but DNS service order and the endpoint-loop guarantees were designed assuming no second tunnel. This is why the double-check refuses to continue while On-Demand is armed, and why the watcher in 2.7 exists.
 - Detector rule: an official service counts as armed when `OnDemandEnabled` is truthy **whatever its `*` enabled flag**. This is deliberately stricter than the official app's own `isOnDemandEnabled && isEnabled`, because the meaning of `*` for NE services is unmeasured (the captured list shows `*` on both a connected and a disconnected official service); a rare false "armed" blocks the user once, a false "clear" breaks their connection.
 
-### 2.5 Detector verdicts (prototype: `Packages/WGEXCore/Sources/WGEXCore/Migration`)
+### 2.5 Detector verdicts (`Packages/WGEXCore/Sources/WGEXCore/Migration`)
 
 | Verdict | Condition |
 |---|---|
@@ -111,57 +112,57 @@ The in-process `SCNetworkConnection` route is the preferred production path (no 
 
 ### 2.6 User-facing copy, Mac
 
-Every control is a native `Button`, `Toggle` or `Table`; no custom styling. Strings follow the existing sentence-case style (`MacStrings`). `%@` is a tunnel name; more than three names are shown as the first three plus "and %d more".
+Every control is a native `Button`, `Toggle`, `ProgressView` or `GroupBox`; no custom styling on the migration steps. The copy lives in `MigrationCopy` (`MacMigrationCopy.swift`) and not in `MacStrings`, because the shared catalogue keeps the word "On-Demand" out. `%@` below is a list of tunnel names: up to three, then "and N more". Setup is a sequence of steps shown in one window: welcome, background service, then the migration steps below; the progress dots show the migration path once something was imported.
 
-**Step 1: Import** (window title "Welcome to WGEX")
+Every migration step has two small links, "Stop Migration" and "Finish Later" (also Esc), see section 1 item 7.
 
-- Heading: "Bring in your WireGuard tunnels"
-- Body: "Choose the .conf files you exported from WireGuard, or the zip it created. You can also drag them onto this window."
-- Buttons: "Choose Files…" (default), "How do I export?"
-- Help sheet "How do I export?": "In the WireGuard app, open the gear menu below the tunnel list and choose Export tunnels to zip. Save the zip anywhere, then choose it here." (the gear-menu wording is recalled; verify on a lab install)
-- Result: "Imported %d tunnels." / "Imported %d of %d tunnels. Skipped: %@."
-- Per-file failure, reusing the existing import diagnostics: "“%@” uses settings that standard WireGuard doesn't have, so it was skipped." / "“%@” couldn't be read as a WireGuard configuration, so it was skipped."
-- Archive failure: "This isn't a WireGuard export. Choose .conf files or the zip WireGuard created." / too large: "This archive is larger than WGEX can import."
-- IPv4-only full tunnel (an ordinary official export hits `ipv6PolicyRequired`; the fixture test shows it): the existing review sheet question is shown before the tunnel is saved, not hidden. Owner decision 6a: IPv6 is blocked while an IPv4-only tunnel is connected, so onboarding answers the `ipv6PolicyRequired` question with **"block IPv6" preselected**. The user can change it; the choice is never made silently.
+**Step 1: "Bring your WireGuard tunnels"**
 
-**Step 2: Turn off WireGuard**
+- Body: "Choose the .conf files you exported from the WireGuard app, or the zip it creates. You can also drag them onto this window." Hint: "To export: in the WireGuard app choose Manage Tunnels, then the menu, then Export Tunnels to Zip." (the menu wording is recalled; verify on a lab install). There is no "How do I export?" sheet.
+- Buttons: "Choose Files…" (default) and "Skip" while nothing is imported; after an import "Choose More Files…" and Continue.
+- Result: "Imported 1 tunnel." / "Imported N tunnels." with the names below it. There is no "Imported N of M" line; files that were skipped are listed by the import sheet.
+- Reconciliation: once `scutil` has been read, the step lists every tunnel the official app has with its state (on, off, off with On-Demand on, state unknown) and, after an import, "N found in WireGuard, M imported" and "Not imported: names." with a hint that a renamed tunnel may still be listed under its old name (`MigrationReconciliation`). Names only: WGEX cannot read another app's tunnel settings.
+- Choosing or dropping files closes the setup window, runs the ordinary import sheet over the main window, and setup comes back on the same step. While a run is open, tunnels the import saves are not connected and count as migrated.
+- Per-file and archive failures are the import sheet's own wording (`ImportCopy`), not migration copy: for example "This is not a valid WireGuard export archive. None of its tunnels were added." and "This archive is larger than WGEX reads."
+- IPv4-only full tunnel (an ordinary official export hits `ipv6PolicyRequired`): the review sheet shows the question and **"block IPv6" is preselected** (owner decision 6a, `ImportReviewModel`). The user can change it; the choice is never made silently.
+- **Move to Trash offer** (import sheet, after the last tunnel of a file was saved): title "Tunnels added", per file "“%@” still holds private keys as plain text. You can move it to the Trash." Buttons "Keep File" (Esc) and "Move to Trash"; neither is the default, so a Return meant for Add never moves a file. Nothing moves before the click, and it is `FileManager.trashItem`, never a delete. A file is offered only when every tunnel in it was added and it is not a link, not replaced by a later import, not holding a removed key-material command and not an archive with entries WGEX did not import; otherwise the sheet says why it is not offered. A file changed since WGEX read it is left alone and said so. Failure: "The file could not be moved to the Trash. It still holds private keys in plain text." and the offer stays. The offer is the import sheet's, so it appears for any import from a file, in or out of a migration.
 
-- Heading: "Turn off the WireGuard app"
-- Body: "WGEX never switches off another app's VPN, so please do it yourself. In the WireGuard app, deactivate every tunnel that is on, then turn On-Demand off for every tunnel that has it. You can leave the app open."
-- Buttons: "Open WireGuard" (only when installed), "Check Again" (default). WGEX also re-checks when it becomes active and on network-configuration events; there is no timer.
+**Step 2: "Turn off WireGuard"**
+
+- Body: "WGEX never switches off another app's VPN, so please do it yourself. In the WireGuard app, disconnect every tunnel that is on, then turn off On-Demand for each one. You can leave the app open."
+- Controls: "Back", "Check Again", "Continue Anyway…" (only while Continue is off) and "Continue" (the default action). The step looks on every arrival, a resume included, and never shows an earlier look; "Check Again" looks again. There is no "Open WireGuard" button on this step (it is offered on the self-test failure notice, below).
 - States:
-  - `tunnelActive`: "WireGuard still has a tunnel on: %@. Deactivate it in the WireGuard app, then choose Check Again."
+  - checking: "Checking WireGuard…" with a spinner.
+  - `tunnelActive`: "WireGuard still has a tunnel on: %@. Disconnect it in the WireGuard app, then choose Check Again."
   - `onDemandArmed`: "On-Demand is still on for %@. WireGuard would turn the tunnel back on by itself. Turn On-Demand off in the WireGuard app, then choose Check Again."
-  - `unverified`: "WGEX can't tell whether WireGuard's On-Demand is off. Check each tunnel in the WireGuard app, then confirm below." plus `Toggle`: "I turned off every WireGuard tunnel and its On-Demand". "Continue" stays disabled until the toggle is on **and** no tunnel is active.
+  - `unverified` (also scutil unavailable, timed out or unreadable): "WGEX can't tell whether WireGuard's On-Demand is off. Check each tunnel in the WireGuard app, then confirm below." plus `Toggle`: "I turned off every WireGuard tunnel and its On-Demand". Continue needs the toggle.
   - `clear`: "WireGuard is off, and nothing there will turn it back on."
-  - scutil unavailable or timed out: treated as `unverified` with the same copy.
-- "Continue" is disabled for `tunnelActive` and `onDemandArmed`; there is no override, because a second tunnel on is the failure this step prevents.
+- Continue is off for `tunnelActive`, `onDemandArmed`, a look in progress and an unconfirmed `unverified`. **"Continue Anyway…" is an override**: it asks "Continue with WireGuard still on?" ("WireGuard may take traffic back: a tunnel that is on, or On-Demand that is still armed, can switch itself on while WGEX is connected."), and "Continue Anyway" in that dialog goes on to step 3. The design had no override.
 
-**Step 3: Options (last step)**
+**Step 3: "Choose your protection" (last step)**
 
-- Switch (`Toggle`, default off): "Block all traffic if the tunnel drops"
-- Caption: "While on, your Mac can only reach the network through WGEX. If the tunnel can't connect, you'll have no internet until you turn this off or it reconnects. Applies after your first successful connection."
-- Checkbox (shown only when the files came from the file picker or drag-drop and Trash is possible), default off: "Move the export file to the Trash"
-- Caption: "It contains your private keys. Emptying the Trash removes it for good."
-- Button: "Connect and Test" (default).
+- Body "One last choice for the tunnels you brought in." Switch (`Toggle`, default off): "Block internet if the tunnel drops", then the protection warning shown for the Settings switch, then "Applies after your first successful connection."
+- Button "Done" (default). No Trash checkbox and no "Connect and Test": Done stores the choice and the list of tunnels that are due their first connection (section 4.4) and closes setup.
 
-**Step 4: Self-test running**
+**Self-test (after the person connects an imported tunnel)**
 
-- "Testing your connection… about two minutes." with a `ProgressView` and three rows, each with a native status glyph: "Handshake with the server", "DNS answer through the tunnel", "A web request through the tunnel". Button "Cancel Test".
-- Skipped rows read "Skipped: this tunnel has no DNS server" (no DNS) or "Skipped: split tunnel" (4.2) and are never shown as passed.
-- Pass: "Everything works. WGEX is now your VPN." Buttons "Done" (default), and the suggestion in step 5.
-- Fail, per cause (all end with the same rollback and the same instruction): "The test failed: %@. WGEX disconnected and removed its changes. Switch the tunnel back on in the WireGuard app to keep your connection." Causes: "no handshake with the server" / "the tunnel's DNS didn't answer" / "no traffic came back through the tunnel" / "another VPN is active on this Mac" (foreign-route refusal) / "WGEX's service isn't running" / "the test ran out of time".
-- If rollback reports failures (`cutoverRollbackFailures`): "WGEX couldn't remove all of its changes. Open WGEX's menu and choose End Trial, or run wgex cutover abort." (existing strings and CLI; `MacStrings+Menu.swift`)
+- No progress page is shown on the Mac: the tunnel is restarted as a trial and the test runs in the daemon while the window shows its ordinary connecting state. Only the verdict is shown, as a notice in the main window.
+- Pass: no message of its own; the kill-switch choice is saved on that tunnel and the "remove the old setup" suggestion is queued.
+- Fail: "The test failed: %@. WGEX has disconnected and removed its changes. To get back online, open WireGuard and turn your tunnel back on, and On-Demand too if you used it. WGEX never starts or stops WireGuard for you." with "Open WireGuard" (when installed; it only opens the app) and "Dismiss". Causes: "no handshake with the server" / "the tunnel's DNS didn't answer" / "no traffic came back through the tunnel" / "the test ran out of time" / "the tunnel stopped during the test". "another VPN is active on this Mac" and "WGEX's service isn't running" are not special causes in the test: a refused start or a missing daemon makes the test **interrupted** ("WGEX couldn't finish the test: %@. WGEX ends an unfinished test by itself and removes its changes." and the same switch-back sentence), with the usual error title as the reason.
+- A tunnel that was not part of the migration is not tested; its own handshake stands in as proof before the kill switch is saved.
+- Rollback failures (`cutoverRollbackFailures`) are the existing End Trial path: "Open WGEX's menu and choose End Trial, or run wgex cutover abort."
 
-**Step 5: After success**
+**After success**
 
-- "You can remove the old setup now. Delete your tunnels in the WireGuard app, or move the app to the Trash. WGEX won't do it for you." Buttons "Open WireGuard", "Not Now". Deleting the app without first deleting its tunnels may leave its VPN entries behind in System Settings (unmeasured); the copy puts tunnels first for that reason.
+- A notice, once, with "Dismiss" (a dismissal is final): "Your tunnels work in WGEX." then "1. Open the WireGuard app and choose Manage Tunnels. 2. Select each tunnel and delete it, or move the WireGuard app to the Trash.", then "To go back to WireGuard:" with "1. Disconnect in WGEX. 2. Open the WireGuard app and turn your tunnel on, and On-Demand if you used it." and "WGEX keeps watching and warns you if another VPN comes back. It never changes the WireGuard app for you." There is no "Open WireGuard / Not Now" pair on it. Deleting the app without first deleting its tunnels may leave its VPN entries behind in System Settings (unmeasured); the copy puts tunnels first for that reason.
+- Kill switch not saved: "WGEX couldn't turn on blocking. You can turn it on in Settings." (shown after a failed save, with Dismiss; survives a relaunch).
+- A first tunnel added outside a migration gets a one-time offer in the main window: "Choose your protection", "One choice for your first tunnel.", the same switch and warning, "Done".
 
-**Watcher warning** (section 2.7): "Another VPN is on: %@. It can conflict with WGEX. Turn it off, or WGEX may lose its connection." / for the official app: "WireGuard turned a tunnel on again (%@). Turn it off, and turn off On-Demand, or WGEX may lose its connection." Buttons "Check Again", "Dismiss".
+**Watcher warning** (section 2.7): "WireGuard turned a tunnel on again (%@). Turn it off, and turn off On-Demand, or WGEX may lose its connection." / "On-Demand is on again in WireGuard for %@. It can turn a tunnel on and conflict with WGEX. Turn On-Demand off in the WireGuard app." / "Another VPN is on: %@. Two VPNs fight over routes, so traffic can go the wrong way or WGEX can lose its connection. Turn it off in its own app, or disconnect WGEX." Buttons "Check Again" and "Dismiss"; the menu shows a row ("WireGuard is on again" or "Another VPN is on").
 
 ### 2.7 Keep watching
 
-App-side, event-driven only (matches "UI never polls on timers while invisible"): an `SCDynamicStore` session on the keys in 2.1; on any event, debounce 1 s, run one scan, compare `otherActiveVPNs` and the official verdict with the last result, and notify only on a transition into a worse state (honouring the existing Mac `notifications` global setting, default on). The scan runs only while the app is running; while it is quit, the daemon's refusal (4.5) is the backstop and surfaces as the failure cause "another VPN is active". An always-on watcher inside the daemon would need `scutil --nc` as root and is not recommended.
+App-side and event-driven (matches "UI never polls on timers while invisible"): one scan at app start, one when the menu opens, and one each time the running tunnel reports a network change or a wake (the engine's own reassertion status, `watchTrigger`; WGEX adds no monitor of its own, and no `SCDynamicStore` session). While setup is open it uses its own check instead. A new look replaces an older one; a slower older look never wins. The warning appears only while a WGEX tunnel is running, starting or set to start by itself (at login, before login, or On-Demand), and shows in the main window and the menu. Dismissing hides that exact warning; a different one (other tunnels, or On-Demand turning into a running tunnel) shows again, and a look that could not be made does not reset a dismissal. There is no debounce, no system notification and no use of the Mac `notifications` setting. While the app is quit, the daemon's refusal (4.5) is the backstop and surfaces as the failure cause. An always-on watcher inside the daemon would need `scutil --nc` as root and is not recommended.
 
 ## 3. iOS and iPadOS
 
@@ -173,24 +174,23 @@ App-side, event-driven only (matches "UI never polls on timers while invisible")
 
 ### 3.2 The double-check is heuristic plus user confirmation
 
-1. The step shows two native `Toggle`s, both off: "I turned off the tunnel in the WireGuard app" and "I turned off Connect On Demand for it". "Continue" needs both.
-2. Beside them WGEX runs the interface heuristic, on view appearance, on `NWPathMonitor` updates and on "Check Again". If a VPN-like interface other than WGEX's own is up, "Continue" is disabled and the copy below is shown; the user is never told the heuristic proves On-Demand is off.
-3. There is no scan for On-Demand on iOS. The only thing WGEX can say is where the user finds it: Settings, General, VPN & Device Management, VPN, the (i) next to the WireGuard configuration, "Connect On Demand" (recalled; verify on a device).
+1. The step shows two native `Toggle`s, both off: "I turned off every tunnel in the WireGuard app" and "I turned off On-Demand for each tunnel". "Continue" needs both.
+2. Beside them WGEX runs the interface heuristic (`IOSVPNHint`: an interface named `utun`, `ipsec` or `ppp`, or a path that uses an "other" interface), on view appearance, on `NWPathMonitor` updates and on "Check Again". A hit shows "A VPN may be on. This is only a hint, and it can be wrong. If you just turned WireGuard off, wait a moment and choose Check Again." **It never disables Continue** (`IOSVPNHint.canContinue` ignores the hint, because the heuristic is wrong in both directions); only the two toggles gate it. The user is never told the heuristic proves On-Demand is off.
+3. There is no scan for On-Demand on iOS, and the step does not say where to find the setting in Settings (the design proposed the path; it is not in the copy).
 4. The WireGuard iOS app has no URL scheme WGEX may rely on (recalled), so there is no "Open WireGuard" button; the copy tells the user to switch apps.
 
 Copy, iOS:
 
-- Heading: "Turn off the WireGuard app"
-- Body: "WGEX can't switch off another app's VPN. Open the WireGuard app, turn off every tunnel that is on, and turn off Connect On Demand. Then confirm below."
-- Toggles: "I turned off the tunnel in the WireGuard app" / "I turned off Connect On Demand for it"
-- Heuristic hit: "A VPN seems to be on. If you just turned WireGuard off, wait a moment and choose Check Again."
-- Heuristic clear: no message (absence is not evidence).
-- Step 1 import copy is the Mac copy with "Choose Files" and Files-app wording: "Choose the .conf files or the zip you exported from WireGuard. In WireGuard, open Settings and choose Export zip archive, then save it to Files." (the label is verified in source as `settingsExportZipButtonTitle`; the English text itself is recalled.)
+- Heading: "Turn off WireGuard"
+- Body: "iOS keeps one VPN active, and WGEX can't see or control another app's VPN. Connecting WGEX switches the other VPN off. Open the WireGuard app, turn off each tunnel, and turn off On-Demand for each tunnel, or WireGuard may take over again."
+- Step 1 heading "Bring your WireGuard tunnels", body "In the WireGuard app, choose Settings, then Export Tunnels to Zip, and save the zip to Files. Then choose it here. You can also pick .conf files, scan a QR code or paste a configuration. Tunnels are only added. Nothing connects yet." Buttons: Choose Files, scan a QR code, paste a configuration, Skip. (The export label is recalled; verify on a device.)
 
 ### 3.3 Other iOS differences
 
-- **Kill-switch switch** maps to the per-tunnel `includeAllNetworks` ("Force all traffic", ADR-009), default off; it is not the separate always-on lockdown option. Turning it on must show the existing consent sheet (App Store lockout, CarPlay and hotspot, real-IP leak during updates) before the choice is stored; the one-switch onboarding does not bypass it. As on the Mac the setting is **applied after the self-test passes**, because a failing test with `includeAllNetworks` armed would itself black-hole the device.
-- **Export file**: "Move the export file to the Trash" becomes "Delete the export file" and is best effort (`FileManager.trashItem` on the security-scoped URL; if the provider refuses, "WGEX couldn't delete the file. Delete it in the Files app.").
+- **Kill-switch switch** maps to the per-tunnel `includeAllNetworks` ("Force all traffic", ADR-009), default off; it is not the separate always-on lockdown option. The step's warning reads "This blocks the local network too: printers, AirPlay, CarPlay and other local devices stop working while the tunnel is on." The design wanted the existing consent sheet (App Store lockout, CarPlay and hotspot, real-IP leak during updates) shown before the choice is stored; the step shows the one warning above and no consent sheet (a finding, see WORKER-NOTES.md). As on the Mac the setting is **applied per tunnel after that tunnel's first self-test passes**, because a failing test with `includeAllNetworks` armed would itself black-hole the device. It takes effect the next time the tunnel starts.
+- **Export file**: there is no offer to delete the export file on iPhone and iPad and no `trashItem` call. The "WGEX is connected" alert after the first pass says "Also delete the exported zip in Files, because it contains your private keys. WGEX can't undo this for you." and gives the three steps back to WireGuard.
+- **Run state**: Finish Later, Stop Migration (with a confirmation: "Tunnels you already added stay in WGEX. Nothing is changed in the WireGuard app.") and "Finish setting up" work as on the Mac (section 1 item 7). A stopped run is over and its tunnels are ordinary ones.
+- **Watching**: there is no scan. For any WGEX tunnel (not only imported ones), a banner "Another VPN took over" ("Turn WGEX Back On", which switches the other VPN off) appears when iOS switched WGEX's configuration off for another VPN, or when WGEX's tunnel is off and the interface hint sees another VPN (worded as a hint).
 - **Self-test**: see 4.6; no daemon exists on iOS.
 
 ## 4. The self-test
@@ -205,7 +205,7 @@ All in `Packages/WGEXBackendMac/Sources/WGEXDaemonCore/Controller/TunnelControll
 - An unconfirmed trial that survives a daemon restart or reboot is rolled back at startup (`reconcileCutoverAtStartup`). This is the safety net if the app dies mid-test: **the self-test needs no app-side timer to be safe.**
 - CLI twin: `wgex cutover start <profile UUID> --confirm-within <60s..60m>`, `confirm`, `abort`, `status`.
 
-The self-test is the onboarding's use of that machinery: `startCutover(confirmWithin: 180)` (120 s test budget + 60 s slack, so a slow last check is not rolled back by the trial timer first), `confirmCutover` on pass, `abortCutover(onlyTrial: id)` on fail or "Cancel Test". The profile used is the first imported one the user selects (default: the first in the list).
+The self-test is the migration's use of that machinery, in `DaemonClient.firstConnectWithSelfTest`: `startCutover(confirmWithin: budget + 60)` (120 s test budget + 60 s slack, so a slow last check is not rolled back by the trial timer first), then the test request bound to that trial, then `confirmCutover` on pass (a busy refusal is retried while the trial lasts) or the trial ended on fail. There is no "Cancel Test" button. The tunnel under test is the migrated tunnel the person just connected, not one chosen in the setup steps: the app first stops that tunnel (`MacFirstConnectSelfTest`), because the daemon arms a trial only for a tunnel it starts itself.
 
 ### 4.2 What is new
 
@@ -219,50 +219,45 @@ The existing trial confirms only on a human's word. Three checks are new and bel
 
 Lead decision (owner question 7 closed): the probe is handshake, then the DNS query, then the HTTPS HEAD. **Gap to confirm:** for a split tunnel the resolved address is usually outside `AllowedIPs`, so a socket bound to the tunnel interface would be dropped by the engine and the HEAD would fail through no fault of the tunnel. Proposed rule: if no resolved address is inside `AllowedIPs`, the HEAD is "not applicable (split tunnel)" and the fallback is a TCP connect to the DNS server's port 53 (or the first tunnelled address) with `rxBytes` growth. The UI shows which evidence was used.
 
-The three checks run in order, retrying every 5 s until 120 s elapse; one pass of all three, in one trial, is success. A new daemon request is the integration point. The XPC protocol version is an exact match (ADR-030) and the lead accepts the bump, because the app and daemon ship in one bundle. Not implemented in this spike. Proposed shape, following the existing `RequestKind` style:
+The three checks run in order, retrying every 5 s until 120 s elapse; one pass of all three, in one trial, is success. The integration point is the daemon request `Request.runSelfTest(deadlineSeconds:)` (clamped to 10...300 s by the client), a new `RequestKind`. The protocol version is an exact match (ADR-030) and the app and daemon ship in one bundle. As built (`Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/SelfTest.swift`):
 
 ```swift
-// new RequestKind case: .runSelfTest (a trial-scoped request like .confirmCutover / .abortCutover)
-struct SelfTestRequest: Codable, Sendable {
-    var trial: UUID                 // the armed cutover trial; mismatch => refused, like onlyTrial today
-    var deadlineSeconds: Int        // 120 default, daemon clamps to 10...300
-}
-enum SelfTestStepOutcome: Codable, Sendable {
-    case passed
-    case failed(SelfTestFailure)
-    case notApplicable(SelfTestSkipReason)   // noDNS, splitTunnelNoProbeTarget
-}
-enum SelfTestFailure: String, Codable, Sendable { case noHandshake, dnsNoAnswer, noTraffic, timedOut, tunnelDown }
-struct SelfTestResult: Codable, Sendable {
-    var handshake: SelfTestStepOutcome
-    var dns: SelfTestStepOutcome
-    var traffic: SelfTestStepOutcome
+// Request.runSelfTest(deadlineSeconds: Int). The trial and the tunnel's generation travel in the envelope
+// (onlyCutoverTrial, expectedGeneration); any other trial, or none, is refused with cutoverTrialChanged.
+enum SelfTestStepOutcome { case passed, failed(SelfTestFailure), notApplicable(SelfTestSkipReason) }
+enum SelfTestFailure { case noHandshake, dnsNoAnswer, noTraffic, timedOut, tunnelDown }
+enum SelfTestSkipReason { case noDNS, splitTunnel, noUsableAddress, notNeeded, notAttempted }
+struct SelfTestResult {
+    var handshake, dns, traffic, fallback: SelfTestStepOutcome   // fallback is the split-tunnel / no-DNS evidence
     var elapsedSeconds: Int
+    var disconnected: Bool                                       // the daemon rolled the trial back because the test failed
 }
-// reply: .selfTestResult(SelfTestResult); sent once at pass, fail or deadline. Progress comes from existing status polling.
+// reply: .selfTestResult(SelfTestResult), once, at pass, fail or deadline.
 ```
 
-The request is accepted only from the peer that holds the trial (same check as `confirmCutover`). Passing means no step is `failed` and the handshake step is `passed`; the app then calls `confirmCutover` and applies the kill-switch choice (4.4).
+The request is accepted only from the peer that holds the trial. Passing (`SelfTestResult.passed`) means the handshake passed, no step failed, and the HEAD passed or, for a split tunnel or a tunnel with no usable DNS, the fallback passed: a TCP connect to the DNS server's port 53 (a reset counts as an answer) and growth of the received-bytes counter since the first handshake, with one datagram sent into the tunnel when there is no DNS server (weak evidence). A step is skipped, never failed, when in doubt. The app then calls `confirmCutover` and applies the kill-switch choice (4.4).
 
 ### 4.3 Fail path
 
-On fail, timeout, Cancel Test or a refused start: `abortCutover(onlyTrial:)` (or the rollback `startFailed` already performed), then the failure copy in 2.6, which tells the user to switch WireGuard back on. WGEX does not itself touch the other app, so this is the only possible instruction. The profile and its imported tunnels stay in WGEX so the user can retry after fixing the cause.
+On fail, timeout or a refused start: the daemon rolls the trial back (a failed test ends only its own trial, as an abort; or the rollback `startFailed` already performed), then the failure copy in 2.6, which tells the user to switch WireGuard back on. WGEX does not itself touch the other app, so this is the only possible instruction. The profile and its imported tunnels stay in WGEX so the user can retry after fixing the cause.
 
 ### 4.4 Kill switch ordering
 
-The per-tunnel kill switch (pf on the Mac) is not Lockdown, and always-on lockdown is a separate advanced option that onboarding does not touch. The ordering still holds: blocking armed during the test would cut off a tunnel that has not yet proved itself, and the existing `armCutover` refuses to start a trial while blocking state (today `settings.lockdown`) is on; rollback clears it. So the onboarding stores the user's choice; after the self-test passes and `confirmCutover` succeeds the app applies it through the request `p1-killswitch` defines (today the global-settings request is the only one; this design does not choose its name). If that call fails the user is told "The test passed, but WGEX couldn't turn on blocking. You can turn it on in Settings." and the tunnel stays up.
+The per-tunnel kill switch (pf on the Mac) is not Lockdown, and always-on lockdown is a separate advanced option that onboarding does not touch. The ordering still holds: blocking armed during the test would cut off a tunnel that has not yet proved itself, and the existing `armCutover` refuses to start a trial while blocking state (today `settings.lockdown`) is on; rollback clears it. So setup's Done stores the user's choice per imported tunnel (`killSwitchPending`) and the tunnel's first connection (`firstConnectIDs`). After the self-test passes and `confirmCutover` succeeds, the app saves the kill switch on that tunnel through the ordinary protection save (`saveProtection`, which restarts a running tunnel in place); it never saves one on a tunnel that has not connected, nor on one the migration did not import, nor while an editor is open on that tunnel. A save that fails is not retried until the next launch. If it fails the user is told "WGEX couldn't turn on blocking. You can turn it on in Settings." and the tunnel stays up. When no real test is available (no daemon), the tunnel's own handshake after its connection began stands in for the test.
 
 ### 4.5 Foreign-route refusal
 
-`RouteTable.installRoute` refuses any pre-existing route it does not own with `DaemonFailure` `.foreignRoute` (only WGEX's own leaked canary is replaced). If the official tunnel is still up (or comes back by On-Demand) when WGEX connects, the start fails; `armCutover` then rolls back with `startFailed`. The onboarding maps that failure to the cause "another VPN is active on this Mac", not to a generic error. This is the daemon-side backstop for everything the app-side detector missed, and it works without `scutil`. It is not a substitute for the double-check, because it only fires when WGEX's routes collide with a foreign one: a split-tunnel official configuration may not collide at all (unmeasured).
+`RouteTable.installRoute` refuses any pre-existing route it does not own with `DaemonFailure` `.foreignRoute` (only WGEX's own leaked canary is replaced). If the official tunnel is still up (or comes back by On-Demand) when WGEX connects, the start fails; `armCutover` then rolls back with `startFailed`. The design wanted the onboarding to map that failure to the cause "another VPN is active on this Mac". It does not: the refusal reaches the person as an interrupted test with the daemon's ordinary error title (see WORKER-NOTES.md, findings). This is the daemon-side backstop for everything the app-side detector missed, and it works without `scutil`. It is not a substitute for the double-check, because it only fires when WGEX's routes collide with a foreign one: a split-tunnel official configuration may not collide at all (unmeasured).
 
 ### 4.6 iOS self-test
 
-iOS has no daemon and no trial machinery (`cutover` appears nowhere under `Packages/WGEXBackendNE`). Recommendation, to be built when wiring:
+iOS has no daemon and no trial machinery (`cutover` appears nowhere under `Packages/WGEXBackendNE`). As built, the test runs **in the app**, not in the provider (`AppModel+SelfTest.swift`, `IOSSelfTestRunner`):
 
-- The provider (outlives the app) runs the same three checks through its own interface (the engine's utun), with its own 120 s deadline. On fail it calls `cancelTunnelWithError`.
-- WGEX's own On-Demand rules and `includeAllNetworks` stay **disarmed during the test** and are saved to its manager only after a pass; so a fail needs no blocks removed. If the app is killed mid-test, the next launch finds an unconfirmed marker in its shared container and calls `stopVPNTunnel`, removes any armed rule and reports the failure.
-- "Removes its blocks" on iOS therefore means: stop WGEX's tunnel, ensure its own On-Demand is off, `includeAllNetworks` false. It never touches the official app.
+- It starts when an imported tunnel connects for the first time (`IOSMigrationProgress.selfTestDue`). Handshake and received bytes come from the provider through its statistics message; the DNS query and the HTTPS HEAD are the app's probes with a 120 s budget. The screen "Testing your connection" shows three rows (handshake, DNS lookup through the tunnel, secure web request through the tunnel) and a fourth, "Data received from the server", only when the web request was skipped for a split tunnel. The app must stay open: the test pauses in the background and starts again when the person returns.
+- On fail the app stops WGEX's tunnel (`backend.stop`) and shows "The test failed: %@." with whether it disconnected and the three steps back to WireGuard. A test the person ended by turning the tunnel off is not a failure. The provider does not call `cancelTunnelWithError`.
+- The kill switch is saved only after a recorded pass (`selfTestPassed`), per tunnel, and takes effect at the next start. The tunnel is not started with WGEX's own On-Demand or `includeAllNetworks` disarmed for the test; it simply has not been given the kill switch yet. A failed or interrupted test leaves the tunnel due, so the next connection tests it again.
+- No unconfirmed marker is kept in a shared container, and the next launch does not call `stopVPNTunnel` for an unfinished test: an interrupted test is simply run again on the next connection.
+- Stopping WGEX's tunnel never touches the official app.
 
 ## 5. The official WireGuard export zip
 
@@ -289,19 +284,19 @@ Source: wireguard-apple the files ZipExporter.swift, ZipArchive.swift and ZipImp
 | Detect (Mac) | list has unknown lines | `unverified` |
 | Detect (Mac) | user's NE configs belong to another account | cannot be seen; copy says "in your account" |
 | Detect (iOS) | any | heuristic only, user toggles gate |
-| Test | start refused (`slotRefused`: another trial, lockdown, unregister lease) | "WGEX is busy with another change. Finish or end it, then try again." |
-| Test | foreign route | cause "another VPN is active on this Mac" |
-| Test | app quits or crashes mid-test | daemon rolls back at the awake deadline or at restart; next launch shows the failure copy |
+| Test | start refused (`slotRefused`: another trial, lockdown, unregister lease) | the test is reported as interrupted with the daemon's ordinary error title; nothing is applied |
+| Test | foreign route | the start fails and the trial rolls back; reported as an interrupted test, not as "another VPN is active on this Mac" |
+| Test | app quits or crashes mid-test | daemon rolls back at the awake deadline or at restart; the tunnel is due its first connection again, so the next connection is tested again |
 | Test | Mac sleeps mid-test | the trial deadline is on the awake clock; the test budget runs on the continuous clock, the clock the client's own wait uses, so a long sleep ends the test (and the request) instead of leaving the daemon testing for nobody; a failed or unfinished test rolls the trial back, and a pass whose confirm never arrived rolls back at the trial deadline |
 | Test | reassert (endpoint rotation, path change, wake) or captive window mid-test | the same tunnel: the test goes on and a late handshake still passes; a failed counter read skips that pass |
 | Test | rollback incomplete | `cutoverRollbackFailures` shown; End Trial / `wgex cutover abort` |
-| After | kill-switch apply fails | tunnel stays up; Settings pointer (4.4) |
-| After | Trash move fails | "WGEX couldn't move the file to the Trash. It contains your private keys, so please delete it yourself." |
+| After | kill-switch apply fails | tunnel stays up; "WGEX couldn't turn on blocking. You can turn it on in Settings." (4.4) |
+| After | Trash move fails (Mac only) | "The file could not be moved to the Trash. It still holds private keys in plain text." The offer stays so it can be retried or kept; a file that changed since WGEX read it is not moved |
 | Watch | another VPN appears | warning (2.6), no automatic action |
 
-## 7. Not in this spike
+## 7. Where the pieces live
 
-No UI, no daemon request, no XPC change, no `Package.swift` change, no strings added to `MacStrings`, no ADR. The prototype is pure parsing and classification in `WGEXCore` (Foundation only, so it also compiles for iOS and tvOS, where it is unused). WGEXCore is the right home because the types are value types and the parser has no dependency; a new package would need an ADR for the dependency table in `docs/architecture.md`.
+The detector, parser and scanner types are pure parsing and classification in `WGEXCore` (`Migration`, Foundation only, so it also compiles for iOS and tvOS, where it is unused) and in `WGEXUI` (`Screens/Mac/Migration`, `ScutilNCScanner`). The Mac app supplies the `scutil` runner and the daemon-backed self-test (`Apps/WGEXMac/MacAppModel+Migration.swift`, `MacSelfTestClient.swift`, `MacFirstConnectSelfTest.swift`); the run record is `MacMigrationRecord` in the preferences. iPhone and iPad keep their run in `IOSMigrationProgress`. Strings: `MigrationCopy` (Mac) and `PlatformStrings+Migration` / `+SelfTest` (iPhone and iPad). No ADR was needed: no new package.
 
 ## 8. Open verification items (gate wiring)
 
@@ -312,9 +307,9 @@ No UI, no daemon request, no XPC change, no `Package.swift` change, no strings a
 5. Measure whether deleting the official app first leaves its VPN entries.
 6. iOS: measure the interface heuristic on a clean device and with WireGuard on.
 7. ~~Real-traffic probe~~ **Decided:** handshake, DNS query through the tunnel's DNS, HTTPS HEAD to `captive.apple.com`; skip DNS when there is none. Open: the split-tunnel gap in 4.2.
-8. ~~Meaning of "kill switch"~~ **Decided:** per-tunnel kill switch (pf on the Mac, `includeAllNetworks` on iOS), not Lockdown; always-on lockdown is separate, off by default (8a). Implemented on `p1-killswitch`, not here.
+8. ~~Meaning of "kill switch"~~ **Decided:** per-tunnel kill switch (pf on the Mac, `includeAllNetworks` on iOS), not Lockdown; always-on lockdown is separate, off by default (8a). Implemented (sections 4.4 and 3.3).
 9. Per-user visibility of NE configurations under fast user switching.
-10. IPv6 policy for IPv4-only official exports: owner decision 6a, preselect "block IPv6" (2.6). Not yet in any UI.
+10. ~~IPv6 policy for IPv4-only official exports~~ **Done:** owner decision 6a, "block IPv6" is preselected in the review (2.6, `ImportReviewModel`).
 11. Self-test probes (lab, not unit-testable): whether `NWPathMonitor(requiredInterfaceType: .other)` lists the utun by index (if it does not, every test fails and rolls its trial back); whether `preferNoProxies` is honoured for the HEAD with a system proxy configured (the HEAD must not leave over the underlay); whether a pf local-port exclusion that covers the ephemeral port range (`PacketFilterRenderer.swift:606-609`) sends a utun-bound probe out of the physical interface.
 12. Self-test no-DNS evidence: whether the peer's passive keepalive answers the one datagram within the retry window on a real server (the evidence is weak by design; idle split tunnels without DNS may still fail it).
 

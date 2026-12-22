@@ -12,6 +12,9 @@
 #   - Swift 6 mode with the four upcoming features; MainActor default
 #     isolation only in WGEXUI and WGEXUITesting; strict memory safety in
 #     the WGEXEngine package;
+#   - every Swift file of every target (sources and tests) imports only own modules (this repository's package
+#     products and targets) that the target lists directly in its manifest; a test target's dependencies do not
+#     cover the source target it tests, and transitive dependencies do not count;
 #   - SMAppService appears in code only in WGEXDaemonClient's
 #     ServiceController.swift (P0-18 host guard); comments are ignored.
 # Usage: check-package-deps.sh [packages-dir]
@@ -193,6 +196,7 @@ STRICT_MEMORY_PACKAGES = {"WGEXEngine"}
 CORE_IMPORTS = {"Foundation", "CryptoKit", "Network", "Synchronization"}
 UPCOMING = {"NonisolatedNonsendingByDefault", "InferIsolatedConformances", "MemberImportVisibility", "ExistentialAny"}
 PLATFORMS = [("macos", "26.0"), ("ios", "27.0"), ("tvos", "27.0")]
+BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?([A-Za-z_][\w]*)", re.M)
 
 violations = []
@@ -270,6 +274,30 @@ def check_imports(where, name, directory):
                 fail(where, f"WGEXCore imports {', '.join(extra)} ({relative}); allowed: {', '.join(sorted(allowed))}")
 
 
+def check_declared_imports(where, name, directory, declared, own_modules):
+    """A target may import only own modules it lists as direct dependencies (a test target's list is its own)."""
+    for path in sorted(swift_files(directory)):
+        with open(path, encoding="utf-8") as handle:
+            text = BLOCK_COMMENT.sub("", handle.read())
+        undeclared = sorted((set(IMPORT.findall(text)) & own_modules) - declared - {name})
+        if undeclared:
+            fail(where, f"{os.path.relpath(path, directory)} imports {', '.join(undeclared)}, which the target does not list as a dependency")
+
+
+def load_manifest(index):
+    if not os.path.exists(os.path.join(work, f"{index}.ok")):
+        return None
+    with open(os.path.join(work, f"{index}.json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+# Own modules: every product and target of every manifest in this run, plus the table's names.
+OWN_MODULES = set(TABLE) | set(BINARY_TARGETS)
+for index in range(count):
+    loaded = load_manifest(index)
+    if loaded:
+        OWN_MODULES |= {t["name"] for t in loaded["targets"]} | {p["name"] for p in loaded["products"]}
+
 seen_packages = set()
 for index in range(count):
     with open(os.path.join(work, f"{index}.dir"), encoding="utf-8") as handle:
@@ -308,6 +336,8 @@ for index in range(count):
         directory = target_dir(package_dir, target)
         has_swift = any(True for _ in swift_files(directory))
         check_settings(where, package, target, has_swift)
+        declared = {next(iter(d.values()))[0] for d in target.get("dependencies", [])}
+        check_declared_imports(where, name, directory, declared, OWN_MODULES)
         if target["type"] == "test":
             continue
         if target["type"] != "regular" or name not in expected_targets:
