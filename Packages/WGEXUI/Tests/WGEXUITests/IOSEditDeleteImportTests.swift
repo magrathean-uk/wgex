@@ -45,6 +45,19 @@ private struct IOSEditDeleteImportTests {
     }
 
     @Test
+    func `a draft the save would refuse is not valid, so Save stays disabled for it`() {
+        var draft = IOSProtectionDraft(profile: profile("A"))
+        #expect(draft.isValid)
+        // Split DNS with an empty field, and with a domain that is not one.
+        draft.dnsPolicy = .split([])
+        #expect(!draft.isValid)
+        draft.splitText = "not a domain"
+        #expect(!draft.isValid)
+        draft.splitText = "corp.example"
+        #expect(draft.isValid)
+    }
+
+    @Test
     func `reverting a draft restores its tunnel's saved policy and leaves another draft alone`() {
         var other = ProtectionPolicy(ipv6Policy: .tunnel)
         other.dnsPolicy = .systemDefault

@@ -50,6 +50,26 @@ private struct IOSTunnelPageTests {
         )
     }
 
+    @Test func `a saved change the running session has not taken is shown as pending on both protection rows`() throws {
+        let profile = try home()
+        var saved = ProtectionPolicy(ipv6Policy: .tunnel)
+        // Force all traffic on blocks the local network whatever it was set to.
+        saved.ios.includeAllNetworks = true
+        func shown(pending: Bool, policy: ProtectionPolicy) -> IOSTunnelPagePresentation {
+            IOSTunnelPagePresentation(
+                profile: profile, status: active(), activeProfileID: profile.id, userInitiated: true, statistics: nil,
+                protection: policy, device: .iPhone, now: now, restartPending: pending,
+            )
+        }
+        let waiting = shown(pending: true, policy: saved)
+        #expect(row(waiting, "forceAllTraffic")?.value == PlatformStrings.forceAllOnAfterRestart)
+        #expect(row(waiting, "localNetwork")?.value == PlatformStrings.localNetworkNotAllowedAfterRestart)
+        #expect(row(shown(pending: true, policy: ProtectionPolicy(ipv6Policy: .tunnel)), "localNetwork")?.value
+            == PlatformStrings.localNetworkAllowedAfterRestart)
+        // Nothing waits: the rows say what is in force.
+        #expect(row(shown(pending: false, policy: saved), "localNetwork")?.value == MacStrings.localNetworkNotAllowed)
+    }
+
     private func row(_ page: IOSTunnelPagePresentation, _ id: String) -> TunnelPageRow? {
         page.groups.flatMap(\.rows).first { $0.id == id }
     }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
+// swiftformat:disable redundantInternal
 
 // Adapted from firezone swift/apple FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift at
 // 229ac31b37b5fbde2961e7f87df8181abd7fd46f, Apache-2.0
@@ -11,13 +12,13 @@ import WGEXCore
 /// is reported against its own profile id, and a switch moves the report to the manager coming up.
 public actor NEManagerClient: TunnelBackend {
     public nonisolated let capabilities: BackendCapabilities = [.onDemand, .allowLAN, .transportSwitching]
-    private let system: any VPNManagerSystem
+    internal let system: any VPNManagerSystem
     private let platform: ProfilePlatform
     private let identifiers: BuildIdentifiers
     private let purge: @Sendable (UUID) async throws -> Void
-    private let providerMessageTimeout: Duration
+    internal let providerMessageTimeout: Duration
     private let restartConfirmationTimeout: Duration
-    private let sleep: @Sendable (Duration) async throws -> Void
+    internal let sleep: @Sendable (Duration) async throws -> Void
     private nonisolated let hub = StatusHub()
     private var records: [VPNManagerRecord]?
     private var busy = false
@@ -25,7 +26,7 @@ public actor NEManagerClient: TunnelBackend {
     private var intent: UInt64 = 0
     private var generation = Generation.initial
     /// The manager whose status is reported.
-    private var focus: UUID?
+    internal var focus: UUID?
     /// Latest status per manager from the system's events.
     private var statuses: [UUID: VPNStatus] = [:]
     /// Profile id per manager, kept across reloads so a status always names its profile.
@@ -38,10 +39,10 @@ public actor NEManagerClient: TunnelBackend {
     private var unapplied: [UUID: VPNManagerRecord] = [:]
     /// The manager whose statistics subscription may be active: set once the request is handed to the system, cleared only
     /// once an unsubscribe has followed it, so no subscription the provider took or may still take is ever left untracked.
-    private var statisticsSubscription: UUID?
+    internal var statisticsSubscription: UUID?
     /// Statistics requests run one at a time, in arrival order, apart from the preferences gate.
-    private var statisticsBusy = false
-    private var statisticsWaiters: [CheckedContinuation<Void, Never>] = []
+    internal var statisticsBusy = false
+    internal var statisticsWaiters: [CheckedContinuation<Void, Never>] = []
     /// Advanced by every start, stop and remove as it arrives. An install belongs to the operation current when it
     /// arrived; a later start, stop or remove supersedes it.
     private var operation: UInt64 = 0
@@ -99,6 +100,15 @@ public actor NEManagerClient: TunnelBackend {
     /// within the restart's bound (`restartConfirmationTimeout`; no timer ever ends it in success); and the save's or the provider's own
     /// error otherwise.
     public func install(_ profile: TunnelProfile) async throws(TunnelError) {
+        _ = try await installProfile(profile)
+    }
+
+    /// `install`, also saying whether the tunnel was left running a session older than the saved protection flags: the system
+    /// had it coming up or going down (not idle, not connected), so it was not restarted; the session is recorded as older, as
+    /// `saveConfiguration` records it, and a later `install` that finds it connected restarts it. The caller marks it pending.
+    /// The decision is taken on the status the reload inside the gate has just read, never on the event-fed status.
+    @discardableResult
+    public func installProfile(_ profile: TunnelProfile) async throws(TunnelError) -> Bool {
         let arrival = operation
         await acquire()
         defer { release() }
@@ -106,7 +116,7 @@ public actor NEManagerClient: TunnelBackend {
             guard !profile.validate().contains(where: { $0.severity == .error }) else {
                 throw TunnelError.invalidConfiguration(.invalidProfile)
             }
-            try await loadIfNeeded()
+            try await loadIfNeeded(reloading: true)
             let configuration = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: identifiers)
             let old = find(profile.id)
             // Installing never changes which configuration is enabled: iOS enables one VPN configuration at a time, across apps,
@@ -117,22 +127,85 @@ public actor NEManagerClient: TunnelBackend {
             desired.isOnDemandEnabled = old?.isOnDemandEnabled ?? false
             desired.profileRevision = Self.profileRevision(profile)
             try await write(desired)
-            if let old, Self.isRunning(statuses[old.id] ?? old.status) {
-                // The saved record says what the tunnel should run, not what it runs: a change saved by an install whose
-                // apply failed is compared against what the tunnel took last, so the retry applies it again.
-                let running = unapplied[old.id] ?? old
-                unapplied[old.id] = running
-                try await apply(desired, over: running, operation: arrival)
-                unapplied[old.id] = nil
+            guard let old, Self.isUp(old.status) else { return false }
+            // The saved record says what the tunnel should run, not what it runs: a change saved by an install whose
+            // apply failed is compared against what the tunnel took last, so the retry applies it again.
+            let running = unapplied[old.id] ?? old
+            unapplied[old.id] = running
+            guard Self.isRunning(old.status) else {
+                return Self.needsNewSession(running, desired)
             }
+            try await apply(desired, over: running, operation: arrival)
+            unapplied[old.id] = nil
+            return false
         } catch { throw Self.map(error) }
+    }
+
+    /// Saves the tunnel's configuration from its profile now and does nothing else: no start, stop, reload or restart, and no
+    /// change to whether the manager is enabled or armed for on-demand, which stay as the system has them. The manager must
+    /// exist (a configuration is never created here). Returns whether the tunnel was in any state other than idle when it was
+    /// written: that session read the older configuration, and a later `install` still restarts it for what it did not take.
+    /// Validated as `install` is; a refused permission prompt is `.permissionDenied`.
+    @discardableResult
+    public func saveConfiguration(_ profile: TunnelProfile) async throws(TunnelError) -> Bool {
+        await acquire()
+        defer { release() }
+        do {
+            guard !profile.validate().contains(where: { $0.severity == .error }) else {
+                throw TunnelError.invalidConfiguration(.invalidProfile)
+            }
+            try await loadIfNeeded(reloading: true)
+            guard let old = find(profile.id) else { throw TunnelError.profileNotFound(profile.id) }
+            var desired = old
+            desired.configuration = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: identifiers)
+            desired.name = profile.name
+            desired.profileRevision = Self.profileRevision(profile)
+            let live = Self.isUp(old.status)
+            if live {
+                unapplied[old.id] = unapplied[old.id] ?? old
+            }
+            try await write(desired)
+            return live
+        } catch { throw Self.map(error) }
+    }
+
+    /// The configuration the system holds for a tunnel, read fresh; nil when it has none or cannot be read.
+    public func savedConfiguration(_ id: UUID) async -> ProtocolConfiguration? {
+        await acquire()
+        defer { release() }
+        guard await (try? loadIfNeeded(reloading: true)) != nil else { return nil }
+        return find(id)?.configuration
+    }
+
+    /// True when the system has no live connection for the tunnel (or no manager for it); nil when that cannot be read.
+    public func isIdle(_ id: UUID) async -> Bool? {
+        await acquire()
+        defer { release() }
+        guard await (try? loadIfNeeded(reloading: true)) != nil else { return nil }
+        return find(id).map { !Self.isUp($0.status) } ?? true
+    }
+
+    /// What the app's reconcile needs, from ONE gated load: every saved tunnel configuration with whether its tunnel is idle
+    /// (no live connection). nil when the system cannot be read.
+    public func savedTunnels() async -> [SavedTunnel]? {
+        await acquire()
+        defer { release() }
+        guard await (try? loadIfNeeded(reloading: true)) != nil else { return nil }
+        return records?.map {
+            SavedTunnel(profileID: $0.configuration.profileID, configuration: $0.configuration, isIdle: !Self.isUp($0.status))
+        }
+    }
+
+    /// The system's connected date of the tunnel's current connection; nil when it is not connected or unknown.
+    public func connectedDate(of id: UUID) async -> Date? {
+        await system.connectedDate(id)
     }
 
     /// Arms the manager when its saved on-demand rules hold any rule and disarms it otherwise; never starts or stops a tunnel.
     public func followOnDemandRules(_ id: UUID) async throws(TunnelError) {
         await acquire(); defer { release() }
         do {
-            try await loadIfNeeded()
+            try await loadIfNeeded(reloading: true)
             guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
             record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
             // On-demand only fires for the enabled configuration, so arming it enables this one.
@@ -168,100 +241,65 @@ public actor NEManagerClient: TunnelBackend {
         defer { release() }
         do {
             guard revision == intent else { throw TunnelError.cancelled }
-            try await loadIfNeeded()
+            try await loadIfNeeded(reloading: true)
             guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
             record.isEnabled = true; record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
             try await write(record)
             guard revision == intent else { throw TunnelError.cancelled }
             generation = generation.next(); focus = record.id
             publish(.connecting, for: record.id)
-            try await system.start(record.id, transport: transport?.rawValue)
+            do { try await system.start(record.id, transport: transport?.rawValue) }
+            catch {
+                // A refused start brings no status change with it: the report must not stay at "connecting" for a tunnel
+                // that is not coming up.
+                if !VPNManagerRecord.isLive(statuses[record.id] ?? .disconnected) {
+                    publish(.disconnected, for: record.id)
+                }
+                throw error
+            }
         } catch { throw Self.map(error) }
     }
 
     public func stop(_ id: UUID) async throws(TunnelError) {
+        _ = try await stopTunnel(id)
+    }
+
+    /// `stop`, also saying whether on-demand could be turned off first. When the settings cannot be read, the on-demand write
+    /// is skipped and the system is still asked to stop the tunnel (the adapter keeps the last loaded manager); the result is
+    /// then `.onDemandMayRestart`: the saved rules may bring the tunnel back, and the caller should say so.
+    @discardableResult
+    public func stopTunnel(_ id: UUID) async throws(TunnelError) -> StopOutcome {
         intent &+= 1
         supersede()
         let revision = intent
         await acquire()
         defer { release() }
         do {
-            try await loadIfNeeded()
-            guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
-            guard revision == intent else { throw TunnelError.cancelled }
-            record.isOnDemandEnabled = false
-            try await write(record)
-            guard revision == intent else { throw TunnelError.cancelled }
-            // Stopping a profile that is not up never takes the report from the tunnel that is.
-            if focus == nil || focus == record.id || VPNManagerRecord.isLive(statuses[record.id] ?? record.status) {
-                focus = record.id; publish(.disconnecting, for: record.id)
-            }
-            try await system.stop(record.id)
-        } catch { throw Self.map(error) }
-    }
-
-    /// One sample of the reported tunnel: per-peer bytes received and sent and the last handshake.
-    public func statistics() async throws(TunnelError) -> TunnelStatistics {
-        do {
-            guard let focus else { throw TunnelError.backendUnavailable }
-            switch try await awaitReply(send(focus, .statistics)) {
-            case let .statistics(sample): return sample
-            case let .error(error): throw error
-            default: throw TunnelError.backendUnavailable
-            }
-        } catch { throw Self.map(error) }
-    }
-
-    /// Starts the provider's statistics subscription on the reported tunnel. The caller samples with `statistics()` only while it shows
-    /// them and ends with `stopStatistics()`; nothing is polled here. A request whose outcome is unknown (no reply by the deadline,
-    /// cancelled after it was handed over, unreadable reply) is withdrawn: this throws at once, and the unsubscribe follows the request's
-    /// send in the background, so a request that reaches the provider late is still ended after it.
-    public func startStatistics(interval: TimeInterval) async throws(TunnelError) {
-        await acquireStatistics()
-        // A withdrawal takes the gate with it and releases it once its unsubscribe has followed the request.
-        var withdrawing = false
-        defer {
-            if !withdrawing {
-                releaseStatistics()
-            }
-        }
-        do {
-            try Task.checkCancellation()
-            guard let focus else { throw TunnelError.backendUnavailable }
-            if let previous = statisticsSubscription, previous != focus {
-                await unsubscribe(previous)
-            }
-            let kept = statisticsSubscription
-            let exchange = try send(focus, .subscribeStats(interval: interval))
-            statisticsSubscription = focus
-            let reply: ProviderReply
+            var outcome = StopOutcome.stopped
+            var known: VPNManagerRecord?
             do {
-                reply = try await awaitReply(exchange)
+                try await loadIfNeeded(reloading: true)
             } catch {
-                withdrawing = true
-                withdraw(focus, after: exchange.delivery)
-                throw error
+                guard !Self.isCancellation(error) else { throw error }
+                outcome = .onDemandMayRestart
             }
-            switch reply {
-            case .ok: return
-            case let .error(error):
-                // The provider rejected the request and kept whatever subscription it had; a stop still ends that one.
-                statisticsSubscription = kept
-                throw error
-            default:
-                await unsubscribe(focus)
-                throw TunnelError.backendUnavailable
+            if outcome == .stopped {
+                guard let record = find(id) else { throw TunnelError.profileNotFound(id) }
+                known = record
             }
+            guard revision == intent else { throw TunnelError.cancelled }
+            if var record = known {
+                record.isOnDemandEnabled = false
+                try await write(record)
+                guard revision == intent else { throw TunnelError.cancelled }
+            }
+            // Stopping a profile that is not up never takes the report from the tunnel that is.
+            if focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected) {
+                focus = id; publish(.disconnecting, for: id)
+            }
+            try await system.stop(known?.id ?? id)
+            return outcome
         } catch { throw Self.map(error) }
-    }
-
-    /// Ends the subscription `startStatistics` began, after any start or withdrawal still under way. A tunnel that has gone
-    /// away has no subscription left, so an undelivered message is not an error.
-    public func stopStatistics() async {
-        await acquireStatistics()
-        defer { releaseStatistics() }
-        guard let manager = statisticsSubscription else { return }
-        await unsubscribe(manager)
     }
 
     /// Explicit shutdown releases the status observation without a retained actor/task cycle.
@@ -270,76 +308,9 @@ public actor NEManagerClient: TunnelBackend {
     }
 }
 
-/// A provider message handed to the system. `gate` takes the first outcome for the caller; `delivery` is the system's send
-/// itself and ends only when that send has returned or thrown, which can be after the deadline or the caller's cancellation.
-private struct ProviderExchange: Sendable {
-    let gate: SingleResume<Data>
-    let delivery: Task<Void, Never>
-}
-
 private extension NEManagerClient {
-    /// Hands the message to the system at once, unless the caller has already been cancelled.
-    func send(_ id: UUID, _ message: ProviderMessage) throws -> ProviderExchange {
-        try Task.checkCancellation()
-        let data = try ProviderCodec.encode(message)
-        let gate = SingleResume<Data>(), system = system
-        let delivery = Task.detached {
-            do {
-                try await gate.finish(.success(system.sendProviderMessage(id, data: data)))
-            } catch { gate.finish(.failure(error)) }
-        }
-        gate.attach(delivery)
-        return ProviderExchange(gate: gate, delivery: delivery)
-    }
-
-    /// A reply that misses the deadline fails with `.timedOut`; the abandoned send is cancelled and its late result dropped.
-    /// The race is unstructured on purpose: a system that ignores cancellation must not hold the caller past the deadline.
-    func awaitReply(_ exchange: ProviderExchange) async throws -> ProviderReply {
-        let gate = exchange.gate, sleep = sleep, timeout = providerMessageTimeout
-        let data = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
-                gate.install(continuation)
-                gate.attach(Task.detached {
-                    do {
-                        try await sleep(timeout)
-                        gate.finish(.failure(TunnelError.timedOut))
-                    } catch {}
-                })
-            }
-        } onCancel: { gate.finish(.failure(CancellationError())) }
-        return try ProviderCodec.decode(ProviderReply.self, from: data)
-    }
-
-    /// Ends a subscription whose request may still reach the provider, without holding the caller. The subscription stays
-    /// tracked and the statistics gate held until the request's send has ended and an unsubscribe has followed it, so no
-    /// stop or start overtakes the request and a late delivery is always ended after it arrives.
-    func withdraw(_ manager: UUID, after delivery: Task<Void, Never>) {
-        Task { await self.finishWithdrawal(manager, after: delivery) }
-    }
-
-    func finishWithdrawal(_ manager: UUID, after delivery: Task<Void, Never>) async {
-        defer { releaseStatistics() }
-        await delivery.value
-        await unsubscribe(manager)
-    }
-
-    /// Best effort, and sent even when the caller has been cancelled, so a withdrawn subscription is always asked to end.
-    /// Returns once the system's send of it has ended, so no later statistics request reaches the provider ahead of it.
-    func unsubscribe(_ manager: UUID) async {
-        await Task { await self.sendUnsubscribe(manager) }.value
-        if statisticsSubscription == manager {
-            statisticsSubscription = nil
-        }
-    }
-
-    func sendUnsubscribe(_ manager: UUID) async {
-        guard let exchange = try? send(manager, .unsubscribeStats) else { return }
-        _ = try? await awaitReply(exchange)
-        await exchange.delivery.value
-    }
-
     func apply(_ desired: VPNManagerRecord, over old: VPNManagerRecord, operation: UInt64) async throws {
-        if old.configuration.ios != desired.configuration.ios || old.configuration.enforceRoutes != desired.configuration.enforceRoutes {
+        if Self.needsNewSession(old, desired) {
             try await restart(desired, operation: operation)
         } else if old.profileRevision != desired.profileRevision {
             try await reloadTunnel(desired, operation: operation)
@@ -487,8 +458,10 @@ private extension NEManagerClient {
         }
     }
 
-    func loadIfNeeded() async throws {
-        if records == nil {
+    /// `reloading` reads the system's configurations again first: iOS changes them behind the client (another VPN selected in
+    /// Settings, a configuration saved elsewhere), and a write built from an older copy would put that older state back.
+    func loadIfNeeded(reloading: Bool = false) async throws {
+        if records == nil || reloading {
             try await reload()
         }
         if focus == nil, let record = Self.preferred(records ?? []) {
@@ -526,16 +499,19 @@ private extension NEManagerClient {
         for attempt in 0 ... 1 {
             do {
                 try await system.save(desired)
-                try await reload()
-                failedWrite = false
-                return
             } catch {
                 failedWrite = true; records = nil
                 // A refused permission prompt is final: a second save would only ask again.
                 guard attempt == 0, (error as? TunnelError) != .permissionDenied else { throw error }
                 // Never reuse a manager mutated by the failed save. The adapter replaces its objects on load.
                 try await reload()
+                continue
             }
+            // The system accepted the save: it stands whatever the follow-up read does. A failed read only drops the cache,
+            // so the next gated operation reads again.
+            failedWrite = false
+            do { try await reload() } catch { records = nil }
+            return
         }
     }
 
@@ -552,22 +528,6 @@ private extension NEManagerClient {
             busy = false
         } else {
             waiters.removeFirst().resume()
-        }
-    }
-
-    func acquireStatistics() async {
-        if statisticsBusy {
-            await withCheckedContinuation { statisticsWaiters.append($0) }
-        } else {
-            statisticsBusy = true
-        }
-    }
-
-    func releaseStatistics() {
-        if statisticsWaiters.isEmpty {
-            statisticsBusy = false
-        } else {
-            statisticsWaiters.removeFirst().resume()
         }
     }
 }

@@ -29,12 +29,18 @@ private struct LeftoverKeyTests {
         return try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil, manager: manager)
     }
 
+    private struct WipeRefused: Error {}
+
     private func clean(
         _ repository: MobileProfileRepository,
         protectedData: Bool = true,
+        failing: Bool = false,
     ) async -> (MobileProfileRepository.LeftoverKeyCleanup, Int) {
         let wiped = Mutex(0)
-        let result = await repository.removeLeftoverKeys(protectedDataAvailable: protectedData) { wiped.withLock { $0 += 1 } }
+        let result = await repository.removeLeftoverKeys(protectedDataAvailable: protectedData) {
+            wiped.withLock { $0 += 1 }
+            if failing { throw WipeRefused() }
+        }
         return (result, wiped.withLock { $0 })
     }
 
@@ -59,6 +65,46 @@ private struct LeftoverKeyTests {
         let (live, liveWipes) = await clean(repository())
         #expect(live == .notEmpty && liveWipes == 0, "\(live)")
         #expect(keychain.count > 0)
+    }
+
+    @Test
+    func `a store that cannot be read decides nothing, and nothing is deleted`() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await save(via: repository())
+        let items = keychain.count
+        // The store cannot be listed (locked or damaged): it must not be taken for an empty one.
+        let profiles = root.appendingPathComponent("profiles", isDirectory: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: profiles.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: profiles.path) }
+        let (result, wipes) = await clean(repository())
+        #expect(result == .undecided && wipes == 0 && keychain.count == items)
+        // Readable again: the tunnel is there, so the items are kept for good.
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: profiles.path)
+        let (later, laterWipes) = await clean(repository())
+        #expect(later == .notEmpty && laterWipes == 0 && keychain.count == items)
+        #expect(saved.name == "Leftover")
+    }
+
+    @Test
+    func `a document that cannot be read keeps every item`() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let saved = try await save(via: repository())
+        let items = keychain.count
+        try Data("not a profile".utf8).write(to: root.appendingPathComponent("profiles/\(saved.id.uuidString).json"))
+        let reader = repository()
+        _ = await reader.restore(manager: manager)
+        let (result, wipes) = await clean(reader)
+        #expect(result == .notEmpty && wipes == 0 && keychain.count == items)
+    }
+
+    @Test
+    func `a wipe that fails deletes nothing it was not asked to and is tried again`() async {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (failed, attempts) = await clean(repository(), failing: true)
+        #expect(failed == .undecided && attempts == 1)
+        // Undecided leaves the caller's marker unset, so the next launch asks again and this time it goes through.
+        let (retried, retries) = await clean(repository())
+        #expect(retried == .removed && retries == 1)
     }
 
     @Test

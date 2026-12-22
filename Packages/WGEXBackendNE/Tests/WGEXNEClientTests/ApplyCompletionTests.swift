@@ -275,7 +275,7 @@ private struct ApplyCompletionTests {
         try await firstInstall.value
         try await secondInstall.value
         // The first restart's connection completed the first install only; the second reloaded the running tunnel.
-        #expect(await Array(system.calls.dropFirst(3)) == ["stop", "start", "save", "load", "message"])
+        #expect(await Array(system.calls.dropFirst(3)) == ["stop", "start", "load", "save", "load", "message"])
         #expect(await system.messages == [.reload(profileID: second.id)])
         #expect(await system.running[second.id]?.profileRevision == NEManagerClient.profileRevision(second))
         await client.shutdown()

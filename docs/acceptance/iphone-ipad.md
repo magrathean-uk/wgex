@@ -343,7 +343,7 @@ Look for: with on-demand off the tunnel is Inactive and connectivity is normal; 
 4. Repeat from a fresh connection: turn Force all traffic off, Save and restart; connect, turn Force all traffic on while connected, Save, then turn the tunnel off and on from Control Center instead of Settings.
 5. Repeat the first part through the migration's kill switch (A3 step 5) or the first-tunnel offer: leave the kill switch on, let it apply after the first connection and watch the status line "Turning on the kill switch…".
 
-Look for: after the restart from Settings or Control Center the second device is unreachable (the system flag is in force), Safari loads through the tunnel, and WGEX shows Force all traffic on without the "after the tunnel restarts" note. In the migration or offer case WGEX restarts the tunnel itself, shows "Turning on the kill switch…" and then Active, and nothing needs tapping. If the restart fails WGEX says the kill switch will be on the next time it connects.
+Look for: after the restart from Settings or Control Center the second device is unreachable (the system flag is in force), Safari loads through the tunnel, and WGEX shows Force all traffic on without the "after the tunnel restarts" note. In the migration or offer case WGEX restarts the tunnel itself, shows "Turning on the kill switch…" and then Active, and nothing needs tapping. If the restart fails WGEX says so at once, without waiting: when the tunnel is off it says the tunnel is off and the kill switch will be on the next time it connects.
 
 #### C13. First seconds after connect
 
@@ -461,6 +461,56 @@ Look for: record whether the tunnel's resolver or the network's resolver answers
 
 Look for: record the peak memory in each case against the extension's limit of roughly 50 MB, and whether the tunnel ever stops by itself.
 
+#### C25. Kill switch on an on-demand tunnel, with Restart now
+
+**Needs:** wireguard-server, second-device
+
+1. Import the full-tunnel config, give it a Connect On Demand rule (Wi-Fi only) and save. Connect from the app and wait for Active; in Settings > VPN the configuration shows Connect On Demand on.
+2. In Protection turn on "Force all traffic", confirm and Save. The tunnel page and the Protection page must say "On after the tunnel restarts" for Force all traffic and "Not allowed after the tunnel restarts" for the local network, and offer "Restart now".
+3. Tap "Restart now" and wait for Active. Try to reach the second device on your local network and load a page in Safari.
+4. Turn the tunnel off in WGEX, then connect it from Settings > VPN without opening WGEX, and try the second device again.
+
+Look for: after "Restart now" the second device is unreachable and WGEX shows Force all traffic on with no "after the tunnel restarts" note; Settings > VPN still shows Connect On Demand on; the same holds after the start from Settings. Record anything that shows Force all traffic on while the second device is still reachable.
+
+#### C26. Kill switch on a tunnel first started from Settings
+
+**Needs:** wireguard-server, second-device
+
+1. Import the full-tunnel config and do not connect it from WGEX. In Settings > VPN select the WGEX configuration and turn it on; wait for Active.
+2. Open WGEX. In Protection turn on "Force all traffic", confirm and Save, then tap "Restart now" and wait for Active.
+3. Try the second device and Safari. Turn the tunnel off in Settings > VPN and on again without opening WGEX, and try again.
+
+Look for: the same as C25: after the restart and after the start from Settings the local network is unreachable and WGEX shows Force all traffic on without the pending note. Record whether Settings > VPN ever showed the configuration turned off or another VPN selected during this step.
+
+#### C27. Kill switch saved while Connecting
+
+**Needs:** wireguard-server, second-device
+
+1. With the tunnel off, tap the switch in WGEX and, while the status still says Connecting (put the lab peer behind a delay or stop wg0 so the connection takes several seconds), open Protection, turn on "Force all traffic", confirm and Save.
+2. Let the tunnel finish connecting and read the tunnel page and the Protection page. Try the second device.
+3. Tap "Restart now" if offered, wait for Active and try the second device again.
+
+Look for: the pages say "On after the tunnel restarts" for as long as that connection runs, even after it reaches Active, and the second device is reachable until the restart; after "Restart now" it is unreachable and the note is gone. Record whether the second device was reachable or not right after the first connection.
+
+#### C28. Refused VPN permission when saving protection
+
+**Needs:** none
+
+1. With one tunnel saved, open Settings > VPN, choose Delete VPN for the WGEX configuration, and return to WGEX.
+2. Save a change in Protection (for example turn "Allow local network" off). If iOS asks to add the VPN configuration, tap Don't Allow. Read the message WGEX shows and note it exactly.
+3. If you can see the device log (Xcode > Window > Devices and Simulators > Open Console), note the exact error domain and code logged for the refused save. Save again and allow the prompt.
+
+Look for: WGEX says the change was not saved and the permission was refused; iOS asked once; the second save works. Record the exact error domain and code, and whether the same code appears for any failure other than the refusal (a locked device, a full disk); if it does, the message "permission refused" is wrong for that case.
+
+#### C29. Sockets at the first connect
+
+**Needs:** wireguard-server
+
+1. With the tunnel off, connect from WGEX on Wi-Fi. Open the log and read the lines from the first seconds ("Tunnel active", "Path changed", handshake lines).
+2. Repeat on cellular, and once more with Wi-Fi on and cellular off.
+
+Look for: the first handshake completes within a few seconds of Connecting, with no retry about five seconds later (a handshake response lost while the sockets were rebound). Record the time to the first handshake on each network.
+
 ### Part D. Interrupted saves and a locked store
 
 These steps prove that an app killed in the middle of saving or deleting a tunnel comes back consistent, and that a locked device never looks like a fresh install. Use throwaway tunnels from the scratch folder. Save points, in the order a save passes them: `intentWritten` (the intention is journalled), `keysStored` (new Keychain items exist), `documentSaved` (the tunnel document is on disk), `installed` (iOS has the VPN configuration), `committed` (the journal entry is closed), `retired` (replaced Keychain items are deleted). A deletion passes `deletionIntentWritten`, then `retired`. The launch argument makes the app end itself abruptly (no clean-up) right after the named point.
@@ -513,7 +563,7 @@ Look for: one tunnel with the last values that were saved, one VPN configuration
 2. At the iOS prompt to add a VPN configuration tap Don't Allow.
 3. Quit and reopen WGEX twice.
 
-Look for: the app says the tunnel was not saved; no tunnel is listed and Settings > VPN has no WGEX configuration; importing the same file again afterwards works and the tunnel is saved once. Note how many times iOS asked for the permission (it should be once for the one save) and the exact message WGEX showed after you refused; the message should say that the permission was refused, not only that the save failed.
+Look for: the app says the tunnel was not saved; no tunnel is listed and Settings > VPN has no WGEX configuration; importing the same file again afterwards works and the tunnel is saved once. Note how many times iOS asked for the permission (it should be once for the one save), the exact message WGEX showed after you refused and, from the device console, the exact error domain and code; the message should say that the permission was refused, not only that the save failed.
 
 #### D6. Failed install
 

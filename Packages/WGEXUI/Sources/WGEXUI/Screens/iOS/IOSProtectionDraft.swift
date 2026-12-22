@@ -8,6 +8,8 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     public let profileID: UUID
     public let profileName: String
     private let saved: ProtectionPolicy
+    /// The tunnel the policy would be saved on, to judge the draft as the save will.
+    private let base: TunnelProfile
     public private(set) var policy: ProtectionPolicy
     /// The domains field as typed: a trailing comma or space survives until the person finishes.
     public var splitText: String {
@@ -15,7 +17,7 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     }
 
     public init(profile: TunnelProfile) {
-        profileID = profile.id; profileName = profile.name
+        profileID = profile.id; profileName = profile.name; base = profile
         saved = profile.protection; policy = profile.protection
         if case let .split(domains) = profile.protection.dnsPolicy {
             splitText = domains.joined(separator: ", ")
@@ -27,6 +29,17 @@ public struct IOSProtectionDraft: Equatable, Sendable {
     /// The policy as it will be saved: the typed text parsed into domains.
     public var committed: ProtectionPolicy {
         policy
+    }
+
+    /// False while the policy would be refused at save, as an install refuses it (Split DNS with no domains, an invalid
+    /// domain): the Save control is disabled for it. Only errors the saved policy does not already have count.
+    public var isValid: Bool {
+        func errors(_ policy: ProtectionPolicy) -> Set<ConfigDiagnostic.Code> {
+            var profile = base
+            profile.protection = policy
+            return Set(profile.validate().filter { $0.severity == .error }.map(\.code))
+        }
+        return errors(policy).isSubset(of: errors(saved))
     }
 
     public var isDirty: Bool {

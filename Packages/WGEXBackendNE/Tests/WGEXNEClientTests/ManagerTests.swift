@@ -70,6 +70,13 @@ private actor FakeVPNManagerSystem: VPNManagerSystem {
         events
     }
 
+    /// What the system itself reads for the manager from now on, as a load returns it.
+    func setStatus(_ id: UUID, _ status: VPNStatus) {
+        if let index = stored.firstIndex(where: { $0.id == id }) {
+            stored[index].status = status
+        }
+    }
+
     func emit(_ event: VPNStatusEvent) {
         continuation.yield(event)
     }
@@ -218,6 +225,7 @@ private struct ManagerTests {
         try await client.start(profile.id, transport: nil)
         guard case .preparing = await updates.next()?.phase else { Issue.record("Missing preparing"); return }
         let id = try #require(await system.stored.first?.id)
+        await system.setStatus(id, .connected)
         await system.emit(VPNStatusEvent(managerID: id, sequence: 2, status: .connected))
         guard case .active = await updates.next()?.phase else { Issue.record("Missing active"); return }
         profile.protection.ios.includeAllNetworks.toggle()

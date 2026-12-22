@@ -139,15 +139,15 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         let forceAllValue = restartPending
             ? (forceAll ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
             : (forceAll ? MacStrings.killSwitchOn : MacStrings.off)
+        let local = protection.effectiveIOS.excludeLocalNetworks
+        let localValue = restartPending
+            ? (local ? PlatformStrings.localNetworkAllowedAfterRestart : PlatformStrings.localNetworkNotAllowedAfterRestart)
+            : (local ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed)
         return TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
             TunnelPageRow(
                 "forceAllTraffic", PlatformStrings.forceAllTraffic, forceAllValue, link: .protectionPage,
             ),
-            TunnelPageRow(
-                "localNetwork", MacStrings.localNetwork,
-                protection.effectiveIOS.excludeLocalNetworks ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed,
-                link: .protectionPage,
-            ),
+            TunnelPageRow("localNetwork", MacStrings.localNetwork, localValue, link: .protectionPage),
             TunnelPageRows.exclusionsRow(exclusions, shown: shown),
             TunnelPageRow(
                 "onDemand", MacStrings.connectOnDemand, IOSOnDemandForm(policy: profile.onDemand).activationSummary, link: .onDemand,

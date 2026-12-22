@@ -37,6 +37,11 @@ package actor ParitySystem: VPNManagerSystem {
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
     private var saveFailures = 0
+    private var loadsBeforeFailure = 0
+    private var loadFailures = 0
+    private var holdsLoad = false
+    private var heldLoad: CheckedContinuation<Void, Never>?
+    private let loadHeldSignal = AsyncStream<Void>.makeStream()
     private var saveError = TunnelError.backendUnavailable
     private var disconnectReason: TunnelError?
     private var subscribeHold: SubscribeHold?
@@ -92,6 +97,13 @@ package actor ParitySystem: VPNManagerSystem {
 
     package func failStop(_ error: TunnelError?) {
         stopFailure = error
+    }
+
+    /// The preferences changed by someone other than the client (Settings > VPN, another process): no call is counted and
+    /// nothing is told to the client, which finds out only by reading.
+    package func changeBehind(_ id: UUID, _ change: (inout VPNManagerRecord) -> Void) {
+        guard let index = stored.firstIndex(where: { $0.id == id }) else { return }
+        change(&stored[index])
     }
 
     package func failSaves(_ count: Int, with error: TunnelError = .backendUnavailable) {
@@ -178,8 +190,46 @@ package actor ParitySystem: VPNManagerSystem {
         outcome == .connected ? .success(()) : .failure(TunnelError.backendUnavailable)
     }
 
-    package func loadAll() -> [VPNManagerRecord] {
-        calls.append("load"); return stored
+    /// The preferences cannot be read: after `loads` more successful reads, the next `count` reads throw.
+    package func failLoads(_ count: Int, after loads: Int = 0) {
+        loadFailures = count; loadsBeforeFailure = loads
+    }
+
+    /// The next read takes its snapshot at once but returns it only on `releaseLoad()`, as a read in flight does.
+    package func holdNextLoad() {
+        holdsLoad = true
+    }
+
+    package func waitUntilLoadHeld() async {
+        var iterator = loadHeldSignal.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    package func releaseLoad() {
+        heldLoad?.resume(); heldLoad = nil
+    }
+
+    package func loadAll() async throws -> [VPNManagerRecord] {
+        calls.append("load")
+        if loadsBeforeFailure > 0 {
+            loadsBeforeFailure -= 1
+        } else if loadFailures > 0 {
+            loadFailures -= 1
+            throw TunnelError.backendUnavailable
+        }
+        let snapshot = stored.map { record -> VPNManagerRecord in
+            var copy = record
+            copy.status = current[record.id] ?? record.status
+            return copy
+        }
+        if holdsLoad {
+            holdsLoad = false
+            await withCheckedContinuation { continuation in
+                heldLoad = continuation
+                loadHeldSignal.continuation.yield()
+            }
+        }
+        return snapshot
     }
 
     package func save(_ record: VPNManagerRecord) throws {
@@ -267,7 +317,9 @@ package actor ParitySystem: VPNManagerSystem {
         default: return try ProviderCodec.encode(ProviderReply.error(.backendUnavailable))
         }
     }
+}
 
+extension ParitySystem {
     private func reloadReply(_ id: UUID) throws -> Data {
         switch reload {
         case let .reply(scripted):

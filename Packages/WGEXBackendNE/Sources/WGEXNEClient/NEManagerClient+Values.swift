@@ -28,6 +28,16 @@ extension NEManagerClient {
         status == .connected || status == .reasserting
     }
 
+    /// Any state but idle: coming up, up, or going down.
+    package static func isUp(_ status: VPNStatus) -> Bool {
+        status != .disconnected && status != .invalid
+    }
+
+    /// Protection flags that only a new connection reads.
+    package static func needsNewSession(_ running: VPNManagerRecord, _ desired: VPNManagerRecord) -> Bool {
+        running.configuration.ios != desired.configuration.ios || running.configuration.enforceRoutes != desired.configuration.enforceRoutes
+    }
+
     package static func isCancellation(_ error: any Error) -> Bool {
         error is CancellationError || (error as? TunnelError) == .cancelled
     }
@@ -65,6 +75,22 @@ extension NEManagerClient {
         let data = (try? encoder.encode(applied)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// What `stopTunnel` reports beside the stop itself.
+public enum StopOutcome: Sendable, Equatable {
+    /// On-demand was turned off before the tunnel was asked to stop.
+    case stopped
+    /// The settings could not be read, so on-demand was not turned off: the tunnel was asked to stop, but the saved
+    /// on-demand rules may bring it back.
+    case onDemandMayRestart
+}
+
+/// One saved tunnel configuration and whether its tunnel is idle, as read together by `savedTunnels()`.
+public struct SavedTunnel: Sendable, Equatable {
+    public let profileID: UUID
+    public let configuration: ProtocolConfiguration
+    public let isIdle: Bool
 }
 
 private struct AppliedProfile: Encodable {

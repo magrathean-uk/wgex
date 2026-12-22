@@ -26,11 +26,6 @@ extension NEManagerClient: LiveStatisticsSource {}
 internal final class AppModel: IOSAppState {
     internal var profiles: [TunnelProfile] = []
     internal var selectedProfileID: UUID? {
-        willSet {
-            if let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) {
-                profiles[index].protection = protection
-            }
-        }
         didSet {
             settings.app.selectedProfileID = selectedProfileID
             if let profile = selectedProfile {
@@ -68,8 +63,7 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var editGate: EditGate?
     /// Edits whose wait ended before their save returned, by apply token. `isBusy` stays set until the save itself returns.
     @ObservationIgnored internal var abandonedEdits: Set<Int> = []
-    /// When each tunnel's protection was last changed and which connection each running tunnel is on, so a running session
-    /// that started before a saved change is told apart from one that has it (AppModel+Protection.swift).
+    /// The tunnels whose running session started before a saved protection change (AppModel+Protection.swift).
     internal let applied = ProtectionApplyState()
     /// True on a device build that cannot open the app group: nothing is read or written, and a blocking page is shown.
     internal let storageUnavailable: Bool
@@ -177,7 +171,7 @@ internal final class AppModel: IOSAppState {
             automaticFailover: automaticFailover,
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
-            protectionChangedAt: applied.changedAt.isEmpty ? nil : applied.changedAt,
+            protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
         )
     }
 
@@ -239,7 +233,7 @@ internal final class AppModel: IOSAppState {
                 onboardingComplete = preferences.onboardingComplete
                 migration = preferences.migration
                 watch.firstTunnelOffer = preferences.firstTunnelOffer
-                applied.changedAt = preferences.protectionChangedAt ?? [:]
+                applied.pending = Set(preferences.protectionPending ?? [])
                 // A run that was left for later, or interrupted, comes back at the step it was on.
                 if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection
@@ -481,35 +475,10 @@ internal extension AppModel {
             // The saved configuration is always already in the system (saveProtection and the launch check write it), so a
             // start from here reads the same settings as one from Settings or connect on demand.
             try await backend.start(id, transport: nil)
-            applied.changedAt[id] = nil
+            // A session the app starts after every write has completed reads all of them.
+            applied.pending.remove(id)
             return .started
         } catch { return .failed(stoppedPrevious: stopped, stopFailed: false) }
-    }
-
-    /// Restarts a running tunnel so a saved protection change reaches the system: it is stopped, installed again and started.
-    func restartTunnel(_ id: UUID) async {
-        guard !isBusy else {
-            operationMessage = IOSEditFeedback.busy
-            return
-        }
-        guard let backend else {
-            operationMessage = backendMessage
-            return
-        }
-        isBusy = true
-        defer { isBusy = false }
-        let name = profileName(id)
-        manualStopRequested = true
-        do { try await backend.stop(id) }
-        catch {
-            operationMessage = IOSEditFeedback.restartFailed(name)
-            return
-        }
-        if case .failed = await startTunnel(id, using: backend) {
-            operationMessage = IOSEditFeedback.restartFailed(name)
-        } else {
-            operationMessage = nil
-        }
     }
 
     func savePreferences() async {
@@ -526,13 +495,22 @@ internal extension AppModel {
         } catch { operationMessage = "Settings could not be saved." }
     }
 
-    /// Writes protection and failover onto the selected profile. With the journalled repository the in-memory copy can hold
+    /// Writes the failover choice onto the selected profile, and sends a protection change made on the shared `protection` value
+    /// down the one path that changes protection (`saveProtection`), which also writes the VPN configuration and the pending
+    /// mark; nothing here copies protection onto a document. With the journalled repository the in-memory copy can hold
     /// Keychain references an in-flight save is about to retire, so the stored document is the base and the write goes
     /// through the repository; while a save or deletion is running it is skipped (the next change writes it).
     private func saveSelectedProfilePreferences() async throws {
         guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
+        let id = profiles[index].id
+        if let stored = try await storedProfile(id), stored.protection != protection {
+            // What the person sees must be what is saved: a change that is refused is shown undone.
+            let saved = isBusy ? false : await saveProtection(protection, for: id)
+            if !saved {
+                protection = stored.protection
+            }
+        }
         guard let profileRepository else {
-            profiles[index].protection = protection
             setFailover(&profiles[index])
             try await store.save(profiles[index])
             return
@@ -540,7 +518,6 @@ internal extension AppModel {
         guard !profileRepository.isBusy else { return }
         let stored = try await store.load(profiles[index].id)
         var updated = stored
-        updated.protection = protection
         setFailover(&updated)
         guard updated != stored else { return }
         let manager = MobileProfileRepository.Manager(install: { _ in }, remove: profileManager.remove)

@@ -65,10 +65,16 @@ public protocol VPNManagerSystem: Sendable {
     /// Why the manager's last connection ended, as a category; nil when it ended without an error (a stop) or the system
     /// cannot say. Never carries text from the error.
     func lastDisconnectReason(_ id: UUID) async -> TunnelError?
+    /// The system's connected date of the manager's current connection; nil when it is not connected or unknown.
+    func connectedDate(_ id: UUID) async -> Date?
 }
 
 public extension VPNManagerSystem {
     func lastDisconnectReason(_: UUID) async -> TunnelError? {
+        nil
+    }
+
+    func connectedDate(_: UUID) async -> Date? {
         nil
     }
 }

@@ -20,6 +20,7 @@
             let marked = Mutex(false)
             let protectedData = Mutex(true)
             let wipes = Mutex(0)
+            let wipeFails = Mutex(false)
 
             var marker: LaunchMarker {
                 LaunchMarker(
@@ -32,7 +33,10 @@
         private func model(_ root: URL, _ keychain: FakeKeychain, _ launch: Launch, backend: any TunnelBackend? = nil) -> AppModel {
             let model = AppModel(composition: IOSAppComposition(
                 container: root, keychain: keychain, backend: backend, simulator: backend == nil,
-                wipeKeychain: { launch.wipes.withLock { $0 += 1 } },
+                wipeKeychain: {
+                    launch.wipes.withLock { $0 += 1 }
+                    if launch.wipeFails.withLock({ $0 }) { throw TunnelError.backendUnavailable }
+                },
             ))
             model.launchMarker = launch.marker
             return model
@@ -51,6 +55,41 @@
             #expect(launch.wipes.withLock { $0 } == 1 && launch.marked.withLock { $0 })
             await model(root, keychain, launch).loadStoredState()
             #expect(launch.wipes.withLock { $0 } == 1)
+        }
+
+        @Test
+        func `a wipe that fails leaves the marker unset and the next launch tries again`() async {
+            let root = root()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let launch = Launch(), keychain = FakeKeychain()
+            launch.wipeFails.withLock { $0 = true }
+            await model(root, keychain, launch).loadStoredState()
+            #expect(launch.wipes.withLock { $0 } == 1 && !launch.marked.withLock { $0 })
+            launch.wipeFails.withLock { $0 = false }
+            await model(root, keychain, launch).loadStoredState()
+            #expect(launch.wipes.withLock { $0 } == 2 && launch.marked.withLock { $0 })
+        }
+
+        @Test
+        func `a store that cannot be read neither wipes nor sets the marker`() async throws {
+            let root = root()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let launch = Launch(), keychain = FakeKeychain()
+            // A tunnel is stored, then the store becomes unreadable at the next launch.
+            let marked = Launch()
+            marked.marked.withLock { $0 = true }
+            let first = model(root, keychain, marked)
+            await first.loadStoredState()
+            first.prepareFixture()
+            await first.confirmImport()
+            let items = keychain.count
+            let profiles = root.appendingPathComponent("profiles", isDirectory: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: profiles.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: profiles.path) }
+            let second = model(root, keychain, launch)
+            await second.loadStoredState()
+            #expect(launch.wipes.withLock { $0 } == 0 && !launch.marked.withLock { $0 } && keychain.count == items)
+            #expect(second.profilesUnavailable != nil)
         }
 
         @Test

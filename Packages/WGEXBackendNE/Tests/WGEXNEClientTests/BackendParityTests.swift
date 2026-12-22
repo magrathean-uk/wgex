@@ -243,7 +243,7 @@ private struct ActiveEditTests {
         await system.script(reload: .reply(.ok))
         let mark = await system.calls.count
         try await client.install(profile)
-        #expect(await Array(system.calls.dropFirst(mark)) == (edit.effect == .reload ? ["message"] : ["stop", "start"]))
+        #expect(await Array(system.calls.dropFirst(mark)) == (edit.effect == .reload ? ["load", "message"] : ["load", "stop", "start"]))
         await expectApplied(system, profile)
         await client.shutdown()
     }
@@ -265,7 +265,8 @@ private struct ActiveEditTests {
         await system.failStop(nil)
         let mark = await system.calls.count
         try await client.install(profile)
-        #expect(await system.calls.count == mark)
+        // Only the fresh read of the system's configurations: nothing is written, stopped or started.
+        #expect(await Array(system.calls.dropFirst(mark)) == ["load"])
         await expectApplied(system, profile)
         await client.shutdown()
     }

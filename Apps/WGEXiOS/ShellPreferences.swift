@@ -33,12 +33,12 @@ internal struct ShellPreferences: Codable, Hashable {
     internal var migration: IOSMigrationProgress?
     /// The kill switch answer given at the first tunnel added outside the migration, so it is asked once.
     internal var firstTunnelOffer: IOSFirstTunnelOffer?
-    /// When each tunnel's protection was last saved, for the tunnels whose running session may not have taken it yet. With
-    /// the system's connected date it tells, after a relaunch too, that a restart is still waiting.
-    internal var protectionChangedAt: [UUID: Date]?
+    /// The tunnels whose session started before a saved protection change, kept until that session ends, so a relaunch of the
+    /// app while the tunnel runs still tells that a restart is waiting.
+    internal var protectionPending: [UUID]?
 
     private enum CodingKeys: String, CodingKey {
-        case onboardingComplete, profileOrder, protection, automaticFailover, migration, firstTunnelOffer, protectionChangedAt
+        case onboardingComplete, profileOrder, protection, automaticFailover, migration, firstTunnelOffer, protectionPending
         case legacyOnDemand = "onDemand"
         case legacyOnDemandProfileID = "onDemandProfile"
         case onDemandActivation

@@ -35,6 +35,7 @@ public actor ProviderController {
     private var quiesced = false
     private var lastHandshake: Date?
     private var path = ProviderPath(satisfied: true)
+    package var boundInterface: UInt32? // The interface the engine's sockets are bound to; nil while unbound.
     /// The path whose last resolve failed: an identical update retries the resolve instead of being ignored.
     private var unresolvedPath: ProviderPath?
     private var eventTask: Task<Void, Never>?
@@ -187,7 +188,7 @@ public actor ProviderController {
         log("Wake")
         await system.quiesceTimers(quiesced)
         do {
-            try await engine.bumpSockets(v4: path.interfaceIndex, v6: path.interfaceIndex)
+            try await bindSockets(engine, to: path.interfaceIndex)
             if age > 110 || delta > 5 {
                 await beginReasserting(.wake)
                 try await engine.forceHandshake()
@@ -280,10 +281,12 @@ private extension ProviderController {
         let descriptor = try await system.findUTunDescriptor()
         guard descriptor >= 0 else { throw TunnelError.backendUnavailable }
         try check(token)
+        // Opened on the interface already known, so the opening update has nothing left to bind.
         let created = try makeEngine(EngineConfiguration(
-            tun: .networkExtension(descriptor: descriptor), mobileQuirks: true, processLimits: .constrained,
+            tun: .networkExtension(descriptor: descriptor), bindInterfaceIndexV4: path.interfaceIndex,
+            bindInterfaceIndexV6: path.interfaceIndex, mobileQuirks: true, processLimits: .constrained,
         ))
-        engine = created
+        engine = created; boundInterface = path.interfaceIndex
         let document = try UAPIEncoder.fullConfiguration(loaded, secrets: keys, endpoints: endpoints)
         // EngineConfiguration.mobileQuirks applies DisableSomeRoaming after every setConfiguration.
         try await created.setConfiguration(document)
@@ -378,7 +381,7 @@ private extension ProviderController {
         await beginReasserting(.pathChanged)
         do {
             try await engine.updateEndpoints(endpoints)
-            try await engine.bumpSockets(v4: next.interfaceIndex, v6: next.interfaceIndex)
+            try await bindSockets(engine, to: next.interfaceIndex)
         } catch {
             await fail(error)
         }
@@ -393,9 +396,9 @@ private extension ProviderController {
         // A path change that got in first is newer than this opening update.
         guard isActive, current == generation, path == ProviderPath(satisfied: true), let engine else { return }
         path = next
-        guard let index = next.interfaceIndex else { return }
+        guard let index = next.interfaceIndex, boundInterface != index else { return }
         do {
-            try await engine.bumpSockets(v4: index, v6: index)
+            try await bindSockets(engine, to: index)
         } catch {
             await fail(error)
         }
@@ -408,7 +411,7 @@ private extension ProviderController {
         guard isActive, current == generation, path == next, let engine else { return }
         unresolvedPath = next
         do {
-            try await engine.bumpSockets(v4: next.interfaceIndex, v6: next.interfaceIndex)
+            try await bindSockets(engine, to: next.interfaceIndex)
         } catch {
             await fail(error)
         }
@@ -553,7 +556,7 @@ private extension ProviderController {
         }
         engine = nil; profile = nil; lastHandshake = nil
         sleeping = false; quiesced = false; sleepInstant = nil
-        path = ProviderPath(satisfied: true); unresolvedPath = nil
+        path = ProviderPath(satisfied: true); unresolvedPath = nil; boundInterface = nil
         let system = system
         let clock = clock
         let shield = Task {

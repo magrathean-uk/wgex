@@ -78,7 +78,7 @@
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button(MacStrings.save) { save() }
-                            .disabled(saving || model.isBusy)
+                            .disabled(saving || model.isBusy || draft?.isValid == false)
                     }
                 }
             }
@@ -162,11 +162,15 @@
             }
         }
 
-        /// The saved Force all traffic value while it waits for the running tunnel to restart; nil when nothing waits.
-        private var pendingForceAll: Bool? {
+        /// The saved policy while it waits for the running tunnel to restart; nil when nothing waits.
+        private var pendingSaved: ProtectionPolicy? {
             guard let profileID, IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: profileID),
                   let saved = model.profiles.first(where: { $0.id == profileID }) else { return nil }
-            return saved.protection.effectiveIOS.includeAllNetworks
+            return saved.protection
+        }
+
+        private var pendingForceAll: Bool? {
+            pendingSaved?.effectiveIOS.includeAllNetworks
         }
 
         /// Allow Local Network follows what Force all traffic leaves open.
@@ -183,7 +187,15 @@
                 .disabled(draft?.policy.effectiveIOS.includeAllNetworks ?? false)
                 .accessibilityIdentifier("wgex.protection.allowLocalNetwork")
             } footer: {
-                Text(MacStrings.allowLocalNetworkNote)
+                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    // The running session still has the earlier choice: the toggle is not shown as simply on or off.
+                    if let saved = pendingSaved?.effectiveIOS.excludeLocalNetworks {
+                        Text(saved ? PlatformStrings.localNetworkAllowedAfterRestart : PlatformStrings.localNetworkNotAllowedAfterRestart)
+                            .font(IOSDesign.footer.weight(.semibold))
+                            .accessibilityIdentifier("wgex.protection.localNetworkPending")
+                    }
+                    Text(MacStrings.allowLocalNetworkNote)
+                }
             }
         }
 
