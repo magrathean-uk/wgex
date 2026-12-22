@@ -20,6 +20,81 @@ package extension DaemonDispatcher {
         }
     }
 
+    /// The longest a start waits for a recovery in progress before it is refused with `recovering`.
+    static let recoveryWait: Duration = .seconds(10)
+
+    /// What a held start leaves of its client budget for the start itself (app-secrets handoff, resolution, pf).
+    static let startMargin: Duration = .seconds(15)
+
+    /// A start or cutover start is the user's intent to connect: right after a daemon restart it waits for the restore to
+    /// finish (bounded) instead of being refused at once; every other recovery-gated request keeps its immediate answer.
+    static func waitsForRecovery(_ request: Request) -> Bool {
+        switch request {
+        case .startIntent, .startCutover: true
+        default: false
+        }
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        TimeInterval(duration.components.seconds) + TimeInterval(duration.components.attoseconds) / 1e18
+    }
+
+    /// Requests that end the user's intent to be connected. A start held while one arrives must not run after it.
+    static func endsIntent(_ request: Request) -> Bool {
+        switch request {
+        case .stop, .stopCurrent, .disarmOnDemand, .uninstall: true
+        default: false
+        }
+    }
+
+    /// While recovering (or before the first publication) a start holds, then every request is checked as before. One deadline
+    /// is fixed when the request arrives: the client's budget minus `startMargin`. The fence wait and the recovery wait (at
+    /// most `recoveryWait`) share it, so the start still has its margin when it runs and the client gets a reply in time. A
+    /// start that wakes to a stop, cancel, disarm or uninstall that arrived after it is refused with `recovering` and never
+    /// reaches the service: it would otherwise run after the user's later intent, because its admission is taken then.
+    func gateRecovery(_ request: Request, uid: uid_t) async throws {
+        if Self.endsIntent(request) { hold.stopEpochs[uid, default: 0] += 1 }
+        if Self.waitsForRecovery(request) {
+            let epoch = hold.stopEpochs[uid, default: 0]
+            let deadline = clock.now() + Self.seconds(RequestDeadline.duration(for: request) - Self.startMargin)
+            func remaining() throws -> Duration {
+                let left = deadline - clock.now()
+                guard left > 0 else { throw DaemonError.recovering }
+                return .seconds(left)
+            }
+            if let fence = startupFence, !fence.isOpen {
+                let bound = try remaining()
+                guard await fence.wait(bound: bound, clock: clock) else { throw DaemonError.recovering }
+            }
+            if recovering {
+                let bound = try min(Self.recoveryWait, remaining())
+                try await waitForRecovery(bound: bound)
+            }
+            guard hold.stopEpochs[uid, default: 0] == epoch else { throw DaemonError.recovering }
+        }
+        if recovering { try await validateRecoveryRequest(request) }
+    }
+
+    /// Returns when recovery has finished; throws `recovering` if it has not within `bound`. The start runs afterwards in the
+    /// normal way, so the order of the daemon's own recovery and the user's start is unchanged.
+    func waitForRecovery(bound: Duration) async throws {
+        guard recovering else { return }
+        let id = UUID()
+        let timer = Task { [weak self, clock] in
+            do { try await clock.sleep(bound) } catch { return }
+            await self?.expireRecoveryWait(id)
+        }
+        defer { timer.cancel() }
+        let finished = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            if recovering { hold.waiters[id] = continuation } else { continuation.resume(returning: true) }
+        }
+        guard finished else { throw DaemonError.recovering }
+    }
+
+    private func expireRecoveryWait(_ id: UUID) {
+        hold.waiters.removeValue(forKey: id)?.resume(returning: false)
+    }
+
     /// Installs and closes the run's first-publication fence (DEC-011), before the listener starts.
     func armStartupFence(_ fence: StartupFence) {
         startupFence = fence
@@ -180,5 +255,19 @@ package extension DaemonDispatcher {
             guard observation.isWellFormed else { throw DaemonError.malformedMessage }
         default: break
         }
+    }
+}
+
+/// Starts that arrived while recovery was running (released when it finishes or their bound passes), and per user a counter
+/// bumped by every request that ends the intent to be connected.
+package struct RecoveryHold {
+    package var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    package var stopEpochs: [uid_t: UInt64] = [:]
+
+    /// Recovery finished: every held start continues.
+    package mutating func release() {
+        let waiting = waiters
+        waiters = [:]
+        for waiter in waiting.values { waiter.resume(returning: true) }
     }
 }

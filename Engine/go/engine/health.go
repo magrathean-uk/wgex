@@ -4,7 +4,10 @@ package engine
 
 import (
 	"context"
+	"net/netip"
 	"time"
+
+	"github.com/magrathean-uk/wgex/engine/transport"
 )
 
 // Health timing (02-architecture §4.1). wireguard-go offers no hooks for
@@ -20,22 +23,29 @@ const (
 	TxWithoutRxWindow = 15 * time.Second
 	// RxEventInterval rate-limits rx events.
 	RxEventInterval = 5 * time.Second
+	// SendFailLogStreak: this many consecutive failed sends are logged once
+	// per streak. Diagnostic only: failing sends never raise a window early,
+	// because a short outage (wake, roam, a pf reload) must not flip the
+	// status.
+	SendFailLogStreak = 5
 )
 
 type peerHealth struct {
 	tx, rx   uint64
 	hs       time.Time
 	endpoint string
-	txSince  time.Time // first sample with tx growth and no rx since; zero if none pending
+	txSince  time.Time // first sample with tx growth or send attempts and no rx since; zero if none pending
+	att      uint64    // send attempts at the previous sample
 	windows  int       // txWithoutRx windows already reported for txSince
 }
 
 type healthTracker struct {
-	window   time.Duration
-	rxEvery  time.Duration
-	peers    map[[32]byte]*peerHealth
-	lastRx   time.Time
-	lastSeen time.Time // wall time of the previous sample (tracker start before the first)
+	window  time.Duration
+	rxEvery time.Duration
+	peers   map[[32]byte]*peerHealth
+	lastRx  time.Time
+	// lastSeen is the previous sample's time (tracker start before the first).
+	lastSeen time.Time
 }
 
 func newHealthTracker(window, rxEvery time.Duration, start time.Time) *healthTracker {
@@ -68,18 +78,39 @@ type endpointEvent struct {
 
 func rfc3339(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 
+// Detection bound (protection semantics). "Sent" means outbound intent: bytes
+// counted by wireguard-go (tx_bytes) or datagrams handed to the bind
+// (SendAttempts), so sends that fail (EPERM, EHOSTUNREACH, ENETUNREACH from a
+// firewall, pf or a dead interface) count too. A failing send never shortens
+// the window: robustness against a false "not protected" (wake, roam, a pf
+// reload, a few seconds of EHOSTUNREACH) matters more than a faster verdict.
+//
+// With traffic or failing sends the first txWithoutRx is raised
+// TxWithoutRxWindow (15 s) after the last reply; the controller then forces a
+// handshake and declares the peer lost one grace later (RekeyTimeout + 2 s = 7 s,
+// scheduled at its due time) unless a handshake completes, so 22 s
+// in total, about 22 to 23 s with HealthPollInterval sampling. An idle tunnel
+// with PersistentKeepalive k has intent only when a keepalive goes out, so
+// about k + 22 s. An idle tunnel without keepalive has no intent and is
+// detected at the next traffic.
+//
 // observe consumes one sample and reports events through emit.
 //
 //   - handshakeCompleted when a peer's last handshake time advances;
-//   - txWithoutRx when tx_bytes grew (data, keepalive or handshake
-//     initiation) and rx_bytes has not grown for window since the first such
+//   - txWithoutRx when tx_bytes or SendAttempts grew (data, keepalive or
+//     handshake initiation, whether or not the send succeeded) and rx_bytes
+//     has not grown for window since the first such
 //     sample, then again after every further window while it persists
 //     (window 1, 2, ...), so the policy can count consecutive windows;
 //   - rx when any peer's rx_bytes grew, at most once per rxEvery;
 //   - endpointChanged when a peer's endpoint changes to a new non-empty value.
 //
-// A peer seen for the first time, or whose counters went backwards (it was
-// replaced by a full configuration), starts a new baseline. Its counters all
+// SendAttempts is counted per destination endpoint, so when a peer's
+// endpoint changes only the attempt baseline is rebased to the new endpoint's
+// counter: endpointChanged is emitted, and the change is neither rx, recovery
+// nor a new peer (txSince and the window count stay). A peer seen for the
+// first time, or whose tx_bytes or rx_bytes went backwards (it was replaced
+// by a full configuration), starts a new baseline. Its counters all
 // accrued since the previous sample, so a handshake newer than that sample is
 // reported, rx > 0 counts as rx, and tx > 0 with rx == 0 starts a
 // txWithoutRx window.
@@ -92,7 +123,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		ph, ok := h.peers[p.PublicKey]
 		key := p.publicKeyBase64()
 		if !ok || p.TxBytes < ph.tx || p.RxBytes < ph.rx {
-			nph := &peerHealth{tx: p.TxBytes, rx: p.RxBytes, hs: hs, endpoint: p.Endpoint}
+			nph := &peerHealth{tx: p.TxBytes, rx: p.RxBytes, att: p.SendAttempts, hs: hs, endpoint: p.Endpoint}
 			h.peers[p.PublicKey] = nph
 			if !hs.IsZero() && hs.After(h.lastSeen) {
 				emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
@@ -100,7 +131,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 			switch {
 			case p.RxBytes > 0:
 				anyRx = true
-			case p.TxBytes > 0:
+			case p.TxBytes > 0 || p.SendAttempts > 0:
 				nph.txSince = now
 			}
 			continue
@@ -109,13 +140,19 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 			emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
 		}
 		ph.hs = hs
+		// Attempts are per endpoint: a new endpoint's counter says nothing
+		// about the old one's, so rebase without counting it as intent. A
+		// counter below the baseline (its table entry was evicted and
+		// restarted) counts as intent if it is above zero.
+		attGrew := p.SendAttempts > ph.att || (p.SendAttempts < ph.att && p.SendAttempts > 0)
 		if p.Endpoint != "" && p.Endpoint != ph.endpoint {
 			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key, Endpoint: p.Endpoint})
+			attGrew = false
 		}
 		ph.endpoint = p.Endpoint
 
-		rxGrew, txGrew := p.RxBytes > ph.rx, p.TxBytes > ph.tx
-		ph.rx, ph.tx = p.RxBytes, p.TxBytes
+		rxGrew, txGrew := p.RxBytes > ph.rx, p.TxBytes > ph.tx || attGrew
+		ph.rx, ph.tx, ph.att = p.RxBytes, p.TxBytes, p.SendAttempts
 		switch {
 		case rxGrew:
 			anyRx = true
@@ -123,7 +160,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		case txGrew && ph.txSince.IsZero():
 			ph.txSince = now
 		}
-		if !ph.txSince.IsZero() && now.Sub(ph.txSince) >= time.Duration(ph.windows+1)*h.window {
+		if !ph.txSince.IsZero() && (now.Sub(ph.txSince) >= time.Duration(ph.windows+1)*h.window) {
 			ph.windows++
 			emit(EventTxWithoutRx, txWithoutRxEvent{Kind: "txWithoutRx", Peer: key, Since: rfc3339(ph.txSince), Window: ph.windows})
 		}
@@ -140,11 +177,23 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 	h.lastSeen = now
 }
 
+// attachSendStats copies the bind's per-endpoint send counters onto each peer
+// (matched by its endpoint).
+func attachSendStats(st *uapiState, b *transport.SwitchBind) {
+	for i := range st.Peers {
+		if ap, err := netip.ParseAddrPort(st.Peers[i].Endpoint); err == nil {
+			ss := b.SendStatsFor(ap)
+			st.Peers[i].SendAttempts, st.Peers[i].SendFailStreak = ss.Attempts, ss.FailStreak
+		}
+	}
+}
+
 // runHealth samples the device until ctx ends.
 func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healthTracker) {
 	defer e.bg.Done()
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	logged := make(map[[32]byte]bool) // peers whose failing-send streak was logged
 	for {
 		select {
 		case <-ctx.Done():
@@ -155,6 +204,17 @@ func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healt
 				continue
 			}
 			// Wall clock, comparable with wireguard-go's handshake times.
+			attachSendStats(&st, e.bind)
+			for _, p := range st.Peers {
+				switch {
+				case p.SendFailStreak >= SendFailLogStreak && !logged[p.PublicKey]:
+					logged[p.PublicKey] = true
+					e.logf(LogInfo, "sends failing: %d in a row for a peer", p.SendFailStreak)
+				case p.SendFailStreak == 0 && logged[p.PublicKey]:
+					delete(logged, p.PublicKey)
+					e.logf(LogInfo, "sends succeeding again for a peer")
+				}
+			}
 			h.observe(time.Now(), st, e.disp.event)
 		}
 	}

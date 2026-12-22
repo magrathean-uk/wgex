@@ -289,14 +289,30 @@ extension TunnelController {
 
     /// The first txWithoutRx window is not proof of a dead peer: a healthy idle tunnel with PersistentKeepalive (or a socket
     /// bump after wake) sends keepalives the peer never answers, so tx grows without rx. The forced handshake is already on
-    /// its way; one RekeyTimeout later `checkPeerLost` flips status only if no handshake completed in between. Detection
-    /// stays about 20 s; a live peer never leaves `protected`.
+    /// its way. Its retransmission leaves at RekeyTimeout (5 s) plus up to 334 ms of jitter, so `peerLossGrace` is
+    /// RekeyTimeout + 2 s: a peer that answers the first retransmission wins the race against the check. The check runs at
+    /// its due time (a task on the controller clock); the 5 s main-loop tick is only the backstop.
+    ///
+    /// Bounds (1 s engine sampling): with traffic or failing sends the first window opens 15 s after the last reply and the
+    /// peer is declared lost 7 s later unless a handshake completes, about 22 to 23 s in all; idle with PersistentKeepalive k
+    /// about k + 22 s; idle without keepalive at the next traffic. Failing sends never open the window early.
     private func armPeerLossCheck(generation: Generation) {
         guard generation == self.generation, case .active = snapshot.phase, rotation.peerLossCheckAt == nil else { return }
         rotation.peerLossCheckAt = clock.now + Self.peerLossGrace
+        rotation.peerLossTask?.cancel()
+        rotation.peerLossTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.peerLossGrace) } catch { return }
+            await self?.peerLossCheckDue()
+        }
     }
 
-    package static let peerLossGrace = Duration.seconds(5)
+    /// RekeyTimeout (5 s) plus 2 s: see `armPeerLossCheck`.
+    package static let peerLossGrace = Duration.seconds(7)
+
+    private func peerLossCheckDue() async {
+        rotation.peerLossTask = nil
+        try? await tick()
+    }
 
     /// Runs inside `maintenance` (from `performTick`). `rotation.handshakePeers` is emptied when the window opens (see
     /// `evaluate`) and refilled by every handshake, so empty means no handshake since.
@@ -316,6 +332,7 @@ extension TunnelController {
             evaluation = health.evaluate(); kind = nil // Lifecycle is consumed before health queuing.
         case let .handshakeCompleted(peer, at):
             rotation.handshakePeers.insert(peer); rotation.backoffSeconds = 5; rotation.peerLossCheckAt = nil
+            rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
             if rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }) {
                 rotation.retryTask?.cancel(); rotation.retryTask = nil
             }

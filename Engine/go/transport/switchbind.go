@@ -15,8 +15,10 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
@@ -177,6 +179,9 @@ type SwitchBind struct {
 	port  uint16
 	pool  sync.Pool
 	drops atomic.Uint64
+
+	statsMu sync.Mutex
+	stats   map[netip.AddrPort]*sendEntry
 }
 
 var _ conn.Bind = (*SwitchBind)(nil)
@@ -237,17 +242,116 @@ func (b *SwitchBind) Send(bufs [][]byte, ep conn.Endpoint) error {
 	}
 	var first error
 	for _, buf := range bufs {
-		if err := b.inner.Send(buf, e.AddrPort); err != nil {
-			if errors.Is(err, ErrNotReady) {
-				b.drops.Add(1)
-				continue
-			}
+		err := b.inner.Send(buf, e.AddrPort)
+		if errors.Is(err, ErrNotReady) {
+			b.drops.Add(1)
+			continue
+		}
+		b.recordSend(e.AddrPort, err)
+		if err != nil {
 			if first == nil {
 				first = err
 			}
 		}
 	}
 	return first
+}
+
+// SendStats counts the datagrams wireguard-go handed to Send for one
+// endpoint. Unlike wireguard-go's tx_bytes, which grows only when a send
+// succeeds, Attempts also grows when the send fails (a firewall, pf or a dead
+// interface answering EPERM, EHOSTUNREACH or ENETUNREACH), so it records
+// outbound intent.
+type SendStats struct {
+	Attempts   uint64 // datagrams handed to the inner transport
+	Failures   uint64 // of those, how many returned an error
+	FailStreak uint64 // consecutive failures ending now; 0 after any success
+}
+
+// maxSendStats bounds the per-endpoint table against roaming peers.
+const maxSendStats = 256
+
+// statsKeep: an entry used within this long is never evicted (the health
+// sampler reads each current endpoint once per second).
+const statsKeep = time.Second
+
+type sendEntry struct {
+	SendStats
+	last time.Time
+}
+
+func (b *SwitchBind) recordSend(ep netip.AddrPort, err error) {
+	if errors.Is(err, net.ErrClosed) {
+		return // a closed or bumping socket is not evidence about the path
+	}
+	now := time.Now()
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	if b.stats == nil {
+		b.stats = make(map[netip.AddrPort]*sendEntry)
+	}
+	s := b.stats[ep]
+	if s == nil {
+		if len(b.stats) >= maxSendStats {
+			b.evictStatsLocked(now)
+		}
+		s = new(sendEntry)
+		b.stats[ep] = s
+	}
+	s.last = now
+	s.Attempts++
+	if err != nil {
+		s.Failures++
+		s.FailStreak++
+	} else {
+		s.FailStreak = 0
+	}
+}
+
+// evictStatsLocked drops the least recently used entries until the table is
+// below its bound, never one used within statsKeep. It never replaces the
+// table, so the counters of every peer's current endpoint survive. If every
+// entry is recent the table grows past the bound until some go idle.
+func (b *SwitchBind) evictStatsLocked(now time.Time) {
+	type kv struct {
+		ep   netip.AddrPort
+		last time.Time
+	}
+	var idle []kv
+	for ep, s := range b.stats {
+		if now.Sub(s.last) >= statsKeep {
+			idle = append(idle, kv{ep, s.last})
+		}
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].last.Before(idle[j].last) })
+	for _, e := range idle {
+		if len(b.stats) < maxSendStats {
+			return
+		}
+		delete(b.stats, e.ep)
+	}
+}
+
+// ClearFailStreaks zeroes every failure streak. The engine calls it after a
+// socket bump (wake, path change) so diagnostics never show a streak from
+// before it.
+func (b *SwitchBind) ClearFailStreaks() {
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	for _, s := range b.stats {
+		s.FailStreak = 0
+	}
+}
+
+// SendStatsFor returns the send counters for ep (zero if nothing was sent).
+func (b *SwitchBind) SendStatsFor(ep netip.AddrPort) SendStats {
+	ep = netip.AddrPortFrom(ep.Addr().Unmap(), ep.Port())
+	b.statsMu.Lock()
+	defer b.statsMu.Unlock()
+	if s := b.stats[ep]; s != nil {
+		return s.SendStats
+	}
+	return SendStats{}
 }
 
 // ParseEndpoint parses a literal ip:port into the neutral endpoint type.

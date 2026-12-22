@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ type fakeInner struct {
 	notReady bool
 	opens    int
 	failOpen bool
+	sendErr  error
 }
 
 func (f *fakeInner) Kind() string { return f.kind }
@@ -42,6 +44,9 @@ func (f *fakeInner) Send(b []byte, _ netip.AddrPort) error {
 	defer f.mu.Unlock()
 	if f.notReady {
 		return ErrNotReady
+	}
+	if f.sendErr != nil {
+		return f.sendErr
 	}
 	f.sent = append(f.sent, append([]byte(nil), b...))
 	return nil
@@ -232,5 +237,101 @@ func TestUDPBadInterfaceFailsOpen(t *testing.T) {
 	if _, _, err := sb.Open(0); err == nil {
 		sb.Close()
 		t.Fatal("binding to a missing interface succeeded")
+	}
+}
+
+func TestSendStatsCountFailedSends(t *testing.T) {
+	a := &fakeInner{kind: "udp"}
+	sb := New(a)
+	if _, _, err := sb.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	ap := netip.MustParseAddrPort("192.0.2.9:51820")
+	ep, _ := sb.ParseEndpoint(ap.String())
+	a.sendErr = syscall.EPERM
+	for range 3 {
+		if err := sb.Send([][]byte{[]byte("x")}, ep); err == nil {
+			t.Fatal("send error swallowed")
+		}
+	}
+	if s := sb.SendStatsFor(ap); s.Attempts != 3 || s.Failures != 3 || s.FailStreak != 3 {
+		t.Fatalf("after failures: %+v", s)
+	}
+	a.sendErr = ErrNotReady // carrier reconnecting: a drop, not path evidence
+	_ = sb.Send([][]byte{[]byte("x")}, ep)
+	a.sendErr = nil
+	if err := sb.Send([][]byte{[]byte("x")}, ep); err != nil {
+		t.Fatal(err)
+	}
+	if s := sb.SendStatsFor(ap); s.Attempts != 4 || s.FailStreak != 0 {
+		t.Fatalf("after success: %+v", s)
+	}
+	a.sendErr = net.ErrClosed // a socket mid-bump: not evidence about the path
+	_ = sb.Send([][]byte{[]byte("x")}, ep)
+	if s := sb.SendStatsFor(ap); s.Attempts != 4 {
+		t.Fatalf("closed-socket send counted: %+v", s)
+	}
+	a.sendErr = syscall.EHOSTUNREACH
+	_ = sb.Send([][]byte{[]byte("x")}, ep)
+	sb.ClearFailStreaks() // after a socket bump a streak from before it is stale
+	if s := sb.SendStatsFor(ap); s.Attempts != 5 || s.Failures != 4 || s.FailStreak != 0 {
+		t.Fatalf("after ClearFailStreaks: %+v", s)
+	}
+}
+
+// Over its bound the table evicts only idle least-recently-used entries: the
+// counters of endpoints in use survive (a reset would make every peer look
+// replaced).
+func TestSendStatsTableEvictsOnlyIdleEntries(t *testing.T) {
+	a := &fakeInner{kind: "udp"}
+	sb := New(a)
+	if _, _, err := sb.Open(0); err != nil {
+		t.Fatal(err)
+	}
+	send := func(ap netip.AddrPort) {
+		ep, _ := sb.ParseEndpoint(ap.String())
+		if err := sb.Send([][]byte{[]byte("x")}, ep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addr := func(i int) netip.AddrPort {
+		return netip.AddrPortFrom(netip.MustParseAddr("198.51.100.1"), uint16(10000+i))
+	}
+	current := netip.MustParseAddrPort("192.0.2.1:51820")
+	send(current)
+	send(current)
+	for i := range maxSendStats - 1 {
+		send(addr(i))
+	}
+	if len(sb.stats) != maxSendStats {
+		t.Fatalf("table size %d", len(sb.stats))
+	}
+	// Everything but the current endpoint went idle; the oldest idle goes first.
+	old := time.Now().Add(-time.Minute)
+	for ap, s := range sb.stats {
+		if ap != current {
+			s.last = old.Add(time.Duration(ap.Port()) * time.Millisecond)
+		}
+	}
+	send(addr(1000))
+	if len(sb.stats) != maxSendStats {
+		t.Fatalf("table size after eviction %d", len(sb.stats))
+	}
+	if s := sb.SendStatsFor(current); s.Attempts != 2 {
+		t.Fatalf("current endpoint's counters were lost: %+v", s)
+	}
+	if s := sb.SendStatsFor(addr(0)); s.Attempts != 0 {
+		t.Fatalf("least recently used entry survived: %+v", s)
+	}
+	if s := sb.SendStatsFor(addr(1)); s.Attempts != 1 {
+		t.Fatalf("a newer idle entry was evicted too: %+v", s)
+	}
+	// With every entry recent nothing may be evicted: the table grows instead.
+	for _, s := range sb.stats {
+		s.last = time.Now()
+	}
+	send(addr(2000))
+	if len(sb.stats) != maxSendStats+1 || sb.SendStatsFor(current).Attempts != 2 {
+		t.Fatalf("recent entries evicted: size %d", len(sb.stats))
 	}
 }

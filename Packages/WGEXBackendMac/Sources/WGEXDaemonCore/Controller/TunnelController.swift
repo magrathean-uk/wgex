@@ -201,7 +201,10 @@ public actor TunnelController {
         acceptingRequests = document.uninstall == nil
     }
 
-    deinit { operation?.cancel(); eventTask?.cancel(); rotation.retryTask?.cancel(); captiveTask?.cancel(); onDemand.settleTask?.cancel() }
+    deinit {
+        operation?.cancel(); eventTask?.cancel(); rotation.retryTask?.cancel(); rotation.peerLossTask?.cancel()
+        captiveTask?.cancel(); onDemand.settleTask?.cancel()
+    }
 
     public var status: TunnelStatus {
         snapshot
@@ -294,7 +297,8 @@ public actor TunnelController {
 
     package func cancelBackgroundWork() {
         pendingEvents = []
-        eventTask?.cancel(); eventTask = nil; rotation.retryTask?.cancel(); rotation.retryTask = nil; captiveTask?
+        eventTask?.cancel(); eventTask = nil; rotation.retryTask?.cancel(); rotation.retryTask = nil
+        rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil; captiveTask?
             .cancel(); captiveTask = nil
     }
 }

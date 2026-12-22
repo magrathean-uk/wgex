@@ -409,6 +409,7 @@ func (e *Engine) bump(ctx context.Context, ifV4, ifV6 uint32) {
 			return
 		}
 		if err = e.rebindUDP(); err == nil {
+			e.bind.ClearFailStreaks() // wake always bumps: a streak from before it is stale
 			e.dev.SendKeepalivesToPeersWithCurrentKeypair()
 			e.note("socketsBumped", map[string]any{"ok": true, "attempts": attempt})
 			return
