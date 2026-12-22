@@ -65,7 +65,7 @@ public nonisolated extension MacStrings {
     /// Consequence for the service workflow outcome.
     static let serviceConsequence = "Protection cannot be verified while the background service is unavailable."
     /// Action for the service workflow outcome.
-    static let serviceAction = "Open Settings → Service, check approval and try again."
+    static let serviceAction = "Open the Background Service page, check approval and try again."
     /// Title for the permission workflow outcome.
     static let permissionTitle = "Permission needed"
     /// Consequence for the permission workflow outcome.
@@ -125,7 +125,7 @@ public nonisolated extension MacStrings {
     /// Consequence for the downgrade workflow outcome.
     static let downgradeConsequence = "The background service is older than the trusted version."
     /// Action for the downgrade workflow outcome.
-    static let downgradeAction = "Install the current service from Settings → Service."
+    static let downgradeAction = "Install the current service from the Background Service page."
     /// Title for the secureRequired workflow outcome.
     static let secureRequiredTitle = "Secure install needed"
     /// Consequence for the secureRequired workflow outcome.

@@ -74,6 +74,33 @@
             #expect(ordinaryStarts(backend) == 1)
         }
 
+        /// The service arms a trial only while nothing is intended, so a switch to a tunnel awaiting its test must not hand
+        /// the old tunnel's intent over to it: the old tunnel is stopped the ordinary way, then the trial starts.
+        @Test(arguments: [true, false])
+        func `switching to a tunnel that awaits its test stops the old one without a hand-over`(awaiting: Bool) async {
+            let office = TunnelProfile(name: "Office"), backend = FakeTunnelBackend(), seam = Seam(.passed)
+            var status = TunnelStatus(
+                phase: .active(Generation(rawValue: 1)), protection: .protected, transport: nil, health: .idle, recentEvents: [],
+            )
+            status.activeProfileID = office.id
+            status.measuredAt = Date()
+            let shell = MacShellModel(
+                dependencies: MacShellDependencies(backend: backend, service: FakeServiceController(initial: .enabled), simulated: true),
+                profiles: [office, profile], status: status, now: Date(),
+            )
+            shell.receiveService(.enabled)
+            shell.migration.selfTest = seam
+            if awaiting { shell.preferences.migration.firstConnectIDs = [profile.id] }
+            var plainStops = 0, handOvers: [UUID] = []
+            shell.daemonHooks.stopCurrent = { plainStops += 1 }
+            shell.daemonHooks.stopCurrentForSwitch = { handOvers.append($0) }
+            await shell.toggleMenuTunnel(profile.id)
+            #expect(plainStops == (awaiting ? 1 : 0))
+            #expect(handOvers == (awaiting ? [] : [profile.id]))
+            #expect(await seam.starts == (awaiting ? [profile.id] : []))
+            #expect(ordinaryStarts(backend) == (awaiting ? 0 : 1))
+        }
+
         @Test func `a tunnel that is not waiting for its test starts as usual`() async {
             let seam = Seam(.passed)
             let (shell, backend) = make(awaitingTest: false, seam: seam)

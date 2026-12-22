@@ -12,12 +12,16 @@
             try await backend.install(profile)
             guard requestedProfileID == profile.id else { return false }
             let target = profile.id, hooks = daemonHooks
+            // A tunnel that still awaits its first-connect test starts as the trial, which the service arms only while
+            // nothing is intended: the old tunnel then gets an ordinary stop, with no hand-over. Nothing is given up by
+            // that, because the new tunnel's kill switch is not applied until its test has passed.
+            let handsOver = !awaitsFirstConnectTest(target)
             return try await stopAskingAboutTrial(
                 applies: false,
-                guarded: hooks.stopCurrentForSwitchUnlessTrial.map { stop in { try await stop(target) } }
+                guarded: (handsOver ? hooks.stopCurrentForSwitchUnlessTrial.map { stop in { try await stop(target) } } : nil)
                     ?? hooks.stopCurrentUnlessTrial,
             ) {
-                if let stop = hooks.stopCurrentForSwitch {
+                if handsOver, let stop = hooks.stopCurrentForSwitch {
                     try await stop(target)
                 } else if let stop = hooks.stopCurrent {
                     try await stop()
