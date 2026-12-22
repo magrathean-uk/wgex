@@ -296,7 +296,7 @@ def lifecycle_checks(stage, entries, ever, observed):
         found.append(check(f"{stage}:statusLists", not wrong, f"status lists no applied address entry and nothing removed as not applied ({len(wrong)} found)"))
     anchor = observed.get("anchor") or ""
     missing = [e for e in entries if address_entries([e]) and not anchor_mentions(anchor, e)]
-    found.append(check(f"{stage}:filterHasCurrent", bool(anchor.strip()) and not missing, f"the loaded filter names every address entry ({len(missing)} missing)"))
+    found.append(check(f"{stage}:filterHasCurrent", anchor_read(anchor) and not missing, f"the loaded filter was read and names every address entry ({len(missing)} missing)"))
     left = [e for e in sorted(residual) if address_entries([e]) and anchor_mentions(anchor, e)]
     found.append(check(f"{stage}:filterHasNoResidue", anchor_read(anchor) and not left, f"no entry of an earlier list remains in the loaded filter ({len(left)} found)"))
     for destination, interface in sorted((observed.get("routes") or {}).items()):

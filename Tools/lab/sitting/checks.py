@@ -550,6 +550,12 @@ class Probe:
                                           and not attempt["body"].strip() and "resolving" not in attempt["err"].lower())
                    for attempt in self.attempts)
 
+    @property
+    def answered(self):
+        """True when any service sent an HTTP status or some body, whatever curl's exit: a transfer cut off part way was
+        still a server answering, so another service's failed connection does not show a blocked path."""
+        return any(attempt["status"] not in (None, "000") or attempt["body"].strip() for attempt in self.attempts)
+
     def reasons(self):
         parts = []
         for attempt in self.attempts:
@@ -673,9 +679,9 @@ def s1_into(runner, check, vps4):
 def s2_into(runner, check, vps6, direct6=None):
     """IPv6 must not reach out (VPS6=none) or must leave through the VPS: an IPv6 address from any service other than
     VPS6 is a leak. With VPS6=none, "blocked" needs `direct6`, the address that `direct6` read on this link before the
-    tunnel started, and a connection that failed now; without both, and with IPv4-only replies, S2 is not proven. Any other successful reply
-    or IPv6 body (even after a failed transfer) fails. With a VPS6
-    address IPv6 must exit there: no IPv6 egress cannot pass (M04-T48, S9's full import once accepted it), and any
+    tunnel started, and a connection that failed now while no service answered, even in part; without these, and with
+    IPv4-only replies, S2 is not proven. Any other successful reply or IPv6 body (even after a failed transfer) fails.
+    With a VPS6 address IPv6 must exit there: no IPv6 egress cannot pass (M04-T48, S9's full import once accepted it), and any
     other IPv6 body from any service, a failed transfer included, fails even when a later service printed VPS6
     (M04-T50, as the VPS6=none check)."""
     result = probe(runner, 6, 10)
@@ -700,6 +706,9 @@ def s2_into(runner, check, vps6, direct6=None):
         if not result.connection_refused:
             return check.not_proven("S2 not proven on this link: no connection over IPv6 was tried (%s)"
                                     % result.reasons())
+        if result.answered:
+            return check.not_proven("S2 not proven on this link: a service answered the -6 probe before its transfer "
+                                    "failed (%s)" % result.reasons())
         return True
     vps6 = str(ipaddress.IPv6Address(vps6))
     foreign = result.ipv6_replies_other_than(vps6)

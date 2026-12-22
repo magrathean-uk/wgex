@@ -304,6 +304,27 @@ class ObserverGuestTests(GuestHarness):
         collected = self.run_script("ondemand.sh", run, "collect", "od-manual-stop-cycle")
         self.assertEqual(collected.stdout, "meta run-id=fedcba9876543210\n", "the judge refuses this record: it names another run")
 
+    def test_the_documented_recovery_command_restores_the_network_service_without_a_run_identifier(self):
+        # rows.json, OD-OFFLINE-BOOT: `just lab clean script ondemand.sh offline-restore` after a killed run.
+        service = self.home / "lab/ondemand/offline-service"
+        service.parent.mkdir(parents=True)
+        service.write_text("Ethernet\n")
+        for args in (("offline-restore",), ("0123456789abcdef", "offline-restore")):
+            with self.subTest(args=args):
+                self.log.write_text("")
+                result = self.run_script("ondemand.sh", *args)
+                self.assertEqual((result.returncode, result.stdout), (0, "network service on again\n"), result.stderr)
+                self.assertEqual(self.calls(), ["sudo -n /usr/sbin/networksetup -setnetworkserviceenabled Ethernet on"])
+        service.unlink()
+        self.assertEqual(self.run_script("ondemand.sh", "offline-restore").stdout, "nothing to restore\n")
+
+    def test_every_other_on_demand_action_still_needs_the_run_identifier(self):
+        for args in (("collect", "od-dup-events"), ("offline-prepare", "wgex-lab-default"), ("offline-restore", "extra"), ("await-blocked",)):
+            with self.subTest(args=args):
+                result = self.run_script("ondemand.sh", *args)
+                self.assertEqual((result.returncode, result.stdout), (1, "FAIL bad run identifier\n"), result.stderr)
+        self.assertEqual(self.calls(), [])
+
 
 class ResetOnboardingGuestTests(GuestHarness):
     """The app's first-run state is onboardingComplete and the migration record in mac-preferences.json (MacPersistence);
