@@ -61,6 +61,36 @@
             #expect(try Self.contents(folder) == ["out.zip"])
         }
 
+        /// A stored-ZIP local entry, the way the daemon's archive writer lays out `manifest.json`.
+        private static func archive(manifest: String) -> Data {
+            func le(_ value: Int, _ count: Int) -> [UInt8] {
+                (0 ..< count).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) }
+            }
+            let name = Array("manifest.json".utf8), body = Array(manifest.utf8)
+            let header = le(0x0403_4B50, 4) + le(20, 2) + le(0, 2) + le(0, 2) + le(0, 2) + le(33, 2) + le(0, 4)
+                + le(body.count, 4) + le(body.count, 4) + le(name.count, 2) + le(0, 2)
+            return Data(header + name + body)
+        }
+
+        @Test func `an archive whose manifest says partial is saved with a note that details are missing`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for (manifest, partial) in [
+                (#"{"notes":["pf: unavailable (tool-failed)"],"partial":true}"#, true),
+                (#"{"partial":false}"#, false),
+            ] {
+                let export = make(
+                    Recorder(),
+                    reply: .success(Self.archive(manifest: manifest)),
+                    destination: folder.appending(path: "a\(partial).zip"),
+                )
+                await export.export()
+                #expect(export.phase == .saved)
+                #expect(export.savedWithMissingDetails == partial)
+                #expect(export.savedMessage.contains("missing") == partial)
+            }
+        }
+
         @Test func `reveal in Finder shows the saved file, and only once the file is on disk`() async throws {
             let folder = try Self.folder()
             defer { try? FileManager.default.removeItem(at: folder) }

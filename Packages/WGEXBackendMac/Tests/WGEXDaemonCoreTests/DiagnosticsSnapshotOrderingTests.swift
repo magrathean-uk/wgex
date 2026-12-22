@@ -7,21 +7,51 @@
     import WGEXDiagnostics
 
     private struct DiagnosticsSnapshotOrderingTests {
-        @Test(arguments: [false, true])
-        func `unavailable PF short circuits routes and DNS with sectionUnavailable`(oversized: Bool) async {
+        private struct ToolError: Error { let text = "tool-error-detail /private/path 10.9.8.7" }
+
+        private static let request = DiagnosticsRequest(includeLogs: false, since: nil, profileIDs: [])
+
+        /// PF failure, an oversized PF section and an unreadable snapshot each yield a labelled archive without raw tool text.
+        @Test(arguments: [
+            ("failed", "pf: unavailable (tool-failed)"),
+            ("oversized", "pf: unavailable (too-large)"),
+            ("unreadable", "pf: unavailable (unreadable)"),
+        ])
+        func `unavailable PF or snapshot still yields an archive and skips routes and DNS`(kind: String, note: String) async throws {
             let trace = HostTrace()
+            let leak = "pf-stdout-detail"
             let adapter = DaemonDiagnosticsAdapter.system(snapshot: {
-                try await DaemonSystemSnapshot.collect(packetFilter: {
+                if kind == "unreadable" { throw ToolError() }
+                return try await DaemonSystemSnapshot.collect(packetFilter: {
                     try trace.record("pf")
-                    return PFCommandResult(status: oversized ? 0 : 3, stdout: oversized ? String(repeating: "x", count: (1 << 20) + 1) : "")
+                    return PFCommandResult(
+                        status: kind == "failed" ? 3 : 0,
+                        stdout: kind == "oversized" ? String(repeating: "x", count: (1 << 20) + 1) : leak,
+                    )
                 }, routes: { try trace.record("routes"); return Data() }, dns: {
                     try trace.record("dns"); throw HostTestError.injected
                 })
             })
-            await #expect(throws: DiagnosticsError.sectionUnavailable) {
-                try await adapter.bundle(.init(includeLogs: false, since: nil, profileIDs: []), visibleProfileIDs: [])
-            }
-            #expect(trace.calls == ["pf"])
+            let bundle = try await adapter.bundle(Self.request, visibleProfileIDs: [])
+            let text = String(decoding: bundle.archive, as: UTF8.self)
+            #expect(text.contains("\"partial\":true"))
+            #expect(text.contains(note))
+            #expect(!text.contains(leak) && !text.contains("tool-error-detail") && !text.contains("10.9.8.7"))
+            #expect(!text.contains(String(repeating: "x", count: 64)))
+            #expect(trace.calls == (kind == "unreadable" ? [] : ["pf"]))
+        }
+
+        @Test
+        func `a cancelled snapshot cancels the export instead of producing an archive`() async {
+            let adapter = DaemonDiagnosticsAdapter.system(snapshot: { throw CancellationError() })
+            await #expect(throws: CancellationError.self) { try await adapter.bundle(Self.request, visibleProfileIDs: []) }
+        }
+
+        @Test
+        func `a failed redaction setup still produces no archive even when sections are unavailable`() async {
+            let adapter = DaemonDiagnosticsAdapter.system(snapshot: { throw ToolError() })
+            adapter.disableExports()
+            await #expect(throws: DiagnosticsError.sectionUnavailable) { try await adapter.bundle(Self.request, visibleProfileIDs: []) }
         }
 
         @Test

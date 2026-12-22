@@ -135,7 +135,7 @@ public nonisolated extension MacStrings {
         notificationDeliveryArrivesInA, diagnostics, standard,
         exportDiagnostics, exportDiagnosticsEllipsis, exportEllipsis, includeLogs, theArchiveHoldsTheseRedactedItems,
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
-        diagnosticsSaved, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
+        diagnosticsSaved, diagnosticsSavedPartial, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
         service,
         automatic, settingsCommand, settingsTitle,
     ] + updatesCatalogue

@@ -48,10 +48,31 @@ public struct DiagnosticsSection: Sendable, CustomStringConvertible, CustomDebug
         description
     }
 
+    /// Why a section holds only a note. Fixed words: never tool output, paths, addresses or platform error text.
+    public enum UnavailableReason: String, Sendable, CaseIterable {
+        /// The section could not be read.
+        case unreadable
+        /// The section was over its size limit.
+        case tooLarge = "too-large"
+        /// The tool that produces the section exited with a failure.
+        case toolFailed = "tool-failed"
+    }
+
     public let kind: Kind
+    public let unavailableReason: UnavailableReason?
     private let text: String
     public init(kind: Kind, text: String) {
-        self.kind = kind; self.text = text
+        self.kind = kind; self.text = text; unavailableReason = nil
+    }
+
+    /// A section that could not be collected: it holds a short fixed note, and the manifest names it.
+    public static func unavailable(_ kind: Kind, reason: UnavailableReason) -> DiagnosticsSection {
+        DiagnosticsSection(kind: kind, reason: reason)
+    }
+
+    private init(kind: Kind, reason: UnavailableReason) {
+        self.kind = kind; unavailableReason = reason
+        text = "This section was unavailable (\(reason.rawValue)); the rest of the archive is complete."
     }
 
     fileprivate func redacted(using redactor: Redactor) -> Data {
@@ -72,6 +93,7 @@ public struct DiagnosticsBundleBuilder: Sendable {
     public static let maximumBytes = 10 * 1024 * 1024
     private let redactor: Redactor
     private let limit: Int
+    private static let manifestReserve = 16 * 1024
     public init(redactor: Redactor, maximumBytes: Int = DiagnosticsBundleBuilder.maximumBytes) {
         self.redactor = redactor; limit = min(maximumBytes, Self.maximumBytes)
     }
@@ -99,19 +121,20 @@ public struct DiagnosticsBundleBuilder: Sendable {
             logBytes += data.count
             try add("logs/process-\(index).json", data: data)
         }
+        var missing: [String] = []
         for (index, source) in sources.enumerated() {
             try cancellationPoint()
-            let sections: [DiagnosticsSection]
-            do { sections = try source.diagnosticsSections() } catch { throw .sectionUnavailable }
-            for (sectionIndex, section) in sections.enumerated() {
-                try add("sections/\(index)-\(section.kind.rawValue)-\(sectionIndex).txt", data: section.redacted(using: redactor))
+            let collected = try collect(source, index: index, used: total)
+            missing += collected.missing
+            for (name, data) in collected.files {
+                try add(name, data: data)
             }
         }
         let hashes = entries.sorted(by: { $0.name < $1.name }).map {
             ManifestEntry(name: $0.name, sha256: SHA256.hash(data: $0.data).map { String(format: "%02x", $0) }.joined())
         }
         try cancellationPoint()
-        var notes: [String] = []
+        var notes = missing
         if omitted > 0 {
             notes.append("logs: \(omitted) oldest log lines were left out to stay within the size limit")
         }
@@ -131,6 +154,39 @@ public struct DiagnosticsBundleBuilder: Sendable {
             archive: archive,
             filename: "wgex-diagnostics-\(formatter.string(from: createdAt)).zip",
         )
+    }
+
+    /// A source's files and the manifest notes for what it could not provide. A source that cannot be read costs its
+    /// sections, not the archive; cancellation is still a cancellation. Room for the manifest stays free, so one oversized
+    /// section is labelled instead of costing the archive.
+    private func collect(
+        _ source: any DiagnosticsSectionSource, index: Int, used: Int,
+    ) throws(DiagnosticsError) -> (files: [(String, Data)], missing: [String]) {
+        var sections: [DiagnosticsSection]
+        do { sections = try source.diagnosticsSections() } catch {
+            try cancellationPoint()
+            if error is CancellationError { throw .cancelled }
+            let note = DiagnosticsSection.unavailable(.systemInfo, reason: .unreadable)
+            return (
+                [("sections/\(index)-unavailable.txt", note.redacted(using: redactor))],
+                ["sections: unavailable (\(DiagnosticsSection.UnavailableReason.unreadable.rawValue))"],
+            )
+        }
+        var files: [(String, Data)] = [], missing: [String] = [], total = used
+        for sectionIndex in sections.indices {
+            var data = sections[sectionIndex].redacted(using: redactor)
+            if data.count > limit - total - Self.manifestReserve, sections[sectionIndex].unavailableReason == nil {
+                sections[sectionIndex] = .unavailable(sections[sectionIndex].kind, reason: .tooLarge)
+                data = sections[sectionIndex].redacted(using: redactor)
+            }
+            let kind = sections[sectionIndex].kind.rawValue
+            if let reason = sections[sectionIndex].unavailableReason {
+                missing.append("\(kind): unavailable (\(reason.rawValue))")
+            }
+            total += data.count
+            files.append(("sections/\(index)-\(kind)-\(sectionIndex).txt", data))
+        }
+        return (files, missing)
     }
 
     /// Encodes the ring; oldest lines go first when it exceeds the budget, since the newest are what a support reader needs.

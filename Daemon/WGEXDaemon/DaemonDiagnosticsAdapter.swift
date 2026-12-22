@@ -35,19 +35,41 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     }
 
     #if os(macOS)
-        /// Redacts a system snapshot only after PF availability and section bounds have been checked.
+        /// Redacts a system snapshot. A section that cannot be read, is over its bound or whose tool failed becomes a labelled
+        /// note, so the archive is still produced; the reason is a fixed word, never tool output.
         public static func system(snapshot: @escaping @Sendable () async throws -> DaemonSystemSnapshot) -> DaemonDiagnosticsAdapter {
             DaemonDiagnosticsAdapter(sections: {
-                let sections = try await snapshot()
-                guard sections.pf.status == 0, sections.pf.stdout.utf8.count <= 1 << 20 else {
-                    throw DiagnosticsError.sectionUnavailable
+                let sections: DaemonSystemSnapshot
+                do { sections = try await snapshot() } catch {
+                    try Task.checkCancellation()
+                    if error is CancellationError { throw error }
+                    return [.pf, .routes, .dns].map { .unavailable($0, reason: .unreadable) }
                 }
-                guard sections.routes.count <= 1 << 20, sections.dns.utf8.count <= 1 << 20 else { throw DiagnosticsError.sizeLimit }
-                return [
-                    .init(kind: .pf, text: sections.pf.stdout),
-                    .init(kind: .routes, text: String(decoding: sections.routes, as: UTF8.self)),
-                    .init(kind: .dns, text: sections.dns),
-                ]
+                let limit = 1 << 20
+                let pf: DiagnosticsSection = if sections.pf.status != 0 {
+                    .unavailable(.pf, reason: .toolFailed)
+                } else if sections.pf.stdout.utf8.count > limit {
+                    .unavailable(.pf, reason: .tooLarge)
+                } else {
+                    .init(kind: .pf, text: sections.pf.stdout)
+                }
+                // Routes and DNS are not collected when PF is unavailable, so they are labelled rather than shown empty.
+                let skipped = pf.unavailableReason != nil
+                let routes: DiagnosticsSection = if skipped {
+                    .unavailable(.routes, reason: .unreadable)
+                } else if sections.routes.count > limit {
+                    .unavailable(.routes, reason: .tooLarge)
+                } else {
+                    .init(kind: .routes, text: String(decoding: sections.routes, as: UTF8.self))
+                }
+                let dns: DiagnosticsSection = if skipped {
+                    .unavailable(.dns, reason: .unreadable)
+                } else if sections.dns.utf8.count > limit {
+                    .unavailable(.dns, reason: .tooLarge)
+                } else {
+                    .init(kind: .dns, text: sections.dns)
+                }
+                return [pf, routes, dns]
             })
         }
     #endif
@@ -234,7 +256,13 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
                 filtered.append(line.message, category: LogCategory(rawValue: line.category) ?? .daemon, date: line.date)
             }
         }
-        let source = try await CollectedDaemonSections(sections: sections())
+        let collected: [DiagnosticsSection]
+        do { collected = try await sections() } catch {
+            try Task.checkCancellation()
+            if error is CancellationError { throw error }
+            collected = [.unavailable(.systemInfo, reason: .unreadable)]
+        }
+        let source = CollectedDaemonSections(sections: collected)
         try Task.checkCancellation()
         let archive = try DiagnosticsBundleBuilder(redactor: redactor).build(
             rings: request.includeLogs ? [filtered] : [],

@@ -20,6 +20,13 @@
         public private(set) var phase = Phase.idle
         /// Where the archive was written; set only once it is on disk, so Reveal in Finder always has a file to show.
         public private(set) var savedURL: URL?
+        /// True when the saved archive's manifest says some details are missing; the result message must then say so.
+        public private(set) var savedWithMissingDetails = false
+        /// The result line for a saved archive: complete, or saved with some details missing.
+        public var savedMessage: String {
+            savedWithMissingDetails ? MacStrings.diagnosticsSavedPartial : MacStrings.diagnosticsSaved
+        }
+
         @ObservationIgnored private let reveal: (URL) -> Void
         @ObservationIgnored private let fetch: (Bool) async throws -> Data
         @ObservationIgnored private let chooseDestination: (String) async -> URL?
@@ -66,6 +73,7 @@
             guard !isWorking else { return }
             phase = .working
             savedURL = nil
+            savedWithMissingDetails = false
             let archive: Data
             do { archive = try await fetch(includeLogs) } catch {
                 phase = .failed(copy(error)); return
@@ -75,7 +83,12 @@
             }
             // File I/O (including fsync) runs off the main actor so the window stays responsive.
             let write = write
-            do { try await Task.detached { try write(archive, url) }.value; savedURL = url; phase = .saved } catch {
+            do {
+                try await Task.detached { try write(archive, url) }.value
+                savedURL = url
+                savedWithMissingDetails = MacDiagnosticsFile.isPartial(archive)
+                phase = .saved
+            } catch {
                 phase = .failed(MacStrings.theDiagnosticsCouldNotBeSaved)
             }
         }
@@ -123,6 +136,29 @@
             }
             guard fsync(descriptor) == 0, rename(temporary.path, url.path) == 0 else { throw WriteFailure() }
             renamed = true
+        }
+
+        /// Reads `partial` from the archive's own manifest (a stored ZIP, so the entry is plain JSON). An archive that cannot
+        /// be read this way is reported as complete only when it has no readable manifest to say otherwise.
+        public static func isPartial(_ archive: Data) -> Bool {
+            let bytes = [UInt8](archive)
+            func read(_ offset: Int, _ count: Int) -> Int? {
+                guard offset >= 0, offset + count <= bytes.count else { return nil }
+                return (0 ..< count).reduce(0) { $0 | Int(bytes[offset + $1]) << ($1 * 8) }
+            }
+            var cursor = 0
+            while read(cursor, 4) == 0x0403_4B50, let size = read(cursor + 18, 4), let nameCount = read(cursor + 26, 2),
+                  let extra = read(cursor + 28, 2)
+            {
+                let start = cursor + 30 + nameCount + extra
+                guard start + size <= bytes.count else { return false }
+                if String(decoding: bytes[cursor + 30 ..< cursor + 30 + nameCount], as: UTF8.self) == "manifest.json" {
+                    let object = try? JSONSerialization.jsonObject(with: Data(bytes[start ..< start + size]))
+                    return (object as? [String: Any])?["partial"] as? Bool ?? false
+                }
+                cursor = start + size
+            }
+            return false
         }
 
         /// Default save-panel name with a UTC stamp.

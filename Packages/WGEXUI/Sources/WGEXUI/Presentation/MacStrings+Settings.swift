@@ -37,6 +37,7 @@ public nonisolated extension MacStrings {
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
     ]
     static let diagnosticsSaved = "The diagnostics archive was saved."
+    static let diagnosticsSavedPartial = "The diagnostics archive was saved with some details missing. The manifest in it says which."
     static let theDiagnosticsCouldNotBeSaved = "The diagnostics archive could not be saved. Nothing was written."
     static func diagnosticsFilename(_ stamp: String) -> String {
         "WGEX Diagnostics \(stamp)Z.zip"

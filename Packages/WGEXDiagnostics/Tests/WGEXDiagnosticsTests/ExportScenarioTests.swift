@@ -101,7 +101,7 @@ private struct ExportScenarioTests {
     // MARK: Daemon outage
 
     @Test
-    func `a daemon outage is recorded in words, and an unavailable system snapshot fails with a readable error`() async throws {
+    func `a daemon outage is recorded in words, and error text is readable`() async throws {
         let adapter = DaemonDiagnosticsAdapter()
         _ = await adapter.record(Self.status(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), .unknown))
         var unreported = TunnelStatus.unreported
@@ -112,13 +112,7 @@ private struct ExportScenarioTests {
         #expect(messages[0].contains("reason background service unavailable"))
         #expect(messages[1].hasSuffix("reporting unavailable"))
 
-        let broken = DaemonDiagnosticsAdapter(sections: { throw DiagnosticsError.sectionUnavailable })
-        do {
-            _ = try await broken.bundle(.init(includeLogs: true, since: nil, profileIDs: []), visibleProfileIDs: [])
-            Issue.record("an unavailable snapshot produced an archive")
-        } catch {
-            #expect(error.localizedDescription == "Part of the system information could not be collected.")
-        }
+        #expect(DiagnosticsError.sectionUnavailable.localizedDescription == "Part of the system information could not be collected.")
         for error in [DiagnosticsError.sizeLimit, .encodingFailed, .cancelled] {
             #expect(!error.localizedDescription.isEmpty)
             #expect(!error.localizedDescription.contains("DiagnosticsError"))
