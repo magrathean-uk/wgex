@@ -93,9 +93,12 @@ The first time you open WGEX, a full-screen setup leads you through these steps:
 1. **Your connection. Your server.** It says that WGEX connects to your own WireGuard server, with no accounts, no provided servers and no analytics. Choose **Continue**.
 2. **Allow a VPN connection.** It explains that iOS asks to add a VPN configuration when you save your first tunnel. Nothing is saved yet.
 3. **Bring your WireGuard tunnels.** You can import tunnels you already have. Choose **Skip** if you have none, or want to add one later. Skipping is safe: nothing is saved, and you can add a tunnel at any time.
-4. **Turn off WireGuard** and **Block traffic if the tunnel drops** appear only if you imported a tunnel. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
-5. **Connect on demand** says where to set those rules. There is nothing to choose here.
-6. **Force all traffic is optional.** It is off, and you can leave it off. Choose **Finish setup**.
+4. **Turn off WireGuard** appears only if you imported a tunnel. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
+5. **Block traffic if the tunnel drops** also appears only if you imported a tunnel. The same section explains it.
+6. **Connect on demand** says where to set those rules. There is nothing to choose here.
+7. **Force all traffic is optional.** It is off, and you can leave it off. Choose **Finish setup**.
+
+If you skipped the import, setup has five steps: **Connect on demand** is step 4 and **Force all traffic is optional** is step 5.
 
 When you save your first tunnel, iOS asks to add a VPN configuration for WGEX. Allow it with Face ID, Touch ID or your passcode. If you add that tunnel after setup, WGEX first shows **iOS will ask to add a VPN**. Choose **Continue**. Choose **Not Now** to stop; nothing is saved.
 
