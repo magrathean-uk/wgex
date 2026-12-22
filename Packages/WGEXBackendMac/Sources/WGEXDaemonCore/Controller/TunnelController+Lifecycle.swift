@@ -24,7 +24,7 @@ public extension TunnelController {
                 expectedGeneration: expectedGeneration, origin: origin, admission: admission,
             )
             // A committed ordinary start supersedes the last trial's reported outcome (a cutover's own start does not come here).
-            dropFinishedCutoverOutcome(of: profileID)
+            dropFinishedCutoverOutcome()
             return started
         }
     }
@@ -93,7 +93,6 @@ internal extension TunnelController {
         if origin == .manual || !consoleSnapshotReceived {
             loginModel = LoginSessionMonitorModel(consoleUID: record.ownerUID); consoleSnapshotReceived = true
         }
-        try journal.mutate(generation: allocated) { $0.loginSuspended = false }
         let previous = operation
         previous?.cancel(); cancelBackgroundWork()
         let task = Task { [self] in

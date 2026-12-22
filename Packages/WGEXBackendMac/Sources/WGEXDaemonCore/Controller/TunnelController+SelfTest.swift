@@ -111,9 +111,10 @@ private extension TunnelController {
         var plan = SelfTestPlan(
             interfaceIndex: identity.interfaceIndex, dnsServer: selfTestDNSServer(profile, routes: routes), routes: routes,
         )
-        // Peers that route all IPv4 and a tunnel that installed IPv4 routes: a full tunnel, whose test must pass a real HEAD.
-        plan.fullTunnel = routes.contains { !$0.isIPv6 }
-            && profile.peers.contains { $0.allowedIPs.contains { !$0.isIPv6 && $0.networkPrefixLength == 0 } }
+        // Peers that route all IPv4, as one default or in parts (0.0.0.0/1 and 128.0.0.0/1), and a tunnel that installed IPv4
+        // routes: a full tunnel, whose test must pass a real HEAD.
+        let allowedIPv4 = profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 }
+        plan.fullTunnel = routes.contains { !$0.isIPv6 } && IPAddressRange.merged(allowedIPv4).contains(.allIPv4)
         return SelfTestTarget(generation: active, profileID: intended.profileID, plan: plan)
     }
 

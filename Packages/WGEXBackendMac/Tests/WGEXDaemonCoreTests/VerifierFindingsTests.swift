@@ -37,14 +37,13 @@ private struct VerifierFindingsTests {
         ))
     }
 
-    @Test(arguments: [UInt32?.none, 501, 502], [false, true])
-    func `same boot failed intent survives the initial console snapshot`(_ uid: UInt32?, staleSuspension: Bool) async throws {
+    @Test(arguments: [UInt32?.none, 501, 502])
+    func `same boot failed intent survives the initial console snapshot`(_ uid: UInt32?) async throws {
         let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
         await harness.controller.cancelBackgroundWork()
         try await harness.store.deleteBundle(profileID: harness.profile.id)
         let boot = UUID()
         try harness.journal.mutate(generation: nil) {
-            $0.loginSuspended = staleSuspension
             $0.pfPolicy = .error; $0.pfToken = "99"; $0.pfTokenPID = 123; $0.pfBootSession = boot
         }
         let replacement = try harness.replacementController()

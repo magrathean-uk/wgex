@@ -103,7 +103,9 @@ public extension TunnelController {
         refreshCutoverStatus(); publish()
     }
 
-    /// Reverts an armed or confirmed trial. Retrying an incomplete rollback attempts every step again. `request` is the
+    /// Reverts an armed trial. Retrying an incomplete rollback attempts every step again. A trial that is neither is left
+    /// alone: once confirmed, its tunnel ends through an ordinary stop, and Lockdown only through the settings, so an abort
+    /// is refused with `cutoverTrialChanged` and nothing changes; one already rolled back needs nothing. `request` is the
     /// request that ended the trial (an explicit abort, or a stop of the trial's profile), logged so a rollback is never
     /// silent (M04-T34: the rc9 sitting could not tell from the daemon's log that an app stop had ended the trial).
     /// `onlyTrial` (M04-T37 fix round 1, the app's End Trial): only that trial, and only while it is armed; confirmed,
@@ -121,8 +123,12 @@ public extension TunnelController {
             operationLog("cutover kept: abortCutover named a trial that is no longer armed")
             throw DaemonError.cutoverTrialChanged
         }
-        if case .rolledBack = trial.state, !trial.rollbackPending {
-            return
+        guard trial.isArmed || cutoverRollbackUnfinished else {
+            if case .rolledBack = trial.state {
+                return
+            }
+            operationLog("cutover kept: abortCutover found no armed trial")
+            throw DaemonError.cutoverTrialChanged
         }
         operationLog("cutover abort via \(request.rawValue)")
         try await rollbackCutover(reason: .aborted)
@@ -217,11 +223,12 @@ package extension TunnelController {
         return false
     }
 
-    /// The status reports the outcome of the last trial only until it is superseded: a later ordinary start of that tunnel
-    /// that has committed, or the tunnel's removal, ends it. A trial still armed or with its rollback pending is never
-    /// dropped (its record guards the rollback), and a failed journal write keeps the report rather than hide it.
-    func dropFinishedCutoverOutcome(of profileID: UUID) {
-        guard let trial = journal.snapshot().cutover, trial.profileID == profileID,
+    /// The status reports the outcome of the last trial only until it is superseded: a later ordinary start of any tunnel
+    /// that has committed (`profileID` nil), or the removal of the trial's tunnel, ends it. A trial still armed or with its
+    /// rollback pending is never dropped (its record guards the rollback), and a failed journal write keeps the report
+    /// rather than hide it.
+    func dropFinishedCutoverOutcome(of profileID: UUID? = nil) {
+        guard let trial = journal.snapshot().cutover, profileID == nil || trial.profileID == profileID,
               !cutoverRollbackUnfinished, !cutoverIsArmed else { return }
         do { try journal.mutate(generation: nil) { $0.cutover = nil } } catch { return }
         refreshCutoverStatus(); publish()

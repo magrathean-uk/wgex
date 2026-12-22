@@ -12,16 +12,17 @@ package extension TunnelController {
     static let exclusionResolutionSeconds = 5
 
     /// The ranges the packet filter passes: only for the intended tunnel whose profile the policy port holds (as
-    /// `policyAllowsLAN`), so a lockdown with no intended tunnel never passes a former tunnel's exclusions.
+    /// `policyAllowsLAN`), so a lockdown with no intended tunnel never passes a former tunnel's exclusions. The journalled
+    /// intent does not count: a logout keeps it there while no tunnel is intended.
     var policyExclusions: [IPAddressRange] {
-        guard let profileID = intended?.profileID ?? journal.snapshot().intent?.profileID,
+        guard let profileID = intended?.profileID,
               policyProfileID == profileID, exclusionState.profileID == profileID else { return [] }
         return exclusionState.ranges
     }
 
     /// The local ports the packet filter passes (DEC-126), bound to the intended tunnel's profile as `policyExclusions`.
     var policyExclusionPorts: [PortExclusion] {
-        guard let profileID = intended?.profileID ?? journal.snapshot().intent?.profileID,
+        guard let profileID = intended?.profileID,
               policyProfileID == profileID, exclusionState.profileID == profileID else { return [] }
         return exclusionState.ports
     }

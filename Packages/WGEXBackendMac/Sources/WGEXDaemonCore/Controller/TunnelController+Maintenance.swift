@@ -184,6 +184,7 @@ extension TunnelController {
             transition(.active(generation), protection: .protected)
         } else {
             transition(.reasserting(generation, reason: .endpointRotation), protection: .blocked)
+            try await requestHandshake(engine, generation: generation)
         }
         rotation.attemptStarted = clock.now; rotation.retryTask = nil
     }
@@ -331,9 +332,20 @@ extension TunnelController {
                 }
                 throw error
             }
+            try await requestHandshake(engine, generation: generation)
             try check(generation); try entry(.rotateCandidate, .didApply, generation: generation)
             rotation.attemptStarted = clock.now
         }
+    }
+
+    /// Asks for a handshake with the endpoints just selected. The connecting rules let no app traffic reach the engine, which
+    /// stops retrying by itself after about two minutes, so without this a tunnel with no keepalive would never reconnect.
+    /// Only a closed device ends the attempt; after any other failure the next rotation or retry asks again.
+    private func requestHandshake(_ engine: any EngineControlling, generation: Generation) async throws {
+        do { try await engine.forceHandshake() }
+        catch EngineError.deviceClosed { throw EngineError.deviceClosed }
+        catch { /* The next attempt asks again. */ }
+        try check(generation)
     }
 
     private func publishIfChanged(from previous: TunnelStatus) {

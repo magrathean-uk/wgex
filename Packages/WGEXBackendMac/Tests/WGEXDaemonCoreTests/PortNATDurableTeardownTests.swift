@@ -233,23 +233,22 @@ private struct PortNATDurableTeardownTests {
         #expect(await !L.namesSource(rig.system.stateLines))
     }
 
-    /// Finding 5: a confirmed trial is aborted while a journal fault spans both writes of the rollback's record. Once
+    /// Finding 5: an armed trial is aborted while a journal fault spans both writes of the rollback's record. Once
     /// storage heals, the periodic retry runs the rollback again, never an ordinary stop, and records it rolled back.
     @Test
-    func `a confirmed cutover whose rollback record never reaches the journal is rolled back by the retry`() async throws {
+    func `an armed cutover whose rollback record never reaches the journal is rolled back by the retry`() async throws {
         let fault = Switch()
         let rig = try await S.rig(cutover: true, journalTransform: { RollbackRecordFault($0, fault) })
         let controller = rig.harness.controller
-        try await controller.confirmCutover(connectionUID: ControllerHarness.uid)
         fault.on.withLock { $0 = true }
         await #expect(throws: (any Error).self) { try await controller.abortCutover(connectionUID: ControllerHarness.uid) }
-        #expect(rig.harness.journal.snapshot().cutover?.state == .confirmed, "both writes of the rollback's record failed")
+        #expect(rig.harness.journal.snapshot().cutover?.isArmed == true, "both writes of the rollback's record failed")
         #expect(await controller.maintenanceState.retryAt != nil, "the failed rollback arms the periodic retry")
         fault.on.withLock { $0 = false }
         await T.tick(rig, controller)
         let healed = try #require(rig.harness.journal.snapshot().cutover)
         #expect(healed.state == .rolledBack(reason: .aborted) && !healed.rollbackPending, "the retry rolled back: \(healed.state)")
-        #expect(await T.check(rig, controller, translated: true, "confirmed rollback completed"))
+        #expect(await T.check(rig, controller, translated: true, "armed rollback completed"))
     }
 
     /// Finding 6: the rollback's bundle deletion fails through its inline attempts while DNS, pf and the completion write
