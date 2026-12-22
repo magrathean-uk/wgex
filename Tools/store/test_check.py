@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: MIT
+"""Self-test for check.py (`just store selftest`): each rule must fail on a bad input and pass on a good one."""
+
+import io
+import plistlib
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check  # noqa: E402
+
+GOOD_LISTING = """# Listing
+
+## Name
+
+```text
+Tunnels
+```
+
+## Subtitle
+
+```text
+Connect to your own server
+```
+
+## Promotional text
+
+```text
+A free client for your own server.
+```
+
+## Description
+
+```text
+Import a configuration and connect.
+```
+
+## Keywords
+
+```text
+vpn,wireguard,tunnel
+```
+
+## Support URL
+
+```text
+https://example.invalid/issues
+```
+
+## Marketing URL
+
+```text
+https://example.invalid
+```
+
+## Privacy policy URL
+
+```text
+https://example.invalid/privacy
+```
+
+## Copyright
+
+```text
+2026 Example
+```
+
+## App Review notes
+
+```text
+Notes. [[PLACEHOLDER: demo configuration]]
+```
+"""
+
+GOOD_MANIFEST = {
+    "NSPrivacyTracking": False,
+    "NSPrivacyTrackingDomains": [],
+    "NSPrivacyCollectedDataTypes": [],
+    "NSPrivacyAccessedAPITypes": [
+        {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp", "NSPrivacyAccessedAPITypeReasons": ["C617.1"]}
+    ],
+}
+
+
+def write_plist(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(plistlib.dumps(value))
+
+
+def make_tree(listing=GOOD_LISTING, export_key=True):
+    tree = Path(tempfile.mkdtemp(prefix="wgex-store-selftest."))
+    (tree / "docs/store").mkdir(parents=True)
+    (tree / "docs/store/ios-listing.md").write_text(listing, encoding="utf-8")
+    (tree / "Tools/store").mkdir(parents=True)
+    (tree / "Tools/store/banned-marks.txt").write_text("# comment\nWireGuard\nApple\nMullvad\n", encoding="utf-8")
+    for source, _ in check.MANIFESTS:
+        write_plist(tree / source, GOOD_MANIFEST)
+    for source in check.EXPORT_PLISTS:
+        write_plist(tree / source, {check.EXPORT_KEY: True} if export_key else {})
+    return tree
+
+
+def run(tree, products=None):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = check.run_check(tree, products=products if products is not None else tree / "no-products")
+    return code, out.getvalue(), err.getvalue()
+
+
+def make_app(products, with_manifests=True):
+    app = products / "Debug-iphonesimulator/WGEX.app"
+    app.mkdir(parents=True)
+    if with_manifests:
+        for _, relative in check.MANIFESTS:
+            write_plist(app / relative, GOOD_MANIFEST)
+    return app
+
+
+class StoreCheckTests(unittest.TestCase):
+    def test_good_tree_passes_and_says_the_build_part_was_skipped(self):
+        code, out, err = run(make_tree())
+        self.assertEqual(code, 0, err)
+        self.assertIn("no iOS build present", out)
+        self.assertIn("placeholder", out)
+
+    def test_each_field_over_its_limit_fails(self):
+        for field, text in (("Subtitle", "x" * 31), ("Promotional text", "x" * 171), ("Description", "x" * 4001), ("Keywords", "k" * 101)):
+            with self.subTest(field=field):
+                listing = GOOD_LISTING.replace(check.parse_listing(GOOD_LISTING)[field], text, 1)
+                code, _, err = run(make_tree(listing))
+                self.assertEqual(code, 1)
+                self.assertIn(f"'{field}' is", err)
+
+    def test_keywords_limit_counts_bytes_not_characters(self):
+        listing = GOOD_LISTING.replace("vpn,wireguard,tunnel", "é" * 51)  # 51 characters, 102 bytes
+        code, _, err = run(make_tree(listing))
+        self.assertEqual(code, 1)
+        self.assertIn("102 bytes", err)
+
+    def test_banned_mark_fails_outside_keywords_and_passes_inside_them(self):
+        listing = GOOD_LISTING.replace("Import a configuration and connect.", "Works like the apple of mullvad.")
+        code, _, err = run(make_tree(listing))
+        self.assertEqual(code, 1)
+        self.assertIn("'Description' contains the third-party mark 'Apple'", err)
+        self.assertIn("'Mullvad'", err)
+        # The default listing names WireGuard in the keywords only, and passes.
+        self.assertEqual(run(make_tree())[0], 0)
+
+    def test_a_mark_inside_a_longer_word_is_not_a_hit(self):
+        listing = GOOD_LISTING.replace("Import a configuration and connect.", "Pineapples and appleseed.")
+        self.assertEqual(run(make_tree(listing))[0], 0)
+
+    def test_missing_export_key_fails(self):
+        code, _, err = run(make_tree(export_key=False))
+        self.assertEqual(code, 1)
+        self.assertIn(check.EXPORT_KEY, err)
+
+    def test_manifest_claiming_tracking_or_an_invalid_reason_fails(self):
+        tree = make_tree()
+        bad = dict(GOOD_MANIFEST, NSPrivacyTracking=True)
+        write_plist(tree / check.MANIFESTS[0][0], bad)
+        bad_reason = dict(GOOD_MANIFEST)
+        bad_reason["NSPrivacyAccessedAPITypes"] = [
+            {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp", "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]}
+        ]
+        write_plist(tree / check.MANIFESTS[1][0], bad_reason)
+        code, _, err = run(tree)
+        self.assertEqual(code, 1)
+        self.assertIn("NSPrivacyTracking", err)
+        self.assertIn("not valid for it", err)
+
+    def test_missing_source_manifest_fails(self):
+        tree = make_tree()
+        (tree / check.MANIFESTS[2][0]).unlink()
+        code, _, err = run(tree)
+        self.assertEqual(code, 1)
+        self.assertIn("source Extensions/WGEXLiveActivity/PrivacyInfo.xcprivacy is missing", err)
+
+    def test_built_bundle_missing_a_manifest_fails_and_a_complete_one_passes(self):
+        tree = make_tree()
+        products = tree / "Products"
+        app = make_app(products)
+        code, out, err = run(tree, products)
+        self.assertEqual(code, 0, err)
+        self.assertIn("checked 1 built iOS app", out)
+        (app / check.MANIFESTS[1][1]).unlink()
+        code, _, err = run(tree, products)
+        self.assertEqual(code, 1)
+        self.assertIn("PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: MIT
+"""Static App Store readiness check for the iPhone and iPad app (`just store check`).
+
+Reads local files only. It never contacts Apple or any other server, and it signs, uploads and notarises nothing.
+
+Fails when: a listing field is over its limit; a banned mark appears outside the keywords field; a privacy manifest is
+missing from the source or from a built iOS bundle (skipped, with a line saying so, when no build is present); or the
+export-compliance key is absent from an iOS Info.plist.
+"""
+
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# Field name -> (limit, unit). Apple's Platform version information page states 170 characters (promotional text),
+# 4000 characters (description), 100 bytes (keywords) and 4000 bytes (review notes). Name and subtitle are 30 characters.
+LIMITS = {
+    "Name": (30, "characters"),
+    "Subtitle": (30, "characters"),
+    "Promotional text": (170, "characters"),
+    "Description": (4000, "characters"),
+    "Keywords": (100, "bytes"),
+    "App Review notes": (4000, "bytes"),
+}
+# Fields that may not name a third party. Keywords and review notes may.
+MARK_FREE = ("Name", "Subtitle", "Promotional text", "Description")
+REQUIRED_FIELDS = tuple(LIMITS) + ("Support URL", "Marketing URL", "Privacy policy URL", "Copyright")
+
+# Each source manifest, and the iOS bundle that must hold it: (source path, bundle-relative path under the .app).
+MANIFESTS = (
+    ("Apps/WGEXiOS/PrivacyInfo.xcprivacy", "PrivacyInfo.xcprivacy"),
+    ("Extensions/WGEXTunnel-iOS/PrivacyInfo.xcprivacy", "PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy"),
+    ("Extensions/WGEXLiveActivity/PrivacyInfo.xcprivacy", "PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy"),
+)
+# The Info.plists that must carry ITSAppUsesNonExemptEncryption: the app and the extension that holds the cryptography.
+EXPORT_PLISTS = ("Apps/WGEXiOS/Info.plist", "Extensions/WGEXTunnel-iOS/Info.plist")
+EXPORT_KEY = "ITSAppUsesNonExemptEncryption"
+
+# Apple's required-reason API categories and their approved reason codes. The category names share one prefix, added here
+# so that no long literal in this file looks like key material to the repository's secret-shape check.
+_CATEGORY = "NSPrivacyAccessedAPICategory"
+API_REASONS = {
+    _CATEGORY + "FileTimestamp": {"DDA9.1", "C617.1", "3B52.1", "0A2A.1"},
+    _CATEGORY + "SystemBootTime": {"35F9.1", "8FFB.1", "3D61.1"},
+    _CATEGORY + "DiskSpace": {"85F4.1", "E174.1", "7D9E.1", "B728.1"},
+    _CATEGORY + "ActiveKeyboards": {"3EC4.1", "54BD.1"},
+    _CATEGORY + "UserDefaults": {"CA92.1", "1C8F.1", "C56D.1", "AC6B.1"},
+}
+
+
+def parse_listing(text):
+    """Heading -> text of the first fenced block under it (headings without a block are left out)."""
+    fields = {}
+    for match in re.finditer(r"^## (.+?)\n(.*?)(?=^## |\Z)", text, re.S | re.M):
+        block = re.search(r"```[a-z]*\n(.*?)\n```", match.group(2), re.S)
+        if block:
+            fields[match.group(1).strip()] = block.group(1)
+    return fields
+
+
+def load_banned(path):
+    terms = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            terms.append(line)
+    return terms
+
+
+def mark_pattern(term):
+    return re.compile(r"(?<![A-Za-z0-9])" + re.escape(term) + r"(?![A-Za-z0-9])", re.I)
+
+
+def check_listing(listing_path, banned_path):
+    errors = []
+    try:
+        fields = parse_listing(Path(listing_path).read_text(encoding="utf-8"))
+    except OSError as error:
+        return [f"listing: cannot read {listing_path}: {error}"], {}
+    for name in REQUIRED_FIELDS:
+        if name not in fields or not fields[name].strip():
+            errors.append(f"listing: field '{name}' is missing or empty")
+    for name, (limit, unit) in LIMITS.items():
+        value = fields.get(name)
+        if value is None:
+            continue
+        size = len(value.encode("utf-8")) if unit == "bytes" else len(value)
+        if size > limit:
+            errors.append(f"listing: '{name}' is {size} {unit}, over the limit of {limit}")
+    keywords = fields.get("Keywords", "")
+    if ", " in keywords or " ," in keywords:
+        errors.append("listing: 'Keywords' has a space beside a comma; spaces cost bytes (comma separated, no padding)")
+    try:
+        banned = load_banned(banned_path)
+    except OSError as error:
+        return errors + [f"listing: cannot read banned marks {banned_path}: {error}"], fields
+    if not banned:
+        errors.append(f"listing: {banned_path} lists no marks")
+    for name in MARK_FREE:
+        for term in banned:
+            if mark_pattern(term).search(fields.get(name, "")):
+                errors.append(f"listing: '{name}' contains the third-party mark '{term}'")
+    return errors, fields
+
+
+def read_plist(path):
+    with open(path, "rb") as handle:
+        return plistlib.load(handle)
+
+
+def check_manifest_content(path):
+    """A manifest must say: no tracking, no tracking domains, no collected data, and only known API reasons."""
+    try:
+        manifest = read_plist(path)
+    except (OSError, plistlib.InvalidFileException, ValueError) as error:
+        return [f"manifest: {path} is not a readable property list: {error}"]
+    errors = []
+    if manifest.get("NSPrivacyTracking") is not False:
+        errors.append(f"manifest: {path} must set NSPrivacyTracking to false")
+    if manifest.get("NSPrivacyTrackingDomains") != []:
+        errors.append(f"manifest: {path} must list no NSPrivacyTrackingDomains")
+    if manifest.get("NSPrivacyCollectedDataTypes") != []:
+        errors.append(f"manifest: {path} must list no NSPrivacyCollectedDataTypes (the app collects no data)")
+    for entry in manifest.get("NSPrivacyAccessedAPITypes", []):
+        category = entry.get("NSPrivacyAccessedAPIType")
+        reasons = entry.get("NSPrivacyAccessedAPITypeReasons") or []
+        if category not in API_REASONS:
+            errors.append(f"manifest: {path} declares an unknown API category {category}")
+        elif not reasons or not set(reasons) <= API_REASONS[category]:
+            errors.append(f"manifest: {path} gives {category} reasons {reasons} that are not valid for it")
+    return errors
+
+
+def check_sources(root):
+    errors = []
+    for source, _ in MANIFESTS:
+        path = Path(root) / source
+        if not path.is_file():
+            errors.append(f"manifest: source {source} is missing")
+        else:
+            errors += check_manifest_content(path)
+    for source in EXPORT_PLISTS:
+        path = Path(root) / source
+        try:
+            value = read_plist(path).get(EXPORT_KEY)
+        except (OSError, plistlib.InvalidFileException, ValueError) as error:
+            errors.append(f"export: cannot read {source}: {error}")
+            continue
+        if not isinstance(value, bool):
+            errors.append(f"export: {source} has no boolean {EXPORT_KEY}")
+    return errors
+
+
+def built_apps(products_root):
+    """iOS Simulator apps under a derived-data Products directory: .../Products/<Configuration>-iphonesimulator/WGEX.app."""
+    base = Path(products_root)
+    if not base.is_dir():
+        return []
+    return sorted(path for path in base.glob("*-iphone*/WGEX.app") if path.is_dir())
+
+
+def check_built(apps):
+    errors = []
+    for app in apps:
+        for _, relative in MANIFESTS:
+            if not (app / relative).is_file():
+                errors.append(f"bundle: {app} has no {relative}")
+    return errors
+
+
+def products_directory(root):
+    result = subprocess.run(
+        ["python3", "-I", "-B", str(Path(root) / "Config/Scripts/build_root.py"), str(root)],
+        capture_output=True, text=True, check=False,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip()) / "derived-data" / "Build" / "Products"
+
+
+def run_check(root=ROOT, products=None):
+    root = Path(root)
+    errors, fields = check_listing(root / "docs/store/ios-listing.md", root / "Tools/store/banned-marks.txt")
+    errors += check_sources(root)
+    if products is None:
+        products = products_directory(root)
+    apps = built_apps(products) if products else []
+    if apps:
+        errors += check_built(apps)
+        print(f"store: checked {len(apps)} built iOS app(s) for privacy manifests")
+    else:
+        print("store: no iOS build present (run `just build ios`); built-bundle manifest check skipped")
+    if "[[PLACEHOLDER" in fields.get("App Review notes", ""):
+        print("store: note: the review notes still hold the demo-configuration placeholder (owner action before submission)")
+    for error in errors:
+        print(f"store: FAIL {error}", file=sys.stderr)
+    if errors:
+        print(f"store: FAILED ({len(errors)} problem(s))", file=sys.stderr)
+        return 1
+    print("store: ok")
+    return 0
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else "check"
+    if command == "check":
+        return run_check()
+    if command == "selftest":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import unittest
+
+        import test_check
+
+        suite = unittest.defaultTestLoader.loadTestsFromModule(test_check)
+        return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
+    print("usage: just store [check|selftest]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

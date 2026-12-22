@@ -20,6 +20,8 @@
 	<string>$(WGEX_ENGINE_REVISION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>WGEX uses the local network to reach WireGuard peers on your network.</string>
 	<key>CFBundleDocumentTypes</key>
