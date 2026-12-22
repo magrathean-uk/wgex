@@ -52,7 +52,8 @@
             try await TunnelListSupport.until { model.isTunnelOn(home) && model.status.protection == .protected }
             #expect(model.activeProfileID == home)
             await model.setTunnel(home, on: false)
-            try await TunnelListSupport.until { !model.isTunnelOn(home) }
+            // The switch reads off as soon as the stop is asked for; the protection state follows with the next status.
+            try await TunnelListSupport.until { !model.isTunnelOn(home) && model.status.protection == .unprotected }
             #expect(starts(rig.fake) == [.start(home, transport: nil), .stop(home)])
             #expect(model.userInitiated)
             await rig.finish()
