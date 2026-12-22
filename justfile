@@ -186,6 +186,11 @@ lab *args:
 testpeer *args:
     bash -c 'source Config/Scripts/lib.sh; cd Tools/testpeer && if [[ "${1-}" == "--" ]]; then shift; fi && go run -p "$WGEX_JOBS" . "$@"' testpeer "$@"
 
+# Mac release pipeline: `just release mac [preflight|build|package|notarise|appcast|publish|green|all] [--dry-run] [--publish]`, or `just release check`. Sends nothing to Apple or GitHub unless the owner asks (docs/release.md).
+[positional-arguments]
+release target *args:
+    @exec /usr/bin/env -u ZDOTDIR -u TMPPREFIX -u NULLCMD -u READNULLCMD -u ARGV0 -u CDPATH -u TMOUT -u BASH_ENV -u ENV bash Config/Scripts/release-mac.sh "$@"
+
 # Release archives [P1-06]
 archive *args:
     @echo "not implemented yet: see plan ticket P1-06" >&2; exit 2

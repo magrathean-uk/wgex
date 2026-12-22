@@ -12,6 +12,7 @@ historical record of decisions made before that; where they differ, these pages 
 - [Support matrix](support-matrix.md)
 - [Build guide](build.md)
 - [Mac updates (Sparkle)](updates.md)
+- [Mac release (Developer ID, notarisation, appcast)](release.md)
 - [Architecture](architecture.md)
 - [Protection semantics](protection-semantics.md)
 - [Threat model](threat-model.md)

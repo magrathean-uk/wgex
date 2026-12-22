@@ -1,0 +1,14 @@
+// Developer ID Release build for distribution outside the Mac App Store (`just release mac build`, docs/release.md).
+// WGEX_TEAM, WGEX_RELEASE_IDENTITY and WGEX_RELEASE_PROFILE come from the git-ignored Config/Local.xcconfig (via Base.xcconfig).
+// Unlike OwnMacRelease.xcconfig this keeps the Sparkle feed and public key from Local.xcconfig: this build updates itself.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = $(WGEX_RELEASE_IDENTITY)
+DEVELOPMENT_TEAM = $(WGEX_TEAM)
+WGEX_RESTRICTED_ENTITLEMENTS = YES
+// The app target reads its profile through this name (project.yml); here it is the Developer ID profile for the app identifier.
+WGEX_OWN_MAC_PROFILE = $(WGEX_RELEASE_PROFILE)
+// Xcode does not expose this prefix in showBuildSettings; it matches the team-prefixed groups in the profile.
+TeamIdentifierPrefix = $(DEVELOPMENT_TEAM).
+WGEX_MAC_APP_GROUP = $(TeamIdentifierPrefix)$(WGEX_BUNDLE_ID_BASE)
+// A secure timestamp is required for notarisation.
+OTHER_CODE_SIGN_FLAGS = $(inherited) --timestamp

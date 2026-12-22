@@ -14,3 +14,12 @@ WGEX_OWN_MAC_PROFILE = 00000000-0000-4000-8000-000000000000
 // slash of the URL as $(WGEX_SLASH), because `//` starts an xcconfig comment. Debug and Lab builds ignore both.
 // WGEX_SPARKLE_FEED_URL = https:/$(WGEX_SLASH)updates.example.org/wgex/appcast.xml
 // WGEX_SPARKLE_PUBLIC_ED_KEY = <base64 of the 32-byte public key>
+
+// Release machine only (`just release mac`, docs/release.md). The release scripts refuse every placeholder value.
+// WGEX_RELEASE_IDENTITY = Developer ID Application: Your Name (YOURTEAMID)
+// WGEX_RELEASE_PROFILE = <UUID of the installed Developer ID provisioning profile for the app identifier>
+// WGEX_NOTARY_PROFILE = <name given to `xcrun notarytool store-credentials`>
+// Keychain account of the EdDSA key (wgex-release is the default):
+// WGEX_SPARKLE_KEY_ACCOUNT = wgex-release
+// Where `gh release create` publishes:
+// WGEX_RELEASE_REPO = <github owner>/<repository>
