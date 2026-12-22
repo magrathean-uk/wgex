@@ -56,7 +56,8 @@
                 return shell([one], connected: one, applied: applied, responding: responding).killSwitchWord(for: one)
             }
             #expect(word(saved: true, applied: false) == "On when you next connect")
-            #expect(word(saved: false, applied: true) == "Off until you reconnect")
+            // A connected tunnel always has the daemon's filter applied, kill switch or not: a saved Off stays Off.
+            #expect(word(saved: false, applied: true) == "Off")
             #expect(word(saved: true, applied: true) == "On")
             #expect(word(saved: false, applied: false) == "Off")
             // A daemon that does not answer says nothing about what is applied: the saved value shows.

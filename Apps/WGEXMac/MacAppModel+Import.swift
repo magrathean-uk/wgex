@@ -123,6 +123,13 @@
             if !importing {
                 resetImportSession()
             }
+            // Files opened while a result sheet awaited its choice are read now that it has been answered.
+            if !importing, !deferredImportFiles.isEmpty {
+                let files = deferredImportFiles
+                deferredImportFiles = []
+                startImport(files)
+                return
+            }
             resumeSetupAfterImport()
             guard pendingEmptyTunnel else { return }
             pendingEmptyTunnel = false
@@ -133,11 +140,12 @@
         static let maximumReviews = ZipArchiveReader.maximumEntries
 
         /// Open With. A file that arrives while tunnels are saving is not read; the sheet says so in its Not read list, so
-        /// the file never just vanishes. One that arrives while the Trash question is showing is read like a drop on the
-        /// sheet: the unanswered offers are cleared (the earlier files stay where they are, nothing is deleted) and the
-        /// new file's review is added to the list.
+        /// the file never just vanishes. One that arrives while the Trash question is showing waits until it is answered.
         func openWith(_ urls: [URL]) {
-            guard importSaving else { importURLs(urls); return }
+            guard importSaving else {
+                if !deferWhileAwaitingChoice(urls) { importURLs(urls) }
+                return
+            }
             for url in urls
                 where !importSession.skipped
                 .contains(where: { $0.name == url.lastPathComponent && $0.reason == ImportCopy.notReadWhileSaving })
@@ -167,7 +175,7 @@
         /// and nothing it reads after that is published. Nothing is accepted while tunnels are being saved.
         @discardableResult
         func startImport(_ urls: [URL]) -> Task<Void, Never> {
-            guard !refusedWhileSaving() else { return Task {} }
+            guard !refusedWhileSaving(), !deferWhileAwaitingChoice(urls) else { return Task {} }
             if let running = importSession.task, !running.isCancelled {
                 clearAnsweredOffers()
                 importSession.queue.append(contentsOf: urls)
@@ -191,6 +199,14 @@
             }
             if importSession.request == request { importSession.task = task }
             return task
+        }
+
+        /// A file that arrives while a result sheet awaits its Keep or Move to Trash choice never replaces that sheet: it
+        /// waits, and its review starts once the person has answered (`importSheetDismissed`). Nothing is decided for them.
+        private func deferWhileAwaitingChoice(_ urls: [URL]) -> Bool {
+            guard importing, importSession.showsTrashScreen else { return false }
+            deferredImportFiles.append(contentsOf: urls)
+            return true
         }
 
         /// A submission while tunnels are saving would be wiped or left behind by the save; it is refused with a line.

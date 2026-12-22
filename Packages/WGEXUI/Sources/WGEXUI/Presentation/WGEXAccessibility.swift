@@ -147,7 +147,8 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.openLoginItems", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.serviceNotice", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.pasteConfiguration", requiredAtLaunch: true),
-        Entry(screen: .main, id: "wgex.main.profiles", requiredAtLaunch: true),
+        // The sidebar List is an NSTableView: it does not surface this identifier. `wgex.main.surface` is the launch element.
+        Entry(screen: .main, id: "wgex.main.profiles", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.quitCommand", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.setup", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.sheetDone", requiredAtLaunch: false),

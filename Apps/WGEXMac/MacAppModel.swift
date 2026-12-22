@@ -35,6 +35,8 @@
         @ObservationIgnored internal var trashItem: (URL) throws -> Void = MacAppModel.moveToTrash
         /// Create Empty Tunnel was chosen in the Add sheet; the editor opens once that sheet has gone.
         public internal(set) var pendingEmptyTunnel = false
+        /// Files opened while a result sheet awaited its Keep or Move to Trash choice; read after that sheet has gone.
+        public internal(set) var deferredImportFiles: [URL] = []
         /// A setup step 3 action waiting for the setup sheet to go; the main window then runs it (never a sheet on a sheet).
         public internal(set) var pendingSetupAction: MacSetupAddAction?
         /// Setup's "Bring your WireGuard tunnels" step handed the window to the import sheet; setup comes back when it has gone.

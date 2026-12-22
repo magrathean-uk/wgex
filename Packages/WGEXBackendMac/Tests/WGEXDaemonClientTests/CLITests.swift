@@ -284,6 +284,22 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 
+    @Test(arguments: [false, true])
+    func `a service of another protocol version says so and where to finish the update`(_ json: Bool) async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        await transport.override(.error(.unsupportedProtocolVersion(10)))
+        let args = ["up", UUID().uuidString] + (json ? ["--json"] : [])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args)
+        let message = "The background service is from a different version of WGEX."
+        let next = "Open the WGEX app to finish the update."
+        #expect(result.exitCode == 17)
+        #expect(result.output == (json
+                ? "{\"error\":\"protocol\",\"message\":\"\(message)\",\"nextStep\":\"\(next)\"}\n"
+                : "protocol: \(message) \(next)\n"))
+        await client.disconnect()
+    }
+
     @Test(arguments: [
         (DaemonError.tunnel(.timedOut), Int32(8)), (.tunnel(.engine(code: -5)), 9), (.tunnel(.cancelled), 10),
         (.anotherTunnelActive, 6), (.recovering, 5), (.protectionUnknown(reason: "fixed"), 12),
