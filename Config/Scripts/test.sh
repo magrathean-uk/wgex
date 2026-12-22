@@ -6,7 +6,8 @@
 #   mac        builds the Mac test bundles only: they are hosted by WGEX.app,
 #              which is never launched on the host; they run in the VM lab (P0-12)
 #   ios        hosted unit tests in an iOS simulator
-#   smoke      iOS UI smoke test (launch, onboarding, import, pages, relaunch) in the WGEX simulator
+#   smoke      iOS UI smoke and flow tests (launch, onboarding, import, pages, relaunch, flows) in the WGEX simulator
+#   screenshots iOS screenshots of the main screens (demo tunnels, fake backend) into the build output
 #   tv         tvOS UI tests need a tvOS simulator runtime (P0-11); without one
 #              the bundles are built only
 set -euo pipefail
@@ -15,7 +16,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$WGEX_ROOT"
 what="${1:?usage: test.sh <package|mac|ios|tv|all>}"
 case "$what" in
-  mac | ios | smoke | tv) require_current_engine ;;
+  mac | ios | smoke | screenshots | tv) require_current_engine ;;
   tsan) require_current_engine --test-support ;;
 esac
 configure_caches
@@ -75,6 +76,59 @@ hosted_simulator() {
   echo "test: simulator $(simulator_name "$1") $udid ($runtime, $device_type, $state)"
 }
 
+# shots_device <label> <device type name>...: prints this build key's WGEX-owned screenshot simulator "udid<TAB>type<TAB>runtime",
+# made from the first named device type that the newest installed iOS runtime supports. Reuses the device when it exists.
+shots_device() {
+  local label="$1" key
+  shift
+  key="$(simulator_key)" || return
+  python3 -I - "WGEX Shots $label $key" "$@" <<'PY'
+import json
+import subprocess
+import sys
+
+name, wanted = sys.argv[1], sys.argv[2:]
+
+
+def simctl(*args):
+    return subprocess.run(["xcrun", "simctl", *args], check=True, capture_output=True, text=True).stdout
+
+
+def version(runtime):
+    return tuple(int(part) for part in runtime["version"].split(".") if part.isdigit())
+
+
+runtimes = [r for r in json.loads(simctl("list", "runtimes", "-j"))["runtimes"]
+            if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
+runtimes.sort(key=version, reverse=True)
+for device_type in wanted:
+    for runtime in runtimes:
+        match = [t for t in runtime.get("supportedDeviceTypes", []) if t["name"] == device_type]
+        if not match:
+            continue
+        identifier = match[0]["identifier"]
+        existing = json.loads(simctl("list", "devices", "-j"))["devices"].get(runtime["identifier"], [])
+        found = [d for d in existing if d["name"] == name and d.get("isAvailable") and d["deviceTypeIdentifier"] == identifier]
+        udid = found[0]["udid"] if found else simctl("create", name, identifier, runtime["identifier"]).strip()
+        print(f"{udid}\t{device_type}\t{runtime['name']}")
+        sys.exit(0)
+print("no installed iOS runtime supports " + " or ".join(wanted), file=sys.stderr)
+sys.exit(4)
+PY
+}
+
+# shots_run <label> <device type name>...: the screenshots test on that device; the PNG files land in $shots/<label>/.
+shots_run() {
+  local label="$1" udid type runtime
+  IFS=$'\t' read -r udid type runtime < <(shots_device "$@") || return
+  echo "screenshots: $label on $type ($runtime) $udid"
+  TEST_RUNNER_WGEX_SCREENSHOT_DEVICE="$label" xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSScreenshotTests || {
+    xcrun simctl shutdown "$udid" || true
+    return 1
+  }
+  xcrun simctl shutdown "$udid" || true
+}
+
 case "$what" in
   all)
     failed=()
@@ -131,7 +185,18 @@ case "$what" in
       exit 1
     }
     ensure_project
-    xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSSmokeTests
+    xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSSmokeTests -only-testing:WGEXiOSUITests/WGEXiOSFlowTests
+    ;;
+  screenshots)
+    shots="$(build_root)/screenshots"
+    rm -rf -- "$shots"
+    mkdir -p "$shots"
+    ensure_project
+    export TEST_RUNNER_WGEX_SCREENSHOT_DIR="$shots"
+    shots_run iphone-6.9in "iPhone 17 Pro Max" "iPhone 16 Pro Max"
+    shots_run ipad-13in "iPad Pro 13-inch (M5)" "iPad Pro 13-inch (M4)"
+    echo "screenshots: saved under $shots"
+    find "$shots" -name '*.png' | sort
     ;;
   tv)
     ensure_project

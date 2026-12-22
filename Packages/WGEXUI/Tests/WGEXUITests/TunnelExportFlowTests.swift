@@ -154,6 +154,11 @@ private struct HelpCopyTests {
         #expect(HelpCopy.reportURL.absoluteString == "https://github.com/magrathean-uk/wgex/issues")
     }
 
+    @Test func `the privacy policy row opens the policy page of the project's repository on both platforms`() {
+        #expect(HelpCopy.privacyURL.absoluteString == "https://github.com/magrathean-uk/wgex/blob/main/docs/privacy.md")
+        #expect(HelpCopy.privacyTitle == "Privacy Policy")
+    }
+
     @Test func `the diagnostics file wraps the log unchanged under a header`() throws {
         let log = Data("# WGEX shared log exported x\n2026-12-20T10:00:00.000Z [app] Tunnel active\n".utf8)
         let file = DiagnosticsReport.data(log: log, appVersion: "Version 1.0 (7)", engineVersion: "abc123")

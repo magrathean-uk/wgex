@@ -7,6 +7,7 @@ public nonisolated extension WGEXAccessibility {
     static let appPagesEntries: [Entry] = [
         Entry(screen: .service, id: "wgex.service.fact", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.documentation", requiredAtLaunch: false),
+        Entry(screen: .settings, id: "wgex.settings.privacyPolicy", requiredAtLaunch: false),
     ]
     /// Base identifiers M07-T05 removes from ``catalogue``: the old Network rows, the Diagnostics rows, Revisit setup, the
     /// activity card's controls and the protection panel's secure install row.

@@ -34,5 +34,8 @@
         public static var issuesURL: URL? {
             URL(string: issuesAddress)
         }
+
+        /// The privacy policy page in the project's repository; the Help menu and About open it in the browser.
+        public static let privacyURL = HelpCopy.privacyURL
     }
 #endif

@@ -113,6 +113,9 @@
         /// True while the stored tunnels cannot be read (device locked, store denied). The list is then unknown, not empty,
         /// so the shell shows a locked state and never first-run setup.
         var storeLocked: Bool { get }
+        /// True when the list held no tunnel at the moment the stored state was read. The model records it with the read, so
+        /// the first-tunnel offer never depends on a screen having drawn the empty list in between.
+        var listWasEmptyWhenRead: Bool { get }
         /// The kill switch offered at the first tunnel added outside the migration; nil until the person has answered.
         var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
         /// The first-connect self-test while it runs; nil otherwise.
@@ -144,6 +147,7 @@
         func connectedDate(of _: UUID) async -> Date? { nil }
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }
+        var listWasEmptyWhenRead: Bool { false }
         var acknowledgements: String? { nil }
         var firstTunnelOffer: IOSFirstTunnelOffer? {
             get { nil }

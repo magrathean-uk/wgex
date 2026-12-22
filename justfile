@@ -130,6 +130,11 @@ smoke platform="ios":
     @if [ "{{platform}}" != ios ]; then echo "smoke: only ios; the Mac smoke runs in the guest (Tools/lab/tart/guest/smoke-launch.sh)" >&2; exit 2; fi
     bash Config/Scripts/test.sh smoke
 
+# Screenshots of the main screens on demo tunnels (fake backend) in a 6.9-inch iPhone and a 13-inch iPad simulator; PNGs go to the build output. Only ios.
+screenshots platform="ios":
+    @if [ "{{platform}}" != ios ]; then echo "screenshots: only ios" >&2; exit 2; fi
+    bash Config/Scripts/test.sh screenshots
+
 # Delete stale WGEX simulator devices: dry run unless --apply; manual, never part of check or check-full [M1-26]
 sim-prune *args:
     bash -c 'source Config/Scripts/lib.sh && simulator_prune "$@"' sim-prune {{args}}

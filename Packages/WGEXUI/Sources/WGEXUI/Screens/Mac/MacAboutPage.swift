@@ -43,6 +43,14 @@
                         .help(documentation.absoluteString)
                     }
                 }
+                Section {
+                    Link(destination: MacHelp.privacyURL) {
+                        Text(HelpCopy.privacyTitle).lineLimit(1)
+                    }
+                    .foregroundStyle(MacDesign.accent)
+                    .wgexControl(.settings, "privacyPolicy", label: HelpCopy.privacyTitle)
+                    .help(MacHelp.privacyURL.absoluteString)
+                }
                 Section(MacStrings.acknowledgements) {
                     Text(MacStrings.thanksToWireGuard)
                     Text(acknowledgements).textSelection(.enabled)

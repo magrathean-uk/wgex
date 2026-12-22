@@ -294,6 +294,7 @@ private struct MacAppCommands: View {
             Button(MacStrings.reportAProblemEllipsis) { model.reportProblem() }
                 .help(MacStrings.reportAProblemHelp)
             Button(MacStrings.exportDiagnosticsEllipsis) { model.showDiagnosticsExport() }
+            Button(HelpCopy.privacyTitle) { model.showPrivacyPolicy() }
         case .exportAll:
             Button(MacStrings.exportAllTunnels) { model.requestExportAll(); show(.manageTunnels) }
                 .disabled(model.shell.profiles.isEmpty || model.exportAllRunning)
