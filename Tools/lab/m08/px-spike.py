@@ -731,8 +731,8 @@ class Spike(M08.Rows):
 
 
 def run(args):
-    if os.environ.get("WGEX_LAB_VM") != "macos27-wgex" or os.environ.get("WGEX_LAB_USER") != "admin":
-        raise SystemExit("PX-SPIKE runs on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+    if os.environ.get("WGEX_LAB_GUEST") == "legacy" or os.environ.get("WGEX_LAB_VM", "macos26-wgex") not in ("macos26-wgex", "macos27-wgex") or os.environ.get("WGEX_LAB_USER", "admin") != "admin":
+        raise SystemExit("PX-SPIKE runs on the clean guest: WGEX_LAB_VM=macos26-wgex or macos27-wgex, user admin, not WGEX_LAB_GUEST=legacy")
     live = load("px_verdict_live", LAB / "verdict-live.py")
     auth = load("px_auth_real", LAB / "auth-real.py")
     session = live.Session(ROW, {}, no_install=True)
@@ -771,7 +771,7 @@ def run(args):
     guest = session.provenance.get("guestOS", {}) if isinstance(session.provenance, dict) else {}
     record = dict(schemaVersion=1, row=ROW, attempt=args.attempt, startedAt=started, endedAt=stamp(), result=result, verdict=verdict,
                   cause=f"{type(error).__name__}: {error}"[:300] if error else None, checks=checks,
-                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest macos27-wgex",
+                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest {os.environ.get('WGEX_LAB_VM', 'macos26-wgex')}",
                   physical=m.get("physical"), router=m.get("router"), tunnelIf=m.get("tunnelIf"), echo=m.get("echo"), stun=m.get("stun"),
                   ruleText=m.get("ruleText"), hRuleText=m.get("hRuleText"), mainNat=m.get("mainNat"), notes=notes,
                   cleanupWarnings=warnings, buildRoot=str(session.output), provenance=session.provenance)
@@ -818,8 +818,8 @@ def round3_evidence(record):
 
 
 def run_round3(args):
-    if os.environ.get("WGEX_LAB_VM") != "macos27-wgex" or os.environ.get("WGEX_LAB_USER") != "admin":
-        raise SystemExit("PX-SPIKE runs on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+    if os.environ.get("WGEX_LAB_GUEST") == "legacy" or os.environ.get("WGEX_LAB_VM", "macos26-wgex") not in ("macos26-wgex", "macos27-wgex") or os.environ.get("WGEX_LAB_USER", "admin") != "admin":
+        raise SystemExit("PX-SPIKE runs on the clean guest: WGEX_LAB_VM=macos26-wgex or macos27-wgex, user admin, not WGEX_LAB_GUEST=legacy")
     live = load("px_verdict_live", LAB / "verdict-live.py")
     auth = load("px_auth_real", LAB / "auth-real.py")
     session = live.Session(ROW, {}, no_install=True)
@@ -856,7 +856,7 @@ def run_round3(args):
     guest = session.provenance.get("guestOS", {}) if isinstance(session.provenance, dict) else {}
     record = dict(schemaVersion=1, row=ROW + "-R3", attempt=args.attempt, startedAt=started, endedAt=stamp(), result=result,
                   verdict=verdict, variant=variant, cause=f"{type(error).__name__}: {error}"[:300] if error else None,
-                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest macos27-wgex",
+                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest {os.environ.get('WGEX_LAB_VM', 'macos26-wgex')}",
                   notes=notes, cleanupWarnings=warnings, buildRoot=str(session.output), provenance=session.provenance, **r)
     directory = args.report_root / (ROW + "-R3")
     directory.mkdir(parents=True, exist_ok=True)

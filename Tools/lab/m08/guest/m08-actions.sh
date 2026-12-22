@@ -15,13 +15,17 @@ stage="$(dirname "$0")"
 action="${1:?action required}"
 case "$action" in
   make-conf)
-    # make-conf ENTRIES: the full4 fixture profile plus one "# WGEX-Exclude = ENTRIES" line after its Address line.
+    # make-conf ENTRIES [VARIANT NAME]: the full4 fixture profile (or the named variant, full4 or second, written as wgex-lab-NAME) plus one
+    # "# WGEX-Exclude = ENTRIES" line after its Address line. EXCL-REPLACE-SWITCH makes its second tunnel from the peer's second client (variant second) as m08b.
     entries="${2:?entries required}"
+    variant="${3:-full4}"
+    name="${4:-m08}"
     # Length apart from the character class: macOS regcomp refuses a bound above RE_DUP_MAX (255), so the old bound of 400 never matched.
-    [[ "$#" == 2 && "${#entries}" -le 400 && "$entries" =~ ^[A-Za-z0-9.:/,\ -]+$ ]] || refuse "make-conf: entries refused (charset or length)"
-    source_conf="$HOME/lab/wgex-lab-full4.conf"
-    target="$HOME/lab/wgex-lab-m08.conf"
-    [[ -f "$source_conf" && ! -L "$source_conf" ]] || refuse "make-conf: ~/lab/wgex-lab-full4.conf missing or a link"
+    [[ "$#" == 2 || "$#" == 4 ]] && [[ "${#entries}" -le 400 && "$entries" =~ ^[A-Za-z0-9.:/,\ -]+$ ]] || refuse "make-conf: entries refused (charset or length)"
+    [[ "$variant" =~ ^(full4|second)$ && "$name" =~ ^m08b?$ ]] || refuse "make-conf: variant or name refused"
+    source_conf="$HOME/lab/wgex-lab-$variant.conf"
+    target="$HOME/lab/wgex-lab-$name.conf"
+    [[ -f "$source_conf" && ! -L "$source_conf" ]] || refuse "make-conf: ~/lab/wgex-lab-$variant.conf missing or a link"
     [[ ! -L "$target" ]] || refuse "make-conf: target profile is a link"
     umask 077
     # The file carries fixture secrets: copied without printing, one comment line added inside [Interface].

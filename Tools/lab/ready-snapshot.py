@@ -68,7 +68,8 @@ def check_environment(environ):
     wanted = dict(WGEX_LAB_VM="macos27-wgex", WGEX_LAB_USER="admin", WGEX_LAB_SNAPSHOT_PREFIX="macos27-")
     wrong = [key for key, value in wanted.items() if environ.get(key) != value]
     if wrong:
-        raise SystemExit("ready-snapshot: set " + " ".join(f"{key}={value}" for key, value in wanted.items()))
+        raise SystemExit("ready-snapshot: set " + " ".join(f"{key}={value}" for key, value in wanted.items())
+                         + " (macOS 27 only: it makes the macos27-ready snapshot; on the clean macOS 26 guest take a snapshot with `just lab snapshot NAME`)")
 
 
 def snapshot_name(text):

@@ -10,12 +10,17 @@ if [[ $# == 0 || "${1:-}" == help || "${1:-}" == --help ]]; then
   cat <<'HELP'
 just lab [--dry-run] SUBCOMMAND
   clean create --yes-pull | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] [--reboot] | import VARIANT FILE | header [--out FILE]
+  clean ssh [--remove]     key-only SSH for the clean guest (lab-only key, host key pinned); the SSH rows then run on it
   clean smoke --out DIR [--launches N] [--timeout S]   launch smoke of the installed Mac app, on the clean route
   clean reset-onboarding --out DIR [--wipe-tunnels]    first-run screen again (quits the app; tunnels and keys stay unless wiped)
   admin-grant [--restore]  Lab fixture in place of the administrator dialog (guest-guarded; --restore removes it)
       default clean-guest route: prebuilt Tart image, `tart exec`, no SSH; the rest below is the legacy SSH route
   peerloss plan | run --profile split|full --kill-switch on|off --traffic idle|traffic --block out|in|both --out DIR
+  ondemand list | pending | plan ROW | run ROW --out DIR [--profile P] [--loss S] [--window S]   on-demand rows (issue 10)
   restart-up --out DIR [--trials N] [--surface cli|app|both]   daemon restart to up, per trial
+  traffic plan | run --profile split|full|nodns|nodns-split|failstart --out DIR   traffic and DNS proof with observers outside the app
+  lifecycle midsave create|edit|draft | removal PHASE [VARIANT] | upgrade SCENARIO   --out DIR [--dry-run]: killed save, removal, upgrade matrix
+  diag cases | diag plan --case C | diag run --case C --out DIR   diagnostics export and Save Log through the app
   check killswitch --profile P --expect on|off --out DIR | check exclusions --out DIR
   up | down | ssh [-- CMD...] | ssh --clock GUEST-LEAKPROBE | trust
   test [smoke] [--keep] | snapshot NAME | snapshot list | restore NAME
@@ -27,7 +32,7 @@ just lab [--dry-run] SUBCOMMAND
   verdict ROW [--dry-run] [--no-install] [--list] [--report-root DIR]
   peer up [--adopt] [--variant NAME] [--dry-run] WGEX_LAB_APT_MIRROR configures guest apt
   relay [start|stop|status] [--dry-run] | relay mtu on|off [--dry-run]
-  profile [default|full4|dual|dns|lockdown|wrong-key] [--dry-run]
+  profile [default|full4|dual|dns|nodns|nodns-split|lockdown|wrong-key] [--dry-run]
   iperf3 fetch|path [--dry-run]  pinned static guest iperf3, verified host-side
 HELP
   exit
@@ -58,7 +63,11 @@ case "${1:-}" in
     esac
     exec bash "$LAB_DIR/clean-guest.sh" ${prefix[@]+"${prefix[@]}"} "$@"
     ;;
-  peerloss | restart-up | check)
+  lifecycle)
+    shift
+    exec bash "$LAB_DIR/lifecycle.sh" ${prefix[@]+"${prefix[@]}"} "$@"
+    ;;
+  peerloss | restart-up | traffic | check | ondemand | diag)
     action="$1"
     shift
     exec bash "$LAB_DIR/$action.sh" ${prefix[@]+"${prefix[@]}"} "$@"
@@ -122,10 +131,10 @@ case "$action" in
         python3 -I -B "$LAB_DIR/../clock-hop.py" ssh "${LAB_SSH[@]}" "$LAB_USER@$LAB_ADDRESS" "$1 clock"
       fi
     elif (($# == 1)); then
-      lab_ssh "$1" # one argument: a shell command line for the guest, passed verbatim
+      lab_ssh "export PATH=$GUEST_PATH; $1" # one argument: a shell command line for the guest, passed verbatim
     elif (($#)); then
       printf -v command '%q ' "$@"
-      lab_ssh "$command"
+      lab_ssh "export PATH=$GUEST_PATH; $command"
     else
       if [[ "$LAB_DRY" == 1 ]]; then lab_mutate ssh -t "${LAB_SSH[@]}" "$LAB_USER@$LAB_ADDRESS"; else lab_local ssh -t "${LAB_SSH[@]}" "$LAB_USER@$LAB_ADDRESS"; fi
     fi

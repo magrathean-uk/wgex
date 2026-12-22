@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Default clean-guest route: a prebuilt Tart image (cirruslabs macos-tahoe-base: user admin, guest agent, no Setup
-# Assistant) driven with `tart exec`. No SSH key, no labuser, no sshd, no known_hosts. Legacy SSH scripts stay as they were.
+# Assistant) driven with `tart exec`. These steps need no SSH; `ssh` (below) is the one step that adds key-only SSH, so the
+# rows that drive a guest over SSH run on this guest too. Legacy SSH scripts stay as they were.
 set -euo pipefail
 # The image's administrator is `admin`; the lab user is admin unless the caller says otherwise.
 export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
@@ -9,7 +10,7 @@ export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=Config/Scripts/lib.sh
 source "$LAB_ROOT/Config/Scripts/lib.sh"
-usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] [--reboot] | admin-grant [--restore] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
+usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] [--reboot] | admin-grant [--restore] | ssh [--remove] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
 action="${1:?$usage}"
@@ -17,10 +18,6 @@ shift
 base_image="${WGEX_LAB_BASE_IMAGE:-ghcr.io/cirruslabs/macos-tahoe-base:latest}"
 stage="/Users/$LAB_USER/lab/install-stage"
 
-# The PATH every guest command runs with. A command started by the guest agent gets a PATH without /sbin, so `pfctl`, `ping`
-# and `ifconfig` (all in /sbin or /usr/sbin) were "command not found"; Homebrew's directories are there for tools installed
-# in the image.
-GUEST_PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
 # Runs a command in the guest through the Tart guest agent. -i forwards this process's stdin (file or pipe only).
 lab_exec() {
   local flag=()
@@ -88,7 +85,7 @@ daemon_settle() {
   local deadline=$((SECONDS + $2)) verdict=
   while :; do
     verdict="$(daemon_verdict "$1")" && break
-    case "$verdict" in *'not-running'* | *'not-loaded'*) ;; *) break ;; esac
+    case "$verdict" in *'not-running'* | *'not-loaded'* | *'not-answering'*) ;; *) break ;; esac
     ((SECONDS < deadline)) || break
     sleep 3
   done
@@ -274,6 +271,63 @@ case "$action" in
     exec_wait
     exec_is_lab
     lab_exec -i bash -s -- "$LAB_USER" "$mode" "$void" <"$LAB_DIR/guest/admin-grant.sh"
+    ;;
+  ssh)
+    # Key-only SSH for the rows that drive the guest over SSH: Remote Login on for the lab user with password and
+    # keyboard-interactive off, ONE lab-only key authorised, the guest's host key pinned as `lab trust` does. --remove undoes
+    # the guest side (the key pair stays on this Mac for the next run). The lab key lives under the lab's own directory, mode
+    # 0600, and is never printed or passed in argv; only its public half reaches the guest.
+    remove=0
+    if [[ "${1:-}" == --remove ]]; then
+      remove=1
+      shift
+    fi
+    (($# == 0)) || lab_die "$usage"
+    [[ "$LAB_GUEST_KIND" == clean ]] || lab_die 'clean ssh authorises the lab key; unset WGEX_LAB_GUEST=legacy'
+    case "$LAB_KEY" in "$HOME/.ssh" | "$HOME/.ssh/"*) lab_die 'the lab key must not live in ~/.ssh; it is never the owner'"'"'s personal key' ;; esac
+    exec_wait
+    exec_is_lab
+    if [[ "$remove" == 1 ]]; then
+      lab_exec -i bash -s -- "$LAB_USER" remove <"$LAB_DIR/guest/clean-ssh.sh"
+      printf 'ssh: removed in the guest; the lab key pair stays in %s\n' "$(dirname "$LAB_KEY")"
+      exit
+    fi
+    if [[ ! -f "$LAB_KEY" || ! -f "$LAB_KEY.pub" ]]; then
+      [[ ! -e "$LAB_KEY" && ! -e "$LAB_KEY.pub" ]] || lab_die 'lab key pair is incomplete; remove both files and rerun'
+      if [[ "$LAB_DRY" == 1 ]]; then
+        lab_print ssh-keygen -q -t ed25519 -N '' -C wgex-lab-ssh -f "$LAB_KEY"
+      else
+        (umask 077 && mkdir -p "$(dirname "$LAB_KEY")" && chmod 0700 "$(dirname "$LAB_KEY")")
+        (umask 077 && lab_local ssh-keygen -q -t ed25519 -N '' -C wgex-lab-ssh -f "$LAB_KEY")
+      fi
+    fi
+    if [[ -f "$LAB_KEY.pub" ]]; then
+      read -r key_type key_body _ <"$LAB_KEY.pub"
+      [[ "$LAB_DRY" == 1 || "$(stat -f %Lp "$LAB_KEY")" == 600 ]] || lab_die 'lab key must be mode 0600'
+    else
+      # A dry run before the first real one has no key yet: a well-formed placeholder (all A) shows the plan.
+      key_type=ssh-ed25519
+      key_body="AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'A%.0s' {1..43})"
+    fi
+    lab_exec -i bash -s -- "$LAB_USER" apply "$key_type $key_body" <"$LAB_DIR/guest/clean-ssh.sh"
+    if [[ "$LAB_DRY" == 1 ]]; then
+      lab_print ssh-keyscan -t ed25519 "<guest address>" '(then pin it in' "$LAB_KNOWN_HOSTS)"
+      lab_print ssh "<password-only attempt>" "$LAB_USER@<guest address>"
+      printf 'ssh-host-key-pinned: plan\nssh-key-only: plan\n'
+      exit
+    fi
+    lab_trust
+    printf 'ssh-host-key-pinned: ok\n'
+    # Read back from this side: the lab key gets in, and a password-only attempt is refused with `publickey` as the only offer.
+    lab_connect
+    guest_is_lab
+    refusal="$(lab_deadline ssh "${LAB_SSH[@]}" -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive "$LAB_USER@$LAB_ADDRESS" true </dev/null 2>&1 >/dev/null || true)"
+    if [[ "$refusal" == *'Permission denied (publickey)'* ]]; then
+      printf 'ssh-key-only: ok\n'
+    else
+      printf 'ssh-key-only: FAIL the guest did not refuse a password attempt with publickey as the only method\n'
+      exit 1
+    fi
     ;;
   import)
     variant="${1:?$usage}"

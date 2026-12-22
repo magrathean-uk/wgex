@@ -730,6 +730,10 @@ SOURCE_ALLOWLIST = {
         "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-spike.sh (m08/m08-rows.py:61)",
     ("Tools/lab/corpus/guest-corpus.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: guard.sh sits next to guest-corpus.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1219 copies this script beside it",
+    ("Tools/lab/lifecycle/guest-lifecycle.sh", 'source "$(dirname "$0")/guard.sh"'):
+        "guest-staged: guard.sh sits next to guest-lifecycle.sh only in the guest stage: the M07 stage copies tart/guest/guard.sh (m07/m07-rows.py GUEST_HELPERS) and lifecycle/lifecycle.py stage() copies this script beside it; verdict-live.py does the same for the update row",
+    ("Tools/lab/m07/guest/export-restore.sh", 'source "$(dirname "$0")/guard.sh"'):
+        "guest-staged: m07/m07-rows.py GUEST_HELPERS stages tart/guest/guard.sh and this script into the same guest directory",
     ("Tools/lab/update/guest-update.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: guard.sh sits next to guest-update.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1145 copies this script beside it",
     ("Tools/lab/tart/tests/run.sh",

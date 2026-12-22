@@ -742,7 +742,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     guest = os.environ.get("WGEX_LAB_VM", "")
     if not re.fullmatch(r"macos27-wgex", guest) or os.environ.get("WGEX_LAB_USER") != "admin":
-        parser.error("AUTH-REAL runs on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+        parser.error("AUTH-REAL runs on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin "
+                     "(OS-specific on purpose: the row is the macOS 27 administrator-right acceptance from macos27-base, "
+                     "and it needs the real system dialog, never the lab admin grant)")
     os.environ["WGEX_LAB_SNAPSHOT"] = SNAPSHOT
     run = load_module("auth_real_verdict_run", LAB / "verdict-run.py")
     harness, provenance, state = run.HARNESS, run.PROVENANCE, run.STATE

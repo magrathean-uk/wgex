@@ -170,12 +170,17 @@ device-test:
 # lab gui seed-tcc [BINARY...] guest TCC fixture setup
 # lab gui click X Y          click guest screen coordinates
 # lab gui keys APP WINDOW ID up|down COUNT  focus ID, press arrow keys (sidebar selection)
+# lab clean ssh [--remove]   key-only SSH on the clean guest (lab-only key); the SSH rows then run on it
+# lab ondemand list|pending|plan ROW|run ROW --out DIR   on-demand rows no earlier row covered, and the generated pending list
 # lab admin-grant [--restore] Lab fixture in place of the administrator dialog (guest-guarded); --restore removes it
+# lab diag cases|plan|run --case C --out DIR  diagnostics export and Save Log through the app, in the clean guest
+# lab traffic plan|run --profile P --out DIR  traffic and DNS proof for one imported profile, observers outside the app
+# lab lifecycle midsave|removal|upgrade ... --out DIR  killed save, removal and reinstall, upgrade matrix (SSH route, admin grant)
 # lab reset-btm --yes-reset  explicit guest reset; never approves daemon
 # lab verdict ROW [--dry-run]  receiver verdict and bounded row report
 # lab peer up [--dry-run]      provision dedicated Lima wg0
 # lab relay [start|stop|status] [--dry-run]  managed ordinary UDP relay
-# lab profile [default|full4|dual|dns|lockdown|wrong-key] [--dry-run]  private config pipe; every variant carries DNS
+# lab profile [default|full4|dual|dns|nodns|nodns-split|second|psk|lockdown|wrong-key] [--dry-run]  private config pipe; the nodns variants carry no DNS line
 # lab iperf3 fetch|path [--dry-run]  pinned static guest iperf3, fetched and verified host-side
 # lab help                   complete subcommand list
 [positional-arguments]

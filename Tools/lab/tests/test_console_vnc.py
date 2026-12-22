@@ -243,7 +243,7 @@ class ConsoleMainTests(unittest.TestCase):
         self.dir = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(subprocess.run, ["rm", "-rf", self.dir])
         self.vnc = private(self.dir, "vnc.txt", "VNC server is running at vnc://:able-baker@127.0.0.1:60057\n")
-        self.login = private(self.dir, "login.txt", f"user: labuser\npassword: {SECRET}\n")
+        self.login = private(self.dir, "login.txt", f"user: admin\npassword: {SECRET}\n")
         FakeClient.instances = []
         sleeps = patch.object(console.time, "sleep", lambda seconds: None)
         sleeps.start()
@@ -279,7 +279,7 @@ class ConsoleMainTests(unittest.TestCase):
         code, line = self.run_main("login", "--vnc-file", self.vnc, "--login-file", self.login, "--deadline", str(time.time() - 1))
         self.assertEqual((code, line), (1, "console=login result=failed reason=deadline passed before typing"))
         self.assertEqual(FakeClient.instances, [])
-        code, line = self.run_main("login", "--vnc-file", self.vnc, "--login-file", self.login, "--user", "admin")
+        code, line = self.run_main("login", "--vnc-file", self.vnc, "--login-file", self.login, "--user", "labuser")
         self.assertEqual((code, line), (1, "console=login result=failed reason=login file names another user"))
         self.assertEqual([event for event in FakeClient.instances[0].events if event[0] != "refresh"], [])
         self.assertTrue(FakeClient.instances[0].closed)
@@ -336,7 +336,7 @@ class ConsoleDeadlineTests(unittest.TestCase):
         self.dir = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(subprocess.run, ["rm", "-rf", self.dir])
         self.vnc = private(self.dir, "vnc.txt", "VNC server is running at vnc://:able-baker@127.0.0.1:60057\n")
-        self.login = private(self.dir, "login.txt", f"user: labuser\npassword: {SECRET}\n")
+        self.login = private(self.dir, "login.txt", f"user: admin\npassword: {SECRET}\n")
         self.clock = Clock()
         FakeClient.instances = []
         SlowClient.clock = self.clock

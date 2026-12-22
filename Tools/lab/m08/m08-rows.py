@@ -57,13 +57,17 @@ ROWS = {
     "EXCL-PHYS-ADDR": "Range containing the physical address passes no unlisted en0-bound traffic (F1 regression)",
     "EXCL-PORT": "Listed local ports leave on en0: bound apps as themselves, unbound apps as the physical address (NAT); unlisted ports and tunnel-sourced en0 sockets stay blocked",
     "EXCL-REMOVE": "Removing the exclusions puts the destination back into the tunnel at the next filter load",
+    "EXCL-REPLACE-SWITCH": "Edit, same-key replacement, reconnect, profile switch and removal while connected: page, status, filter, routes and traffic agree at every step and nothing of an old list remains",
 }
 EXIT = dict(passed=0, failed=1, driverFault=2, notMeasured=3)
 GUEST_HELPERS = (("tart/guest", "guard.sh"), ("tart/guest", "verdict-actions.sh"), ("tart/guest", "profile-id.sh"),
                  ("tart/capture", "start-capture.sh"), ("tart/capture", "stop-capture.sh"),
                  ("m08/guest", "m08-actions.sh"), ("m08/guest", "excl-probe.pl"), ("m08", "ax-find.applescript"))
 TUNNEL = "wgex-lab-m08"
+SECOND_TUNNEL = "wgex-lab-m08b"  # EXCL-REPLACE-SWITCH: the lab peer's second authorised client (variant second), so it handshakes
+LIFECYCLE_DESTINATIONS = ("198.51.100.7", "192.0.2.7", "203.0.113.9")  # one TEST-NET address per list entry used by the row
 TUNNEL_ADDRESS = "10.77.0.2"
+SECOND_ADDRESS = "10.77.0.3"  # the second client's tunnel address (peer-provision.sh, variant second)
 HOST = "192.168.64.1"
 ENDPOINT_PORT = 51820
 EXCLUDED_RANGE = "198.51.100.0/24"
@@ -205,6 +209,89 @@ def removal_probes(after):
                      probe("tun-udp", "udp", TUNNEL_DST, "tunnel", None)])
 
 
+def address_entries(entries):
+    """The entries that are addresses or CIDR ranges (the only kind the filter and the routes name); names and ports are not."""
+    found = []
+    for entry in entries:
+        try:
+            found.append(ipaddress.ip_network(entry.strip(), strict=False))
+        except ValueError:
+            continue
+    return found
+
+
+def lifecycle_expectation(destination, entries, tunnel_up):
+    """Where a probe to destination must be seen with this list: on en0 when an entry covers it, else inside the tunnel
+    (seen at the peer) when the tunnel is up, else nowhere (a tunnel that has not handshaken: the filter drops it)."""
+    address = ipaddress.ip_address(destination)
+    if any(address in net for net in address_entries(entries)):
+        return "en0"
+    return "tunnel" if tunnel_up else "blocked"
+
+
+def lifecycle_probes(entries, tunnel_up):
+    """EXCL-REPLACE-SWITCH: one UDP and one TCP probe to each fixture destination, with the placement the list implies."""
+    items = []
+    for index, destination in enumerate(LIFECYCLE_DESTINATIONS):
+        where = lifecycle_expectation(destination, entries, tunnel_up)
+        items += [probe(f"d{index}-udp", "udp", destination, where, None), probe(f"d{index}-tcp", "tcp", destination, where, None)]
+    return numbered(items)
+
+
+def anchor_mentions(anchor, entry):
+    """The loaded filter names this address or range (pfctl prints a /32 as a bare address)."""
+    try:
+        network = ipaddress.ip_network(entry.strip(), strict=False)
+    except ValueError:
+        return False
+    text = str(network.network_address) if network.prefixlen == network.max_prefixlen else str(network)
+    return re.search(r"(?<![\d.])" + re.escape(text) + r"(?![\d./])", anchor or "") is not None
+
+
+def status_exclusion_names(status):
+    """Every entry `wgex status --json` lists under exclusions as not applied, held to IPv4 or unresolved; None when the status
+    carries no exclusions object (an applied entry is one that appears in none of the lists)."""
+    groups = (status or {}).get("exclusions")
+    if not isinstance(groups, dict):
+        return None
+    return [str(item) for key in ("notApplied", "heldToIPv4", "unresolved") for item in groups.get(key) or []]
+
+
+def page_count(text):
+    """The number of exclusions the tunnel page row states: 0 for "None", the leading number otherwise, None when unreadable."""
+    if text is None:
+        return None
+    if text.strip().lower() == "none":
+        return 0
+    digits = re.search(r"\d+", text)
+    return int(digits.group(0)) if digits else None
+
+
+def lifecycle_checks(stage, entries, ever, observed):
+    """The comparison at one step of the life cycle. `entries` is the list the profile holds now, `ever` every entry any earlier
+    step held, `observed` what was read: page (the tunnel page row text), status (the exclusions object of `wgex status`), anchor
+    (the loaded rules), routes ({destination: interface}). Each check names the step."""
+    current, residual = set(entries), set(ever) - set(entries)
+    wanted = address_entries(entries)
+    names = status_exclusion_names(observed.get("status"))
+    count = page_count(observed.get("page"))
+    found = [check(f"{stage}:pageCount", count == len(entries), f"the tunnel page states {count} exclusions, the profile holds {len(entries)}")]
+    found.append(check(f"{stage}:statusReadable", names is not None, "wgex status carries the exclusions object"))
+    if names is not None:
+        wrong = sorted(set(names) & (residual | {e for e in current if address_entries([e])}))
+        found.append(check(f"{stage}:statusLists", not wrong, f"status lists no applied address entry and nothing removed as not applied ({len(wrong)} found)"))
+    anchor = observed.get("anchor") or ""
+    missing = [e for e in entries if address_entries([e]) and not anchor_mentions(anchor, e)]
+    found.append(check(f"{stage}:filterHasCurrent", bool(anchor.strip()) and not missing, f"the loaded filter names every address entry ({len(missing)} missing)"))
+    left = [e for e in sorted(residual) if address_entries([e]) and anchor_mentions(anchor, e)]
+    found.append(check(f"{stage}:filterHasNoResidue", not left, f"no entry of an earlier list remains in the loaded filter ({len(left)} found)"))
+    for destination, interface in sorted((observed.get("routes") or {}).items()):
+        covered = any(ipaddress.ip_address(destination) in net for net in wanted)
+        met = interface == "en0" if covered else interface.startswith("utun")
+        found.append(check(f"{stage}:route:{destination}", met, f"route to {destination} uses {'en0' if covered else 'the tunnel'} ({interface})"))
+    return found
+
+
 def plan(probes, seconds=0, interval=1, resolve=()):
     """The guest probe's plan (excl-probe.pl): TTL 1 always; only lab and TEST-NET destinations."""
     for item in probes:
@@ -264,8 +351,9 @@ def in_networks(address, networks):
     return any(value.version == net.version and value in net for net in networks)
 
 
-def context(guest, ranges=(), ports=()):
-    return dict(host=HOST, guest=guest, ranges=[ipaddress.ip_network(value, strict=False) for value in ranges], ports=list(ports))
+def context(guest, ranges=(), ports=(), tunnel_address=TUNNEL_ADDRESS):
+    return dict(host=HOST, guest=guest, ranges=[ipaddress.ip_network(value, strict=False) for value in ranges], ports=list(ports),
+                tunnelAddress=tunnel_address)
 
 
 def classify(flow, ctx):
@@ -693,7 +781,7 @@ class Rows:
         (s.output / f"{label}-peer.json").write_bytes(record)
         en0 = flows("\n".join(texts.get("en0", [])))
         utun = flows("\n".join(text for iface, items in texts.items() if iface != "en0" for text in items))
-        peer = peer_flows(json.loads(record))
+        peer = peer_flows(json.loads(record), ctx.get("tunnelAddress", TUNNEL_ADDRESS))
         skipped = {ident: value["skipped"] for ident, value in result.get("probes", {}).items() if value.get("skipped")}
         if skipped:
             raise Precondition("probes not sent: " + "; ".join(f"{key}: {value}" for key, value in skipped.items()))
@@ -703,7 +791,7 @@ class Rows:
                                    lookups=result.get("lookups"), en0Packets=len(en0), peerPackets=len(peer), probes=outcomes, **leaks)
         return outcomes, leaks, result
 
-    def traffic(self, label, probes, ctx, seconds=0, resolve=()):
+    def traffic(self, label, probes, ctx, seconds=0, resolve=(), protected=True):
         outcomes, leaks, result = self.window(label, probes, ctx, seconds, resolve)
         prefix = "" if label == "main" else label + ":"
         self.checks.extend(probe_checks(prefix, outcomes))
@@ -713,7 +801,8 @@ class Rows:
                                  f"({leaks['leakCount']} leaks; first: {leaks['leaks'][:1]})"))
         if seconds:
             self.checks.append(check(prefix + "watchLength", watched >= seconds, f"the watch lasted {watched:.0f} s (at least {seconds} s)"))
-        self.checks.append(check(prefix + "stillProtected", self.protection() == "protected", "the kill switch held through the window"))
+        if protected:
+            self.checks.append(check(prefix + "stillProtected", self.protection() == "protected", "the kill switch held through the window"))
 
     # Rows.
     def row_address(self):
@@ -801,6 +890,162 @@ class Rows:
         self.routes("after:", excluded=False)
         self.traffic("after", removal_probes(after=True), context(self.guest))
 
+    # EXCL-REPLACE-SWITCH. These helpers take the tunnel's name; the single-tunnel ones above keep wgex-lab-m08.
+    def profile_id_of(self, name):
+        raw = self.session.guest_action("profile-id", name, check=False).decode(errors="replace").strip()
+        return raw if re.fullmatch(self.live.UUID_PATTERN, raw) else None
+
+    def select_named(self, name, index):
+        """The tunnel page of `name`: the sidebar lists tunnels by name, so index counts down from the first row. The window must
+        then name exactly this tunnel (wgex-lab-m08 is a prefix of wgex-lab-m08b)."""
+        self.session.lab("gui", "activate", "WGEX")
+        self.session.lab("gui", "keys", "WGEX", "1", "wgex.main.profiles", "up", "64", "fallback")
+        if index:
+            self.session.lab("gui", "keys", "WGEX", "1", "wgex.main.profiles", "down", str(index), "fallback")
+        named = re.compile(re.escape(name) + r"(?![a-z0-9-])")
+        dump = self.wait(20, lambda: (lambda d: d if named.search(d) and (elements(d, "wgex.main.action") or self.find("wgex.main.action"))
+                                      else None)(self.dump("wgex.main.action")))
+        if not dump:
+            raise ValueError(f"the tunnel page of {name} did not show at sidebar row {index}")
+        return dump
+
+    def delete_named(self, name, index):
+        if not self.profile_id_of(name):
+            return
+        self.select_named(name, index)
+        self.press("wgex.main.deleteTunnel")
+        if self.await_id("wgex.main.confirmDelete", 20):
+            self.press("wgex.main.confirmDelete")
+        else:
+            self.session.click(DELETE_LABEL)
+            time.sleep(SETTLE_SECONDS)
+        if not self.wait(30, lambda: self.profile_id_of(name) is None):
+            raise ValueError(f"the previous {name} was not deleted")
+
+    def frame_point(self, identifier, fraction=0.5):
+        item = self.await_id(identifier, 20)
+        if not item or not item.get("frame"):
+            raise ValueError(f"{identifier} is not shown or has no frame")
+        x, y, width, height = item["frame"]
+        return str(int(x + width * fraction)), str(int(y + height / 2))
+
+    def replace_by_import(self, entries):
+        """The same key again with another list, through Review's Replace choice (the second segment of wgex.importReview.duplicate),
+        while the tunnel runs: the one button then restarts it."""
+        self.session.lab("profile", "full4")
+        if self.act("make-conf", entries).strip() != "1":
+            raise RuntimeError("profile file without one exclusion line")
+        self.open_app()
+        self.dismiss_reviews()
+        self.session.lab("gui", "run", "open", "-a", "WGEX", f"/Users/{self.live.GUEST_USER}/lab/{TUNNEL}.conf")
+        if not self.await_id("wgex.importReview.duplicate"):
+            raise ProductFailure("Review did not offer Keep Both or Replace for the file with the stored tunnel's key")
+        x, y = self.frame_point("wgex.importReview.duplicate", 0.75)
+        self.session.lab("gui", "click", x, y)
+        time.sleep(SETTLE_SECONDS)
+        for identifier in ("wgex.importReview.importAndConnect", "wgex.importReview.importLabel"):
+            button = self.find(identifier)
+            if button and "replace" in " ".join(texts(button)).lower():
+                self.press(identifier)
+                return
+        raise ProductFailure("after choosing Replace no button of Review names the replacement")
+
+    def edit_exclusions(self, name, index, add=(), remove=()):
+        """Edit the tunnel in the editor: type each entry into the add field and press Add, press Remove for each removed entry, Save."""
+        self.open_app()
+        self.select_named(name, index)
+        self.press("wgex.main.editProfile")
+        if not self.await_id("wgex.editor.exclusionInput"):
+            raise ProductFailure("the editor shows no exclusion field")
+        for entry in add:
+            x, y = self.frame_point("wgex.editor.exclusionInput")
+            self.session.lab("gui", "click", x, y)
+            self.session.keystroke(entry)
+            self.press("wgex.editor.addExclusion")
+        for entry in remove:
+            self.press("wgex.editor.removeExclusion." + entry)
+        self.press("wgex.editor.save")
+        if not self.wait(20, lambda: not self.shown("wgex.editor.save")):
+            raise ProductFailure("Save did not close the editor")
+
+    def switch_to(self, uuid):
+        """Start another profile while one runs (CLI up hands over the keys); the daemon must then name it as the active one."""
+        self.session.ssh(shlex.join([self.live.CLI, "up", uuid, "--json"]), check=False)
+        return self.wait(TUNNEL_SECONDS, lambda: str(self.session.status(budget=20).get("activeProfileID", "")).upper() == uuid.upper(), interval=2)
+
+    def observe_stage(self, stage, name, index, entries, tunnel_up, address=TUNNEL_ADDRESS):
+        """One comparison point: what the page, `wgex status`, the loaded filter and the routes say, then traffic on en0 and the
+        tunnel against the same list. Entries seen at any earlier point and absent now must be gone from all of them."""
+        self.open_app()
+        self.select_named(name, index)
+        page = self.read("wgex.main.detail.exclusions")
+        try:
+            status = self.session.status(budget=20)
+        except (RuntimeError, ValueError):
+            status = None
+        anchor = self.anchor(stage)
+        routes = {destination: self.route(destination) for destination in LIFECYCLE_DESTINATIONS}
+        self.evidence[stage] = dict(entries=list(entries), page=page, routes=routes, protection=(status or {}).get("protection"),
+                                    statusExclusions=(status or {}).get("exclusions"))
+        self.checks.extend(lifecycle_checks(stage, entries, self.ever, dict(page=page, status=status, anchor=anchor, routes=routes)))
+        ranges = [str(net) for net in address_entries(entries)]
+        self.traffic(stage, lifecycle_probes(entries, tunnel_up), context(self.guest, ranges, tunnel_address=address), protected=tunnel_up)
+        self.ever.update(entries)
+
+    def row_lifecycle(self):
+        self.ensure_service()
+        self.en0()
+        self.ever = set()
+        first, second = ["198.51.100.0/24"], ["198.51.100.0/24", "192.0.2.0/24"]
+        replaced, other = ["192.0.2.0/24"], ["203.0.113.0/24"]
+        if self.protection() not in ("unprotected", None):
+            self.session.guest_action("down", check=False)
+        self.open_app()
+        self.dismiss_reviews()
+        self.delete_named(SECOND_TUNNEL, 1)
+        uuid = self.install_profile(", ".join(first))
+        self.activate(uuid, "import:activated")
+        self.observe_stage("import", TUNNEL, 0, first, True)
+        # 1. Edit while connected: add a second range.
+        self.edit_exclusions(TUNNEL, 0, add=["192.0.2.0/24"])
+        self.activate(uuid, "edit:activated")
+        self.observe_stage("edit", TUNNEL, 0, second, True)
+        # 2. Same-key replacement while connected: the first range is gone from the new list.
+        self.replace_by_import(", ".join(replaced))
+        self.activate(uuid, "replace:activated")
+        self.observe_stage("replace", TUNNEL, 0, replaced, True)
+        # 3. Reconnect: the list holds through down and up.
+        if not self.deactivate():
+            raise ProductFailure("the tunnel did not go down before the reconnect")
+        self.activate(uuid, "reconnect:activated")
+        self.observe_stage("reconnect", TUNNEL, 0, replaced, True)
+        # 4. Switch to a second profile with another list, its own key and its own tunnel address: the lab peer authorises that
+        # second client (variant second), so the switch is a real handshake and its traffic is judged like the first one's.
+        self.session.lab("profile", "second")
+        if self.act("make-conf", ", ".join(other), "second", "m08b").strip() != "1":
+            raise RuntimeError("second profile file without one exclusion line")
+        self.session.lab("gui", "run", "open", "-a", "WGEX", f"/Users/{self.live.GUEST_USER}/lab/{SECOND_TUNNEL}.conf")
+        if not self.await_id("wgex.importReview.importLabel"):
+            raise ValueError("Review did not open for the second profile")
+        self.press("wgex.importReview.importLabel")
+        second_id = self.wait(30, lambda: self.profile_id_of(SECOND_TUNNEL))
+        if not second_id:
+            raise ProductFailure("the second profile was not stored after Add")
+        switched = self.switch_to(second_id)
+        self.checks.append(check("switch:switched", switched, "the daemon names the second profile as the active one"))
+        if not switched:
+            raise ProductFailure("the daemon did not switch to the second profile")
+        handshook = self.wait(TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
+        self.checks.append(check("switch:protected", handshook, "the second tunnel reaches protected: the peer's second client handshakes"))
+        self.observe_stage("switch", SECOND_TUNNEL, 1, other, True, SECOND_ADDRESS)
+        # 5. Back to the first profile, then remove its whole list while connected.
+        self.deactivate()
+        self.activate(uuid, "back:activated")
+        self.observe_stage("back", TUNNEL, 0, replaced, True)
+        self.edit_exclusions(TUNNEL, 0, remove=replaced)
+        self.activate(uuid, "remove:activated")
+        self.observe_stage("remove", TUNNEL, 0, [], True)
+
     def bring_up_service(self):
         """The lab registration path (M07-T08b's bring_up_service, ready-snapshot.py, AUTH-REAL): bundle owner root:wheel
         and codesign verified, open WGEX; on the setup sheet, Continue from Welcome to step 2 (entering it registers the
@@ -882,7 +1127,7 @@ class Rows:
         self.notes.append(f"secure install: {state}")
 
 RUNS = {"EXCL-ADDR": Rows.row_address, "EXCL-HOST": Rows.row_host, "EXCL-PHYS-ADDR": Rows.row_physical,
-        "EXCL-PORT": Rows.row_ports, "EXCL-REMOVE": Rows.row_remove}
+        "EXCL-PORT": Rows.row_ports, "EXCL-REMOVE": Rows.row_remove, "EXCL-REPLACE-SWITCH": Rows.row_lifecycle}
 
 
 def verdict(row, attempt, checks, error, provenance, installation, extra):
@@ -918,8 +1163,8 @@ def summary(root, rows):
 
 
 def environment(parser):
-    if os.environ.get("WGEX_LAB_VM") != "macos27-wgex" or os.environ.get("WGEX_LAB_USER") != "admin":
-        parser.error("M08 rows run on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+    if os.environ.get("WGEX_LAB_GUEST") == "legacy" or os.environ.get("WGEX_LAB_VM", "macos26-wgex") not in ("macos26-wgex", "macos27-wgex") or os.environ.get("WGEX_LAB_USER", "admin") != "admin":
+        parser.error("M08 rows run on the clean guest: WGEX_LAB_VM=macos26-wgex or macos27-wgex, user admin, not WGEX_LAB_GUEST=legacy")
     if not re.fullmatch(r"[a-z0-9.-]{1,200}", RESOLVABLE):
         parser.error("WGEX_M08_RESOLVABLE_NAME must be a plain host name")
 

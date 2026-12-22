@@ -56,14 +56,21 @@ ROWS = {
     "M07-MENU-LIVE": "Open menu live detail lines and rates",
     "M07-PROTECTION": "Protection settings with administrator sheet",
     "M07-UNINSTALL": "Uninstall from Background Service",
+    "M07-EXPORT-RESTORE": "Export All Tunnels, remove the tunnels, import the archive, restart app and service, connect the restored tunnel",
 }
 EXIT = dict(passed=0, failed=1, driverFault=2, notMeasured=3)
 GUEST_HELPERS = (("tart/guest", "guard.sh"), ("tart/guest", "asu.sh"), ("tart/guest", "verdict-actions.sh"),
                  ("tart/guest", "profile-id.sh"), ("tart/guest", "journal-replay.pl"), ("tart/guest", "gap-actions.sh"),
-                 ("uninstall", "guest-uninstall.sh"), ("m07", "menu.applescript"), ("m07", "ax-find.applescript"))
+                 ("uninstall", "guest-uninstall.sh"), ("m07", "menu.applescript"), ("m07", "ax-find.applescript"),
+                 ("m07", "menu-item.applescript"), ("m07/guest", "export-restore.sh"))
 # The lab peer's split profile (Tools/lab/profile.sh default): the tunnel the activation rows use.
 LAB_TUNNEL = "wgex-lab-default"
 PEER_ADDRESS = "10.77.0.1"
+# Issue 13: Export All Tunnels' menu command and its confirmation, and the title the command carries (MacStrings.exportAllTunnels).
+EXPORT_COMMAND = "wgex.main.exportAllCommand"
+EXPORT_CONFIRM = "wgex.export.confirmAll"
+EXPORT_TITLE = "Export All Tunnels\u2026"
+HANDSHAKE_LIMIT = 120
 # Settings pages in the unified window's sidebar (MacSettingsTab.sidebarPages) and an identifier only that page shows.
 PAGES = {"general": ("wgex.settings.hideDockIcon", 0), "protection": ("wgex.protection.lockdown", 1),
          "service": ("wgex.service.uninstallOpen", 2)}
@@ -301,6 +308,52 @@ def outcome(checks, error=None):
 def scrub(text):
     """Key shapes never leave the guest; anything that looks like one is cut before a report is written."""
     return KEY_SHAPE.sub("<redacted>", text)
+
+
+def archive_fields(text):
+    """`archive entries=N confs=M keys=K` (export-restore.sh archive-check) as ints; {} when the line is missing or not numbers."""
+    for line in (text or "").splitlines():
+        if line.startswith("archive "):
+            try:
+                return {key: int(value) for key, _, value in (word.partition("=") for word in line.split()[1:])}
+            except ValueError:
+                return {}
+    return {}
+
+
+def archive_checks(fields, tunnels):
+    """What the exported archive must hold: one .conf per tunnel the window listed, each with its private key (the export is
+    the one that includes keys). A reading that is missing fails each check."""
+    have = fields.get("confs")
+    return [check("archiveEntries", bool(fields) and have == tunnels and fields.get("entries") == tunnels,
+                  f"the archive holds {fields.get('entries')} files, {have} of them .conf, for {tunnels} tunnels"),
+            check("archiveKeys", bool(fields) and fields.get("keys") == tunnels, f"{fields.get('keys')} of {tunnels} configurations carry a private key")]
+
+
+def lab_names_in(names, wanted):
+    """The wanted tunnel names (file stems) that the archive does not contain."""
+    stems = {name.strip().removesuffix(".conf") for name in names}
+    return [item for item in wanted if item not in stems]
+
+
+def handshake_epoch(text):
+    """The newest handshake time in `wg show wg0 latest-handshakes` (public key, tab, epoch seconds); 0 when there is none."""
+    stamps = []
+    for line in (text or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) == 2 and parts[1].strip().isdigit():
+            stamps.append(int(parts[1]))
+    return max(stamps, default=0)
+
+
+def fresh_handshake(before, after, now, limit=HANDSHAKE_LIMIT):
+    """(met, summary): a handshake newer than the one the peer held before the restored tunnel started, and recent."""
+    if after <= 0:
+        return False, "the peer shows no handshake"
+    if after <= before:
+        return False, "the peer's latest handshake is not newer than the one before the restored tunnel started"
+    age = now - after
+    return 0 <= age <= limit, f"the peer's newest handshake is {age} s old and newer than the one before the start (limit {limit} s)"
 
 
 def synthetic_conf_script(directory, names, start):
@@ -1089,6 +1142,103 @@ class Rows:
         # is gone; the row only checks the page still shows the kill switch state.
         self.checks.append(check("killSwitchShown", self.shown("wgex.protection.killSwitch"), "the page shows the kill switch state"))
 
+    def export_restore(self):
+        """Issue 13: Export All Tunnels through the app, remove every tunnel, import the archive, restart app and service,
+        connect the restored lab tunnel and read the handshake at the peer (an observer outside the app)."""
+        uuid = self.activation_precondition()
+        extra = [self.ensure_tunnel("exp-a", 30 * self.attempt)[0], self.ensure_tunnel("exp-b", 31 * self.attempt)[0]]
+        names = [LAB_TUNNEL, *extra]
+        self.open_app()
+        before = self.tunnels()
+        total = len(before)
+        directory = f"/Users/{self.live.GUEST_USER}/lab/m07"
+        archive = f"{directory}/wgex-tunnels-a{self.attempt}.zip"
+        script = self.session.stage + "/export-restore.sh"
+        self.session.ssh(f"set -eu; mkdir -p {shlex.quote(directory)}; rm -f {shlex.quote(archive)}")
+        self.checks.append(check("tunnelsListed", total >= len(names), f"the sidebar lists {total} tunnels, at least the {len(names)} of the row"))
+        # 1. Export All Tunnels: the menu command, the key warning, the save panel (Go to Folder, then Save).
+        clicked = self.session.lab("gui", "run", "osascript", self.session.stage + "/menu-item.applescript", EXPORT_COMMAND, EXPORT_TITLE,
+                                   check=False).decode(errors="replace")
+        self.checks.append(check("exportCommandPressed", "menu-item=clicked" in clicked, "the menu bar offers Export All Tunnels and it was pressed"))
+        if "menu-item=clicked" not in clicked:
+            raise ProductFailure(f"the command {EXPORT_COMMAND} was not found in the menu bar")
+        if not self.await_id(EXPORT_CONFIRM):
+            raise ProductFailure(f"the key warning ({EXPORT_CONFIRM}) did not appear")
+        self.press(EXPORT_CONFIRM)
+        time.sleep(3)
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "System Events" to keystroke "g" using {command down, shift down}')
+        time.sleep(2)
+        self.session.keystroke(directory + "/")
+        self.key(36)
+        time.sleep(2)
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "System Events" to keystroke "a" using {command down}')
+        self.session.keystroke(archive.rsplit("/", 1)[1])
+        self.key(36)
+        written = self.wait("archive written", 60, lambda: self.session.ssh(f"test -s {shlex.quote(archive)} && echo yes", check=False).decode().strip() == "yes")
+        self.checks.append(check("archiveWritten", written, "the save panel wrote the archive"))
+        if not written:
+            raise ProductFailure("no archive was written by Export All Tunnels")
+        fields = archive_fields(self.session.ssh(shlex.join(["bash", script, "archive-check", archive])).decode(errors="replace"))
+        self.checks.extend(archive_checks(fields, total))
+        listing = self.session.ssh(shlex.join(["bash", script, "archive-names", archive])).decode(errors="replace").splitlines()
+        absent = lab_names_in(listing, names)
+        self.checks.append(check("archiveNames", not absent, f"every tunnel of the row is an entry of the archive ({len(absent)} missing)"))
+        # 2. Remove every tunnel through its page.
+        self.session.guest_action("down", check=False)
+        for tunnel in self.tunnels():
+            self.select_tunnel(tunnel, "wgex-lab")
+            self.press("wgex.main.deleteTunnel")
+            if self.await_id("wgex.main.confirmDelete", 20):
+                self.press("wgex.main.confirmDelete")
+            self.wait("tunnel removed", 30, lambda t=tunnel: t not in self.tunnels())
+        self.checks.append(check("tunnelsRemoved", not self.tunnels() and not self.profile_id(LAB_TUNNEL), "the store holds no tunnel after the removal"))
+        # 3. Import the archive through Review and add them all.
+        self.import_file(archive)
+        listed = self.await_id("wgex.importReview.itemTick.", prefix=True)
+        if not listed:
+            self.notes.append("open -a did not show the tick list; used Import from File and Go to Folder")
+            self.session.keystroke("i", command=True)
+            time.sleep(3)
+            self.session.lab("gui", "run", "osascript", "-e", 'tell application "System Events" to keystroke "g" using {command down, shift down}')
+            time.sleep(2)
+            self.session.keystroke(archive)
+            self.key(36)
+            time.sleep(2)
+            self.key(36)
+            listed = self.await_id("wgex.importReview.itemTick.", prefix=True)
+        self.checks.append(check("restoreReviewShown", listed, "the archive opens the several-files list in Review"))
+        if not listed:
+            raise ProductFailure("Review showed no list for the archive")
+        self.press("wgex.importReview.addAll")
+        restored = [bool(self.wait("restored", 30, lambda n=n: self.profile_id(n))) for n in names]
+        self.checks.append(check("restoredAll", all(restored), f"{sum(restored)} of {len(names)} tunnels of the row are stored again"))
+        self.checks.append(check("restoredCount", len(self.tunnels()) == total, f"the sidebar lists {len(self.tunnels())} tunnels, {total} before the export"))
+        # 4. Restart the app and the service.
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit')
+        self.wait("app exited", 20, lambda: self.session.uninstall_fields("app-state").get("app") == "exited")
+        self.session.ssh(shlex.join(["bash", script, "restart-service"]), deadline=180)
+        # A pid in launchctl is not proof; the service must answer a real status request.
+        if not self.wait("service answering", SERVICE_SECONDS, lambda: self.service_running() and self.protection() is not None, interval=3):
+            raise ProductFailure("the daemon did not come back answering a status request after the restart")
+        self.open_app()
+        # 5. Connect the restored lab tunnel and read the handshake at the peer.
+        restored_id = self.profile_id(LAB_TUNNEL)
+        if not restored_id:
+            raise ProductFailure(f"{LAB_TUNNEL} is not stored after the restart")
+        peer_before = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
+        self.session.ssh(shlex.join([self.live.CLI, "up", restored_id, "--json"]), check=False)
+        on = self.wait("protected", TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
+        self.checks.append(check("restoredConnects", on, "the restored tunnel reaches protected after the app and service restart"))
+        peer_after = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
+        peer_now = int(self.session.peer("date", "+%s", check=False).decode(errors="replace").strip() or 0)
+        self.checks.append(check("peerHandshake", *fresh_handshake(peer_before, peer_after, peer_now)))
+        # 6. The archive's keys must not be in the app's or the daemon's log; then the temporary archive goes.
+        hits = self.session.ssh(shlex.join(["bash", script, "log-scan", "1800", archive]), check=False).decode(errors="replace")
+        self.checks.append(check("keysNotInLogs", hits.strip() == "log-secret-hits 0", f"the archive's private keys appear in the app and daemon logs: {hits.strip() or 'not read'}"))
+        self.session.guest_action("down", check=False)
+        self.session.ssh(shlex.join(["bash", script, "remove", archive]), check=False)
+        self.notes.append(f"{total} tunnels exported and restored; the diagnostics export is not driven by this row")
+
     def uninstall(self):
         self.ensure_service()
         self.session.guest_action("down", check=False)
@@ -1119,7 +1269,7 @@ class Rows:
 RUNS = {"M07-SETUP": Rows.setup, "M07-SECURE-INSTALL": Rows.secure_install, "M07-IMPORT-CONF": Rows.import_conf,
         "M07-IMPORT-ZIP": Rows.import_zip, "M07-CREATE-EMPTY": Rows.create_empty, "M07-EDIT-TEXT": Rows.edit_text,
         "M07-TUNNEL-ACTIONS": Rows.tunnel_actions, "M07-MENU-ACTIONS": Rows.menu_actions, "M07-MENU-LIVE": Rows.menu_live,
-        "M07-PROTECTION": Rows.protection_row, "M07-UNINSTALL": Rows.uninstall}
+        "M07-PROTECTION": Rows.protection_row, "M07-UNINSTALL": Rows.uninstall, "M07-EXPORT-RESTORE": Rows.export_restore}
 
 
 def verdict(row, attempt, checks, error, provenance, installation, extra):
@@ -1167,8 +1317,8 @@ def main(argv=None):
         return summary(args.summary, ([args.row] if args.row else []) + args.rows)
     if args.row not in ROWS or args.report_root is None or args.rows:
         parser.error("one row from ROWS and --report-root are required")
-    if os.environ.get("WGEX_LAB_VM") != "macos27-wgex" or os.environ.get("WGEX_LAB_USER") != "admin":
-        parser.error("M07 rows run on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+    if os.environ.get("WGEX_LAB_GUEST") == "legacy" or os.environ.get("WGEX_LAB_VM", "macos26-wgex") not in ("macos26-wgex", "macos27-wgex") or os.environ.get("WGEX_LAB_USER", "admin") != "admin":
+        parser.error("M07 rows run on the clean guest: WGEX_LAB_VM=macos26-wgex or macos27-wgex, user admin, not WGEX_LAB_GUEST=legacy")
     run = load("m07_verdict_run", LAB / "verdict-run.py")
     live = load("m07_verdict_live", LAB / "verdict-live.py")
     auth = load("m07_auth_real", LAB / "auth-real.py")

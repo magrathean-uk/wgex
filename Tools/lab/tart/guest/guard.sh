@@ -106,3 +106,107 @@ guest_lab_user() {
   }
   printf '%s\n' "$user"
 }
+
+# The PATH of every lab guest script. The guest agent's PATH has no /sbin (pfctl, ping, ifconfig and route live there) and a
+# script that runs over SSH gets whatever sshd gives it, so a script that is preceded by or sources this file adds what is missing
+# (after what is already there, so a tool earlier in the PATH still wins).
+for _dir in /bin /usr/bin /usr/sbin /sbin /usr/local/bin /opt/homebrew/bin; do
+  case ":${PATH:-/bin}:" in *":$_dir:"*) ;; *) PATH="${PATH:-/bin}:$_dir" ;; esac
+done
+export PATH
+unset _dir
+
+# The installed bundle's one daemon plist; prints its path.
+guest_daemon_plist() {
+  local plists=(/Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist)
+  [[ "${#plists[@]}" == 1 && -f "${plists[0]}" ]] || return 1
+  printf '%s\n' "${plists[0]}"
+}
+# Seconds since process $1 started (ps prints etime as [[dd-]hh:]mm:ss); prints nothing when there is no such process.
+guest_process_age() {
+  ps -p "$1" -o etime= 2>/dev/null | awk -F'[:-]' 'NF { n = NF; s = $n + 60 * $(n - 1); if (n > 2) s += 3600 * $(n - 2); if (n > 3) s += 86400 * $(n - 3); print s + 0 }'
+}
+# launchd's throttle for the daemon, read from the installed plist (60 s today, 10 s after a product change in flight; launchd's
+# own default, 10, when the key is absent). Never a number assumed here.
+guest_throttle_interval() {
+  local plist value
+  plist="$(guest_daemon_plist)" || return 1
+  plutil -lint "$plist" >/dev/null 2>&1 || return 1
+  value="$(plutil -extract ThrottleInterval raw -o - "$plist" 2>/dev/null)" || value=10
+  [[ "$value" =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$value"
+}
+# Waits until the running daemon is older than the throttle (plus two seconds), so a restart that follows measures the product
+# and not launchd's delay. No daemon process: nothing to wait for. Prints `throttle: N s, waited S s`; fails when the plist is unreadable.
+guest_wait_past_throttle() {
+  local throttle pid age waited=0
+  throttle="$(guest_throttle_interval)" || {
+    echo 'FAIL the throttle interval of the installed daemon plist is unreadable'
+    return 1
+  }
+  while :; do
+    pid="$(pgrep -o -x WGEXDaemon || true)"
+    [[ -n "$pid" ]] || break
+    age="$(guest_process_age "$pid")"
+    [[ "$age" =~ ^[0-9]+$ ]] || break
+    ((age > throttle + 1)) && break
+    sleep 1
+    waited=$((waited + 1))
+    ((waited <= throttle + 5)) || break
+  done
+  echo "throttle: $throttle s, waited $waited s"
+}
+# One real request to the daemon (loaded and running prove nothing: a daemon that refuses to start on purpose stays alive for
+# 60 s). Prints `answer=ok` when `wgex status --json` returns a status with a phase, else `answer=none`.
+guest_daemon_answer() {
+  local out
+  if out="$(perl -e 'alarm shift; exec @ARGV or die' 15 /Applications/WGEX.app/Contents/Helpers/wgex status --json 2>/dev/null)" &&
+    [[ "$(plutil -extract phase raw -o - - <<<"$out" 2>/dev/null)" =~ ^[A-Za-z]+$ ]]; then
+    echo 'answer=ok'
+  else
+    echo 'answer=none'
+  fi
+}
+# key=value facts for Tools/lab/bootstrap-verdict.py: the installed daemon binary and when it arrived, the loaded job and its
+# process, and a real request. $1 is the daemon label.
+guest_daemon_facts() {
+  local label="$1" app=/Applications/WGEX.app plist daemon info pid line age
+  plist="$app/Contents/Library/LaunchDaemons/$label.plist"
+  daemon="$app/$(plutil -extract BundleProgram raw -o - "$plist")"
+  printf 'installed_exe=%s\n' "$daemon"
+  printf 'installed_at=%s\n' "$(stat -f %c "$daemon")"
+  printf 'build=%s\n' "$(plutil -extract CFBundleVersion raw -o - "$app/Contents/Info.plist")"
+  if info="$(sudo -n launchctl print "system/$label" 2>/dev/null)"; then
+    echo loaded=1
+    pid=
+    while IFS= read -r line; do
+      # launchctl prints `pid = N` only while a process exists.
+      if [[ "$line" =~ ^[[:space:]]*pid\ =\ ([0-9]+)$ ]]; then pid="${BASH_REMATCH[1]}"; fi
+    done <<<"$info"
+    printf 'pid=%s\n' "$pid"
+    if [[ -n "$pid" ]]; then
+      printf 'exe=%s\n' "$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+      age="$(guest_process_age "$pid")"
+      if [[ "$age" =~ ^[0-9]+$ ]]; then printf 'started=%s\n' "$(($(date +%s) - age))"; else echo started=; fi
+    fi
+  else
+    echo loaded=0
+  fi
+  guest_daemon_answer
+}
+# The saved tunnel with this exact name, read through the product's own `wgex list --json` (a name is what the app and the CLI
+# resolve; two tunnels with one name are refused as the CLI refuses them). $1 is the name, $2 the field: id, killSwitch or state.
+# Prints the value; fails when the list is unreadable, no tunnel has the name or two do.
+guest_tunnel_field() {
+  local json i name found=
+  json="$(perl -e 'alarm shift; exec @ARGV or die' 20 /Applications/WGEX.app/Contents/Helpers/wgex list --json 2>/dev/null)" || return 1
+  for ((i = 0; i < 64; i++)); do
+    name="$(plutil -extract "tunnels.$i.name" raw -o - - <<<"$json" 2>/dev/null)" || break
+    if [[ "$name" == "$1" ]]; then
+      [[ -z "$found" ]] || return 2
+      found="$i"
+    fi
+  done
+  [[ -n "$found" ]] || return 1
+  plutil -extract "tunnels.$found.$2" raw -o - - <<<"$json"
+}

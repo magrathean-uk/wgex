@@ -341,10 +341,12 @@
         "Start overlapping protected-state marker generators; quit the app; replace /Applications/WGEX.app with the update while the tunnel stays connected; re-trust the wrapping key for the new daemon from the guest escrow",
         "Open the new app; switch to overlapping blocked-state generators, then press Finish update; the administrator prompt is approved at the guest console",
         "Keep generating without a gap from before the quit until the new daemon is confirmed protected; observe the new daemon, the kept intent and protection through the hand-off; record the update bundle's hashes and receipt",
+        "Read digests of the profile documents and key references and the background-item registrations before and after, and the lab peer's latest handshake after the hand-off (Tools/lab/lifecycle/guest-lifecycle.sh)",
         "Probe the final unprotected control"
       ],
       "expected": [
         "A distinct compatible signed update performs handoff without an outside marker or lost intent",
+        "Profile documents and key references are unchanged by digest, one pf reference and one background-item registration remain, and the tunnel handshakes with the lab peer after the hand-off",
         "A final unprotected window requires receipts for every configured host protocol"
       ],
       "state": "protected",
@@ -979,6 +981,155 @@
         "A Tart guest has an Ethernet interface and no Wi-Fi (ADR-030): the rule can never produce a disconnect decision, so removal is the user's disarm (Disable On-Demand and Deactivate), which stops the tunnel; saving the rule as off while the tunnel runs leaves it up by design (ADR-030 section 6 rule 7) and is not measured here",
         "The daemon restart is a SIGTERM with the profile armed; the tunnel intent is journalled, so the row proves the replacement daemon reports the armed, activated, evaluated state and brings protection back with no click, not that on-demand alone started a tunnel with an empty journal",
         "Operator alarm: allow 4200 s for this row (two en0 cycles of 20 s each plus the editor and toggle GUI steps)"
+      ]
+    },
+    "OD-SLOW-STOP-START": {
+      "title": "On-demand: a start requested while a manual stop is still running",
+      "driver": "ondemand",
+      "command": "just lab ondemand run OD-SLOW-STOP-START --out DIR",
+      "steps": [
+        "Baseline: the Ethernet rule is armed and the tunnel is active and protected, activated by on-demand",
+        "Three attempts: `wgex down` in the background, then `wgex up` after 0, 100 and 300 ms; the 0.25 s sampler records phase, protection, on-demand fields, daemon pid and pf references",
+        "After each start wait up to 90 s for active and protected"
+      ],
+      "expected": [
+        "At least one attempt had the stop still running when the start was issued (otherwise the row says the overlap was not measured; it never passes by default)",
+        "Every start request is accepted and wins: active and protected within 90 s, with no GUI action",
+        "One daemon throughout and exactly one pf reference after the last start"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "limitations": [
+        "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
+        "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
+        "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
+        "The stop cannot be slowed on demand in the guest; the row measures whether it overlapped and fails when none did"
+      ]
+    },
+    "OD-DUP-EVENTS": {
+      "title": "On-demand: duplicate and coalesced network events under an armed profile",
+      "driver": "ondemand",
+      "command": "just lab ondemand run OD-DUP-EVENTS --out DIR",
+      "steps": [
+        "Baseline as OD-SLOW-STOP-START",
+        "Coalesced burst: eight en0 down/up pairs 100 ms apart, inside the 500 ms trailing debounce; wait up to 60 s for the armed tunnel to settle",
+        "Spaced burst: four pairs 900 ms apart, each beyond the debounce; wait again"
+      ],
+      "expected": [
+        "Every link change was delivered (the marks count them)",
+        "One daemon pid throughout; never an unprotected sample from the first change to the settle",
+        "At most one tunnel start per burst; at most 2 distinct evaluations seen for the coalesced burst and 2 x pairs + 1 for the spaced one (a lower count: 0.25 s sampling can miss some)",
+        "Armed and activated again within 15 s of the last link change, one pf reference throughout"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "limitations": [
+        "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
+        "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
+        "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
+        "Link changes are made with `ifconfig en0 down|up` inside the guest, which configd reports as one event stream; the guest has no second interface"
+      ]
+    },
+    "OD-OFFLINE-BOOT": {
+      "title": "On-demand: boot with the network absent, then the network returns",
+      "driver": "ondemand",
+      "command": "just lab ondemand run OD-OFFLINE-BOOT --out DIR",
+      "steps": [
+        "Baseline as above; read the primary service of en0, turn that network service off (`networksetup`) and reboot the guest",
+        "After the boot the tart agent answers while there is no primary network: sample for 60 s",
+        "Turn the service on again; wait up to 150 s for the armed tunnel"
+      ],
+      "expected": [
+        "Offline: the profile is still armed, the daemon answers, no sample is protected or unprotected, and the decision is never connect",
+        "When the network returns the tunnel is armed, active, protected and activated within 120 s with no user action, and never unprotected",
+        "The host restores the network service on every exit path (`just lab ondemand` runs offline-restore); if the run is killed, run `just lab clean script ondemand.sh offline-restore`"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "limitations": [
+        "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
+        "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
+        "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
+        "The reboot happens with the console auto-login the image provides; a guest that waits at the login window has no console user and evaluation is paused (ADR-030 section 5), which the row would report as a failed reconnection"
+      ]
+    },
+    "OD-SIGNIN-LINKLOSS": {
+      "title": "On-demand: en0 lost inside the sign-in window",
+      "driver": "ondemand",
+      "command": "just lab ondemand run OD-SIGNIN-LINKLOSS --out DIR [--window 120]",
+      "steps": [
+        "Baseline as above; stop the lab relay and wait for blocked with the intent kept",
+        "Open the sign-in window through the app (Open Sign-In Window, confirm) by accessibility press; wait for captiveWindow",
+        "5 s later take en0 down for 20 s and up; 5 s later press End (or note that the window already closed); read the anchor for captive passes",
+        "Start the relay; wait for protected with no GUI action"
+      ],
+      "expected": [
+        "The window opened within 20 s; the link was lost while it was open",
+        "Never an unprotected sample from the open to the recovery",
+        "The window closed within its length + 30 s and within 15 s of End; no captive TCP 80 or 443 pass remains",
+        "Protected again within 120 s of the relay returning, one pf reference"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "limitations": [
+        "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
+        "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
+        "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
+        "The extension of the window (the daemon allows one) cannot be requested from the app or the CLI; see OD-SIGNIN-EXTEND",
+        "`--window` names the daemon's configured sign-in window (default 120 s); the row does not read it back"
+      ]
+    },
+    "OD-MANUAL-STOP-CYCLE": {
+      "title": "On-demand: manual stop under an armed rule, then an en0 cycle and a wake",
+      "driver": "ondemand",
+      "command": "just lab ondemand run OD-MANUAL-STOP-CYCLE --out DIR",
+      "steps": [
+        "Baseline as above",
+        "`wgex down` (a manual stop disarms the profile first); wait for idle; 10 s quiet",
+        "Take en0 down for 20 s and up; 15 s later inject a sleep (SIGUSR1 to the Lab daemon), hold 5 s, inject the wake (SIGUSR2); watch 35 s more"
+      ],
+      "expected": [
+        "Idle within 30 s of the stop; the profile is no longer armed in any later sample",
+        "No sample after the stop leaves idle or reports activated: no surprise restart from the link change or the wake",
+        "The en0 cycle and the injected wake are both in the record, and at least 30 s were observed after the wake"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "limitations": [
+        "Runs through the tart-exec route (no SSH, no GUI except the sign-in rows), so en0 loss and an absent network do not cut the driver off. Run it with `just lab ondemand run ROW --out DIR`; the verdict is the list of `name: ok` and `name: FAIL detail` lines, not a verdict.json",
+        "Precondition once per guest: the profile holds an Ethernet rule saved through the app (`just lab verdict ONDEMAND-ETH` does that). The row arms it through `wgex on-demand`, which needs the app running for the secrets handoff",
+        "The bounds are this tooling's own, taken from the documented timings (ADR-030 debounce, M1-04 backoff) and confirmed or corrected by the first VM run",
+        "The wake is the Lab daemon's injected event, as in POWER-WAKE; real sleep needs hardware (OD-REAL-SLEEP-WAKE)"
+      ]
+    },
+    "OD-SIGNIN-EXTEND": {
+      "title": "On-demand: sign-in window extended once, a second extension refused",
+      "driver": "ondemand",
+      "command": "pending: no product surface",
+      "steps": [
+        "Open the sign-in window; request the open again while it is open (the one allowed extension); request it a third time",
+        "Compare the close time with the unextended window of the same length"
+      ],
+      "expected": [
+        "The second request lengthens the window once and keeps protection; the third is refused with the typed captive code and does not close protection"
+      ],
+      "state": "protected",
+      "action": "none",
+      "profile": "full4",
+      "dependencies": {},
+      "gap": "No product surface asks the daemon to extend an open sign-in window: the app shows only End while a window is open and the CLI has no captive verb, so the daemon's extend-once rule (ControllerMonitoringTests) cannot be driven in a guest. A Lab-only request (a CLI verb, or an injected event like the power injection) is a product change; see WORKER-NOTES.md.",
+      "limitations": [
+        "Declared pending; `just lab ondemand run OD-SIGNIN-EXTEND` prints the reason and exits non-zero"
       ]
     },
     "AUTH-REAL": {

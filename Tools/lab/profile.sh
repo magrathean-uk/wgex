@@ -16,7 +16,7 @@ if [[ "${1:-}" == --dry-run ]]; then
   dry=1
   shift
 fi
-case "$variant" in default | full4 | full4-name | dual | dns | lockdown | wrong-key) ;; *) lab_die 'profile variant: default, full4, full4-name, dual, dns, lockdown, wrong-key' ;; esac
+case "$variant" in default | full4 | full4-name | dual | dns | nodns | nodns-split | second | psk | lockdown | wrong-key) ;; *) lab_die 'profile variant: default, full4, full4-name, dual, dns, nodns, nodns-split, second, psk, lockdown, wrong-key' ;; esac
 (($# == 0)) || lab_die 'unexpected profile argument'
 if [[ "$dry" == 1 ]]; then
   printf 'dry-run: private stdin pipe wg-peer -> guarded Tart guest; profile %s; no host key file\n' "$variant"

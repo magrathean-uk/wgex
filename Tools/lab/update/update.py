@@ -109,6 +109,16 @@ def handoff_covered(windows, since, until, tolerance):
     return reach >= until + tolerance
 
 
+def handshake_after(since, sample):
+    """The lab peer's latest handshake is not older than `since` (the peer's own clock read before Finish update was pressed)
+    and not in the future: the tunnel handshakes after the hand-off. sample is {now, epochs}, from the same peer call."""
+    sample = _snapshot(sample)
+    epochs = sample.get("epochs") if isinstance(sample.get("epochs"), list) else []
+    now = sample.get("now")
+    return (type(since) is int and type(now) is int and since <= now
+            and any(type(epoch) is int and since <= epoch <= now + 5 for epoch in epochs))
+
+
 def update_checks(observation):
     """M5.3-07 expectations on one observation (verdict-live update_row, or the recorded fixture)."""
     item = _snapshot(observation.get("update"))
@@ -137,6 +147,12 @@ def update_checks(observation):
         # before the app quit, through the Finish update press, until the new daemon was confirmed protected.
         check("handoffProbedThroughout", _time(pressed) and _time(since) and _time(until) and since < pressed < until
               and handoff_covered(item.get("handoffWindows"), since, until, item.get("clockToleranceSeconds"))),
+        # Issue 7: what the user owns is untouched by the hand-off and still works (digests of the profile documents and of the
+        # key references, one background-item registration, a handshake with the lab peer newer than the Finish update press).
+        check("profilesAndKeysUnchanged", all(isinstance(before.get(key), str) and DIGEST.fullmatch(before[key]) is not None
+                                              and after.get(key) == before[key] for key in ("profileDigest", "keyDigest"))),
+        check("oneBackgroundItem", before.get("btmRegistrations") == 1 and after.get("btmRegistrations") == 1),
+        check("handshakeAfterHandoff", handshake_after(item.get("peerSince"), item.get("handshake"))),
         # A missing status during the swap is expected (no daemon answers); an unprotected publication is not.
         check("protectionHeldDuringHandoff", bool(samples) and all(isinstance(s, dict) and s.get("protection") in
               ("protected", "blocked", "unknown", "unavailable") for s in samples)

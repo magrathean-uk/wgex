@@ -11,7 +11,7 @@ route, pf, interface or DNS change; the relay is stopped by its recorded pid.
 usage: routed-endpoint.sh [--mode routed|control] [--window SECONDS] [--port PORT] [--report DIR] [--experiment host|scoped]
        routed-endpoint.sh relay LISTEN_ADDR PORT STATS_FILE     (internal: the routed hop)
 
-Preconditions (installs nothing): macos27-wgex running a Lab build with the service registered and approved, the
+Preconditions (installs nothing): the clean guest macos26-wgex (or another named by WGEX_LAB_VM) running a Lab build with the service registered and approved, the
 app running, wg-peer up with the full4 fixture (`just lab peer up --variant full4`), the lab relay running and the
 full4 file copied (`just lab profile full4`). The profile wgex-lab-routed is the full4 fixture with only its Endpoint
 replaced (control: the fixture's own endpoint), imported idle through Review when the guest holds none for this
@@ -22,7 +22,7 @@ packet arrives), its rx kept growing after the +10 s sample (keepalive 25 and th
 through the tunnel at +10 s got replies. Exit 1 red: the host's symptom, initiation(s) reached wg-peer and then nothing
 more (no rx after +10 s and no ping reply). Exit 2: lab fault (no initiation reached wg-peer, setup failed) or
 inconclusive (only one of the two signals, such as a working tunnel whose ping is filtered).
-Env: WGEX_LAB_VM etc. default to the macos27-wgex lab (admin user).
+Env: WGEX_LAB_VM etc. default to the clean macos26-wgex guest (admin user, snapshot ready); set them for another guest.
 """
 import argparse
 import importlib.util
@@ -44,7 +44,8 @@ TUNNEL = "wgex-lab-routed"
 PEER_TARGET = ("192.168.64.12", 51820)
 INITIATION = 148
 SAMPLES = (("before", None), ("connect", 0), ("t+10", 10), ("t+30", 30))
-LAB_ENV = dict(WGEX_LAB_VM="macos27-wgex", WGEX_LAB_USER="admin", WGEX_LAB_SNAPSHOT_PREFIX="macos27-", WGEX_LAB_SNAPSHOT="base")
+# The clean guest by default; another guest is chosen with the usual WGEX_LAB_* variables (setdefault below keeps them).
+LAB_ENV = dict(WGEX_LAB_VM="macos26-wgex", WGEX_LAB_USER="admin", WGEX_LAB_SNAPSHOT="ready")
 PEER_DUMP = ("set -eu; sudo -n wg show wg0 dump | tail -n +2 | "
              "awk '{print \"peer endpoint=\" $3 \" handshake=\" $5 \" rx=\" $6 \" tx=\" $7}'")
 

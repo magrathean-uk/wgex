@@ -10,6 +10,7 @@ import socket
 import struct
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -436,6 +437,105 @@ class InstallProfileTests(unittest.TestCase):
         guest = FakeGuest(reviews=1, tunnel=False, cancels=False)
         with self.assertRaisesRegex(ValueError, "did not close on Cancel"):
             FakeRows(guest).install_profile("198.51.100.0/24")
+
+
+ANCHOR = "pass out quick on en0 inet from any to 192.0.2.0/24 no state\npass in quick on en0 inet from 192.0.2.0/24 to any no state\nblock drop all"
+
+
+def observed(**change):
+    base = dict(page="1 exclusion", status=dict(exclusions=dict(notApplied=[], heldToIPv4=[], unresolved=[])), anchor=ANCHOR,
+                routes={"198.51.100.7": "utun5", "192.0.2.7": "en0", "203.0.113.9": "utun5"})
+    base.update(change)
+    return base
+
+
+def failed(checks):
+    return {item["name"].split(":", 1)[1] for item in checks if not item["met"]}
+
+
+class LifecycleTests(unittest.TestCase):
+    """EXCL-REPLACE-SWITCH: what each step of the exclusion life cycle must show, and what no step may still show."""
+
+    def test_a_list_places_each_destination_and_a_tunnel_that_never_handshook_holds_the_rest_back(self):
+        listed = ["192.0.2.0/24", "203.0.113.5"]
+        self.assertEqual([M.lifecycle_expectation(d, listed, True) for d in M.LIFECYCLE_DESTINATIONS], ["tunnel", "en0", "tunnel"])
+        self.assertEqual([M.lifecycle_expectation(d, listed, False) for d in M.LIFECYCLE_DESTINATIONS], ["blocked", "en0", "blocked"])
+        self.assertEqual({p["expect"] for p in M.lifecycle_probes([], True)}, {"tunnel"})
+        self.assertEqual(len(M.lifecycle_probes(listed, True)), 2 * len(M.LIFECYCLE_DESTINATIONS))
+
+    def test_ports_and_names_do_not_place_a_destination(self):
+        self.assertEqual(M.lifecycle_expectation("192.0.2.7", ["1911", "example.test", "6881-6889/udp"], True), "tunnel")
+
+    def test_the_filter_text_is_matched_by_whole_address_or_range(self):
+        self.assertTrue(M.anchor_mentions(ANCHOR, "192.0.2.0/24"))
+        self.assertTrue(M.anchor_mentions("pass out to 192.0.2.7 no state", "192.0.2.7/32"))
+        self.assertFalse(M.anchor_mentions(ANCHOR, "192.0.2.0/2"), "a shorter prefix is another range")
+        self.assertFalse(M.anchor_mentions("to 192.0.2.77", "192.0.2.7"))
+        self.assertFalse(M.anchor_mentions(ANCHOR, "not an address"))
+
+    def test_status_lists_and_the_page_count_are_read_as_the_product_prints_them(self):
+        self.assertEqual(M.status_exclusion_names(dict(exclusions=dict(notApplied=["a"], heldToIPv4=["b"], unresolved=["c"]))), ["a", "b", "c"])
+        self.assertIsNone(M.status_exclusion_names(dict(protection="protected")))
+        self.assertEqual([M.page_count(x) for x in ("None", "3 exclusions", "", None)], [0, 3, None, None])
+
+    def test_a_step_that_agrees_everywhere_passes(self):
+        self.assertEqual(failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], {"198.51.100.0/24", "192.0.2.0/24"}, observed())), set())
+
+    def test_an_old_entry_still_loaded_in_the_filter_fails_even_when_the_page_is_right(self):
+        stale = ANCHOR + "\npass out quick on en0 inet from any to 198.51.100.0/24 no state"
+        result = failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], {"198.51.100.0/24", "192.0.2.0/24"}, observed(anchor=stale)))
+        self.assertEqual(result, {"filterHasNoResidue"})
+
+    def test_a_current_entry_missing_from_the_filter_or_an_empty_filter_fails(self):
+        result = failed(M.lifecycle_checks("edit", ["192.0.2.0/24", "198.51.100.0/24"], set(), observed()))
+        self.assertIn("filterHasCurrent", result)
+        self.assertIn("pageCount", result)
+        self.assertIn("filterHasCurrent", failed(M.lifecycle_checks("edit", [], set(), observed(anchor="", page="None"))), "no rules read is not a pass")
+
+    def test_status_that_lists_a_removed_or_an_applied_entry_as_not_applied_fails(self):
+        status = dict(exclusions=dict(notApplied=["198.51.100.0/24"], heldToIPv4=[], unresolved=[]))
+        self.assertEqual(failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], {"198.51.100.0/24"}, observed(status=status))), {"statusLists"})
+        applied = dict(exclusions=dict(notApplied=[], heldToIPv4=[], unresolved=["192.0.2.0/24"]))
+        self.assertEqual(failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], set(), observed(status=applied))), {"statusLists"})
+        self.assertIn("statusReadable", failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], set(), observed(status=None))))
+
+    def test_a_route_on_the_wrong_side_fails_for_either_direction(self):
+        wrong = {"198.51.100.7": "en0", "192.0.2.7": "utun5", "203.0.113.9": "utun5"}
+        self.assertEqual(failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], set(), observed(routes=wrong))), {"route:198.51.100.7", "route:192.0.2.7"})
+
+    def test_removal_leaves_no_entry_anywhere(self):
+        bare = "block drop all"
+        self.assertEqual(failed(M.lifecycle_checks("remove", [], {"192.0.2.0/24"}, observed(page="None", anchor=bare,
+                                                   routes={"192.0.2.7": "utun5"}))), set())
+        self.assertIn("filterHasNoResidue", failed(M.lifecycle_checks("remove", [], {"192.0.2.0/24"}, observed(page="None"))))
+
+    def test_each_tunnels_packets_are_told_apart_at_the_peer_by_its_own_address(self):
+        record = {"packets": [[1.0, "udp", M.TUNNEL_ADDRESS, 1911, "203.0.113.9", 9], [2.0, "udp", M.SECOND_ADDRESS, 1911, "203.0.113.9", 9]]}
+        self.assertEqual([f["src"] for f in M.peer_flows(record)], [M.TUNNEL_ADDRESS])
+        self.assertEqual([f["src"] for f in M.peer_flows(record, M.SECOND_ADDRESS)], [M.SECOND_ADDRESS])
+        self.assertEqual(M.context("192.168.64.5")["tunnelAddress"], M.TUNNEL_ADDRESS)
+        self.assertEqual(M.context("192.168.64.5", tunnel_address=M.SECOND_ADDRESS)["tunnelAddress"], M.SECOND_ADDRESS)
+
+    def test_the_row_is_catalogued_and_the_clean_guest_guard_applies(self):
+        self.assertIn("EXCL-REPLACE-SWITCH", M.ROWS)
+        self.assertIs(M.RUNS["EXCL-REPLACE-SWITCH"], M.Rows.row_lifecycle)
+
+        class Refused(Exception):
+            pass
+
+        class Parser:
+            def error(self, message):
+                raise Refused(message)
+
+        for vm, user, legacy, accepted in (("macos26-wgex", "admin", None, True), ("macos27-wgex", "admin", None, True),
+                                           ("macos26-wgex", "labuser", None, False), ("macos26-wgex", "admin", "legacy", False)):
+            env = {"WGEX_LAB_VM": vm, "WGEX_LAB_USER": user, "WGEX_LAB_GUEST": legacy or ""}
+            with unittest.mock.patch.dict("os.environ", env):
+                if accepted:
+                    M.environment(Parser())
+                else:
+                    with self.assertRaises(Refused):
+                        M.environment(Parser())
 
 
 class PeerWatchTests(unittest.TestCase):

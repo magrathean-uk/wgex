@@ -17,7 +17,7 @@ EXE = "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon"
 
 
 def facts(**changes):
-    values = dict(installed_exe=EXE, installed_at="1000", build="7", loaded="1", pid="321", exe=EXE, started="1010")
+    values = dict(installed_exe=EXE, installed_at="1000", build="7", loaded="1", pid="321", exe=EXE, started="1010", answer="ok")
     values.update(changes)
     return "".join(f"{key}={value}\n" for key, value in values.items() if value is not None)
 
@@ -35,6 +35,13 @@ class DaemonVerdictTests(unittest.TestCase):
         self.assertEqual(V.judge(facts(started="1000"))[0], "ok")
         self.assertEqual(V.judge(facts(started="999"))[0], "ok")
         self.assertEqual(V.judge(facts(started="998"))[0], "older-than-install")
+
+    def test_a_daemon_that_runs_but_answers_nothing_is_not_the_working_build(self):
+        # Alive since after the install, right path, launchd says running: the state a daemon that refuses to start on purpose
+        # shows for its first 60 s. Only the real request tells it from a working one.
+        word, detail = V.judge(facts(answer="none"))
+        self.assertEqual((word, detail), ("not-answering", "answer=none"))
+        self.assertEqual(V.judge(facts(answer=None))[0], "facts-unreadable", "no answer fact is not a pass")
 
     def test_not_loaded_not_running_and_another_executable_are_told_apart(self):
         self.assertEqual(V.judge(facts(loaded="0", pid=None, exe=None, started=None))[0], "not-loaded")

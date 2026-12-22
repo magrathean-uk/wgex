@@ -294,9 +294,15 @@ contains 'macOS 27 SSH uses the guest user' 'admin@192.0.2.1'
 contains 'provisioning checks the parameter user' '=\ admin\;\ sudo\ -n\ true'
 contains 'guest provisioning is told the user' "\\'/Users/admin/lab/provision-stage\\'\\ \\'admin\\'"
 output_lacks 'a macos27 VM running 27 needs no macOS 26 note' 'macOS 26 acceptance remains required'
-run_ok 'default provisioning keeps the labuser user' bash "$base/provision.sh" --dry-run
-contains 'default SSH user unchanged' 'labuser@192.0.2.1'
-contains 'default provisioning user check unchanged' '=\ labuser\;\ sudo\ -n\ true'
+run_ok 'default provisioning is for the clean guest: admin and the lab-only key' bash "$base/provision.sh" --dry-run
+contains 'default SSH user is the clean guest admin' 'admin@192.0.2.1'
+contains 'default SSH key is the lab-only key, not the owner key' 'lab-ssh/id_ed25519'
+absent 'the default never offers the personal ~/.ssh key' '/\.ssh/id_ed25519'
+run_ok 'the legacy switch keeps the older guests labuser and Mac key' env WGEX_LAB_GUEST=legacy bash "$base/provision.sh" --dry-run
+contains 'legacy SSH user unchanged' 'labuser@192.0.2.1'
+contains 'legacy SSH key unchanged' "$HOME/.ssh/id_ed25519"
+contains 'legacy provisioning user check unchanged' '=\ labuser\;\ sudo\ -n\ true'
+run_refuse 'an unknown guest switch is refused' 'WGEX_LAB_GUEST must be clean or legacy' env WGEX_LAB_GUEST=old bash "$base/provision.sh" --dry-run
 run_refuse 'macos27 VM refuses a macOS 26 guest' 'macos27-wgex must run macOS 27.x' env WGEX_LAB_VM=macos27-wgex WGEX_LAB_USER=admin FAKE_GUEST_VERSION=26.6.2 bash "$base/provision.sh" --dry-run
 absent 'OS family refusal precedes mutation' 'scp|mkdir|sudo.*shutdown'
 run_refuse 'guest user with shell syntax refused' 'guest user must be a short account name' env WGEX_LAB_USER="admin';x" bash "$base/provision.sh" --dry-run
@@ -500,7 +506,7 @@ for case in 'asu.sh|true' 'seed-tcc.sh|/bin/sh' 'gap-actions.sh|none' 'verdict-a
 done
 # guest_lab_user repeats the VM check, so the order is also pinned: guest_guard runs before the first sudo, launchctl,
 # signal or lab-user read in each guarded script.
-for script in asu.sh seed-tcc.sh gap-actions.sh verdict-actions.sh wrapping-key.sh pfctl-capture.sh start-capture.sh stop-capture.sh; do
+for script in asu.sh seed-tcc.sh gap-actions.sh verdict-actions.sh wrapping-key.sh pfctl-capture.sh start-capture.sh stop-capture.sh traffic.sh; do
   order="$(awk '/^guest_guard$/ && !g { g = NR } /sudo -n|launchctl|guest_lab_user( --console)?\)|kill |rm -/ && !/^ *#/ && !a { a = NR } END { print (g && g < a) ? "ok" : "bad" }' "$stage/$script")"
   if [[ "$order" == ok ]]; then ok "$script runs guest_guard before acting"; else bad "$script runs guest_guard before acting"; fi
 done
@@ -677,7 +683,9 @@ run_ok 'iperf3 prefix dry syntax works' bash "$base/lab.sh" --dry-run iperf3 fet
 if rg -q 'security add-generic-password.*-X' "$base/guest/wrapping-key.sh"; then bad 'wrapping key on argv'; else ok 'wrapping key absent from security argv'; fi
 run_ok 'row MTU filter dry command is offline' bash "$base/lab.sh" --dry-run relay mtu on
 run_ok 'row MTU teardown dry command is offline' bash "$base/lab.sh" --dry-run relay mtu off
-run_ok 'final-hop clock dry command uses guarded SSH discovery' bash "$base/lab.sh" --dry-run ssh --clock "/Users/labuser/lab/verdict-lab-fixture/leakprobe"
+run_ok 'final-hop clock dry command uses guarded SSH discovery' bash "$base/lab.sh" --dry-run ssh --clock "/Users/admin/lab/verdict-lab-fixture/leakprobe"
+run_ok 'a command over SSH carries the guest PATH with /sbin (the shell sshd gives has its own)' bash "$base/lab.sh" --dry-run ssh -- sudo pfctl -s info
+output_has 'the SSH command sets PATH itself, before the command' 'export.{1,2}PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin.{1,4}sudo.{1,2}pfctl.{1,2}-s.{1,2}info'
 run_ok 'interactive SSH dry command has no overall deadline' bash "$base/lab.sh" --dry-run ssh
 contains 'interactive shell requests a TTY' 'ssh -t'
 # M1-10g: grep -q (or an awk/head that stops early) exits on its first match; a producer
@@ -737,6 +745,30 @@ if ((scan_status == 1)); then ok 'no lab script pipes into grep -q or head'; els
   bad "lab script pipes into grep -q or head (rg status $scan_status)"
   printf '%s\n' "$early_exit"
 fi
+# Traffic and DNS observer (issue 9): arguments and plans are checked here, the verdict rules in Tools/lab/tests/test_traffic.py.
+traffic="$base/traffic.sh"
+run_ok 'traffic plan lists every profile run' bash "$traffic" plan
+for profile in split full nodns nodns-split failstart; do
+  output_has "traffic plan names $profile" "traffic run --profile $profile "
+done
+run_ok 'traffic dry run names the profile variant it needs imported' bash "$traffic" --dry-run run --profile nodns --out "$work/traffic-out"
+output_has 'the DNS-free variant is wgex-lab-nodns' 'profile wgex-lab-nodns'
+absent 'a traffic dry run touches neither guest nor peer' 'vm-tart exec'
+if [[ ! -e "$work/traffic-out" ]]; then ok 'a traffic dry run writes nothing'; else bad 'a traffic dry run wrote evidence'; fi
+run_refuse 'traffic refuses an unknown profile' 'usage: just lab' bash "$traffic" --dry-run run --profile everything --out "$work/traffic-out"
+run_refuse 'traffic refuses a run without an evidence folder' 'say where the evidence goes' bash "$traffic" --dry-run run --profile split
+run_refuse 'traffic refuses an echo port that is not a port' 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 22x
+for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
+  run_refuse "the traffic guest script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' bash -c 'cat "$1/guard.sh" "$1/traffic.sh" | env "$2" bash -s -- snapshot' _ "$stage" "$setting"
+done
+mkdir -p "$work/m07-stage"
+cp "$base/guest/guard.sh" "$base/../m07/guest/export-restore.sh" "$work/m07-stage/"
+for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
+  run_refuse "the export-restore guest helper refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' "${mb[@]}" "$setting" bash "$work/m07-stage/export-restore.sh" remove /Users/admin/lab/m07/a.zip
+done
+run_refuse 'the peer script refuses to run anywhere but the dedicated peer' 'requires root on dedicated Linux wg-peer' bash "$base/../lima/peer-traffic.sh" wg-counters
+run_ok 'the DNS-free profile variants are accepted by profile.sh' bash "$base/../profile.sh" --dry-run nodns-split
+run_refuse 'profile.sh still refuses a made-up variant' 'profile variant:' bash "$base/../profile.sh" --dry-run nodns-full
 # Clean-guest route (prebuilt image, `tart exec`): no SSH, and nothing leaves the host before its checks.
 clean="$base/clean-guest.sh"
 # Every guest command lab_exec sends starts with this (the guest agent's PATH has no /sbin: pfctl, ping, ifconfig).
@@ -778,6 +810,41 @@ run_refuse 'admin-grant guest script refuses a mode other than grant or restore'
 run_ok 'admin-grant --void-earlier-headers is passed to the guest script' bash "$base/lab.sh" --dry-run admin-grant --void-earlier-headers
 contains 'the void choice reaches the guest' "vm-tart exec -i macos26-wgex $gp bash -s -- admin grant void"
 run_refuse 'admin-grant --restore cannot void headers' 'usage: clean-guest.sh' bash "$base/lab.sh" --dry-run admin-grant --restore --void-earlier-headers
+# `clean ssh`: key-only SSH for the rows that drive the guest over SSH. Plan only here; nothing is generated or sent.
+run_ok 'clean ssh plans key generation, the guest script and the host-key pin' env WGEX_LAB_KEY="$work/lab-key/id_ed25519" bash "$clean" --dry-run ssh
+output_has 'the plan generates an ed25519 key without a passphrase' 'ssh-keygen -q -t ed25519 -N'
+contains 'the guest script gets the lab user and one public key' "vm-tart exec -i macos26-wgex $gp bash -s -- admin apply ssh-ed25519"
+output_has 'the plan pins the host key and checks that a password is refused' 'ssh-host-key-pinned: plan'
+output_lacks 'no private key text in the plan' 'PRIVATE KEY'
+run_ok 'clean ssh --remove asks the guest to undo it' bash "$clean" --dry-run ssh --remove
+contains 'remove reaches the guest script' "vm-tart exec -i macos26-wgex $gp bash -s -- admin remove"
+run_refuse 'clean ssh refuses the owner personal key path' 'must not live in ~/.ssh' env WGEX_LAB_KEY="$HOME/.ssh/id_ed25519" bash "$clean" --dry-run ssh
+absent 'the refusal precedes any guest call' 'vm-tart exec'
+run_refuse 'clean ssh refuses the legacy guest switch' 'unset WGEX_LAB_GUEST=legacy' env WGEX_LAB_GUEST=legacy bash "$clean" --dry-run ssh
+run_refuse 'clean ssh refuses an unknown argument' 'usage: clean-guest.sh' bash "$clean" --dry-run ssh --force
+run_refuse 'clean ssh keeps the guest marker check before anything changes' 'marker check failed' env FAKE_HV=0 bash "$clean" --dry-run ssh
+absent 'no guest script ran after the refused check' "vm-tart exec -i macos26-wgex $gp bash -s"
+run_refuse 'the guest script refuses a host that is not a VM, before sudo' 'VM required' bash "$base/guest/clean-ssh.sh" admin apply 'ssh-ed25519 AAAA'
+run_refuse 'the guest script refuses a mode other than apply or remove' 'mode must be' bash "$base/guest/clean-ssh.sh" admin enable
+# `ondemand`: the on-demand rows of issue 10. Plans and refusals only here; the scenarios run in a VM.
+od="$base/ondemand.sh"
+run_ok 'ondemand list names the five runnable rows' bash "$od" --dry-run list
+output_has 'list shows the manual-stop row' 'OD-MANUAL-STOP-CYCLE'
+run_ok 'ondemand run plans the baseline and the scenario without touching the guest' bash "$od" --dry-run run OD-DUP-EVENTS --out "$work/od-out"
+output_has 'the plan names the profile, bounds and evidence directory' 'ondemand OD-DUP-EVENTS on profile wgex-lab-full4 .*evidence in .*od-out'
+absent 'a dry run sends nothing to the guest' 'vm-tart exec'
+run_ok 'the split profile selects the default fixture' bash "$od" --dry-run run OD-SLOW-STOP-START --out "$work/od-out" --profile split
+output_has 'split means wgex-lab-default' 'profile wgex-lab-default'
+run_refuse 'run needs an evidence directory' 'usage: just lab' env -u WGEX_LAB_EVIDENCE_DIR bash "$od" --dry-run run OD-DUP-EVENTS
+run_refuse 'an unknown row is refused before the guest' 'unknown row' bash "$od" --dry-run run OD-NOPE --out "$work/od-out"
+run_refuse 'a loss that is not whole seconds is refused' 'usage: just lab' bash "$od" --dry-run run OD-DUP-EVENTS --out "$work/od-out" --loss 0
+run_refuse 'a pending row never runs and never passes' 'OD-SIGNIN-EXTEND: FAIL cannot be made' bash "$od" --dry-run run OD-SIGNIN-EXTEND --out "$work/od-out"
+output_has 'the pending reason is printed with the failure' 'No product surface'
+run_refuse 'a hardware row never runs and never passes' 'OD-WIFI-ROAM: FAIL cannot be made' bash "$od" --dry-run run OD-WIFI-ROAM --out "$work/od-out"
+run_ok 'the pending list is generated from the catalogue' bash "$od" pending
+output_has 'pending lists a gap row from rows.json' 'M5.4-06 \| gap'
+output_has 'pending lists the owner-at-the-console rows' 'M5.3-09 \| owner'
+output_has 'pending lists the hardware on-demand rows' 'OD-WIFI-LOCATION-ABSENT \| Wi-Fi hardware'
 # The header's admin line: the guest answers exactly lab-fixture or system-dialog; anything else or a failed call stops it (no fail-open).
 run_refuse 'header dies on a guest answer that is neither word' 'unexpected admin authorisation answer' env FAKE_ADMIN=maybe bash "$clean" --dry-run header
 run_refuse 'header dies when the guest call fails, never defaulting to system dialog' 'cannot tell how admin steps were authorised' env FAKE_ADMIN_FAIL=1 bash "$clean" --dry-run header
@@ -791,7 +858,7 @@ set_facts() { # set_facts START... : one facts file per call; the last repeats
   mkdir -p "$facts_dir"
   for started in "$@"; do
     n=$((n + 1))
-    printf 'installed_exe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\ninstalled_at=1000\nbuild=7\nloaded=1\npid=321\nexe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\nstarted=%s\n' "$started" >"$facts_dir/$n"
+    printf 'installed_exe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\ninstalled_at=1000\nbuild=7\nloaded=1\npid=321\nexe=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon\nstarted=%s\nanswer=ok\n' "$started" >"$facts_dir/$n"
   done
   cp "$facts_dir/$n" "$facts_dir/last"
 }
@@ -824,6 +891,13 @@ contains 'the guest is stopped through the wrapper' 'vm-tart stop macos26-wgex'
 absent 'the floor file is left alone when the floor is not the cause' ' bash (reset|clear)'
 set_facts 500
 run_refuse 'a daemon that is still old after the reboot fails with the reason' 'older-than-install' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap --reboot
+# A daemon that was started after the install, at the installed path, and shows as running, but answers no status request (a
+# daemon that refuses to start on purpose stays alive for 60 s): not a success, and not the "previous build" either.
+set_facts 1010
+printf 'answer=none\n' >>"$facts_dir/1"
+cp "$facts_dir/1" "$facts_dir/last"
+run_refuse 'bootstrap does not accept a running daemon that answers no request' 'not-answering' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
+absent 'a daemon that is new but silent is not restarted as if it were old' ' bash restart '
 run_refuse 'bootstrap refuses an unknown argument' 'usage: clean-guest.sh' bash "$clean" --dry-run bootstrap --force
 # Header: WGEX_LAB_ALLOW_DIRTY=1 reaches the evidence header as --allow-dirty (the measurement commands cannot pass a flag);
 # what the header then says about a dirty tree is tested in test_evidence_header.py.
@@ -881,5 +955,34 @@ output_has 'exclusions prints its check line' '^exclusions: ok pf rules and rout
 rm -rf "$ev" "$facts_dir/reads"
 run_refuse 'check exclusions fails when a rule changed between the reads' 'exclusions: FAIL pf rules or routes changed while the UI was dumped' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" FAKE_RULES_CHANGE=1 bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
 rm -rf "$ev"
+# Diagnostics scenarios (just lab diag): the dry-run plan touches no guest; unknown, unavailable and malformed requests stop locally.
+run_ok 'diag dry-run prints the plan of a case and the evidence directory' bash "$base/lab.sh" --dry-run diag run --case low-space --out "$work/diag-out"
+output_has 'the plan names the destination and the export through the app' 'nearly full|low-space.*old export seeded'
+output_has 'the plan says where the evidence goes' "evidence in $work/diag-out"
+absent 'a dry-run diag never reaches the guest' 'vm-tart'
+run_refuse 'diag refuses a case that does not exist' 'unknown or unavailable case' bash "$base/lab.sh" --dry-run diag run --case nope --out "$work/diag-out"
+run_refuse 'a check the tooling cannot make fails and says why, it does not pass' 'cannot be made' bash "$base/lab.sh" --dry-run diag run --case redaction-setup --out "$work/diag-out"
+run_refuse 'diag needs an absolute evidence directory' 'say where the evidence goes' bash "$base/lab.sh" --dry-run diag run --case complete --out relative
+run_refuse 'a ring-wrap target at or below the ring capacity is refused' 'more than the ring capacity' bash "$base/lab.sh" --dry-run diag run --case ring-wrap --out "$work/diag-out" --wrap-lines 4096
+run_refuse 'diag refuses an unknown option' 'usage: just lab' bash "$base/lab.sh" --dry-run diag run --case complete --out "$work/diag-out" --force yes
+run_refuse 'the guest diag script refuses outside a guarded guest, before it prepares anything' 'VM required' bash -c 'cat "$1/guest/guard.sh" "$1/guest/diag.sh" | bash -s -- now' _ "$base"
+# The key scan: a lab key found in a saved file (as written or as hex) fails it with a label only; the key never reaches the output.
+home="$work/diag-home"
+mkdir -p "$home/lab/diag"
+key="$(openssl rand -base64 32 | tr '+/' 'ab')"
+hex="$(printf '%s' "$key" | base64 -d | xxd -p -c 64)"
+printf '[Interface]\nPrivateKey = %s\nAddress = 192.0.2.2/32\n' "$key" >"$home/lab/wgex-lab-default.conf"
+printf 'Tunnel status changed: failed, reason timed out\n' >"$home/lab/diag/clean.txt"
+printf 'leak %s\n' "$key" >"$home/lab/diag/leak.txt"
+printf 'leak %s\n' "$hex" >"$home/lab/diag/leak-hex.txt"
+diag_scan() { HOME="$home" bash -c 'printf "%s\n" "guest_guard() { :; }"; cat "$1/guest/diag.sh"' _ "$base" | HOME="$home" bash -s -- scan "$home/lab/diag/$1"; }
+run_ok 'scan of a clean file reports one key and no hit' bash -c "$(declare -f diag_scan); base='$base' home='$home'; diag_scan clean.txt"
+output_has 'the clean scan counts the lab key it compared against' 'scan-keys: 1'
+output_has 'the clean scan has no hit' 'scan-hits: 0'
+run_ok 'scan of a file holding the key reports the hit' bash -c "$(declare -f diag_scan); base='$base' home='$home'; diag_scan leak.txt"
+output_has 'a hit names the file and the profile label only' 'scan-hit: saved PrivateKey of default'
+output_lacks 'the key never appears in the scan output' "$key"
+run_ok 'scan finds the key written as hex' bash -c "$(declare -f diag_scan); base='$base' home='$home'; diag_scan leak-hex.txt"
+output_has 'a hex hit is reported too' 'scan-hits: 1'
 printf 'tests: %d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))
