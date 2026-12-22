@@ -50,6 +50,8 @@
     public struct MacMenuPresentation {
         public enum Command: Equatable {
             case tunnel(UUID), signIn, endSignIn, extendSignIn, open, manage, importFile, about, quit, finishSetup
+            /// After an update: the administrator-approved hand-off to the matching background service.
+            case updateService
             /// System Settings > General > Login Items & Extensions, for a background service that is not approved or installed.
             case openLoginItems
             case checkForUpdates, reportProblem, exportDiagnostics
@@ -168,16 +170,22 @@
                 rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline), help: MacStrings.menuCutoverTrialHelp))
             }
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
-            if let notice = model.serviceNotice {
+            // After an update the service must be updated first. The row sits above the state rows and does not replace them,
+            // so a sign-in offer or the Open row is still there.
+            if let notice = model.serviceNotice, notice.action == .updateService {
+                rows.append(Row(id: "updateReason", title: notice.line))
+                action("updateAction", notice.button, .updateService, enabled: available)
+            }
+            if let notice = model.serviceNotice, notice.action == .openApproval {
                 // Not approved or not installed: one line and one button, whatever the verdict or the selection.
                 rows.append(Row(id: "reason", title: notice.line))
                 action("stateAction", notice.button, .openLoginItems)
             } else if unknown {
                 rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
                 action("stateAction", MacStrings.menuOpenWGEX, .open)
-            } else if verdict == .blocked {
-                rows.append(Row(id: "reason", title: MacStrings.menuBlocked))
-                action("stateAction", MacStrings.menuSignIn, .signIn, enabled: available && model.showsCaptiveButton)
+            } else if model.signInOffered {
+                rows.append(Row(id: "reason", title: verdict == .blocked ? MacStrings.menuBlocked : MacStrings.menuSignInMayHelp))
+                action("stateAction", MacStrings.menuSignIn, .signIn, enabled: available)
             } else if verdict == .captiveWindow {
                 rows.append(Row(id: "reason", title: MacStrings.menuSignInOpen))
                 action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)

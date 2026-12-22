@@ -32,7 +32,7 @@ public nonisolated extension MacStrings {
     static let ipv6Address = "IPv6 address"
     /// Row label for a peer's saved persistent keepalive.
     static let keepalive = "Keepalive"
-    /// Row label for the app-wide Allow local network setting.
+    /// Row label for whether the tunnel's kill switch leaves the local network reachable.
     static let localNetwork = "Local network"
     /// Row label and sheet title for the tunnel's on-demand rule.
     static let connectOnDemand = "Connect on demand"

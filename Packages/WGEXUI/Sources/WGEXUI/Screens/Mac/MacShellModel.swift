@@ -12,6 +12,8 @@
         /// A compatible older daemon needs an explicitly authorised update.
         /// A compatible older daemon can be replaced through the explicit update action.
         public internal(set) var updateAvailable = false
+        /// The window has already been taken to the Background Service page for this pending update.
+        package var updatePageShown = false
         public private(set) var traffic = MacSessionTraffic()
         public var profiles: [TunnelProfile]
         public var selectedProfileID: UUID?
@@ -526,11 +528,6 @@
         func reportDaemonFailure() {
             guard serviceState == .enabled else { return }
             operationMessage = MacErrorCopy(.service).message
-        }
-
-        /// Deliberately derived from enforcement, even during preparing/reasserting.
-        var showsCaptiveButton: Bool {
-            status.protection == .blocked
         }
 
         var canSelectProfile: Bool {

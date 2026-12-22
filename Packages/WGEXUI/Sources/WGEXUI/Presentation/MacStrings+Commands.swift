@@ -6,7 +6,6 @@ import Foundation
 public nonisolated extension MacStrings {
     static let selectedTunnel = "Selected tunnel"
     static let selectedTunnelNote = "The tunnel the window shows. Choose how a tunnel starts on its own page."
-    static let notificationsNotYetAvailable = "Not yet available"
     static let menuNeedsEditing = "Needs editing: add an address and a server"
     static let commandNoTunnel = "No tunnel"
 
@@ -80,6 +79,6 @@ public nonisolated extension MacStrings {
     }
 
     static let commandsCatalogue: [String] = [
-        selectedTunnel, selectedTunnelNote, notificationsNotYetAvailable, menuNeedsEditing, commandNoTunnel,
+        selectedTunnel, selectedTunnelNote, menuNeedsEditing, commandNoTunnel,
     ]
 }

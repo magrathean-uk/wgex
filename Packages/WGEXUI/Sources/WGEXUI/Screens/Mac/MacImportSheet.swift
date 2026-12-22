@@ -19,6 +19,8 @@
         internal let session: ImportSession
         internal let moveToTrash: () -> Void
         internal let keepFiles: () -> Void
+        /// Files opened while the answer screen is showing; they are read after the person has chosen.
+        internal let waitingFiles: Int
         internal let confirm: (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void
         internal let confirmAll: ([ImportReviewModel]) -> Void
         /// Setup's migration import: the final buttons only add (nothing connects before the turn-off check).
@@ -41,6 +43,7 @@
             session: ImportSession = ImportSession(),
             moveToTrash: @escaping () -> Void = {},
             keepFiles: @escaping () -> Void = {},
+            waitingFiles: Int = 0,
             confirm: @escaping (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void = { _, _, _, _ in },
             confirmAll: @escaping ([ImportReviewModel]) -> Void = { _ in },
             addOnly: Bool = false,
@@ -50,6 +53,7 @@
             self.chooseFile = chooseFile; self.paste = paste; self.createEmpty = createEmpty; self.cancel = cancel
             self.dropProfiles = dropProfiles; self.saving = saving; self.errorMessage = errorMessage
             self.session = session; self.moveToTrash = moveToTrash; self.keepFiles = keepFiles
+            self.waitingFiles = waitingFiles
             self.confirm = confirm; self.confirmAll = confirmAll
         }
 

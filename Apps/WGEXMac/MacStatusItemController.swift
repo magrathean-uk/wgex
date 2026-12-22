@@ -78,7 +78,7 @@
                 model.requestWindow(.about)
                 activate()
             case .quit: model.shell.quit { NSApplication.shared.terminate(nil) }
-            case .openLoginItems, .checkForUpdates, .reportProblem, .exportDiagnostics: performApp(command)
+            case .openLoginItems, .updateService, .checkForUpdates, .reportProblem, .exportDiagnostics: performApp(command)
             case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
             case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
             case .signIn: confirmSignIn()
@@ -89,6 +89,7 @@
         private func performApp(_ command: MacMenuPresentation.Command) {
             switch command {
             case .openLoginItems: model.shell.openApproval()
+            case .updateService: Task { await model.shell.finishUpdate() }
             case .checkForUpdates: model.shell.runUpdateCommand?()
             case .reportProblem: model.reportProblem()
             case .exportDiagnostics:
@@ -134,7 +135,7 @@
         }
 
         private func confirmSignIn() {
-            guard model.shell.presentation.verdict == .blocked, model.shell.showsCaptiveButton, !model.shell.busy,
+            guard model.shell.signInOffered, !model.shell.busy,
                   !model.shell.hostGuarded else { return }
             NSApplication.shared.activate()
             let alert = NSAlert()
@@ -145,7 +146,7 @@
             alert.addButton(withTitle: MacStrings.menuSignInConfirmation)
             let consent = alert.runModal()
             model.shell.tick(at: Date())
-            guard consent == .alertSecondButtonReturn, model.shell.presentation.verdict == .blocked,
+            guard consent == .alertSecondButtonReturn, model.shell.signInOffered,
                   !model.shell.busy, model.shell.pendingAction == nil else { return }
             Task { await model.shell.openCaptiveWindow() }
         }

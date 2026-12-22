@@ -222,6 +222,7 @@ private struct MacImportScene: View {
             dropProfiles: { urls in model.startImport(urls); return !urls.isEmpty && !model.importSaving }, saving: model.importSaving,
             errorMessage: model.importErrorMessage,
             session: model.importSession, moveToTrash: model.moveImportSourcesToTrash, keepFiles: model.keepImportSources,
+            waitingFiles: model.deferredImportFiles.count,
             confirm: { profile, secrets, connect, replacing in
                 _ = try model.confirmImport(profile, secrets: secrets, connect: connect, replacing: replacing)
             },

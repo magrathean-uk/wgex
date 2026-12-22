@@ -85,6 +85,87 @@
             #expect(!model.showsCaptiveButton)
         }
 
+        /// Kill switch off on a hotel network: nothing is blocked, yet apps get no name resolution while the tunnel is not up.
+        @Test(arguments: [
+            TunnelPhase.preparing(generation),
+            .configuring(generation),
+            .reasserting(generation, reason: .wake),
+            .failed(.timedOut, blockedByPolicy: false, needsSecrets: false)
+        ])
+        func `sign-in is offered for a tunnel that is not up even when nothing is blocked`(_ phase: TunnelPhase) {
+            let model = shell()
+            model.receive(
+                TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: []),
+                at: Self.date,
+            )
+            #expect(model.signInOffered)
+        }
+
+        @Test(arguments: [
+            TunnelPhase.idle,
+            .active(generation),
+            .stopping(generation, reason: .userRequested)
+        ])
+        func `sign-in is not offered for a tunnel that is idle, up or stopping`(_ phase: TunnelPhase) {
+            let model = shell()
+            model.receive(
+                TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: []),
+                at: Self.date,
+            )
+            #expect(!model.signInOffered)
+        }
+
+        @Test
+        func `sign-in is not offered on a status that cannot be trusted`() {
+            let model = shell()
+            model.receive(
+                TunnelStatus(phase: .preparing(Self.generation), protection: .unknown, transport: nil, health: .idle, recentEvents: []),
+                at: Self.date,
+            )
+            #expect(!model.signInOffered)
+        }
+
+        /// After an update the service is older than the app: the menu offers the administrator-approved update first, and
+        /// keeps the state rows (a blocked Mac still needs its sign-in offer). An unapproved service has its own notice instead.
+        @Test
+        func `an older service after an update is offered Update Service in the menu`() throws {
+            let model = shell()
+            model.receiveService(.enabled)
+            model.receive(status(.blocked), at: Self.date)
+            model.offerUpdate(true)
+            let rows = MacMenuPresentation(model: model).rows
+            let update = try #require(rows.first { $0.id == "updateAction" })
+            #expect(update.title == "Update Service…" && update.command == .updateService && update.enabled)
+            #expect(rows.first { $0.id == "stateAction" }?.command == .signIn)
+            let order = rows.map(\.id)
+            let reason = try #require(order.firstIndex(of: "updateReason"))
+            let state = try #require(order.firstIndex(of: "stateAction"))
+            #expect(reason < state, "\(order)")
+            model.offerUpdate(false)
+            #expect(!MacMenuPresentation(model: model).rows.contains { $0.command == .updateService })
+            model.offerUpdate(true)
+            model.receiveService(.requiresApproval)
+            #expect(!MacMenuPresentation(model: model).rows.contains { $0.command == .updateService })
+        }
+
+        /// After an update the first page the window shows is the one with the update step, once.
+        @Test
+        func `the window opens on the Background Service page after an update, once`() {
+            let model = shell()
+            model.routeWindow(.manageTunnels)
+            #expect(model.windowSelection != .settings(.service))
+            model.offerUpdate(true)
+            model.routeWindow(.manageTunnels)
+            #expect(model.windowSelection == .settings(.service))
+            model.routeWindow(.manageTunnels)
+            #expect(model.windowSelection != .settings(.service))
+            // A finished update that is followed by another one brings the page forward again.
+            model.offerUpdate(false)
+            model.offerUpdate(true)
+            model.routeWindow(.reopen)
+            #expect(model.windowSelection == .settings(.service))
+        }
+
         @Test
         func `quitting and destroying observers never disconnects`() async throws {
             let backend = FakeTunnelBackend(clock: FakeClock())

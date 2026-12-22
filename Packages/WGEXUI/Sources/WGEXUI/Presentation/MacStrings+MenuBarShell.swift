@@ -5,6 +5,10 @@ import Foundation
 /// The menu bar app shape: the background-service notice, Help, Quit, and the exclusions' explicit state.
 public nonisolated extension MacStrings {
     /// One line in the menu and the window while macOS has not approved the background service.
+    /// After an update: the app is newer than the background service, which an administrator must update before connecting works.
+    static let serviceNeedsUpdate = "WGEX was updated. The background service must be updated before a tunnel can connect."
+    /// The button for that line (asks for an administrator password).
+    static let updateServiceEllipsis = "Update Service…"
     static let serviceNotApproved = "The background service is not approved yet."
     /// The same line when the service is not registered with macOS or cannot be found.
     static let serviceNotInstalled = "The background service is not installed."
@@ -38,7 +42,8 @@ public nonisolated extension MacStrings {
 
     /// Static copy of this file, appended to ``catalogue``.
     static let menuBarShellCatalogue: [String] = [
-        serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis, reportAProblemHelp, revealInFinder, diagnosticsAttachNote,
+        serviceNeedsUpdate, updateServiceEllipsis, serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis, reportAProblemHelp,
+        revealInFinder, diagnosticsAttachNote,
         quitWGEXTunnelStaysUp, exclusionApplied, exclusionAppliesWhenConnected, exclusionReasonForceAll,
         exclusionReasonPortsUnsupported, exclusionReasonNotResolved, exclusionAppliedIPv4Only,
     ]

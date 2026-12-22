@@ -61,7 +61,7 @@
                 }
                 Section(MacStrings.whatWGEXCannotProtect) {
                     Text(MacStrings.limitSignInWindow)
-                    Text(MacStrings.limitLocalNetwork)
+                    Text(MacStrings.limitMacDirectTraffic)
                     Text(MacStrings.limitBeforeUnlock)
                 }
             }

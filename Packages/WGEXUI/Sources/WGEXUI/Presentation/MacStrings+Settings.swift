@@ -2,7 +2,7 @@
 
 import Foundation
 
-/// Settings navigation, preferences, notifications, diagnostics and updates.
+/// Settings navigation, preferences, diagnostics and updates.
 public nonisolated extension MacStrings {
     /// Unified window navigation and its sole sidebar footer action.
     static let backgroundServicePage = "Background Service"
@@ -15,10 +15,6 @@ public nonisolated extension MacStrings {
     static let hideDockIcon = "Hide Dock icon"
     /// Copy used in Mac setup and Settings navigation and the Mac protection controls.
     static let protection = "Protection"
-    /// Copy used in Mac Settings.
-    static let notifications = "Notifications"
-    /// Copy used in Mac Settings.
-    static let notificationDeliveryArrivesInA = "Notification delivery arrives in a later update."
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let diagnostics = "Diagnostics"
     /// Copy used in Mac Settings.

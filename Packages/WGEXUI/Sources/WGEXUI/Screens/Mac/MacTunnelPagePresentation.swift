@@ -150,8 +150,10 @@
 
         private static func extra(model: MacShellModel, state: MacTunnelState) -> Extra? {
             switch state {
-            case .blocked where model.showsCaptiveButton:
-                .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds)))
+            case .blocked, .activating, .reconnecting, .notProtected:
+                // Blocked, or a tunnel meant to be up that is connecting, reconnecting or failed (kill switch off).
+                model.signInOffered
+                    ? .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds))) : nil
             case .signInWindow: .signInOpen(model.signInExtension)
             case .unknown:
                 // Answering with unverified information is not the same as no answer (#30).

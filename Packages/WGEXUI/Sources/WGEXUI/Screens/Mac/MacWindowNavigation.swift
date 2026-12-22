@@ -64,6 +64,13 @@
             if entry != .setup, entry != .reopen {
                 showsOnboarding = false
             }
+            // After an update the first page the window shows is the Background Service page, which has the update step. Once:
+            // the page is brought forward, not a trap, and the banner above every page stays until the service is updated.
+            if updateAvailable, !updatePageShown, entry == .manageTunnels || entry == .reopen {
+                updatePageShown = true
+                windowSelection = .settings(.service)
+                return
+            }
             switch entry {
             case .manageTunnels:
                 showsSettings = false

@@ -6,8 +6,6 @@ public nonisolated extension MacStrings {
 
     /// General switch: the inverse of the stored Hide Dock icon preference.
     static let showWGEXInTheDock = "Show WGEX in the Dock"
-    /// General switch for the stored protection notifications flag.
-    static let notifyMeWhenProtectionChanges = "Notify me when protection changes"
     /// General footer.
     static let quittingDoesNotDisconnectTheTunnel = "Quitting WGEX does not deactivate the tunnel."
 
@@ -32,7 +30,7 @@ public nonisolated extension MacStrings {
     /// Sign-in window length choice (the default).
     static let text2Minutes = "2 minutes"
     /// Lockdown switch note.
-    static let lockdownNote = "Keeps blocking even after a restart, until a tunnel is up."
+    static let lockdownNote = "No traffic at all unless a tunnel is up, even after a restart. Printers, NAS and other local devices will be unreachable."
     /// Allow local network switch note.
     static let allowLocalNetworkNote = "Printers, AirPlay and file sharing bypass the tunnel."
     /// Picker for how long protection pauses for a Wi-Fi sign-in page.
@@ -43,7 +41,9 @@ public nonisolated extension MacStrings {
     static let whatWGEXCannotProtect = "What WGEX cannot protect"
     /// First limit.
     static let limitSignInWindow = "During a sign-in window, traffic is unprotected."
-    /// Second limit.
+    /// Second limit on the Mac: there is no allow-LAN switch, the kill switch blocks the local network.
+    static let limitMacDirectTraffic = "IPv4 outside split routes and a tunnel's exclusions go direct."
+    /// Second limit on the iPhone and iPad, where Allow local network exists.
     static let limitLocalNetwork = "IPv4 outside split routes, allowed LAN traffic and exclusions go direct."
     /// Third limit.
     static let limitBeforeUnlock = "Before the disk is unlocked at start-up, WGEX is not running."

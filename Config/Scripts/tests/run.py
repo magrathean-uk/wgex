@@ -7622,9 +7622,9 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
             path = app / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch(mode=0o755)
-        info = {"CFBundleIdentifier": self.BASE, "CFBundleExecutable": "WGEX", "NSLocalNetworkUsageDescription": "fixture",
+        info = {"CFBundleIdentifier": self.BASE, "CFBundleExecutable": "WGEX",
                 "NSLocationUsageDescription": "fixture", "NSLocationWhenInUseUsageDescription": "fixture",
-                "NSBonjourServices": ["_wgex-pair._tcp"], "CFBundleDocumentTypes": [{"LSItemContentTypes": ["com.wireguard.config"]}],
+                "CFBundleDocumentTypes": [{"LSItemContentTypes": ["com.wireguard.config"]}],
                 "UTImportedTypeDeclarations": [{"UTTypeIdentifier": "com.wireguard.config",
                                                 "UTTypeTagSpecification": {"public.filename-extension": ["conf"]}}]}
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
@@ -7642,6 +7642,13 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
 
         unrestricted = check("unrestricted", ["--variant", "unrestricted"])
         self.assertEqual(unrestricted.returncode, 0, unrestricted.stderr)
+        # The Mac app has no pairing flow: a local-network declaration or the pairing Bonjour service is refused.
+        for extra in ({"NSLocalNetworkUsageDescription": "fixture"}, {"NSBonjourServices": ["_wgex-pair._tcp"]}):
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info | extra))
+            declared = check("unrestricted", ["--variant", "unrestricted"])
+            self.assertNotEqual(declared.returncode, 0)
+            self.assertIn(next(iter(extra)) + " must not exist", declared.stderr)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         self.assertNotEqual(check("unrestricted", []).returncode, 0)  # auto retains the existing real-signature default
         default = check("default", ["--variant", "full"])
         self.assertEqual(default.returncode, 0, default.stderr)

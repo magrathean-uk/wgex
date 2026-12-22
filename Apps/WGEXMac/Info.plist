@@ -42,12 +42,6 @@
 	<string>WGEX reads the name of your Wi-Fi network so on-demand rules that list networks can connect or disconnect your tunnel. The name stays on this Mac.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>WGEX reads the name of your Wi-Fi network so on-demand rules that list networks can connect or disconnect your tunnel. The name stays on this Mac.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>WGEX uses the local network to pair with your other devices and to reach WireGuard peers on your network.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_wgex-pair._tcp</string>
-	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
