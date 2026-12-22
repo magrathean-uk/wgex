@@ -12,6 +12,8 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     internal private(set) var running: [UUID: VPNManagerRecord] = [:]
     private var statuses: [UUID: VPNStatus] = [:]
     private var dates: [UUID: Date] = [:]
+    private var sessionStarts: [UUID: Date] = [:]
+    private var providerSilent = false
     private var holdConnecting = false
     private var startFailure: TunnelError?
     private var loadFailure = false
@@ -61,8 +63,14 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         events.stream
     }
 
-    internal func sendProviderMessage(_: UUID, data _: Data) throws -> Data {
-        throw TunnelError.backendUnavailable
+    /// Answers the one message the app sends: when the provider started the running session. A reassert (the status passing
+    /// through reasserting and back, with a new connected date) does not change it; `silenceProvider` makes it not answer.
+    internal func sendProviderMessage(_ id: UUID, data: Data) throws -> Data {
+        guard !providerSilent, try ProviderCodec.decode(ProviderMessage.self, from: data) == .sessionStart else {
+            throw TunnelError.backendUnavailable
+        }
+        let live = statuses[id] == .connected || statuses[id] == .connecting
+        return try ProviderCodec.encode(ProviderReply.sessionStart(live ? sessionStarts[id] : nil))
     }
 
     internal func connectedDate(_ id: UUID) -> Date? {
@@ -117,9 +125,19 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         change(&stored[index])
     }
 
-    /// The date the system will report as the connection's start.
+    /// The date the system will report as the connection's start (it may change when the tunnel reasserts).
     internal func setConnectedDate(_ date: Date, for id: UUID) {
         dates[id] = date
+    }
+
+    /// The tunnel is replaced inside the provider by a new session without the app seeing a stop (the system restarted it).
+    internal func startNewSession(_ id: UUID, at date: Date) {
+        sessionStarts[id] = date
+    }
+
+    /// The provider does not answer provider messages.
+    internal func silenceProvider(_ silent: Bool) {
+        providerSilent = silent
     }
 
     // MARK: Internals
@@ -127,6 +145,7 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     private func begin(_ id: UUID) {
         running[id] = stored.first { $0.id == id }
         dates[id] = Date()
+        sessionStarts[id] = Date()
         set(id, holdConnecting ? .connecting : .connected)
     }
 

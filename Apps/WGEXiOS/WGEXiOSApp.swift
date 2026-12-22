@@ -43,7 +43,7 @@ private struct IOSRootView: View {
             }
             if phase == .active {
                 Task { await model.checkStatusAgain() }
-                // A Pause for Sign-In whose time ran out while the app was suspended ends now.
+                // A Pause for Sign-In whose time ran out while the app was suspended ends now (not during the launch's own read).
                 Task { await model.checkSignInPause() }
             }
         }

@@ -144,7 +144,7 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
             ? (killSwitch ? PlatformStrings.killSwitchOnAfterRestart : PlatformStrings.killSwitchOffAfterRestart)
             : (killSwitch ? MacStrings.killSwitchOn : MacStrings.off)
         let local = protection.effectiveIOS.excludeLocalNetworks
-        let localValue = restartPending
+        let localValue = paused ? PlatformStrings.killSwitchPaused : restartPending
             ? (local ? PlatformStrings.localNetworkAllowedAfterRestart : PlatformStrings.localNetworkNotAllowedAfterRestart)
             : (local ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed)
         return TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [

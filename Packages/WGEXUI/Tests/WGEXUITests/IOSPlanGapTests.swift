@@ -48,14 +48,39 @@ private struct IOSPlanGapTests {
     }
 
     @Test func `the window's copy has the kill switch out of force and nothing else changed`() {
-        for saved in [profile(), profile(killSwitch: false, lockdown: true)] {
-            #expect(saved.protection.effectiveIOS.includeAllNetworks)
-            let paused = IOSSignInPause.paused(saved)
-            #expect(!paused.protection.effectiveIOS.includeAllNetworks && !paused.protection.killSwitchInForce)
-            var restored = paused
-            restored.protection = saved.protection
-            #expect(restored == saved, "Only the protection flags differ, and the saved profile is a value that was not touched")
-        }
+        var saved = profile()
+        saved.onDemand = .always(exceptSSIDs: [])
+        #expect(saved.protection.effectiveIOS.includeAllNetworks)
+        let paused = IOSSignInPause.paused(saved)
+        #expect(!paused.protection.effectiveIOS.includeAllNetworks && !paused.protection.killSwitchInForce)
+        #expect(paused.onDemand == saved.onDemand, "Arming is never part of a pause")
+        var restored = paused
+        restored.protection = saved.protection
+        #expect(restored == saved, "Only the protection flags differ, and the saved profile is a value that was not touched")
+        // Lockdown is not the pause's to change: its connect-on-any-network rule stays in the compiled configuration.
+        let locked = profile(killSwitch: false, lockdown: true)
+        #expect(IOSSignInPause.paused(locked).protection.alwaysOnLockdown)
+    }
+
+    @Test func `no pause is offered while lockdown is on, and one line says why`() {
+        let locked = profile(killSwitch: false, lockdown: true)
+        #expect(!IOSSignInPause.isOffered(for: locked, tunnelOn: true, pause: nil))
+        #expect(!IOSSignInPause.isOffered(for: profile(killSwitch: true, lockdown: true), tunnelOn: true, pause: nil))
+        #expect(IOSSignInPause.lockdownRefusal(for: locked, tunnelOn: true, pause: nil) == PlatformStrings.signInPauseLockdown)
+        #expect(PlatformStrings.signInPauseLockdown
+            == "No sign-in pause while always-on lockdown is on. Turn lockdown off to sign in to this network, then turn it back on.")
+        #expect(IOSSignInPause.lockdownRefusal(for: locked, tunnelOn: false, pause: nil) == nil)
+        #expect(IOSSignInPause.lockdownRefusal(for: profile(), tunnelOn: true, pause: nil) == nil)
+    }
+
+    @Test func `while a pause is open the Protection page disables the switch, names the saved value and hides the blocking note`() {
+        let pause = IOSSignInPause(profileID: UUID(), from: Date(timeIntervalSince1970: 1_800_000_000))
+        let now = pause.endsAt.addingTimeInterval(-83)
+        let paused = IOSKillSwitchPausePresentation(pause: pause, profileID: pause.profileID)
+        #expect(paused.switchDisabled && !paused.showsKillSwitchNote)
+        #expect(paused.caption(savedOn: true, at: now) == "Saved: on. Paused for sign-in, 1:23 left")
+        let other = IOSKillSwitchPausePresentation(pause: pause, profileID: UUID())
+        #expect(!other.switchDisabled && other.showsKillSwitchNote && other.caption(savedOn: true, at: now) == nil)
     }
 
     @Test func `the pause is offered only while the kill switch is in force on a tunnel that is on, one window at a time`() {
@@ -65,7 +90,6 @@ private struct IOSPlanGapTests {
         #expect(!IOSSignInPause.isOffered(for: saved, tunnelOn: false, pause: nil), "A tunnel that is off blocks nothing")
         #expect(!IOSSignInPause.isOffered(for: profile(killSwitch: false), tunnelOn: true, pause: nil))
         #expect(!IOSSignInPause.isOffered(for: saved, tunnelOn: true, pause: open))
-        #expect(IOSSignInPause.isOffered(for: profile(killSwitch: false, lockdown: true), tunnelOn: true, pause: nil))
     }
 
     @Test func `the window lasts two minutes, counts down and never reads below zero`() {
@@ -97,6 +121,14 @@ private struct IOSPlanGapTests {
         #expect(value(pause) == PlatformStrings.killSwitchPaused)
         #expect(value(pause, pending: true) == PlatformStrings.killSwitchPaused, "A pending mark never turns a paused row into on")
         #expect(value(nil) == MacStrings.killSwitchOn)
+        func local(_ open: IOSSignInPause?) -> String? {
+            IOSTunnelPagePresentation(
+                profile: profile, status: .idle, activeProfileID: nil, userInitiated: true, statistics: nil,
+                protection: profile.protection, device: .iPhone, signInPause: open,
+            ).groups.flatMap(\.rows).first { $0.id == "localNetwork" }?.value
+        }
+        #expect(local(pause) == PlatformStrings.killSwitchPaused, "The local network may be open in the paused session")
+        #expect(local(nil) == MacStrings.localNetworkNotAllowed)
         // A window open on another tunnel changes nothing here.
         #expect(value(IOSSignInPause(profileID: UUID(), from: Date())) == MacStrings.killSwitchOn)
     }

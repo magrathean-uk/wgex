@@ -7,7 +7,7 @@ import WGEXNEClient
 
 /// What the app needs of the system's saved VPN configurations beyond starting and stopping: every saved configuration with
 /// whether its tunnel is idle, a write of one that leaves a running session alone, an install that says whether the session
-/// predates it, a stop that says whether on-demand could be turned off, and when a connection began. Every call goes through
+/// predates it, a stop that says whether on-demand could be turned off, when a connection began, and when the provider started its session. Every call goes through
 /// the one `NEManagerClient`, the only writer of VPN configurations; tests substitute fixed values or a client over a fake
 /// system.
 internal nonisolated struct SavedConfigurationAccess: Sendable {
@@ -25,6 +25,9 @@ internal nonisolated struct SavedConfigurationAccess: Sendable {
     internal var install: (@Sendable (TunnelProfile) async throws -> Bool)?
     /// `stop` that also says whether on-demand may bring the tunnel back; nil: the backend's plain stop.
     internal var stop: (@Sendable (UUID) async throws -> StopOutcome)?
+    /// When the provider says the running tunnel was started inside its process; nil when it is not running or does not answer.
+    /// The session a pending mark stands for is told by this, never by the connected date.
+    internal var sessionStart: @Sendable (UUID) async -> Date? = { _ in nil }
 
     /// The fixture backend and the simulator have no system configurations.
     internal static let none = SavedConfigurationAccess(
@@ -40,6 +43,7 @@ internal nonisolated struct SavedConfigurationAccess: Sendable {
             hasSystem: true,
             install: { try await client.installProfile($0) },
             stop: { try await client.stopTunnel($0) },
+            sessionStart: { await client.providerSessionStart(of: $0) },
         )
     }
 }

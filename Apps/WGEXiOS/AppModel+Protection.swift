@@ -19,7 +19,8 @@ internal final class ProtectionApplyState {
         didSet { markedSession = markedSession.filter { pending.contains($0.key) } }
     }
 
-    /// The system's connected date of the session a mark was set under; a different date later means a new session.
+    /// When the provider started the session a mark was set under; a different start later means a new session. Stored with the
+    /// mark (ios-shell.json), so a relaunch still knows which session it stands for.
     @ObservationIgnored internal var markedSession: [UUID: Date] = [:]
     /// What the system said about the running session in the write that is under way (AppModel+Session.swift).
     @ObservationIgnored internal let outcome = SessionOutcome()
@@ -35,6 +36,9 @@ internal final class ProtectionApplyState {
     /// The clock and the check interval of the window; tests substitute them.
     @ObservationIgnored internal var signInNow: @Sendable () -> Date = { Date() }
     @ObservationIgnored internal var signInPoll: Duration = .seconds(1)
+    /// How long an end that was skipped or failed waits for its first new try, and between the tries after it. Tests shorten them.
+    @ObservationIgnored internal var signInRetryFirst: Duration = .seconds(5)
+    @ObservationIgnored internal var signInRetryEvery: Duration = .seconds(30)
     /// The system's saved configurations; tests substitute fixed values.
     @ObservationIgnored internal var access = SavedConfigurationAccess.none
     @ObservationIgnored internal var reconciling = false
@@ -158,12 +162,13 @@ internal extension AppModel {
         }
         let started = await rewriteDifferent(saved)
         marks.formUnion(started)
-        if marks != applied.pending {
-            applied.pending = marks
-            if !persistPending() { operationMessage = "Settings could not be saved." }
-        }
+        let changed = marks != applied.pending
+        applied.pending = marks
         for id in started {
-            applied.markedSession[id] = await applied.access.connectedDate(id)
+            await recordMarkedSession(id)
+        }
+        if changed || !started.isEmpty {
+            if !persistPending() { operationMessage = "Settings could not be saved." }
         }
     }
 

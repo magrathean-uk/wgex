@@ -177,6 +177,11 @@ internal extension AppModel {
     /// running or not, so a start by anyone reads it. A running tunnel keeps the settings it started with until it restarts,
     /// which `restartTunnel` does on request; the page says so for as long as that is true.
     func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
+        // Lockdown is never paused: turning it on while a window is open on this tunnel ends the window first.
+        if policy.alwaysOnLockdown, applied.signInPause?.profileID == id {
+            await endSignInPause(restart: false)
+            guard applied.signInPause == nil else { return false }
+        }
         guard !isBusy else {
             operationMessage = IOSEditFeedback.busy
             return false

@@ -74,9 +74,9 @@
                 }
                 .background(IOSDesign.pageBackground)
                 // A file dragged onto the Bring tunnels step is imported like a picked file.
-                .iosFileDrop { urls in
+                .iosFileDrop { files in
                     guard step == .bringTunnels else { return false }
-                    model.importFiles(at: urls)
+                    model.importDroppedFiles(files)
                     importSource = .review
                     importing = true
                     return true

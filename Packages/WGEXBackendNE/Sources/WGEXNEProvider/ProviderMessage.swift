@@ -10,6 +10,8 @@ public enum ProviderMessage: Codable, Sendable, Hashable {
     case reload(profileID: UUID)
     case setTransport(TransportSpec)
     case logs(since: Date?)
+    /// When the running tunnel was started inside this provider process; it does not change when the tunnel reasserts or reloads.
+    case sessionStart
 }
 
 public enum ProviderReply: Codable, Sendable, Hashable {
@@ -17,6 +19,7 @@ public enum ProviderReply: Codable, Sendable, Hashable {
     case status(TunnelStatus)
     case statistics(TunnelStatistics)
     case logs([String])
+    case sessionStart(Date?)
     case error(TunnelError)
 }
 

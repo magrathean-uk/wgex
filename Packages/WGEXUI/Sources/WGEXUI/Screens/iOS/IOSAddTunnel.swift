@@ -304,6 +304,16 @@
                     if offer.offersDeletion {
                         Text(PlatformStrings.pickedFileBody(offer.names))
                     }
+                    // Each file is its own choice: ticked at first, and only the ticked ones are deleted.
+                    if many {
+                        ForEach(offer.files) { file in
+                            Toggle(file.name, isOn: Binding(
+                                get: { model.pickedFileOffer?.files.first { $0.id == file.id }?.isTicked ?? false },
+                                set: { model.setPickedFile(file.id, ticked: $0) },
+                            ))
+                            .accessibilityIdentifier("wgex.pickedFiles.file")
+                        }
+                    }
                     ForEach(offer.notices, id: \.self) { Text($0) }
                     if offer.failed {
                         Text(PlatformStrings.pickedFileNotRemoved).foregroundStyle(IOSDesign.textSecondary)
@@ -315,10 +325,11 @@
                 Section {
                     if offer.offersDeletion {
                         // No default action: the destructive choice is never the one a stray tap lands on.
-                        Button(many ? PlatformStrings.pickedFilesDelete : PlatformStrings.pickedFileDelete, role: .destructive) {
+                        Button(many ? PlatformStrings.pickedFilesDeleteSelected : PlatformStrings.pickedFileDelete, role: .destructive) {
                             model.deletePickedFiles()
                             if model.pickedFileOffer == nil { onDone() }
                         }
+                        .disabled(!offer.hasTicked)
                         .accessibilityIdentifier("wgex.pickedFiles.delete")
                         Button(many ? PlatformStrings.pickedFilesKeep : PlatformStrings.pickedFileKeep) {
                             model.keepPickedFiles(); onDone()

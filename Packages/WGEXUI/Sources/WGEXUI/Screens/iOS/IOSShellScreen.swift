@@ -43,9 +43,9 @@
             NavigationSplitView(preferredCompactColumn: $column) {
                 IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
                     // A file dragged onto the list is imported like a picked file; a refusal is shown in the Add sheet.
-                    .iosFileDrop { urls in
+                    .iosFileDrop { files in
                         guard model.onboardingComplete else { return false }
-                        model.importFiles(at: urls)
+                        model.importDroppedFiles(files)
                         if adding == nil { add(.review) }
                         return true
                     }

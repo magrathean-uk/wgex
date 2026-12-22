@@ -147,18 +147,38 @@ internal extension IOSProtectionApplyTests {
     }
 
     @Test
-    func `a mark ends when the system reports a different connection, and not before`() async throws {
+    func `a mark follows the provider's session start: a reassert and a relaunch keep it, a new session ends it, silence keeps it`(
+    ) async throws {
         let rig = try await rig()
         try await connectFromApp(rig)
         #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
-        // The same connection reported again changes nothing.
+        let file = rig.root.appendingPathComponent("ios-shell.json")
+        #expect(try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file)).protectionSessions?.map(\.profileID) == [rig.home])
+        // The same session reported again, and a reassert that gives the connection a new connected date (the provider's start
+        // does not change): the mark stays, because only the provider's start tells the session.
+        rig.model.receive(rig.model.status)
+        await rig.system.setConnectedDate(Date().addingTimeInterval(30), for: rig.home)
         rig.model.receive(rig.model.status)
         try await Task.sleep(for: .milliseconds(150))
         #expect(rig.model.protectionRestartID == rig.home)
-        // The system restarted the tunnel while the app was away (no idle was seen): the new session read the change.
-        await rig.system.setConnectedDate(Date().addingTimeInterval(120), for: rig.home)
+        // No answer from the provider keeps the mark.
+        await rig.system.silenceProvider(true)
         rig.model.receive(rig.model.status)
-        try await TunnelListSupport.until { rig.model.applied.pending.isEmpty }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(rig.model.protectionRestartID == rig.home)
+        await rig.system.silenceProvider(false)
+        // A relaunch with the same session keeps the mark: the start was stored with it.
+        rig.runner.cancel()
+        let (second, runner) = try await launch(rig.root, rig.system, rig.keychain)
+        try await TunnelListSupport.until { second.protectionRestartID == rig.home }
+        // The system restarted the tunnel while the app was away or the status was not seen (no idle): a new session read the
+        // change, and the mark ends.
+        await rig.system.startNewSession(rig.home, at: Date().addingTimeInterval(120))
+        second.receive(second.status)
+        try await TunnelListSupport.until { second.applied.pending.isEmpty }
+        #expect(try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file)).protectionPending == nil)
+        runner.cancel()
+        await runner.value
         await rig.finish()
     }
 

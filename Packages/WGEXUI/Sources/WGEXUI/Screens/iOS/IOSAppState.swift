@@ -110,9 +110,14 @@
         func endSignInPause() async
         /// Reads each file, queues one review per tunnel in them all, and tracks the files for the deletion offer.
         func importFiles(at urls: [URL])
+        /// Files dropped on the iPad: read like picked ones; a copy the system handed over in place of the original is read,
+        /// removed at once, and never offered for deletion.
+        func importDroppedFiles(_ files: [IOSDroppedFile])
         /// The files to offer for deletion after the last review was added; nil while nothing is offered.
         var pickedFileOffer: IOSPickedFileOffer? { get }
-        /// Delete File: removes the offered files (the system's trash where the file has one, else deleting it).
+        /// Ticks or unticks one offered file (ticked at first).
+        func setPickedFile(_ id: UUID, ticked: Bool)
+        /// Delete File, or Delete Selected: removes the ticked files (the system's trash where the file has one, else deleting it).
         func deletePickedFiles()
         /// Keep File: leaves them where they are.
         func keepPickedFiles()
@@ -163,7 +168,9 @@
         func startSignInPause(_: UUID) async {}
         func endSignInPause() async {}
         func importFiles(at urls: [URL]) { for url in urls { importFile(at: url) } }
+        func importDroppedFiles(_ files: [IOSDroppedFile]) { importFiles(at: files.map(\.url)) }
         var pickedFileOffer: IOSPickedFileOffer? { nil }
+        func setPickedFile(_: UUID, ticked _: Bool) {}
         func deletePickedFiles() {}
         func keepPickedFiles() {}
         func connectedDate(of _: UUID) async -> Date? { nil }

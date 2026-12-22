@@ -172,6 +172,11 @@
                 Button(PlatformStrings.signInPauseEnd) { Task { await model.endSignInPause() } }
                     .disabled(model.isBusy)
                     .accessibilityIdentifier("wgex.tunnel.signInPause.end")
+            } else if let refusal = IOSSignInPause.lockdownRefusal(
+                for: profile, tunnelOn: model.isTunnelOn(profileID), pause: model.signInPause,
+            ) {
+                Text(refusal).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    .accessibilityIdentifier("wgex.tunnel.signInPauseLockdown")
             } else if IOSSignInPause.isOffered(for: profile, tunnelOn: model.isTunnelOn(profileID), pause: model.signInPause) {
                 Button(PlatformStrings.signInPause) { confirmingPause = true }
                     .disabled(model.isBusy)

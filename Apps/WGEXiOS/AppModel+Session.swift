@@ -63,19 +63,31 @@ internal extension AppModel {
             applied.pending.remove(id)
         }
         if applied.pending.contains(id), sessionPredates {
-            applied.markedSession[id] = await applied.access.connectedDate(id)
+            await recordMarkedSession(id)
         }
     }
 
-    /// A tunnel seen up again with a different connected date than the one the mark was set under is a new session, which
-    /// read the saved configuration: the mark ends. The first date seen for a mark set while connecting is that session's.
+    /// Notes when the provider says the running session began, as the one the mark stands for. No answer (the provider is not up
+    /// yet or does not reply) keeps whatever was known, which may be nothing: the first answer later is then that session's.
+    func recordMarkedSession(_ id: UUID) async {
+        if let start = await applied.access.sessionStart(id), applied.pending.contains(id) {
+            applied.markedSession[id] = start
+        }
+    }
+
+    /// A tunnel seen up whose provider reports a different start than the one the mark was set under is a new session, which
+    /// read the saved configuration: the mark ends. The provider's start does not change when the tunnel reasserts on a network
+    /// change, so a reassert keeps the mark; neither does the connected date of the system matter. No answer keeps the mark. The
+    /// first start seen for a mark that has none (set while connecting) is that session's.
     func compareSession(_ id: UUID) async {
-        guard applied.pending.contains(id), let date = await applied.access.connectedDate(id) else { return }
+        guard applied.pending.contains(id), let start = await applied.access.sessionStart(id),
+              applied.pending.contains(id) else { return }
         guard let marked = applied.markedSession[id] else {
-            applied.markedSession[id] = date
+            applied.markedSession[id] = start
+            persistPending()
             return
         }
-        guard marked != date, applied.pending.contains(id) else { return }
+        guard marked != start else { return }
         applied.pending.remove(id)
         persistPending()
     }

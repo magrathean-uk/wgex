@@ -40,9 +40,17 @@ internal nonisolated enum IOSImportSources {
         return parts.count > inbox.count && Array(parts.prefix(inbox.count)) == inbox
     }
 
-    /// Which file a path leads to (links followed): device, inode, size and modification time. Compared again before the file
-    /// is deleted, so a file rewritten in between is never removed. Refuses anything that is not a regular file.
-    internal static func identity(of url: URL) throws -> ImportFileIdentity {
+    /// What an item is, looked at without following a link: whether it is a symbolic link, and for an ordinary file which one
+    /// it is (device, inode, size and modification time). Taken before the file is read, again after it, and again before the
+    /// file is deleted, so a link, a swapped or a rewritten file is never removed. Nothing but an ordinary file has an identity.
+    internal struct Inspection: Equatable, Sendable {
+        internal let isLink: Bool
+        internal let identity: ImportFileIdentity?
+    }
+
+    /// Looks at the item itself (`lstat`). Throws `.fileReadNoSuchFile` when it is gone and `.fileReadUnknown` when it cannot be
+    /// looked at; a link or an item that is not an ordinary file is described, not refused.
+    internal static func inspect(_ url: URL) throws -> Inspection {
         let access = url.startAccessingSecurityScopedResource()
         defer {
             if access {
@@ -52,14 +60,32 @@ internal nonisolated enum IOSImportSources {
         var info = stat()
         let status: Int32 = url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return -1 }
-            return stat(path, &info)
+            return lstat(path, &info)
         }
         guard status == 0 else { throw CocoaError(errno == ENOENT ? .fileReadNoSuchFile : .fileReadUnknown) }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadUnknown) }
-        return ImportFileIdentity(
+        let kind = info.st_mode & S_IFMT
+        guard kind == S_IFREG else { return Inspection(isLink: kind == S_IFLNK, identity: nil) }
+        return Inspection(isLink: false, identity: ImportFileIdentity(
             device: Int(info.st_dev), inode: UInt64(info.st_ino), size: Int(info.st_size),
             seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec),
-        )
+        ))
+    }
+
+    #if DEBUG || WGEX_LAB_BUILD
+        /// Test seam: runs after a picked file was read and before it is looked at again (a file rewritten meanwhile).
+        internal nonisolated(unsafe) static var afterRead: (@Sendable (URL) -> Void)?
+    #endif
+
+    internal static func noteRead(_ url: URL) {
+        #if DEBUG || WGEX_LAB_BUILD
+            afterRead?(url)
+        #endif
+    }
+
+    /// Removes a copy of a dropped file that WGEX made in its own temporary folder (and that folder). Nothing else is removed.
+    internal static func removeDroppedCopy(_ url: URL) {
+        guard IOSDroppedFile.isOwnCopy(url) else { return }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
     /// Deletes the copy iOS staged in the app container, whether the import worked or not. Files picked from outside it are left alone.

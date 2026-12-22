@@ -38,10 +38,18 @@ internal struct ShellPreferences: Codable, Hashable {
     internal var protectionPending: [UUID]?
     /// The open Pause for Sign-In window, so a relaunch during it goes on with it or ends it (AppModel+SignInPause.swift).
     internal var signInPause: IOSSignInPause?
+    /// When the provider says the session a mark was set under began, stored with the mark so a relaunch still knows which
+    /// session the mark stands for.
+    internal var protectionSessions: [MarkedSession]?
+
+    internal struct MarkedSession: Codable, Hashable {
+        internal let profileID: UUID
+        internal let startedAt: Date
+    }
 
     private enum CodingKeys: String, CodingKey {
         case onboardingComplete, profileOrder, protection, automaticFailover, migration, firstTunnelOffer, protectionPending
-        case signInPause
+        case signInPause, protectionSessions
         case legacyOnDemand = "onDemand"
         case legacyOnDemandProfileID = "onDemandProfile"
         case onDemandActivation

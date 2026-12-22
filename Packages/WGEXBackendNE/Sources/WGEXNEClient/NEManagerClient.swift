@@ -201,6 +201,14 @@ public actor NEManagerClient: TunnelBackend {
         await system.connectedDate(id)
     }
 
+    /// When the running tunnel was started inside the provider process, asked of the provider itself; nil when the tunnel is not
+    /// running, the provider does not answer or the answer cannot be read. It does not change when the tunnel reasserts.
+    public func providerSessionStart(of id: UUID) async -> Date? {
+        guard let exchange = try? send(id, .sessionStart),
+              case let .sessionStart(date)? = try? await awaitReply(exchange) else { return nil }
+        return date
+    }
+
     /// Arms the manager when its saved on-demand rules hold any rule and disarms it otherwise; never starts or stops a tunnel.
     public func followOnDemandRules(_ id: UUID) async throws(TunnelError) {
         await acquire(); defer { release() }

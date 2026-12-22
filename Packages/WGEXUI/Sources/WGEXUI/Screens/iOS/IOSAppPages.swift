@@ -161,17 +161,32 @@
                     }),
                 )
                 .matchedTransitionSource(id: "force", in: transitions)
-                .disabled(!(draft?.killSwitchIsEditable ?? true))
+                .disabled(pausePresentation.switchDisabled || !(draft?.killSwitchIsEditable ?? true))
                 .accessibilityIdentifier("wgex.protection.killSwitch")
             } footer: {
                 VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    // The switch holds the saved value; during the window it says so, and the note below would be false.
+                    if let pause = pausePresentation.pause {
+                        IOSClockText(follows: true) { now in
+                            Text(pausePresentation.caption(savedOn: draft?.killSwitchIsOn ?? false, at: now) ?? pause.countdown(at: now))
+                                .accessibilityIdentifier("wgex.protection.killSwitchSaved")
+                        }
+                    }
+                    if let profile = model.profiles.first(where: { $0.id == profileID }),
+                       let refusal = IOSSignInPause.lockdownRefusal(
+                           for: profile, tunnelOn: model.isTunnelOn(profile.id), pause: model.signInPause,
+                       ) {
+                        Text(refusal).accessibilityIdentifier("wgex.protection.signInPauseLockdown")
+                    }
                     // The running session has not taken the saved setting: the switch is not shown as simply on or off.
                     if model.signInPause?.profileID != profileID, let saved = pendingKillSwitch {
                         Text(saved ? PlatformStrings.killSwitchOnAfterRestart : PlatformStrings.killSwitchOffAfterRestart)
                             .font(IOSDesign.footer.weight(.semibold))
                             .accessibilityIdentifier("wgex.protection.killSwitchPending")
                     }
-                    Text(PlatformStrings.killSwitchNote)
+                    if pausePresentation.showsKillSwitchNote {
+                        Text(PlatformStrings.killSwitchNote)
+                    }
                     if draft?.killSwitchIsEditable == false {
                         Text(PlatformStrings.killSwitchHeldByLockdown)
                     } else if let warning = ProtectionWarnings.killSwitchTurnedOn(platform: .iOS) {
@@ -179,6 +194,10 @@
                     }
                 }
             }
+        }
+
+        private var pausePresentation: IOSKillSwitchPausePresentation {
+            IOSKillSwitchPausePresentation(pause: model.signInPause, profileID: profileID)
         }
 
         /// The saved policy while it waits for the running tunnel to restart; nil when nothing waits.

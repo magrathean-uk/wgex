@@ -10,6 +10,9 @@ import WGEXUI
     import WGEXTesting
 #endif
 
+/// An archive whose tunnels would take the one import over its limit of reviews.
+private nonisolated struct ImportOverLimit: Error {}
+
 /// A source that was refused, with the fixed copy that says why.
 private nonisolated struct ImportRefusal: Error {
     let message: String
@@ -26,6 +29,15 @@ internal nonisolated enum IOSImportMessage {
     internal static let cameraDenied = "Camera access is off. Allow WGEX to use the camera in Settings, or add the tunnel another way."
     internal static let cameraUnavailable = "No camera is available on this device."
     internal static let unreadableCode = "That code could not be read. Hold the camera steady and try again."
+
+    /// One pick or drop: the most files read, and the most tunnels left to review in all. The rest is refused, with a count.
+    internal static let maximumFiles = 64
+    internal static let maximumReviews = 1024
+
+    internal static func leftOut(_ files: Int) -> String {
+        "WGEX reads at most \(maximumFiles) files and \(maximumReviews.formatted()) tunnels at once. "
+            + (files == 1 ? "1 file was left out." : "\(files) files were left out.") + " Add the rest in another round."
+    }
 }
 
 internal extension AppModel {
@@ -73,27 +85,55 @@ internal extension AppModel {
 
     /// The Files picker (several files at once) and a drop on the tunnel list or the Bring tunnels step land here: every file
     /// is read, its reviews join one queue in the order given, and a file that cannot be read says so without ending the rest.
-    /// The size is checked before any byte is read.
+    /// The size is checked before any byte is read. At most 64 files and 1,024 reviews in all are taken; the rest is left out
+    /// with one fixed message. The reading stays on the main actor: the reviews are built by main-actor code while an archive
+    /// is scanned, so moving it off would be a redesign of the import path.
     func importFiles(at urls: [URL]) {
+        importFiles(at: urls, copies: [])
+    }
+
+    /// A drop: a copy the system handed over in place of the original is read and removed at once, and never offered.
+    func importDroppedFiles(_ files: [IOSDroppedFile]) {
+        importFiles(at: files.map(\.url), copies: Set(files.filter { !$0.isOriginal }.map(\.url)))
+    }
+
+    private func importFiles(at urls: [URL], copies: Set<URL>) {
         beginImport()
         var reviews: [ImportReviewModel] = []
         var skipped: [ImportSkipped] = []
         var refusal: String?
-        for url in urls {
-            defer { IOSImportSources.removeStagedCopy(url) }
+        var leftOut = 0
+        for (index, url) in urls.enumerated() {
+            defer {
+                IOSImportSources.removeStagedCopy(url)
+                if copies.contains(url) { IOSImportSources.removeDroppedCopy(url) }
+            }
+            guard index < IOSImportMessage.maximumFiles else { leftOut += 1; continue }
             let name = url.deletingPathExtension().lastPathComponent
             do {
+                // What the item is is looked at before it is read, without following a link, and again after.
+                let before = try? IOSImportSources.inspect(url)
                 var data = try IOSImportSources.load(url)
                 defer { data.resetBytes(in: 0 ..< data.count) }
-                let read = try readReviews(data, name: name, isArchive: url.pathExtension.lowercased() == "zip")
+                IOSImportSources.noteRead(url)
+                let after = try? IOSImportSources.inspect(url)
+                let read = try readReviews(
+                    data, name: name, isArchive: url.pathExtension.lowercased() == "zip",
+                    capacity: IOSImportMessage.maximumReviews - reviews.count,
+                )
                 // A staged copy is already gone; only a file the person chose is tracked for the deletion offer.
                 if !IOSImportSources.isStaged(url) {
-                    trackPickedFile(url, reviews: read.reviews, otherEntries: read.skipped.count)
+                    trackPickedFile(
+                        url, reviews: read.reviews, otherEntries: read.skipped.count,
+                        before: before, after: after, isOriginal: !copies.contains(url),
+                    )
                 }
                 reviews += read.reviews
                 skipped += ImportSkipped.listing(
                     read.skipped, archive: urls.count > 1 ? url.lastPathComponent : nil, reason: ImportCopy.notAConfFile,
                 )
+            } catch is ImportOverLimit {
+                leftOut += 1
             } catch let failure as ImportRefusal {
                 refusal = refusal ?? failure.message
             } catch IOSImportSources.Failure.tooLarge {
@@ -104,7 +144,7 @@ internal extension AppModel {
         }
         reviewQueue = reviews
         importSkipped = skipped
-        operationMessage = refusal
+        operationMessage = leftOut > 0 ? IOSImportMessage.leftOut(leftOut) : refusal
         reviewPublished()
     }
 
@@ -112,7 +152,7 @@ internal extension AppModel {
     func importFile(_ data: Data, name: String, isArchive: Bool) {
         beginImport()
         do {
-            let read = try readReviews(data, name: name, isArchive: isArchive)
+            let read = try readReviews(data, name: name, isArchive: isArchive, capacity: IOSImportMessage.maximumReviews)
             reviewQueue = read.reviews
             importSkipped = ImportSkipped.listing(read.skipped, archive: nil, reason: ImportCopy.notAConfFile)
             reviewPublished()
@@ -123,15 +163,22 @@ internal extension AppModel {
 
     /// One configuration, or every configuration in an archive (each its own review); the archive is refused whole when it
     /// cannot be read. Returns the archive paths of the files that are not tunnels.
-    private func readReviews(_ data: Data, name: String, isArchive: Bool) throws -> (reviews: [ImportReviewModel], skipped: [String]) {
+    private func readReviews(
+        _ data: Data, name: String, isArchive: Bool, capacity: Int,
+    ) throws -> (reviews: [ImportReviewModel], skipped: [String]) {
+        guard capacity > 0 else { throw ImportOverLimit() }
         guard data.count <= IOSImportSources.maximumBytes else { throw ImportRefusal(IOSImportMessage.tooLarge) }
         if isArchive || IOSImportSources.isArchive(data) {
             var staged: [ImportReviewModel] = []
             do {
                 let skipped = try IOSImportSources.scan(data) { entry, bytes in
+                    // The whole archive is left out, never half of it: the one that would pass the limit stops the scan.
+                    guard staged.count < capacity else { throw ImportOverLimit() }
                     staged.append(makeReview(&bytes, name: Self.reviewName(entry)))
                 }
                 return (staged, skipped)
+            } catch let over as ImportOverLimit {
+                throw over
             } catch IOSImportSources.Failure.tooLarge {
                 throw ImportRefusal(IOSImportMessage.tooLarge)
             } catch { throw ImportRefusal(IOSImportMessage.badArchive) }

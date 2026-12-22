@@ -175,6 +175,9 @@ internal final class AppModel: IOSAppState {
             firstTunnelOffer: watch.firstTunnelOffer,
             protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
             signInPause: applied.signInPause,
+            protectionSessions: applied.markedSession.isEmpty ? nil : applied.markedSession
+                .map { ShellPreferences.MarkedSession(profileID: $0.key, startedAt: $0.value) }
+                .sorted { $0.profileID.uuidString < $1.profileID.uuidString },
         )
     }
 
@@ -251,6 +254,9 @@ internal final class AppModel: IOSAppState {
                 watch.firstTunnelOffer = preferences.firstTunnelOffer
                 applied.pending = Set(preferences.protectionPending ?? [])
                 applied.signInPause = preferences.signInPause
+                for marked in preferences.protectionSessions ?? [] where applied.pending.contains(marked.profileID) {
+                    applied.markedSession[marked.profileID] = marked.startedAt
+                }
                 // A run that was left for later, or interrupted, comes back at the step it was on.
                 if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection
@@ -501,6 +507,8 @@ internal extension AppModel {
             do { try await backend.stop(running) }
             catch { return .failed(stoppedPrevious: false, stopFailed: true) }
             stopped = true
+            // A window open on the tunnel that was switched away from ends as it does for Disconnect: nothing restarts.
+            endSignInPauseAfterStop(running)
         }
         if selectedProfileID != id {
             selectedProfileID = id

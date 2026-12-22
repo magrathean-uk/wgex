@@ -17,13 +17,15 @@ internal final class PickedFileState {
     @ObservationIgnored internal var offered: [ImportSourceFile] = []
     /// The picked file each saved tunnel came from, so a later import that overwrites it is noticed.
     @ObservationIgnored internal var savedFrom: [UUID: UUID] = [:]
+    /// Files the person unticked on the answer screen: they stay where they are.
+    @ObservationIgnored internal var unticked: Set<UUID> = []
     /// Removes one file: the system's trash where the file has one, else deletes it. Tests substitute it.
     @ObservationIgnored internal var remove: @Sendable (URL) throws -> Void = PickedFileState.trashOrDelete
 
     internal init() {}
 
     internal func reset() {
-        offer = nil; sources = []; offered = []; savedFrom = [:]
+        offer = nil; sources = []; offered = []; savedFrom = [:]; unticked = []
     }
 
     internal nonisolated static func trashOrDelete(_ url: URL) throws {
@@ -35,13 +37,20 @@ internal final class PickedFileState {
 internal extension AppModel {
     var pickedFileOffer: IOSPickedFileOffer? { picked.offer }
 
-    /// Remembers a picked file and the reviews it produced, so it can be offered for deletion once all of them are added.
-    func trackPickedFile(_ url: URL, reviews: [ImportReviewModel], otherEntries: Int) {
+    /// Remembers a picked file and the reviews it produced, so it can be offered for deletion once all of them are added. Only
+    /// the person's own original is ever offered: `before` and `after` are what the item was when it was looked at before the read
+    /// and after it (no link followed); a link, an item that changed in between, or a file that is only a copy (`isOriginal` false:
+    /// a drop that could not be opened in place) has no identity and is named instead of offered.
+    func trackPickedFile(
+        _ url: URL, reviews: [ImportReviewModel], otherEntries: Int,
+        before: IOSImportSources.Inspection?, after: IOSImportSources.Inspection?, isOriginal: Bool = true,
+    ) {
         var source = ImportSourceFile(url: url)
         source.expected = reviews.count
         source.otherEntries = otherEntries
         source.removedKeyMaterial = reviews.contains(where: \.removedKeyMaterialHook)
-        source.identity = try? IOSImportSources.identity(of: url)
+        source.isLink = before?.isLink ?? false || after?.isLink ?? false
+        source.identity = isOriginal && !source.isLink && before == after ? before?.identity : nil
         for review in reviews { review.sourceID = source.id }
         picked.sources.append(source)
     }
@@ -62,26 +71,47 @@ internal extension AppModel {
     /// After the last review: files whose tunnels were all added are offered for deletion; one that is not offerable is
     /// named, so the person knows to deal with it in Files. Nothing is removed until the person answers.
     func offerPickedFiles() {
-        var names: [String] = []
         var offered: [ImportSourceFile] = []
         var notices: [String] = []
         for source in picked.sources where source.fullyAdded {
             if source.offerable {
-                if !offered.contains(where: { $0.url == source.url }) { offered.append(source); names.append(source.name) }
+                if !offered.contains(where: { $0.url == source.url }) { offered.append(source) }
+            } else if source.otherEntries == 0, !source.replaced, !source.removedKeyMaterial {
+                // Nothing else is wrong with it: WGEX is not sure it is the person's own file.
+                notices.append(PlatformStrings.pickedFileNotOriginal(source.name))
             } else {
                 notices.append(PlatformStrings.pickedFileNotOffered(source.name))
             }
         }
         picked.offered = offered
-        picked.offer = names.isEmpty && notices.isEmpty ? nil : IOSPickedFileOffer(names: names, notices: notices)
+        picked.unticked = []
+        publishPickedOffer(notices: notices, failed: false)
     }
 
-    /// Delete File: each offered file is removed; one that changed since it was read is left alone and said so, one that is
-    /// already gone counts as removed, and one that cannot be removed stays offered with the hint to delete it in Files.
+    /// The Add sheet's answer screen from what is offered now; nil when nothing is offered and nothing is to be said.
+    private func publishPickedOffer(notices: [String], failed: Bool) {
+        let files = picked.offered.map {
+            IOSPickedFileOffer.File(id: $0.id, name: $0.name, isTicked: !picked.unticked.contains($0.id))
+        }
+        picked.offer = files.isEmpty && notices.isEmpty ? nil : IOSPickedFileOffer(files: files, notices: notices, failed: failed)
+    }
+
+    /// Ticks or unticks one offered file.
+    func setPickedFile(_ id: UUID, ticked: Bool) {
+        guard let offer = picked.offer, offer.files.contains(where: { $0.id == id }) else { return }
+        if ticked { picked.unticked.remove(id) } else { picked.unticked.insert(id) }
+        publishPickedOffer(notices: offer.notices, failed: offer.failed)
+    }
+
+    /// Delete File, or Delete Selected: each ticked file is looked at again, without following a link, and removed only if it is
+    /// still the ordinary file WGEX read. One that changed or turned into a link is left alone and named; one that is already
+    /// gone is said to be gone, not counted as deleted; one that cannot be removed stays offered with the hint to delete it in
+    /// Files. An unticked file is left where it is.
     func deletePickedFiles() {
         var remaining: [ImportSourceFile] = []
-        var notices = picked.offer?.notices ?? []
-        for source in picked.offered {
+        let before = picked.offer?.notices ?? []
+        var notices = before
+        for source in picked.offered where !picked.unticked.contains(source.id) {
             let access = source.url.startAccessingSecurityScopedResource()
             defer {
                 if access {
@@ -89,19 +119,21 @@ internal extension AppModel {
                 }
             }
             do {
-                guard try IOSImportSources.identity(of: source.url) == source.identity else {
-                    notices.append(PlatformStrings.pickedFileNotOffered(source.name)); continue
+                let now = try IOSImportSources.inspect(source.url)
+                guard !now.isLink, now.identity != nil, now.identity == source.identity else {
+                    notices.append(PlatformStrings.pickedFileChanged(source.name)); continue
                 }
                 try picked.remove(source.url)
             } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-                continue
+                notices.append(PlatformStrings.pickedFileGone(source.name))
             } catch { remaining.append(source) }
         }
         picked.offered = remaining
-        if remaining.isEmpty, notices == (picked.offer?.notices ?? []) {
+        picked.unticked = []
+        if remaining.isEmpty, notices == before {
             picked.reset()
         } else {
-            picked.offer = IOSPickedFileOffer(names: remaining.map(\.name), notices: notices, failed: !remaining.isEmpty)
+            publishPickedOffer(notices: notices, failed: !remaining.isEmpty)
         }
     }
 
