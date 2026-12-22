@@ -170,6 +170,7 @@ device-test:
 # lab gui seed-tcc [BINARY...] guest TCC fixture setup
 # lab gui click X Y          click guest screen coordinates
 # lab gui keys APP WINDOW ID up|down COUNT  focus ID, press arrow keys (sidebar selection)
+# lab admin-grant [--restore] Lab fixture in place of the administrator dialog (guest-guarded); --restore removes it
 # lab reset-btm --yes-reset  explicit guest reset; never approves daemon
 # lab verdict ROW [--dry-run]  receiver verdict and bounded row report
 # lab peer up [--dry-run]      provision dedicated Lima wg0

@@ -41,6 +41,16 @@
             #expect(nonInteractive)
         }
 
+        /// Both builds run this. A daemon without the lab path (every shipped build) has no special bytes: a lab grant
+        /// token is an ordinary unknown form, refused by authd. The token is spelled out at run time, not stored here.
+        @Test func `a lab grant token is an ordinary unknown form to the real path`() throws {
+            let authd = try ModelledAuthd.fixture()
+            var token = Data(["WGEX-LAB-", "ADMIN-FIXTURE-v1"].joined().utf8)
+            token.append(Data(count: MemoryLayout<AuthorizationExternalForm>.size - token.count))
+            #expect(!recheck(authd, token))
+            #expect(authd.recheckFlags.isEmpty)
+        }
+
         @Test func `the former zero timeout delegate fails at authd even when the policy admits it`() throws {
             let authd = try ModelledAuthd.fixture()
             try authd.set(AuthorisationTable.adminRightName, ["class": "rule", "rule": ["authenticate-admin"]])

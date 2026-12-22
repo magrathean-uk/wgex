@@ -29,5 +29,28 @@
                 #expect((image.range(of: Data(marker.utf8)) != nil) == compiled, "\(marker)")
             }
         }
+
+        /// The lab admin grant (ADR-017) must not exist in any other build: the type, the fixture path and the
+        /// recorded line are absent from this image unless it was compiled for the lab. Joined at run time as above.
+        @Test
+        func `the lab admin grant is compiled into Lab builds only`() throws {
+            var info = Dl_info()
+            try #require(dladdr(#dsohandle, &info) != 0)
+            let image = try Data(contentsOf: URL(fileURLWithPath: String(cString: info.dli_fname)), options: .mappedIfSafe)
+            #if WGEX_LAB_BUILD
+                let compiled = true
+            #else
+                let compiled = false
+            #endif
+            let markers = [
+                ["LabAdmin", "Grant"], ["labAdminFixture", "Granted"], ["wgex-lab-", "admin-grant"], [
+                    "admin authorisation: ",
+                    "lab fixture",
+                ],
+            ].map { $0.joined() }
+            for marker in markers {
+                #expect((image.range(of: Data(marker.utf8)) != nil) == compiled, "\(marker)")
+            }
+        }
     }
 #endif

@@ -45,11 +45,14 @@ products="$build/derived-data/Build/Products"
 export LINK_TEST_PRODUCTS="$products"
 daemon="$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon"
 app="$products/Release/WGEX.app/Contents/MacOS/WGEX"
+cli="$products/Release/WGEX.app/Contents/Helpers/wgex"
 
-# make_products <text for the daemon> <text for the app>: fresh stub products; the text is appended after the Mach-O bytes.
+# make_products <text for the daemon> <text for the app> [text for the CLI helper]: fresh stub products; the text is appended after the
+# Mach-O bytes.
 make_products() {
   rm -rf "$products"
-  mkdir -p "$(dirname "$daemon")"
+  mkdir -p "$(dirname "$daemon")" "$(dirname "$cli")"
+  printf 'not a product, a stub\n%s\n' "${3:-WGEX cli}" >"$cli"
   python3 -I - "$daemon" "$app" "$1" "$2" <<'PYSTUB'
 import struct
 import sys
@@ -102,6 +105,12 @@ expect injector-string-in-app rejected 'Release contains lab/testing symbols or 
 make_products 'WGEX daemon' 'WGEX app'
 LINK_TEST_NM=plain expect injector-symbol-in-nm rejected 'Release contains lab/testing symbols or strings: Release/WGEX.app/Contents/MacOS/WGEXDaemon$'
 LINK_TEST_NM=mangled expect injector-split-mangled-name rejected 'Release contains lab/testing symbols or strings: Release/WGEX.app/Contents/MacOS/WGEXDaemon$'
+
+# The lab admin grant: its daemon-side name or token bytes in the CLI helper (which carries the client token path) is rejected.
+make_products 'WGEX daemon' 'WGEX app' 'WGEX-LAB-ADMIN-FIXTURE'
+expect lab-admin-token-in-cli rejected 'Release contains lab/testing symbols or strings: Release/WGEX.app/Contents/Helpers/wgex$'
+make_products 'addingLabFixtureAdmin' 'WGEX app'
+expect lab-admin-symbol-in-daemon rejected 'Release contains lab/testing symbols or strings: Release/WGEX.app/Contents/MacOS/WGEXDaemon$'
 
 rm -rf "$work"
 printf 'check-link: %d passed, %d failed\n' "$pass" "$fail"

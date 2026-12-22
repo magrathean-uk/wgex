@@ -38,10 +38,16 @@ def published(root):
     return git("merge-base", "--is-ancestor", "HEAD", "origin/main").returncode == 0
 
 
-def header(app, vm, version, build, root=ROOT, allow_dirty=False, require_published=False, checker=None, fixtures=(), now=None):
+ADMIN = {"system-dialog": "system dialog", "lab-fixture": "lab fixture"}
+
+
+def header(app, vm, version, build, admin, root=ROOT, allow_dirty=False, require_published=False, checker=None, fixtures=(),
+           now=None):
     # Guest values come from the guest: one plain token each, so a line can never be added to the header.
     if not (VM.fullmatch(vm) and VERSION.fullmatch(version) and BUILD.fullmatch(build) and all(map(FIXTURE.fullmatch, fixtures))):
         raise ValueError("guest identity is not in the expected form")
+    if admin not in ADMIN:  # no default: evidence must always say which way admin steps were authorised
+        raise ValueError("admin authorisation must be system-dialog or lab-fixture")
     checker = checker or acceptance()
     revision = checker.git("rev-parse", "HEAD", root=root)
     dirty = bool(checker.git("status", "--porcelain", "--untracked-files=no", root=root))
@@ -66,6 +72,7 @@ def header(app, vm, version, build, root=ROOT, allow_dirty=False, require_publis
         "guest-os: %s (%s)" % (version, build),
         # Lab fixtures in force in the guest when the file was written ("none" says so), never a static copy.
         "lab-fixtures: " + (", ".join(sorted(fixtures)) or "none"),
+        "admin authorisation: " + ADMIN[admin],
         # Taken now, when the evidence file is written: each file carries its own time.
         "written-utc: " + (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )) + "\n"
@@ -78,11 +85,12 @@ def main(argv=None):
     parser.add_argument("--guest-version", required=True)
     parser.add_argument("--guest-build", required=True)
     parser.add_argument("--fixture", action="append", default=[], help="lab fixture in force in the guest (repeatable)")
+    parser.add_argument("--admin-authorisation", choices=sorted(ADMIN), required=True)
     parser.add_argument("--allow-dirty", action="store_true")
     parser.add_argument("--require-published", action="store_true")
     args = parser.parse_args(argv)
     try:
-        sys.stdout.write(header(args.app, args.vm, args.guest_version, args.guest_build,
+        sys.stdout.write(header(args.app, args.vm, args.guest_version, args.guest_build, args.admin_authorisation,
                                 allow_dirty=args.allow_dirty, fixtures=args.fixture, require_published=args.require_published))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.TimeoutExpired) as error:
         print("evidence-header: " + str(error), file=sys.stderr)

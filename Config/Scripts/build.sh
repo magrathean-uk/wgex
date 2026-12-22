@@ -21,6 +21,11 @@ cd "$WGEX_ROOT"
 
 platform="${1:?usage: build.sh <mac|ios|ios-device|tv|all> [debug|release]}"
 configuration="$(configuration_name "${2:-debug}")"
+# A Release build never inherits the lab switch (by presence, as build-own-mac.sh does); Debug lab builds are unaffected.
+if [[ "$configuration" == Release && -n "${WGEX_LAB_BUILD+x}" ]]; then
+  echo "build: inherited WGEX_LAB_BUILD is forbidden in Release builds" >&2
+  exit 1
+fi
 
 if [[ "$platform" == ios-device ]]; then
   # Refused before anything is generated or built.

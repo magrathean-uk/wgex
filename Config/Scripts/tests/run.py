@@ -6794,6 +6794,10 @@ echo "$status $out"'''
             path.chmod(0o755)
         products = self.work / "link-builds" / ROOT.name / "derived-data/Build/Products/Release/WGEX.app/Contents/MacOS"
         products.mkdir(parents=True)
+        # The command line helper ships inside the app and is scanned for forbidden names like the two main binaries.
+        helper = products.parent / "Helpers/wgex"
+        helper.parent.mkdir()
+        helper.write_text("cli\n")
         header = bytes.fromhex("cffaedfe") + struct.pack("<7I", 0x0100000C, 0, 2, 1, 16, 0, 0)
         command = struct.pack("<IIII", 0x1D, 16, 48, 32)
         signature = (struct.pack(">III", 0xFADE0CC0, 32, 1) + struct.pack(">II", 9, 20)
