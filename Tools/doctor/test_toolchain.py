@@ -266,6 +266,35 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
                     self.assertEqual((folder / "keep").read_text(), "mine")
                 del self.env[variable]
 
+    def test_engine_output_override_refuses_the_repository_in_another_letter_case(self):
+        tree = self.tree.resolve()
+        alias = tree.with_name(tree.name.upper())
+        if not alias.exists():
+            # A case-sensitive volume: python3 sees the alias as the tree through os.stat, as a case-insensitive one would.
+            prelude = ("import os\nreal_stat = os.stat\n"
+                       "os.stat = lambda path, **options: "
+                       f"real_stat(os.fspath(path).replace({str(alias)!r}, {str(tree)!r}), **options)\n")
+            python = self.bin / "python3"
+            python.unlink()  # a link to the shared mock
+            python.write_text(f"#!{sys.executable}\nimport os, sys\nisolated, command, code, *rest = sys.argv[1:]\n"
+                              f"os.execv(sys.executable, [sys.executable, isolated, command, {prelude!r} + code, *rest])\n")
+            python.chmod(0o755)
+        command = ["bash", "-c", "source Engine/scripts/lib.sh; engine_out_override WGEX_ENGINE_OUT"]
+        for path in (tree, tree / "new/deeper", alias, alias / "Engine", alias / "new/deeper"):
+            with self.subTest(refused=str(path)):
+                self.env["WGEX_ENGINE_OUT"] = str(path)
+                result = self.run_command(command)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("must be outside the repository", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        for path in (tree.parent, tree.with_name(tree.name + "-other"), tree.parent / "new/deeper"):
+            with self.subTest(accepted=str(path)):
+                self.env["WGEX_ENGINE_OUT"] = str(path)
+                result = self.run_command(command)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"{path}/wgex-engine-out")
+
     def test_engine_cache_key_includes_the_compiling_toolchain(self):
         # M1-46 F1: a toolchain change rebuilds once; the same toolchain, or a floor edit, reuses the archive.
         self.engine_fixture()

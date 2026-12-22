@@ -192,12 +192,15 @@ source "$ROOT/Config/Scripts/lib.sh"
 source_digest() { python3 -I "$ENGINE_SCRIPTS/source-digest.py"; }
 
 # engine_out_override <variable>: the folder the build may delete and fill when <variable> names an output path: a fixed
-# subfolder of it, so nothing else kept there is lost. A relative path or one inside the repository is refused.
+# subfolder of it, so nothing else kept there is lost. A relative path or one inside the repository is refused. The path
+# and its parents are compared with the repository as files, not as strings: the volume may ignore case.
 engine_out_override() {
   [[ "${!1}" == /* ]] || die "$1 must be an absolute path (got '${!1}')"
-  python3 -I -c 'import os, sys
-root, path = (os.path.realpath(value) for value in sys.argv[1:])
-sys.exit(os.path.commonpath([root, path]) == root)' "$ROOT" "${!1}" || die "$1 must be outside the repository (got '${!1}')"
+  python3 -I -c '
+import os, pathlib, sys
+root, path = (pathlib.Path(os.path.realpath(value)) for value in sys.argv[1:])
+sys.exit(any(os.path.exists(folder) and os.path.samefile(folder, root) for folder in (path, *path.parents)))
+' "$ROOT" "${!1}" || die "$1 must be outside the repository (got '${!1}')"
   printf '%s/wgex-engine-out' "${!1%/}"
 }
 
