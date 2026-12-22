@@ -154,11 +154,12 @@ public actor DaemonClient: TunnelBackend {
 
     package func exchange(
         _ request: Request, authorization: Data? = nil, expectedGeneration: Generation? = nil, secrets: Data? = nil,
-        unlessCutoverArmed: Bool = false, onlyCutoverTrial: UUID? = nil,
+        unlessCutoverArmed: Bool = false, onlyCutoverTrial: UUID? = nil, switchingTo: UUID? = nil,
     ) async throws -> Reply {
         let envelope = try Envelope(
             authorization: authorization, expectedGeneration: expectedGeneration,
-            unlessCutoverArmed: unlessCutoverArmed ? true : nil, onlyCutoverTrial: onlyCutoverTrial, body: request,
+            unlessCutoverArmed: unlessCutoverArmed ? true : nil, onlyCutoverTrial: onlyCutoverTrial, switchingTo: switchingTo,
+            body: request,
         ).encoded()
         let requestEpoch = epoch
         let reply: Reply
@@ -487,10 +488,10 @@ public extension DaemonClient {
 /// sends them: its stops stay unconditional.
 public extension DaemonClient {
     /// Stops the current intent unless a cutover trial is armed.
-    func stopCurrentUnlessCutoverArmed() async throws {
+    func stopCurrentUnlessCutoverArmed(switchingTo: UUID? = nil) async throws {
         pendingIntent = UUID()
         try await readyForGuardedRequest()
-        _ = try await exchange(.stopCurrent(reason: .userRequested), unlessCutoverArmed: true)
+        _ = try await exchange(.stopCurrent(reason: .userRequested), unlessCutoverArmed: true, switchingTo: switchingTo)
     }
 
     /// Disarms on-demand, stopping the profile if it is intended, unless a cutover trial is armed for it.

@@ -72,8 +72,10 @@ extension DaemonClient {
     }
 
     /// Cancels the daemon's current intent, independent of the app selection or outstanding start.
-    public func stopCurrent() async throws {
-        _ = try await request(.stopCurrent(reason: .userRequested))
+    public func stopCurrent(switchingTo: UUID? = nil) async throws {
+        pendingIntent = UUID()
+        try await ready()
+        _ = try await exchange(.stopCurrent(reason: .userRequested), switchingTo: switchingTo)
     }
 
     /// Current connection metadata, without changing connectivity.

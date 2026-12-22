@@ -20,7 +20,8 @@ package enum PFPolicyModel {
         let ipv6Policy = profile?.effectiveIPv6Policy ?? .tunnel
         // Lockdown forces blocking whatever the tunnel's own kill switch says. No profile (recovery before the profile is
         // configured) fails closed: the kill switch is on.
-        let killSwitch = modifiers.lockdown || (profile?.protection.killSwitchInForce ?? true)
+        let lockdown = modifiers.lockdown || profile?.protection.alwaysOnLockdown == true
+        let killSwitch = lockdown || (profile?.protection.killSwitchInForce ?? true)
         let allowOutsideIPv4 = profile != nil && !IPAddressRange.merged(allowedIPs.filter { !$0.isIPv6 }).contains(.allIPv4)
         let portNAT = PFPortNAT(addresses: profile?.interface.addresses ?? [], router: modifiers.underlay.ipv4Router)
         let lanDNS = dns.filter { address in
@@ -43,7 +44,7 @@ package enum PFPolicyModel {
             canary: PFCanaryFamily.choose(modifiers.underlay), exclusions: modifiers.exclusions,
             exclusionPorts: modifiers.exclusionPorts, portNAT: portNAT, portNAT6: portNAT6,
             allowOutsideIPv4: allowOutsideIPv4, killSwitch: killSwitch,
-            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true,
+            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true, lockdown: lockdown,
         ))
     }
 
@@ -96,7 +97,7 @@ package enum PFPolicyModel {
             exclusionPorts: modifiers.exclusionPorts, portNAT: natAnchorMissing ? nil : modifiers.portNAT,
             portNAT6: natAnchorMissing ? nil : modifiers.portNAT6,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
-            routesUnmanaged: modifiers.routesUnmanaged,
+            routesUnmanaged: modifiers.routesUnmanaged, lockdown: modifiers.lockdown,
         ), preserveLabContext(effective, original: context))
     }
 }

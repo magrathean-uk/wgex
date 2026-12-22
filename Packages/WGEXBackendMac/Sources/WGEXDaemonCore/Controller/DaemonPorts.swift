@@ -59,6 +59,9 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     /// The primary IPv6 service's preferred global address: the NAT66 target, a literal because `(en0)` may pick a
     /// link-local or deprecated address (M08-T15 section 1, IPv6). A change re-renders the nat section (M08-T20).
     public private(set) var ipv6NATAddress: String?
+    /// The physical interfaces' own addresses (global IPv4 and IPv6, never link-local), whose floating states a stricter
+    /// rule set kills by source address.
+    public private(set) var interfaceAddresses: [String]
     /// A missing family still binds to the available physical interface, so an attempt can fail without looping into utun.
     public var socketV4: UInt32? {
         v4 ?? v6
@@ -73,14 +76,30 @@ public struct UnderlaySnapshot: Sendable, Hashable {
         interfaceV4Name: String? = nil, interfaceV6Name: String? = nil, lanSubnets: [IPAddressRange] = [],
         ipv6DefaultRouteAvailable: Bool? = nil, ipv4Router: String? = nil, ipv4Address: String? = nil,
         ipv6Router: String? = nil, ipv6NATAddress: String? = nil, supplementalResolvers: [String] = [],
+        interfaceAddresses: [String] = [],
     ) {
+        self.interfaceAddresses = Array(Set(interfaceAddresses + [ipv4Address, ipv6NATAddress].compactMap(\.self))).sorted()
         self.ipv4Router = ipv4Router; self.ipv4Address = ipv4Address
         self.ipv6Router = ipv6Router; self.ipv6NATAddress = ipv6NATAddress
         self.v4 = v4; self.v6 = v6; self.resolvers = resolvers; self.supplementalResolvers = supplementalResolvers; self
             .interfaceNames = interfaceNames
         self.interfaceV4Name = interfaceV4Name; self.interfaceV6Name = interfaceV6Name
-        self.lanSubnets = Array(Set(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network))).sorted()
+        self.lanSubnets = Array(Set(Self.narrowed(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network), router: ipv4Router))).sorted()
         self.ipv6DefaultRouteAvailable = ipv6DefaultRouteAvailable ?? (v6 != nil)
+    }
+
+    /// The shortest prefix of an IPv4 local subnet that any pass may use. A DHCP server's mask is not trusted: a wider
+    /// subnet (a hostile `128.0.0.0` reaches half the internet) is replaced by the gateway's own address, and dropped when
+    /// the gateway is unknown or outside it.
+    public static let widestIPv4LocalSubnet: UInt8 = 16
+
+    private static func narrowed(_ subnets: [IPAddressRange], router: String?) -> [IPAddressRange] {
+        subnets.compactMap { subnet in
+            guard !subnet.isIPv6, subnet.networkPrefixLength < widestIPv4LocalSubnet else { return subnet }
+            guard let router, let gateway = try? IPAddressRange(router), !gateway.isIPv6, !router.contains("/"),
+                  subnet.contains(gateway) else { return nil }
+            return try? IPAddressRange(validatingBytes: gateway.bytes, prefixLength: 32)
+        }
     }
 
     /// The same snapshot with the translation targets of `other`: the primary IPv4 address (M08-T19 R1) and the IPv6
@@ -88,6 +107,7 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     /// apart and a tunnel with no listed ports handles it as on main.
     public func replacingTranslationTargets(from other: UnderlaySnapshot) -> UnderlaySnapshot {
         var next = self
+        next.interfaceAddresses = other.interfaceAddresses
         next.ipv4Address = other.ipv4Address; next.ipv6Router = other.ipv6Router; next.ipv6NATAddress = other.ipv6NATAddress
         return next
     }

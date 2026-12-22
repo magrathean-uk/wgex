@@ -32,7 +32,8 @@ package final class CompositionFixture: Sendable {
             daemonVersion: "test",
             daemonBuild: 10,
             minimumClientBuild: 1,
-            authorisation: .init(isConsoleUser: { _ in true }, hasAdminRight: { _, _ in true }),
+            // Opening a sign-in window is accepted only from the app (finding 8), so the fixture speaks as the app.
+            authorisation: .init(isConsoleUser: { _ in true }, hasAdminRight: { _, _ in true }, isAppClient: { _ in true }),
             statusJournal: StatusPublicationJournal(directory: harness.directory),
             reportingClock: reportingClock,
         )
@@ -55,9 +56,14 @@ package final class CompositionFixture: Sendable {
         }
     }
 
-    package func call(_ request: Request, expected: Generation? = nil, secrets: Data? = nil) async throws -> Reply {
+    package func call(
+        _ request: Request,
+        expected: Generation? = nil,
+        secrets: Data? = nil,
+        switchingTo: UUID? = nil,
+    ) async throws -> Reply {
         try await WireCodec.decode(Reply.self, from: transport.send(
-            Envelope(expectedGeneration: expected, body: request).encoded(), secrets: secrets,
+            Envelope(expectedGeneration: expected, switchingTo: switchingTo, body: request).encoded(), secrets: secrets,
         ))
     }
 
@@ -221,7 +227,7 @@ private struct DaemonCompositionTests {
         #expect(await recovered.currentGeneration > first)
         #expect(await recovered.status.protection == .protected)
         let entries = fixture.harness.trace.calls
-        let blocking = try #require(entries.lastIndex(of: "pf.error"))
+        let blocking = try #require(entries.firstIndex(of: "pf.error"))
         let inspection = try #require(entries.lastIndex(of: "reality.inspect"))
         #expect(blocking < inspection)
     }

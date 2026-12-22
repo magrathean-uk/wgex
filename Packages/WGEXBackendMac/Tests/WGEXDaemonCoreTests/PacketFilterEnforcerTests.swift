@@ -233,9 +233,13 @@ private struct PacketFilterEnforcerTests {
     func `captive and teardown do not kill states`() async throws {
         let journal = PFMemoryJournal(), recording = PFScriptedSystem(journal: PFMemoryJournal())
         let enforcer = try make(journal: journal, system: recording)
+        // The first blocking load flushes once: it cannot know what an earlier rule set allowed.
+        try await enforcer.apply(.error)
+        let flushed = await recording.calls.filter { $0.contains("states") }.count
+        #expect(flushed == 1)
         try await enforcer.apply(.captiveWindow(expires: Date().addingTimeInterval(60)))
         try await enforcer.apply(.disconnecting)
-        #expect(await !recording.calls.contains { $0.contains("states") })
+        #expect(await recording.calls.filter { $0.contains("states") }.count == flushed)
         await #expect(throws: (any Error).self) { try await enforcer.apply(.captiveWindow(expires: .distantPast)) }
     }
 }

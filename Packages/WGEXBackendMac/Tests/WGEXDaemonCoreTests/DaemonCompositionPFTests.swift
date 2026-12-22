@@ -171,19 +171,21 @@ private struct DaemonCompositionPFTests {
         await #expect(throws: (any Error).self) {
             _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
         }
-        #expect(await system.calls.count <= 20)
+        // The ceiling counts the blocking load a start now makes before it waits for keys (finding 4a), about six spawns.
+        #expect(await system.calls.count <= 26)
         let engines = harness.trace.calls.filter { $0 == "engine.create" }.count
         for _ in 0 ..< 4 {
             harness.clock.advance(.seconds(1))
             let before = await system.calls.count
             try await controller.tick()
-            #expect(await system.calls.count - before <= 2)
+            // Every sixth tick also reads the main ruleset for a rule ahead of the anchor.
+            #expect(await system.calls.count - before <= 3)
             #expect(harness.trace.calls.filter { $0 == "engine.create" }.count == engines)
         }
         harness.clock.advance(.seconds(1))
         let before = await system.calls.count
         try await controller.tick()
-        #expect(await system.calls.count - before <= 20)
+        #expect(await system.calls.count - before <= 26)
         #expect(harness.trace.calls.filter { $0 == "engine.create" }.count == engines + 1)
         #expect(await controller.status.protection == .protected)
     }
@@ -221,9 +223,9 @@ private struct DaemonCompositionPFTests {
             harness.clock.advance(.seconds(5))
             let before = await system.calls.count
             try await controller.tick()
-            #expect(await system.calls.count - before <= 2)
+            #expect(await system.calls.count - before <= 3)
         }
-        #expect(start <= 20); #expect(restart <= 20)
+        #expect(start <= 26); #expect(restart <= 26)
         #expect(tick <= 2); #expect(warmTick <= 2)
         guard let root = ProcessInfo.processInfo.environment["CLEAN_DEV_BUILDS"] else { return }
         #if WGEX_LAB_BUILD
@@ -309,7 +311,8 @@ private struct DaemonCompositionPFTests {
         #expect(await policy.verificationStatus == .protected)
         let killsBeforeCaptive = await system.calls.filter { $0.contains("states") }.count
         #expect(try await fixture.call(.openCaptiveWindow(seconds: 10)) == .ok)
-        #expect(await system.calls.filter { $0.contains("states") }.count == killsBeforeCaptive)
+        // The window text withdraws the tunnel endpoint pass, so the state it made goes once; nothing else is killed.
+        #expect(await system.calls.filter { $0.contains("states") }.count == killsBeforeCaptive + 1)
         #expect(try await fixture.call(.closeCaptiveWindow) == .ok)
         let killsBeforeStop = await system.calls.filter { $0.contains("states") }.count
         #expect(try await fixture.call(.stop(profileID: harness.profile.id, reason: .userRequested)) == .ok)
@@ -418,8 +421,9 @@ private extension DaemonCompositionPFTests {
         try await enforcer.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: []))
         try await enforcer.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: ["192.0.2.1:51820"]))
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: ["192.0.2.1:51820"]))
+        // Twenty plus the one interface flush of the recovery's first blocking load, which cannot know the old rules.
         let count = await system.calls.count
-        #expect(count <= 20)
+        #expect(count <= 21)
         #expect(await system.liveTokens.count == 1)
         #expect(await system.calls.allSatisfy { $0 != ["-E"] })
         #expect(await enforcer.verification() == .protected)

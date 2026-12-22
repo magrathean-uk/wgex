@@ -150,15 +150,20 @@ public struct PFModifiers: Sendable, Equatable {
     /// blocks cannot rely on a route (the `::/0` blackhole is gone) or on the primary underlay alone. They render without an
     /// interface binding, so they hold on every interface; the tunnel's own pass precedes them.
     public let routesUnmanaged: Bool
+    /// The global Lockdown or the tunnel's always-on lockdown is in force. The kill switch already covers it (`killSwitch`);
+    /// this says why it blocks, so the outside-IPv6 pass renders only while the tunnel is connected and no sign-in window
+    /// renders at all.
+    public let lockdown: Bool
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
         appleServices: AppleServiceRouteTo? = nil,
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
         exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
-        allowOutsideIPv4: Bool = false, killSwitch: Bool = true, routesUnmanaged: Bool = false,
+        allowOutsideIPv4: Bool = false, killSwitch: Bool = true, routesUnmanaged: Bool = false, lockdown: Bool = false,
     ) {
         self.killSwitch = killSwitch
+        self.lockdown = lockdown
         self.routesUnmanaged = routesUnmanaged
         self.canary = canary
         self.portNAT = portNAT; self.portNAT6 = portNAT6

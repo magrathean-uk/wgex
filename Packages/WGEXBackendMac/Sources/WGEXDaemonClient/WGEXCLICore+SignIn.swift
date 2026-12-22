@@ -39,6 +39,8 @@ extension WGEXCLICore {
             guard case .ok = try await client.request(.extendCaptiveWindow(seconds: Self.extensionRequestSeconds)) else {
                 throw DaemonError.malformedMessage
             }
+        } catch DaemonError.protectionUnknown(reason: "captiveLockdown") {
+            return lockdownRefusal(json: json)
         } catch DaemonError.tunnel(.backendUnavailable) {
             // The service answers a refusal with this one generic error. Say which it was from the state it holds now. Every
             // other failure (protection unknown after a failed policy load, authorisation, protocol) keeps its own exit status.
@@ -72,6 +74,7 @@ extension WGEXCLICore {
     /// old to say. An absent flag never reads as "not yet extended": a service that old opens a window when asked to extend.
     private func signInRefusal(_ status: TunnelStatus, json: Bool) -> CLIResult? {
         guard case .captiveWindow = status.protection else {
+            if status.lockdownActive == true { return lockdownRefusal(json: json) }
             return render(
                 ["error": "noSignInWindow"], json: json, text: "noSignInWindow: no sign-in window is open\n", code: Self.refusedCode,
             )
@@ -89,6 +92,14 @@ extension WGEXCLICore {
                 code: Self.staleServiceCode,
             )
         }
+    }
+
+    /// Lockdown allows nothing outside a tunnel, so no window opens or extends under it.
+    private func lockdownRefusal(json: Bool) -> CLIResult {
+        render(
+            ["error": "lockdownOn", "message": SignInLockdownCopy.message], json: json,
+            text: "lockdownOn: " + SignInLockdownCopy.message + "\n", code: Self.refusedCode,
+        )
     }
 
     private static func secondsLeft(_ status: TunnelStatus, until expires: Date) -> Int {

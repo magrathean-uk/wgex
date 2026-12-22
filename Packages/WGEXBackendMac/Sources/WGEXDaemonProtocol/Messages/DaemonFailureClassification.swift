@@ -25,6 +25,8 @@ public extension DaemonFailure {
             case "captiveRoutesFailed": .captiveRoutesFailed
             case "captivePolicyFailed": .captivePolicyFailed
             case "canaryFailed": .pfCanaryFailed
+            case "earlierPassRule": .pfEarlierPass
+            case "captiveLockdown": .captiveLockdown
             case "secretsHandoffDisconnected": .secretsHandoffDisconnected
             default: .protectionUnknown
             }

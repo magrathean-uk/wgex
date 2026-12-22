@@ -1,7 +1,7 @@
 {
- "source": "Synthetic observation shaped on TunnelController+Captive.swift (failed-intent open, timed close, typed 754 refusal without intent) and the error-lan*-captive1.pf goldens; no guest bytes",
+ "source": "Synthetic observation shaped on TunnelController+Captive.swift (failed-intent open and timed close with Lockdown off, then no window offered under Lockdown) and the error-lan*-captive1.pf goldens; no guest bytes",
  "pass": {
-  "lockdownBeforeOpen": true,
+  "lockdownBeforeOpen": false,
   "durationSeconds": 60,
   "durationConfirmed": true,
   "statusBeforeOpen": {
@@ -64,14 +64,9 @@
     }
    }
   ],
-  "typedRefusal": {
-   "requestFailures": [
-    [
-     "DaemonPortError",
-     "system",
-     754
-    ]
-   ],
+  "lockdownWindow": {
+   "readable": true,
+   "offered": false,
    "statusAfter": {
     "phase": "idle",
     "protection": "blocked"
@@ -84,13 +79,13 @@
  },
  "failing": [
   {
-   "expectation": "lockdownReachedDaemon",
+   "expectation": "lockdownOffBeforeWindows",
    "set": [
     [
      [
       "lockdownBeforeOpen"
      ],
-     false
+     true
     ]
    ]
   },
@@ -283,64 +278,35 @@
    ]
   },
   {
-   "expectation": "d8TypedRefusal",
+   "expectation": "noWindowUnderLockdown",
    "set": [
     [
      [
-      "typedRefusal",
-      "requestFailures"
+      "lockdownWindow",
+      "offered"
      ],
-     [
-      [
-       "UnknownError",
-       "withheld",
-       -1
-      ]
-     ]
+     true
     ]
    ]
   },
   {
-   "expectation": "d8TypedRefusal",
+   "expectation": "noWindowUnderLockdown",
    "set": [
     [
      [
-      "typedRefusal",
-      "requestFailures"
+      "lockdownWindow",
+      "offered"
      ],
-     [
-      [
-       "DaemonPortError",
-       "system",
-       754
-      ],
-      [
-       "UnknownError",
-       "withheld",
-       -1
-      ]
-     ]
+     null
     ]
    ]
   },
   {
-   "expectation": "d8TypedRefusal",
+   "expectation": "noWindowUnderLockdown",
    "set": [
     [
      [
-      "typedRefusal",
-      "requestFailures"
-     ],
-     []
-    ]
-   ]
-  },
-  {
-   "expectation": "d8TypedRefusal",
-   "set": [
-    [
-     [
-      "typedRefusal",
+      "lockdownWindow",
       "statusAfter"
      ],
      {
@@ -351,11 +317,11 @@
    ]
   },
   {
-   "expectation": "d8TypedRefusal",
+   "expectation": "noWindowUnderLockdown",
    "set": [
     [
      [
-      "typedRefusal",
+      "lockdownWindow",
       "passesAfter",
       "port80"
      ],

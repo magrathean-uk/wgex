@@ -2595,12 +2595,16 @@ class Session:
             self.pause(1)
 
     def captive_row(self, profile):
-        """M5.3-10 by pf read-back: lockdown on, a failed intent (relay stopped), then expiry, manual End and app kill at
-        10 s; afterwards the D8 typed refusal with no intent. Privileged 80/53 listeners are out of scope."""
+        """M5.3-10 by pf read-back: lockdown off (a sign-in window is refused under Lockdown), a failed intent (relay
+        stopped), then expiry, manual End and app kill at 10 s; afterwards lockdown on and no intent: the app offers no
+        window and the filter holds no window pass. Privileged 80/53 listeners are out of scope."""
         observation = self.row_observation
         records = []
-        self.set_lockdown(True)
+        # The driver never turns Lockdown off (administrator prompt): a guest that starts with it on cannot run the windows.
         observation["lockdownBeforeOpen"] = self.journal_lockdown()
+        if observation["lockdownBeforeOpen"] is not False:
+            self.lockdown_off_needed("the sign-in window scenarios")
+            return records
         observation["durationSeconds"], observation["durationConfirmed"] = self.set_captive_duration()
         duration = observation["durationSeconds"]
         restore = named("relay start", lambda: self.lab("relay", "start"))
@@ -2646,23 +2650,19 @@ class Session:
         self.await_captive_closed(item, max(1, remaining))
         item["appAbsentAtClose"] = not self.app_running()
         records.append(self.generate("blocked", role="afterAppKill"))
-        # D8 typed refusal: with lockdown on and no intent the daemon must refuse with a typed captive code, not UnknownError.
+        # Lockdown on and no intent: the service refuses a window, so the app must not offer one and the anchor holds no window pass.
         self.lab("gui", "run", "open", "-a", "WGEX")
         self.lab("gui", "activate", "WGEX")
-        # VERIFY N4: after a failed `down` the failed/blocked intent stays and its window opens, a FAIL misread as an
-        # untyped refusal; so the failure is named here and the window is opened only from idle/blocked.
+        self.set_lockdown(True)
         try:
             self.guest_action("down")
         except RuntimeError:
-            raise RowFailure("captiveRefusalDownFailed", "explicit down before the D8 typed-refusal step failed; see the step ledger") from None
+            raise RowFailure("captiveRefusalDownFailed", "explicit down before the Lockdown no-window step failed; see the step ledger") from None
         self.await_status("blocked", phase="idle")
-        before = set(self.diagnostics_lines())
-        self.click_id("wgex.main.openCaptiveWindow")
-        self.click_id("wgex.protection.confirmCaptiveWindow")
-        self.pause(5)
-        fresh = [line for line in self.diagnostics_lines() if line not in before]
-        observation["typedRefusal"] = dict(requestFailures=VERDICT.request_failures(fresh), statusAfter=self.status(),
-                                           passesAfter=self.captive_rules())
+        dump = self.read_dump("1", check=False)
+        readable = f"| id={LOCKDOWN_TOGGLE} |" in dump
+        observation["lockdownWindow"] = dict(readable=readable, offered=("| id=wgex.main.openCaptiveWindow |" in dump) if readable else None,
+                                             statusAfter=self.status(), passesAfter=self.captive_rules())
         restore()
         self.cleanups.remove(restore)
         # M1-10o: lockdown stays on; run() asks lockdown_off_needed before the unprotected tail.

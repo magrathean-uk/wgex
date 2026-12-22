@@ -11,6 +11,8 @@
         public enum Extra: Equatable, Sendable {
             /// Blocked: offer the sign-in window, with the minutes from the Sign-in window setting.
             case signIn(note: String)
+            /// Blocked, and Lockdown is on: no sign-in window is possible; the row says so in one line.
+            case signInLockdown
             /// The sign-in window is open: offer to end it, and the one extension while the service says it is unused.
             case signInOpen(MacSignInExtension?)
             /// Unknown and the service does not answer: lead to the Background Service page.
@@ -169,7 +171,8 @@
             case .blocked, .activating, .reconnecting, .notProtected:
                 // Blocked, or a tunnel meant to be up that is connecting, reconnecting or failed (kill switch off).
                 model.signInOffered
-                    ? .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds))) : nil
+                    ? .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds)))
+                    : (model.signInHeldBackByLockdown ? .signInLockdown : nil)
             case .signInWindow: .signInOpen(model.signInExtension)
             case .unknown:
                 // Answering with unverified information is not the same as no answer (#30).
@@ -281,7 +284,9 @@
                 return MacStrings.unavailable
             }
             return switch status.protection {
-            case .protected: MacStrings.killSwitchOn
+            // A tunnel that is protected with its kill switch off is not a kill switch in force (a service that does not
+            // report the field adds nothing).
+            case .protected: status.killSwitchActive == false ? MacStrings.off : MacStrings.killSwitchOn
             case .blocked: MacStrings.killSwitchBlocking
             case .captiveWindow: MacStrings.killSwitchPaused
             case .unprotected: MacStrings.off
@@ -295,7 +300,10 @@
         private func effectiveKillSwitchWord(for profile: TunnelProfile) -> String {
             let inForce = profile.protection.killSwitchInForce
             let saved = inForce ? MacStrings.killSwitchOn : MacStrings.off
-            guard activeProfileID == nil || activeProfileID == profile.id, tunnelState != .unknown else { return saved }
+            guard activeProfileID == nil || activeProfileID == profile.id else { return saved }
+            // Nothing is measured: the saved setting is not what is enforced, and the row does not say it is.
+            if tunnelState == .unknown, activeProfileID == profile.id { return MacStrings.unavailable }
+            guard tunnelState != .unknown else { return saved }
             let reported = inForce || activeProfileID == nil
             switch status.protection {
             case .blocked where reported: return MacStrings.killSwitchBlocking

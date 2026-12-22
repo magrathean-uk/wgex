@@ -38,7 +38,9 @@ internal extension PolicyEnforcer {
     func updateStateKills(phase: PFPhase, context: PFContext, modifiers: PFModifiers, enforcing: Bool) async throws {
         let interfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
         let blocking = enforcing && !modifiers.captiveWindow && phase != .disconnecting
-        if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity {
+        if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity
+            || sourceKillPending
+        {
             try await runner.killStates(.interface(context.underlay))
             try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
         }
@@ -46,6 +48,9 @@ internal extension PolicyEnforcer {
             blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity
         } else if !enforcing || modifiers.captiveWindow {
             blockingInterfaces = []; blockingUnderlayIdentity = nil
+        }
+        if enforcing {
+            try await killPendingSourceStates()
         }
     }
 }

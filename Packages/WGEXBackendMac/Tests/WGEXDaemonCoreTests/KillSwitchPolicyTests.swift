@@ -224,7 +224,10 @@ private struct KillSwitchPolicyTests {
     func `the underlay keeps what it needs while the local network is blocked: DHCP, neighbour discovery, endpoint and PMTU`() throws {
         let rules = try lines(.connected, profile(killSwitch: true))
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp from any port 68 to 255.255.255.255 port 67") })
-        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to any port 68") })
+        // Inbound DHCP is for the broadcast address or this interface's own address, not any destination.
+        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to 255.255.255.255 port 68") })
+        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to (en0) port 68") })
+        #expect(!rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to any port 68") })
         // S6: neighbour and multicast-listener discovery from any source (a solicitation carries the held packet's global
         // source; DAD uses `::`), to link-local and link-scope multicast.
         for type in [130, 131, 132, 133, 134, 135, 136, 143] {
@@ -319,7 +322,7 @@ private extension KillSwitchPolicyTests {
         #expect(try !lines(.connected, split).contains(Self.v6Block))
         let allow = try lines(.connected, profile(.v4Only, policy: .allowOutside))
         #expect(!allow.contains(Self.v6Block))
-        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state"))
+        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state (if-bound)"))
     }
 
     @Test

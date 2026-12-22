@@ -80,7 +80,7 @@ private struct PacketFilterTests {
             .map(PacketFilterRenderer.render).joined(separator: "\n")
         // Expected pfctl -vsr text based on the stateful defaults in macOS pf.conf(5).
         let readback = """
-        @24 pass out quick on en0 inet6 all flags S/SA keep state
+        @24 pass out quick on en0 inet6 all flags S/SA keep state (if-bound)
           [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
         @25 pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)
           [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
@@ -163,7 +163,8 @@ private struct PacketFilterTests {
             if !text.isEmpty {
                 #expect(lines.last == "block drop quick all")
                 #expect(!text.contains("icmp6-type 137"))
-                #expect(text.contains("port 67 to any port 68"))
+                #expect(text.contains("port 67 to 255.255.255.255 port 68"))
+                #expect(!text.contains("port 67 to any port 68"))
                 #expect(text.contains("from fe80::/10 port 547 to fe80::/10 port 546"))
                 #expect(!text.contains("to 0.0.0.0/0"))
                 #expect(!text.contains("to ::/0"))

@@ -19,8 +19,10 @@ extension TunnelController {
         status.policyEnforcing = document.pfPolicy != .disconnected
         status.lockdownActive = settings.lockdown
         // What the applied filter blocks now, not the saved setting: the policy profile is read at connect, so a saved change
-        // shows here only after the next start. No policy applied (disconnected) is not a kill switch in force.
-        status.killSwitchActive = document.pfPolicy != .disconnected && policyBlocksTraffic
+        // shows here only after the next start. Measured, not journalled: no policy applied, a sign-in window open (routes and
+        // DNS withdrawn, web ports open), a failed verification or an unknown protection is not a kill switch in force.
+        status.killSwitchActive = document.pfPolicy != .disconnected && policyBlocksTraffic && document.captiveWindow == nil
+            && protectionFailureReason == nil && [ProtectionState.blocked, .protected].contains(snapshot.protection)
         status.logLinesTaken = diagnostics.logLinesTaken
         status.captiveWindowExtended = document.captiveWindow?.extended
         status.sequence = try nextSequence()

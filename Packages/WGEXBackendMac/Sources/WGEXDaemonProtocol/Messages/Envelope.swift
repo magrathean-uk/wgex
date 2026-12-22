@@ -33,13 +33,18 @@ public struct Envelope: Codable, Sendable, Hashable {
     /// confirmed, replaced or is gone. Nil (the CLI, older clients) aborts whatever trial there is. Additive optional field,
     /// as above.
     public var onlyCutoverTrial: UUID?
+    /// The tunnel a stop hands the intent to: the app sets it on the stop it sends when it switches tunnels. A service that
+    /// knows the field keeps its blocking rules throughout the switch when the stopped tunnel's kill switch is in force; one
+    /// that does not (an older service) ignores it and stops as it always did. Nil (the CLI, older clients) is an ordinary
+    /// stop. Additive optional field, as above: the protocol version stays.
+    public var switchingTo: UUID?
     /// The request.
     public var body: Request
 
     /// Creates an envelope at the current protocol version.
     public init(
         requestID: UUID = UUID(), authorization: Data? = nil, expectedGeneration: Generation? = nil,
-        unlessCutoverArmed: Bool? = nil, onlyCutoverTrial: UUID? = nil, body: Request,
+        unlessCutoverArmed: Bool? = nil, onlyCutoverTrial: UUID? = nil, switchingTo: UUID? = nil, body: Request,
     ) {
         protocolVersion = Self.currentProtocolVersion
         self.requestID = requestID
@@ -47,6 +52,7 @@ public struct Envelope: Codable, Sendable, Hashable {
         self.expectedGeneration = expectedGeneration
         self.unlessCutoverArmed = unlessCutoverArmed
         self.onlyCutoverTrial = onlyCutoverTrial
+        self.switchingTo = switchingTo
         self.body = body
     }
 

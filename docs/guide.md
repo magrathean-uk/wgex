@@ -72,7 +72,7 @@ The menu is plain text. It shows:
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**.
 
-The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, it offers **Open WGEX…**.
+The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. With Lockdown on it offers no sign-in window and says so. If the background service is not answering, it offers **Open WGEX…**.
 
 ### The window
 
@@ -291,7 +291,7 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 
 Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. With it off, the tunnel may still not come up until you have signed in, and apps get no name resolution in the meantime. So the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…** whenever traffic is blocked, or a tunnel that is meant to be up is connecting, reconnecting or has failed. The menu offers the same. Both ask you to confirm first and warn that your traffic is not protected.
 
-Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
+Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." `wgex signin extend` and `wgex signin end` do the same from the terminal; only the app opens a window. There is no sign-in window while Lockdown is on, whether you turned Lockdown on or a tunnel's always-on option did: the tunnel page and the menu say "No sign-in window while Lockdown is on." and offer nothing, and the terminal says "Lockdown is on, so there is no sign-in window. Turn Lockdown off to sign in to this network, then turn it back on." Turning Lockdown on while a window is open closes the window at once.
 
 ### Lockdown
 

@@ -289,6 +289,7 @@ private extension DaemonDispatcher {
     static func attachTrialConditions(of envelope: Envelope, to context: inout DaemonRequestContext) {
         context.unlessCutoverArmed = envelope.unlessCutoverArmed == true
         context.onlyCutoverTrial = envelope.onlyCutoverTrial
+        context.switchingTo = envelope.switchingTo
     }
 
     /// `stopCurrent` is routed, and authorised, as a stop of the active profile; false when none is active (nothing to stop).

@@ -34,6 +34,17 @@ internal extension PolicyEnforcer {
         catch { errors.append(error) }
         do { try await killWithdrawnDNSStates(recording: []) }
         catch { errors.append(error) }
+        // The blocking text allows no stateful pass: what the rules before it allowed is flushed (bound) and killed (floating).
+        if sourceKillPending {
+            do {
+                try await runner.killStates(.interface(context.underlay))
+                try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
+                // The flush is done for these interfaces: the next entry into blocking need not repeat it.
+                blockingInterfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
+                blockingUnderlayIdentity = underlayIdentity
+                try await killPendingSourceStates()
+            } catch { errors.append(error) }
+        }
         return errors
     }
 
@@ -149,7 +160,7 @@ internal extension PolicyEnforcer {
             appleServices: modifiers.appleServices, ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary,
             exclusions: modifiers.exclusions, exclusionPorts: modifiers.exclusionPorts, portNAT: modifiers.portNAT,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
-            routesUnmanaged: modifiers.routesUnmanaged,
+            routesUnmanaged: modifiers.routesUnmanaged, lockdown: modifiers.lockdown,
         )
     }
 }

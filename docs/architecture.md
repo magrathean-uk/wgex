@@ -332,7 +332,8 @@ public struct DaemonProfile: Codable, Sendable { public var profile: TunnelProfi
 | Request | Rule |
 |---|---|
 | `installProfile`, `removeProfile`, `status`, `statistics`, `logs`, `diagnostics` | Owner uid only; cross-uid requests are rejected (no `manage-any` right in v1); logs and diagnostics are filtered to the caller's profiles plus redacted global events |
-| `start`, `selectTransport`, `openCaptiveWindow` | Owner uid **and** console user (`SCDynamicStoreCopyConsoleUser` matches the connection's audit session), or root |
+| `start`, `selectTransport` | Owner uid **and** console user (`SCDynamicStoreCopyConsoleUser` matches the connection's audit session), or root |
+| `openCaptiveWindow` | Owner uid **and** console user, from the app only (its signing identifier): the command line and root are refused. `extendCaptiveWindow` keeps the rule of `start`. Both are refused under Lockdown |
 | `stop` | Owner uid |
 | `setGlobalSettings` (lockdown off, allowLAN on, captive seconds), `prepareForUpdate`, `uninstall` | Admin right `com.magrathean.WGEXApp.manage-protection` (class `rule` delegating to `authenticate-admin-nonshared`: admin, not shared, 30 s; M01-T02) obtained by the client with `AuthorizationCopyRights` and verified in the daemon from the external form; `prepareForUpdate` additionally requires `clientBuild > daemonBuild` |
 | `setGlobalSettings` (lockdown on, allowLAN off) | Owner uid and console user (tightening needs no admin) |
@@ -469,8 +470,9 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Load with `pfctl -o none -a com.apple/wgex -f -` (rules on stdin; `-o none` because the default optimiser drops rules it considers subsets and reorders `quick` rules, so the read-back never matched); verify with `pfctl -a com.apple/wgex -sr` parsed against the model; dry-run with `-n` first.
 - pfctl output drifts between OS releases (RISK-27): macOS 26 prints `Token : N` for `-E` where 15 printed `Token: N`, and `-s References` is a table (PID, process, TOKEN, TIMESTAMP). Parsers accept both forms and keep a golden transcript per release.
 - Lab builds only (`WGEX_LAB_BUILD`): two stateful `pass` rules for TCP/22 from the vmnet host keep the lab's SSH alive through blocking phases (`PFContext.labEscapeHatch`). A blocking ruleset otherwise strands the guest. Production never sets it; every lab leak verdict records the exception; revision 3 compiles the field out of Release (M1-01).
+- **No state outlives the rule that allowed it.** Every stateful pass on the physical interface is `keep state (if-bound)`; when rules get stricter the interface is flushed and, because an older service's rules left floating states, every state sourced from the interface's own addresses is killed on any interface (`pfctl -k <address>`), retried, a failure failing the apply. See [protection semantics](protection-semantics.md).
 - **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (P4-06 verifies in the VM that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect.
-- Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
+- Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. A `pass` rule, or a quick rule, ahead of that anchor in the main ruleset also makes protection `unknown` (`pfEarlierPass`, 308, its own reason): it can let traffic leave before WGEX's rules are evaluated. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
 - Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor (P4-23) sends one datagram and checks the counter with `pfctl -a com.apple/wgex -vsr` at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
 Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
@@ -479,13 +481,14 @@ Rule order (connected policy; the two LAN `pass quick` lines shown are supersede
 pass quick on lo0 all
 pass out quick on <tun> all
 pass in quick on <tun> all
-pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port> user root keep state      # per endpoint candidate
-pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state        # per carrier bootstrap address (phase 6)
-pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state    # UnderlayResolver only
+pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port> user root keep state (if-bound)      # per endpoint candidate
+pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state (if-bound)        # per carrier bootstrap address (phase 6)
+pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state (if-bound)    # UnderlayResolver only
 pass out quick on <tun> proto {udp tcp} to <tunnel-dns-ip> port 53                                          # explicit; a LAN tunnel DNS gets a pass on <ulay> here, nowhere else
 block drop out quick proto {tcp udp} from any to any port {53 853}                                          # DNS block precedes every LAN pass (golden-test asserts the index)
 pass out quick on <ulay> proto udp from any port 68 to {255.255.255.255, (<ulay>:network)} port 67
-pass in  quick on <ulay> proto udp from any port 67 to any port 68
+pass in  quick on <ulay> proto udp from any port 67 to 255.255.255.255 port 68                              # inbound DHCP: broadcast or the interface's own address only
+pass in  quick on <ulay> proto udp from any port 67 to (<ulay>) port 68
 pass out quick on <ulay> inet6 proto udp from fe80::/10 port 546 to ff02::1:2 port 547
 pass in  quick on <ulay> inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546
 pass quick on <ulay> inet6 proto icmp6 from {fe80::/10, ::} to {fe80::/10, ff02::/16} icmp6-type {133,134,135,136}   # no redirect (137)

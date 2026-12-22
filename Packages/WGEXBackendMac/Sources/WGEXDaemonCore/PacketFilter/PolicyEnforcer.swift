@@ -14,7 +14,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     internal let runner: PFCtl
     private let lifecycle: PFTokenLifecycle
     internal private(set) var context: PFContext
-    private var modifiers: PFModifiers
+    internal private(set) var modifiers: PFModifiers
     internal private(set) var loadedPolicy: PacketFilterPolicy = .disconnected
     /// The anchor holds the fail-safe block-all text of `loadBlocking`, whatever the modifiers say now.
     private var loadedFailSafe = false
@@ -30,6 +30,9 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// Interfaces that may still hold state from a connected split IPv4 pass.
     internal var splitIPv4StateInterfaces: Set<PFInterface> = []
     internal var blockingInterfaces: Set<PFInterface> = []
+    /// The stateful passes the anchor may hold (nil: unknown), and the kill of states by source address they leave pending.
+    internal var committedStatefulPasses: Set<String>?
+    internal var sourceKillPending = false, sourceKillAddresses: Set<PFAddress> = [], underlayAddresses: [PFAddress] = []
     internal private(set) var underlayIdentity: PFUnderlayIdentity?
     internal var blockingUnderlayIdentity: PFUnderlayIdentity?
     /// A previous process's reference or attempt was journalled; cleared once a recovery load is verified (M1-20).
@@ -133,7 +136,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
                 await failClosed(emptyTarget: policy == .disconnected)
                 throw error
             }
-        } catch let failure as DaemonFailure where failure.kind == .pfCanaryFailed {
+        } catch let failure as DaemonFailure where failure.kind == .pfCanaryFailed || failure.kind == .pfEarlierPass {
             appliedText = nil; verificationStatus = .unknown
             throw failure
         } catch DaemonFailure.pfDeadline {
@@ -195,6 +198,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
         verificationStatus = .unknown
         underlayIdentity = PFUnderlayIdentity(modifiers.underlay)
         natAddress = modifiers.underlay.ipv4Address
+        underlayAddresses = modifiers.underlay.interfaceAddresses.compactMap { try? PFAddress($0) }
         defer { invalidateRenumberedTranslation() }
         let portNAT6 = gatedIPv6PortNAT(profile, modifiers) // nil, and nothing held back, without an underlay
         guard let name = primaryInterface(modifiers.underlay)
@@ -265,6 +269,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
                 if !nat.section.isEmpty {
                     try await runner.verifyNAT(loadedText)
                 }
+                try await verifyStockAnchor()
             }
             try await sendCanary(canaryProbe)
             _ = try await measureCanary(after: baseline, checkingEnabled: referenceTick != 0)
@@ -321,12 +326,14 @@ private extension PolicyEnforcer {
         do { text = try PacketFilterRenderer.render(phase: .error, modifiers: safeModifiers, context: context) }
         catch { return [error] }
         var errors: [any Error] = []
+        attemptStatefulPasses(text)
         for _ in 0 ..< attempts {
             do { try await runner.load(text, verifyNAT: nat.involved); errors = []; break }
             catch { errors.append(error) }
         }
         guard errors.isEmpty else { return errors }
         labRecordLoaded(text)
+        commitStatefulPasses(text)
         nat.record(text, sources: [])
         loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = PacketFilterReadback.canonicalFilter(text); canaryBaseline = 0
         recoveryStep(.rendered)
@@ -350,6 +357,13 @@ private extension PolicyEnforcer {
                 DaemonDiagnostics.log(DaemonFailure.pfVerification, context: "pf stock anchor")
             #endif
             throw DaemonFailure.pfVerification
+        }
+        // A pass or quick rule ahead of the anchor can let traffic leave before WGEX's rules are evaluated.
+        guard !PacketFilterReadback.filterRuleBeforeStockAnchor(main.stdout) else {
+            #if WGEX_LAB_BUILD
+                DaemonDiagnostics.log(DaemonFailure(code: .pfEarlierPass), context: "pf rule before stock anchor")
+            #endif
+            throw DaemonFailure(code: .pfEarlierPass)
         }
     }
 
@@ -396,8 +410,11 @@ private extension PolicyEnforcer {
         }
         // A pending disconnect may have committed the empty text: back to (b) as well, unless the anchor still holds the
         // verified (b) with clean states that this apply published.
-        guard nat.involved || emptyPending || !splitIPv4StateInterfaces.isEmpty || !dnsStates.pending.isEmpty else { return }
-        if !nat.involved, splitIPv4StateInterfaces.isEmpty, dnsStates.pending.isEmpty, let loadedText, !loadedText.isEmpty {
+        guard nat.involved || emptyPending || !splitIPv4StateInterfaces.isEmpty || !dnsStates.pending.isEmpty
+            || sourceKillPending else { return }
+        if !nat.involved, splitIPv4StateInterfaces.isEmpty, dnsStates.pending.isEmpty, !sourceKillPending, let loadedText,
+           !loadedText.isEmpty
+        {
             return
         }
         let errors = await loadBlocking(attempts: Self.blockingLoadAttempts, checkingEvaluation: true)
@@ -535,7 +552,7 @@ private extension PolicyEnforcer {
         // The anchor is about to change: the verifier holds no text until this load completes.
         let previousSplitInterfaces = text == appliedText ? [] : splitIPv4StateInterfaces
         appliedText = nil; loadedText = nil
-        nat.attempt(natSources); dnsStates.attempt(systemDNS)
+        nat.attempt(natSources); dnsStates.attempt(systemDNS); attemptStatefulPasses(text)
         // Journalled before the commit that may install them, so a crash leaves them for the restart to kill.
         try persistNATRecovery(); try persistDNSRecovery()
         // A disconnect's empty load reads `-sn` back too: it must show the nat ruleset flushed (M08-T15 section 2).
@@ -555,6 +572,7 @@ private extension PolicyEnforcer {
             try await runner.load(text, verifyNAT: verifyNAT)
         }
         labRecordLoaded(text)
+        commitStatefulPasses(text)
         try await killReplacedNATStates(text, sources: natSources)
         try await killSplitIPv4States(on: previousSplitInterfaces)
         try await killWithdrawnDNSStates(recording: systemDNS)

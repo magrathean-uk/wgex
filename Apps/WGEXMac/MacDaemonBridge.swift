@@ -82,6 +82,10 @@
             shell.daemonHooks.stopCurrentUnlessTrial = {
                 try await trialGuarded { try await daemon.client.stopCurrentUnlessCutoverArmed() }
             }
+            shell.daemonHooks.stopCurrentForSwitch = { target in try await daemon.client.stopCurrent(switchingTo: target) }
+            shell.daemonHooks.stopCurrentForSwitchUnlessTrial = { target in
+                try await trialGuarded { try await daemon.client.stopCurrentUnlessCutoverArmed(switchingTo: target) }
+            }
             shell.daemonHooks.disarmOnDemandUnlessTrial = { id in
                 try await mapDaemonError(preservingCopy: true) { try await daemon.client.disarmOnDemandUnlessCutoverArmed(id) }
             }

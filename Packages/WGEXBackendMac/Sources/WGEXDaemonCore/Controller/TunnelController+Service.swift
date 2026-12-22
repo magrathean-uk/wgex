@@ -252,10 +252,11 @@ extension TunnelController: DaemonService {
                 try await stop(
                     profileID: id, connectionUID: context.peer.uid, reason: reason,
                     expectedGeneration: context.expectedGeneration, retainingSecrets: false, admission: admission,
+                    switchingTo: context.switchingTo,
                 )
             }
         case let .stopCurrent(reason):
-            try await stopCurrentIfNeeded(reason: reason, uid: context.peer.uid)
+            try await stopCurrentIfNeeded(reason: reason, uid: context.peer.uid, switchingTo: context.switchingTo)
         case let .selectTransport(id, selection):
             try await selectTransport(id, selection: selection, uid: context.peer.uid)
         case let .setHooksConsent(id, hash):
@@ -268,7 +269,7 @@ extension TunnelController: DaemonService {
     }
 
     // swiftformat:disable:next redundantInternal
-    internal func stopCurrentIfNeeded(reason: StopReason, uid: UInt32) async throws {
+    internal func stopCurrentIfNeeded(reason: StopReason, uid: UInt32, switchingTo: UUID? = nil) async throws {
         if cutoverNeedsRollback {
             try await abortCutover(connectionUID: uid, via: .stopCurrent)
             return
@@ -279,7 +280,10 @@ extension TunnelController: DaemonService {
             if reason == .userRequested {
                 try await manualDisconnectOverridesOnDemand(target, admission: admission)
             }
-            try await stop(profileID: target, connectionUID: uid, reason: reason, retainingSecrets: false, admission: admission)
+            try await stop(
+                profileID: target, connectionUID: uid, reason: reason, retainingSecrets: false, admission: admission,
+                switchingTo: switchingTo,
+            )
         }
     }
 

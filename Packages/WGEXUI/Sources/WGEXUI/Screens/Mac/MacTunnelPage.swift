@@ -128,6 +128,8 @@
                         .wgexControl(.main, "openCaptiveWindow", label: MacStrings.menuSignIn)
                         .lineLimit(1).fixedSize()
                         .disabled(model.busy || model.pendingAction != nil)
+                case .signInLockdown:
+                    Text(MacStrings.signInLockdownLine).lineLimit(1)
                 case let .signInOpen(more):
                     VStack(alignment: .leading, spacing: 3) {
                         Text(MacStrings.menuSignInOpen).lineLimit(1)

@@ -26,6 +26,8 @@ public struct DaemonRequestContext: Sendable {
     /// M04-T37 fix round 1: the trial an `abortCutover` names (``Envelope/onlyCutoverTrial``), attached by the dispatcher;
     /// nil aborts whatever trial there is.
     public var onlyCutoverTrial: UUID?
+    /// The tunnel a stop hands the intent to (``Envelope/switchingTo``), attached by the dispatcher; nil is an ordinary stop.
+    public var switchingTo: UUID?
 
     public init(
         peer: VerifiedPeerIdentity, visibleProfileIDs: Set<UUID>, clientBuild: Int, expectedGeneration: Generation? = nil,

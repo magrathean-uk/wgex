@@ -114,6 +114,8 @@ extension TunnelController {
         defer { payload?.wipe() }
         try await requireSecureInstall()
         do {
+            // First, before undo, validation or the secrets wait: the blocking rules of a tunnel whose kill switch is on.
+            try await blockBeforeStart(registration.profile, generation: generation)
             // A completed older connection is drained too; an in-flight predecessor already undid itself.
             for old in journal.snapshot().resources
                 where old.generation != generation

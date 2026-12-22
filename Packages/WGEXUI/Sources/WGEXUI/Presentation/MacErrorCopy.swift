@@ -28,7 +28,7 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
     public let action: String
     /// Complete accessible toast or alert text.
     public var message: String {
-        title + ". " + consequence + " " + action
+        [title + ".", consequence, action].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     /// Stable copy rows shared by the shell and app-specific error adapters.
@@ -43,6 +43,8 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
         case dnsUnverified
         /// Arming was refused because the profile has no on-demand rule.
         case onDemandNotConfigured
+        /// The service refused a sign-in window because Lockdown is on.
+        case signInLockdown
         /// The service refused to start because another VPN's routes are in the way.
         case anotherVPN
     }
@@ -76,6 +78,7 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
             )
         case .dnsUnverified: (MacStrings.dnsUnverifiedTitle, MacStrings.dnsUnverifiedConsequence, MacStrings.dnsUnverifiedAction)
         case .onDemandNotConfigured: MacStrings.onDemandNotConfiguredRow
+        case .signInLockdown: (MacStrings.signInLockdownTitle, MacStrings.signInLockdownConsequence, "")
         case .anotherVPN: (MigrationCopy.anotherVPNTitle, MigrationCopy.anotherVPNConsequence, MigrationCopy.anotherVPNAction)
         case .permission: (MacStrings.permissionTitle, MacStrings.permissionConsequence, MacStrings.permissionAction)
         case .timeout: (MacStrings.timeoutTitle, MacStrings.timeoutConsequence, MacStrings.timeoutAction)

@@ -22,9 +22,9 @@ private struct Guest6CrashRecoveryTests {
         ["-o", "none", "-n", "-a", anchor, "-f", "-"],
         ["-o", "none", "-a", anchor, "-f", "-"],
         ["-a", anchor, "-sr"],
+        ["-i", "en0", "-F", "states"],
         ["-s", "rules"],
         ["-s", "References"],
-        ["-i", "en0", "-F", "states"],
         ["-a", anchor, "-vsr"],
     ]
 
@@ -372,7 +372,7 @@ private struct PFModelRule {
     /// Keywords that never widen a match (state, labels, ICMP types of other protocols) and the resolver group.
     private mutating func readOption(_ word: String, _ words: inout ArraySlice<String>) throws -> Bool {
         switch word {
-        case "quick", "all": return true
+        case "quick", "all", "(if-bound)": return true
         case "group":
             guard try Self.next(&words) == "=" else { return false }
             group = try UInt32(Self.next(&words))

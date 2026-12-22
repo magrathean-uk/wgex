@@ -210,7 +210,7 @@ public nonisolated extension MacStrings {
         menuUnknown, menuOpenWGEX, manageTunnels, importTunnelsFromFile, menuSignInConfirmation, menuSignInWarning, menuSignIn,
         menuEndSignIn, menuMoreTime, signInExtendedOnce,
         menuBlocked,
-        menuSignInMayHelp,
+        menuSignInMayHelp, signInLockdownLine, signInLockdownTitle, signInLockdownConsequence,
         menuSignInOpen, menuServiceUnavailable, menuWaiting, menuActivating, menuReconnecting, menuTrafficBlocked, menuNotProtected,
         menuInterface, menuAddress, menuIPv6Address, menuHandshake, menuKillSwitch, menuKillSwitchOn,
         endTrialTitle, endTrialKeep, endTrialConfirm, trialRunning, trialChanged, registerAgainUnreachedTitle,

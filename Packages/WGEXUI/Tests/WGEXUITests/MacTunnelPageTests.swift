@@ -373,17 +373,16 @@
             #expect(try word(profile) == "Not allowed")
         }
 
-        @Test private func `the kill switch row shows the saved setting in every state`() throws {
+        @Test private func `the kill switch row shows the saved setting unless nothing is measured`() throws {
             for saved in [false, true] {
                 var profile = try home()
                 profile.protection.killSwitch = saved
                 for state in [State.active, .inactive, .unknown, .notProtected] {
                     let model = try shell(state, profiles: [profile])
-                    #expect(
-                        model.killSwitchWord(for: profile) == (saved ? "On" : "Off"),
-                        "saved \(saved), state \(state)",
-                    )
-                    #expect(value(page(model, 0), "killSwitch") == (saved ? "On" : "Off"), "saved \(saved), state \(state)")
+                    // With the tunnel up but its protection unknown, "On" would claim what was not measured (finding 3).
+                    let expected = state == .unknown ? "Unavailable" : (saved ? "On" : "Off")
+                    #expect(model.killSwitchWord(for: profile) == expected, "saved \(saved), state \(state)")
+                    #expect(value(page(model, 0), "killSwitch") == expected, "saved \(saved), state \(state)")
                 }
             }
         }

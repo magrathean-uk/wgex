@@ -103,6 +103,7 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                     indexes: indexes,
                     resolvers: resolvers,
                     lanSubnets: subnets, supplementalResolvers: supplementalResolvers,
+                    interfaceAddresses: UnderlayStoreReader.addresses(of: names),
                 )
                 let mtu = try UnderlayStoreReader.mtu(of: names)
                 return UnderlayEvent(snapshot: snapshot, satisfied: satisfied ?? (snapshot.v4 != nil || snapshot.v6 != nil), mtu: mtu)
@@ -159,6 +160,35 @@ public actor SystemUnderlayMonitor: UnderlayMonitoring {
                 }
             }
             return mtu
+        }
+
+        /// The global IPv4 and IPv6 addresses of the named interfaces, as `pfctl -k` takes them. IPv6 link-local addresses are left
+        /// out (they never leave the link, and no pass keeps state for them); a failed read gives none, and the snapshot's
+        /// own configd addresses still apply.
+        fileprivate static func addresses(of names: [String]) -> [String] {
+            var list: UnsafeMutablePointer<ifaddrs>?
+            guard getifaddrs(&list) == 0 else { return [] }
+            defer { freeifaddrs(list) }
+            var result: Set<String> = []
+            var cursor = list
+            while let item = cursor {
+                defer { cursor = item.pointee.ifa_next }
+                guard names.contains(String(cString: item.pointee.ifa_name)), let address = item.pointee.ifa_addr else { continue }
+                var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                let family = Int32(address.pointee.sa_family)
+                guard family == AF_INET || family == AF_INET6,
+                      getnameinfo(address, socklen_t(address.pointee.sa_len), &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) ==
+                      0,
+                      case let text = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self),
+                      !text.contains("%"), !text.contains("/"),
+                      let range = try? IPAddressRange(text), !isLinkLocal(range) else { continue }
+                result.insert(range.address)
+            }
+            return result.sorted()
+        }
+
+        private static func isLinkLocal(_ range: IPAddressRange) -> Bool {
+            range.isIPv6 && range.bytes[0] == 0xFE && range.bytes[1] & 0xC0 == 0x80
         }
 
         fileprivate static func primary(_ store: SCDynamicStore, family: String) -> [String: String] {

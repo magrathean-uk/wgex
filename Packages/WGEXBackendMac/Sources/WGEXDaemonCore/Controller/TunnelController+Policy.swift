@@ -218,17 +218,28 @@ package extension TunnelController {
         "WGEX cannot enforce protection. Restart your Mac and open WGEX."
     }
 
+    /// Another rule passes traffic ahead of WGEX's anchor, so the system's packet filter cannot be trusted to enforce it.
+    static var earlierPassMessage: String {
+        "Another program has loaded a packet filter rule that lets traffic through before WGEX's rules. "
+            + "WGEX cannot enforce protection until that rule is removed."
+    }
+
     func setPolicyFailure(_ error: any Error) {
         if snapshot.protectionNote != .ipv6Unavailable {
             snapshot.protectionNote = (error as? DaemonFailure)?.kind == .pfCanaryFailed ? .canaryFailed : .verificationFailed
         }
-        if protectionFailureReason == nil || protectionFailureReason == Self.policyFailureMessage {
-            protectionFailureReason = Self.policyFailureMessage
+        if protectionFailureReason == nil || isPolicyFailureReason(protectionFailureReason) {
+            protectionFailureReason = (error as? DaemonFailure)?.kind == .pfEarlierPass
+                ? Self.earlierPassMessage : Self.policyFailureMessage
         }
     }
 
+    private func isPolicyFailureReason(_ reason: String?) -> Bool {
+        reason == Self.policyFailureMessage || reason == Self.earlierPassMessage
+    }
+
     func clearPolicyFailure() {
-        if protectionFailureReason == Self.policyFailureMessage {
+        if isPolicyFailureReason(protectionFailureReason) {
             protectionFailureReason = nil
             if snapshot.protectionNote == .canaryFailed || snapshot.protectionNote == .verificationFailed {
                 snapshot.protectionNote = nil
@@ -248,6 +259,12 @@ package extension TunnelController {
 
     /// Whether a blocking policy really blocks (owner decision 20 Dec 2026): Lockdown always does; otherwise only the
     /// configured profile's kill switch (or lockdown option) does. No configured profile fails closed, as the renderer does.
+    /// Lockdown is in force: the global setting (which an always-on tunnel arms once it is up) or the configured tunnel's
+    /// own always-on lockdown, which holds from the start, before it has armed anything.
+    var lockdownInForce: Bool {
+        settings.lockdown || policyProfile?.protection.alwaysOnLockdown == true
+    }
+
     var policyBlocksTraffic: Bool {
         settings.lockdown || (policyProfile?.protection.killSwitchInForce ?? true)
     }

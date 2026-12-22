@@ -168,6 +168,10 @@ public extension TunnelController {
         } else {
             try await requireSecureInstall()
         }
+        // Turning Lockdown on ends an open sign-in window at once, by the ordinary close, so the tunnel's routes and DNS return.
+        if settings.lockdown, !self.settings.lockdown, journal.snapshot().captiveWindow != nil {
+            try await closeCaptiveWindow()
+        }
         try await cutoverAdmittedMaintenance { controller, _ in
             try await controller.performSetGlobalSettings(settings, connectionUID: connectionUID)
         }
@@ -184,7 +188,11 @@ public extension TunnelController {
                 $0.protectionOwnerUID = connectionUID
             }
         }
-        let current = journal.snapshot().pfPolicy
+        var current = journal.snapshot().pfPolicy
+        if settings.lockdown, TunnelController.isCaptive(current) {
+            // A window that opened between the close above and this commit: never carried into Lockdown.
+            try withdrawCaptiveException(); current = .error
+        }
         let requested: PacketFilterPolicy = startup.secureInstallRegressed ? failurePolicy
             : (intended == nil ? (settings.lockdown ? .lockdown : .disconnected) : current)
         // Through the teardown gate (M08-T19b R1): lockdown off during a pending stop or rollback keeps its blocking text.
@@ -346,7 +354,10 @@ public extension TunnelController {
         let held = !keep && teardownGateHeld
         let current = await ports.policy.current()
         if keep || held || requiresStartupProtection || current != .disconnected {
-            try await applyGated(keep ? .error : .disconnected, generation: generation, recovery: true)
+            // Lockdown with no tunnel intended leaves the Lockdown rules, never the failure rules of a former tunnel (whose
+            // profile may have allowed IPv6 outside).
+            let final: PacketFilterPolicy = keep ? (settings.lockdown && intended == nil ? .lockdown : .error) : .disconnected
+            try await applyGated(final, generation: generation, recovery: true)
         }
         if keep || held {
             try await acquireToken(generation)
