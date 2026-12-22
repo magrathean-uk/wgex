@@ -21,6 +21,8 @@ private let package = Package(
     dependencies: [
         .package(path: "../WGEXCore"),
         .package(path: "../WGEXBackendMac"),
+        .package(path: "../WGEXEngineInterface"),
+        .package(path: "../WGEXPolicy"),
         .package(path: "../WGEXTesting"),
     ],
     targets: [
@@ -34,6 +36,8 @@ private let package = Package(
             dependencies: [
                 "WGEXDiagnostics",
                 .product(name: "WGEXCore", package: "WGEXCore"),
+                .product(name: "WGEXEngineInterface", package: "WGEXEngineInterface"),
+                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
                 .product(name: "WGEXDaemonCore", package: "WGEXBackendMac"),
                 .product(name: "WGEXDaemonCoreTesting", package: "WGEXBackendMac"),
                 .product(name: "WGEXDaemonProtocol", package: "WGEXBackendMac"),

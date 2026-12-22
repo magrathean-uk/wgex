@@ -38,6 +38,7 @@ private let package = Package(
             name: "WGEXUITestingTests",
             dependencies: [
                 "WGEXUITesting",
+                .product(name: "WGEXUI", package: "WGEXUI"),
                 .product(name: "WGEXCore", package: "WGEXCore"),
                 .product(name: "WGEXTesting", package: "WGEXTesting"),
             ],

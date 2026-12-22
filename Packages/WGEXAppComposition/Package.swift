@@ -29,6 +29,14 @@ private let package = Package(
             ],
             swiftSettings: swiftSettings,
         ),
-        .testTarget(name: "WGEXAppCompositionTests", dependencies: ["WGEXAppComposition"], swiftSettings: swiftSettings),
+        .testTarget(
+            name: "WGEXAppCompositionTests",
+            dependencies: [
+                "WGEXAppComposition",
+                .product(name: "WGEXCore", package: "WGEXCore"),
+                .product(name: "WGEXProfileStore", package: "WGEXProfileStore"),
+            ],
+            swiftSettings: swiftSettings,
+        ),
     ],
 )

@@ -2188,6 +2188,55 @@ class ToolingTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("canary", result.stdout + result.stderr)
 
+    def package_deps_fixture(self, source_imports):
+        """A WGEXProfileStore package (a table package) whose test target lists WGEXPolicy but whose source target does not."""
+        packages = self.work / "packages"
+        manifest = '''// swift-tools-version: 6.4
+import PackageDescription
+
+private let settings: [SwiftSetting] = [
+    .swiftLanguageMode(.v6),
+    .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+    .enableUpcomingFeature("InferIsolatedConformances"),
+    .enableUpcomingFeature("MemberImportVisibility"),
+    .enableUpcomingFeature("ExistentialAny"),
+]
+
+private let package = Package(
+    name: "WGEXProfileStore",
+    platforms: [.macOS(.v26), .iOS(.v27), .tvOS(.v27)],
+    products: [.library(name: "WGEXProfileStore", targets: ["WGEXProfileStore"])],
+    dependencies: [.package(path: "../WGEXCore"), .package(path: "../WGEXPolicy")],
+    targets: [
+        .target(name: "WGEXProfileStore", dependencies: [.product(name: "WGEXCore", package: "WGEXCore")], swiftSettings: settings),
+        .testTarget(
+            name: "WGEXProfileStoreTests",
+            dependencies: ["WGEXProfileStore", .product(name: "WGEXPolicy", package: "WGEXPolicy")],
+            swiftSettings: settings),
+    ])
+'''
+        for directory, text in (("Sources/WGEXProfileStore", source_imports + "\npublic let store = 1\n"),
+                                ("Tests/WGEXProfileStoreTests", "@testable import WGEXProfileStore\nimport WGEXPolicy\n")):
+            (packages / "WGEXProfileStore" / directory).mkdir(parents=True)
+            (packages / "WGEXProfileStore" / directory / "File.swift").write_text(text)
+        (packages / "WGEXProfileStore/Package.swift").write_text(manifest)
+        return packages
+
+    def run_package_deps(self, packages):
+        return subprocess.run(["bash", str(ROOT / "Tools/lint/check-package-deps.sh"), str(packages)],
+                              capture_output=True, text=True, timeout=300)
+
+    def test_package_deps_accepts_imports_the_target_declares(self):
+        result = self.run_package_deps(self.package_deps_fixture("import WGEXCore\nimport Foundation"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_package_deps_rejects_a_source_import_only_the_test_target_declares(self):
+        """The link-time failure that review missed: the source target imports a package that only its test target lists."""
+        result = self.run_package_deps(self.package_deps_fixture("import WGEXCore\nimport WGEXPolicy"))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("WGEXProfileStore/WGEXProfileStore: File.swift imports WGEXPolicy, which the target does not list", result.stderr)
+        self.assertNotIn("WGEXProfileStoreTests", result.stderr)
+
     def test_public_prose_check_fails_closed_under_posix_mode(self):
         """M1-10x item 5 (M1-10w FIX1-VERIFY NEW-2): called directly with POSIXLY_CORRECT=1 (bash 3.2 then has no process
         substitution) a denylisted term still fails the check; it is never rc 0 behind a syntax error."""
