@@ -231,6 +231,20 @@ expect_caught notices-sync "$OUT/notices-b.md" 'notices-sync: FAIL' \
   bash "$L/check-notices-sync.sh" "$OUT/notices-a.md" "$OUT/notices-b.md"
 expect_clean notices-sync-pass "$OUT/notices-a.md" \
   bash "$L/check-notices-sync.sh" "$OUT/notices-a.md" "$OUT/notices-a.md"
+# A Swift package linked into a shipped product must have a notice (Sparkle was once bundled without one).
+pin() { # pin <identity> <version>: a minimal Package.resolved with one remote pin
+  printf '{"pins":[{"identity":"%s","kind":"remoteSourceControl","location":"https://example.invalid/%s","state":{"revision":"0","version":"%s"}}],"version":3}\n' "$1" "$1" "$2"
+}
+pin newdep 1.0.0 >"$OUT/resolved-unlisted.json"
+pin sparkle 9.9.9 >"$OUT/resolved-drift.json"
+expect_caught notices-unlisted-package "$OUT/resolved-unlisted.json" "Swift package 'newdep' is linked but has no notice" \
+  python3 -I "$L/notices.py" --check --resolved "$OUT/resolved-unlisted.json"
+expect_caught notices-package-version-drift "$OUT/resolved-drift.json" "pinned at 9.9.9 but its notice covers" \
+  python3 -I "$L/notices.py" --check --resolved "$OUT/resolved-drift.json"
+grep -v '^### Sparkle$' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-sparkle.md"
+expect_caught notices-missing-sparkle "$OUT/notices-no-sparkle.md" 'Swift package notices stale' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-sparkle.md"
+expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
 # Generator keeps the Wintun section: regeneration must match the committed notices.
 # GOROOT is unset in the caller's environment, as under the gate wrapper: notices.py derives it from the local go.
 env -u GOROOT python3 -I "$LINT_ROOT/Tools/lint/notices.py" --output "$OUT/notices-regen.md" >/dev/null 2>&1 || true
