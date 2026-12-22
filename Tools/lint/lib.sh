@@ -32,7 +32,10 @@ TYPOS_PATHSPEC=(
 )
 
 # load_repo_files [pathspec...]: fills the array REPO_FILES with the index and tracked working-tree files (absolute
-# paths), excluding the linter self-test fixtures. It fails closed (M1-32): when git cannot list files (dubious
+# paths), excluding the linter self-test fixtures. With WGEX_LINT_INCLUDE_UNTRACKED=1 (`just lint-new`, set by
+# `lint.sh --include-untracked`; nothing else sets it) it also lists the untracked files that .gitignore does not ignore,
+# from the same single git call, which only reads the index: a contributor who cannot stage still gets new files linted.
+# It fails closed (M1-32): when git cannot list files (dubious
 # ownership, a broken index, no repository, no git) it prints "lint: git could not list repository files: <git's
 # first stderr line>" and returns 1. Call it directly, never inside `< <(...)` or `$(...)`, which hide the status
 # and the array, and stop on a non-zero return:  load_repo_files '*.sh' || exit 1
@@ -46,7 +49,9 @@ load_repo_files() {
     echo 'lint: cannot create a scratch directory to list repository files' >&2
     return 1
   }
-  git -C "$LINT_ROOT" ls-files -z --cached --deduplicate -- "$@" ':!:Tools/lint/tests/**' >"$scratch/list" 2>"$scratch/err" || rc=$?
+  local listing=(--cached)
+  [[ "${WGEX_LINT_INCLUDE_UNTRACKED:-}" != 1 ]] || listing+=(--others --exclude-standard)
+  git -C "$LINT_ROOT" ls-files -z "${listing[@]}" --deduplicate -- "$@" ':!:Tools/lint/tests/**' >"$scratch/list" 2>"$scratch/err" || rc=$?
   if ((rc != 0)); then
     IFS= read -r first <"$scratch/err" || true
     rm -rf "$scratch"

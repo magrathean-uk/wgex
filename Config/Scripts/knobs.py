@@ -226,17 +226,17 @@ TOOL_KNOB_NAMES = CONFIG_REDIRECT_NAMES | frozenset({"XDG_CONFIG_HOME", "GREP_OP
                                                      "CLICOLOR_FORCE"})
 VERDICT_WGEX_NAMES = frozenset({"WGEX_OFFLINE"})
 GATE_REFUSED_BUILD_VARIANTS = frozenset({"WGEX_OWN_MAC_BUILD", "WGEX_LAB_BUILD"})
-# Every JUST_* name `just --help` (1.59.0) and the binary list, split by whether it changes what a recipe run does. A JUST_*
+# Every JUST_* name `just --help` (1.60.0) and the binary list, split by whether it changes what a recipe run does. A JUST_*
 # name outside JUST_PRESENTATION_NAMES (these, or any unknown one) makes `timed-step.py --enter` refuse.
-JUST_EXECUTION_NAMES = frozenset({"JUST_ALLOW_MISSING", "JUST_CEILING", "JUST_DOTENV_COMMAND", "JUST_DRY_RUN", "JUST_JOBS",
-                                  "JUST_JUSTFILE", "JUST_JUSTFILE_NAME", "JUST_NO_CACHE", "JUST_NO_DEPS", "JUST_NO_DOTENV",
+JUST_EXECUTION_NAMES = frozenset({"JUST_ALLOW_MISSING", "JUST_CEILING", "JUST_DOTENV_COMMAND", "JUST_DRY_RUN", "JUST_GLOBAL_FALLBACK_JUSTFILE",
+                                  "JUST_JOBS", "JUST_JUSTFILE", "JUST_JUSTFILE_NAME", "JUST_NO_CACHE", "JUST_NO_DEPS", "JUST_NO_DOTENV",
                                   "JUST_ONE", "JUST_QUIET", "JUST_TEMPDIR", "JUST_UNSTABLE", "JUST_WORKING_DIRECTORY",
                                   "JUST_YES"})
 # Output layout, listing, --choose and Windows path conversion only (`just --help` descriptions); JUST_LOG is the stderr log level.
 JUST_PRESENTATION_NAMES = frozenset({"JUST_ALIAS_STYLE", "JUST_CHOOSER", "JUST_COLOR", "JUST_COMMAND_COLOR",
                                      "JUST_COMPLETE_ALIASES", "JUST_CYGPATH", "JUST_DEFAULT_LIST", "JUST_DUMP_FORMAT",
                                      "JUST_EVALUATE_FORMAT", "JUST_EXPLAIN", "JUST_GROUP", "JUST_HIGHLIGHT",
-                                     "JUST_INDENTATION", "JUST_LIST_HEADING", "JUST_LIST_PREFIX", "JUST_LIST_SUBMODULES",
+                                     "JUST_INCLUDE_PRIVATE", "JUST_INDENTATION", "JUST_LIST_HEADING", "JUST_LIST_PREFIX", "JUST_LIST_SUBMODULES",
                                      "JUST_LOG", "JUST_NO_ALIASES", "JUST_NO_HIGHLIGHT", "JUST_TIME", "JUST_TIMESTAMP",
                                      "JUST_TIMESTAMP_FORMAT", "JUST_UNSORTED", "JUST_VERBOSE"})
 

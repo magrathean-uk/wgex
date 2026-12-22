@@ -1061,6 +1061,36 @@ def cleanup_canary_derived_data(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+def pin_fixture_project(root, spec=""):
+    """Gives a fixture tree the project files build.sh reads: a project.yml (SPEC plus the real Sparkle package line), the
+    pin verifier, Toolchain.lock and Config/Package.resolved, and the generated project's Package.resolved that gen.sh
+    would install. Run after lib.sh is copied; the real verifier runs unchanged against it."""
+    root = Path(root)
+    package = re.search(r"^  Sparkle: \{.*\}$", (ROOT / "project.yml").read_text(), re.M).group(0)
+    (root / "project.yml").write_text(f"{spec}packages:\n{package}\n")
+    for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, root / name)
+    result = subprocess.run(["python3", "-I", "-B", "Config/Scripts/verify-package-resolved.py", "--install"], cwd=root,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def stamp_fixture_project(root):
+    """Marks the fixture's WGEX.xcodeproj as generated from its current inputs, exactly as the real gen.sh does (the
+    digest comes from the tree's own lib.sh), so ensure_project_generated has nothing to do and gen.sh is not needed.
+    Run last: after project.yml is final and the tree's lib.sh is copied. Use the stand-in gen.sh of
+    test_project_is_regenerated_when_the_source_file_set_changes to test the regeneration itself."""
+    root = Path(root)
+    for name in ("Apps", "Extensions", "Daemon", "WGEX.xcodeproj"):
+        (root / name).mkdir(exist_ok=True)
+    (root / "WGEX.xcodeproj/project.pbxproj").write_text("// fixture\n")
+    result = subprocess.run(["bash", "-eu", "-c", "source Config/Scripts/lib.sh; project_inputs_digest"], cwd=root,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    (root / "WGEX.xcodeproj/wgex-inputs.sha256").write_text(result.stdout)
+
+
 class ToolingTests(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(prefix="wgex-tooling-", dir=os.environ["TMPDIR"],
@@ -2006,8 +2036,12 @@ class ToolingTests(unittest.TestCase):
         # Keep xcodebuild's deep output out of the shared TemporaryDirectory teardown.
         derived_data = Path(tempfile.mkdtemp(prefix="wgex-canary-dd-", dir=os.environ["TMPDIR"]))
         self.addCleanup(cleanup_canary_derived_data, derived_data)
+        # Inside an outer sandbox the manifest's own sandbox-exec cannot start (the same probe lib.sh makes); only that
+        # default is switched off, since OTHER_SWIFT_FLAGS must stay the caller-controlled canary.
+        fenced = subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
+                                capture_output=True).returncode != 0
         script = (f'cd "{package}" && xcodebuild -scheme Canary-Package -destination "platform=macOS" '
-                  f'-derivedDataPath "{derived_data}" test')
+                  f'-derivedDataPath "{derived_data}" ' + ("-IDEPackageSupportDisableManifestSandbox=YES " if fenced else "") + "test")
         build_setting = {"OTHER_SWIFT_FLAGS": "-wgex-canary-unknown-flag"}
         test_runner = {"TEST_RUNNER_WGEXCANARY": "1"}
         passed = re.compile(r"Test Case '-\[CanaryTests\.CanaryTests testRunnerEnvironmentIsClean\]' passed")
@@ -3513,6 +3547,9 @@ PY
             target = root / "Config/Scripts" / name
             target.parent.mkdir(parents=True, exist_ok=True)
             self.copy_source(ROOT / "Config/Scripts" / name, target)
+        # The engine revision is read from the tracked go.mod; a synthetic wireguard-go pin stands in for it.
+        (root / "Engine/go").mkdir(parents=True)
+        (root / "Engine/go/go.mod").write_text("module fixture\n\nrequire (\n\tgolang.zx2c4.com/wireguard v0.0.0-20250101000000-0123456789ab\n)\n")
         tools = self.work / "bin"
         tools.mkdir()
         marker = self.work / "mktemp-argument"
@@ -3785,6 +3822,63 @@ done
             subprocess.run(["git", "-C", str(root), *arguments], env=os.environ, capture_output=True, text=True, check=True,
                            timeout=60)
         return root
+
+    def test_lint_new_lints_untracked_files_and_never_touches_the_index_or_the_default(self):
+        """M1-34: `lint.sh --include-untracked` (`just lint-new`) hands the linters the tracked files plus the untracked,
+        non-ignored ones, so a new file a sandboxed contributor cannot stage is linted; an ignored file is never handed over;
+        the index is only read; and the default run (also with the mode's variable inherited) lists tracked files only."""
+        root = self.git_fixture("lint-new-tree", {
+            ".gitignore": "ignored.*\n", "tracked.sh": "true\n", "new.sh": "true\n", "ignored.sh": "true\n",
+            "Apps/Tracked.swift": "// tracked\n", "Apps/New.swift": "// new\n", "Apps/ignored.swift": "// ignored\n",
+            "Apps/Ignored.swift": "// ignored\n"}, add=[".gitignore", "tracked.sh", "Apps/Tracked.swift"])
+        for name in ("Tools/lint/lint.sh",):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, root / name)
+        (root / "Config/Scripts").mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / "Config/Scripts/build_root.py", root / "Config/Scripts/build_root.py")
+        subprocess.run(["git", "-C", str(root), "add", "--", "Tools", "Config"], env=os.environ, capture_output=True, check=True,
+                       timeout=60)
+        tools = self.work / "lint-new-bin"
+        tools.mkdir()
+        for name in ("swiftlint", "swiftformat", "shellcheck", "shfmt", "typos", "gitleaks", "just"):
+            (tools / name).write_text('#!/bin/bash\nprintf "%s\\n" "${0##*/} $*" >>"$WGEX_LINT_NEW_LOG"\n')
+            (tools / name).chmod(0o755)
+        log = self.work / "lint-new.log"
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_LINT_NEW_LOG": str(log),
+                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "WGEX_OFFLINE": "1"}
+        index = root / ".git/index"
+        before = index.read_bytes()
+
+        def handed_over(*arguments, extra=None):
+            log.unlink(missing_ok=True)
+            result = subprocess.run(["bash", str(root / "Tools/lint/lint.sh"), *arguments], cwd=root, env=env | (extra or {}),
+                                    capture_output=True, text=True, timeout=120)
+            lines = log.read_text().splitlines() if log.exists() else []
+            return result, {line.split()[0]: sorted(Path(word).name for word in line.split()[1:] if word.startswith("/"))
+                            for line in lines if line.split()[0] in ("swiftlint", "swiftformat", "shellcheck", "shfmt")}
+
+        default, files = handed_over()
+        self.assertEqual(files["swiftlint"], ["Tracked.swift"], default.stderr)
+        self.assertEqual(files["shellcheck"], ["lib.sh", "lib.sh", "lint.sh", "tracked.sh"])
+        self.assertNotIn("passed (tracked files and untracked", default.stdout)
+        inherited, files = handed_over(extra={"WGEX_LINT_INCLUDE_UNTRACKED": "1"})
+        self.assertEqual(files["swiftlint"], ["Tracked.swift"], "an inherited variable must not change the default")
+        mode, files = handed_over("--include-untracked")
+        self.assertEqual(files["swiftlint"], ["New.swift", "Tracked.swift"], mode.stderr)
+        self.assertEqual(files["swiftformat"], ["New.swift", "Tracked.swift"])
+        self.assertEqual(files["shellcheck"], ["lib.sh", "lib.sh", "lint.sh", "new.sh", "tracked.sh"])
+        self.assertEqual(files["shfmt"], files["shellcheck"])
+        for handed in (files["swiftlint"], files["shellcheck"]):
+            self.assertFalse([name for name in handed if name.lower().startswith("ignored")], handed)
+        self.assertEqual(index.read_bytes(), before, "the mode must not write the index")
+        status = subprocess.run(["git", "-C", str(root), "status", "--porcelain=v1", "--untracked-files=all"], env=os.environ,
+                                capture_output=True, text=True, check=True, timeout=60).stdout
+        self.assertIn("?? new.sh", status)
+        self.assertIn("?? Apps/New.swift", status)
+        usage = subprocess.run(["bash", str(root / "Tools/lint/lint.sh"), "--include-everything"], cwd=root, env=env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual((usage.returncode, usage.stdout), (2, ""))
+        self.assertIn("usage: lint.sh [--include-untracked]", usage.stderr)
 
     def test_completeness_refuses_a_sourced_file_git_does_not_track(self):
         """M1-10t fix 1 item 1 (SCRIPTS-VERIFY F1): a tracked script that sources an untracked helper (present on disk) or a
@@ -4382,6 +4476,30 @@ case "${STUB_SCENARIO:-pass}" in
     } >&2
     ;;
 esac
+# A successful build leaves the product the way Xcode does: an app whose Info.plist carries the expanded engine revision,
+# which build.sh asserts (the destination tells the products directory; only the iOS ones are built here).
+if [[ "${1:-}" == build && "${STUB_XCODEBUILD_STATUS:-0}" == 0 ]]; then
+  derived="" configuration="" destination=""
+  while (($# > 1)); do
+    case "$1" in
+      -derivedDataPath) derived="$2" ;;
+      -configuration) configuration="$2" ;;
+      -destination) destination="$2" ;;
+    esac
+    shift
+  done
+  case "$destination" in
+    *"iOS Simulator") products="$configuration-iphonesimulator" ;;
+    *platform=iOS) products="$configuration-iphoneos" ;;
+    *) products="" ;;
+  esac
+  if [[ -n "$derived" && -n "$products" ]]; then
+    app="$derived/Build/Products/$products/WGEX.app"
+    mkdir -p "$app"
+    printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+      '<key>WGEXEngineRevision</key><string>0123456789ab</string></dict></plist>' >"$app/Info.plist"
+  fi
+fi
 exit "${STUB_XCODEBUILD_STATUS:-0}"
 """
     # scenario -> (text the failure tail must carry, summary lines that must be printed again after the formatter)
@@ -4415,6 +4533,11 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         (stubs / "rg").write_text('#!/bin/bash\nexec grep -E "$@"\n')
         for executable in stubs.iterdir():
             executable.chmod(0o755)
+        # build.sh runs the pin verifier with the PATH's python3; the stub PATHs end in the system /usr/bin, whose python3 is
+        # older than the 3.11 the repository's tools need (tomllib), so the interpreter running this suite stands in. Linked
+        # after the chmod loop, which would follow the link.
+        (stubs / "python3").unlink(missing_ok=True)
+        (stubs / "python3").symlink_to(sys.executable)
         return stubs
 
     def formatter_paths(self, stubs):
@@ -4436,9 +4559,8 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         library = root / "Config/Scripts/lib.sh"
         library.write_text(library.read_text() + '\nrequire_current_engine() { return 0; }\n')
         (root / "Config/Scripts/generate-build-identifiers.sh").write_text("#!/bin/bash\nexit 0\n")
-        (root / "project.yml").write_text("name: fixture\nconfigurations:\n  Lab: debug\n")
-        (root / "WGEX.xcodeproj").mkdir(exist_ok=True)
-        (root / "WGEX.xcodeproj/project.pbxproj").write_text("// fixture\n")
+        pin_fixture_project(root, "name: fixture\nconfigurations:\n  Lab: debug\n")
+        stamp_fixture_project(root)
         (root / "Packages/Fixture").mkdir(parents=True, exist_ok=True)
         (root / "Packages/Fixture/Package.swift").write_text("// fixture\n")
         return root
@@ -5323,8 +5445,9 @@ else:
             self.copy_source(ROOT / name, root / name)
         library = root / "Config/Scripts/lib.sh"
         library.write_text(library.read_text() + '\nrequire_current_engine() { return 0; }\n')
-        (root / "WGEX.xcodeproj").mkdir()
         (root / "Config/Scripts/generate-build-identifiers.sh").write_text("#!/bin/bash\nexit 0\n")
+        pin_fixture_project(root, "name: fixture\n")
+        stamp_fixture_project(root)
         return root
 
     def run_hosted(self, root, world, target, key):
@@ -6407,7 +6530,14 @@ echo "$status $out"'''
         self.assertNotIn("Tools/lint/lint.sh", dry.stdout + dry.stderr)  # `lint` is the ledger argument, not a recipe
         enter = self.GATE_STEP + ["--enter"]
         tmp = Path(os.environ["TMPDIR"])
-        outside, escape = Path("/tmp") / f"wgex-ledger-outside-{os.getpid()}", tmp.parent / f"wgex-ledger-escape-{os.getpid()}"
+        # "Outside" must hold whatever the caller's TMPDIR is: the first writable temp-like directory that is not TMPDIR itself
+        # or inside it (TMPDIR=/tmp makes /tmp inside).
+        resolved = tmp.resolve()
+        parent = next((Path(name) for name in ("/tmp", "/var/tmp") if Path(name).is_dir() and os.access(name, os.W_OK)
+                       and resolved not in (Path(name).resolve(), *Path(name).resolve().parents)), None)
+        if parent is None:
+            self.skipTest("no writable directory outside TMPDIR")
+        outside, escape = parent / f"wgex-ledger-outside-{os.getpid()}", tmp.parent / f"wgex-ledger-escape-{os.getpid()}"
         for path in (outside, escape):  # only created if the refusal regressed
             self.addCleanup(lambda path=path: path.unlink(missing_ok=True))
         messages = set()
@@ -6492,6 +6622,17 @@ echo "$status $out"'''
         for name in ("ROUTED_DEFAULTS", "INERT_VALUES", "KNOB_EXEMPT", "GATE_KEPT_PREFIXES"):
             self.assertNotIn(name, text, name)  # the per-value and per-prefix exceptions of the strip list are gone
 
+    def require_ps(self):
+        """These tests read process ids and groups with ps(1); an outer sandbox can forbid running it (Operation not
+        permitted). Skipped there with that reason; they run on any host where ps works, as the gate runs them."""
+        try:
+            ok = subprocess.run(["ps", "-o", "pgid=", "-p", str(os.getpid())], capture_output=True, text=True, timeout=10
+                                ).stdout.strip()
+        except OSError as error:
+            self.skipTest(f"ps cannot be run here: {error}")
+        if not ok:
+            self.skipTest("ps printed nothing for this process")
+
     def process_ancestors(self, pid):
         """pids from pid's parent up to (not including) 1, by ps."""
         found = []
@@ -6545,6 +6686,7 @@ echo "$status $out"'''
         """M1-10x fix 1 item 5 (VERIFY-B L4, mutant M7c): HUP, INT and TERM sent to the wrapper kill the command's whole
         process group (the forked sleep too) and give 129, 130 and 143; each by the pid the command recorded as its parent,
         checked to descend from this test's own driver before it is signalled."""
+        self.require_ps()
         for signal_number, expected in ((1, 129), (2, 130), (15, 143)):
             process, files = self.with_deadline_driver(self.WD_BODY)
             pids = self.wait_for_pids(process, files)
@@ -6558,6 +6700,7 @@ echo "$status $out"'''
     def test_with_deadline_command_keeps_its_own_deadline_when_the_wrapper_is_killed(self):
         """M1-10x fix 1 item 5 (VERIFY-B L1): after SIGKILL of the wrapper the command still dies at its deadline (its own
         alarm, set before exec). Leave time for a loaded host's handshake and deliberately delay the kill."""
+        self.require_ps()
         secs = 30
         process, files = self.with_deadline_driver('echo $PPID >"$1"; echo $$ >"$2"; echo $$ >"$3"; exec sleep 120', secs=secs)
         pids = self.wait_for_pids(process, files, limit=15)
@@ -6579,6 +6722,7 @@ echo "$status $out"'''
         own when the parent is slow. A PERL5OPT module delays the parent's setpgid($pid, $pid) by 1.5 s (the child's
         setpgid(0, 0) is untouched); the command must already lead its group when it runs. Without the child-side call it
         shares the caller's group for those 1.5 s. The elapsed time proves the delay was applied."""
+        self.require_ps()
         hook = self.work / "perl-hook"
         hook.mkdir()
         (hook / "DelayParentSetpgid.pm").write_text(
@@ -7569,15 +7713,28 @@ else:
         (self.tree / "Config/Scripts/install-ios-device.sh").chmod(0o755)
         record = '#!/bin/bash\nprintf "%s\\n" "$0 $*" >>"$WGEX_TEST_WORK/steps"\n'
         self.put("Engine/scripts/source-digest.py", "import sys\nsys.exit(0)\n")
-        self.put("Config/Scripts/gen.sh", record)
+        # The real verifier and pin files stay in the tree (build.sh runs it after every build); the stand-in gen.sh
+        # records the call and installs the reviewed pin the way the real one does.
+        for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved", "project.yml"):
+            self.put(name, (ROOT / name).read_text())
+        self.put("Config/Scripts/gen.sh", record + "python3 -I Config/Scripts/verify-package-resolved.py --install\n")
         self.put("Config/Scripts/generate-build-identifiers.sh", record)
-        self.put("project.yml", "name: fixture\n")
         self.stub("xcodebuild", '''#!/usr/bin/env python3
-import json, os, pathlib, sys
+import json, os, pathlib, plistlib, sys
 with (pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "xcodebuild-calls").open("a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 print("** BUILD SUCCEEDED **")
+# Like Xcode, leave the product with the expanded engine revision that build.sh asserts (unless a test staged its own).
+args = sys.argv[1:]
+if args[0] == "build":
+    option = lambda name: args[args.index(name) + 1]
+    suffix = "iphonesimulator" if option("-destination").endswith("iOS Simulator") else "iphoneos"
+    info = pathlib.Path(option("-derivedDataPath")) / "Build/Products" / f"{option('-configuration')}-{suffix}" / "WGEX.app/Info.plist"
+    if not info.exists():
+        info.parent.mkdir(parents=True, exist_ok=True)
+        info.write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
 ''')
+        (self.bin / "python3").symlink_to(sys.executable)  # the pin verifier needs tomllib; /usr/bin/python3 may predate it
         self.stub("codesign", self.CODESIGN)
         self.stub("xcrun", self.XCRUN)
         self.control({})
@@ -7673,7 +7830,11 @@ print("** BUILD SUCCEEDED **")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         (call,) = self.calls("xcodebuild-calls")
         self.assertIn("generic/platform=iOS Simulator", call)
-        self.assertEqual([word for word in call if "=" in word and not word.startswith("generic/")], [])
+        # Inside an outer sandbox lib.sh adds the nested-sandbox flags (a probe of the caller's environment); they are no
+        # signing or build setting, so the assertion is about everything else.
+        sandbox = ("-IDEPackageSupportDisableManifestSandbox=YES", "-IDEPackageSupportDisablePluginExecutionSandbox=YES",
+                   "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "ENABLE_USER_SCRIPT_SANDBOXING=NO")
+        self.assertEqual([word for word in call if "=" in word and not word.startswith("generic/") and word not in sandbox], [])
         self.assertNotIn("-allowProvisioningUpdates", call)
 
     def test_device_build_refusals_build_nothing(self):
@@ -7993,5 +8154,48 @@ def base64_encode(value):
     return base64.b64encode(value).decode()
 
 
+def test_ids(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from test_ids(item)
+        else:
+            yield item.id()
+
+
+def run_sharded(jobs, names):
+    """`--jobs N`: the selected tests (every test without names) are dealt round-robin to N child runs of this file, each in its
+    own process with its own scratch directories; their reports are printed in shard order and the status is the worst one.
+    Every test builds a private tree under TMPDIR and nothing shares a fixed path, so the shards are independent. The default
+    stays one process, in definition order."""
+    loader = unittest.TestLoader()
+    suite = loader.loadTestsFromNames(names, sys.modules["__main__"]) if names else loader.loadTestsFromModule(sys.modules["__main__"])
+    ids = [name.replace("__main__.", "", 1) for name in test_ids(suite)]
+    shards = [ids[index::jobs] for index in range(min(jobs, len(ids)))]
+    with tempfile.TemporaryDirectory(prefix="tooling-selftest-shards-", dir=os.environ.get("TMPDIR")) as scratch:
+        children = []
+        for number, shard in enumerate(shards):
+            report = open(Path(scratch) / f"shard-{number}.log", "w")
+            children.append((report, subprocess.Popen([sys.executable, "-I", "-B", str(Path(__file__).resolve()), *shard],
+                                                      stdout=report, stderr=subprocess.STDOUT, env=os.environ)))
+        statuses = [child.wait() for _, child in children]
+        ran = 0
+        for number, (report, _) in enumerate(children):
+            report.close()
+            text = (Path(scratch) / f"shard-{number}.log").read_text()
+            print(f"===== shard {number + 1}/{len(shards)} ({len(shards[number])} tests, exit {statuses[number]})")
+            print(text, end="" if text.endswith("\n") else "\n")
+            counted = re.search(r"^Ran (\d+) tests? in", text, re.M)
+            ran += int(counted.group(1)) if counted else 0
+    ok = all(status == 0 for status in statuses) and ran == len(ids)
+    print(f"tooling-selftest: {len(shards)} shards ran {ran} of {len(ids)} tests: {'OK' if ok else 'FAILED'}")
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    arguments = sys.argv[1:]
+    if arguments[:1] == ["--jobs"] and len(arguments) > 1 and arguments[1].isdecimal() and 1 <= int(arguments[1]) <= 8:
+        sys.exit(run_sharded(int(arguments[1]), arguments[2:]) if int(arguments[1]) > 1 else unittest.main(
+            argv=[sys.argv[0], *arguments[2:]], verbosity=2))
+    if any(argument.startswith("--jobs") for argument in arguments):
+        sys.exit("usage: run.py [--jobs 1..8] [test names...]")
     unittest.main(verbosity=2)

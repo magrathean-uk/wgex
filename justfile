@@ -16,6 +16,10 @@ doctor *args:
 lint:
     bash Tools/lint/lint.sh
 
+# Same linters over tracked files plus untracked, non-ignored ones; reads, never writes, the index
+lint-new:
+    bash Tools/lint/lint.sh --include-untracked
+
 # Package dependency table and Release testing-import check [M1-15]
 check-package-deps:
     bash Tools/lint/check-package-deps.sh
@@ -24,9 +28,9 @@ check-package-deps:
 lint-selftest:
     bash Tools/lint/run-selftests.sh
 
-# Tooling regression tests [M1-13]
-tooling-selftest:
-    python3 -I -B Config/Scripts/tests/run.py
+# Tooling regression tests [M1-13]; `just tooling-selftest --jobs 4` deals the tests to 4 processes, or name a class or test
+tooling-selftest *args:
+    python3 -I -B Config/Scripts/tests/run.py {{args}}
 
 # Index every new file only in a disposable TMPDIR copy; prove the complete lint gate [M1-13]
 staged-tree-proof:

@@ -25,7 +25,8 @@ pre-commit gitleaks python@3.15 ripgrep`) and the Go tools at the pinned module 
 
 ```sh
 just doctor        # minimum versions; newer is fine, older/missing fails
-just lint          # every linter on the tree
+just lint          # every linter on the tree (tracked files only)
+just lint-new      # the same linters over tracked files plus untracked, non-ignored ones; never writes the index
 just lint-selftest # proves each linter rejects its fixture in Tools/lint/tests/
 just bootstrap     # doctor, engine, engine-test, gen; first checkout
 just check         # fast gate: doctor, lint, macOS matrix, debug build, unit/race tests
@@ -37,6 +38,21 @@ just testpeer -- --help   # the userspace WireGuard test peer (Tools/testpeer)
 
 `just doctor --redact` masks device identifiers, certificate holder names and
 the home directory, for pasting into evidence files.
+
+## Before you hand work in
+
+Run these on your change and name what ran, with its result, in the pull request:
+
+- `just lint-new` if you added a file you have not staged (or `just lint` once everything is staged). `just lint` reads only
+  the Git index and tracked files, so an unstaged new Swift or shell file is never linted by it and can still look clean.
+  `just lint-new` runs the same linters with the same configuration over tracked files plus untracked files that
+  `.gitignore` does not ignore. It only reads the index, so it works where you cannot stage (a sandboxed shell or an
+  automated worker). It is not the complete gate: `just staged-tree-proof` is, and is slower.
+- `just docs-check` when you touched documentation.
+- The package tests for the package you changed (`just test <Package>`; `just test WGEXCore` for the core).
+- `just tooling-selftest` when `Config/Scripts`, the `justfile` or any shell script changed. It takes about 12 minutes; run
+  one class or test while iterating (`python3 -I -B Config/Scripts/tests/run.py IOSDeviceBuildTests`), the whole suite before
+  you hand in.
 
 ## Prerequisites and order
 
@@ -217,8 +233,9 @@ marker in both the app and daemon. These checks inspect binaries without
 launching them.
 
 `just lint` scans the Git index and tracked working files, including new staged
-files. Stage new files for the normal gate; use explicit paths and self-tests
-while preparing a change. `WGEX_OFFLINE=1` explicitly skips the advisory database
+files. Stage new files for the normal gate, or run `just lint-new` (`lint.sh --include-untracked`) to lint them
+unstaged: it adds the untracked files that `.gitignore` does not ignore and never writes the index. Use explicit
+paths and self-tests while preparing a change. `WGEX_OFFLINE=1` explicitly skips the advisory database
 check with one line; otherwise an unavailable database fails lint. `docs/` is the tracked
 source of the public docs; edit it directly. `just docs-check` fails closed on a
 missing or empty source, a cited repository path that does not exist and a
