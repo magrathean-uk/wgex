@@ -87,6 +87,7 @@ private struct WgQuickParser {
     private var allowedCount = 0
     private var literalMarkers = Set<String>()
     private var exclusionFields: [Field] = []
+    private var unreadableComment = false
 
     init(raw: UnsafeRawBufferPointer, limits: ParseLimits) {
         self.raw = raw; self.limits = limits
@@ -99,7 +100,7 @@ private struct WgQuickParser {
             .contains(where: { $0.properties.generalCategory == .control || $0.properties.generalCategory == .format })
         else { throw failure(.controlCharacter) }
         guard !PublicFieldSafety.containsKey(name.utf8) else { throw publicFieldFailure() }
-        try ConfigurationUTF8.validate(raw)
+        unreadableComment = try ConfigurationUTF8.validate(raw)
         literalMarkers = SecretPlaceholder.candidates(in: raw)
         try scan()
         guard let interface else { throw failure(.invalidKey) }
@@ -123,9 +124,7 @@ private struct WgQuickParser {
             }
             profile.peers.append(parsed)
         }
-        if let mtu = profile.interface.mtu, !(1280 ... 1500).contains(mtu) {
-            diagnostics.append(ConfigDiagnostic(severity: .error, code: .invalidMTU, line: interface.fields["mtu"]?.line))
-        }
+        applyImportDefaults(to: &profile)
         guard !diagnostics.contains(where: { $0.severity == .error }) else { throw ConfigParseError.diagnostics(diagnostics) }
         if !sawDNS {
             diagnostics.append(ConfigDiagnostic(severity: .warning, code: .missingDNS, line: interface.line))
@@ -135,6 +134,17 @@ private struct WgQuickParser {
         let review = profile.validate()
         let secrets = try ParsedSecrets(bytes: consume storage, references: references)
         return ParsedConfiguration(profile: profile, diagnostics: diagnostics + review, secrets: consume secrets, original: original)
+    }
+
+    /// What the file does not say but the import settles without asking: an IPv4-only full tunnel blocks IPv6 outside the tunnel
+    /// (owner decision 6a; the person may choose otherwise), and a comment that was not text is noted once.
+    private mutating func applyImportDefaults(to profile: inout TunnelProfile) {
+        if profile.isIPv4OnlyFullTunnel, !profile.interface.addresses.contains(where: \.isIPv6) {
+            profile.protection.ipv6Policy = .blockOutside
+        }
+        if unreadableComment {
+            diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unreadableComment))
+        }
     }
 
     private func publicFieldFailure(line: Int? = nil) -> ConfigParseError {
@@ -171,10 +181,11 @@ private struct WgQuickParser {
                 guard end < raw.count else { throw failure(.controlCharacter, line: line) }
                 contentEnd -= 1
             }
-            if index(of: 13, in: start ..< contentEnd) != nil {
+            let comment = index(of: 35, in: start ..< contentEnd) ?? contentEnd
+            // A carriage return inside a comment is only a character of the comment.
+            if index(of: 13, in: start ..< comment) != nil {
                 throw failure(.controlCharacter, line: line)
             }
-            let comment = index(of: 35, in: start ..< contentEnd) ?? contentEnd
             let range = trim(start ..< comment)
             if !range.isEmpty {
                 try scanLine(range, contentEnd: contentEnd, line: line)
@@ -368,7 +379,7 @@ private extension WgQuickParser {
         }
     }
 
-    private func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
+    private mutating func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
         for field in section.lists["address"] ?? [] {
             profile.interface.addresses += try ranges(field)
         }
@@ -376,7 +387,14 @@ private extension WgQuickParser {
             profile.interface.listenPort = try number(field, code: .invalidPort)
         }
         if let field = section.fields["mtu"] {
-            profile.interface.mtu = try number(field, code: .invalidMTU)
+            // Any number is imported; what the tunnel cannot apply is replaced and said so, the original text stays (TunnelMTU).
+            guard let resolution = TunnelMTU.resolve(
+                text: text(field.range), hasIPv6Address: profile.interface.addresses.contains(where: \.isIPv6),
+            ) else { throw failure(.invalidMTU, line: field.line) }
+            profile.interface.mtu = resolution.value
+            if resolution.isAdjusted, let note = TunnelMTU.warning(resolution, line: field.line) {
+                diagnostics.append(note)
+            }
         }
         for field in section.lists["dns"] ?? [] {
             let values = items(field)
@@ -438,6 +456,8 @@ private extension WgQuickParser {
         guard current == 0, let equals = raw[content].firstIndex(of: 61),
               text(trim(content.lowerBound ..< equals)).lowercased() == key else { return }
         let valueRange = trim(equals + 1 ..< content.upperBound)
+        // The directive is a setting, not prose: its value is read as UTF-8 text like any other value.
+        guard ConfigurationUTF8.isUTF8(raw, valueRange) else { throw failure(.notUTF8Text, line: line) }
         if PublicFieldSafety.containsKey(raw[valueRange]) {
             throw publicFieldFailure(line: line)
         }

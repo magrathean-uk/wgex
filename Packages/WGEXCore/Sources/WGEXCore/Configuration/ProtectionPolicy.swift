@@ -99,8 +99,8 @@ public extension TunnelProfile {
 
     /// IPv6 handling while connected (owner decision 20 Dec 2026): a full IPv4-only tunnel blocks IPv6 outside the tunnel,
     /// kill switch on or off. Only an explicit `.allowOutside` keeps IPv6 flowing. Any other profile keeps its stored policy.
-    /// Validation still asks a profile with no IPv6 address to choose (`ipv6PolicyRequired`); a profile that has one reaches
-    /// this remap with the stored `.tunnel`.
+    /// The parser stores `.blockOutside` for such a file, and validation says so in one line (`ipv6BlockedIPv4Only`) instead of
+    /// asking; a profile made in the editor reaches this remap with the stored `.tunnel`.
     var effectiveIPv6Policy: IPv6Policy {
         guard isIPv4OnlyFullTunnel, protection.ipv6Policy == .tunnel else { return protection.ipv6Policy }
         return .blockOutside

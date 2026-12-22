@@ -53,7 +53,7 @@ public enum ImportRules {
         // parser's findings about what is missing: they are recomputed for what this platform may store.
         let inUse = Set(existing.filter { $0.id != target }.map(\.interface.publicKey))
         let drafts = admitsDrafts && existing.first(where: { $0.id == target })?.isComplete != true
-        let recomputed: Set<ConfigDiagnostic.Code> = [.ipv6PolicyRequired, .noAllowedIPs]
+        let recomputed: Set<ConfigDiagnostic.Code> = [.ipv6PolicyRequired, .ipv6BlockedIPv4Only, .noAllowedIPs]
         let carried = sourceDiagnostics.filter { issue in
             !recomputed.contains(issue.code) && !(drafts && (issue.code == .noAddresses || issue.code == .noPeers))
         }

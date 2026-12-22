@@ -23,10 +23,10 @@ private struct OfficialExportFixtureTests {
         var count = 0
         try ZipArchiveReader.scan(Self.fixture()) { name, bytes in
             let parsed = try parseWgQuick(&bytes, name: name)
-            // A v4-only full tunnel (an ordinary official-app export) needs the user's IPv6 choice at review time; that is
-            // the only error the fixtures may carry.
+            // A v4-only full tunnel (an ordinary official-app export) is not asked about IPv6: it blocks it and says so.
             let errors = parsed.diagnostics.filter { $0.severity == .error }.map(\.code)
-            #expect(errors == (name == "home-full" ? [.ipv6PolicyRequired] : []), "\(name): \(errors)")
+            #expect(errors.isEmpty, "\(name): \(errors)")
+            #expect(parsed.diagnostics.contains { $0.code == .ipv6BlockedIPv4Only } == (name == "home-full"))
             count += 1
         }
         #expect(count == 3)

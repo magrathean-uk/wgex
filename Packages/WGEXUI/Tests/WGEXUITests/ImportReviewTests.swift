@@ -5,14 +5,15 @@ import WGEXCore
 import WGEXUI
 
 private struct ImportReviewTests {
-    @Test(arguments: [["0.0.0.0/0"], ["0.0.0.0/1", "128.0.0.0/1"], ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"]])
-    func `full IPv4 import defaults to blocking IPv6 and confirms the selected policy`(_ routes: [String]) throws {
+    @Test(arguments: [["0.0.0.0/0"], ["0.0.0.0/1", "128.0.0.0/1"]])
+    func `full IPv4 import blocks IPv6 without asking, keeps the picker and confirms the selected policy`(_ routes: [String]) throws {
         var bytes = try EditorFixtures.bytes("single-peer-full-tunnel")
         let original = Array("AllowedIPs = 0.0.0.0/0".utf8)
         let start = try #require(bytes.indices.first { bytes[$0...].starts(with: original) })
         bytes.replaceSubrange(start ..< start + original.count, with: "AllowedIPs = \(routes.joined(separator: ", "))".utf8)
         let parsed = try parseWgQuick(&bytes, name: "Home")
-        #expect(parsed.diagnostics.contains { $0.code == .ipv6PolicyRequired })
+        #expect(parsed.diagnostics.contains { $0.code == .ipv6BlockedIPv4Only && $0.severity == .warning })
+        #expect(!parsed.diagnostics.contains { $0.severity == .error })
         let model = ImportReviewModel(parsed: consume parsed)
         #expect(model.showsIPv6PolicyChoice)
         #expect(model.ipv6Policy == .blockOutside)
@@ -25,6 +26,17 @@ private struct ImportReviewTests {
         #expect(model.canImport)
         #expect(model.confirm { profile, _ in confirmedPolicy = profile.protection.ipv6Policy })
         #expect(confirmedPolicy == .allowOutside)
+    }
+
+    @Test
+    func `a tunnel that already routes IPv6 into itself gets no IPv6 line and no picker`() throws {
+        var bytes = try EditorFixtures.bytes("single-peer-full-tunnel")
+        let original = Array("AllowedIPs = 0.0.0.0/0".utf8)
+        let start = try #require(bytes.indices.first { bytes[$0...].starts(with: original) })
+        bytes.replaceSubrange(start ..< start + original.count, with: "AllowedIPs = 0.0.0.0/0, ::/0".utf8)
+        let model = try ImportReviewModel(parsed: parseWgQuick(&bytes, name: "Home"))
+        #expect(!model.showsIPv6PolicyChoice)
+        #expect(!model.warnings.contains { $0.code == .ipv6BlockedIPv4Only })
     }
 
     @Test

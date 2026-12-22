@@ -32,7 +32,7 @@ private struct ImportOddFilesTests {
     }
 
     enum NotUTF8: CaseIterable {
-        case utf16WithoutMark, utf16BigEndianWithoutMark, utf32WithMark, utf16CutShort, utf16LoneSurrogate, latin1
+        case utf16WithoutMark, utf16BigEndianWithoutMark, utf32WithMark, utf16CutShort, utf16LoneSurrogate
 
         func bytes() throws -> [UInt8] {
             let text = try ImportOddFilesTests.text("single-peer-full-tunnel")
@@ -50,7 +50,6 @@ private struct ImportOddFilesTests {
                     bigEndian: false,
                     mark: false,
                 )
-            case .latin1: return Array(("# na\u{EF}ve\n" + text).data(using: .isoLatin1) ?? Data())
             }
         }
     }
@@ -120,13 +119,17 @@ private struct ImportOddFilesTests {
         #expect(result.diagnostics.filter { $0.severity == .error }.isEmpty, "added as a new tunnel to finish")
     }
 
-    @Test(arguments: ["no-private-key", "not-a-config", "mtu-below-1280"])
-    func `a file with nothing to build a tunnel from, or an MTU the tunnels cannot use, is still refused`(file: String) throws {
-        let expected: ConfigDiagnostic.Code = switch file {
-        case "no-private-key": .invalidKey
-        case "not-a-config": .unknownKey
-        default: .invalidMTU
-        }
+    @Test
+    func `a file with an MTU below 1280 is imported as written with a warning`() throws {
+        let parsed = try parseWgQuick(CodecFixtures.conf("mtu-below-1280"))
+        #expect(parsed.profile.interface.mtu == 1000)
+        #expect(parsed.diagnostics.contains { $0.code == .unusualMTU && $0.severity == .warning })
+        #expect(!parsed.diagnostics.contains { $0.severity == .error })
+    }
+
+    @Test(arguments: ["no-private-key", "not-a-config"])
+    func `a file with nothing to build a tunnel from is still refused`(file: String) throws {
+        let expected: ConfigDiagnostic.Code = file == "no-private-key" ? .invalidKey : .unknownKey
         let bytes = try CodecFixtures.conf(file)
         do { _ = try parseWgQuick(bytes); Issue.record("Expected a refusal") }
         catch {

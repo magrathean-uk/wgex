@@ -54,8 +54,9 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
 
     public init(parsed: consuming ParsedConfiguration, existingProfiles: [TunnelProfile] = []) {
         name = parsed.profile.name; self.existingProfiles = existingProfiles
-        showsIPv6PolicyChoice = parsed.profile.validate().contains { $0.code == .ipv6PolicyRequired }
-        ipv6Policy = showsIPv6PolicyChoice ? .blockOutside : parsed.profile.protection.ipv6Policy
+        // The parser already chose to block IPv6 for an IPv4-only full tunnel; the picker stays for another choice.
+        showsIPv6PolicyChoice = parsed.profile.validate().contains { $0.code == .ipv6BlockedIPv4Only }
+        ipv6Policy = parsed.profile.protection.ipv6Policy
         sourceDiagnostics = parsed.diagnostics; self.parsed = ReviewedConfiguration(consume parsed)
     }
 

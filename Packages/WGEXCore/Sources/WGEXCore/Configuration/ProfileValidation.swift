@@ -63,10 +63,6 @@ private struct ProfileValidator {
         profile.peers.flatMap(\.allowedIPs)
     }
 
-    private var fullIPv4: Bool {
-        Self.coversIPv4Default(routes)
-    }
-
     init(profile: TunnelProfile, carrierActive: Bool, publicKeysInUse: Set<PublicKey>) {
         self.profile = profile; self.carrierActive = carrierActive; self.publicKeysInUse = publicKeysInUse
     }
@@ -126,11 +122,15 @@ private struct ProfileValidator {
             issue(.invalidPort)
         }
         let hasIPv6Address = profile.interface.addresses.contains(where: \.isIPv6)
-        if let mtu = profile.interface.mtu, !(1280 ... 1500).contains(mtu) {
-            issue(.invalidMTU)
+        // An MTU never blocks a tunnel: it is applied as written (and called unusual), or replaced by the nearest value the tunnel can use.
+        if let mtu = profile.interface.mtu,
+           let note = TunnelMTU.warning(TunnelMTU.resolve(written: UInt(mtu), hasIPv6Address: hasIPv6Address))
+        {
+            diagnostics.append(note)
         }
-        if fullIPv4, !hasIPv6Address, profile.protection.ipv6Policy == .tunnel {
-            issue(.ipv6PolicyRequired)
+        // Owner decision 6a: no question. A full IPv4-only tunnel blocks IPv6 outside it unless the person allows it.
+        if profile.isIPv4OnlyFullTunnel, !hasIPv6Address, profile.protection.ipv6Policy != .allowOutside {
+            issue(.ipv6BlockedIPv4Only, .warning, message: UserStrings.ipv6BlockedIPv4Only)
         }
         if publicKeysInUse.contains(profile.interface.publicKey) {
             issue(.keyInUseElsewhere, .warning)
@@ -282,20 +282,5 @@ private struct ProfileValidator {
 
     private static func hasControl(_ text: String) -> Bool {
         text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
-    }
-
-    private static func coversIPv4Default(_ ranges: [IPAddressRange]) -> Bool {
-        let intervals = ranges.compactMap(\.ipv4Bounds).sorted { $0.lowerBound < $1.lowerBound }
-        var next: UInt64 = 0
-        for interval in intervals {
-            if interval.lowerBound > next {
-                return false
-            }
-            next = max(next, interval.upperBound + 1)
-            if next == 1 << 32 {
-                return true
-            }
-        }
-        return false
     }
 }

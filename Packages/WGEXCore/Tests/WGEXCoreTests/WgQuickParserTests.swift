@@ -76,7 +76,7 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
         return mtu.map { ParserVector(
             field: "MTU",
             value: $0,
-            code: ["1280", "1420"].contains($0) ? nil : .invalidMTU,
+            code: ["-1", "+576", "5x"].contains($0) ? .invalidMTU : nil,
         ) } +
             ports.map { ParserVector(field: "ListenPort", value: $0, code: ["1", "51820", "65535"].contains($0) ? nil : .invalidPort) } +
             ports.map { ParserVector(
@@ -259,9 +259,11 @@ private struct WgQuickParserTests {
     }
 
     @Test(arguments: [[UInt8](arrayLiteral: 0xFF), [0xC0, 0x80], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80], [0xE2, 0x82], [0x80]])
-    func `invalid UTF8 is never repaired`(bytes: [UInt8]) {
-        var input = bytes
-        #expect(throws: ConfigParseError.invalidUTF8) { _ = try parseWgQuick(&input) }
+    func `invalid UTF8 in a key or value is never repaired and names its line`(bytes: [UInt8]) {
+        var input = Array("# first line\n".utf8) + bytes + Array("\n".utf8)
+        #expect(throws: ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .notUTF8Text, line: 2)])) {
+            _ = try parseWgQuick(&input)
+        }
         #expect(input.allSatisfy { $0 == 0 })
     }
 
@@ -275,18 +277,6 @@ private struct WgQuickParserTests {
             text = "\u{FEFF}" + text
         }
         _ = try parseWgQuick(Array(text.utf8))
-    }
-
-    @Test(arguments: [1279, 1280, 1500, 1501])
-    func `IPv6 enforces minimum MTU`(mtu: Int) throws {
-        let text = try CodecFixtures.minimal(interface: "MTU=\(mtu)").replacingOccurrences(of: "10.77.0.2/32", with: "fd77::2/128")
-        if (1280 ... 1500).contains(mtu) {
-            _ = try parseWgQuick(Array(text.utf8))
-        } else {
-            do { _ = try parseWgQuick(Array(text.utf8)); Issue.record("Expected MTU rejection") }
-            catch let ConfigParseError
-                .diagnostics(diagnostics) { #expect(diagnostics.first { $0.severity == .error }?.code == .invalidMTU) }
-        }
     }
 
     @Test
