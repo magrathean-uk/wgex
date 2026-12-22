@@ -204,6 +204,8 @@
             let profile = try #require(rig.app.shell.profiles.first)
             let before = try await ExportModel(profile: profile, secrets: rig.app.storedSecrets(profile))
             #expect(before.unusedLinesNotice == ExportCopy.unusedLinesKept(2)) // FwMark and SaveConfig
+            // The tunnel page shows the same note before any key is read.
+            #expect(ExportModel.notices(for: [profile]) == [ExportCopy.unusedLinesKept(2)])
             // Edit as Text shows neither line; saving the text drops them from what is kept and exported.
             let editor = try await ProfileEditorModel(profile: profile, secrets: rig.app.storedSecrets(profile))
             var shown = try editor.configurationTextForEditing()

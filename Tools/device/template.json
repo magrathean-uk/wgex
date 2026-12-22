@@ -5,7 +5,8 @@
     "A": "Install and first run",
     "B": "Getting tunnels in",
     "C": "Running a tunnel",
-    "D": "Logs and removal"
+    "D": "Interrupted saves and a locked store",
+    "E": "Logs and removal"
   },
   "steps": [
     {"id": "A1", "title": "Install the development build", "needs": [], "look": "The app opens and the icon is the WGEX icon."},
@@ -18,8 +19,8 @@
     {"id": "B5", "title": "Paste Configuration", "needs": [], "look": "Pasted text opens the review."},
     {"id": "B6", "title": "Create a tunnel from scratch", "needs": ["wireguard-server"], "look": "Keypair is generated, the private key is never shown, the tunnel saves."},
     {"id": "B7", "title": "Export all tunnels and import the archive", "needs": [], "look": "The zip is saved to Files and re-imports."},
-    {"id": "B8", "title": "Export one tunnel", "needs": [], "after": "per-tunnel export lands", "look": "Not in this build."},
-    {"id": "B9", "title": "Show a tunnel as a QR code", "needs": ["second-device"], "after": "QR display lands", "look": "Not in this build."},
+    {"id": "B8", "title": "Export one tunnel", "needs": [], "look": "The .conf is saved to Files, re-imports as a copy, and the page says what the file leaves out or keeps."},
+    {"id": "B9", "title": "Show a tunnel as a QR code", "needs": ["second-device"], "look": "The code shows only after the keys warning, the second device scans it to a review, and the code is gone when the app leaves the foreground."},
     {"id": "C1", "title": "Start, traffic and handshake", "needs": ["wireguard-server"], "look": "Active; handshake age resets; data totals rise."},
     {"id": "C2", "title": "Stop from the app", "needs": ["wireguard-server"], "look": "Inactive; VPN indicator gone; connectivity normal."},
     {"id": "C3", "title": "Start and stop from the Settings app", "needs": ["wireguard-server"], "look": "WGEX follows Settings both ways."},
@@ -31,8 +32,16 @@
     {"id": "C9", "title": "Force all traffic (kill switch)", "needs": ["wireguard-server", "second-device"], "look": "Nothing leaves outside the tunnel; local network follows its switch; connectivity returns after stop."},
     {"id": "C10", "title": "Extension termination and restart", "needs": ["wireguard-server"], "look": "On-demand restarts it; otherwise never shown as Active."},
     {"id": "C11", "title": "Device restart", "needs": ["wireguard-server"], "look": "No stale Active; connectivity normal."},
-    {"id": "D1", "title": "Log view and export", "needs": [], "look": "Newest at the bottom; saved file matches the tab; no key in it."},
-    {"id": "D2", "title": "Delete a tunnel", "needs": ["wireguard-server"], "look": "Deactivated, gone from the list and from iOS Settings; connectivity normal."},
-    {"id": "D3", "title": "Delete the app", "needs": [], "look": "No VPN configuration left in Settings; connectivity normal."}
+    {"id": "D1", "title": "Terminate after each save point of a new tunnel, reopen twice", "needs": ["debug-launch"], "look": "After every kill the list, iOS Settings > VPN and the tunnel page agree on one tunnel (or none, and no stray configuration); a second reopen changes nothing."},
+    {"id": "D2", "title": "Terminate after each save point of an edit, reopen twice", "needs": ["debug-launch"], "look": "The tunnel shows either the old or the new values on both reopens, never a mix, never twice; other tunnels are untouched."},
+    {"id": "D3", "title": "Terminate during a deletion, reopen twice", "needs": ["debug-launch"], "look": "The deletion finishes or is retried; the tunnel is not listed and has no configuration in iOS Settings after the second reopen."},
+    {"id": "D4", "title": "Duplicate edit", "needs": ["wireguard-server"], "look": "One tunnel with the latest values, one VPN configuration, and no second save running on top of the first."},
+    {"id": "D5", "title": "Cancel a save", "needs": [], "look": "Cancelling at the iOS permission prompt leaves no tunnel, no configuration and no stray key, and the same import works afterwards."},
+    {"id": "D6", "title": "Failed install", "needs": [], "look": "Refusing the VPN permission says the tunnel was not saved, leaves nothing behind, and a retry after allowing it saves once."},
+    {"id": "D7", "title": "Remove the active tunnel, terminate and reopen", "needs": ["wireguard-server", "debug-launch"], "look": "Retirement completes on reopen, no configuration is left in Settings > VPN, connectivity is normal, other tunnels survive."},
+    {"id": "D8", "title": "Locked store at launch", "needs": [], "look": "Saved tunnels are never replaced by the welcome pages; a locked screen says so and clears itself after unlock."},
+    {"id": "E1", "title": "Log view and export", "needs": [], "look": "Newest at the bottom; saved file matches the tab; no key in it."},
+    {"id": "E2", "title": "Delete a tunnel", "needs": ["wireguard-server"], "look": "Deactivated, gone from the list and from iOS Settings; connectivity normal."},
+    {"id": "E3", "title": "Delete the app", "needs": [], "look": "No VPN configuration left in Settings; connectivity normal."}
   ]
 }

@@ -75,6 +75,7 @@ private struct WGEXiOSUnitTests {
     func `feature flags round trip through settings`() async throws {
         let model = AppModel(arguments: ["-WGEXFakeBackend"], simulator: true)
         defer { try? FileManager.default.removeItem(at: model.container) }
+        await model.loadStoredState() // nothing is saved before the stored state has been read
         model.featureFlags.relayTransports = true
         await model.savePreferences()
         #expect(try await model.store.loadSettings().app.featureFlags.relayTransports)

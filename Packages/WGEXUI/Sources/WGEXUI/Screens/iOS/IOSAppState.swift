@@ -58,6 +58,8 @@
         func exportModel(for profile: TunnelProfile) async throws -> ExportModel
         /// The pinned wireguard-go revision used by the bundled provider.
         var engineVersion: String { get }
+        /// The bundled third-party notices, read once; nil when the build could not load them.
+        var acknowledgements: String? { get }
         func toggleConnection() async
         /// Turns one tunnel on or off; turning one on stops any other first (one VPN at a time on iOS).
         func setTunnel(_ id: UUID, on: Bool) async
@@ -95,6 +97,9 @@
         func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
         /// True until the stored tunnels and preferences have been read once; a returning user sees a loading state, not setup.
         var restorationPending: Bool { get }
+        /// True while the stored tunnels cannot be read (device locked, store denied). The list is then unknown, not empty,
+        /// so the shell shows a locked state and never first-run setup.
+        var storeLocked: Bool { get }
         /// The kill switch offered at the first tunnel added outside the migration; nil until the person has answered.
         var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
         /// The first-connect self-test while it runs; nil otherwise.
@@ -120,6 +125,8 @@
         }
 
         var restorationPending: Bool { false }
+        var storeLocked: Bool { false }
+        var acknowledgements: String? { nil }
         var firstTunnelOffer: IOSFirstTunnelOffer? {
             get { nil }
             set {}

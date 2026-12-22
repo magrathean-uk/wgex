@@ -106,12 +106,11 @@ answered() { python3 -I -c 'import json,sys; print(sum(s["result"] is not None f
 
 # A1 pass; A2 fail (the note is required, so an empty one is asked again); A3 pass; quit.
 expect "an interrupted sitting is saved and exits 3" 3 "Saved." -- rec "$WORK/r1" $'p\n\nf\n\nbroke\np\n\nq\n'
-[[ "$(answered "$WORK/r1/record-iphone.json")" == 5 ]] || fail "expected 3 answers plus the two steps that wait for features"
+[[ "$(answered "$WORK/r1/record-iphone.json")" == 3 ]] || fail "expected exactly the 3 answers given"
 grep -q '^> \*\*SYNTHETIC DATA ONLY' "$WORK/r1/record-iphone.md" || fail "the record does not say synthetic data at the top"
 grep -q '| A2 First launch | none | FAIL | broke |' "$WORK/r1/record-iphone.md" || fail "the failed step is not in the Markdown"
-grep -q 'B8 Export one tunnel | none | not available | after per-tunnel export lands' "$WORK/r1/record-iphone.md" ||
-  fail "a step waiting for a feature is not marked not available"
-echo "ok: answers, the required note, the waiting features and the synthetic-data notice are written"
+! grep -q '| not available |' "$WORK/r1/record-iphone.md" || fail "a shipped feature is marked as waiting"
+echo "ok: answers, the required note and the synthetic-data notice are written"
 
 # Resume: the next prompt is B1, and nothing answered is asked again.
 rec "$WORK/r1" $'p\n\nq\n' >"$WORK/resume.out" || true
@@ -152,9 +151,9 @@ expect "an iPhone record refuses an iPad's identifier" 1 "but the record is for 
   --udid 00008110-SYNTHETICUDID0001
 
 # Finished: every step answered gives exit 0 and counts every step.
-answers="$(python3 -I -c 'print("p\n\n" * 24, end="")')"
+answers="$(python3 -I -c 'print("p\n\n" * 34, end="")')"
 expect "a finished sitting exits 0" 0 "Complete." -- rec "$WORK/r6" "$answers"$'\n'
-grep -q 'Progress | 26 of 26 answered: 24 pass, 0 fail, 2 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
+grep -q 'Progress | 34 of 34 answered: 34 pass, 0 fail, 0 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
 echo "ok: a finished record counts every step"
 
 # --- the checklist document and the template list the same steps ---------------------------------------------------------

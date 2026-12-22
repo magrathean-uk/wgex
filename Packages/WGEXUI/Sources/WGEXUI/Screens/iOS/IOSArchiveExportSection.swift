@@ -71,6 +71,7 @@
                 }
             } footer: {
                 Text(ExportCopy.archiveNote)
+                ForEach(ExportModel.notices(for: model.profiles), id: \.self) { Text($0) }
             }
         }
     }

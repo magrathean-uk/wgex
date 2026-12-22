@@ -66,6 +66,14 @@ internal struct IOSAppComposition {
     #if DEBUG || WGEX_LAB_BUILD
         internal let scenario: FakeScenario?
     #endif
+    #if DEBUG
+        /// `-WGEXTerminateAfter <save point>` (DebugTermination.swift); nil without it. Not compiled into Release.
+        internal var crashPoint: ((MobileProfileRepository.SavePoint) throws -> Void)?
+    #else
+        internal var crashPoint: ((MobileProfileRepository.SavePoint) throws -> Void)? {
+            nil
+        }
+    #endif
 
     /// Fakes are used only when asked (`-WGEXFakeBackend`, or `WGEX_HOSTED_TESTS=1` for the hosted test host); every
     /// other launch composes the real Network Extension client and Keychain, on the simulator too.
@@ -74,6 +82,9 @@ internal struct IOSAppComposition {
             let fake = arguments.contains("-WGEXFakeBackend") || environment["WGEX_HOSTED_TESTS"] == "1"
         #else
             let fake = false
+        #endif
+        #if DEBUG
+            crashPoint = DebugTermination.hook(arguments: arguments)
         #endif
         let resolvedContainer = container ?? Self.defaultContainer(fake: fake, arguments: arguments)
         usesFakeBackend = fake
@@ -127,6 +138,13 @@ internal struct IOSAppComposition {
         #if DEBUG || WGEX_LAB_BUILD
             scenario = nil
         #endif
+    }
+
+    /// The journalled profile repository of the real path; nil for the fake backend.
+    internal func repository(store: ProfileStore) -> MobileProfileRepository? {
+        persistentKeychain.map {
+            MobileProfileRepository(container: container, store: store, keychain: $0, crashPoint: crashPoint)
+        }
     }
 
     private static func makeLogFile(container: URL) -> SharedLogFile {
