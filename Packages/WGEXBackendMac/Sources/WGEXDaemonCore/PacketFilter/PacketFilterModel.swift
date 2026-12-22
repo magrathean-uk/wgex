@@ -279,10 +279,11 @@ public struct PFContext: Sendable {
         underlay: PFInterface, tunnel: PFInterface? = nil, endpoints: [PFEndpoint] = [],
         resolvers: [PFAddress] = [], tunnelDNS: [PFAddress] = [], lanTunnelDNS: [PFAddress] = [],
         lanSubnets: [IPAddressRange] = [], tunnelRanges: [IPAddressRange] = [], useSystemDNS: Bool = false, consoleUID: UInt32,
-        scopedResolvers: [PFResolver] = [],
+        scopedResolvers: [PFResolver] = [], localSubnets: [IPAddressRange]? = nil,
     ) throws {
+        // A LAN DNS server is judged against the real subnets; `lanSubnets` may be narrowed to the gateway for the passes.
         guard lanSubnets.allSatisfy({ $0.networkPrefixLength > 0 }),
-              lanTunnelDNS.allSatisfy({ address in lanSubnets.contains { $0.contains(address.range) } })
+              lanTunnelDNS.allSatisfy({ address in (localSubnets ?? lanSubnets).contains { $0.contains(address.range) } })
         else { throw DaemonFailure.pfInvalidInput("LAN subnet") }
         self.underlay = underlay; self.tunnel = tunnel
         self.endpoints = Array(Set(endpoints)).sorted()

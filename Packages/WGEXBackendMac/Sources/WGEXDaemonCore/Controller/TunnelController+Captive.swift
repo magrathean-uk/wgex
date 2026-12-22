@@ -41,6 +41,8 @@ public extension TunnelController {
     }
 
     private func performOpenCaptive(seconds: Int, generation: Generation, extendOnly: Bool) async throws {
+        // Repeated inside the serial slot: a Lockdown that committed while this waited must find nothing withdrawn or journalled.
+        guard !lockdownInForce else { throw DaemonFailure(code: .captiveLockdown) }
         if let current = journal.snapshot().captiveWindow {
             let next = try CaptiveWindowModel.extend(
                 current, seconds: seconds, maximum: settings.captiveWindowSeconds, continuous: clock.now, wall: clock.wallNow,

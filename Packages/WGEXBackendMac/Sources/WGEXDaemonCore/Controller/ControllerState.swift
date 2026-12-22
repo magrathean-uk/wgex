@@ -21,6 +21,12 @@ internal struct EndpointRotationState {
     internal var retryTask: Task<Void, Never>?
 }
 
+/// The addresses of an excluded name's previous answer, kept excluded for one more refresh period after a different answer.
+package struct HeldExclusionAnswer {
+    package var addresses: [IPAddressRange]
+    package var until: Duration
+}
+
 /// The intended tunnel's exclusions (DEC-087): literal ranges and the addresses its host names last resolved to; never
 /// encoded into the resource journal (the routes it shaped are). A restarted daemon passes none until the next start.
 package struct ExclusionResolutionState {
@@ -39,6 +45,12 @@ package struct ExclusionResolutionState {
     package var tunnelLookupAt: Duration?
     /// A tunnel-DNS profile only: when the last lookup through the tunnel ran, which bounds how often a network change may ask.
     package var lastTunnelLookup: Duration?
+    /// The addresses each name's last lookup answered (after the usual filters), without the ones still held.
+    package var fresh: [String: [IPAddressRange]] = [:]
+    /// Addresses of a previous answer that stay excluded until `until` (one more refresh period), per name.
+    package var held: [String: HeldExclusionAnswer] = [:]
+    /// The next lookup follows a reconnect or a network change: the old answers may belong to another network, so none is held.
+    package var noGrace = false
 
     /// Literal and resolved ranges, canonical and sorted.
     package var ranges: [IPAddressRange] {

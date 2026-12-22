@@ -122,7 +122,7 @@ extension TunnelController {
             {
                 try await undo(old.generation); try check(generation)
             }
-            clearPolicyFailure()
+            clearPolicyFailure(earlierPass: true)
             transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
             try await checkpoint(.validateSecrets, generation: generation)
             try ProfileRegistry.validate(registration)

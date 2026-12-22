@@ -41,7 +41,7 @@ internal extension PolicyEnforcer {
                 try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
                 // The flush is done for these interfaces: the next entry into blocking need not repeat it.
                 blockingInterfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
-                blockingUnderlayIdentity = underlayIdentity
+                blockingUnderlayIdentity = underlayIdentity; pendingFlushDone = true
                 try await killPendingSourceStates()
             } catch { errors.append(error) }
         }

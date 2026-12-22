@@ -25,7 +25,7 @@ package enum PFPolicyModel {
         let allowOutsideIPv4 = profile != nil && !IPAddressRange.merged(allowedIPs.filter { !$0.isIPv6 }).contains(.allIPv4)
         let portNAT = PFPortNAT(addresses: profile?.interface.addresses ?? [], router: modifiers.underlay.ipv4Router)
         let lanDNS = dns.filter { address in
-            !ranges.contains { $0.contains(address.range) } && modifiers.underlay.lanSubnets.contains { $0.contains(address.range) }
+            !ranges.contains { $0.contains(address.range) } && modifiers.underlay.localSubnets.contains { $0.contains(address.range) }
         }
         // DNS-free means no DNS server (dnsfree review Medium 5): a `DNS =` line with search domains only installs no DNS
         // configuration (TunnelController.networkDNS), so the system resolver answers and the exception applies alike.
@@ -35,6 +35,7 @@ package enum PFPolicyModel {
             tunnelDNS: dns.filter { !lanDNS.contains($0) }, lanTunnelDNS: lanDNS,
             lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile != nil && dns.isEmpty,
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
+            localSubnets: modifiers.underlay.localSubnets,
         )
         return try (nextContext, PFModifiers(
             // A kill switch blocks the local network (owner decision 20 Dec 2026): the global setting is no longer read.
@@ -89,6 +90,7 @@ package enum PFPolicyModel {
             tunnelRanges: context.tunnelRanges,
             useSystemDNS: context.useSystemDNS,
             consoleUID: context.consoleUID, scopedResolvers: phase == .connecting ? [] : context.scopedResolvers,
+            localSubnets: context.lanTunnelDNS.map(\.range),
         )
         return (phase, PFModifiers(
             allowLAN: modifiers.allowLAN, captiveWindow: captive,

@@ -61,7 +61,12 @@ public extension TunnelController {
         if restored, let due = maintenanceState.retryAt {
             maintenanceState.retryAttempt = 0; maintenanceState.retryAt = min(due, clock.now)
         }
-        guard event.snapshot != underlay || event.mtu != appliedUnderlayMTU || event.satisfied != appliedPathSatisfied else { return false }
+        // The list of interface addresses alone is no path change (an IPv6 temporary address comes and goes): it is recorded for
+        // the kill by source and nothing else runs, so excluded connections are not reset by a rule set reload.
+        guard !event.snapshot.samePath(as: underlay) || event.mtu != appliedUnderlayMTU || event.satisfied != appliedPathSatisfied else {
+            underlay = event.snapshot
+            return false
+        }
         // The addresses and the IPv6 router matter only to the port translation (M08-T19 R1, M08-T20): without listed
         // ports a change of only these is recorded and nothing else runs, as before they joined the snapshot. Recording
         // it keeps the ledger's comparison true for a later start with listed ports (R2 rule 4). M08-T19d: the observation

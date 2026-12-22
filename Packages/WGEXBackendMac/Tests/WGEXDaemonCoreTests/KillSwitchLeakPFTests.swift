@@ -52,6 +52,23 @@ private struct KillSwitchLeakPFTests {
         }
     }
 
+    /// The same, for the rules that move to a separate IPv6 interface: the copy keeps the state bound to its own interface.
+    @Test(arguments: PFPhase.allCases)
+    func `every stateful pass on a separate IPv6 interface binds its state to that interface`(phase: PFPhase) throws {
+        let ipv6 = try PFInterface("en1")
+        let rules = try PacketFilterRenderer.rules(
+            phase: phase, modifiers: PFModifiers(ipv6Policy: .allowOutside, ipv6Underlay: ipv6, allowOutsideIPv4: true),
+            context: Self.context(),
+        )
+        let onIPv6 = rules.filter { $0.interface == ipv6 && $0.keepState }
+        for rule in onIPv6 {
+            #expect(rule.ifBound, "floating state on the IPv6 interface: \(rule)")
+        }
+        if phase == .connected {
+            #expect(!onIPv6.isEmpty, "the connected rules pass IPv6 outside on its own interface")
+        }
+    }
+
     /// What the window's passes allowed ends with the window, whichever way it ends and whatever the rules become: the
     /// interface flush for the bound states and a kill by source for everything the physical addresses sourced.
     @Test(arguments: [
@@ -94,6 +111,28 @@ private struct KillSwitchLeakPFTests {
         let kills = calls.filter(isKill).count
         try await enforcer.apply(.error)
         #expect(await system.calls.filter(isKill).count == kills)
+    }
+
+    /// With no interface address known (the first load before the underlay, a network that is down) nothing could be killed by
+    /// source: the kill stays pending, with "unknown before", and runs on the first load that knows the addresses.
+    @Test
+    func `a kill by source with no address to name stays pending until the addresses are known`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(system)
+        try await enforcer.setModifiers(.init(
+            allowLAN: false, captiveWindow: nil, consoleUID: 501,
+            underlay: .init(v4: 4, v6: nil, resolvers: [], interfaceNames: ["en0"]),
+        ))
+        try await enforcer.apply(.error)
+        #expect(await system.calls.filter { $0.first == "-k" }.isEmpty, "no address, no kill")
+        #expect(await enforcer.sourceKillPending)
+        try await configure(enforcer)
+        try await enforcer.apply(.error)
+        let calls = await system.calls
+        for address in Self.addresses {
+            #expect(calls.contains(["-k", address]), "no kill of the states sourced from \(address)")
+        }
+        #expect(await !enforcer.sourceKillPending)
     }
 
     @Test
@@ -158,8 +197,11 @@ private struct KillSwitchLeakPFTests {
         let system = PFScriptedSystem(journal: PFMemoryJournal())
         let enforcer = try make(system)
         await system.setEarlierMainRule(early)
-        await #expect(throws: DaemonFailure(code: .pfEarlierPass)) { try await enforcer.apply(.lockdown) }
+        // The rules are loaded all the same: the check decides only what is claimed.
+        try await enforcer.apply(.lockdown)
+        #expect(await system.loaded.contains("block drop"))
         #expect(await enforcer.verificationStatus == .unknown)
+        #expect(await enforcer.earlierPassRule())
     }
 
     @Test

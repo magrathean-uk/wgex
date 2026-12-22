@@ -57,6 +57,10 @@ package extension TunnelController {
         if startup.secureInstallRegressed {
             snapshot.protection = .unknown
         }
+        // Another program's rule ahead of WGEX's anchor (308): nothing is claimed in force while it stands.
+        if protectionFailureReason == Self.earlierPassMessage, snapshot.protection != .unprotected {
+            snapshot.protection = .unknown
+        }
         if snapshot.onDemand != nil {
             snapshot.onDemand?.activated = intended?.startedOnDemand == true
         }
@@ -72,12 +76,23 @@ package extension TunnelController {
         }
     }
 
+    /// Another program's rule ahead of WGEX's anchor changes what is claimed, never what was just loaded or released.
+    private func verifyUnlessEarlierPass(_ policy: PacketFilterPolicy) async throws -> Bool {
+        if policy != .disconnected, await ports.policy.earlierPassRule() { return true }
+        if policy != .disconnected, await ports.policy.verification() != Self.expectedVerification(policy) {
+            try await ports.policy.verifyEvaluation()
+        }
+        guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
+        return false
+    }
+
     func applyPolicy(_ policy: PacketFilterPolicy, generation: Generation, recovery: Bool = false) async throws {
         guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
         if !recovery {
             try check(generation)
         }
         let document = journal.snapshot()
+        var earlierPass = false
         do {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: Self.isCaptive(policy) ? document.captiveWindow : nil,
@@ -89,10 +104,7 @@ package extension TunnelController {
             try journal.mutate(generation: recovery ? nil : generation) { $0.pfPolicy = policy }
             try await ports.policy.apply(policy)
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
-            if policy != .disconnected, await ports.policy.verification() != Self.expectedVerification(policy) {
-                try await ports.policy.verifyEvaluation()
-            }
-            guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
+            earlierPass = try await verifyUnlessEarlierPass(policy)
             if case let .connected(tunnel, _) = policy {
                 // A custom pf.conf without the nat-anchor keeps listed ports bound-only; the existing note names them.
                 snapshot.unsupportedExclusionPorts = await ports.policy.portTranslationUnavailable()
@@ -109,11 +121,38 @@ package extension TunnelController {
             recordApplyFailure(error, policy: policy)
             throw Self.policyFailure(error)
         }
-        clearPolicyFailure()
+        if earlierPass {
+            recordEarlierPass()
+        } else {
+            clearPolicyFailure(earlierPass: true)
+        }
         if !recovery {
             try check(generation)
         }
-        recordPolicyVerification()
+        if !earlierPass {
+            recordPolicyVerification()
+        }
+    }
+
+    /// The reason 308 stands: protection is unknown and says why, and nothing else clears it but a clean run of the check.
+    func recordEarlierPass() {
+        setPolicyFailure(DaemonFailure(code: .pfEarlierPass))
+        snapshot.protection = .unknown
+        publish()
+    }
+
+    /// The protection the policy port measured, as the status words it.
+    func publishMeasuredProtection() async {
+        switch await ports.policy.verification() {
+        case .protected: snapshot.protection = honest(.protected)
+        case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
+        case .captiveWindow:
+            if let window = journal.snapshot().captiveWindow {
+                snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
+            }
+        default: snapshot.protection = .unknown
+        }
+        publish()
     }
 
     private func recordApplyFailure(_ error: any Error, policy: PacketFilterPolicy) {
@@ -184,6 +223,14 @@ package extension TunnelController {
             try await ports.policy.verifyEvaluation()
             guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
             recordPolicyVerification()
+            if protectionFailureReason == Self.earlierPassMessage {
+                // The check ran and found nothing: the rule is gone.
+                clearPolicyFailure(earlierPass: true)
+                await publishMeasuredProtection()
+            }
+        } catch let failure as DaemonFailure where failure.kind == .pfEarlierPass {
+            // The rules are in force; a repair cannot remove another program's rule.
+            recordEarlierPass()
         } catch {
             setPolicyFailure(error)
             snapshot.recoveryFailureReason = .blockingPolicyFailed
@@ -195,16 +242,7 @@ package extension TunnelController {
             try await applyGated(journal.snapshot().pfPolicy, generation: generation)
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
-            switch await ports.policy.verification() {
-            case .protected: snapshot.protection = honest(.protected)
-            case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
-            case .captiveWindow:
-                if let window = journal.snapshot().captiveWindow {
-                    snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
-                }
-            default: snapshot.protection = .unknown
-            }
-            publish()
+            await publishMeasuredProtection()
         }
     }
 
@@ -229,9 +267,12 @@ package extension TunnelController {
         if snapshot.protectionNote != .ipv6Unavailable {
             snapshot.protectionNote = (error as? DaemonFailure)?.kind == .pfCanaryFailed ? .canaryFailed : .verificationFailed
         }
-        if protectionFailureReason == nil || isPolicyFailureReason(protectionFailureReason) {
-            protectionFailureReason = (error as? DaemonFailure)?.kind == .pfEarlierPass
-                ? Self.earlierPassMessage : Self.policyFailureMessage
+        // The earlier-rule reason is kept until a clean check clears it: another failure does not replace it.
+        let earlier = (error as? DaemonFailure)?.kind == .pfEarlierPass
+        if protectionFailureReason == nil ||
+            (isPolicyFailureReason(protectionFailureReason) && (earlier || protectionFailureReason != Self.earlierPassMessage))
+        {
+            protectionFailureReason = earlier ? Self.earlierPassMessage : Self.policyFailureMessage
         }
     }
 
@@ -239,8 +280,10 @@ package extension TunnelController {
         reason == Self.policyFailureMessage || reason == Self.earlierPassMessage
     }
 
-    func clearPolicyFailure() {
-        if isPolicyFailureReason(protectionFailureReason) {
+    /// Clears a recorded policy failure. The earlier-rule reason (308) goes only with `earlierPass`: by a run of the check that
+    /// found nothing, or by a stop or a fresh start.
+    func clearPolicyFailure(earlierPass: Bool = false) {
+        if protectionFailureReason == Self.policyFailureMessage || (earlierPass && protectionFailureReason == Self.earlierPassMessage) {
             protectionFailureReason = nil
             if snapshot.protectionNote == .canaryFailed || snapshot.protectionNote == .verificationFailed {
                 snapshot.protectionNote = nil

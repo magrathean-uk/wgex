@@ -16,9 +16,11 @@ internal extension PolicyEnforcer {
 
     /// Called right before a load: passes the text adds may be installed even if the load later fails.
     func attemptStatefulPasses(_ text: String) {
+        let passes = Self.statefulPasses(text)
         if let committed = committedStatefulPasses {
-            committedStatefulPasses = committed.union(Self.statefulPasses(text))
+            committedStatefulPasses = committed.union(passes)
         }
+        latestStatefulPasses = latestStatefulPasses.map { $0.union(passes) }
     }
 
     /// Called once a text is committed. The rules got stricter when a stateful pass of the previous text is gone, and when
@@ -26,15 +28,25 @@ internal extension PolicyEnforcer {
     /// flow passed and made no state worth keeping): the kill is then pending until it has run.
     func commitStatefulPasses(_ text: String) {
         guard !text.isEmpty else {
-            committedStatefulPasses = nil
+            committedStatefulPasses = nil; latestStatefulPasses = nil
             return
         }
         let next = Self.statefulPasses(text)
+        // The interface flush is owed whenever the rules got stricter than the last load, whatever is known about addresses.
+        let stricter = latestStatefulPasses.map { !$0.isSubset(of: next) } ?? true
         if committedStatefulPasses.map({ !$0.isSubset(of: next) }) ?? true {
             sourceKillPending = true
             sourceKillAddresses.formUnion(underlayAddresses)
         }
-        committedStatefulPasses = next
+        if stricter { pendingFlushDone = false }
+        // While a kill is pending, what was loaded before stays unknown: it is known again only after a kill that named addresses.
+        latestStatefulPasses = next
+        committedStatefulPasses = sourceKillPending ? nil : next
+    }
+
+    /// A kill is pending and the addresses it needs are known: it can run now.
+    var sourceKillRunnable: Bool {
+        sourceKillPending && !(sourceKillAddresses.union(underlayAddresses)).isEmpty
     }
 
     /// Kills, on every interface, the states sourced from the physical interface's addresses. Retried at once; a kill that
@@ -44,18 +56,20 @@ internal extension PolicyEnforcer {
     func killPendingSourceStates() async throws {
         guard sourceKillPending else { return }
         let addresses = sourceKillAddresses.union(underlayAddresses)
+        // No address is known yet (the first load before the underlay, or a network that is down): nothing was killed, so the
+        // kill stays pending and the next load, with the addresses, runs it.
+        guard !addresses.isEmpty else { return }
         var failure: any Error?
         for _ in 0 ..< Self.stateKillAttempts {
             do {
-                if !addresses.isEmpty {
-                    try await runner.killStates(.sources(Array(addresses)))
-                }
+                try await runner.killStates(.sources(Array(addresses)))
                 failure = nil; break
             } catch { failure = error }
         }
         if let failure {
             throw failure
         }
-        sourceKillPending = false; sourceKillAddresses = []
+        sourceKillPending = false; sourceKillAddresses = []; pendingFlushDone = false
+        committedStatefulPasses = latestStatefulPasses ?? []
     }
 }

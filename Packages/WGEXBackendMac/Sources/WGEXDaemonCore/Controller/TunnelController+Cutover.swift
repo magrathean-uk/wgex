@@ -435,6 +435,11 @@ package extension TunnelController {
     private func holdCutoverBlocking(failures: inout [String]) async -> Bool {
         await cutoverStep(.finalPolicy, failures: &failures) {
             try await self.ports.policy.apply(.disconnecting)
+            // Another program's earlier rule changes what is claimed, never the blocking text held here (308).
+            if await self.ports.policy.earlierPassRule() {
+                try self.journal.mutate(generation: nil) { $0.pfPolicy = .disconnecting }
+                return
+            }
             if await self.ports.policy.verification() != .blocked {
                 try await self.ports.policy.verifyEvaluation()
             }

@@ -28,6 +28,7 @@ internal extension PolicyEnforcer {
         canaryBaseline = count
         recoveryStep(.verified)
         switch loadedPolicy {
+        case _ where earlierPassSeen && !earlierRechecking: verificationStatus = .unknown
         case .connected: verificationStatus = .protected
         case .captiveWindow: verificationStatus = .captiveWindow
         default: verificationStatus = .blocked
@@ -39,10 +40,11 @@ internal extension PolicyEnforcer {
         let interfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
         let blocking = enforcing && !modifiers.captiveWindow && phase != .disconnecting
         if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity
-            || sourceKillPending
+            || (sourceKillPending && (!pendingFlushDone || sourceKillRunnable))
         {
             try await runner.killStates(.interface(context.underlay))
             try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
+            pendingFlushDone = true
         }
         if blocking {
             blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity

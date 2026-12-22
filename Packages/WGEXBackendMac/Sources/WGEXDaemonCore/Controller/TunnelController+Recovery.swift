@@ -526,8 +526,16 @@ package extension TunnelController {
             try await applyPolicy(.error, generation: epoch, recovery: true)
         }
         try await acquireToken(epoch)
-        if await ports.policy.verification() == .unknown {
-            try await ports.policy.verifyEvaluation()
+        if await ports.policy.verification() == .unknown, await !ports.policy.earlierPassRule() {
+            do { try await ports.policy.verifyEvaluation() }
+            catch let failure as DaemonFailure where failure.kind == .pfEarlierPass { /* Recorded just below. */ }
+        }
+        // Another program's rule ahead of WGEX's anchor: the blocking rules are loaded all the same, and the status says
+        // that protection is unknown and why (308), instead of failing the recovery.
+        if await ports.policy.earlierPassRule() {
+            try check(epoch)
+            recordEarlierPass()
+            return
         }
         guard await ports.policy.verification() == .blocked else { throw DaemonFailure.pfVerification }
         try check(epoch)

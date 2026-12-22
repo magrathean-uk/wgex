@@ -171,21 +171,25 @@ private struct DaemonCompositionPFTests {
         await #expect(throws: (any Error).self) {
             _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
         }
-        // The ceiling counts the blocking load a start now makes before it waits for keys (finding 4a), about six spawns.
-        #expect(await system.calls.count <= 26)
+        // The ceiling counts the blocking load a start now makes before it waits for keys (finding 4a), about six spawns, and
+        // the two reads (main rules, main translation rules) of the earlier-rule check that each claiming apply makes.
+        let spawned = await system.calls.count
+        #expect(spawned <= 30, "spawns \(spawned)")
         let engines = harness.trace.calls.filter { $0 == "engine.create" }.count
         for _ in 0 ..< 4 {
             harness.clock.advance(.seconds(1))
             let before = await system.calls.count
             try await controller.tick()
             // Every sixth tick also reads the main ruleset for a rule ahead of the anchor.
-            #expect(await system.calls.count - before <= 3)
+            let spent = await system.calls.count - before
+            #expect(spent <= 4, "tick spawns \(spent)")
             #expect(harness.trace.calls.filter { $0 == "engine.create" }.count == engines)
         }
         harness.clock.advance(.seconds(1))
         let before = await system.calls.count
         try await controller.tick()
-        #expect(await system.calls.count - before <= 26)
+        let retried = await system.calls.count - before
+        #expect(retried <= 30, "retry spawns \(retried)")
         #expect(harness.trace.calls.filter { $0 == "engine.create" }.count == engines + 1)
         #expect(await controller.status.protection == .protected)
     }
@@ -219,13 +223,18 @@ private struct DaemonCompositionPFTests {
             .handshakeCompleted(peer: harness.profile.peers[0].publicKey, at: harness.clock.wallNow),
             generation: controller.currentGeneration,
         )
+        var steady: [Int] = []
         for _ in 0 ..< 12 {
             harness.clock.advance(.seconds(5))
             let before = await system.calls.count
             try await controller.tick()
-            #expect(await system.calls.count - before <= 3)
+            let spent = await system.calls.count - before
+            steady.append(spent)
         }
-        #expect(start <= 26); #expect(restart <= 26)
+        // The start and the restart make two more reads in each of the two claiming applies (the failure text, the tunnel pass).
+        #expect(start <= 30, "start \(start)"); #expect(restart <= 31, "restart \(restart)")
+        // Only every sixth tick reads the main rule sets for a rule ahead of the anchor: one spawn more (translation rules).
+        #expect(steady.allSatisfy { $0 <= 4 } && steady.filter { $0 > 3 }.count <= 2, "steady ticks \(steady)")
         #expect(tick <= 2); #expect(warmTick <= 2)
         guard let root = ProcessInfo.processInfo.environment["CLEAN_DEV_BUILDS"] else { return }
         #if WGEX_LAB_BUILD
@@ -312,7 +321,8 @@ private struct DaemonCompositionPFTests {
         let killsBeforeCaptive = await system.calls.filter { $0.contains("states") }.count
         #expect(try await fixture.call(.openCaptiveWindow(seconds: 10)) == .ok)
         // The window text withdraws the tunnel endpoint pass, so the state it made goes once; nothing else is killed.
-        #expect(await system.calls.filter { $0.contains("states") }.count == killsBeforeCaptive + 1)
+        let killsAfterCaptive = await system.calls.filter { $0.contains("states") }
+        #expect(killsAfterCaptive.count == killsBeforeCaptive + 1, "\(killsAfterCaptive)")
         #expect(try await fixture.call(.closeCaptiveWindow) == .ok)
         let killsBeforeStop = await system.calls.filter { $0.contains("states") }.count
         #expect(try await fixture.call(.stop(profileID: harness.profile.id, reason: .userRequested)) == .ok)
@@ -400,7 +410,7 @@ private struct DaemonCompositionPFTests {
 
 private extension DaemonCompositionPFTests {
     @Test
-    func `D11 cold PF connect with a recovered owned reference stays within twenty spawns`() async throws {
+    func `D11 cold PF connect with a recovered owned reference stays within its spawn ceiling`() async throws {
         let profile = try ControllerHarness.makeProfile(), journal = PFMemoryJournal(), boot = UUID()
         try journal.writeState(PFTokenState(token: "99", bootSession: boot, pid: 123))
         let system = CompositionPFSystem(fault: .none, journal: journal)
@@ -421,9 +431,10 @@ private extension DaemonCompositionPFTests {
         try await enforcer.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: []))
         try await enforcer.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: ["192.0.2.1:51820"]))
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: ["192.0.2.1:51820"]))
-        // Twenty plus the one interface flush of the recovery's first blocking load, which cannot know the old rules.
+        // Twenty plus the one interface flush of the recovery's first blocking load, which cannot know the old rules, plus the
+        // two reads of the earlier-rule check that the connected apply makes before it claims protection.
         let count = await system.calls.count
-        #expect(count <= 21)
+        #expect(count <= 23, "cold connect \(count)")
         #expect(await system.liveTokens.count == 1)
         #expect(await system.calls.allSatisfy { $0 != ["-E"] })
         #expect(await enforcer.verification() == .protected)
@@ -554,46 +565,5 @@ private extension DaemonCompositionPFTests {
         #expect(harness.journal.snapshot().resources.map(\.generation) == (byStart ? [winner] : []))
         let undone = harness.journal.snapshot().entries.filter { $0.generation.rawValue == 1 && $0.action == .undo }
         #expect(!undone.isEmpty)
-    }
-}
-
-private actor StatusLog {
-    var reasons: [RecoveryFailureReason?] = []
-    var phases: [TunnelPhase] = []
-    func add(_ status: TunnelStatus) {
-        reasons.append(status.recoveryFailureReason)
-        phases.append(status.phase)
-    }
-
-    nonisolated func observe(_ events: AsyncStream<DaemonServiceEvent>) -> Task<Void, Never> {
-        Task {
-            for await event in events {
-                if case let .status(status) = event.event {
-                    await self.add(status)
-                }
-            }
-        }
-    }
-}
-
-private struct SupersessionSteps: DaemonStepObserving {
-    let predecessor = StepGate(point: .verify)
-    let successor = StepGate(point: .validateSecrets)
-
-    func before(_ step: DaemonStep, generation: Generation) async throws {
-        if generation.rawValue == 1 {
-            try await predecessor.before(step, generation: generation)
-        } else {
-            try await successor.before(step, generation: generation)
-        }
-    }
-
-    func checkRollback(_ harness: ControllerHarness, enforcer: PolicyEnforcer) async {
-        await successor.wait()
-        #expect(await enforcer.current() == .error)
-        #expect(await enforcer.verification() == .blocked)
-        #expect(harness.journal.snapshot().resources.isEmpty)
-        #expect(harness.trace.calls.filter { $0 == "engine.shutdown" }.count == 1)
-        await successor.release()
     }
 }

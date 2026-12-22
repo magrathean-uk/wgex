@@ -12,28 +12,35 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     private let canaryProbe: (@Sendable () async throws -> Void)?
     private var profile: TunnelProfile?
     internal let runner: PFCtl
-    private let lifecycle: PFTokenLifecycle
+    package let lifecycle: PFTokenLifecycle
     internal private(set) var context: PFContext
     internal private(set) var modifiers: PFModifiers
     internal private(set) var loadedPolicy: PacketFilterPolicy = .disconnected
     /// The anchor holds the fail-safe block-all text of `loadBlocking`, whatever the modifiers say now.
     private var loadedFailSafe = false
-    private var token: String?
-    private var needsReferenceCheck: Bool
+    package var token: String?
+    package var needsReferenceCheck: Bool
     internal let slot = SerialOperationSlot()
     private var loadedText: String?
     private var appliedText: String?
     internal private(set) var loadedCanonical: [String] = []
     internal var canaryBaseline: UInt64 = 0
     private var referenceTick = 0
-    private var stockCheckedForApply = false
+    package var stockCheckedForApply = false
     /// Interfaces that may still hold state from a connected split IPv4 pass.
     internal var splitIPv4StateInterfaces: Set<PFInterface> = []
     internal var blockingInterfaces: Set<PFInterface> = []
     /// The stateful passes the anchor may hold (nil: unknown), and the kill of states by source address they leave pending.
-    internal var committedStatefulPasses: Set<String>?
+    internal var committedStatefulPasses: Set<String>?, latestStatefulPasses: Set<String>?
+    /// The interface flush that a pending kill asks for has run once, with no address to kill by yet.
+    internal var pendingFlushDone = false
     internal var sourceKillPending = false, sourceKillAddresses: Set<PFAddress> = [], underlayAddresses: [PFAddress] = []
     internal private(set) var underlayIdentity: PFUnderlayIdentity?
+    /// Something ahead of WGEX's anchor can pass traffic (error 308). It changes what is claimed, never what is loaded: once
+    /// seen it stays until a run of the main rule set check finds nothing, whatever applies and repairs happen meanwhile.
+    internal var earlierPassSeen = false
+    /// An apply re-runs the check after it measures, so its measurement does not take the last run's word for it.
+    internal var earlierRechecking = false
     internal var blockingUnderlayIdentity: PFUnderlayIdentity?
     /// A previous process's reference or attempt was journalled; cleared once a recovery load is verified (M1-20).
     internal var recovering: Bool
@@ -60,7 +67,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// Attempts at the blocking load before the fail-closed path leaves the anchor as it is (M08-T18 R3).
     package static let blockingLoadAttempts = 3
     public internal(set) var verificationStatus: PFVerificationStatus = .unknown
-    public private(set) var siblingAnchors = ""
+    public internal(set) var siblingAnchors = ""
 
     public init(
         runner: PFCtl,
@@ -130,13 +137,15 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
         #endif
         verificationStatus = .unknown
         loadedText = nil
+        earlierRechecking = true; defer { earlierRechecking = false }
         do {
             do { try await applyLoaded(policy) }
             catch {
                 await failClosed(emptyTarget: policy == .disconnected)
                 throw error
             }
-        } catch let failure as DaemonFailure where failure.kind == .pfCanaryFailed || failure.kind == .pfEarlierPass {
+            try await checkEarlierRules(after: policy)
+        } catch let failure as DaemonFailure where failure.kind == .pfCanaryFailed {
             appliedText = nil; verificationStatus = .unknown
             throw failure
         } catch DaemonFailure.pfDeadline {
@@ -176,6 +185,11 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
 
     public func verification() async -> PFVerificationStatus {
         verificationStatus
+    }
+
+    /// Another program's rule ahead of WGEX's anchor can pass traffic (308): the rules are loaded, but no protection is claimed.
+    public func earlierPassRule() async -> Bool {
+        earlierPassSeen
     }
 
     /// The text the verifier measures, or nil while the phase is unknown (tests only, M08-T18 R4).
@@ -221,33 +235,6 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
         try configureContext(preserveLabContext(next, original: context), modifiers: PFModifiers(canary: .loopback))
     }
 
-    public func acquireToken(existing: String?) async throws -> String {
-        try await slot.acquire(); defer { slot.release() }
-        let replacing = needsReferenceCheck || token == nil
-        if replacing {
-            try await loadBlockingReplacement()
-        }
-        if !replacing, try await !runner.isEnabled() {
-            try await loadBlockingReplacement()
-        }
-        try await verifyStockAnchor()
-        stockCheckedForApply = true
-        try await verifyRestoredToken()
-        token = try await lifecycle.acquire()
-        guard let token else { throw DaemonFailure.pfToken }
-        return token
-    }
-
-    public func releaseToken(_ owned: String) async throws {
-        try await slot.acquire(); defer { slot.release() }
-        // Empty-anchor apply already releases the reference; never release it twice.
-        guard let token else { return }
-        guard token == owned, loadedPolicy == .disconnected, verificationStatus == .unprotected else {
-            throw DaemonFailure.pfToken
-        }
-        try await releaseOwnedToken()
-    }
-
     public func verifyEvaluation() async throws {
         try await slot.acquire(); defer { slot.release() }
         #if WGEX_LAB_BUILD
@@ -269,39 +256,25 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
                 if !nat.section.isEmpty {
                     try await runner.verifyNAT(loadedText)
                 }
-                try await verifyStockAnchor()
+                try await verifyStockAnchor(inspectingEarlier: true)
             }
             try await sendCanary(canaryProbe)
             _ = try await measureCanary(after: baseline, checkingEnabled: referenceTick != 0)
+            if earlierPassSeen {
+                verificationStatus = .unknown
+                throw DaemonFailure(code: .pfEarlierPass)
+            }
+        } catch let failure as DaemonFailure where failure.kind == .pfEarlierPass {
+            verificationStatus = .unknown
+            throw failure
         } catch {
             appliedText = nil; verificationStatus = .unknown
             throw error
         }
     }
-
-    /// Re-acquires a disappeared reference; the diagnostic callback is emitted once per daemon lifetime.
-    public func repairLiveness() async throws -> String {
-        try await slot.acquire(); defer { slot.release() }
-        token = try await lifecycle.reconcile(force: true)
-        if token == nil {
-            try await loadBlockingReplacement()
-            token = try await lifecycle.acquire()
-        }
-        if try await !runner.isEnabled() {
-            try await runner.command(["-e"])
-        }
-        guard let token, try await runner.isEnabled() else { throw DaemonFailure.pfVerification }
-        return token
-    }
-
-    private func verifyRestoredToken() async throws {
-        guard needsReferenceCheck else { return }
-        token = try await lifecycle.reconcile()
-        needsReferenceCheck = false
-    }
 }
 
-private extension PolicyEnforcer {
+internal extension PolicyEnforcer {
     func loadBlockingReplacement() async throws {
         if let failure = await loadBlocking().first {
             throw failure
@@ -348,26 +321,6 @@ private extension PolicyEnforcer {
         return errors
     }
 
-    func verifyStockAnchor() async throws {
-        let main = try await runner.command(["-s", "rules"])
-        guard PacketFilterReadback.stockAnchorPresent(main.stdout) else {
-            siblingAnchors = try await runner.command(["-a", "com.apple", "-s", "Anchors", "-v"]).stdout
-            #if WGEX_LAB_BUILD
-                DaemonDiagnostics.verificationFailure(.anchorMissing)
-                DaemonDiagnostics.log(DaemonFailure.pfVerification, context: "pf stock anchor")
-            #endif
-            throw DaemonFailure.pfVerification
-        }
-        // A pass or quick rule ahead of the anchor can let traffic leave before WGEX's rules are evaluated.
-        guard !PacketFilterReadback.filterRuleBeforeStockAnchor(main.stdout) else {
-            #if WGEX_LAB_BUILD
-                DaemonDiagnostics.log(DaemonFailure(code: .pfEarlierPass), context: "pf rule before stock anchor")
-            #endif
-            throw DaemonFailure(code: .pfEarlierPass)
-        }
-    }
-
-    /// The translation needs the main ruleset's nat-anchor; checked on every connected apply that would translate.
     func checkedModel(for policy: PacketFilterPolicy) async throws -> (PFPhase, PFModifiers, PFContext) {
         let translates = (modifiers.portNAT != nil && modifiers.canary == .ipv4)
             || (modifiers.portNAT6 != nil && modifiers.canary != .loopback)
@@ -411,8 +364,8 @@ private extension PolicyEnforcer {
         // A pending disconnect may have committed the empty text: back to (b) as well, unless the anchor still holds the
         // verified (b) with clean states that this apply published.
         guard nat.involved || emptyPending || !splitIPv4StateInterfaces.isEmpty || !dnsStates.pending.isEmpty
-            || sourceKillPending else { return }
-        if !nat.involved, splitIPv4StateInterfaces.isEmpty, dnsStates.pending.isEmpty, !sourceKillPending, let loadedText,
+            || sourceKillRunnable else { return }
+        if !nat.involved, splitIPv4StateInterfaces.isEmpty, dnsStates.pending.isEmpty, !sourceKillRunnable, let loadedText,
            !loadedText.isEmpty
         {
             return
@@ -510,6 +463,7 @@ private extension PolicyEnforcer {
             emptyPending = false; retainingNAT = false
             try? persistNATRecovery()
         }
+        earlierPassSeen = false // nothing is claimed with the empty anchor
         try await completeApply(policy, text: "", reloaded: reloaded)
     }
 

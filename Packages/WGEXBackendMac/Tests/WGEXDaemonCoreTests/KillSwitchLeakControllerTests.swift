@@ -10,11 +10,15 @@ import WGEXDaemonProtocol
 /// The controller side of the Mac kill switch audit: no sign-in window under Lockdown, a measured "kill switch on", a
 /// blocking rule set before a start waits for anything, and no empty rule set while switching tunnels.
 private struct KillSwitchLeakControllerTests {
-    private func rig(killSwitch: Bool = true, alwaysOn: Bool = false) async throws -> ControllerHarness {
-        let harness = try ControllerHarness()
+    private func rig(
+        killSwitch: Bool = true, alwaysOn: Bool = false, secureInstall: any SecureInstallChecking = VerifiedSecureInstall(),
+        ports: [PortExclusion] = [],
+    ) async throws -> ControllerHarness {
+        let harness = try ControllerHarness(secureInstall: secureInstall)
         var profile = harness.profile
         profile.protection.killSwitch = killSwitch
         profile.protection.alwaysOnLockdown = alwaysOn
+        profile.exclusions.ports = ports
         _ = try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         return harness
     }
@@ -71,6 +75,53 @@ private struct KillSwitchLeakControllerTests {
         #expect(try await reported() == false, "an open sign-in window is not a kill switch in force")
         try await rig.controller.closeCaptiveWindow()
         #expect(try await reported() == true)
+        // A recorded policy failure, and a protection that is not measured as blocked or protected, are no kill switch in force.
+        await rig.controller.setPolicyFailure(DaemonFailure.pfVerification)
+        #expect(try await reported() == false, "a recorded failure")
+        await rig.controller.clearPolicyFailure()
+        #expect(try await reported() == true)
+        await rig.controller.transition(.active(rig.controller.currentGeneration), protection: .unknown)
+        #expect(try await reported() == false, "an unknown protection")
+        await rig.controller.cancelBackgroundWork()
+    }
+
+    /// An open that passed its Lockdown check before a Lockdown commit refuses inside the serial slot: nothing is withdrawn.
+    @Test
+    func `a sign-in window that waited for a Lockdown commit is refused and withdraws nothing`() async throws {
+        let hold = StatusHold()
+        let rig = try await rig(secureInstall: HoldingSecureInstall(hold: hold))
+        _ = try await rig.start()
+        await hold.arm()
+        let opening = Task {
+            try await rig.controller.openCaptiveWindow(seconds: 30, connectionUID: ControllerHarness.uid)
+        }
+        await hold.waitUntilParked() // The open has passed its first Lockdown check.
+        try await lockdown(true, rig)
+        let before = rig.trace.calls.count
+        await hold.release()
+        await #expect(throws: DaemonFailure(code: .captiveLockdown)) { try await opening.value }
+        let calls = Array(rig.trace.calls.dropFirst(before))
+        #expect(!calls.contains("dns.remove") && !calls.contains("routes.remove"), "the tunnel keeps its DNS and routes: \(calls)")
+        #expect(rig.journal.snapshot().captiveWindow == nil)
+        #expect(await !isWindow(rig.ports.policy))
+        await rig.controller.cancelBackgroundWork()
+    }
+
+    /// The list of interface addresses is recorded for the kill by source; by itself it is no path change, so a listed
+    /// port's connections are not reset by a rule set reload when an IPv6 temporary address comes and goes.
+    @Test
+    func `a change of the interface addresses alone reloads nothing, with a listed port too`() async throws {
+        let rig = try await rig(ports: [PortExclusion("6881")])
+        _ = try await rig.start()
+        let before = rig.trace.calls.count
+        let base = ControllerHarness.underlay
+        let renewed = UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: base.resolvers, interfaceNames: base.interfaceNames, interfaceAddresses: ["2001:db8:64::99"],
+        )
+        try await rig.controller.networkChanged(trigger: .configuration, underlay: UnderlayEvent(snapshot: renewed, satisfied: true))
+        let calls = Array(rig.trace.calls.dropFirst(before))
+        #expect(calls.allSatisfy { !$0.hasPrefix("pf.") && !$0.hasPrefix("engine.") }, "\(calls)")
+        #expect(await rig.controller.underlay.interfaceAddresses == ["2001:db8:64::99"], "recorded for the kill by source")
         await rig.controller.cancelBackgroundWork()
     }
 
@@ -104,6 +155,44 @@ private struct KillSwitchLeakControllerTests {
             #expect(try blocking == nil || #require(blocking) > create, "a tunnel without a kill switch is not blocked while it starts")
         }
         await rig.controller.cancelBackgroundWork()
+    }
+}
+
+/// Holds the first secure-install read after `arm()` until `release()`, so a test can run another operation in between.
+private actor StatusHold {
+    private var armed = false, arrived = false
+    private var parked: CheckedContinuation<Void, Never>?
+    private var watcher: CheckedContinuation<Void, Never>?
+    func arm() {
+        armed = true
+    }
+
+    func enter() async {
+        guard armed else { return }
+        armed = false; arrived = true
+        watcher?.resume(); watcher = nil
+        await withCheckedContinuation { parked = $0 }
+    }
+
+    func waitUntilParked() async {
+        if arrived { return }
+        await withCheckedContinuation { watcher = $0 }
+    }
+
+    func release() {
+        parked?.resume(); parked = nil
+    }
+}
+
+private struct HoldingSecureInstall: SecureInstallChecking {
+    let hold: StatusHold
+    func status() async -> SecureInstallReport {
+        await hold.enter()
+        return VerifiedSecureInstall().status()
+    }
+
+    func perform() async -> SecureInstallReport {
+        VerifiedSecureInstall().status()
     }
 }
 
@@ -154,6 +243,27 @@ private struct KillSwitchSwitchTests {
         }
         // Blocked when the new tunnel's kill switch is on, released when it is off.
         #expect(status.protection == (killSwitch ? .blocked : .unprotected))
+        await fixture.harness.controller.cancelBackgroundWork()
+    }
+
+    /// The hand-over only keeps blocking when the old tunnel's kill switch blocks and the target is the same owner's: in every
+    /// other case the stop is an ordinary stop, with the empty rule set and the reference released.
+    @Test(arguments: [false, true])
+    func `a switch from a tunnel without a kill switch, or to another owner's tunnel, is an ordinary stop`(otherOwner: Bool) async throws {
+        let fixture = try CompositionFixture(harness: ControllerHarness(killSwitch: otherOwner))
+        try await fixture.connect()
+        _ = try await fixture.installAndStart()
+        var second = try ControllerHarness.makeProfile()
+        second.name = "Second"
+        second.interface.addresses = try [IPAddressRange("10.78.0.2/32")]
+        second.peers[0].endpoint = try Endpoint("other.example.test:51820")
+        let owner = otherOwner ? ControllerHarness.uid + 1 : ControllerHarness.uid
+        _ = try await fixture.harness.registry.installProfile(second, expectedRevision: nil, connectionUID: owner)
+        let before = fixture.harness.trace.calls.count
+        #expect(try await fixture.call(.stop(profileID: fixture.harness.profile.id, reason: .userRequested), switchingTo: second.id) == .ok)
+        let calls = Array(fixture.harness.trace.calls.dropFirst(before))
+        #expect(calls.contains("pf.disconnected") && calls.contains("pf.release"), "an ordinary stop: \(calls)")
+        #expect(fixture.harness.journal.snapshot().intent == nil)
         await fixture.harness.controller.cancelBackgroundWork()
     }
 

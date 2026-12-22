@@ -211,7 +211,8 @@ private struct PortNATEnforcerTests {
         ))
         try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
         #expect(await !system.loaded.contains("nat on"))
-        #expect(await !system.calls.contains(["-s", "nat"]))
+        // The one read of the main translation rules is the earlier-rule check's, not the translation's nat-anchor query.
+        #expect(await system.calls.filter { $0 == ["-s", "nat"] }.count == 1)
         #expect(await !system.calls.contains(["-a", "com.apple/wgex", "-sn"]))
     }
 }

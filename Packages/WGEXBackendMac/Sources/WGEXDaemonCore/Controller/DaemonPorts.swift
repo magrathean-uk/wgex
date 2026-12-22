@@ -46,6 +46,9 @@ public struct UnderlaySnapshot: Sendable, Hashable {
     public let interfaceV6Name: String?
     /// Validated networks observed on the primary services, used for explicit LAN exemptions.
     public let lanSubnets: [IPAddressRange]
+    /// The same networks as the primary services report them, before the width floor: what decides that a DNS server is on
+    /// the local network. Only the passes that name a whole subnet use the narrowed `lanSubnets`.
+    public let localSubnets: [IPAddressRange]
     /// True only when the primary IPv6 service supplies a default router; ULA addresses alone are insufficient.
     public let ipv6DefaultRouteAvailable: Bool
     /// Router from the primary IPv4 service; used only for the blocked TEST-NET canary.
@@ -85,6 +88,7 @@ public struct UnderlaySnapshot: Sendable, Hashable {
             .interfaceNames = interfaceNames
         self.interfaceV4Name = interfaceV4Name; self.interfaceV6Name = interfaceV6Name
         self.lanSubnets = Array(Set(Self.narrowed(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network), router: ipv4Router))).sorted()
+        localSubnets = Array(Set(lanSubnets.filter { $0.prefixLength > 0 }.map(\.network))).sorted()
         self.ipv6DefaultRouteAvailable = ipv6DefaultRouteAvailable ?? (v6 != nil)
     }
 
@@ -100,6 +104,14 @@ public struct UnderlaySnapshot: Sendable, Hashable {
                   subnet.contains(gateway) else { return nil }
             return try? IPAddressRange(validatingBytes: gateway.bytes, prefixLength: 32)
         }
+    }
+
+    /// Whether the two describe the same path: equal but for the list of interface addresses, which is recorded for the kill by
+    /// source and the translation targets and is no path change by itself (an IPv6 temporary address comes and goes daily).
+    public func samePath(as other: UnderlaySnapshot) -> Bool {
+        var copy = self
+        copy.interfaceAddresses = other.interfaceAddresses
+        return copy == other
     }
 
     /// The same snapshot with the translation targets of `other`: the primary IPv4 address (M08-T19 R1) and the IPv6
@@ -160,6 +172,9 @@ public protocol DaemonPolicyManaging: Sendable {
     /// Whether the loaded non-connected policy really blocks traffic: false for a kill-switch-off failure state, which
     /// renders no final `block all` (the fail-safe block-all load always reports true).
     func blocksTraffic() async -> Bool
+    /// Another program's rule ahead of WGEX's anchor can pass traffic (308). The rules are loaded all the same; this only says
+    /// that no protection can be claimed, and it stays true until a run of the main rule set check finds nothing.
+    func earlierPassRule() async -> Bool
 }
 
 public extension DaemonPolicyManaging {
@@ -176,6 +191,11 @@ public extension DaemonPolicyManaging {
     /// Ports that cannot tell report that the loaded policy blocks (fail closed).
     func blocksTraffic() async -> Bool {
         true
+    }
+
+    /// Ports that do not read the main rule set see no earlier rule.
+    func earlierPassRule() async -> Bool {
+        false
     }
 
     /// Ports without the translation keep no NAT record.

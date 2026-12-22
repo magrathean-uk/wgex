@@ -94,8 +94,15 @@ private struct ExclusionTunnelDNSTests {
         await harness.controller.consume(.handshakeCompleted(peer: peer, at: harness.clock.wallNow), generation: epoch)
         try await harness.controller.tick()
         let moved = try IPAddressRange("198.51.100.8"), old = try IPAddressRange("198.51.100.7")
+        // The moved name's previous address stays excluded for one more refresh period, so a connection to it is not cut.
+        #expect(await harness.ports.modifiers.last?.exclusions == [old, moved])
+        var routes = try await Self.routed(harness, epoch)
+        #expect(!routes.contains { $0.overlaps(old) } && !routes.contains { $0.overlaps(moved) })
+        #expect(await harness.controller.status.resolvedExclusions?.first?.addresses == ["198.51.100.8", "198.51.100.7"], "newest first")
+        // The next refresh brings the same answer: the old address goes back to the tunnel.
+        harness.clock.advance(.seconds(TunnelController.exclusionRefreshSeconds)); try await harness.controller.tick()
         #expect(await harness.ports.modifiers.last?.exclusions == [moved])
-        let routes = try await Self.routed(harness, epoch)
+        routes = try await Self.routed(harness, epoch)
         #expect(routes.contains { $0.contains(old) } && !routes.contains { $0.overlaps(moved) })
     }
 
