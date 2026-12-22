@@ -15,14 +15,19 @@ Buttons and menu items use title case. Row labels use sentence case. An ellipsis
 
 ## Menu
 
-The menu bar holds a plain text menu with no icons, switches or buttons:
+WGEX is a menu bar app. It has no Dock icon unless **Show WGEX in the Dock** on the General page is on (off by default). The status item's menu is plain text with no icons, switches or buttons:
 
-- A **Status** line (Active, Inactive, Activating…, Reconnecting…, Traffic blocked, Unprotected for m:ss or Unknown).
-- Your tunnels, in the same order as the window's sidebar. The active tunnel is ticked; choosing an unticked tunnel activates it and choosing the ticked one deactivates it.
-- While a tunnel is active, detail lines under it: interface, address, DNS, endpoint, MTU, last handshake, download and upload rates with totals, and the kill switch state. A line with no value for this tunnel is left out.
-- **Manage Tunnels…**, **Import Tunnels from File…**, **About WGEX** and **Quit WGEX**.
+- A **Status** line: **Status: Active**, **Inactive**, **Activating…**, **Reconnecting…**, **Traffic blocked**, **Unprotected for m:ss**, **Not protected** or **Unknown**. A report that is out of date adds "last report" and its age.
+- Your tunnels, in the same order as the window's sidebar. The active tunnel is ticked; choosing an unticked tunnel activates it and choosing the ticked one deactivates it. A tunnel with no address or server says "Needs editing: add an address and a server".
+- While a tunnel is up, detail lines under it: **Kill Switch**, **Endpoint**, **Handshake**, **Download** and **Upload**. While it connects, the kill switch, the endpoint and "Waiting for the server to answer". A line with no value is left out.
+- **Manage Tunnels…**, **Import Tunnels from File…** and **About WGEX**.
+- **Check for Updates…** (or **Install Update and Restart…**) when this build has an updater.
+- **Report a Problem…** and **Export Diagnostics…**.
+- **Quit WGEX**, which reads **Quit WGEX (Tunnel Stays Up)** while a tunnel is active.
 
-When traffic is blocked the menu offers **Sign In to This Network…**; while the Sign-in window is open it offers **End Sign-In Now**. When the Background service is not answering it offers **Open WGEX…**.
+When traffic is blocked the menu offers **Sign In to This Network…**; while the Sign-in window is open it offers **End Sign-In Now**. When the Background service is not answering it offers **Open WGEX…**. An unfinished guided migration adds **Finish setting up**, and a returning official WireGuard tunnel or another VPN adds a warning line.
+
+While WGEX is the front app its own menu bar also has **Set Up WGEX…**, **Settings…**, **Create Empty Tunnel**, **Export All Tunnels…** and a **Tunnel** menu whose one command acts on the selected tunnel.
 
 ## Window
 
@@ -35,7 +40,7 @@ The page is titled with the tunnel's name and starts with its status and an **Ac
 - **Traffic** (only while the tunnel is up): download, upload and last handshake.
 - **Addresses**: tunnel address, IPv6 address, DNS and routes.
 - **Server**: name, address, public key and keepalive. A tunnel with several servers shows **Server 1**, **Server 2** and so on.
-- **Protection**: kill switch and local network (these lead to the Protection page), plus Connect on demand and Connect automatically, which belong to this tunnel and open as a sheet.
+- **Protection**: the kill switch state (a tunnel's own option, set in its editor), **Lockdown**, and the **Sign-in window** length (1, 2, 5 or 10 minutes), then what WGEX cannot protect: traffic during a Sign-in window, IPv4 outside split routes, allowed local traffic and exclusions, and the time before the disk is unlocked at start-up. A tunnel's local network row only shows whether the kill switch blocks it. The full list of known gaps is in [protection-semantics.md](protection-semantics.md).
 - **Advanced**: interface, MTU and this Mac's public key.
 
 **Edit…**, **Export…** and **Delete Tunnel…** sit at the foot. Every value can be selected and copied; keys are shortened on screen and copied in full. The private key is never shown here.
@@ -46,22 +51,23 @@ When traffic is blocked the page offers the Sign-in window with a short explanat
 
 - **Add a Tunnel** offers **Import from File…**, **Paste from Clipboard** and **Create Empty Tunnel**. Use a WireGuard configuration made for this Mac.
 - **Review Tunnel** appears after any import and before anything is saved. It shows the name (which you can change), server, tunnel address and routes, and lists problems in plain words, such as commands that are not supported and were removed. Choose **Cancel**, **Add** or **Add and Activate**.
-- **Edit** shows the same grouped form: name, private key (shown as dots until you click it), addresses and DNS, then each server. **Add Server** adds one. **Edit as Text** swaps the form for the raw configuration, and both views edit the same tunnel.
+- **Edit** shows a grouped form: name, private key (shown as dots until you click it), addresses and DNS, each server, **Advanced** (listen port, MTU, search domains, **Always-on lockdown**), **Protection** (IPv6 policy, DNS policy, the kill switch), **Exclusions**, **On-demand activation**, **Hook commands** when the file has hook lines, and **Start-up**. **Set up a new link** and **Use an existing server** add a server. **Edit as Text** swaps the form for the raw configuration and **Edit as Form** swaps back; both views edit the same tunnel.
 - **Delete Tunnel…** asks for confirmation. Deleting the active tunnel deactivates it first and says so.
 
 ## First-run setup
 
-Three sheets on the main window, with three progress dots:
+Sheets on the main window, with progress dots:
 
 1. **Welcome to WGEX**: what the app is and is not (no accounts, no provided servers, no analytics).
 2. **Allow WGEX in the Background**: macOS asks once to allow the Background service. Continue stays disabled until the service is running.
-3. **Add a Tunnel**: the sheet above, or **Not Now** to leave with the empty window.
+3. **Bring your WireGuard tunnels**: **Choose Files…** imports `.conf` files or the ZIP the official app exports (or drag them onto the window). **Skip** leaves the step.
+4. With tunnels imported, **Turn off WireGuard** (WGEX checks, you turn the other app's tunnels and On-Demand off yourself, and **Check Again** re-reads them) and then **Choose your protection** (**Block internet if the tunnel drops**, off by default). After a skip, **Add a Tunnel** instead, or **Not Now** to leave with the empty window.
 
-Anything else you might change later lives on an app page.
+The first connection of an imported tunnel runs a self-test. **Finish Later** and **Stop Migration** leave the guided steps; **Finish setting up** returns to them. Anything else you might change later lives on an app page. The [user guide](guide.md) walks through each step.
 
 ## App pages
 
-- **General**: default tunnel, Connect automatically (Never, When I log in, At start-up), show WGEX in the Dock and a notifications switch. The notifications switch is kept with a note that it arrives in a later update. **Command line tool** shows where `wgex` is (**Copy Path**) and offers the one line that links it into `/usr/local/bin` (**Copy Command**); see [the command line page](command-line.md).
+- **General**: **Selected tunnel** (the tunnel the window shows), **Show WGEX in the Dock** (off by default), **Check for updates automatically** and **Check for Updates…** (only where this build has an updater) and a notifications row that says **Not yet available**. How a tunnel starts on its own (Never, When I log in, At start-up) is on that tunnel's page. **Command line tool** shows where `wgex` is (**Copy Path**) and offers the one line that links it into `/usr/local/bin` (**Copy Command**); see [the command line page](command-line.md).
 - **Protection**: the kill switch state, Lockdown, Allow local network and the Sign-in window length, then what WGEX cannot protect: traffic during a Sign-in window, local traffic when local network is allowed, traffic to a tunnel's [exclusions](protection-semantics.md#tunnel-exclusions), and the time before the disk is unlocked at start-up. The full list of known gaps is in [protection-semantics.md](protection-semantics.md).
   While a split profile is connected, IPv4 traffic outside its tunnel routes goes directly over the physical network, and DNS stays in the tunnel.
 - **Background Service**: whether it is running, whether macOS has allowed it, and whether the copy in Applications is verified. **Open Login Items Settings…** and **Register Again** are here. **Uninstall WGEX…** sits alone at the foot and lets you choose whether to keep your tunnels.

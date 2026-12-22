@@ -20,6 +20,11 @@ and versions are calendar versions (`YYYY.M.N`).
 
 - Exported key files (single tunnel and archive) no longer keep access-control entries inherited from the folder they are saved in, so their 0600 mode means owner-only.
 
+### Documentation
+
+- Added a user guide for the Mac and the iPhone and iPad apps (`docs/guide.md`), written from the strings the apps show.
+- Corrected the overview, support matrix, threat model, Mac screens page and updates page: the Mac app is a menu bar app by default, the Mac download has an update check that can be turned off, and a Mac tunnel can convert or run hook lines after consent.
+
 ## [2026.12.0] - 16 December 2026
 
 First tagged pre-alpha, on calendar version numbering.
