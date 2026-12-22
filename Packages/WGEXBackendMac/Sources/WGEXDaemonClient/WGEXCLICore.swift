@@ -247,6 +247,10 @@ public struct WGEXCLICore: Sendable {
             let message = "No answer from the underlay resolver; check the network connection and retry."
             fields["message"] = message; text += ": " + message
         }
+        if category.name == "protocol", Self.isVersionMismatch(error) {
+            fields["message"] = Self.versionMismatchMessage; fields["nextStep"] = Self.versionMismatchNextStep
+            text += ": " + Self.versionMismatchMessage + " " + Self.versionMismatchNextStep
+        }
         if (error as? DaemonError) == .recovering, case let .status(status) = try? await client.request(.status) {
             fields["protection"] = Self.protection(status.protection)
             text += ": protection=" + Self.protection(status.protection)
@@ -272,6 +276,18 @@ public struct WGEXCLICore: Sendable {
             text += "\n" + cutoverRecovery
         }
         return render(fields, json: json, text: text + "\n", code: category.code)
+    }
+
+    /// A background service of another protocol version (after an app update the old service is still running). Fixed copy in
+    /// the app's words: the app's own "Update service" step finishes it.
+    private static let versionMismatchMessage = "The background service is from a different version of WGEX."
+    private static let versionMismatchNextStep = "Open the WGEX app to finish the update."
+
+    private static func isVersionMismatch(_ error: any Error) -> Bool {
+        switch error as? DaemonError {
+        case .unsupportedProtocolVersion, .malformedMessage: true
+        default: false
+        }
     }
 
     private static func protection(_ protection: ProtectionState) -> String {

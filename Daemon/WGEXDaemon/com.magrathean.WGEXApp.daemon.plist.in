@@ -22,7 +22,7 @@
 		<false/>
 	</dict>
 	<key>ThrottleInterval</key>
-	<integer>60</integer>
+	<integer>10</integer>
 	<key>ProcessType</key>
 	<string>Interactive</string>
 	<key>AssociatedBundleIdentifiers</key>

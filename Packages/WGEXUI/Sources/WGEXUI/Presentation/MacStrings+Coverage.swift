@@ -124,7 +124,7 @@ public nonisolated extension MacStrings {
         trafficGroup, serverGroup, advancedGroup, lastHandshake, downloadAndUpload,
         tunnelAddress, ipv6Address, keepalive, localNetwork, connectOnDemand,
         connectAutomatically, thisMacsPublicKey, killSwitchOn, killSwitchBlocking, killSwitchPaused,
-        killSwitchOnNextConnect, killSwitchOffUntilReconnect,
+        killSwitchOnNextConnect,
         localNetworkAllowed, localNetworkNotAllowed, startupNever, startupAtLogin, startupAtStartUp,
         startupNote, onDemandEthernetAndWiFi, editEllipsis, deleteTunnel,
     ]

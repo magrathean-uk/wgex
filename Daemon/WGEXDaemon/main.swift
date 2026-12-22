@@ -32,7 +32,18 @@ if arguments.contains("--version") || arguments.contains("--doctor") {
     exit(0)
 }
 
-guard arguments.isEmpty else { exit(64) }
+/// launchd restarts the service ten seconds after its last start (`ThrottleInterval`), so a crash is back quickly. A
+/// refusal on purpose (build floor, unusable state directory, unexpected arguments) is not helped by a restart: it holds
+/// for a minute before exiting with its status, which keeps the restart rate at about once a minute and the log at one line
+/// per run. The service answers nothing during the wait, exactly as it would not between two quick restarts.
+private let refusalHold = Duration.seconds(60)
+private func exitRefusing(_ status: Int32, log: (() -> Void)? = nil) async -> Never {
+    log?()
+    try? await Task.sleep(for: refusalHold)
+    exit(status)
+}
+
+guard arguments.isEmpty else { await exitRefusing(64) }
 try SystemStateAdapters.disableCoreDumps()
 private let logger = WGEXLogger(category: .daemon)
 do {
@@ -54,11 +65,12 @@ do {
     exit(0)
 } catch {
     // Do not log arbitrary adapter errors; they may contain private profile or system data.
-    logger.log("Daemon state directory unusable or minimum build refused")
-    #if WGEX_LAB_BUILD
-        logLabFailure(error, logger: logger, context: "startup")
-    #endif
-    exit(78)
+    await exitRefusing(78) {
+        logger.log("Daemon state directory unusable or minimum build refused")
+        #if WGEX_LAB_BUILD
+            logLabFailure(error, logger: logger, context: "startup")
+        #endif
+    }
 }
 
 #if WGEX_LAB_BUILD

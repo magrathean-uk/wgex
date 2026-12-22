@@ -272,23 +272,6 @@
     }
 
     private extension MacImportFollowUpTests {
-        @Test func `open with on the trash screen reads the file and offers both files together afterwards`() async throws {
-            let root = MacWorkflowTests.scratch()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let model = app(root)
-            let first = try conf("a.conf", in: root), late = try conf("b.conf", in: root)
-            model.importURLs([first])
-            await model.confirmAllImports()?.value
-            #expect(model.importSession.showsTrashScreen)
-            model.openWith([late])
-            // Read, not skipped: the review is up and nothing was moved or lost.
-            #expect(model.importReviews.count == 1 && model.importSession.skipped.isEmpty)
-            #expect(model.importErrorMessage == nil && !model.importSession.showsTrashScreen)
-            await model.confirmAllImports()?.value
-            #expect(model.importSession.trashOffers.map(\.name).sorted() == ["a.conf", "b.conf"])
-            #expect(model.importSession.skipped.isEmpty)
-        }
-
         @Test func `a pasted tunnel that replaces a file's tunnel marks that file`() throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }

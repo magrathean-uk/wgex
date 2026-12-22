@@ -273,11 +273,13 @@
             case .captiveWindow where reported: return MacStrings.killSwitchPaused
             default: break
             }
-            // Applied differs from saved only for a connected tunnel whose daemon answers with fresh verification.
-            guard activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
-                  status.policyEnforcing != inForce
+            // Applied differs from saved only for a connected tunnel whose daemon answers with fresh verification. Only a saved
+            // On with no policy applied is said: `policyEnforcing` is true for every connected tunnel, with the kill switch on
+            // or off (the filter also carries the DNS and tunnel-range rules), so it says nothing about a saved Off.
+            guard inForce, activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
+                  !status.policyEnforcing
             else { return saved }
-            return inForce ? MacStrings.killSwitchOnNextConnect : MacStrings.killSwitchOffUntilReconnect
+            return MacStrings.killSwitchOnNextConnect
         }
     }
 #endif

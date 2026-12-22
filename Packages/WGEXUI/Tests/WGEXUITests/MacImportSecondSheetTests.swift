@@ -37,57 +37,49 @@
             model.importSession.trashOffers.map(\.name).sorted()
         }
 
-        @Test func `a second import started from the menu keeps the first file's choice`() async throws {
+        /// B arrives through the Finder / Open With entry point while A's result sheet is up. The sheet is not replaced and
+        /// nothing is decided for the person; B's review starts once A has been answered and the sheet has gone.
+        @Test func `a file opened from Finder waits until the first result sheet is answered`() async throws {
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app()
             let first = try conf("a.conf")
+            let second = try conf("b.conf")
             await addFirst(model, first)
-            #expect(names(model) == ["a.conf"])
-            model.openImport()
-            #expect(model.importing && names(model) == ["a.conf"], "the sheet stays as it was")
-            try model.startImport([conf("b.conf")])
-            await model.importSession.task?.value
-            await model.confirmAllImports()?.value
-            #expect(names(model) == ["a.conf", "b.conf"])
-        }
-
-        @Test func `cancelling the second review brings the first sheet back, and closing it keeps the files`() async throws {
-            defer { try? FileManager.default.removeItem(at: root) }
-            let model = app()
-            let first = try conf("a.conf")
-            await addFirst(model, first)
-            try model.openWith([conf("b.conf")])
-            #expect(model.importReviews.count == 1 && !model.importSession.showsTrashScreen)
-            model.cancelImport()
-            #expect(model.importing && model.importReviews.isEmpty)
-            #expect(names(model) == ["a.conf"] && model.importSession.showsTrashScreen)
+            model.openFiles([second])
+            #expect(model.importing && names(model) == ["a.conf"] && model.importSession.showsTrashScreen, "A's sheet stays")
+            #expect(model.importReviews.isEmpty)
             model.keepImportSources()
             #expect(!model.importing)
-            #expect(FileManager.default.fileExists(atPath: first.path))
+            model.importSheetDismissed()
+            await model.importSession.task?.value
+            #expect(model.importing && model.importReviews.count == 1 && !model.importSession.showsTrashScreen)
+            await model.confirmAllImports()?.value
+            #expect(names(model) == ["b.conf"])
+            #expect(FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path))
         }
 
-        @Test func `a third import lists every undecided file`() async throws {
+        @Test func `a file dropped on or chosen in the sheet while the result is showing waits the same way`() async throws {
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app()
             try await addFirst(model, conf("a.conf"))
-            try model.openWith([conf("b.conf")])
-            await model.confirmAllImports()?.value
-            try model.openWith([conf("c.conf")])
-            await model.confirmAllImports()?.value
-            #expect(names(model) == ["a.conf", "b.conf", "c.conf"])
+            model.openImport()
+            try model.startImport([conf("b.conf")])
+            #expect(names(model) == ["a.conf"] && model.importReviews.isEmpty)
+            #expect(model.deferredImportFiles.map(\.lastPathComponent) == ["b.conf"])
         }
 
-        @Test func `the same file opened twice is one offer and cancelling its review keeps the first`() async throws {
+        @Test func `closing the result sheet without a choice keeps the file and still reads the waiting one`() async throws {
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app()
-            let url = try conf("a.conf")
-            await addFirst(model, url)
-            model.openWith([url])
-            model.cancelImport()
-            #expect(names(model) == ["a.conf"])
-            model.openWith([url])
-            await model.confirmAllImports()?.value
-            #expect(names(model) == ["a.conf"])
+            let first = try conf("a.conf")
+            await addFirst(model, first)
+            try model.openFiles([conf("b.conf")])
+            model.importing = false // the window's own dismissal
+            model.importSheetDismissed()
+            await model.importSession.task?.value
+            #expect(model.importing && model.importReviews.count == 1)
+            #expect(FileManager.default.fileExists(atPath: first.path))
+            #expect(model.deferredImportFiles.isEmpty)
         }
 
         @Test func `cancelling with nothing added still closes the sheet`() throws {

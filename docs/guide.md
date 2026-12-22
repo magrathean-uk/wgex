@@ -258,7 +258,7 @@ Where to change it:
 - **Mac:** **Edit…** on the tunnel's page, then the **Protection** group, then **Kill switch: block internet if the tunnel drops**.
 - **iPhone and iPad:** Settings > **Protection**, then **Force all traffic**. WGEX asks you to confirm, because of what it can do. App Store and TestFlight updates can leave the device without internet until you restart it. Traffic can leave outside the tunnel during an update. With local access allowed, CarPlay and Personal Hotspot can stop working. If you lose internet after an update, restart the device.
 
-On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Paused**, **Off**, **On when you next connect**, **Off until you reconnect** or **Unavailable**. The **Local network** row reads **Allowed** or **Not allowed**.
+On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Paused**, **Off**, **On when you next connect** or **Unavailable**. The **Local network** row reads **Allowed** or **Not allowed**.
 
 ### The sign-in window (Mac)
 
