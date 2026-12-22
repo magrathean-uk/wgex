@@ -63,6 +63,8 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
     public let routes: [String]
     /// Every exclusion in the core's spelling, for the Exclusions page.
     public let exclusions: [String]
+    /// The same entries with an explicit state each: applies when connected, applied, or not applied and why.
+    public let exclusionLines: [ExclusionLine]
     /// When the measured handshake happened, nil when none is known. The row's age is drawn from this by the view, so the
     /// age advances without rebuilding the page.
     public let handshakeAt: Date?
@@ -91,6 +93,7 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         routes = TunnelPageRows.uniqueRoutes(profile)
         let plainExclusions = profile.exclusions.entries.map(\.text)
         exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: up ? status : nil)
+        exclusionLines = ExclusionLine.lines(plainExclusions, report: up ? status : nil)
         var groups: [TunnelPageGroup] = []
         if up {
             groups.append(TunnelPageGroup(id: "traffic", title: MacStrings.trafficGroup, rows: [

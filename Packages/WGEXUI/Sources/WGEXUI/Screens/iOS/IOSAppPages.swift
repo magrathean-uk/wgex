@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 #if os(iOS)
+    import CoreTransferable
     import SwiftUI
     import UIKit
+    import UniformTypeIdentifiers
     import WGEXCore
 
     /// General (SPEC 8.1 where iOS has the setting): the zip export of every tunnel and the note that closing the app
@@ -270,9 +272,12 @@
     /// bundled WireGuard revision and the licences. No documentation row.
     public struct IOSAboutPage: View {
         private let engineVersion: String
+        private let exportLog: (@MainActor @Sendable () -> Data)?
 
-        public init(engineVersion: String) {
+        /// `exportLog` is the shared log's export; with it the Help group also offers the diagnostics file.
+        public init(engineVersion: String, exportLog: (@MainActor @Sendable () -> Data)? = nil) {
             self.engineVersion = engineVersion
+            self.exportLog = exportLog
         }
 
         public var body: some View {
@@ -295,12 +300,54 @@
                     LabeledContent(MacStrings.firezoneSwiftComponents, value: MacStrings.firezoneLicence)
                     Text(MacStrings.thirdPartyLicenceNoticesAre).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                 }
+                helpSection
                 Section {} footer: {
                     Text(MacStrings.wireGuardTrademarkDisclaimer)
                 }
             }
             .formStyle(.iosCards)
             .navigationTitle(MacStrings.about)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+
+        /// Report a problem opens the issues page; Export diagnostics shares a file made on this device. Neither sends
+        /// anything by itself.
+        private var helpSection: some View {
+            Section {
+                Link(HelpCopy.reportTitle, destination: HelpCopy.reportURL)
+                    .accessibilityIdentifier("wgex.about.reportProblem")
+                if let exportLog {
+                    let version = AboutText.versionLine(Bundle.main.infoDictionary)
+                    ShareLink(
+                        item: IOSDiagnosticsExport(
+                            fileName: HelpCopy.diagnosticsFilename(at: Date()),
+                            read: { DiagnosticsReport.data(log: exportLog(), appVersion: version, engineVersion: engineVersion) },
+                        ),
+                        preview: SharePreview(HelpCopy.previewTitle),
+                    ) {
+                        Text(HelpCopy.exportTitle)
+                    }
+                    .accessibilityIdentifier("wgex.about.exportDiagnostics")
+                }
+            } header: {
+                Text(HelpCopy.sectionTitle)
+            } footer: {
+                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    Text(HelpCopy.reportNote)
+                    if exportLog != nil { Text(HelpCopy.exportNote) }
+                }
+            }
+        }
+    }
+
+    /// The diagnostics as a named plain-text file, so the share sheet can save it to Files for attaching.
+    private nonisolated struct IOSDiagnosticsExport: Transferable {
+        let fileName: String
+        let read: @MainActor @Sendable () -> Data
+
+        static var transferRepresentation: some TransferRepresentation {
+            DataRepresentation(exportedContentType: .plainText) { await $0.read() }
+                .suggestedFileName { $0.fileName }
         }
     }
 #endif

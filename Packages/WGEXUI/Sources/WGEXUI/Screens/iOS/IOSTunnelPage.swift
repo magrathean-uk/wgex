@@ -100,6 +100,7 @@
                         }
                     }
                 }
+                IOSTunnelExportSection<Model>(model: model, profile: profile)
                 Section {
                     Button(role: .destructive) { requestDelete(profile) } label: {
                         Text(MacStrings.deleteTunnel).frame(maxWidth: .infinity)
@@ -156,7 +157,7 @@
                 .buttonStyle(.plain)
                 .contextMenu { copyButton(row) }
             case .exclusions:
-                NavigationLink { IOSListPage(title: MacStrings.exclusions, items: page.exclusions) } label: { IOSRowLinkLabel { labelled(
+                NavigationLink { IOSExclusionList(lines: page.exclusionLines) } label: { IOSRowLinkLabel { labelled(
                     row,
                     page: page,
                 ) } }
@@ -264,6 +265,34 @@
             }
             .iosCardList()
             .navigationTitle(title)
+        }
+    }
+
+    /// Every exclusion with its state, opened from the Exclusions row.
+    private struct IOSExclusionList: View {
+        let lines: [ExclusionLine]
+
+        var body: some View {
+            List {
+                Section {
+                    ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(line.entry).monospacedDigit().foregroundStyle(IOSDesign.text)
+                            Text(line.stateText).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        }
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("wgex.tunnel.exclusion.\(line.entry)")
+                        .iosCardRow(IOSCardRowPosition(index: index, count: lines.count))
+                    }
+                } header: {
+                    IOSGroupHeading(MacStrings.exclusions).iosListHeader()
+                }
+            }
+            .iosCardList()
+            .navigationTitle(MacStrings.exclusions)
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 

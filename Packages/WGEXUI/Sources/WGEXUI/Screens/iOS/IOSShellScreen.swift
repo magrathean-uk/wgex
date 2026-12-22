@@ -126,7 +126,7 @@
                 let target = protectionTarget ?? currentProtectionTarget
                 IOSProtectionPage(model: model, profileID: target) { protectionDirty = $0 }.id(target)
             case .log: IOSLogScreen(model: model)
-            case .about: IOSAboutPage(engineVersion: model.engineVersion)
+            case .about: IOSAboutPage(engineVersion: model.engineVersion, exportLog: { [model] in model.exportLog() })
             case nil where model.profiles.isEmpty:
                 // The genuine empty state: only an empty list shows it.
                 ContentUnavailableView {

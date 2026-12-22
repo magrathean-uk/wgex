@@ -22,6 +22,13 @@ internal extension AppModel {
         return engineRevisionMissing
     }
 
+    /// One tunnel's keys for the page-level export; the caller has already confirmed, and nothing is kept here.
+    func exportModel(for profile: TunnelProfile) async throws -> ExportModel {
+        guard !isBusy else { throw ExportError.fileWriteFailed }
+        let packed = try await secretComposition.load(profile)
+        return ExportModel(profile: profile, secrets: packed)
+    }
+
     /// Keys are loaded one tunnel at a time, only on the explicit export action, and never stored in view state.
     func exportArchive() async throws -> URL {
         guard !isBusy else { throw IOSTunnelArchive.Failure.writeFailed }

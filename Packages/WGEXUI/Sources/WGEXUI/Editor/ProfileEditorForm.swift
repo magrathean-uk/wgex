@@ -155,6 +155,7 @@ public struct ProfileEditorForm: View {
         peersSection
         protectionSection
         #if os(iOS)
+            IOSExclusionsSection(model: model)
             editorSection(MacStrings.advanced) { lockdownRows }
             IOSOnDemandSection(model: model, connectedNetwork: connectedNetwork)
         #endif
