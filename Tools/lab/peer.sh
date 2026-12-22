@@ -112,10 +112,16 @@ case "$action" in
     stage_scripts
     # Fresh keys every run: generated in the peer, never in the repository or in evidence.
     peer_run sudo -n bash /etc/wireguard/wgex-lab/provision.sh up "$mirror" --generate-keys --variant "$variant" ${adopt[@]+"${adopt[@]}"}
-    # The vmnet address the relay forwards to: the Tart guest reaches the host (192.168.64.1) and the host reaches the peer.
+    # The peer's vmnet address, for information: on this Mac the host cannot send to it (UDP: "No route to host"; ping: 100% loss;
+    # the peer sees nothing), so the relay does not target it. Lima forwards the peer's UDP 51820 to the host's loopback.
     address="$(peer_run ip -4 -o addr show | awk '{split($4, a, "/"); if (a[1] ~ /^192\.168\.64\./) {print a[1]; exit}}')"
-    [[ "$address" =~ ^192\.168\.64\.[0-9]+$ ]] || lab_die 'the peer has no 192.168.64.x address; check the Lima network (vzNAT)'
+    [[ -z "$address" || "$address" =~ ^192\.168\.64\.[0-9]+$ ]] || lab_die 'the peer reports an unexpected address; check the Lima network (vzNAT)'
+    # Only a 12-hex digest of the peer's server key is kept (the live checks compare the running peer with it); never the key.
+    digest="$(peer_run bash -c 'set -eu; key="$(sudo -n wg show wg0 public-key)"; printf %s "$key" | sha256sum | cut -c1-12')"
+    printf '%s\n' "$digest" | python3 -I -B "$LAB_ROOT/Tools/lab/peer-key.py" record >/dev/null || lab_die 'the peer key digest could not be read or recorded; the live checks would have nothing to compare with'
     write_client_conf
-    printf 'peer ready at %s; keys are new, so import the client profile again.\nnext: WGEX_LAB_PEER_ADDRESS=%s just lab relay start   (guest endpoint 192.168.64.1:51820)\n' "$address" "$address"
+    printf 'peer ready; keys are new, so import the client profile again.\n'
+    printf 'next: WGEX_LAB_PEER_ADDRESS=127.0.0.1 just lab relay start   (guest endpoint 192.168.64.1:51820)\n'
+    printf 'note: 127.0.0.1 is Lima'"'"'s own forward of the peer'"'"'s UDP 51820 to this host. The host may not reach the peer'"'"'s vmnet address (%s); use it only if a UDP test from this host to it works.\n' "${address:-none found}"
     ;;
 esac

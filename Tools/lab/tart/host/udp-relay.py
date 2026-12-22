@@ -123,12 +123,24 @@ class Relay:
         self.front.close()
 
 
+def target_allowed(target) -> bool:
+    """The relay forwards to the lab peer only: Lima assigns the peer an address on the lab subnet (192.168.64.2 to .254; .1 is
+    the host itself), or the peer's wg0 port is reached through Lima's own forward on the host's loopback. Nothing else."""
+    host, port = target
+    if port != 51820:
+        return False
+    if host == "127.0.0.1":
+        return True
+    parts = host.split(".")
+    return len(parts) == 4 and parts[:3] == ["192", "168", "64"] and parts[3].isdigit() and str(int(parts[3])) == parts[3] and 2 <= int(parts[3]) <= 254
+
+
 def main() -> int:
     if len(sys.argv) not in (3, 5) or (len(sys.argv) == 5 and sys.argv[3] != "--control"):
         sys.stderr.write(__doc__)
         return 2
     listen, target = endpoint(sys.argv[1]), endpoint(sys.argv[2])
-    if listen != ("192.168.64.1", 51820) or target != ("192.168.64.12", 51820):
+    if listen != ("192.168.64.1", 51820) or not target_allowed(target):
         sys.stderr.write("refusing addresses outside the dedicated vmnet relay pair\n")
         return 2
     front = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

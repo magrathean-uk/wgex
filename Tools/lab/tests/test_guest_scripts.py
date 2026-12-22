@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: MIT
+"""Guest scripts of the measurement commands, run on this host with fake tools. What is proven here is the order and the
+arguments of the commands a script issues (kill the pf states after the block loads, wait out the daemon's restart throttle,
+press the window's action button, wait for the window's surface), never the guest's own behaviour.
+
+The harness runs a script as the clean route does (guard first, script after) with the guard replaced by a stub and the
+installed app path pointed at a fixture bundle; every tool the script calls is a fake that appends one line to a log."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+GUEST = Path(__file__).resolve().parents[1] / "tart/guest"
+PROFILE_ID = "0A1B2C3D-0000-4000-8000-000000000108"
+OTHER_ID = "0A1B2C3D-0000-4000-8000-000000000207"
+
+FAKES = {
+    # sudo runs nothing; it logs, answers `pfctl -s info`, swallows rules on stdin and plays the daemon restart.
+    "sudo": r"""#!/bin/bash
+printf 'sudo %s\n' "$*" >>"$LOG"
+case "$*" in
+  *'-s info'*) echo 'Status: Enabled for 0 days' ;;
+  *'-f -'*) cat >/dev/null ;;
+  *'launchctl kickstart'*) echo 200 >"$STATE/pid" ;;
+esac
+""",
+    "nohup": "#!/bin/bash\nprintf 'nohup %s\\n' \"$*\" >>\"$LOG\"\n",
+    "id": "#!/bin/bash\n[[ \"$1\" != -un ]] || echo admin\n",
+    "route": "#!/bin/bash\necho '   interface: en0'\n",
+    "sleep": "#!/bin/bash\nexit 0\n",
+    "pgrep": "#!/bin/bash\ncat \"$STATE/pid\"\n",
+    # The daemon's age: the values of AGES, one per call, the last one repeated.
+    "ps": r"""#!/bin/bash
+n=$(($(cat "$STATE/ps-calls" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$STATE/ps-calls"
+read -r -a ages <<<"$AGES"
+i=$((n - 1))
+((i < ${#ages[@]})) || i=$((${#ages[@]} - 1))
+printf 'ps etime %s\n' "${ages[i]}" >>"$LOG"
+echo "  ${ages[i]}"
+""",
+    # The WGEX command line tool: status reports the phase file; a press moves the tunnel to `preparing`, which then becomes active.
+    "wgex": r"""#!/bin/bash
+case "$1" in
+  status)
+    p="$(cat "$STATE/phase")"
+    printf '{"phase":"%s","protection":"on"}\n' "$p"
+    [[ "$p" != preparing ]] || echo active >"$STATE/phase"
+    ;;
+  down) echo idle >"$STATE/phase" ;;
+  up) printf 'cli up %s\n' "$2" >>"$LOG"; echo active >"$STATE/phase" ;;
+esac
+""",
+    # asu.sh: the console-session runner. The window title is the file `title`; the sidebar rows are the file `rows`.
+    "asu.sh": r"""#!/bin/bash
+printf 'asu %s\n' "$*" >>"$LOG"
+case "$*" in
+  *ax-dump*wgex.main.action*) printf 'AXWindow | name=%s | value= | desc= | id= | pos=0,30 size=1024x752\nax-walk: elements=3 truncated=0 errors=0 target=found\n' "$(cat "$STATE/title")" ;;
+  *ax-dump*) printf 'AXWindow | name=%s | value= | desc= | id= | pos=0,30 size=1024x752\n' "$(cat "$STATE/title")"; cat "$STATE/rows"; echo 'ax-walk: elements=9 truncated=0 errors=0' ;;
+  *arrow-keys*)
+    echo path=window
+    if [[ "$*" == *' down '* && -f "$STATE/title-after-selection" ]]; then cp "$STATE/title-after-selection" "$STATE/title"; fi
+    ;;
+  *ax-action*) echo path=element; echo preparing >"$STATE/phase" ;;
+esac
+""",
+}
+
+
+class GuestHarness(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.home, self.state, self.bin = self.root / "home", self.root / "state", self.root / "bin"
+        self.log = self.root / "calls.log"
+        self.app = self.root / "WGEX.app"
+        for path in (self.home / "lab/gui", self.state, self.bin, self.app / "Contents/Helpers", self.app / "Contents/Library/LaunchDaemons"):
+            path.mkdir(parents=True)
+        (self.app / "Contents/Library/LaunchDaemons/com.magrathean.test.plist").write_text("")
+        self.log.write_text("")
+        for name, text in FAKES.items():
+            target = self.home / "lab/gui" / name if name == "asu.sh" else self.app / "Contents/Helpers/wgex" if name == "wgex" else self.bin / name
+            target.write_text(text)
+            target.chmod(0o755)
+        for name, text in (("phase", "idle"), ("pid", "100"), ("title", "wgex-lab-default"), ("rows", "")):
+            (self.state / name).write_text(text + "\n")
+
+    def run_script(self, name, *args, ages="01:30", timeout=60):
+        text = (GUEST / name).read_text().replace("/Applications/WGEX.app", str(self.app))
+        script = self.root / "script.sh"
+        script.write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n" + text)
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.home), "LOG": str(self.log),
+               "STATE": str(self.state), "AGES": ages}
+        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=timeout, check=False)
+
+    def calls(self):
+        return self.log.read_text().splitlines()
+
+    def index(self, pattern, calls=None):
+        calls = self.calls() if calls is None else calls
+        return next(i for i, line in enumerate(calls) if re.search(pattern, line))
+
+
+class PeerlossGuestTests(GuestHarness):
+    RULES = ("block drop quick on en0 inet proto udp from any to 192.0.2.10 port = 51820",
+             "block drop quick on en0 inet proto udp from 192.0.2.10 port = 51820 to any")
+
+    def test_pf_states_of_the_endpoint_are_killed_in_both_directions_after_the_rules_load(self):
+        result = self.run_script("peerloss.sh", "inject", "60", "com.apple/000.wgex-lab", "192.0.2.10", *self.RULES)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        load = self.index(r"pfctl -o none -a com\.apple/000\.wgex-lab -f -", calls)
+        outbound = self.index(r"pfctl -k 0\.0\.0\.0/0 -k 192\.0\.2\.10$", calls)
+        inbound = self.index(r"pfctl -k 192\.0\.2\.10 -k 0\.0\.0\.0/0$", calls)
+        self.assertLess(load, min(outbound, inbound), "an established keep-state entry would still pass the traffic")
+        # The kill is part of what the judge reads back, between the load and the anchor listing taken after it.
+        self.assertRegex(result.stdout, r"(?s)== load.*E inject .*== states-killed.*== anchors-after")
+
+    def test_a_failed_state_kill_is_printed_not_hidden(self):
+        (self.bin / "sudo").write_text(FAKES["sudo"].replace("esac", "esac\n[[ \"$*\" != *' -k '* ]] || exit 1"))
+        result = self.run_script("peerloss.sh", "inject", "60", "com.apple/000.wgex-lab", "192.0.2.10", *self.RULES)
+        self.assertIn("FAIL pfctl could not kill the states towards the endpoint", result.stdout)
+
+    def test_an_endpoint_that_is_not_an_address_changes_nothing(self):
+        for endpoint in ("example.com", "192.0.2.10; reboot", "0.0.0.0/0"):
+            with self.subTest(endpoint=endpoint):
+                result = self.run_script("peerloss.sh", "inject", "60", "com.apple/000.wgex-lab", endpoint, *self.RULES)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse([line for line in self.calls() if line.startswith("sudo")])
+
+    def test_the_endpoint_read_prints_the_endpoint_and_nothing_else_of_the_private_profile(self):
+        (self.home / "lab/wgex-lab-default.conf").write_text(
+            "[Interface]\nPrivateKey = SYNTHETIC-NOT-A-KEY-0000000000000000000000000=\nAddress = 10.77.0.2/32\n"
+            "[Peer]\nPublicKey = SYNTHETIC-PUBLIC-0000000000000000000000000000000=\nEndpoint = 192.0.2.10:51820\n")
+        result = self.run_script("peerloss.sh", "endpoint", "default")
+        self.assertEqual((result.returncode, result.stdout), (0, "192.0.2.10 51820 en0\n"), result.stderr)
+        self.assertNotIn("SYNTHETIC", result.stdout + result.stderr)
+
+
+class RestartUpGuestTests(GuestHarness):
+    def setUp(self):
+        super().setUp()
+        profiles = self.home / "Library/Application Support/WGEX/profiles"
+        profiles.mkdir(parents=True)
+        for name, identity in (("wgex-lab-default", PROFILE_ID), ("wgex-lab-other", OTHER_ID)):
+            (profiles / f"{identity}.json").write_text(json.dumps({"profile": {"name": name, "id": identity}}))
+        rows = "".join(f"AXRow | name=x | value= | desc= | id=wgex.main.tunnel.{identity} | pos=20,{y} size=200x30 en=true\n"
+                       for identity, y in ((OTHER_ID, 100), (PROFILE_ID, 140), (PROFILE_ID, 142)))
+        (self.state / "rows").write_text(rows)
+
+    def trial(self, surface, **kw):
+        return self.run_script("restart-up.sh", "trial", surface, "wgex-lab-default", "5", **kw)
+
+    def test_a_trial_waits_until_the_daemon_is_older_than_the_restart_throttle_before_restarting_it(self):
+        result = self.trial("cli", ages="00:20 00:45 01:05")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        ages = [line for line in calls if line.startswith("ps etime")]
+        self.assertEqual(ages, ["ps etime 00:20", "ps etime 00:45", "ps etime 01:05"])
+        self.assertLess(self.index(r"ps etime 01:05", calls), self.index(r"launchctl kickstart -k system/com\.magrathean\.test", calls))
+        self.assertRegex(result.stdout, r"(?m)^restart \d+\.\d+\n(attempt .*\n)*up \d+\.\d+\nactive \d+\.\d+\n$")
+
+    def test_an_old_daemon_is_restarted_without_waiting(self):
+        self.assertEqual(self.trial("cli", ages="05:00").returncode, 0)
+        self.assertEqual([line for line in self.calls() if line.startswith("ps etime")], ["ps etime 05:00"])
+
+    def test_the_app_surface_presses_the_window_button_not_the_menu_command(self):
+        result = self.trial("app")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        presses = [line for line in self.calls() if "ax-action" in line]
+        self.assertEqual(len(presses), 1)
+        self.assertTrue(presses[0].endswith("WGEX 1 wgex.main.action press-only AXButton"), presses[0])
+        self.assertNotIn("connectionCommand", "\n".join(self.calls()))
+        self.assertRegex(result.stdout, r"(?m)^active \d+\.\d+$")
+
+    def test_the_app_surface_selects_the_tunnel_under_test_by_its_row(self):
+        (self.state / "title").write_text("wgex-lab-other – Connected\n")
+        (self.state / "title-after-selection").write_text("wgex-lab-default\n")
+        result = self.trial("app")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        keys = [line.split("wgex.main.profiles ")[1] for line in self.calls() if "arrow-keys" in line]
+        self.assertEqual(keys, ["up 2 fallback", "down 1 fallback"], "two rows, the wanted one second (a duplicate id is one row)")
+        self.assertLess(self.index(r"arrow-keys"), self.index(r"ax-action"))
+        self.assertIn("selected wgex-lab-default\n", result.stdout)
+
+    def test_a_tunnel_that_is_already_selected_is_not_touched_and_the_status_suffix_is_accepted(self):
+        (self.state / "title").write_text("wgex-lab-default – Disconnected\n")
+        self.assertEqual(self.trial("app").returncode, 0)
+        self.assertFalse([line for line in self.calls() if "arrow-keys" in line])
+
+    def test_a_wrong_selection_is_a_failed_trial_that_measures_nothing(self):
+        (self.state / "title").write_text("wgex-lab-other\n")  # the keys change nothing: title-after-selection is absent
+        result = self.trial("app")
+        self.assertIn('FAIL the selected tunnel is "wgex-lab-other", not wgex-lab-default; no trial was run', result.stdout)
+        self.assertNotIn("restart ", result.stdout)
+        self.assertFalse([line for line in self.calls() if "kickstart" in line or "ax-action" in line])
+
+    def test_a_title_that_only_starts_with_the_name_is_not_the_requested_tunnel(self):
+        (self.state / "title").write_text("wgex-lab-default-copy\n")
+        self.assertIn("FAIL the selected tunnel is", self.trial("app").stdout)
+
+    def test_no_sidebar_row_for_the_tunnel_is_named(self):
+        (self.state / "title").write_text("wgex-lab-other\n")
+        (self.state / "rows").write_text("")
+        result = self.trial("app")
+        self.assertIn("FAIL the sidebar has no row for wgex-lab-default (0 rows read)", result.stdout)
+
+    def test_the_cli_surface_needs_no_window(self):
+        self.assertEqual(self.trial("cli").returncode, 0)
+        self.assertFalse([line for line in self.calls() if line.startswith("asu")])
+
+
+class ResetOnboardingGuestTests(GuestHarness):
+    """The app's first-run state is onboardingComplete and the migration record in mac-preferences.json (MacPersistence);
+    tunnel documents are profiles/, their lab key files lab-secrets/. The fake app keeps running until it is told to quit."""
+    PREFERENCES = {"global": {"killSwitch": True}, "flags": {"x": 1}, "onboardingComplete": True, "showDockIcon": True,
+                   "migration": {"setupStep": "killSwitch", "firstConnectIDs": [PROFILE_ID]}}
+
+    def setUp(self):
+        super().setUp()
+        self.container = self.home / "Library/Application Support/WGEX"
+        (self.container / "profiles").mkdir(parents=True)
+        (self.container / "lab-secrets" / PROFILE_ID).mkdir(parents=True)
+        for identity in (PROFILE_ID, OTHER_ID):
+            (self.container / "profiles" / f"{identity}.json").write_text("{}")
+        (self.container / "lab-secrets" / PROFILE_ID / "k.key").write_text("synthetic")
+        (self.container / "mac-profile-transactions.json").write_text("{}")
+        (self.container / "settings.json").write_text("{}")
+        self.preferences = self.container / "mac-preferences.json"
+        self.preferences.write_text(json.dumps(self.PREFERENCES))
+        (self.state / "running").write_text("1")
+        # pgrep: the app runs while `running` exists. asu.sh with `quit` ends it unless the file `stubborn` exists; pkill ends it
+        # unless `immortal` exists.
+        fakes = {"pgrep": '#!/bin/bash\n[[ -f "$STATE/running" ]]\n',
+                 "pkill": '#!/bin/bash\nprintf "pkill %s\\n" "$*" >>"$LOG"\n[[ -f "$STATE/immortal" ]] || rm -f "$STATE/running"\n'}
+        for name, text in fakes.items():
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        (self.home / "lab/gui/asu.sh").write_text('#!/bin/bash\nprintf "asu %s\\n" "$*" >>"$LOG"\n[[ -f "$STATE/stubborn" ]] || rm -f "$STATE/running"\n')
+
+    def reset(self, mode="keep"):
+        return self.run_script("reset-onboarding.sh", mode, str(self.home / "lab/gui"))
+
+    def saved(self):
+        return json.loads(self.preferences.read_text())
+
+    def test_the_first_run_state_goes_back_and_everything_else_stays(self):
+        result = self.reset()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "quit: ok WGEX quit",
+            "first-run: ok onboardingComplete=false, migration record removed; other preferences kept",
+            "tunnels: ok kept 2 tunnel document(s) and their key files"])
+        expected = {key: value for key, value in self.PREFERENCES.items() if key != "migration"}
+        self.assertEqual(self.saved(), dict(expected, onboardingComplete=False))
+        self.assertEqual(len(list((self.container / "profiles").glob("*.json"))), 2)
+        self.assertTrue((self.container / "lab-secrets" / PROFILE_ID / "k.key").exists())
+        self.assertTrue((self.container / "mac-profile-transactions.json").exists())
+        self.assertFalse([line for line in self.calls() if line.startswith("pkill")])
+
+    def test_wipe_tunnels_removes_documents_keys_and_journal_but_not_the_other_settings(self):
+        result = self.reset("wipe")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tunnels: ok removed 2 tunnel document(s), the lab key files and the journal", result.stdout)
+        for name in ("profiles", "lab-secrets", "mac-profile-transactions.json"):
+            self.assertFalse((self.container / name).exists(), name)
+        self.assertTrue((self.container / "settings.json").exists())
+        self.assertFalse(self.saved()["onboardingComplete"])
+
+    def test_an_app_that_ignores_quit_is_ended_before_the_files_change(self):
+        (self.state / "stubborn").write_text("1")
+        result = self.reset()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("quit: ok WGEX did not quit by itself in 15 s and was ended", result.stdout)
+        self.assertEqual([line for line in self.calls() if line.startswith("pkill")], ["pkill -x WGEX"])
+
+    def test_an_app_that_cannot_be_stopped_leaves_every_file_alone(self):
+        (self.state / "stubborn").write_text("1")
+        (self.state / "immortal").write_text("1")
+        before = self.preferences.read_bytes()
+        result = self.reset("wipe")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.strip(), "quit: FAIL WGEX is still running; the files were not changed")
+        self.assertEqual(self.preferences.read_bytes(), before)
+        self.assertTrue((self.container / "profiles").exists())
+
+    def test_files_that_cannot_be_trusted_are_reported_and_not_changed(self):
+        self.preferences.write_text("not json")
+        result = self.reset("wipe")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("first-run: FAIL the preferences file could not be edited", result.stdout)
+        self.assertEqual(self.preferences.read_text(), "not json")
+        self.assertEqual(len(list((self.container / "profiles").glob("*.json"))), 2, "no tunnel is wiped under a failed reset")
+        self.preferences.write_text(json.dumps(self.PREFERENCES))
+        shutil.rmtree(self.container / "profiles")
+        (self.container / "profiles").symlink_to(self.root)
+        linked = self.reset("wipe")
+        self.assertIn("tunnels: FAIL a container directory is a link; nothing was removed", linked.stdout)
+        self.assertTrue((self.root / "WGEX.app").exists())
+
+    def test_a_fresh_guest_without_preferences_is_already_at_first_run(self):
+        self.preferences.unlink()
+        result = self.reset()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("first-run: ok no preferences file", result.stdout)
+        self.assertFalse(self.preferences.exists())
+
+
+class SmokeLaunchGuestTests(unittest.TestCase):
+    """The real window wait, with a fake desktop whose app exposes only the identifiers given (SwiftUI never exposes
+    wgex.main.profiles; the window carries wgex.main.surface)."""
+    TOOLS = {
+        "id": "#!/bin/bash\necho admin\n",
+        "stat": "#!/bin/bash\necho admin\n",
+        "open": "#!/bin/bash\ntouch \"$STATE/running\"\n",
+        "pkill": "#!/bin/bash\nrm -f \"$STATE/running\"\n",
+        "osascript": r"""#!/bin/bash
+printf 'osascript %s\n' "$*" >>"$LOG"
+case "$*" in
+  *ax-dump.applescript*) for id in $EXPOSED; do [[ "$*" != *" $id" ]] || { echo 'ax-walk: elements=2 truncated=0 errors=0 target=found'; exit 0; }; done
+                         echo 'ax-walk: elements=2 truncated=0 errors=0 target=missing' ;;
+  *arrow-keys*) echo path=window ;;
+  *'exists process'*) [[ -f "$STATE/running" ]] && echo true || echo false ;;
+  *'exists menu bar 2'*) echo true ;;
+  *quit*) rm -f "$STATE/running" ;;
+esac
+""",
+    }
+
+    def run_smoke(self, exposed):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for sub in ("bin", "stage", "state", "home/Library/Logs/DiagnosticReports"):
+                (root / sub).mkdir(parents=True)
+            for name, text in self.TOOLS.items():
+                (root / "bin" / name).write_text(text)
+                (root / "bin" / name).chmod(0o755)
+            shutil.copy(GUEST / "smoke-launch.sh", root / "stage/smoke-launch.sh")
+            (root / "stage/guard.sh").write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n")
+            env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "HOME": str(root / "home"), "LOG": str(root / "calls.log"),
+                   "STATE": str(root / "state"), "EXPOSED": exposed}
+            result = subprocess.run(["bash", str(root / "stage/smoke-launch.sh"), "1", "--timeout", "1"], env=env, capture_output=True,
+                                    text=True, timeout=60, check=False)
+            return result, (root / "calls.log").read_text()
+
+    def test_the_window_wait_asks_for_the_surface_element_and_passes_on_it(self):
+        result, calls = self.run_smoke("wgex.main.surface wgex.main.profiles")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "smoke-launch: PASS launches=1/1 ok=1 failed=0 crashes=0")
+        self.assertRegex(calls, r"ax-dump\.applescript WGEX 1 wgex\.main\.surface")
+        self.assertNotRegex(calls, r"ax-dump\.applescript WGEX 1 wgex\.main\.profiles")
+
+    def test_an_app_that_shows_no_surface_fails_as_no_main_window(self):
+        result, _ = self.run_smoke("wgex.main.profiles")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("no main window (wgex.main.surface) in 1s", result.stderr)
+        self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
+
+
+if __name__ == "__main__":
+    unittest.main()

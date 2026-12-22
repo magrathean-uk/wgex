@@ -9,7 +9,7 @@ export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=Config/Scripts/lib.sh
 source "$LAB_ROOT/Config/Scripts/lib.sh"
-usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] | admin-grant [--restore] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
+usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] [--reboot] | admin-grant [--restore] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
 action="${1:?$usage}"
@@ -17,6 +17,10 @@ shift
 base_image="${WGEX_LAB_BASE_IMAGE:-ghcr.io/cirruslabs/macos-tahoe-base:latest}"
 stage="/Users/$LAB_USER/lab/install-stage"
 
+# The PATH every guest command runs with. A command started by the guest agent gets a PATH without /sbin, so `pfctl`, `ping`
+# and `ifconfig` (all in /sbin or /usr/sbin) were "command not found"; Homebrew's directories are there for tools installed
+# in the image.
+GUEST_PATH=/bin:/usr/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin
 # Runs a command in the guest through the Tart guest agent. -i forwards this process's stdin (file or pipe only).
 lab_exec() {
   local flag=()
@@ -32,7 +36,7 @@ lab_exec() {
     esac
     [[ -z "${flag[*]:-}" ]] || cat >/dev/null
   else
-    (CDPATH='' cd -- "$(dirname "$LAB_WRAPPER")" && lab_deadline "$LAB_WRAPPER" exec ${flag[@]+"${flag[@]}"} "$LAB_VM" "$@")
+    (CDPATH='' cd -- "$(dirname "$LAB_WRAPPER")" && lab_deadline "$LAB_WRAPPER" exec ${flag[@]+"${flag[@]}"} "$LAB_VM" env "PATH=$GUEST_PATH" "$@")
   fi
 }
 # The same checks guest_is_lab makes over SSH: hypervisor, then a root-owned 0644 regular marker.
@@ -67,6 +71,63 @@ guest_script() {
 guest_label() {
   # shellcheck disable=SC2016 # expanded by the guest shell
   lab_exec bash -c 'set -eu; p=(/Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); test "${#p[@]}" = 1; basename "${p[0]}" .plist' </dev/null
+}
+
+# The daemon-state judge: the guest prints facts, Tools/lab/bootstrap-verdict.py says whether the running daemon is the
+# installed build. Prints the verdict line; returns 0 only for `daemon: ok`.
+daemon_verdict() {
+  local facts
+  facts="$(guest_script bootstrap.sh facts "$1" </dev/null)" || {
+    echo 'daemon: FAIL facts-unreadable: the guest could not report'
+    return 1
+  }
+  python3 -I -B "$LAB_DIR/../bootstrap-verdict.py" <<<"$facts"
+}
+# Polls the verdict for up to $2 seconds; stops at the first ok or at a verdict that waiting cannot change.
+daemon_settle() {
+  local deadline=$((SECONDS + $2)) verdict=
+  while :; do
+    verdict="$(daemon_verdict "$1")" && break
+    case "$verdict" in *'not-running'* | *'not-loaded'*) ;; *) break ;; esac
+    ((SECONDS < deadline)) || break
+    sleep 3
+  done
+  printf '%s\n' "$verdict"
+  [[ "$verdict" == 'daemon: ok'* ]]
+}
+# One pass of the plain route: load the daemon if launchd does not know it, judge it, and kickstart a daemon that is older
+# than the install (a reused guest keeps running the previous build until something restarts it). The ThrottleInterval of
+# the daemon plist is 60 s: launchd delays a respawn that follows a start by under a minute, hence the long wait.
+bootstrap_plain() {
+  local label="$1" verdict
+  guest_script bootstrap.sh load "$label" </dev/null || {
+    echo 'bootstrap: launchctl could not load the daemon' >&2
+    return 1
+  }
+  if verdict="$(daemon_settle "$label" 15)"; then
+    printf '%s\n' "$verdict"
+    return 0
+  fi
+  printf '%s\n' "$verdict" >&2
+  [[ "$verdict" == *'older-than-install'* ]] || return 1
+  echo 'bootstrap: the running daemon is the previous build; restarting it' >&2
+  guest_script bootstrap.sh restart "$label" </dev/null || echo 'bootstrap: launchctl kickstart refused the restart' >&2
+  if verdict="$(daemon_settle "$label" 90)"; then
+    printf '%s\n' "$verdict"
+    return 0
+  fi
+  printf '%s\n' "$verdict" >&2
+  return 1
+}
+# Stops and starts the VM through the wrapper (a launchd daemon that was booted out cannot be loaded again in place; the
+# boot-time load starts it), then waits for the guest agent and the lab marker.
+exec_reboot() {
+  echo 'bootstrap: restarting the guest (stop and start through the wrapper)' >&2
+  lab_tart stop "$LAB_VM"
+  lab_wait_stopped
+  lab_start
+  exec_wait
+  exec_is_lab
 }
 
 case "$action" in
@@ -154,29 +215,47 @@ case "$action" in
     ;;
   bootstrap)
     reset=0
-    if [[ "${1:-}" == --reset-floor ]]; then
-      reset=1
+    reboot=0
+    while (($#)); do
+      case "$1" in
+        --reset-floor) reset=1 ;;
+        --reboot) reboot=1 ;;
+        *) lab_die "$usage" ;;
+      esac
       shift
-    fi
-    (($# == 0)) || lab_die "$usage"
+    done
     exec_wait
     exec_is_lab
     label="$(guest_label)"
     [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
-    # Load the bundle's daemon plist into the system domain unless it is already loaded; the state is then read back, never assumed.
-    # shellcheck disable=SC2016 # expanded by the guest shell
-    if ! lab_exec bash -c 'set -u; label="$1"; plist=$(ls /Applications/WGEX.app/Contents/Library/LaunchDaemons/*.plist); sudo -n launchctl print "system/$label" >/dev/null 2>&1 || sudo -n launchctl bootstrap system "$plist"; sleep 3; sudo -n launchctl print "system/$label" | grep -E "^[[:space:]]*(state|pid) = running|^[[:space:]]*pid = "' _ "$label" </dev/null; then
-      # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".
-      if cause="$(guest_script floor.sh cause </dev/null)"; then
-        printf '%s\n' "$cause" >&2
-        if [[ "$reset" == 1 ]]; then
-          guest_script floor.sh reset </dev/null
-          exit
-        fi
-        lab_die 'the daemon refused this older bundle; rerun bootstrap with --reset-floor (lab guests only) or install a newer Lab build'
-      fi
-      lab_die "daemon $label is not running and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), or approve it in the app (Login Items) as in README 'First registration and approval'"
+    # A dry run only plans (the offline tests set WGEX_LAB_TEST_BIN, whose fake guest answers, and walk the whole flow).
+    if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
+      guest_script bootstrap.sh facts "$label" </dev/null
+      printf 'Plan: load the daemon if launchd does not know it; read the running daemon (executable, start time) and the install time of the bundle; restart a daemon that is older than the install; fail with the reason when the installed build is not the running one.\n'
+      printf 'Floor refusal: %s. Plain route failing: %s.\n' "$([[ "$reset" == 1 ]] && echo 'reset the build floor (--reset-floor)' || echo 'name --reset-floor and stop')" "$([[ "$reboot" == 1 ]] && echo 'stop and start the guest through the wrapper (--reboot), then verify' || echo 'stop and name --reboot')"
+      exit
     fi
+    # The plain route: load, judge, restart a stale daemon, judge again.
+    if bootstrap_plain "$label"; then exit; fi
+    # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".
+    floor=0
+    if cause="$(guest_script floor.sh cause </dev/null)"; then
+      floor=1
+      printf '%s\n' "$cause" >&2
+    fi
+    if [[ "$floor" == 1 ]]; then
+      [[ "$reset" == 1 ]] || lab_die 'the new build cannot start: the daemon refused this older bundle (build floor). Rerun bootstrap with --reset-floor (lab guests only), or install a newer Lab build'
+      # floor.sh reset boots the daemon out and in again; a background-item daemon cannot be bootstrapped again that way.
+      if guest_script floor.sh reset </dev/null && bootstrap_plain "$label"; then exit; fi
+      [[ "$reboot" == 1 ]] || lab_die 'the floor was reset but the installed daemon is not running: launchctl cannot load a booted-out background-item daemon again (error 5). Rerun bootstrap with --reset-floor --reboot'
+      guest_script floor.sh clear </dev/null
+    else
+      [[ "$reboot" == 1 ]] || lab_die "the installed build is not the running daemon and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), approve it in the app (Login Items) as in README 'First registration and approval', or rerun bootstrap with --reboot"
+    fi
+    exec_reboot
+    if bootstrap_plain "$label"; then exit; fi
+    if [[ "$floor" == 1 ]] || guest_script floor.sh cause </dev/null >/dev/null 2>&1; then lab_die 'the installed daemon is still not running after the restart; the build floor is still above the bundle (run bootstrap --reset-floor --reboot again)'; fi
+    lab_die 'the installed daemon is not running after the restart; see the daemon log in the guest'
     ;;
   admin-grant)
     # Lab-only stand-in for the administrator dialog: creates (or with --restore removes) the root-owned fixture that a Lab
@@ -222,10 +301,15 @@ case "$action" in
           shift
           ;;
         --require-published) extra+=(--require-published) ;;
+        --allow-dirty) extra+=(--allow-dirty) ;;
         *) lab_die "$usage" ;;
       esac
       shift
     done
+    # The measurement commands (peerloss, restart-up, check, smoke) write their evidence header through evidence_begin, which
+    # cannot pass a flag; WGEX_LAB_ALLOW_DIRTY=1 in the environment is how a branch under development is measured. The header
+    # then says `git-tree: dirty`.
+    if [[ "${WGEX_LAB_ALLOW_DIRTY:-}" == 1 ]]; then extra+=(--allow-dirty); fi
     exec_wait
     exec_is_lab
     app="${WGEX_LAB_APP:-$(build_root)/derived-data/Build/Products/Lab/WGEX.app}"

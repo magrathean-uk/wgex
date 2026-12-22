@@ -3,6 +3,8 @@
 import errno
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
@@ -34,3 +36,29 @@ class RelayTests(unittest.TestCase):
             relay.trim(401, reserve=True)
         second.close.assert_called_once()
         self.assertEqual(relay.backs, {})
+
+
+class RelayTargetTests(unittest.TestCase):
+    def test_the_lab_subnet_and_limas_local_forward_are_accepted(self):
+        for host in ("192.168.64.2", "192.168.64.3", "192.168.64.12", "192.168.64.254", "127.0.0.1"):
+            with self.subTest(host=host):
+                self.assertTrue(RELAY.target_allowed((host, 51820)))
+
+    def test_anything_else_is_refused(self):
+        for target in (("192.168.64.1", 51820), ("192.168.64.0", 51820), ("192.168.64.255", 51820), ("192.168.64.03", 51820),
+                       ("192.168.65.3", 51820), ("192.168.64", 51820), ("127.0.0.2", 51820), ("10.0.0.9", 51820),
+                       ("192.168.64.3", 51821), ("127.0.0.1", 53), ("192.168.64.3.1", 51820), ("", 51820)):
+            with self.subTest(target=target):
+                self.assertFalse(RELAY.target_allowed(target))
+
+    def test_the_program_refuses_a_foreign_target_before_it_binds_anything(self):
+        for target in ("10.0.0.9:51820", "192.168.64.3:51821", "8.8.8.8:51820"):
+            with self.subTest(target=target):
+                result = subprocess.run([sys.executable, "-I", "-B", str(SPEC.origin), "192.168.64.1:51820", target],
+                                        capture_output=True, text=True, timeout=30, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("refusing addresses outside the dedicated vmnet relay pair", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,8 +15,10 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 # The peer's vmnet address: `just lab peer up` prints it (Lima assigns it); 192.168.64.12 is the long-standing default.
 PEER_ADDRESS = os.environ.get("WGEX_LAB_PEER_ADDRESS", "192.168.64.12")
-if not re.fullmatch(r"192\.168\.64\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])", PEER_ADDRESS):
-    sys.exit("relay: WGEX_LAB_PEER_ADDRESS must be a 192.168.64.x address")
+# 127.0.0.1 is Lima's own UDP port forward to the peer's wg0: on this Mac the host cannot send to the peer's vmnet address.
+PEER_PATTERN = r"127\.0\.0\.1|192\.168\.64\.(?:[2-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-4])"
+if not re.fullmatch(PEER_PATTERN, PEER_ADDRESS):
+    sys.exit("relay: WGEX_LAB_PEER_ADDRESS must be 127.0.0.1 or a 192.168.64.x address")
 PEER_ENDPOINT = PEER_ADDRESS + ":51820"
 
 
@@ -68,10 +70,29 @@ class RelayRunner:
 
 
 class RelayManager:
-    def __init__(self, root, state, runner=None):
+    def __init__(self, root, state, runner=None, endpoint=None):
+        """`endpoint` is the peer the caller asked for (WGEX_LAB_PEER_ADDRESS); without one, the peer the last `start`
+        recorded in the state directory, else the long-standing default."""
         self.script = str(root / "Tools/lab/tart/host/udp-relay.py")
         self.state, self.runner = state, runner or RelayRunner()
         self.control = state / "control.json"
+        # The peer this tree's relay was started for. `stop` and `status` find the relay by it, so they need no address.
+        self.peer_file = state / "relay.peer"
+        self.endpoint = endpoint or self.remembered() or PEER_ENDPOINT
+
+    def remembered(self):
+        """The peer endpoint the last `start` recorded, or None when there is none or the file is not a plain endpoint."""
+        try:
+            if self.peer_file.is_symlink():
+                return None
+            text = self.peer_file.read_text().strip()
+        except OSError:
+            return None
+        return text if re.fullmatch("(?:" + PEER_PATTERN + "):51820", text) else None
+
+    def endpoint_of(self, pid):
+        words = shlex.split(self.runner.command(pid))
+        return words[words.index(self.script) + 2]
 
     def own_control(self, pid):
         try:
@@ -79,7 +100,7 @@ class RelayManager:
             index = words.index(self.script)
             if any(word not in ("-I", "-B", "-u") for word in words[1:index]):
                 return False
-            if index < 1 or not Path(words[0]).name.casefold().startswith("python") or words[index + 1:index + 3] != ["192.168.64.1:51820", PEER_ENDPOINT]:
+            if index < 1 or not Path(words[0]).name.casefold().startswith("python") or words[index + 1] != "192.168.64.1:51820" or words[index + 2] not in {self.endpoint, self.remembered()}:
                 return False
             rest = words[index + 3:]
             if rest and (len(rest) != 2 or rest[0] != "--control" or not rest[1].startswith("/")):
@@ -117,7 +138,7 @@ class RelayManager:
         foreign = set(self.runner.listeners()) - set(owned)
         if foreign:
             raise RuntimeError("foreign listener on 192.168.64.1:51820; PID(s): " + ",".join(map(str, sorted(foreign))))
-        if len(owned) == 1 and next(iter(owned.values())) == str(self.control):
+        if len(owned) == 1 and next(iter(owned.values())) == str(self.control) and self.endpoint_of(next(iter(owned))) == self.endpoint:
             self.save_pid(next(iter(owned)))
             return "relay running; own process adopted"
         for pid in owned:
@@ -131,8 +152,11 @@ class RelayManager:
             for name in ["control.json", "relay.log"]:
                 if (self.state / name).is_symlink():
                     raise RuntimeError("unsafe relay state file")
+            if self.peer_file.is_symlink():
+                raise RuntimeError("unsafe relay state file")
             self.control.write_text('{"maxDatagram":null}\n')
-            pid = self.runner.start([sys.executable, "-I", "-B", self.script, "192.168.64.1:51820", PEER_ENDPOINT, "--control", str(self.control)], self.state / "relay.log")
+            self.peer_file.write_text(self.endpoint + "\n")
+            pid = self.runner.start([sys.executable, "-I", "-B", self.script, "192.168.64.1:51820", self.endpoint, "--control", str(self.control)], self.state / "relay.log")
             self.save_pid(pid)
             self.runner.sleep(HARNESS.seconds("RELAY_BIND_SETTLE"))
             if not self.runner.alive(pid) or self.own_control(pid) is False:
@@ -149,6 +173,8 @@ class RelayManager:
         if foreign:
             raise RuntimeError("foreign listener retained; PID(s): " + ",".join(map(str, foreign)))
         (self.state / "relay.pid").unlink(missing_ok=True)
+        if not self.peer_file.is_symlink():
+            self.peer_file.unlink(missing_ok=True)
         return "relay stopped"
 
     def status(self):
@@ -184,11 +210,12 @@ def main():
         sys.stderr.write("relay: " + str(error) + "\n")
         return 1
     directory = STATE.state_directory() / "relay"
+    asked = PEER_ENDPOINT if "WGEX_LAB_PEER_ADDRESS" in os.environ else None
     if args.dry_run:
-        sys.stdout.write(f"dry-run: relay {args.action}; 192.168.64.1:51820 -> {PEER_ENDPOINT}; pid {directory}/relay.pid\n")
+        sys.stdout.write(f"dry-run: relay {args.action}; 192.168.64.1:51820 -> {RelayManager(ROOT, directory, endpoint=asked).endpoint}; pid {directory}/relay.pid\n")
         return 0
     os.umask(0o077)
-    manager = RelayManager(ROOT, directory)
+    manager = RelayManager(ROOT, directory, endpoint=asked)
     try:
         message = manager.mtu(args.limit) if args.action == "mtu" else getattr(manager, args.action)()
         sys.stdout.write(message + "\n")

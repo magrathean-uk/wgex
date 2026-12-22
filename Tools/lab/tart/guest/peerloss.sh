@@ -15,7 +15,8 @@ umask 077
 mkdir -p "$stage"
 case "${1:?action required}" in
   endpoint)
-    # The Endpoint line of the imported profile only; nothing else of the private file is read out.
+    # The Endpoint line of the imported profile only; nothing else of the private file is read out. The host script asks
+    # once, at the start of a run: nothing later in the run needs the profile file in the guest.
     ep="$(awk -F'[ =:]+' '$1 == "Endpoint" {print $2, $3}' "$HOME/lab/wgex-lab-${2:?variant}.conf")"
     [[ "$ep" =~ ^([0-9]+\.){3}[0-9]+\ [0-9]+$ ]] || {
       echo 'FAIL the profile endpoint is not an IPv4 address and port' >&2
@@ -64,10 +65,10 @@ SAMPLER
     fi
     ;;
   inject)
-    # inject MAXSECONDS ANCHOR RULE... : load the rules, then print everything needed to judge them.
-    max="${2:?}" anchor="${3:?}"
-    shift 3
-    [[ "$anchor" =~ ^com\.apple/[0-9a-z.-]+$ && "$max" =~ ^[0-9]+$ ]] || exit 1
+    # inject MAXSECONDS ANCHOR ENDPOINT RULE... : load the rules, then print everything needed to judge them.
+    max="${2:?}" anchor="${3:?}" ep="${4:?endpoint address}"
+    shift 4
+    [[ "$anchor" =~ ^com\.apple/[0-9a-z.-]+$ && "$max" =~ ^[0-9]+$ && "$ep" =~ ^([0-9]+\.){3}[0-9]+$ ]] || exit 1
     # Dead-man switch: the block lifts by itself even if the host loses the guest, so a run never strands the guest.
     nohup bash -c 'sleep "$1"; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || sudo -n pfctl -X "$(cat "$3")"' _ "$max" "$anchor" "$stage/pf-token" >/dev/null 2>&1 </dev/null &
     block info
@@ -86,6 +87,13 @@ SAMPLER
     block load
     printf '%s\n' "$@" | sudo -n pfctl -o none -a "$anchor" -f - 2>&1 || echo 'FAIL pfctl could not load the lab rules'
     printf 'E inject %s\n' "$(now)"
+    # The product's own anchor passes endpoint traffic with `keep state`, and an established state bypasses a new block
+    # rule: the drop counter would stay 0 and the run could not measure anything. So the states of the blocked endpoint
+    # are killed, in both directions, right after the rules load. A failure here is printed, not hidden: the counter
+    # check in measure.py then decides whether the block took effect.
+    block states-killed
+    sudo -n pfctl -k 0.0.0.0/0 -k "$ep" 2>&1 || echo 'FAIL pfctl could not kill the states towards the endpoint'
+    sudo -n pfctl -k "$ep" -k 0.0.0.0/0 2>&1 || echo 'FAIL pfctl could not kill the states from the endpoint'
     block anchors-after
     show_anchors
     block lab-rules

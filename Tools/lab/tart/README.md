@@ -23,17 +23,43 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
 4. `just lab build`, then `just lab clean install [WGEX.app]` runs the same host
    checks as the legacy install (signature, build receipt, provenance receipt),
    sends the bundle over the agent's stdin, installs `/Applications/WGEX.app`
-   and runs `guest/wrapping-key.sh`.
-5. `just lab clean bootstrap [--reset-floor]` loads the bundle's daemon plist
-   into the system domain if it is not loaded and reads `launchctl print
-   system/<label>` back (it must be running). If it is not, the script says why.
-   On a reused guest the usual cause is the daemon's build floor: the daemon
-   refuses a bundle older than the highest build it ever admitted (`FloorError`,
-   `downgradeDetected`, state file `min-build`). The message then names the
-   floor and the bundle's build; rerun with `--reset-floor` (lab guests only:
-   it removes `min-build` in the guest and starts the daemon) or install a newer
-   Lab build. Any other cause points at the daemon log and the approval path in
-   "First registration and approval" (Login Items approval is the app's, not
+   and runs `guest/wrapping-key.sh`. `lab build` first installs the reviewed
+   `Package.resolved` into the generated project, as `Config/Scripts/gen.sh`
+   does; without it `xcodebuild -showBuildSettings` fails in a fresh worktree and
+   the build stops at "prepare provenance failed". That install lives in
+   `tart/build.sh`, which is a product path of `check-verdicts.py`
+   (`PRODUCT_PATHS`): a change to it must be on `main` before a provenance run
+   (`source_commit` compares the product paths with the merge-base with `main`).
+   When a build phase fails, `check-verdicts.py` prints a second line,
+   `build: cause: ...`, with the failing tool's own error (bounded, credential
+   shapes replaced).
+5. `just lab clean bootstrap [--reset-floor] [--reboot]` makes the **installed** build
+   the running one and proves it. It loads the bundle's daemon plist into the
+   system domain if launchd does not know it, then reads the running daemon
+   (process, executable, start time) and the install time of the bundle's daemon
+   binary and judges them (`Tools/lab/bootstrap-verdict.py`): the line is
+   `daemon: ok pid N started S s after the install, build B`, or `daemon: FAIL
+   <reason>` with `not-loaded`, `not-running`, `wrong-executable` or
+   `older-than-install`. A daemon that started before the install is the
+   previous build (a reused guest keeps it running since boot, with the right
+   label and path): it is restarted with `launchctl kickstart -k` and judged
+   again; the plist's `ThrottleInterval` is 60 s, so launchd may take up to a
+   minute to start the new process, and bootstrap waits for it.
+   If the new build still does not run, the usual cause on a reused guest is the
+   daemon's build floor: it refuses a bundle older than the highest build it
+   ever admitted (`FloorError`, `downgradeDetected`, state file `min-build`).
+   The message names the floor and the bundle's build and `--reset-floor`
+   (lab guests only: it removes `min-build` and boots the daemon out and in).
+   A daemon registered as a background item and booted out cannot be bootstrapped
+   again by plain `launchctl` (error 5, "Input/output error"); the route that worked
+   was to remove the floor file and restart the guest, so the boot-time load
+   starts the new build. `--reboot` does that, and only when the plain route
+   failed: it stops and starts the VM through the wrapper (`vm-tart stop`, then
+   `run`), waits for the agent and the lab marker, and judges the daemon again.
+   The floor file is removed only with `--reset-floor` as well (`--reset-floor
+   --reboot`); `--reboot` alone for a floor refusal stops and names
+   `--reset-floor`. Any other cause points at the daemon log and the approval path
+   in "First registration and approval" (Login Items approval is the app's, not
    the script's).
 6. `just lab clean import VARIANT FILE|-` pipes a profile from a host file (or
    stdin) into `/Users/admin/lab/wgex-lab-VARIANT.conf` (0600). The profile is
@@ -46,7 +72,9 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    it themselves at the top of each file they create, at the moment they create
    it, and save the exact scripts used (with their SHA-256) in `FILE.scripts/`
    beside it; nothing is a static copy. `WGEX_LAB_APP` selects a non-default
-   bundle.
+   bundle. Work in progress on a branch can be measured with
+   `WGEX_LAB_ALLOW_DIRTY=1` (or `header --allow-dirty`): the header then says
+   `git-tree: dirty`, so that evidence can never pass for a clean revision.
    The `admin authorisation:` line (and `lab-fixtures: lab-admin-grant`, always together) is decided by one
    guest call that prints exactly `lab-fixture` or `system-dialog`; the host stops on anything else or on a failed
    call. It says `lab fixture` when the fixture or the `admin-grant` note exists, or when the daemon's own record since
@@ -98,20 +126,59 @@ a blank figure.
      samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
      phases (20, 60 and 60 s by default).
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
+  The product's own anchor passes the endpoint with `keep state`, and an
+  established state bypasses a block rule added later, so right after the rules
+  load the guest kills the pf states of the endpoint in both directions
+  (`pfctl -k`); without that the drop counter stays 0 and the run cannot measure.
+  The endpoint is read once, at the start, from the imported profile copy
+  `~/lab/wgex-lab-VARIANT.conf` (only its `Endpoint` line is read); nothing later
+  in the run needs the file, and the run says the private copy can be removed
+  from the guest.
 - `just lab restart-up --out DIR [--trials N] [--surface cli|app|both]
   [--profile split|full]` restarts the daemon (`launchctl kickstart -k`; the
   product has no restart control) and, per trial and surface, records the
-  restart-to-up delay: CLI = `wgex up` accepted, app = the Connect button
-  (`wgex.main.connectionCommand`, pressed through the in-guest accessibility
-  helper only while the tunnel is idle) moved the tunnel out of idle. It also
+  restart-to-up delay: CLI = `wgex up` accepted, app = the window's action button
+  (`wgex.main.action`; `wgex.main.connectionCommand` is a menu command that is
+  not in the window; pressed through the in-guest accessibility helper only while
+  the tunnel is idle) moved the tunnel out of idle. It also
   records when the tunnel becomes `active`, and every attempt's rc and message.
-  The app needs the console session logged in with the TCC rows from `gui
-  seed-tcc`.
-- `just lab check killswitch --profile P --expect on|off` reads the saved kill
-  switch from the profile document in the guest (no literal). `just lab check
-  exclusions --out DIR` captures the product's pf rules and the routes right
-  before and right after the UI dump (one guest read each, stamped) and fails if
-  they differ, so the dump and the rules are one moment.
+  The app surface first selects the tunnel under test itself: it reads the window
+  title (`NAME` or `NAME – status`), and when that is another tunnel it presses the
+  sidebar rows' arrow keys (up once per row, then down to the wanted one) and reads
+  the title back; a title that is still not the requested name is a failed trial
+  (`FAIL the selected tunnel is "...", not NAME; no trial was run`), never a
+  measurement of another tunnel. Before each restart the trial waits until the
+  daemon is older than 62 s: the plist has `ThrottleInterval 60`, so launchd delays
+  a respawn that follows a start by under a minute, and an earlier restart would
+  measure the throttle, not the product. The app needs the console session logged
+  in with the TCC rows from `gui seed-tcc`.
+- `just lab check killswitch --profile P --expect on|off --out DIR` reads the saved kill
+  switch from the profile document in the guest (no literal) and writes
+  `DIR/killswitch-P-EXPECT.txt` with the evidence header; the line is `killswitch: ok`
+  or `killswitch: FAIL ...`. `just lab check exclusions --out DIR` captures the
+  product's pf rules and the routes right before and right after the UI dump (one
+  guest read each, stamped) and fails if they differ, so the dump and the rules are
+  one moment. `Tools/lab/exclusions-compare.py` judges it: the stamps and the route
+  table's Expire column of neighbour (ARP) rows, a live countdown, are ignored; a
+  missing read or a read that printed a `FAIL` line is a failure, never an empty pass.
+- `just lab clean smoke --out DIR [--launches N] [--timeout S]` runs the Mac launch
+  smoke on this route (`gui run` needs SSH): the helpers go to `~/lab/gui`,
+  `guest/smoke-launch.sh` launches `/Applications/WGEX.app` N times (default 5) as the
+  console user, waits for the window (`wgex.main.surface`; the catalogue's
+  `wgex.main.profiles` is never exposed by SwiftUI), the status item, walks the
+  sidebar, quits and looks for new crash reports. `Tools/lab/smoke-verdict.py` prints
+  one line per check (`summary`, `requested`, `launches`, `failed`, `crashes`,
+  `verdict`) into `DIR/smoke.txt` behind the header. The app must be installed and
+  bootstrapped, and the console session logged in with the TCC rows.
+- `just lab clean reset-onboarding --out DIR [--wipe-tunnels]` (lab guests only, behind the
+  marker guard) quits the app and removes only its first-run state, so the first-run
+  screen and its migration steps can be exercised again. The state is in
+  `~/Library/Application Support/WGEX/mac-preferences.json`: `onboardingComplete` goes to
+  `false` and the `migration` record is removed; the other preferences stay. Tunnel
+  documents (`profiles/`), their lab key files (`lab-secrets/`) and the repository journal
+  stay too, unless `--wipe-tunnels`; the daemon's installed copies are not touched. The
+  files are changed only after the app is gone (a running app writes its preferences back).
+  Then open the app in the guest to see setup.
 
 Everything after step 7 in this README (snapshots, `gui`, `verdict`, captures)
 still runs through the SSH helpers and is unchanged; `WGEX_LAB_USER=admin` and
@@ -345,7 +412,10 @@ arm64 release image with the SHA-512 from the template shipped with Lima 2.3.1;
    `$(python3 Tools/lab/state.py path)/peer/client-VARIANT.conf` (or
    `--client-conf FILE`), mode 0600, never inside the repository and never
    printed, and prints the next steps: `just lab clean import VARIANT FILE` and
-   `WGEX_LAB_PEER_ADDRESS=<peer 192.168.64.x> just lab relay start`.
+   `WGEX_LAB_PEER_ADDRESS=127.0.0.1 just lab relay start` (the Lima forward; see
+   below for why the peer's vmnet address is not the target),
+5. records a 12-hex digest of the peer's new server key (never the key) in the
+   lab state, which the live checks compare the running peer with.
 
 `just lab peer client-conf --variant V` writes the profile again for another
 variant with the same keys; `just lab peer down` stops the VM. Because the keys
@@ -368,6 +438,17 @@ Two things to know:
   sources were switched to `http://mirrors.tuna.tsinghua.edu.cn` by hand and
   the packages installed afterwards. Recreating the peer needs the same step
   unless the definition grows a mirror override.
+- **The host may not reach the peer's vmnet address.** On the Mac this was
+  written on, host to `192.168.64.3` gave "No route to host" (UDP) and 100 % ping
+  loss, and `tcpdump` in the peer saw nothing; peer to host worked. What does
+  work: Lima forwards the peer's UDP 51820 to the host's `127.0.0.1:51820`.
+  `just lab peer up` therefore prints
+  `WGEX_LAB_PEER_ADDRESS=127.0.0.1 just lab relay start` and names the vmnet
+  address only as information. The relay accepts `127.0.0.1` or a
+  `192.168.64.2` to `.254` address as its target, and nothing else. The relay
+  remembers the peer it was started for in its state directory (`relay/relay.peer`),
+  so `just lab relay stop` and a later `relay start` need no address again; an
+  address given in `WGEX_LAB_PEER_ADDRESS` wins.
 - Tart and Lima guests share the vmnet `192.168.64.0/24` bridge, but its
   members are isolated (bridge100 ports carry the PRIVATE flag): both guests
   reach the host, neither reaches the other. The lab therefore relays
@@ -375,8 +456,11 @@ Two things to know:
   listens only on the host's vmnet address, no routes or pf changes):
 
   ```sh
-  python3 -I Tools/lab/tart/host/udp-relay.py 192.168.64.1:51820 192.168.64.12:51820
+  python3 -I Tools/lab/tart/host/udp-relay.py 192.168.64.1:51820 127.0.0.1:51820
   ```
+
+  (`127.0.0.1:51820` is Lima's forward of the peer's port, see above; the vmnet
+  address of the peer works as the target only where the host can reach it.)
 
   The guest profile's endpoint is then `192.168.64.1:51820`. The peer's `wg0`
   (`10.77.0.1/24`, listen 51820) and the throwaway client key pair live only
@@ -468,7 +552,7 @@ The verdict driver restores ready, builds/installs the current Lab app, quits an
 
 After every restore or peer re-key, run `just lab profile default` (or dns/full4/dual/lockdown) and import it again. The driver always regenerates the config from the peer and imports it after restore/install. It opens `wgex.main.sidebarImport`, routes the private guest file with `open -a WGEX PATH`, and presses `wgex.importReview.importAndConnect`; blackhole rows use `importLabel` to save before connecting. A duplicate review selects Replace so an obsolete same-name profile is not reused. Sidebar selection reads the public guest profile document to resolve the exact name to one UUID; sidebar status text is never treated as a profile name. SwiftUI sidebar rows ignore clicks, AXPress and AXSelected (run 5, L14), so selection is by keyboard: the AX dump starts with an `AXWindow | name=<title>` line and the main window titles itself with the selected profile name. AppKit joins the navigation title and subtitle with an en dash, so the title reads either `wgex-lab-VARIANT` or `wgex-lab-VARIANT – <status sentence>` (run 6, L16); both forms select, any other title does not, and the ledger records `titleForm` (`exact` or `statusSuffix`). If the title already names the profile, nothing is pressed; otherwise `just lab gui keys WGEX 1 wgex.main.profiles up N fallback` (N = sidebar rows, ordered by on-screen position) reaches the first row and `down I fallback` reaches the UUID's row, then the title must name `wgex-lab-VARIANT` within 5 s or the row fails with `profileSelectionMismatch` before any Connect. Run 6 found no element carrying `wgex.main.profiles` in the AX tree (L17), so the trailing `fallback` lets `guest/arrow-keys.applescript` take the keyboard path from the window: it focuses the outline, table or list that holds a `wgex.main.tunnel.<UUID>` row (walking AXParent from the row), else the window's first outline, table or list, and presses the same keys. The helper prints `path=identifier` or `path=window`; the ledger records it as `selectionPath` (`none` when no key was needed) and a mismatch names it. Without `fallback`, a missing identifier still fails with error 3. AXRadioGroup/AXGroup/AXRadioButton are included in dumps for the duplicate Replace control.
 
-`just lab peer up --adopt` explicitly adopts an existing dedicated WireGuard wg0 and re-keys it to fixture keys. Peer up also persists the same configuration (plus `Address`) to `/etc/wireguard/wg0.conf`, which `wg-quick@wg0` loads at every peer boot, written atomically with mode 0600; the owner's original file is kept once as `/etc/wireguard/wgex-lab/wg0.conf.pre-wgex-lab` (L10). Before the first connect, prepare compares a 12-hex SHA-256 prefix of the live wg0 public key with the fixture `server.pub` and fails the row with `peerKeyMismatch` (run `just lab peer up`) instead of waiting out the 60 s protected deadline; the key itself never leaves the peer. It refuses another interface type. Verify ownership before choosing adoption; the default still refuses an unowned wg0. Prepare checks ownership with an actionable message before scoped fault cleanup. Cleanup of an absent fault, stale marker or vanished interface is idempotent; unrelated qdiscs are retained.
+`just lab peer up --adopt` explicitly adopts an existing dedicated WireGuard wg0 and re-keys it (new keys on every `peer up`; it records only a 12-hex digest of the server key in the lab state, `peer/server-key-hash`, and the live checks, the cutover rehearsal included, compare the running peer with that digest; the fixture key is the expectation only in offline replays). Peer up also persists the same configuration (plus `Address`) to `/etc/wireguard/wg0.conf`, which `wg-quick@wg0` loads at every peer boot, written atomically with mode 0600; the owner's original file is kept once as `/etc/wireguard/wgex-lab/wg0.conf.pre-wgex-lab` (L10). Before the first connect, prepare compares a 12-hex SHA-256 prefix of the live wg0 public key with the fixture `server.pub` and fails the row with `peerKeyMismatch` (run `just lab peer up`) instead of waiting out the 60 s protected deadline; the key itself never leaves the peer. It refuses another interface type. Verify ownership before choosing adoption; the default still refuses an unowned wg0. Prepare checks ownership with an actionable message before scoped fault cleanup. Cleanup of an absent fault, stale marker or vanished interface is idempotent; unrelated qdiscs are retained.
 
 `WGEX_LAB_SSH_DEADLINE` defaults to **600 seconds** (valid 1..900) for manual command SSH/scp, including long observation scripts; prefer process-filtered `/usr/bin/log stream` during the action for diagnostics (always the absolute path in the guest: `log` is a zsh builtin there, L19). Set `WGEX_LAB_SSH_DEADLINE=900` explicitly if needed. The pipeline overrides short SSH/GUI probes to 90 seconds and observations to 600; clock-hop defaults to 90. Interactive `just lab ssh` has no overall deadline. Keepalives and key-only authentication remain enabled.
 

@@ -94,6 +94,9 @@ STATUS_STREAM_LINE = re.compile(r"(?:(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?) 
 _state_spec = importlib.util.spec_from_file_location("live_lab_state", ROOT / "Tools/lab/state.py")
 STATE = importlib.util.module_from_spec(_state_spec)
 _state_spec.loader.exec_module(STATE)
+_peer_key_spec = importlib.util.spec_from_file_location("live_lab_peer_key", ROOT / "Tools/lab/peer-key.py")
+PEER_KEY = importlib.util.module_from_spec(_peer_key_spec)
+_peer_key_spec.loader.exec_module(PEER_KEY)
 _verdict_spec = importlib.util.spec_from_file_location("live_lab_verdict", ROOT / "Tools/lab/verdict.py")
 VERDICT = importlib.util.module_from_spec(_verdict_spec)
 _verdict_spec.loader.exec_module(VERDICT)
@@ -3274,18 +3277,29 @@ class Session:
             self.await_status("protected")
         self.prepared = True
 
+    def expected_peer_key(self):
+        """(digest, where it came from). The peer that is up made its own keys (`peer up` makes new ones every time), so its
+        digest is the one `peer up` recorded in the lab state. The fixture key is the expectation only for an offline replay:
+        a runner that declares `offline_fixtures`."""
+        if getattr(self.runner, "offline_fixtures", False):
+            return public_key_digest((ROOT / "Tests/Fixtures/keys/server.pub").read_text()), "fixture"
+        digest = PEER_KEY.recorded()
+        if digest is None:
+            raise RowFailure("peerKeyMismatch", "no peer key digest is recorded in the lab state; run just lab peer up, then retry")
+        return digest, "peer up"
+
     def check_peer_key(self):
-        """A peer boot can restore wg-quick's own wg0.conf; refuse a non-fixture server key before any connect."""
-        expected = public_key_digest((ROOT / "Tests/Fixtures/keys/server.pub").read_text())
+        """A peer boot can restore wg-quick's own wg0.conf; refuse a server key other than the one `peer up` recorded."""
+        expected, source = self.expected_peer_key()
         live = self.peer("bash", "-c", PEER_KEY_DIGEST_SCRIPT, check=False).decode(errors="replace").strip()
         if not re.fullmatch(r"[0-9a-f]{12}", live):
-            self.ledger.append(dict(error="peerKeyMismatch", fixtureKeyHash=expected))
+            self.ledger.append(dict(error="peerKeyMismatch", expectedKeyHash=expected, expectedFrom=source))
             raise RowFailure("peerKeyMismatch", "live wg0 public key unreadable on wg-peer; run just lab peer up, then retry")
         if live != expected:
-            self.ledger.append(dict(error="peerKeyMismatch", liveKeyHash=live, fixtureKeyHash=expected))
-            raise RowFailure("peerKeyMismatch", f"live wg0 public key {live} is not the fixture server key {expected}; "
+            self.ledger.append(dict(error="peerKeyMismatch", liveKeyHash=live, expectedKeyHash=expected, expectedFrom=source))
+            raise RowFailure("peerKeyMismatch", f"live wg0 public key {live} is not the one {source} recorded ({expected}); "
                              "the peer booted with another wg0.conf: run just lab peer up, then retry")
-        self.ledger.append(dict(peerKeyCheck="match", liveKeyHash=live, fixtureKeyHash=expected))
+        self.ledger.append(dict(peerKeyCheck="match", liveKeyHash=live, expectedKeyHash=expected, expectedFrom=source))
 
     def stage_iperf3(self):
         """Copy the verified host asset to ~/lab/bin/iperf3; a failure only affects rows that need it."""

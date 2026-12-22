@@ -8,6 +8,7 @@
 # Run as the console user, beside the staged helpers (guard.sh, ax-dump.applescript, arrow-keys.applescript; `just lab gui run`
 # stages them in the guest's lab/gui directory):
 #   just lab gui run bash /Users/<lab user>/lab/gui/smoke-launch.sh [LAUNCHES] [--timeout SECONDS]
+# On the clean-guest route (no SSH) `just lab clean smoke --out DIR` stages the helpers, runs this script and judges its output.
 # Waits are element waits: the targeted AX walk of ax-dump.applescript is polled against a deadline, with no fixed sleeps.
 # Test seam: WGEX_SMOKE_DRIVER=<program> replaces every action that touches the app or the desktop (launch, running,
 # wait-window, wait-status-item, walk-sidebar, quit, crash-reports) and skips the guest guard, so the loop and the summary
@@ -54,6 +55,10 @@ stage="$(dirname "$0")"
 app=/Applications/WGEX.app
 reports="$HOME/Library/Logs/DiagnosticReports"
 sidebar_id=wgex.main.profiles
+# The main window is recognised by wgex.main.surface. The accessibility catalogue also lists wgex.main.profiles as present at
+# launch, but SwiftUI never exposes that element, so waiting for it could never succeed; it stays the sidebar element the
+# arrow keys are sent to (arrow-keys.applescript falls back to the window's list when it is missing).
+window_id=wgex.main.surface
 sidebar_steps=8
 driver="${WGEX_SMOKE_DRIVER:-}"
 if [[ -z "$driver" ]]; then
@@ -84,8 +89,8 @@ real_launch() {
   echo "did not start"
   return 1
 }
-real_wait_window() { wait_until "$timeout" ax_has "$sidebar_id" || {
-  echo "no main window ($sidebar_id) in ${timeout}s"; return 1
+real_wait_window() { wait_until "$timeout" ax_has "$window_id" || {
+  echo "no main window ($window_id) in ${timeout}s"; return 1
 }; }
 real_wait_status_item() { wait_until "$timeout" has_status_item || {
   echo "no status item in ${timeout}s"; return 1
@@ -98,7 +103,7 @@ real_walk_sidebar() {
     osascript "$stage/arrow-keys.applescript" WGEX 1 "$sidebar_id" down 1 fallback >/dev/null 2>&1 || {
       echo "sidebar step $step failed"; return 1
     }
-    if ! { process_running && ax_has "$sidebar_id"; }; then
+    if ! { process_running && ax_has "$window_id"; }; then
       echo "WGEX gone or window lost at sidebar step $step"
       return 1
     fi

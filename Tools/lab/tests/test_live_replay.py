@@ -121,8 +121,10 @@ class RecordedRunner:
         self.fail_prepare = False
         self.review_delay = 0
         self.review_remaining = 0
-        # Fifth-run seams: the live wg0 key digest, sidebar selection and the guest's ~/lab/bin.
+        # Fifth-run seams: the live wg0 key digest, sidebar selection and the guest's ~/lab/bin. A replay expects the fixture
+        # key; a live run expects the digest `peer up` recorded (offline_fixtures is what tells the session which).
         self.peer_key_hash, self.peer_key_code = FIXTURE_KEY_HASH, 0
+        self.offline_fixtures = True
         self.auto_select, self.keys_work = True, True
         # Sixth-run seams: AppKit appends " – <subtitle>" to the title (L16); SwiftUI may expose no
         # wgex.main.profiles element, so only the helper's window fallback can press keys (L17).

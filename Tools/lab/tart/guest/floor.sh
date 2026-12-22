@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 # Reused-guest build floor (L12). The daemon refuses to start under a bundle older than the highest build it has ever
 # admitted (FloorError downgradeDetected, state file min-build). `cause` says whether that is why the daemon is not up;
-# `reset` is lab only: it clears the floor on this guest and starts the daemon again. Run with guard.sh in front (stdin).
+# `reset` is lab only: it clears the floor on this guest and starts the daemon again; `clear` only removes the floor file.
+# Run with guard.sh in front (stdin).
 set -euo pipefail
 guest_guard
 app=/Applications/WGEX.app
@@ -30,6 +31,12 @@ case "${1:?action required}" in
     sudo -n rm -f "$floor_file"
     sudo -n launchctl bootstrap system "$app"/Contents/Library/LaunchDaemons/*.plist
     printf 'floor: reset from %s; daemon started (lab guest only)\n' "$floor"
+    ;;
+  clear)
+    # Only the floor file goes. For a daemon that launchctl cannot bootstrap again (a booted-out background item, error 5),
+    # the caller then restarts the guest, and the boot-time load starts the installed build.
+    sudo -n rm -f "$floor_file"
+    printf 'floor: file removed (was %s); the daemon is not touched (lab guest only)\n' "$floor"
     ;;
   *) exit 2 ;;
 esac

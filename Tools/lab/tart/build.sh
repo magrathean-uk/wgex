@@ -17,6 +17,13 @@ rg -q '^  Lab: debug$' project.yml || lab_die 'Lab configuration missing from pr
 # pre-action regenerates these from Lab settings during the actual build.
 lab_mutate bash Config/Scripts/generate-build-identifiers.sh --configuration Debug
 lab_mutate xcodegen generate --spec project.yml --quiet
+# The reviewed Package.resolved goes into the generated project, as Config/Scripts/gen.sh does. Without it the provenance
+# step below fails (xcodebuild -showBuildSettings needs the file) in any fresh worktree. This script is a product path
+# of check-verdicts.py, so a change to it must be on main before a provenance run.
+# (Printed, not run, in a dry run, and not through lab_mutate: the offline harnesses fake only xcodegen and xcodebuild.)
+if [[ "$LAB_DRY" == 1 ]]; then lab_print python3 -I Config/Scripts/verify-package-resolved.py --install; else
+  python3 -I Config/Scripts/verify-package-resolved.py --install
+fi
 build_version_args=()
 if [[ -n "${WGEX_LAB_BUNDLE_VERSION:-}" ]]; then
   [[ "$WGEX_LAB_BUNDLE_VERSION" =~ ^[1-9][0-9]*$ ]] || lab_die 'WGEX_LAB_BUNDLE_VERSION must be a positive integer'

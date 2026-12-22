@@ -36,7 +36,7 @@ fi
 measure="$LAB_ROOT/Tools/lab/measure.py"
 file="$out/restart-up.txt"
 evidence_begin "$file" measure.py tart/restart-up.sh tart/guest/restart-up.sh
-[[ "$surface" == cli ]] || stage_gui_helpers ax-action.applescript
+[[ "$surface" == cli ]] || stage_gui_helpers ax-action.applescript ax-dump.applescript arrow-keys.applescript
 failed=0
 for ((n = 1; n <= trials; n++)); do
   for s in "${surfaces[@]}"; do

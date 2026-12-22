@@ -86,3 +86,66 @@ class RelayManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "identity changed"):
                 instance.stop_pid(123)
             self.assertFalse(runner.killed)
+
+    def test_stop_finds_the_relay_it_started_without_being_told_the_peer_again(self):
+        manager = replay.module("remember_manager", "relay-manager.py")
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+            state = Path(directory)
+            runner = RelayInventory(replay.ROOT / "Tools/lab/tart/host/udp-relay.py", "/fixture/old-build-root/control.json")
+            runner.processes.clear()
+            started = manager.RelayManager(replay.ROOT, state, runner, endpoint="127.0.0.1:51820")
+            started.start()
+            self.assertEqual((state / "relay.peer").read_text(), "127.0.0.1:51820\n")
+            # `just lab relay stop` in a new shell: no WGEX_LAB_PEER_ADDRESS, so the peer comes from the state file.
+            later = manager.RelayManager(replay.ROOT, state, runner)
+            self.assertEqual(later.endpoint, "127.0.0.1:51820")
+            self.assertEqual(later.stop(), "relay stopped")
+            self.assertEqual(runner.killed, [456])
+            self.assertFalse((state / "relay.peer").exists() or (state / "relay.pid").exists())
+
+    def test_a_relay_for_another_peer_is_replaced_not_adopted_and_a_stranger_is_never_stopped(self):
+        manager = replay.module("replace_manager", "relay-manager.py")
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+            state = Path(directory)
+            runner = RelayInventory(replay.ROOT / "Tools/lab/tart/host/udp-relay.py", state / "control.json")
+            runner.processes.clear()
+            manager.RelayManager(replay.ROOT, state, runner, endpoint="192.168.64.3:51820").start()
+            instance = manager.RelayManager(replay.ROOT, state, runner, endpoint="127.0.0.1:51820")
+            instance.start()
+            self.assertEqual(runner.killed, [456])
+            self.assertIn("127.0.0.1:51820", runner.processes[456])
+            # A relay aimed at an address nobody recorded or asked for is not ours: stop leaves it and says so.
+            runner.processes[789] = runner.processes[456].replace("127.0.0.1:51820", "192.168.64.77:51820")
+            with self.assertRaisesRegex(RuntimeError, "foreign listener retained; PID.s.: 789"):
+                instance.stop()
+            self.assertEqual(runner.killed, [456, 456])
+            self.assertEqual(list(runner.processes), [789])
+
+    def test_a_restart_without_an_address_keeps_the_peer_and_an_address_given_wins(self):
+        manager = replay.module("restart_manager", "relay-manager.py")
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+            state = Path(directory)
+            runner = RelayInventory(replay.ROOT / "Tools/lab/tart/host/udp-relay.py", state / "control.json")
+            runner.processes.clear()
+            manager.RelayManager(replay.ROOT, state, runner, endpoint="127.0.0.1:51820").start()
+            # The verdict driver stops the relay for a fault row and starts it again; it never passes an address.
+            again = manager.RelayManager(replay.ROOT, state, runner)
+            again.start()
+            self.assertEqual((state / "relay.peer").read_text(), "127.0.0.1:51820\n")
+            self.assertEqual(manager.RelayManager(replay.ROOT, state, runner, endpoint="192.168.64.3:51820").endpoint, "192.168.64.3:51820")
+
+    def test_a_planted_or_damaged_peer_file_is_never_trusted(self):
+        manager = replay.module("damaged_manager", "relay-manager.py")
+        with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+            state = Path(directory)
+            instance = manager.RelayManager(replay.ROOT, state, RelayInventory(Path("/x/udp-relay.py"), "/x/c.json"))
+            (state / "relay.peer").write_text("10.1.2.3:51820\n")
+            self.assertIsNone(instance.remembered())
+            (state / "relay.peer").unlink()
+            (state / "elsewhere").write_text("127.0.0.1:51820\n")
+            (state / "relay.peer").symlink_to(state / "elsewhere")
+            self.assertIsNone(instance.remembered())
+
+
+if __name__ == "__main__":
+    unittest.main()
