@@ -114,7 +114,8 @@
             } else if let outcome = model.importOutcome {
                 outcomeView(outcome)
             } else if let review = model.review {
-                if model.pendingReviewCount > 1 {
+                // A single tunnel in an archive that held other files still shows the list that names them.
+                if model.pendingReviewCount > 1 || !model.importSkipped.isEmpty {
                     reviewList
                 } else {
                     singleReview(review)
@@ -236,6 +237,13 @@
                 } footer: {
                     if !leftOut.isEmpty {
                         Text(MacStrings.leftOutWithErrors(leftOut.joined(separator: ", ")))
+                    }
+                }
+                if !model.importSkipped.isEmpty {
+                    Section(ImportCopy.skippedTitle) {
+                        ForEach(model.importSkipped) { item in
+                            Text(verbatim: item.line)
+                        }
                     }
                 }
                 if let message = model.operationMessage {

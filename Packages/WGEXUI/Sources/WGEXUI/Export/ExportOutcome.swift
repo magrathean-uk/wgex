@@ -62,6 +62,15 @@ public nonisolated enum ExportCopy {
     public static let qrNote =
         "Draws this one tunnel, with its private key, as a code on this screen. It is cleared when you close this window."
 
+    public static let originalLinesOmitted = "Comments and unsupported lines from the original file are not included."
+
+    /// Lines the file keeps from the original that the tunnel does not use, so what is exported is not only what WGEX shows.
+    public static func unusedLinesKept(_ count: Int) -> String {
+        count == 1
+            ? "This file keeps 1 line from the original that WGEX does not use."
+            : "This file keeps \(count) lines from the original that WGEX does not use."
+    }
+
     public static let fileConfirmTitle = "Save this tunnel with its keys?"
     public static let fileConfirmMessage =
         "The .conf file contains the private key and any preshared keys of this one tunnel. Anyone with the file can use it. Save it only to a location you trust."

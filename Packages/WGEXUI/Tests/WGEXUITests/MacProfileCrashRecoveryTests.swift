@@ -189,8 +189,36 @@
                 #expect(exists == rig.accounts(final).contains(id), "orphan or missing key \(id.account)")
             }
             if final != original {
-                #expect(rig.daemon.profiles[final.id] == final, "daemon registration follows the committed revision")
+                #expect(rig.daemon.profiles[final.id] == Self.wire(final), "daemon registration follows the committed revision")
             }
+        }
+
+        /// What the daemon holds of a stored document: the same, without the kept original text, which never leaves the app.
+        private static func wire(_ profile: TunnelProfile) -> TunnelProfile {
+            var copy = profile
+            copy.original = nil
+            return copy
+        }
+
+        /// The document of a file near the parse limit: quotes in the hook line and in the kept original double when encoded.
+        @Test
+        func `an original that would take the document over the store's bound is not kept, and the daemon never holds one`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            let kept = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            #expect(try await rig.store.load(kept.id).original != nil, "a document that fits keeps its original")
+            #expect(rig.daemon.profiles[kept.id]?.original == nil)
+            let heavy = try EditorFixtures.parsed("server-two-peers")
+            var profile = heavy.profile
+            let quotes = String(repeating: "\"", count: OriginalText.maximumStoredBytes - 128)
+            profile.hooks = [HookLine(phase: .postUp, text: quotes, classification: HookClassification(category: .notConvertible))]
+            let header = "[Interface]\nPrivateKey = \(profile.secrets.privateKey.placeholder)\n# "
+            profile.original = OriginalText(text: header + quotes, sha256OfOriginal: Data())
+            let saved = try await rig.repository().save(profile, secrets: heavy.secrets, previous: nil)
+            #expect(saved.original == nil && saved.hooks == profile.hooks)
+            #expect(try await rig.store.load(saved.id) == saved, "the tunnel is stored in a document the store reads back")
+            #expect(rig.daemon.profiles[saved.id]?.original == nil)
         }
 
         // MARK: Create and draft completion
@@ -213,7 +241,7 @@
                     for key in rig.accounts(stored) {
                         #expect(try await rig.secrets.base.exists(key))
                     }
-                    #expect(rig.daemon.profiles[id] == stored, "a complete tunnel is registered")
+                    #expect(rig.daemon.profiles[id] == Self.wire(stored), "a complete tunnel is registered")
                 } else {
                     #expect(rig.daemon.profiles[id] == nil, "a rolled-back create leaves no registration")
                 }
@@ -366,7 +394,7 @@
             }
             rig.secrets.deleteError = nil
             try await rig.restartTwice([original])
-            #expect(rig.daemon.profiles[original.id] == original, "the daemon is back on the original revision and its keys")
+            #expect(rig.daemon.profiles[original.id] == Self.wire(original), "the daemon is back on the original revision and its keys")
             for id in rig.accounts(original) {
                 #expect(try await rig.secrets.base.exists(id))
             }

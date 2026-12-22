@@ -57,20 +57,23 @@ private struct ExportModelTests {
     }
 
     @Test
-    func `edited profiles export normalised bytes rather than retained originals`() throws {
+    func `edited profiles export the original with the edit in place`() throws {
         let parsed = try EditorFixtures.parsed()
         let editor = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
         editor.draft.name = "Edited"
-        editor.draft.mtu = "1380"
+        editor.draft.mtu = "1400"
         let profile = try editor.validatedProfile()
-        #expect(profile.original == nil)
-        let secrets = try editor.makeSecrets()
-        let expected = try serialiseWgQuick(profile, secrets: secrets)
-        let model = ExportModel(profile: profile, secrets: consume secrets)
+        #expect(profile.original == parsed.profile.original)
+        let imported = try exportOriginalWgQuick(parsed.original, secrets: parsed.secrets).bytes
+            .withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        let model = try ExportModel(profile: profile, secrets: editor.makeSecrets())
+        #expect(model.fidelity == .originalWithEdits)
         model.request(.file); model.confirm()
-        let output = try model.confirmedFileText()
-        let equal = output.bytes.constantTimeEquals(expected.bytes)
-        #expect(equal)
+        let text = try model.confirmedFileText().bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        // Every line of the imported file stays except the MTU line, which says what the form says now.
+        let kept = Set(imported.split(separator: "\n").filter { !$0.lowercased().hasPrefix("mtu") })
+        #expect(kept.isSubset(of: Set(text.split(separator: "\n"))))
+        #expect(text.contains("MTU = 1400"))
     }
 
     @Test(arguments: [ExportModel.Purpose.file, .qr])
@@ -94,7 +97,7 @@ private struct ExportModelTests {
     }
 
     @Test
-    func `rotating a PSK invalidates retained original for file export`() throws {
+    func `rotating a PSK puts the new key in the original's own line`() throws {
         let parsed = try EditorFixtures.parsed("server-two-peers")
         let editor = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
         let peerID = editor.draft.peers[0].id
@@ -102,9 +105,9 @@ private struct ExportModelTests {
         editor.rotatePresharedKey(peerID: peerID)
         let newKey = try #require(editor.presharedKeyForField(peerID: peerID))
         let profile = try editor.validatedProfile()
-        #expect(profile.original == nil)
         let secrets = try editor.makeSecrets()
         let model = ExportModel(profile: profile, secrets: consume secrets)
+        #expect(model.fidelity == .originalWithEdits)
         model.request(.file); model.confirm()
         let output = try model.confirmedFileText()
         let text = output.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }

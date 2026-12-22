@@ -14,6 +14,7 @@ public nonisolated enum ImportCopy {
     public static let fileTooLarge = "This file is larger than 256 KiB, the most WGEX reads."
     public static let archiveEntryTooLarge = "This archive holds more than 1,024 files, a configuration larger than 256 KiB, or more than WGEX reads once expanded. None of its tunnels were added."
     public static let notReadWhileSaving = "Not read: a save was in progress. Import it again."
+    public static let notAConfFile = "Not a .conf file, so it was not imported."
     public static let unreadable = "This file could not be read."
     public static let invalidArchive = "This is not a valid WireGuard export archive. None of its tunnels were added."
     public static let notFound = "This file could not be opened. It may have been moved or removed."
@@ -81,6 +82,24 @@ public struct ImportSkipped: Identifiable, Equatable, Sendable {
     public let reason: String
     public init(name: String, reason: String) {
         self.name = name; self.reason = reason
+    }
+
+    /// The most files of one archive that are listed by name.
+    public static let maximumListed = 50
+
+    /// The text of one row: the name and its reason, or the closing "and N more" row on its own.
+    public var line: String {
+        reason.isEmpty ? name : "\(name): \(reason)"
+    }
+
+    /// The files of one archive that were not read, at most `maximumListed` of them, then one row "and N more": a hostile archive
+    /// holds a thousand names and the sheet lists them all at once. Names are already clean (`ZipArchiveReader.displayText`).
+    public static func listing(_ entries: [String], archive: String?, reason: String) -> [ImportSkipped] {
+        var rows = entries.prefix(maximumListed).map { entry in
+            ImportSkipped(name: archive.map { "\($0) › \(entry)" } ?? entry, reason: reason)
+        }
+        if entries.count > maximumListed { rows.append(ImportSkipped(name: "and \(entries.count - maximumListed) more", reason: "")) }
+        return rows
     }
 }
 

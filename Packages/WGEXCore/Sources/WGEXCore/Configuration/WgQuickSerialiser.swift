@@ -83,7 +83,7 @@ public func exportOriginalWgQuick(_ original: OriginalText, secrets: borrowing P
     return restored
 }
 
-private func restoreWgQuickText(
+package func restoreWgQuickText(
     _ text: String, secrets: borrowing ParsedSecrets, preserveLiteralMarkers: Bool = false,
 ) throws -> SecretText {
     let markers = Dictionary(uniqueKeysWithValues: secrets.references.keys.map { ($0.placeholder, $0) })

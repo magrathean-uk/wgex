@@ -60,6 +60,11 @@ FILES = {
     # Two files with one private key (a copy kept under another name) and different peers.
     "conf/same-key-a.conf": conf("shared", "10.77.3.2/32", ["a"]),
     "conf/same-key-b.conf": conf("shared", "10.77.3.3/32", ["b"]),
+    # Key-shaped tokens in comments (a retired private key and a public key): kept out of the stored text, so an export of this
+    # file is not byte for byte; each token comes back as `$WGEX_REDACTED$`.
+    "conf/key-shaped-comment.conf": conf(
+        "commented", "10.77.7.2/32", ["a"],
+        extra=f"# retired key: {priv('retired')}\n# old server: {pub('peer-old')} # was here\n"),
     # Malformed in three different ways.
     "conf/malformed-bad-key.conf": "[Interface]\nPrivateKey = not a key\nAddress = 10.77.4.2/32\n",
     "conf/malformed-no-peer.conf": f"[Interface]\nPrivateKey = {priv('nopeer')}\n",

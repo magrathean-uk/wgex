@@ -45,7 +45,7 @@
                 VStack(alignment: .leading, spacing: 4) {
                     Text(ImportCopy.skippedTitle).font(.body.weight(.semibold))
                     ForEach(session.skipped) { item in
-                        Text(verbatim: "\(item.name): \(item.reason)").font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        Text(verbatim: item.line).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }

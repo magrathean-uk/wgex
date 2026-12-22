@@ -97,10 +97,11 @@ internal extension AppModel {
     private func importArchive(_ data: Data) {
         var staged: [ImportReviewModel] = []
         do {
-            try IOSImportSources.scan(data) { name, bytes in
+            let skipped = try IOSImportSources.scan(data) { name, bytes in
                 staged.append(makeReview(&bytes, name: Self.reviewName(name)))
             }
             reviewQueue = staged
+            importSkipped = ImportSkipped.listing(skipped, archive: nil, reason: ImportCopy.notAConfFile)
             reviewPublished()
         } catch IOSImportSources.Failure.tooLarge {
             operationMessage = IOSImportMessage.tooLarge
@@ -156,6 +157,7 @@ internal extension AppModel {
         cancelSwitch()
         importOutcome = nil
         reviewQueue = []
+        importSkipped = []
         importDiagnostics = []
         operationMessage = nil
     }
@@ -192,6 +194,9 @@ internal extension AppModel {
         for pending in reviewQueue {
             pending.existingProfiles = profiles
         }
+        if reviewQueue.isEmpty {
+            importSkipped = []
+        }
         importDiagnostics = review?.diagnostics ?? []
     }
 
@@ -210,6 +215,7 @@ internal extension AppModel {
         cancelSwitch()
         importOutcome = nil
         reviewQueue = []
+        importSkipped = []
         importDiagnostics = []
         operationMessage = nil
     }

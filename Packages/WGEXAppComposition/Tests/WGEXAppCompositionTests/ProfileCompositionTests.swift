@@ -31,9 +31,14 @@ package struct ProfileCompositionTests {
         switch scheme {
         case .keychain:
             guard case .keychain = saved.secrets.privateKey else { Issue.record("Wrong reference scheme"); return }
-            #expect(saved.original == nil)
+            // The kept original names the sealed references, not the ones the import made up.
+            let text = try #require(saved.original).text
+            #expect(text.contains(saved.secrets.privateKey.placeholder) && !text.contains(parsed.profile.secrets.privateKey.placeholder))
         case .identity:
-            #expect(saved == parsed.profile)
+            // The stored original carries no digest of the raw import.
+            var expected = parsed.profile
+            expected.original?.sha256OfOriginal = Data(); expected.original?.sha256OfRedactedOriginal = nil
+            #expect(saved == expected)
         }
         let packed = try await composition.load(loaded)
         try expectSameKeys(packed, saved, parsed.secrets, parsed.profile)
@@ -249,5 +254,41 @@ package struct ProfileCompositionTests {
             }
             #expect(equal)
         }
+    }
+}
+
+extension ProfileCompositionTests {
+    @Test(arguments: Scheme.allCases)
+    package func `a saved import exports the file it was, and with an edit the file edited`(_ scheme: Scheme) async throws {
+        let root = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let composition = scheme.composition(FakeSecrets())
+        let store = ProfileStore(container: root)
+        let parsed = try fixture()
+        let saved = try await composition.commit(parsed.profile, secrets: parsed.secrets, to: store)
+        func export(_ profile: TunnelProfile) async throws -> (String, ExportFidelity) {
+            let plan = planWgQuickExport(profile)
+            let text = try await restoreWgQuickPlan(plan, secrets: composition.load(profile))
+            return (text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }, plan.fidelity)
+        }
+        let source = try String(decoding: fixtureBytes(), as: UTF8.self)
+        let (same, fidelity) = try await export(store.load(saved.id))
+        #expect(same == source && fidelity == .original)
+        var edited = saved
+        edited.interface.mtu = saved.interface.mtu == 1400 ? 1401 : 1400
+        let keys = try await composition.load(saved)
+        let committed = try await composition.commit(edited, secrets: keys, to: store, previous: saved)
+        let (changed, editedFidelity) = try await export(store.load(committed.id))
+        #expect(editedFidelity == .originalWithEdits)
+        // Everything but the MTU line is the imported file, and the line says what was saved.
+        let withoutMTU: (String) -> [Substring] = { $0.split(separator: "\n").filter { !$0.lowercased().hasPrefix("mtu") } }
+        #expect(withoutMTU(changed) == withoutMTU(source))
+        #expect(changed.contains("MTU = \(edited.interface.mtu ?? 0)"))
+    }
+
+    private func fixtureBytes() throws -> [UInt8] {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try Array(Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/conf/single-peer-full-tunnel.conf")))
     }
 }

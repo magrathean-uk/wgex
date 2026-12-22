@@ -388,6 +388,8 @@
             guard id != TunnelProfile.reservedID else { throw TunnelError.invalidConfiguration(.invalidProfile) }
             let replaced = replacing.flatMap { old in shell.profiles.first { $0.id == old } }
             var saved = profile.importedCopy(id: id, macOptions: replaced?.macOptions ?? profile.macOptions)
+            // The imported file's text (keys as placeholders) is kept, so the tunnel exports as the file it came from.
+            saved.original = profile.original
             if let replaced {
                 saved.protection.killSwitch = replaced.protection.killSwitch
                 saved.protection.alwaysOnLockdown = replaced.protection.alwaysOnLockdown

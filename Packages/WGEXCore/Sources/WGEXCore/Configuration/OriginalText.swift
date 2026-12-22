@@ -6,10 +6,30 @@ public struct OriginalText: Codable, Sendable, Hashable {
     /// Parsed secrets use "$WGEX_SECRET:<ref-id>$"; other key-shaped tokens use "$WGEX_REDACTED$".
     /// Ignored directive values, including inline comments, become "<removed>".
     public var text: String
+    /// Digest of the raw import bytes, keys included. Held only while an import is in memory: the stored form does not carry
+    /// it (a digest over a key lets anyone with a guess confirm it), and a document that has one is read without it.
     public var sha256OfOriginal: Data
-    /// Digest of restored export bytes after irreversible redaction, before secret placeholder insertion.
-    /// Absent in legacy documents and imports that need no irreversible redaction.
+    /// Digest of restored export bytes after irreversible redaction, before secret placeholder insertion. In memory only,
+    /// like `sha256OfOriginal`.
     public var sha256OfRedactedOriginal: Data?
+
+    private enum CodingKeys: String, CodingKey { case text }
+
+    public init(from decoder: any Decoder) throws {
+        text = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .text)
+        sha256OfOriginal = Data()
+        sha256OfRedactedOriginal = nil
+    }
+
+    /// Only the text is stored; an old document's digests are dropped at its next save.
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(text, forKey: .text)
+    }
+
+    /// The most a stored document keeps: the importer's own file bound. A larger text is not stored (see `retargeted`) and a
+    /// stored document that claims more is read without it.
+    public static let maximumStoredBytes = ParseLimits.default.maximumBytes
 
     /// True when original export cannot reproduce the import byte for byte.
     public var wasRedacted: Bool {
@@ -23,6 +43,36 @@ public struct OriginalText: Codable, Sendable, Hashable {
     public init(text: String, sha256OfOriginal: Data, sha256OfRedactedOriginal: Data?) {
         self.text = text; self.sha256OfOriginal = sha256OfOriginal
         self.sha256OfRedactedOriginal = sha256OfRedactedOriginal
+    }
+
+    /// The text with each placeholder of `old` replaced by the placeholder `new` holds for the same key (the import's
+    /// references become the saved ones), so a later export finds the keys the document now points at. nil when the result
+    /// is over `maximumStoredBytes`, or when a placeholder sits anywhere but the value of a key line (a literal one planted in a
+    /// comment or a hook would be replaced by a key on export): the caller then stores no original.
+    public func retargeted(from old: SecretReferences, to new: SecretReferences) -> OriginalText? {
+        var targets: [String: String] = [:]
+        if old.privateKey != new.privateKey { targets[old.privateKey.placeholder] = new.privateKey.placeholder }
+        for (peer, reference) in old.presharedKeys {
+            if let target = new.presharedKeys[peer], target != reference { targets[reference.placeholder] = target.placeholder }
+        }
+        var result = self
+        // What is kept for storage carries no digest of the raw import.
+        result.sha256OfOriginal = Data(); result.sha256OfRedactedOriginal = nil
+        if !targets.isEmpty {
+            let bytes = Array(text.utf8)
+            let ranges = bytes.withUnsafeBytes { SecretPlaceholder.ranges(in: $0) }
+            var output: [UInt8] = []; output.reserveCapacity(bytes.count)
+            var cursor = 0
+            for range in ranges where range.lowerBound >= cursor {
+                guard let target = targets[String(decoding: bytes[range], as: UTF8.self)] else { continue }
+                output.append(contentsOf: bytes[cursor ..< range.lowerBound]); output.append(contentsOf: target.utf8)
+                cursor = range.upperBound
+            }
+            output.append(contentsOf: bytes[cursor...])
+            result.text = String(decoding: output, as: UTF8.self)
+        }
+        guard result.text.utf8.count <= Self.maximumStoredBytes, placeholdersAreOnlyKeyValues(result.text) else { return nil }
+        return result
     }
 
     package init(

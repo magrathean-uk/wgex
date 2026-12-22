@@ -53,6 +53,11 @@
             try ZipArchiveReader.scan(data, accounting: accounting, visit: visit)
         }
 
+        /// `scan`, returning the archive path of each skipped file so the review can name it.
+        public static func scanNamingSkipped(_ data: Data, visit: (String, inout [UInt8]) throws -> Void) throws -> [String] {
+            try ZipArchiveReader.scanNamingSkipped(data, accounting: accounting, visit: visit)
+        }
+
         public static func archive(_ data: Data) throws -> [(String, [UInt8])] {
             try ZipArchiveReader.archive(data)
         }

@@ -126,6 +126,9 @@ private struct IOSImportTests {
         ])
         model.importFile(archive, name: "tunnels", isArchive: true)
         #expect(model.pendingReviewCount == 3)
+        // Every file of the archive is accounted for: three reviews, and the one file that is not a tunnel, named.
+        #expect(model.importSkipped.map(\.name) == ["notes.txt"])
+        #expect(model.importSkipped.map(\.reason) == [ImportCopy.notAConfFile])
         #expect(model.review?.name == "work")
         let work = try #require(model.review)
         #expect(work.saveState == .idle)
@@ -140,6 +143,7 @@ private struct IOSImportTests {
         #expect(model.review == nil)
         #expect(Set(model.profiles.map(\.name)) == ["work", "home"])
         #expect(try await model.store.list().count == 2)
+        #expect(model.importSkipped.isEmpty)
     }
 
     @Test

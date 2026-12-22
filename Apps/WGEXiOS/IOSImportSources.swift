@@ -61,8 +61,9 @@ internal nonisolated enum IOSImportSources {
     }
 
     /// Streams configuration entries to `visit` one at a time; the caller parses and wipes each payload in place.
-    internal static func scan(_ data: Data, visit: (String, inout [UInt8]) throws -> Void) throws {
-        try ZipArchiveReader.scan(data, accounting: scanAccounting, visit: visit)
+    /// Returns the archive path of each file that is not a tunnel, so the review can name what it did not import.
+    internal static func scan(_ data: Data, visit: (String, inout [UInt8]) throws -> Void) throws -> [String] {
+        try ZipArchiveReader.scanNamingSkipped(data, accounting: scanAccounting, visit: visit)
     }
 
     /// True when a scanned payload is plausibly a WireGuard configuration (it has an interface section).

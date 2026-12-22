@@ -92,7 +92,6 @@ private struct EditorModelTests {
         #expect(model.isDirty)
         #expect(!model.requestDiscard())
         #expect(model.showsDiscardConfirmation)
-        #expect(try model.validatedProfile().original == nil)
         model.draft = original
         #expect(!model.isDirty)
         model.generateKeypair()

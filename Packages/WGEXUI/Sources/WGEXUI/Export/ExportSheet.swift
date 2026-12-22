@@ -36,7 +36,11 @@ public struct ExportSheet: View {
                 Section {
                     Button(ExportCopy.fileTitle) { request(.file) }
                         .wgexControl(.export, "exportFile", label: ExportCopy.fileTitle)
-                } footer: { Text(ExportCopy.fileNote) }
+                } footer: {
+                    Text(ExportCopy.fileNote)
+                    if let notice = model.originalLinesNotice { Text(notice) }
+                    if let notice = model.unusedLinesNotice { Text(notice) }
+                }
                 Section {
                     Button(ExportCopy.qrTitle) { request(.qr) }
                         .wgexControl(.export, "qr", label: ExportCopy.qrTitle)

@@ -31,18 +31,18 @@ public enum ZipArchiveReader {
     /// ones were visited, so a caller that must accept an archive whole stages its results until `scan` returns.
     /// The payload is passed `inout` and uniquely owned: a visitor parses and wipes it in place (`parseWgQuick(&bytes)`)
     /// instead of copying it, so no second payload-sized allocation exists. `accounting` measures this when supplied.
-    /// Returns how many entries were neither configurations, directories nor Finder metadata (`__MACOSX/` or `._name` entries that
-    /// really are AppleDouble, by their magic bytes): files the scan skipped, so a caller can tell an archive that held only tunnels from
-    /// one that held other things too.
-    @discardableResult
-    public static func scan(
+    /// Returns the archive path of each file that was neither a configuration, a directory nor Finder metadata (`__MACOSX/` or
+    /// `._name` entries that really are AppleDouble, by their magic bytes), in archive order: the files the scan skipped, so a
+    /// caller can name every file it did not import. Each is "not a `.conf`"; an entry that is too large or cannot be read
+    /// refuses the whole archive (`Failure`).
+    public static func scanNamingSkipped(
         _ data: Data, accounting: Accounting? = nil, visit: (String, inout [UInt8]) throws -> Void,
-    ) throws -> Int {
+    ) throws -> [String] {
         guard data.count <= maximumBytes else { throw Failure.tooLarge }
         guard data.count >= 22 else { throw Failure.invalid }
         let reader = Reader(bytes: data.startIndex == 0 ? data : Data(data))
         let (central, end, count) = try reader.directory()
-        var cursor = central; var total = 0; var found = 0; var other = 0
+        var cursor = central; var total = 0; var found = 0; var other: [String] = []
         var spans: [Range<Int>] = []
         for _ in 0 ..< count {
             let entry = try reader.entry(at: cursor, centralEnd: end, payloadEnd: central)
@@ -53,7 +53,7 @@ public enum ZipArchiveReader {
             let (visited, skipped) = try process(entry, in: reader, accounting: accounting, visit: visit)
             found += visited; other += skipped
             if entry.other {
-                other += 1
+                other.append(entry.displayName) // already clean: see `displayText`
             }
             cursor = entry.next
         }
@@ -65,23 +65,23 @@ public enum ZipArchiveReader {
     /// were visited and how many AppleDouble-named entries turned out to be neither metadata nor a configuration.
     private static func process(
         _ entry: Entry, in reader: Reader, accounting: Accounting?, visit: (String, inout [UInt8]) throws -> Void,
-    ) throws -> (visited: Int, skipped: Int) {
-        guard let name = entry.name ?? entry.appleDoubleName else { return (0, 0) }
+    ) throws -> (visited: Int, skipped: [String]) {
+        guard let name = entry.name ?? entry.appleDoubleName else { return (0, []) }
         var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
         guard checksum(bytes) == entry.crc else { throw Failure.invalid }
         if entry.name != nil {
             try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
-            return (1, 0)
+            return (1, [])
         }
         if bytes.starts(with: appleDoubleMagic) {
             _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
-            return (0, 0)
+            return (0, [])
         }
-        guard Reader.isConfName(Data(name.utf8)) else { return (0, 1) }
+        guard Reader.isConfName(Data(name.utf8)) else { return (0, [displayText(name)]) }
         // Only named like metadata: a real configuration.
         guard bytes.count <= maximumEntryBytes else { throw Failure.tooLarge }
         try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
-        return (1, 0)
+        return (1, [])
     }
 
     /// The first four bytes of an AppleDouble file (`00 05 16 07`), which Finder writes for `._name` entries.
@@ -153,6 +153,8 @@ public enum ZipArchiveReader {
         let next: Int
         /// A file that is not a configuration, a directory or Finder metadata.
         let other: Bool
+        /// The entry's path made safe to show or log (`displayText`); the raw name is never otherwise used.
+        let displayName: String
         /// Named like Finder metadata (`__MACOSX/…`, `._name`): only the payload's magic bytes say whether it is.
         let appleDoubleName: String?
     }
@@ -249,6 +251,7 @@ public enum ZipArchiveReader {
                 span: local ..< spanEnd,
                 next: next,
                 other: kind == .other,
+                displayName: ZipArchiveReader.displayText(String(decoding: ZipArchiveReader.shortened(nameBytes), as: UTF8.self)),
                 appleDoubleName: candidate,
             )
         }
@@ -305,5 +308,47 @@ public enum ZipArchiveReader {
         guard valid else { throw Failure.invalid }
         bytes.removeLast()
         return bytes
+    }
+}
+
+public extension ZipArchiveReader {
+    /// The longest cleaned name, in characters. A longer one keeps its start and its leaf and elides the middle.
+    static let maximumDisplayCharacters = 80
+
+    /// A name is up to 64 KiB and an archive may hold a thousand: only its first and last bytes are looked at, the leaf among them.
+    fileprivate static func shortened(_ name: Data) -> Data {
+        name.count > 2048 ? name.prefix(1024) + Data("…".utf8) + name.suffix(1024) : name
+    }
+
+    /// The one way an archive entry's name is shown or logged. Control characters, line and paragraph separators and format
+    /// characters (bidirectional overrides among them) become `?`, so a name cannot start a line of its own or read backwards;
+    /// a run shaped like a key is masked, as tunnel names are refused for one; and a long name keeps its leaf.
+    static func displayText(_ raw: String) -> String {
+        var scalars: [Unicode.Scalar] = []
+        for scalar in raw.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator:
+                scalars.append("?")
+            default: scalars.append(scalar)
+            }
+        }
+        var bytes = Array(String(String.UnicodeScalarView(scalars)).utf8)
+        let matches = bytes.withUnsafeBytes { KeyShape.matches(in: $0) }
+        for match in matches.reversed() {
+            bytes.replaceSubrange(match.range, with: Array("…".utf8))
+        }
+        let text = Array(String(decoding: bytes, as: UTF8.self))
+        guard text.count > maximumDisplayCharacters else { return String(text) }
+        // The leaf is what tells files apart, so it gets the larger share.
+        let tail = maximumDisplayCharacters * 2 / 3, head = maximumDisplayCharacters - tail - 1
+        return String(text.prefix(head)) + "…" + String(text.suffix(tail))
+    }
+
+    /// `scanNamingSkipped`, returning only how many files were skipped.
+    @discardableResult
+    static func scan(
+        _ data: Data, accounting: Accounting? = nil, visit: (String, inout [UInt8]) throws -> Void,
+    ) throws -> Int {
+        try scanNamingSkipped(data, accounting: accounting, visit: visit).count
     }
 }

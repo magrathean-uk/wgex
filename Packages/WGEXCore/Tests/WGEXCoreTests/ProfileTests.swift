@@ -42,7 +42,7 @@ private struct ProfileTests {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let encoded = try encoder.encode(profile)
         let decoded = try JSONDecoder().decode(TunnelProfile.self, from: encoded)
-        #expect(decoded == profile)
+        #expect(decoded == profile.asStored)
         #expect(try encoder.encode(decoded) == encoded)
         #expect(decoded.peers[0].id == decoded.peers[0].publicKey)
     }

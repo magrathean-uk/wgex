@@ -112,8 +112,26 @@ public actor ProfileStore {
         return document.profile
     }
 
+    /// The profile as it can be stored: without its kept original when the encoded document would be over
+    /// `maximumProfileBytes`. The original's text is held twice over in the document (hook lines too) and JSON escapes
+    /// quotes, backslashes and slashes, so no bound on the text alone is a bound on the document.
+    public static func storable(_ profile: TunnelProfile) -> TunnelProfile {
+        guard profile.original != nil,
+              (try? ProfileDocument(profile: profile).encoded().count) ?? .max > maximumProfileBytes
+        else { return profile }
+        var result = profile
+        result.original = nil
+        return result
+    }
+
+    /// Writes only a document that `load` accepts by size and by reading: a save that cannot be read back fails here, visibly,
+    /// and leaves the existing file as it was.
     public func save(_ profile: TunnelProfile) throws {
-        try atomicWrite(ProfileDocument(profile: profile).encoded(), to: profileURL(profile.id))
+        let data = try ProfileDocument(profile: profile).encoded()
+        guard data.count <= Self.maximumProfileBytes,
+              (try? JSONDecoder().decode(ProfileDocument.self, from: data)) != nil
+        else { throw ProfileStoreError.invalidDocument }
+        try atomicWrite(data, to: profileURL(profile.id))
     }
 
     /// Removes only the public document. Secret retirement is ordered separately by P2-09.

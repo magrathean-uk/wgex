@@ -75,7 +75,8 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
 
     /// The profile an import saves (Mac import and replace, M05-T05): a fresh document under `id` that carries every tunnel
     /// setting of this one, exclusions included (DEC-087; M08-T09: the Mac import dropped them, so the daemon never carved
-    /// their routes or passed them in the packet filter), the given startup options, new timestamps and no retained original.
+    /// their routes or passed them in the packet filter), the given startup options, new timestamps and no retained original
+    /// (the Mac import sets it afterwards from the review; the TV keeps none).
     /// Hook lines are carried too, so the consent pin and a later "run anyway" still see what was imported.
     public func importedCopy(id: UUID, macOptions: MacProfileOptions) -> TunnelProfile {
         TunnelProfile(
@@ -104,7 +105,9 @@ public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
         onDemand = try c.decodeIfPresent(OnDemandPolicy.self, forKey: .onDemand) ?? onDemand
         macOptions = try c.decodeIfPresent(MacProfileOptions.self, forKey: .macOptions) ?? macOptions
         exclusions = try c.decodeIfPresent(TunnelExclusions.self, forKey: .exclusions) ?? .empty
+        // Absent in documents stored before originals were kept. One over the bound is ignored, not trusted.
         original = try c.decodeIfPresent(OriginalText.self, forKey: .original)
+            .flatMap { $0.text.utf8.count <= OriginalText.maximumStoredBytes ? $0 : nil }
         hooks = try c.decodeIfPresent([HookLine].self, forKey: .hooks) ?? []
     }
 }
