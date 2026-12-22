@@ -4,7 +4,7 @@
 
 <h1 align="center">WGEX</h1>
 
-<p align="center">An open-source VPN tunnel client for macOS, iOS, iPadOS and tvOS.</p>
+<p align="center">An open-source VPN tunnel client for macOS, iOS and iPadOS.</p>
 
 <p align="center">
   <a href="https://magrathean.uk/solutions/wgex/">Website</a> ·
@@ -25,6 +25,7 @@
 ## Documentation
 
 - [User guide](docs/guide.md): install, add a tunnel, move from the official WireGuard app, protection, updates and troubleshooting
+- [Command line](docs/command-line.md): the `wgex` tool for the Mac: list, start, stop, review an import, export without keys
 - [Overview](docs/overview.md): product rules and what ships
 - [Support matrix](docs/support-matrix.md)
 - [Build guide](docs/build.md)
@@ -41,15 +42,19 @@ Toolchain minimum versions are in [`Toolchain.lock`](Toolchain.lock); newer is f
 ```sh
 just doctor      # compare the local toolchain with the minimum versions
 just bootstrap   # first checkout: engine and project
-just build mac   # or ios, tv
+just build mac   # or ios
 just check       # fast gate: lint, macOS matrix, debug build, unit and race tests
 ```
 
 ## Features
 
-- Import tunnels from a `.conf` file, a ZIP of them or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text.
+- Import tunnels from a `.conf` file, a ZIP of them, a folder of them (Mac) or the clipboard (iPhone and iPad also scan a QR code), review them before saving, and edit them as a form or as text. A file that still lacks an address or a server is added as a tunnel to finish.
+- Guided migration from the official WireGuard app on the Mac: bring your tunnels over, turn the official app off (WGEX checks), then make the first connection.
 - Per-tunnel kill switch (off by default) and, as an advanced option, lockdown. On the Mac, lockdown holds after a restart and a timed sign-in window reaches Wi-Fi captive pages.
 - Connect on demand, and on the Mac connect automatically at login or start-up.
+- Exclusions: keep chosen addresses, host names and ports outside the tunnel.
+- Export a tunnel as a `.conf` file or a QR code, or share it without keys; Export All writes a ZIP that WGEX can import again.
+- A `wgex` command line tool on the Mac for status, start and stop, import review and export without keys.
 - On the Mac, WGEX is a menu bar app with no Dock icon by default, and a background service keeps the tunnel running after the window closes.
 - Event log and diagnostics export that never include private keys.
 - Private keys are shown as dots in the editor until you click them.

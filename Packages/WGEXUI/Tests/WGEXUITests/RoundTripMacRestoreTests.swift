@@ -90,7 +90,7 @@
         }
 
         @Test
-        func `an empty draft is exported as the file it is and the other tunnels still restore`() async throws {
+        func `an empty draft is exported as the file it is and restores as a draft with the other tunnels`() async throws {
             let rig = try await populated()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             rig.app.openNewProfile()
@@ -107,10 +107,10 @@
             let reviews = fresh.app.importReviews
             #expect(reviews.count == 3)
             let draft = try #require(reviews.first { $0.name == "Draft" })
-            #expect(!draft.canImport, "an incomplete draft cannot be added as a finished tunnel")
-            #expect(!draft.errors.isEmpty)
+            #expect(draft.canImport && draft.needsFinishing, "an unfinished draft comes back as a draft, not as a finished tunnel")
             await fresh.addAll()
-            #expect(fresh.app.shell.profiles.map(\.name).sorted() == ["Home", "Office"])
+            #expect(fresh.app.shell.profiles.map(\.name).sorted() == ["Draft", "Home", "Office"])
+            #expect(fresh.app.shell.profiles.first { $0.name == "Draft" }?.isComplete == false)
         }
 
         @Test

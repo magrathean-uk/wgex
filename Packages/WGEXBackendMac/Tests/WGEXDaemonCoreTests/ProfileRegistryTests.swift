@@ -53,6 +53,21 @@ private struct ProfileRegistryTests {
     }
 
     @Test
+    func `a tunnel with no AllowedIPs range on any server is never registered, so wgex up cannot start it`() async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        var profile = try ControllerHarness.makeProfile()
+        profile.peers = profile.peers.map { peer in var empty = peer; empty.allowedIPs = []; return empty }
+        await #expect(throws: DaemonFailure.registryInvalidProfile) {
+            try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
+        }
+        let fixture = CompositionFixture(harness: harness); try await fixture.connect()
+        // `wgex up <id>` sends exactly this request.
+        let reply = try await fixture.call(.startIntent(profileID: profile.id, transport: nil, hasSecrets: false))
+        #expect(reply == .error(.profileNotFound(profile.id)))
+        #expect(await harness.controller.activeProfileID() == nil)
+    }
+
+    @Test
     func `registration refuses the reserved legacy mark id before storing anything`() async throws {
         let harness = try ControllerHarness()
         let reserved = harness.profile.importedCopy(id: TunnelProfile.reservedID, macOptions: harness.profile.macOptions)

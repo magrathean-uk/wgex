@@ -26,9 +26,32 @@ package enum ImportMessages {
     internal static let tableValue = "Table selects a Linux routing table, which WGEX does not use. Routes follow AllowedIPs instead. Use Table = off if you want no routes at all."
     internal static let emptyHook = "This hook directive was removed because it is empty. There is nothing to run."
 
-    internal static func variant(_ variant: ConfigDiagnostic.Variant, key: String) -> String {
-        "This is a \(variant.displayName) configuration (found \(key)). WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead."
+    /// "This is an AmneziaWG configuration": the article follows the product name's first sound, whichever name it is.
+    internal static func thisIs(_ variant: ConfigDiagnostic.Variant) -> String {
+        "This is \(indefiniteArticle(for: variant.displayName)) \(variant.displayName) configuration"
     }
+
+    package static func variant(_ variant: ConfigDiagnostic.Variant, key: String) -> String {
+        "\(thisIs(variant)) (found \(key)). \(standardOnly)"
+    }
+
+    internal static let standardOnly = "WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead."
+
+    /// "a" or "an" for a word read aloud: "an" before a vowel letter (AmneziaWG, OpenVPN), except where U sounds like "you"
+    /// (Unix, USB). Product names are plain words, so the first letters decide.
+    package static func indefiniteArticle(for word: String) -> String {
+        let lowered = word.lowercased()
+        guard let first = lowered.first else { return "a" }
+        if "aeio".contains(first) { return "an" }
+        let soundsLikeYou = ["uni", "use", "usb", "uro", "utf", "uk"].contains { lowered.hasPrefix($0) }
+        return first == "u" && !soundsLikeYou ? "an" : "a"
+    }
+
+    /// What an unfinished but valid file still needs. They are shown as warnings: the tunnel is added and finished in the editor.
+    internal static let needsAddress = "Needs an address before it can connect. Add one in the editor after adding the tunnel."
+    internal static let needsServer = "Needs a server before it can connect. Add one in the editor after adding the tunnel."
+    internal static let needsAllowedIPs = "No server has an AllowedIPs range, so nothing would use the tunnel and it cannot connect. Add one in the editor after adding the tunnel."
+    internal static let peerRoutesNothing = "This peer routes nothing."
 
     internal static let hookNotRetained = "This hook line was removed because it contained key material. It was not saved with the profile and was not run."
 }

@@ -108,11 +108,15 @@ You need a WireGuard configuration made for this device. Do not reuse the same p
 
 Choose **Add Tunnel…** in the sidebar. The **Add a Tunnel** sheet offers:
 
-- **Import from File…** for a `.conf` file or a ZIP of them.
+- **Import from File…** for a `.conf` file, a ZIP of them, or a folder.
 - **Paste from Clipboard** for configuration text you copied. If the clipboard holds something else, WGEX says "The clipboard does not hold a WireGuard configuration."
 - **Create Empty Tunnel**, which you then fill in.
 
-You can also drop a `.conf` or ZIP file anywhere on the window. The menu item **Import Tunnels from File…** goes straight to the file picker.
+You can also drop a `.conf` file, a ZIP or a folder anywhere on the window. The menu item **Import Tunnels from File…** goes straight to the file picker.
+
+A folder is read as the `.conf` and ZIP files directly inside it. WGEX does not look in subfolders and skips hidden files. It follows nothing: a link, a subfolder, a bundle or a device inside the folder is listed as not read and never opened, and so is a file that was swapped for one of those while WGEX was reading. Any other file is also listed as not read. The folder's files are read one after another with a progress bar, and **Cancel** stops the rest. A folder is refused whole, and the **Not read** list says which limit it went over: more than 16,384 items to look through (hidden ones count), more than 1,024 `.conf` and ZIP files, a `.conf` file larger than 256 KiB, a ZIP larger than a ZIP may be (a ZIP inside a folder has the ZIP limits), or more than a ZIP's total in all. A folder with nothing to read is named in the **Not read** list: "Nothing to import: it holds no .conf or .zip files directly inside it."
+
+WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, which is what a PowerShell redirect on Windows writes. It does the same inside a ZIP.
 
 ### On iPhone and iPad
 
@@ -129,6 +133,21 @@ You can also open a `.conf` or ZIP file with WGEX from Files or another app.
 
 Nothing is saved until you review it. The sheet is **Review Tunnel**, or **Review Tunnels** for several. It shows the name, which you can change, the server, the tunnel address and the routes. Then choose **Cancel**, **Add** or **Add and Activate**. With several tunnels the buttons are **Add All** or **Add** with a number.
 
+A valid file may still be unfinished, which means it cannot run: it has no `Address`, no `[Peer]`, or no peer with an `AllowedIPs` range. On the Mac the review lists what it needs, as a warning, and you can add it. It becomes a tunnel you finish in the editor. The review offers only **Add** for it, never **Add and Activate**. Until it is finished the tunnel cannot be connected from the list, the menu or `wgex up`, cannot be set to connect on demand or at start-up, and is not offered as a QR code. An unfinished file never replaces a saved tunnel that can run, and never one that is running: the review says "Finish it in the editor first, or add it as a new tunnel." and offers only **Add**. If at least one peer has a range, the tunnel is complete, and a peer of it with an empty `AllowedIPs` only gets the warning "This peer routes nothing." A file with no private key, or one that is not a configuration, is refused. On iPhone and iPad a file that cannot run is refused.
+
+### After a file import on the Mac
+
+When every tunnel from a file has been added, the sheet turns into **Tunnels added**. The file still holds your private keys as plain text, so it asks: “NAME” still holds private keys as plain text. You can move it to the Trash.
+
+With several files (a folder, or several you chose) the sheet lists them in a box that scrolls. Each row has a checkbox, ticked by default, and the button says how many will move, for example **Move 3 Files to Trash**. Only the ticked files move.
+
+- **Move to Trash** moves the file, or the ticked files, to the Trash. Nothing is deleted, and nothing moves until you choose it. If one cannot be moved, the sheet says so and it stays.
+- **Keep File** closes the sheet and leaves every file where it is. **Esc** does the same.
+
+Return does not choose either one. A file is not offered when moving it would lose something: a link, a ZIP with files WGEX did not import, a file whose tunnel a later import replaced, a file with a command removed because it held key material, or a file that changed after WGEX read it. The sheet says why and offers **Done**. Each file in a folder is offered on its own, only if it is still the exact file WGEX read when you answer; the folder is never moved.
+
+If you open or drop more files while this question is showing, they wait. WGEX reads them after you answer, and never decides for you.
+
 If a tunnel with the same name or key already exists, you see **A tunnel with this name or key already exists**. Choose **Keep both** or **Replace**.
 
 ### Warnings you may see
@@ -140,13 +159,17 @@ If a tunnel with the same name or key already exists, you see **A tunnel with th
 | This setting is not recognised and cannot be applied. | A line WGEX does not know. |
 | Commands such as PostUp are kept in the text but are not run. | The file has hook lines. See [Hook lines](#hook-lines). |
 | A setting that does not apply on the Mac was removed. | WGEX removed a setting it cannot use here. |
-| This is an AmneziaWG configuration. WGEX imports standard WireGuard .conf files only. | Export a standard WireGuard configuration instead. |
+| This is an AmneziaWG configuration (found Jc). WGEX imports standard WireGuard .conf files only. | Export a standard WireGuard configuration instead. The setting that was found is named in brackets. |
+| Needs an address before it can connect. | The file has no `Address`. It is added, and you add the address in the editor. |
+| Needs a server before it can connect. | The file has no `[Peer]`. It is added, and you add a server in the editor. |
+| No server has an AllowedIPs range, so nothing would use the tunnel and it cannot connect. | No peer has an `AllowedIPs` range. It is added, and you add one in the editor. |
+| This peer routes nothing. | One peer's `AllowedIPs` is empty but another peer has a range. The tunnel can run. |
 | IPv6 traffic may leave outside this IPv4 tunnel. Choose how WGEX should handle IPv6 before connecting. | See [IPv6 on IPv4-only tunnels](#ipv6-on-ipv4-only-tunnels). |
 | Two servers have the same public key. Remove one of them. | A configuration with duplicate peers cannot be used. |
 | Another tunnel uses this key. Using one key twice can interrupt both tunnels. | Use a separate key for each tunnel. |
-| The configuration is not valid UTF-8 text. | Save the file as UTF-8 and try again. |
+| This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. | The tool that made the file must save it as UTF-8 text. WGEX cannot convert it for you. |
 
-Errors stop you from importing. WGEX says "Import unavailable until errors are fixed." Warnings do not stop you.
+Errors stop you from importing. WGEX says "Import unavailable until errors are fixed." Warnings do not stop you. An MTU below 1280 is an error: WGEX's tunnels need 1280 to 1500.
 
 ### Editing a tunnel
 

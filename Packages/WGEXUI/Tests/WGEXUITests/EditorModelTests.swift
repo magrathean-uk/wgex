@@ -37,7 +37,7 @@ private struct EditorModelTests {
             (.dnsOutsideAllowedIPs, [.dns, .dnsPolicy]), (.noAddresses, [.addresses]), (.noPeers, [.peers]),
             (.ipv6PolicyRequired, [.ipv6Policy]), (.keyInUseElsewhere, [.privateKey]), (.carrierRequiresSinglePeer, [.peers]),
             (.keepaliveClampedByCarrier, [.peers, .transport]), (.exclusionPortEphemeral, [.exclusions]),
-            (.missingDNS, [.dns]),
+            (.missingDNS, [.dns]), (.noAllowedIPs, [.peers]),
         ]
         #expect(Set(mappings.map(\.0)) == Set(ConfigDiagnostic.Code.allCases))
         for (code, fields) in mappings {

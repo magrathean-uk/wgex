@@ -567,8 +567,7 @@
         /// reinstalled daemon knew none of them, and `up` and `cutover start` failed profileNotFound until each was saved again.
         /// Offers every complete saved tunnel to `install`, which sends it only when the daemon does not have it and says
         /// whether it did: the secret references are bound again, and no key is written, replaced or deleted. A tunnel being
-        /// deleted is left alone. One tunnel's failure does not stop the rest; it is tried again on the next connection.
-        /// Returns the ids sent.
+        /// deleted is left alone. A failure does not stop the rest and is tried again on the next connection. Returns the ids sent.
         @discardableResult
         func registerMissing(install: (TunnelProfile) async throws -> Bool) async throws -> [UUID] {
             guard !working else { throw MacWorkflowError.operationInProgress }
@@ -577,7 +576,10 @@
             let journal = try readJournal()
             let deleting = Set((journal.deleting + journal.failedDeletions).map(\.id) + journal.pendingSaves.map(\.profileID))
             var sent: [UUID] = []
-            for profile in try await store.list() where profile.isComplete && !deleting.contains(profile.id) {
+            for profile in try await store.list() where !deleting.contains(profile.id) {
+                // A saved tunnel that is no longer complete loses a registration an earlier version made (it would fail
+                // the service's check for ever); the tunnel and its keys stay. Refused now: tried on the next connection.
+                guard profile.isComplete else { try? await removeProfile(profile.id, false); continue }
                 do {
                     if try await install(profile) {
                         sent.append(profile.id)

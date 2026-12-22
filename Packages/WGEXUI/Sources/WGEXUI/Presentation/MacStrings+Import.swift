@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import WGEXCore
 
 /// Configuration sources, profile review, duplicates and import outcomes.
 public nonisolated extension MacStrings {
@@ -46,7 +47,7 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared profile editor string facade.
     static let thisPublicKeyIsAlready = "This public key is already installed. Activating both tunnels may interrupt either one."
     /// Copy used in the shared profile editor string facade.
-    static let theConfigurationIsNotValidUTF8 = "The configuration is not valid UTF-8 text. Save it as UTF-8 before importing."
+    static let theConfigurationIsNotValidUTF8 = UserStrings.notUTF8Text
     /// Copy used in the shared profile editor string facade.
     static let importUnavailableUntilErrors = "Import unavailable until errors are fixed."
 }

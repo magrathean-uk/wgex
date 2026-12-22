@@ -97,7 +97,11 @@ public actor ProfileStore {
         guard document.profile.schemaVersion == TunnelProfile.currentSchemaVersion else {
             throw ProfileStoreError.unsupportedVersion(document.profile.schemaVersion)
         }
-        let issues = admitsIncomplete ? document.profile.storageDiagnostics() : document.profile.validate()
+        // A tunnel saved by an earlier version may have servers with no AllowedIPs range. It cannot run (every start asks
+        // `validate()` or `isComplete`), but it must still load so it can be listed, finished or deleted.
+        let issues = admitsIncomplete
+            ? document.profile.storageDiagnostics()
+            : document.profile.validate().filter { $0.code != .noAllowedIPs }
         guard !issues.contains(where: { $0.severity == .error }) else {
             throw ProfileStoreError.invalidDocument
         }

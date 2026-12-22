@@ -158,8 +158,10 @@
         /// tunnel's own first successful connection (design section 4.4): a failing first connection with blocking armed would
         /// cut the Mac off.
         func finishMigrationSetup() {
-            let ids = migration.importedIDs
-            guard !ids.isEmpty else { return }
+            guard !migration.importedIDs.isEmpty else { return }
+            // A tunnel that cannot run yet (`canActivate`) has no first connection to wait for and nothing to arm the kill
+            // switch for: it is left out, and is finished in the editor like any other tunnel.
+            let ids = migration.importedIDs.filter { id in profiles.first { $0.id == id }.map(canActivate) ?? true }
             let known = preferences.migration.firstConnectIDs
             preferences.migration.firstConnectIDs += ids.filter { !known.contains($0) }
             if migration.killSwitchChoice {

@@ -86,7 +86,7 @@ internal extension AppModel {
             operationMessage = IOSImportMessage.tooLarge; return
         }
         var bytes = Array(data)
-        guard IOSImportSources.looksLikeConfiguration(bytes) else {
+        guard looksLikeConfigurationFile(bytes) else {
             wipe(&bytes); operationMessage = IOSImportMessage.notConfiguration; return
         }
         reviewQueue = [makeReview(&bytes, name: Self.reviewName(name))]
@@ -222,6 +222,14 @@ internal extension AppModel {
 
     private func reviewPublished() {
         importDiagnostics = review?.diagnostics ?? []
+    }
+
+    /// `looksLikeConfiguration` for a file: one with a UTF-16 byte-order mark is looked at as the text it stands for, as inside a
+    /// ZIP. The decoded copy is wiped at once; the parser decodes the original itself.
+    private func looksLikeConfigurationFile(_ bytes: [UInt8]) -> Bool {
+        guard var decoded = configurationUTF8(fromUTF16: bytes) else { return IOSImportSources.looksLikeConfiguration(bytes) }
+        defer { wipe(&decoded) }
+        return IOSImportSources.looksLikeConfiguration(decoded)
     }
 
     private func wipe(_ bytes: inout [UInt8]) {

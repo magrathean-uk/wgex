@@ -86,7 +86,8 @@
                 importReviews = []; importErrorMessage = nil
             }
             let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.data, .zip]
+            panel.allowedContentTypes = [.data, .zip, .folder]
+            panel.canChooseDirectories = true
             panel.allowsMultipleSelection = true
             guard panel.runModal() == .OK else { return }
             startImport(panel.urls)
@@ -164,8 +165,9 @@
                 startImport(urls); return
             }
             let request = beginPreparation(urls.count, tracked: false)
-            for url in urls {
-                prepareFile(url, request: request)
+            importSession.queue = urls.map { ImportQueued(url: $0) }
+            while let item = nextQueued(request) {
+                prepareFile(item, request: request)
             }
             endPreparation(request)
         }
@@ -178,17 +180,17 @@
             guard !refusedWhileSaving(), !deferWhileAwaitingChoice(urls) else { return Task {} }
             if let running = importSession.task, !running.isCancelled {
                 clearAnsweredOffers()
-                importSession.queue.append(contentsOf: urls)
+                importSession.queue.append(contentsOf: urls.map { ImportQueued(url: $0) })
                 let done = importSession.progress?.done ?? 0
                 importSession.progress = (done, (importSession.progress?.total ?? 0) + urls.count)
                 return running
             }
             let request = beginPreparation(urls.count, tracked: true)
-            importSession.queue = urls
+            importSession.queue = urls.map { ImportQueued(url: $0) }
             let task = Task { [weak self] in
                 while true {
-                    guard let self, let url = nextQueued(request) else { break }
-                    prepareFile(url, request: request)
+                    guard let self, let item = nextQueued(request) else { break }
+                    prepareFile(item, request: request)
                     if let progress = importSession.progress {
                         importSession.progress = (progress.done + 1, progress.total)
                     }
@@ -218,12 +220,13 @@
 
         private func clearAnsweredOffers() {
             importSession.trashOffers = []; importSession.trashFailed = false; importSession.notices = []
+            importSession.trashKept = []
             // A line about an earlier source (an empty clipboard, an unreadable file) does not describe these files.
             importErrorMessage = nil
             importing = true
         }
 
-        private func nextQueued(_ request: Int) -> URL? {
+        private func nextQueued(_ request: Int) -> ImportQueued? {
             guard !Task.isCancelled, importSession.request == request, !importSession.queue.isEmpty else { return nil }
             return importSession.queue.removeFirst()
         }
@@ -254,7 +257,8 @@
         private func skip(_ name: String, _ reason: String) {
             // Past the limit every further file says the same; the user is told once.
             let repeated = reason == ImportCopy.overLimit && importSession.skipped.contains { $0.reason == reason }
-            importSession.skipped.append(ImportSkipped(name: name, reason: reason))
+            // A file's own name is shown as an archive entry's is: control and direction characters never reach the screen.
+            importSession.skipped.append(ImportSkipped(name: ZipArchiveReader.displayText(name), reason: reason))
             importErrorMessage = MacAppErrorCopy.resolve(MacWorkflowError.importSource).message
             if !repeated {
                 shell.reportError(MacWorkflowError.importSource)
@@ -264,32 +268,74 @@
         /// Every file of an archive is accounted for: each tunnel has its review, each other file is named here with its reason.
         private func listSkipped(_ entries: [String], of archive: URL) {
             importSession.skipped += ImportSkipped.listing(
-                entries, archive: archive.lastPathComponent, reason: ImportCopy.notAConfFile,
+                entries, archive: ZipArchiveReader.displayText(archive.lastPathComponent), reason: ImportCopy.notAConfFile,
             )
         }
 
         /// A file that could not be opened or read: gone, or present but unreadable.
-        private func skipUnreadable(_ url: URL) {
+        private func skipUnreadable(_ url: URL, shown: String) {
             let reason = FileManager.default.fileExists(atPath: url.path) ? ImportCopy.unreadable : ImportCopy.notFound
-            skip(url.lastPathComponent, reason)
+            skip(shown, reason)
         }
 
         /// A file the source reader refused: too large, or not a configuration or archive it can read.
-        private func skip(_ url: URL, failure: MacImportSources.Failure, isArchive: Bool) {
+        private func skip(_ url: URL, shown: String, failure: MacImportSources.Failure, isArchive: Bool) {
             switch failure {
             case .tooLarge:
                 let plain = url.pathExtension.lowercased() == "conf" ? ImportCopy.confFileTooLarge : ImportCopy.fileTooLarge
-                skip(url.lastPathComponent, isArchive ? ImportCopy.archiveTooLarge : plain)
-            case .invalid, .unsupported: skip(url.lastPathComponent, ImportCopy.invalidArchive)
+                skip(shown, isArchive ? ImportCopy.archiveTooLarge : plain)
+            case .invalid, .unsupported: skip(shown, ImportCopy.invalidArchive)
             }
         }
 
+        /// A folder is the set of `.conf` and `.zip` files directly inside it. It is listed here, and its files join the front of the
+        /// queue, so progress and Cancel work as for several picked files and each file keeps its own Keep or Move to Trash
+        /// question. Other items are listed as not read; a folder with nothing to read, or over a limit, is named in the Not read
+        /// list (with the limit it went over) and none of it is added.
+        private func expandFolder(_ folder: URL, request: Int) {
+            let access = folder.startAccessingSecurityScopedResource()
+            defer {
+                if access {
+                    folder.stopAccessingSecurityScopedResource()
+                }
+            }
+            let contents: MacImportFolder.Contents
+            do { contents = try MacImportFolder.read(folder) } catch {
+                switch error {
+                case .nothingImportable: skip(folder.lastPathComponent, ImportCopy.folderNothing)
+                case .tooLarge(.entries): skip(folder.lastPathComponent, ImportCopy.folderTooManyEntries)
+                case .tooLarge(.files): skip(folder.lastPathComponent, ImportCopy.folderTooManyFiles)
+                case .tooLarge(.fileSize): skip(folder.lastPathComponent, ImportCopy.folderFileTooLarge)
+                case .tooLarge(.total): skip(folder.lastPathComponent, ImportCopy.folderTotalTooLarge)
+                case .unreadable: skip(folder.lastPathComponent, ImportCopy.folderUnreadable)
+                }
+                return
+            }
+            let shown = ZipArchiveReader.displayText(contents.folder.name)
+            importSession.skipped += ImportSkipped.listing(
+                contents.others.map(ZipArchiveReader.displayText), archive: shown, reason: ImportCopy.notAConfFile,
+            )
+            importSession.skipped += ImportSkipped.listing(
+                contents.notOrdinary.map(ZipArchiveReader.displayText), archive: shown, reason: ImportCopy.notOrdinaryFile,
+            )
+            let items = contents.files.map { ImportQueued(url: $0, folder: contents.folder) }
+            importSession.queue.insert(contentsOf: items, at: 0)
+            if let progress = importSession.progress {
+                importSession.progress = (progress.done, progress.total + items.count)
+            }
+            folderListed?()
+        }
+
         /// One submitted file becomes reviews or one entry in the not-read list; never nothing. `request` is the preparation
-        /// that asked: when another has replaced it, the result is dropped.
-        private func prepareFile(_ url: URL, request: Int) {
+        /// that asked: when another has replaced it, the result is dropped. A file listed from a folder (`item.folder`) is only
+        /// ever read as a plain file inside that folder.
+        private func prepareFile(_ item: ImportQueued, request: Int) {
             guard importSession.request == request else { return }
+            let url = item.url
+            let shown = item.folder.map { "\(ZipArchiveReader.displayText($0.name)) › \(url.lastPathComponent)" } ?? url.lastPathComponent
             // A full review refuses the rest without reading them.
-            guard importReviews.count < Self.maximumReviews else { skip(url.lastPathComponent, ImportCopy.overLimit); return }
+            guard importReviews.count < Self.maximumReviews else { skip(shown, ImportCopy.overLimit); return }
+            if item.folder == nil, MacImportFolder.isFolder(url) { expandFolder(url, request: request); return }
             let isArchive = url.pathExtension.lowercased() == "zip"
             let limit = isArchive ? MacImportSources.maximumBytes : MacImportSources.maximumConfBytes
             let access = url.startAccessingSecurityScopedResource()
@@ -299,12 +345,9 @@
                 }
             }
             do {
-                // A regular file, and not over the limit, by its size: refused before a byte is read. `readBounded` stays as
-                // the backstop for a file that grows in between.
-                let identity = try MacImportSources.identity(of: url)
-                guard identity.size <= limit else { throw MacImportSources.Failure.tooLarge }
-                var data = try MacImportSources.readBounded(url, limit: limit)
+                var data = Data()
                 defer { data.resetBytes(in: 0 ..< data.count) }
+                let identity = try readSource(item, limit: limit, into: &data)
                 var made: [ImportReviewModel] = []
                 var skippedEntries: [String] = []
                 if isArchive {
@@ -315,33 +358,70 @@
                         }
                     } catch MacImportSources.Failure.tooLarge {
                         // The file itself was within the limit, so it is an entry or the expanded total.
-                        skip(url.lastPathComponent, ImportCopy.archiveEntryTooLarge); return
+                        skip(shown, ImportCopy.archiveEntryTooLarge); return
                     }
                 } else {
                     var bytes = Array(data)
                     made = [makeReview(&bytes, name: url.deletingPathExtension().lastPathComponent)]
                 }
                 guard importReviews.count + made.count <= Self.maximumReviews else {
-                    skip(url.lastPathComponent, ImportCopy.overLimit); return
+                    skip(shown, ImportCopy.overLimit); return
                 }
-                var source = ImportSourceFile(url: url)
-                source.expected = made.count
-                source.removedKeyMaterial = made.contains(where: \.removedKeyMaterialHook)
-                source.otherEntries = skippedEntries.count
-                source.identity = identity
-                source.resolved = url.resolvingSymlinksInPath()
-                source.isLink = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false
-                for review in made {
-                    review.sourceID = source.id
-                }
+                let source = sourceFile(item, identity: identity, reviews: made, otherEntries: skippedEntries.count)
                 importSession.sources.append(source)
                 importReviews.append(contentsOf: made)
                 listSkipped(skippedEntries, of: url)
-            } catch let failure as MacImportSources.Failure {
-                skip(url, failure: failure, isArchive: isArchive)
             } catch {
-                skipUnreadable(url)
+                skip(error, url: url, shown: shown, isArchive: isArchive)
             }
+        }
+
+        /// Why a file produced no review, in the Not read list's words.
+        private func skip(_ error: any Error, url: URL, shown: String, isArchive: Bool) {
+            switch error {
+            case let failure as MacImportSources.Failure: skip(url, shown: shown, failure: failure, isArchive: isArchive)
+            case MacImportFolder.EntryFailure.notOrdinaryFile: skip(shown, ImportCopy.notOrdinaryFile)
+            case MacImportFolder.EntryFailure.tooLarge: skip(url, shown: shown, failure: .tooLarge, isArchive: isArchive)
+            default: skipUnreadable(url, shown: shown)
+            }
+        }
+
+        /// The file's bytes, bounded, and what identifies it. A regular file, and not over the limit, by its size: refused before a
+        /// byte is read; `readBounded` stays as the backstop for a file that grows in between. A folder's file is read only as
+        /// `MacImportFolder.readEntry` allows. The caller wipes `data`.
+        private func readSource(_ item: ImportQueued, limit: Int, into data: inout Data) throws -> ImportFileIdentity {
+            if let folder = item.folder {
+                let (identity, bytes) = try MacImportFolder.readEntry(item.url, in: folder, limit: limit)
+                data = bytes
+                return identity
+            }
+            let identity = try MacImportSources.identity(of: item.url)
+            guard identity.size <= limit else { throw MacImportSources.Failure.tooLarge }
+            data = try MacImportSources.readBounded(item.url, limit: limit)
+            return identity
+        }
+
+        /// The file the reviews came from, as the Trash question will need it later; each review is tied to it.
+        private func sourceFile(
+            _ item: ImportQueued, identity: ImportFileIdentity, reviews: [ImportReviewModel], otherEntries: Int,
+        ) -> ImportSourceFile {
+            let url = item.url
+            var source = ImportSourceFile(url: url)
+            if let folder = item.folder {
+                source.folder = folder
+                source.displayName = ZipArchiveReader.displayText(url.lastPathComponent)
+            }
+            source.expected = reviews.count
+            source.removedKeyMaterial = reviews.contains(where: \.removedKeyMaterialHook)
+            source.otherEntries = otherEntries
+            source.identity = identity
+            source.resolved = url.resolvingSymlinksInPath()
+            // A folder's file was opened without following anything and is an ordinary file in the chosen folder.
+            source.isLink = item.folder == nil && ((try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false)
+            for review in reviews {
+                review.sourceID = source.id
+            }
+            return source
         }
 
         /// A tunnel from a review was saved under `id`: it is counted as added, and its file as one tunnel closer to fully
@@ -394,6 +474,7 @@
                 }
             }
             importSession.trashOffers = offers
+            importSession.trashKept = []
             importSession.notices = notices
             // A file Open With could not read while saving keeps the sheet open to say so.
             return !offers.isEmpty || !notices.isEmpty || importSession.skipped.contains { $0.reason == ImportCopy.notReadWhileSaving }
@@ -405,6 +486,8 @@
             var remaining: [ImportSourceFile] = []
             let noticesBefore = importSession.notices.count
             for source in importSession.trashOffers {
+                // An unticked file stays where it is, and is no longer offered.
+                if importSession.trashKept.contains(source.id) { continue }
                 let access = source.url.startAccessingSecurityScopedResource()
                 defer {
                     if access {
@@ -412,19 +495,35 @@
                     }
                 }
                 do {
-                    guard try MacImportSources.identity(of: source.url) == source.identity else {
+                    // A folder's file is checked again where it was read: it must still be that exact file in that folder.
+                    let now = try source.folder.map { try MacImportFolder.identity(of: source.url, in: $0) }
+                        ?? MacImportSources.identity(of: source.url)
+                    guard now == source.identity else {
                         importSession.notices.append(ImportCopy.notMovedChanged(source.name)); continue
                     }
+                    // The move itself goes by path (the Trash keeps Put Back only that way), so a local account that owns
+                    // the chosen folder and swaps it in this instant could have a same-named file of the person's moved
+                    // instead. It lands in their own Trash, where Put Back restores it.
                     try trashItem(source.url)
                 } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                     continue
+                } catch MacImportFolder.EntryFailure.notOrdinaryFile {
+                    importSession.notices.append(ImportCopy.notMovedChanged(source.name)); continue
+                } catch MacImportFolder.EntryFailure.unreadable {
+                    continue
                 } catch { remaining.append(source) }
             }
+            importSession.trashKept = []
             importSession.trashOffers = remaining
             importSession.trashFailed = !remaining.isEmpty
             if remaining.isEmpty, importSession.notices.count == noticesBefore {
                 resetImportSession(); importReviews = []; importing = false
             }
+        }
+
+        /// A row's checkbox on the answer screen (several files): whether that file moves when Move to Trash is chosen.
+        func setTrashSelected(_ id: UUID, _ selected: Bool) {
+            if selected { importSession.trashKept.remove(id) } else { importSession.trashKept.insert(id) }
         }
 
         /// The user chose Keep File (or Done): the sheet closes and the files stay where they are.
@@ -447,6 +546,7 @@
                 let parsed = try parseWgQuick(&bytes, name: name.count > limit ? String(name.prefix(limit)) : name)
                 let review = ImportReviewModel(parsed: consume parsed, existingProfiles: shell.profiles)
                 review.name = name
+                review.admitsDrafts = true
                 review.isRunning = { [weak shell] in shell?.isRunningTunnel($0) ?? false }
                 return review
             } catch { return ImportReviewModel(parseError: error, name: name, existingProfiles: shell.profiles) }

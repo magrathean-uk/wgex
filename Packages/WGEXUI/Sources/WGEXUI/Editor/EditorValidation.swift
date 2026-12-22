@@ -64,7 +64,7 @@ public extension ProfileEditorModel {
         .ipv6PolicyRequired: [.ipv6Policy], .limitExceeded: [.name, .addresses, .dns, .peers],
         .controlCharacter: [.name, .searchDomains, .dnsPolicy], .invalidEndpoint: [.peers, .transport],
         .keepaliveClampedByCarrier: [.peers, .transport], .exclusionPortEphemeral: [.exclusions],
-        .missingDNS: [.dns],
+        .missingDNS: [.dns], .noAllowedIPs: [.peers],
     ]
 }
 
@@ -105,11 +105,12 @@ extension ProfileEditorModel {
         return result
     }
 
-    /// A missing address or server stops activation, not saving: it stays listed, as a warning in plain words.
+    /// A missing address, server or AllowedIPs range stops activation, not saving: it stays listed, as a warning in plain words.
     private static func allowingIncomplete(_ issue: ConfigDiagnostic) -> ConfigDiagnostic {
         switch issue.code {
         case .noAddresses: ConfigDiagnostic(severity: .warning, code: .noAddresses, message: MacStrings.addAnAddressBeforeActivating)
         case .noPeers: ConfigDiagnostic(severity: .warning, code: .noPeers, message: MacStrings.addAServerBeforeActivating)
+        case .noAllowedIPs: ConfigDiagnostic(severity: .warning, code: .noAllowedIPs, message: MacStrings.activationNeedsAllowedIPs)
         default: issue
         }
     }

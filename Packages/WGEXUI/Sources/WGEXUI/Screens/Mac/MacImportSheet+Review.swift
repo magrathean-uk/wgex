@@ -73,9 +73,7 @@
         var trashOfferContent: some View {
             VStack(alignment: .leading, spacing: 14) {
                 Text(ImportCopy.trashTitle).font(MacDesign.heading).lineLimit(1)
-                ForEach(session.trashOffers) { source in
-                    Text(ImportCopy.trashBody(source.name)).fixedSize(horizontal: false, vertical: true)
-                }
+                trashOfferList
                 if session.trashFailed {
                     Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -102,11 +100,36 @@
                             .wgexControl(.importReview, "keepFile", label: ImportCopy.keepFile)
                             .keyboardShortcut(.cancelAction).lineLimit(1)
                         Spacer()
-                        Button(ImportCopy.moveToTrash, action: moveToTrash)
-                            .wgexControl(.importReview, "moveToTrash", label: ImportCopy.moveToTrash)
-                            .buttonStyle(.macPrimary).lineLimit(1)
+                        let title = ImportCopy.moveToTrash(selected: movingCount, of: session.trashOffers.count)
+                        Button(title, action: moveToTrash)
+                            .wgexControl(.importReview, "moveToTrash", label: title)
+                            .buttonStyle(.macPrimary).lineLimit(1).disabled(movingCount == 0)
                     }
                 }
+            }
+        }
+
+        /// How many of the offered files will move: all but the unticked.
+        var movingCount: Int { session.trashOffers.count { !session.trashKept.contains($0.id) } }
+
+        /// One file: its sentence. Several: a list of bounded height that scrolls, one standard checkbox per file, ticked.
+        @ViewBuilder var trashOfferList: some View {
+            if session.trashOffers.count == 1, let source = session.trashOffers.first {
+                Text(ImportCopy.trashBody(source.name)).fixedSize(horizontal: false, vertical: true)
+            } else if session.trashOffers.count > 1 {
+                Text(ImportCopy.trashManyBody).fixedSize(horizontal: false, vertical: true)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(session.trashOffers) { source in
+                            Toggle(isOn: Binding(
+                                get: { !session.trashKept.contains(source.id) }, set: { setTrashSelected(source.id, $0) },
+                            )) {
+                                Text(verbatim: source.name).lineLimit(1).truncationMode(.middle)
+                            }
+                            .toggleStyle(.checkbox).wgexControl(.importReview, "trashRow", label: source.name)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                }.frame(maxHeight: 220).fixedSize(horizontal: false, vertical: true).macCard(padding: 0)
             }
         }
 
@@ -143,13 +166,19 @@
         func duplicateChoice(_ review: ImportReviewModel) -> some View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(MacStrings.matchingTunnelExists).font(.body.weight(.semibold))
-                Text(MacStrings.keepBothOrReplaceTunnel).font(MacDesign.note).foregroundStyle(MacDesign.label2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Picker(MacStrings.duplicate, selection: Binding(
+                if review.replacementRefusedUnfinished {
+                    // An unfinished file never replaces a tunnel that can run: only Add, as a new tunnel.
+                    Text(MacStrings.finishBeforeReplacing).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
+                        .wgexAX(.importReview, "finishFirst", label: MacStrings.finishBeforeReplacing)
+                } else {
+                    Text(MacStrings.keepBothOrReplaceTunnel).font(MacDesign.note).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !review.replacementRefusedUnfinished { Picker(MacStrings.duplicate, selection: Binding(
                     get: { review.isReplacing }, set: { review.setReplacing($0) },
                 )) {
                     Text(MacStrings.keepBoth).tag(false); Text(MacStrings.replace).tag(true)
-                }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden()
+                }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden() }
                 if let summary = MacImportAction.summary(for: review) {
                     Text(summary).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
                 }

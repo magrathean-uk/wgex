@@ -17,11 +17,25 @@ public nonisolated enum ImportCopy {
     public static let notAConfFile = "Not a .conf file, so it was not imported."
     public static let unreadable = "This file could not be read."
     public static let invalidArchive = "This is not a valid WireGuard export archive. None of its tunnels were added."
+    public static let folderNothing = "Nothing to import: it holds no .conf or .zip files directly inside it. WGEX does not look in subfolders."
+    public static let folderTooManyEntries = "This folder holds more than 16,384 items, more than WGEX looks through. None of its tunnels were added."
+    public static let folderTooManyFiles = "This folder holds more than 1,024 .conf and .zip files, the most WGEX reads at once. None of its tunnels were added."
+    public static let folderFileTooLarge = "This folder holds a .conf file larger than 256 KiB or a .zip file larger than WGEX reads. None of its tunnels were added."
+    public static let folderTotalTooLarge = "This folder holds more than WGEX reads in all. None of its tunnels were added."
+    public static let notOrdinaryFile = "Not read: this is a link, a folder or another kind of item, not an ordinary file in the folder."
+    public static let folderUnreadable = "This folder could not be read."
     public static let notFound = "This file could not be opened. It may have been moved or removed."
     public static let overLimit = "Not read: a review holds at most 1,024 tunnels."
     public static let destinationNew = "New tunnel"
     public static let destinationNumbered = "New tunnel. The name is in use, so a number is added."
     public static let moveToTrash = "Move to Trash"
+    public static let trashManyBody = "These files still hold private keys as plain text. The ticked ones will move to the Trash."
+
+    /// The button: as it always was for one offered file, and how many will move when there are several.
+    public static func moveToTrash(selected: Int, of offered: Int) -> String {
+        offered <= 1 ? moveToTrash : "Move \(selected) \(selected == 1 ? "File" : "Files") to Trash"
+    }
+
     public static let keepFile = "Keep File"
     public static let trashTitle = "Tunnels added"
     public static let trashFailed = "The file could not be moved to the Trash. It still holds private keys in plain text."
@@ -117,6 +131,28 @@ public nonisolated struct ImportFileIdentity: Equatable, Sendable {
     }
 }
 
+/// A folder as it was listed: its real path, and the device and inode of the directory. A file of that folder is only read or
+/// moved while the folder is still that directory.
+public nonisolated struct ImportFolderRef: Equatable, Sendable {
+    public let path: URL
+    public let device: Int, inode: UInt64
+    public init(path: URL, device: Int, inode: UInt64) {
+        self.path = path; self.device = device; self.inode = inode
+    }
+
+    public var name: String { path.lastPathComponent }
+}
+
+/// One item of the import queue: a file or folder the person submitted, or a file listed from a folder (`folder` set), which
+/// is read as a plain file inside that folder and nothing else.
+public nonisolated struct ImportQueued: Equatable, Sendable {
+    public var url: URL
+    public var folder: ImportFolderRef?
+    public init(url: URL, folder: ImportFolderRef? = nil) {
+        self.url = url; self.folder = folder
+    }
+}
+
 /// A file the user chose or dropped. Once every tunnel from it is added, it can be offered for the Trash.
 public struct ImportSourceFile: Identifiable, Equatable, Sendable {
     public let id = UUID()
@@ -135,11 +171,15 @@ public struct ImportSourceFile: Identifiable, Equatable, Sendable {
     public var resolved: URL?
     /// The file as it was when read; nil when it could not be inspected.
     public var identity: ImportFileIdentity?
+    /// Set for a file listed from a chosen folder: it is moved only if it is still that exact file in that folder.
+    public var folder: ImportFolderRef?
+    /// The name as shown (cleaned of control and direction characters) when it is not the raw file name.
+    public var displayName: String?
     public init(url: URL) {
         self.url = url
     }
 
-    public var name: String { url.lastPathComponent }
+    public var name: String { displayName ?? url.lastPathComponent }
     public var fullyAdded: Bool { expected > 0 && added == expected }
     /// Only a plain file whose every byte was imported and whose configurations are all still in the app.
     public var offerable: Bool { fullyAdded && otherEntries == 0 && !replaced && !removedKeyMaterial && !isLink && identity != nil }
@@ -154,12 +194,14 @@ public struct ImportSession {
     /// Files whose tunnels were all added and which the user may now move to the Trash. Empty once answered.
     public var trashOffers: [ImportSourceFile] = []
     public var trashFailed = false
+    /// Offered files the person unticked on the answer screen (several files only): they stay where they are.
+    public var trashKept: Set<UUID> = []
     /// Why a fully added file is not offered for the Trash, or why an offered one was not moved. Fixed copy only.
     public var notices: [String] = []
     /// The source each saved tunnel came from, so a later import that overwrites it can be noticed.
     public var savedFrom: [UUID: UUID] = [:]
     /// Files not read yet, in submission order. The running preparation takes from here, so a newer drop joins it.
-    public var queue: [URL] = []
+    public var queue: [ImportQueued] = []
     /// Files read so far and files submitted, while a preparation is running.
     public var progress: (done: Int, total: Int)?
     /// Bumped whenever a preparation starts or the session is cleared, so a stale preparation cannot publish.

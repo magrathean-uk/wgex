@@ -34,7 +34,7 @@
             let byName = Dictionary(uniqueKeysWithValues: rig.app.importReviews.map { ($0.name, $0.canImport) })
             #expect(byName == [
                 "wgex-comments-multi-peer": true, "legacy-settings": true, "same-key-a": true, "same-key-b": true,
-                "malformed-bad-key": false, "malformed-no-peer": false, "malformed-binary": false,
+                "malformed-bad-key": false, "malformed-no-peer": true, "malformed-binary": false,
             ], "\(byName)")
             #expect(try review(rig, "malformed-bad-key").errors.isEmpty == false)
             let legacy = try review(rig, "legacy-settings")
@@ -47,6 +47,7 @@
             await rig.addAll()
             #expect(rig.app.shell.profiles.map(\.name).sorted() == [
                 "legacy-settings",
+                "malformed-no-peer",
                 "same-key-a",
                 "same-key-b",
                 "wgex-comments-multi-peer",
@@ -62,8 +63,10 @@
             let text = try #require(exports["wgex-comments-multi-peer"])
             #expect(text.contains("# WGEX-Exclude = ") && text.contains("MTU = 1380") && text.contains("ListenPort = 51999"))
             #expect(try #require(exports["legacy-settings"]).contains("PostUp = echo up"))
+            // A file with an interface and no address or peer is valid: it is added as a tunnel to finish, not connectable yet.
+            #expect(try #require(rig.app.shell.profiles.first { $0.name == "malformed-no-peer" }).isComplete == false)
             // The same private key under two names stays under two names and keeps its own peer.
-            #expect(try await rig.app.profileStore.list().count == 4)
+            #expect(try await rig.app.profileStore.list().count == 5)
         }
 
         @Test

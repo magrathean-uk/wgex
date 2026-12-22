@@ -32,6 +32,8 @@ public nonisolated extension MacStrings {
     static let matchingTunnelExists = "A tunnel with this name or key already exists"
     /// Explains the duplicate choice.
     static let keepBothOrReplaceTunnel = "Keeping both adds this one under a new name. Replacing updates the saved tunnel."
+    /// Shown instead of the Replace choice when the file is unfinished and the saved tunnel it matches can run.
+    static let finishBeforeReplacing = "Finish it in the editor first, or add it as a new tunnel."
     /// Plain-word notice for PreUp, PostUp, PreDown and PostDown commands: kept in the tunnel's text, never run.
     static let commandsAreKeptButNotRun = "Commands such as PostUp are kept in the text but are not run."
     /// Plain-word notice for a command line that was not stored because it contained key material.
@@ -50,6 +52,8 @@ public nonisolated extension MacStrings {
     static let addAServerBeforeActivating = "Add a server before activating this tunnel."
     /// Why an incomplete tunnel cannot be activated; shown on the tunnel page and for the menu and login start.
     static let activationNeedsAddressAndServer = "Add an address and a server before activating this tunnel."
+    /// The tunnel has an address and a server, but no server has an AllowedIPs range, so nothing would use it.
+    static let activationNeedsAllowedIPs = "Add an AllowedIPs range to a server before activating this tunnel."
     /// A tunnel that must be complete (an import, or a saved complete tunnel) lacks an address.
     static let needsAnAddress = "This tunnel needs at least one address."
     /// A tunnel that must be complete (an import, or a saved complete tunnel) lacks a server.
@@ -57,7 +61,8 @@ public nonisolated extension MacStrings {
     /// The name check (1 to 128 characters) in plain words.
     static let typeATunnelName = "Type a name for this tunnel."
     /// On-demand and start-up need a tunnel that can be activated.
-    static let incompleteTunnelOptions = "Add an address and a server before choosing on-demand or start-up options."
+    static let incompleteTunnelOptions =
+        "Add an address, and a server with an AllowedIPs range, before choosing on-demand or start-up options."
     /// Edit sheet title for a tunnel that has not been saved yet.
     static let newTunnelTitle = "New Tunnel"
     /// Edit sheet button that adds a server group.

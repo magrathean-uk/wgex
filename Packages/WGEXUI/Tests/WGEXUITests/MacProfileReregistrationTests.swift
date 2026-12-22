@@ -52,6 +52,44 @@
             #expect(again == [lost.id])
         }
 
+        /// A tunnel an earlier version registered, and that no longer counts as complete, would fail the service's check for
+        /// ever and hold up its start-up recovery. The pass removes its registration and nothing else: the saved tunnel and
+        /// its keys stay (no purge), and complete tunnels are left alone.
+        @Test
+        func `a saved tunnel that is no longer complete loses its registration and keeps its keys`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root, admitsIncomplete: true)
+            let secrets = InMemorySecretStore()
+            let parsed = try EditorFixtures.parsed()
+            let complete = try await MacProfileRepository(container: root, store: store, secrets: secrets)
+                .save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            var routeless = try EditorFixtures.profile()
+            for index in routeless.peers.indices {
+                routeless.peers[index].allowedIPs = []
+            }
+            try await store.save(routeless)
+            #expect(!routeless.peers.isEmpty && !routeless.isComplete)
+
+            var removed: [UUID] = []
+            var purged: [Bool] = []
+            let repository = MacProfileRepository(
+                container: root, store: store, secrets: secrets,
+                removeProfile: { id, purge in removed.append(id); purged.append(purge) },
+            )
+            try await repository.registerMissing { _ in false }
+            #expect(removed == [routeless.id])
+            #expect(purged == [false], "the keys stay")
+            #expect(try await Set(store.list().map(\.id)) == [complete.id, routeless.id])
+
+            // A service that refuses now is asked again on the next connection.
+            let refusing = MacProfileRepository(
+                container: root, store: store, secrets: secrets,
+                removeProfile: { _, _ in throw TunnelError.busy },
+            )
+            try await refusing.registerMissing { _ in false }
+        }
+
         /// M04-T34 review: a verified reconnect during a save dropped the pass, and the lost tunnels stayed missing until
         /// another connection. The pass waits for the transaction's end instead.
         @Test

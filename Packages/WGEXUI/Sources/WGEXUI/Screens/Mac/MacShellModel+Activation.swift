@@ -13,7 +13,9 @@
 
         /// The same reason for any tunnel: the menu and the login start use it for the tunnel they would start.
         func activationBlocker(_ profile: TunnelProfile) -> String? {
-            canActivate(profile) ? nil : MacStrings.activationNeedsAddressAndServer
+            guard !canActivate(profile) else { return nil }
+            let lacksOnlyRoutes = !profile.interface.addresses.isEmpty && !profile.peers.isEmpty
+            return lacksOnlyRoutes ? MacStrings.activationNeedsAllowedIPs : MacStrings.activationNeedsAddressAndServer
         }
 
         /// Whether `profile` may be activated, armed or chosen for start-up: it has an address and a server, or this shell

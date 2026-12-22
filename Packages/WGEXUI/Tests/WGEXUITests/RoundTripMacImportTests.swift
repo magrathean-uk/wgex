@@ -166,7 +166,7 @@
         }
 
         @Test
-        func `a configuration with no peer and no address is listed as blocked and never saved`() async throws {
+        func `a configuration with no peer and no address is added as a tunnel to finish`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             try rig.importFiles([
@@ -174,9 +174,10 @@
                 ("Real.conf", RoundTripKit.config(seed: 1)),
             ])
             let empty = try #require(rig.app.importReviews.first)
-            #expect(!empty.canImport && !empty.errors.isEmpty)
+            #expect(empty.canImport && empty.errors.isEmpty && empty.needsFinishing)
             await rig.addAll()
-            #expect(names(rig) == ["Real"])
+            #expect(names(rig) == ["Empty", "Real"])
+            #expect(rig.app.shell.profiles.first { $0.name == "Empty" }?.isComplete == false)
         }
 
         @Test

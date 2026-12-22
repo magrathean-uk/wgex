@@ -27,6 +27,11 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
         plan.fidelity.omitsOriginalLines ? ExportCopy.originalLinesOmitted : nil
     }
 
+    /// Whether the tunnel can run (`TunnelProfile.isComplete`). One that cannot is exported as a draft and has no QR code.
+    public var isFinished: Bool {
+        profile.isComplete
+    }
+
     /// Shown when the file keeps lines of the imported file that the tunnel does not use (`Table`, `FwMark`, `SaveConfig`...); nil
     /// when it keeps none.
     public var unusedLinesNotice: String? {
@@ -39,6 +44,7 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     public static func notices(for profiles: [TunnelProfile]) -> [String] {
         let plans = profiles.map(planWgQuickExport)
         var notices: [String] = []
+        if profiles.contains(where: { !$0.isComplete }) { notices.append(ExportCopy.unfinished) }
         if plans.contains(where: \.fidelity.omitsOriginalLines) { notices.append(ExportCopy.originalLinesOmitted) }
         let unused = plans.reduce(0) { $0 + $1.unusedLineCount }
         if unused > 0 { notices.append(ExportCopy.unusedLinesKept(unused)) }
@@ -116,11 +122,12 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     /// Normalised wg-quick bytes for the QR renderer, including the keys.
     public func confirmedQRPayload() throws -> SecretText {
         guard confirmedPurpose == .qr else { throw ExportError.confirmationRequired }
+        guard isFinished else { throw ExportError.unfinishedTunnel }
         confirmedPurpose = nil; keysWereReleased = true
         return try serialiseWgQuick(profile, secrets: backing.secrets)
     }
 }
 
 public nonisolated enum ExportError: Error, Sendable {
-    case confirmationRequired, fileWriteFailed, unsupportedPlatform
+    case confirmationRequired, fileWriteFailed, unsupportedPlatform, unfinishedTunnel
 }

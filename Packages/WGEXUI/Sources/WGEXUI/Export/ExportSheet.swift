@@ -8,6 +8,12 @@ import WGEXCore
     import UniformTypeIdentifiers
 #endif
 
+/// What the export sheet offers, in the order it is shown: what another device can import (the file, the QR code) first, and
+/// the copy without keys, which nothing can import as it stands, last.
+public enum ExportOption: Equatable, Sendable, CaseIterable {
+    case file, qr, shareWithoutKeys
+}
+
 /// Only placeholder text reaches ShareLink. Keys require a separate confirmation sheet.
 public struct ExportSheet: View {
     @Bindable private var model: ExportModel
@@ -31,22 +37,9 @@ public struct ExportSheet: View {
             // The sheet can be opened for a tunnel the person did not just click (from the command line), so it names it.
             Section { LabeledContent(ExportCopy.tunnelLabel, value: model.profile.name) }
             #if !os(tvOS)
-                Section {
-                    ShareLink(ExportCopy.shareTitle, item: model.shareableText)
-                        .wgexControl(.export, "share", label: ExportCopy.shareTitle)
-                } footer: { Text(ExportCopy.shareNote) }
-                Section {
-                    Button(ExportCopy.fileTitle) { request(.file) }
-                        .wgexControl(.export, "exportFile", label: ExportCopy.fileTitle)
-                } footer: {
-                    Text(ExportCopy.fileNote)
-                    if let notice = model.originalLinesNotice { Text(notice) }
-                    if let notice = model.unusedLinesNotice { Text(notice) }
+                ForEach(ExportOption.allCases, id: \.self) { option in
+                    section(for: option)
                 }
-                Section {
-                    Button(ExportCopy.qrTitle) { request(.qr) }
-                        .wgexControl(.export, "qr", label: ExportCopy.qrTitle)
-                } footer: { Text(ExportCopy.qrNote) }
             #else
                 Section { Text(EditorStrings.qrUnavailable) }
             #endif
@@ -102,6 +95,36 @@ public struct ExportSheet: View {
         }
         #endif
     }
+
+    #if !os(tvOS)
+        @ViewBuilder
+        private func section(for option: ExportOption) -> some View {
+            switch option {
+            case .file:
+                Section {
+                    Button(ExportCopy.fileTitle) { request(.file) }
+                        .wgexControl(.export, "exportFile", label: ExportCopy.fileTitle)
+                } footer: {
+                    Text(ExportCopy.fileNote)
+                    if !model.isFinished { Text(ExportCopy.unfinished) }
+                    if let notice = model.originalLinesNotice { Text(notice) }
+                    if let notice = model.unusedLinesNotice { Text(notice) }
+                }
+            case .qr where !model.isFinished:
+                EmptyView()
+            case .qr:
+                Section {
+                    Button(ExportCopy.qrTitle) { request(.qr) }
+                        .wgexControl(.export, "qr", label: ExportCopy.qrTitle)
+                } footer: { Text(ExportCopy.qrNote) }
+            case .shareWithoutKeys:
+                Section {
+                    ShareLink(ExportCopy.shareTitle, item: model.shareableText)
+                        .wgexControl(.export, "share", label: ExportCopy.shareTitle)
+                } footer: { Text(ExportCopy.shareNote) }
+            }
+        }
+    #endif
 
     private var confirmation: some View {
         NavigationStack {

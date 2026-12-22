@@ -2,6 +2,9 @@
 
 /// Initial en-GB copy catalogue; plain strings until localisation infrastructure lands.
 public enum UserStrings {
+    /// A file that is neither UTF-8 nor UTF-16 with a byte-order mark. The person cannot fix it inside WGEX: the tool that
+    /// wrote the file can.
+    public static let notUTF8Text = "This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. Save the configuration as UTF-8 text in the tool that made it, then import it again."
     /// Primary command for starting the selected connection.
     public static let connect = "Connect"
     /// Stop command shared by connection controls and notification actions.
@@ -104,7 +107,7 @@ public enum UserStrings {
         .invalidKeepalive: "PersistentKeepalive must be off or a whole number from 0 to 65535.",
         .unknownKey: "This setting is not recognised and cannot be applied.",
         .ignoredHook: "This hook line was not run. WGEX never runs PreUp, PostUp, PreDown or PostDown commands on import. Use WGEX's own DNS, AllowedIPs and exclusion settings instead.",
-        .amneziaField: "This is an AmneziaWG configuration. WGEX imports standard WireGuard .conf files only. Export a standard WireGuard configuration instead.",
+        .amneziaField: "\(ImportMessages.thisIs(.amneziaWG)). \(ImportMessages.standardOnly)",
         .missingDNS: "No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver.",
         .duplicateKey: "This setting appears more than once. Keep one value before importing.",
         .duplicatePeer: "Peers must have unique public keys. Remove the duplicate peer.",
@@ -119,6 +122,7 @@ public enum UserStrings {
         .dnsOutsideAllowedIPs: "DNS traffic to a configured resolver may leave outside the tunnel because its address is outside AllowedIPs.",
         .noAddresses: "The interface needs at least one address before it can connect.",
         .noPeers: "The profile needs at least one peer before it can connect.",
+        .noAllowedIPs: "A server needs at least one AllowedIPs range before it can connect.",
         .ipv6PolicyRequired: "IPv6 traffic may leave outside this IPv4 tunnel. Choose how WGEX should handle IPv6 before connecting.",
         .keyInUseElsewhere: "This public key is already installed elsewhere. Connecting both devices may interrupt either connection.",
         .carrierRequiresSinglePeer: "Relay transports support one peer. Remove additional peers before using a relay.",
