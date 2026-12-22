@@ -87,12 +87,16 @@
         @ObservationIgnored internal private(set) var uninstallCheck: Task<Void, Never>?
         /// Visibility-gated UI work; the backend protocol is unchanged.
         public private(set) var uiWork: MacUIWork?
-        /// Login launches stay silent (menu bar only) until the user opens the window; the main scene reads this.
+        /// Login launches stay silent until the user opens the window (setup does not open by itself then); the main scene reads this.
         public private(set) var launchPresentation = MacLaunchPresentation.unlaunched
         /// The launch was decided as a login launch (the login profile connects); kept after the window opens.
         public private(set) var launchedAtLogin = false
-        /// The Hide Dock icon preference is known (loaded, or the load failed and defaults apply).
+        /// The Dock preference is known (loaded, or the load failed and defaults apply).
         @ObservationIgnored private var preferencesLoaded = false
+        /// What the Dock policy was last set to, so an unchanged policy is not set again.
+        @ObservationIgnored private var appliedHidesDock: Bool?
+        /// First-run setup asked for the window once; later launches and loads never ask again.
+        @ObservationIgnored private var setupWindowRequested = false
         /// Explicit main-window opens waiting for a scene to perform them (the window scene never opens itself).
         public private(set) var pendingWindowOpens = 0
         /// The main window's open action, installed by a SwiftUI view that is live from launch (the app commands).
@@ -132,9 +136,9 @@
             shell.uninstall.beforeQuit = { [weak self] in self?.stopObserving(); self?.updates.discardForUninstall() }
         }
 
-        /// Decides the launch kind from the launch Apple event at will-finish-launching, before any window is
-        /// presented. A login launch drops the Dock icon; an ordinary launch requests the main window once; with no
-        /// current event the launch stays silent until `didFinishLaunching(event:)`. Returns whether it is a login launch.
+        /// Decides the launch kind from the launch Apple event at will-finish-launching. No launch opens the window by
+        /// itself and the Dock icon stays hidden unless the user turned it on; first-run setup asks for the window once the
+        /// preferences are known. A login launch also keeps setup from opening. Returns whether it is a login launch.
         @discardableResult
         public func willFinishLaunching(event: NSAppleEventDescriptor?) -> Bool {
             apply(.launch(MacLoginLaunch.signals(event)))
@@ -158,8 +162,7 @@
 
         private static let noEventSignals = MacLaunchSignals(isOpenApplication: false, loginItemFlag: false, sender: nil)
 
-        /// Records how the app was launched. The main window scene is suppressed at launch, so an ordinary
-        /// launch queues the one explicit open and a login launch queues none.
+        /// Records how the app was launched. The main window scene is suppressed at launch and no launch queues an open.
         public func beginLaunch(isLoginLaunch: Bool) {
             let signals = MacLaunchSignals(isOpenApplication: true, loginItemFlag: isLoginLaunch, sender: nil)
             launchPresentation = .unlaunched
@@ -168,19 +171,17 @@
             apply(.launch(signals))
         }
 
-        /// A reopen (Dock click, Finder, Spotlight) is the user asking for the window: end the silent launch
+        /// A reopen (Finder, Spotlight, the Dock icon when shown) is the user asking for the window: end the silent launch
         /// and, when no window is showing, queue an explicit open.
         public func reopenRequested(hasVisibleWindows: Bool) {
             shell.routeWindow(.reopen)
             apply(.reopen(hasVisibleWindows: hasVisibleWindows))
         }
 
-        /// Runs the pure launch decision and carries out its Dock and window outcome. The Dock policy is applied
-        /// only when the silent state changes; otherwise the preference load applies it. Before the preferences
-        /// load, a decision that would show the Dock waits for the load, so a Hide Dock icon preference never flashes it.
+        /// Runs the pure launch decision and carries out its Dock and window outcome. Hiding the Dock applies at once;
+        /// showing it waits until the preference is known, so the icon never flashes for a user who keeps it off.
         private func apply(_ request: MacLaunchRequest) {
-            let wasSilent = launchPresentation.silent
-            let decision = MacLaunchPresentation.decide(request, from: launchPresentation, hideDockIcon: shell.preferences.hideDockIcon)
+            let decision = MacLaunchPresentation.decide(request, from: launchPresentation, showDockIcon: shell.preferences.showDockIcon)
             if case .launch = request, !launchPresentation.settled, decision.presentation.settled {
                 launchedAtLogin = decision.presentation.silent
             }
@@ -188,42 +189,23 @@
             if decision.opensWindow {
                 pendingWindowOpens += 1
             }
-            if wasSilent != launchPresentation.silent {
-                applyLaunchDock(hidesDock: decision.hidesDock)
-            }
+            applyLaunchDock(hidesDock: decision.hidesDock)
+            requestSetupWindowIfNeeded()
         }
 
-        /// Hiding the Dock applies at once; showing it waits until the Hide Dock icon preference is known.
         private func applyLaunchDock(hidesDock: Bool) {
-            if hidesDock || preferencesLoaded {
-                applyDockPolicy(hidesDock)
-            }
+            guard hidesDock || preferencesLoaded, appliedHidesDock != hidesDock else { return }
+            appliedHidesDock = hidesDock
+            applyDockPolicy(hidesDock)
         }
 
-        /// Consumed by the scene that holds `openWindow`; true once per queued request.
-        public func takePendingWindowOpen() -> Bool {
-            guard pendingWindowOpens > 0 else { return false }
-            pendingWindowOpens -= 1
-            return true
-        }
-
-        /// Performs every queued open through the scene's open-window action; the one place the queue is consumed.
-        public func dispatchPendingWindowOpens(_ open: () -> Void) {
-            while takePendingWindowOpen() {
-                open()
-            }
-        }
-
-        /// The user asked for the window (menu Open, import, reopen): the Dock icon returns unless Hide Dock icon is on.
-        public func windowRequested() {
-            if launchPresentation.windowRequested() {
-                applyLaunchDock(hidesDock: launchPresentation.hidesDock(hideDockIcon: shell.preferences.hideDockIcon))
-            }
-        }
-
-        /// Applies the Dock policy from the launch presentation and the Hide Dock icon preference.
-        public func applyDock() {
-            applyDockPolicy(launchPresentation.hidesDock(hideDockIcon: shell.preferences.hideDockIcon))
+        /// First launch: setup is the one reason the window opens by itself. Never at login, never before the launch kind
+        /// and the preferences are known, and only once.
+        private func requestSetupWindowIfNeeded() {
+            guard !setupWindowRequested, preferencesLoaded, launchPresentation.settled, !launchPresentation.silent,
+                  !shell.preferences.onboardingComplete else { return }
+            setupWindowRequested = true
+            pendingWindowOpens += 1
         }
 
         /// Every scene joins the same load task before it can inspect preferences.
@@ -250,6 +232,7 @@
             guard !Task.isCancelled else { return }
             preferencesLoaded = true
             applyDock()
+            requestSetupWindowIfNeeded()
             do {
                 let profiles = try await profileStore.list()
                 guard !Task.isCancelled else { return }
@@ -287,7 +270,9 @@
                 async let service: Void = shell.observeService()
                 async let connection: Void = MacDaemonBridge.observeConnection(daemon?.client, shell: shell)
                 async let relay: Void = onDemandRelay?.run() ?? ()
-                _ = await (tunnel, service, connection, relay)
+                // Approval in System Settings is seen without a relaunch, even if WGEX is never brought to the front.
+                async let approval: Void = shell.watchServiceApproval()
+                _ = await (tunnel, service, connection, relay, approval)
             }
         }
 
@@ -350,6 +335,30 @@
 
     /// Main-window routing: every entry point lands in the one window through an open action from a live view.
     public extension MacAppModel {
+        /// Consumed by the scene that holds `openWindow`; true once per queued request.
+        func takePendingWindowOpen() -> Bool {
+            guard pendingWindowOpens > 0 else { return false }
+            pendingWindowOpens -= 1
+            return true
+        }
+
+        /// Performs every queued open through the scene's open-window action; the one place the queue is consumed.
+        func dispatchPendingWindowOpens(_ open: () -> Void) {
+            while takePendingWindowOpen() {
+                open()
+            }
+        }
+
+        /// The user asked for the window (menu Open, import, reopen): a silent launch ends. The Dock does not change.
+        func windowRequested() {
+            launchPresentation.windowRequested()
+        }
+
+        /// Applies the Dock policy from "Show WGEX in the Dock".
+        func applyDock() {
+            applyLaunchDock(hidesDock: launchPresentation.hidesDock(showDockIcon: shell.preferences.showDockIcon))
+        }
+
         /// Whether a live view has installed the main window's open action.
         var canOpenWindow: Bool {
             windowOpener != nil
@@ -386,6 +395,26 @@
             } else {
                 pendingWindowOpens += 1
             }
+        }
+
+        /// .conf and .zip files the user opened with WGEX (Finder, Open With, a drop on the app icon): the window opens on the
+        /// import, which reads them. The window opens even though no launch opens it by itself.
+        func openFiles(_ urls: [URL]) {
+            let files = urls.filter(\.isFileURL)
+            guard !files.isEmpty else { return }
+            requestWindow(.importTunnel)
+            openWith(files)
+        }
+
+        /// Help > Report a Problem…: opens the project's GitHub issues page in the browser. Nothing is attached or sent.
+        func reportProblem(open: (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+            if let url = MacHelp.issuesURL { open(url) }
+        }
+
+        /// Help > Export Diagnostics…: the window opens on the Log page with the existing export sheet.
+        func showDiagnosticsExport() {
+            requestWindow(.settings)
+            shell.showDiagnosticsExport()
         }
 
         /// An entry received by the existing window also suppresses automatic setup for that explicit action.

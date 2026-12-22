@@ -52,6 +52,7 @@
                 .background(MacDesign.pageBackground)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 8) {
+                        MacServiceNoticeRow(model: model)
                         MacRepairRows(model: model)
                         MacMigrationNotices(model: model)
                     }

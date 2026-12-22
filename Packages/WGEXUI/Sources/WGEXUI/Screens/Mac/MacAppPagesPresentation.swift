@@ -10,9 +10,9 @@
     package enum MacAppPagesPresentation {
         // MARK: General
 
-        /// "Show WGEX in the Dock" is the inverse of the stored Hide Dock icon preference.
+        /// "Show WGEX in the Dock", off by default (the menu bar item is the app's home).
         package static func showsDockIcon(_ model: MacShellModel) -> Binding<Bool> {
-            Binding(get: { !model.preferences.hideDockIcon }, set: { model.preferences.hideDockIcon = !$0 })
+            Binding(get: { model.preferences.showDockIcon }, set: { model.preferences.showDockIcon = $0 })
         }
 
         /// "Check for updates automatically"; nil when this build has no updater.

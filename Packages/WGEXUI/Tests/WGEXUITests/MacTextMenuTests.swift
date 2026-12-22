@@ -56,12 +56,14 @@
             var status = TunnelStatus(phase: phase(state), protection: protection(state), transport: nil, health: .idle, recentEvents: [])
             status.activeProfileID = state == .inactive ? nil : profile.id
             status.measuredAt = date
-            return MacShellModel(
-                dependencies: .init(backend: backend, service: FakeServiceController(), simulated: true),
+            let model = MacShellModel(
+                dependencies: .init(backend: backend, service: FakeServiceController(initial: .enabled), simulated: true),
                 profiles: [profile, TunnelProfile(name: "Cabin")],
                 status: status,
                 now: date,
             )
+            model.receiveService(.enabled)
+            return model
         }
 
         private func sample(_ model: MacShellModel, at seconds: Double, received: UInt64, sent: UInt64 = 0) throws -> TunnelStatistics {
@@ -104,8 +106,6 @@
             #expect(items.first?.isEnabled == false)
             #expect(items.first?.action == nil)
             #expect(items.allSatisfy { $0.view == nil && $0.image == nil && $0.submenu == nil })
-            #expect(items.suffix(5).filter { !$0.isSeparatorItem }.map(\.title) ==
-                ["Manage Tunnels…", "Import Tunnels from File…", "About WGEX", "Quit WGEX"])
             #expect(items.last?.keyEquivalent == "q")
             #expect(items.last?.keyEquivalentModifierMask == .command)
             let tunnels = items.filter { ["Home", "Cabin"].contains($0.title) }

@@ -71,21 +71,22 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let app = model(root)
+            // No launch opens the window; the menu's own request is queued until a live view installs the action.
             app.beginLaunch(isLoginLaunch: false)
-            #expect(app.pendingWindowOpens == 1)
+            #expect(app.pendingWindowOpens == 0)
             // The status item observes the queue from did-finish-launching; with no action installed nothing is used up.
             app.dispatchPendingWindowOpens()
             let controller = MacStatusItemController(model: app, activate: {})
             controller.perform(.about)
             #expect(!app.canOpenWindow)
-            #expect(app.pendingWindowOpens == 2)
+            #expect(app.pendingWindowOpens == 1)
             var opens = 0
             app.installWindowOpener { opens += 1 }
             #expect(opens == 0, "No open runs inside the installing view update")
             for _ in 0 ..< 20 where app.pendingWindowOpens > 0 {
                 await Task.yield()
             }
-            #expect(opens == 2)
+            #expect(opens == 1)
             #expect(app.pendingWindowOpens == 0)
             #expect(app.shell.windowSelection == .settings(.about))
             // Reinstalling from a rebuilt command view replaces the action without replaying anything.
@@ -93,7 +94,7 @@
             app.installWindowOpener { replaced += 1 }
             app.dispatchPendingWindowOpens()
             controller.perform(.manage)
-            #expect(opens == 2)
+            #expect(opens == 1)
             #expect(replaced == 1)
         }
 
@@ -105,9 +106,9 @@
             app.installWindowOpener { opens += 1 }
             app.beginLaunch(isLoginLaunch: false)
             #expect(opens == 0)
-            // The status item's first observation pass at did-finish-launching performs the queued launch open.
+            // The status item's first observation pass at did-finish-launching has nothing to open: the menu bar item is home.
             app.dispatchPendingWindowOpens()
-            #expect(opens == 1)
+            #expect(opens == 0)
             let login = model(root)
             var loginOpens = 0
             login.installWindowOpener { loginOpens += 1 }

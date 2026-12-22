@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+
+import Foundation
+
+/// The menu bar app shape: the background-service notice, Help, Quit, and the exclusions' explicit state.
+public nonisolated extension MacStrings {
+    /// One line in the menu and the window while macOS has not approved the background service.
+    static let serviceNotApproved = "The background service is not approved yet."
+    /// The same line when the service is not registered with macOS or cannot be found.
+    static let serviceNotInstalled = "The background service is not installed."
+
+    /// Help: opens the GitHub issues page; nothing is sent by WGEX.
+    static let reportAProblemEllipsis = "Report a Problem…"
+    static let reportAProblemHelp = "Opens the WGEX issues page on GitHub in your browser. WGEX sends nothing itself."
+    static let revealInFinder = "Reveal in Finder"
+    static let diagnosticsAttachNote = "WGEX does not upload this file. If you report a problem, attach it to your report yourself."
+
+    /// Quit while a tunnel is up says what happens to it.
+    static let quitWGEXTunnelStaysUp = "Quit WGEX (Tunnel Stays Up)"
+
+    /// An exclusion's state on the tunnel page's list.
+    static let exclusionApplied = "applied"
+    static let exclusionAppliesWhenConnected = "applies when connected"
+    static let exclusionReasonForceAll = "Force all traffic is on"
+    static let exclusionReasonPortsUnsupported = "port exclusions are not supported here"
+    static let exclusionReasonNotResolved = "the name could not be looked up, so its traffic stays in the tunnel"
+    static let exclusionAppliedIPv4Only = "applied to IPv4 only, IPv6 traffic stays in the tunnel"
+
+    /// "not applied: Force all traffic is on".
+    static func exclusionNotAppliedBecause(_ reason: String) -> String {
+        "not applied: \(reason)"
+    }
+
+    /// The Quit command's title: it names the tunnel's fate while one is up.
+    static func quitCommandTitle(tunnelUp: Bool) -> String {
+        tunnelUp ? quitWGEXTunnelStaysUp : quitWGEX
+    }
+
+    /// Static copy of this file, appended to ``catalogue``.
+    static let menuBarShellCatalogue: [String] = [
+        serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis, reportAProblemHelp, revealInFinder, diagnosticsAttachNote,
+        quitWGEXTunnelStaysUp, exclusionApplied, exclusionAppliesWhenConnected, exclusionReasonForceAll,
+        exclusionReasonPortsUnsupported, exclusionReasonNotResolved, exclusionAppliedIPv4Only,
+    ]
+}

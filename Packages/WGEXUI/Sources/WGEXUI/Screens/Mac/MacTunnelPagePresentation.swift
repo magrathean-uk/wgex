@@ -44,8 +44,8 @@
         public let groups: [Group]
         /// Every route over all servers, for the Routes sheet.
         public let routes: [String]
-        /// Every exclusion in the core's spelling, for the Exclusions sheet.
-        public let exclusions: [String]
+        /// Every exclusion in the core's spelling with its explicit state, for the Exclusions sheet.
+        public let exclusions: [MacExclusionLine]
 
         public init(model: MacShellModel, profile: TunnelProfile) {
             title = profile.name
@@ -56,7 +56,7 @@
             status = Self.status(model: model, profile: profile, state: state)
             routes = TunnelPageRows.uniqueRoutes(profile)
             let plainExclusions = profile.exclusions.entries.map(\.text)
-            exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: up ? model.status : nil)
+            exclusions = MacExclusionLine.lines(plainExclusions, report: up ? model.status : nil)
             var groups: [Group] = []
             if up {
                 groups.append(Self.traffic(model: model, sample: sample))
@@ -86,7 +86,7 @@
                     profile.protection.killSwitchInForce ? MacStrings.localNetworkNotAllowed : MacStrings.localNetworkAllowed,
                     link: .protectionPage,
                 ),
-                TunnelPageRows.exclusionsRow(plainExclusions, shown: exclusions),
+                TunnelPageRows.exclusionsRow(plainExclusions, shown: exclusions.map { MacStrings.exclusionEntry($0.entry, $0.stateText) }),
                 Row("onDemand", MacStrings.connectOnDemand, Self.onDemandSummary(profile.onDemand), link: .onDemand),
                 Row("startup", MacStrings.connectAutomatically, MacStartupOption(options: profile.macOptions).pageWord, link: .startup),
             ], note: notes.isEmpty ? nil : notes.joined(separator: "\n")))

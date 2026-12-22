@@ -54,6 +54,17 @@
                             Text(MacStrings.automaticUpdatesNote)
                         }
                     }
+                    // Only a build with an update feed has the command (never Debug or Lab).
+                    if let update = model.updateCommand {
+                        HStack {
+                            Button(update.title) { model.runUpdateCommand?() }
+                                .buttonStyle(.macSecondary)
+                                .disabled(!update.enabled)
+                                .wgexControl(.settings, "checkForUpdates", label: update.title)
+                                .lineLimit(1).fixedSize()
+                            Spacer(minLength: 0)
+                        }
+                    }
                     // Delivery does not exist yet, so this is information, not a switch.
                     MacControlRow {
                         Text(MacStrings.notificationsNotYetAvailable)

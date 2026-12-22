@@ -233,7 +233,7 @@
             #expect(FileManager.default.fileExists(atPath: rig.root.appendingPathComponent("mac-preferences.json").path))
             await rig.app.start()
             // A debounced write starts and is held before it reaches the disk.
-            rig.model.preferences.hideDockIcon.toggle()
+            rig.model.preferences.showDockIcon.toggle()
             await gate.waitForWrite()
             rig.uninstall.removeProfilesAndSettings = true
             await rig.uninstall.run()
@@ -242,7 +242,7 @@
             // The held write completes after the removal, and a later change is flushed as termination would flush it.
             gate.release()
             await rig.app.uiWork?.flushPreferences()
-            rig.model.preferences.hideDockIcon.toggle()
+            rig.model.preferences.showDockIcon.toggle()
             await rig.app.uiWork?.flushPreferences()
             #expect(!FileManager.default.fileExists(atPath: rig.root.path))
             rig.uninstall.quit()

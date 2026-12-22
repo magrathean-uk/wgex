@@ -31,7 +31,11 @@
         public var global: MacGlobalSettings = .defaults
         public var flags: FeatureFlags = .defaults
         public var onboardingComplete = false
-        public var hideDockIcon = false
+        /// "Show WGEX in the Dock". Off by default: WGEX is a menu bar item and opens a window on demand. This replaces the
+        /// earlier `hideDockIcon` key, which is deliberately not read: it was written as `false` for every user (the old
+        /// default showed the Dock icon), so it cannot tell a user who chose the Dock from one who never touched it, and
+        /// an old `false` must not keep the Dock icon the new default removes.
+        public var showDockIcon = false
         /// What the guided migration leaves for later launches (first connection, kill-switch choice, the one-time suggestion).
         public var migration = MacMigrationRecord()
         public init() {}
@@ -42,7 +46,7 @@
             global = (try? values.decodeIfPresent(MacGlobalSettings.self, forKey: .global)) ?? .defaults
             flags = (try? values.decodeIfPresent(FeatureFlags.self, forKey: .flags)) ?? .defaults
             onboardingComplete = try values.decodeIfPresent(Bool.self, forKey: .onboardingComplete) ?? false
-            hideDockIcon = try values.decodeIfPresent(Bool.self, forKey: .hideDockIcon) ?? false
+            showDockIcon = try values.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
             migration = (try? values.decodeIfPresent(MacMigrationRecord.self, forKey: .migration)) ?? MacMigrationRecord()
         }
     }

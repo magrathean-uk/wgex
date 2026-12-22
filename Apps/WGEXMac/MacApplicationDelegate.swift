@@ -15,6 +15,8 @@
         /// Settles a launch whose event was not current at will-finish-launching; returns whether it is a login launch.
         public var finishLaunch: (NSAppleEventDescriptor?) -> Bool = { _ in false }
         public var reopen: (Bool) -> Void = { _ in }
+        /// Files the user opened with WGEX; the window opens for them (the app has no other reason to open it at launch).
+        public var openFiles: ([URL]) -> Void = { _ in }
         private let currentEvent: () -> NSAppleEventDescriptor?
         private var isLoginLaunch = false
         private let termination = MacTerminationFlush()
@@ -30,7 +32,7 @@
         }
 
         /// The launch kind is decided here when the launch event is already current, before any window is presented.
-        /// Without one the launch stays silent (no window, no Dock icon) until did-finish-launching decides.
+        /// Without one the launch stays silent until did-finish-launching decides.
         public func applicationWillFinishLaunching(_: Notification) {
             let event = currentEvent()
             isLoginLaunch = launch(event)
@@ -55,6 +57,15 @@
         public func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows: Bool) -> Bool {
             reopen(hasVisibleWindows)
             return true
+        }
+
+        public func application(_: NSApplication, open urls: [URL]) {
+            openFiles(urls)
+        }
+
+        /// Closing the last window never quits the app or stops the tunnel: the menu bar item and the background service remain.
+        public func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {
+            false
         }
 
         public func applicationDidBecomeActive(_: Notification) {

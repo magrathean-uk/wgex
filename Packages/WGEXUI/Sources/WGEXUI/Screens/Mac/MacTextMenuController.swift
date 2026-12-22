@@ -167,6 +167,8 @@
                             case .about: model.routeWindow(.about); openWindow()
                             case .manage, .open: model.routeWindow(.manageTunnels); openWindow()
                             case .finishSetup: model.routeWindow(.setup); openWindow()
+                            case .openLoginItems: model.openApproval()
+                            case .exportDiagnostics: model.showDiagnosticsExport(); openWindow()
                             default: openWindow()
                             }
                         }.disabled(!row.enabled)

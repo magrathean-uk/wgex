@@ -69,6 +69,13 @@
         /// simulation); the General page then shows no row. The app keeps the value in the updater and calls back on change.
         public var automaticUpdateChecks: Bool?
         @ObservationIgnored public var setAutomaticUpdateChecks: ((Bool) -> Void)?
+        /// The "Check for Updates…" command of a build that has an update feed; nil provider in Debug and Lab builds and
+        /// without a feed, so the menu bar item and Settings never show the command there. The app installs both.
+        @ObservationIgnored public var updateCommandProvider: (@MainActor () -> MacUpdateCommand?)?
+        @ObservationIgnored public var runUpdateCommand: (@MainActor () -> Void)?
+        /// "Report a Problem…" and "Export Diagnostics…" in the Help menu and the menu bar item ask the window for the export
+        /// sheet; the Log page hosts it.
+        public var presentsDiagnosticsExport = false
         /// App adapters for measured refresh, cancellation, approval and visibility.
         @ObservationIgnored public var daemonHooks = MacDaemonHooks()
         @ObservationIgnored package var secureInstallTask: Task<Void, Never>?

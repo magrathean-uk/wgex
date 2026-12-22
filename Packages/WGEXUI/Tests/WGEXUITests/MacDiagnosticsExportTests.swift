@@ -15,6 +15,10 @@
             var panelNames: [String] = []
         }
 
+        private final class Recorder2 {
+            var urls: [URL] = []
+        }
+
         private static let archive = Data((0 ..< 4096).map { UInt8(truncatingIfNeeded: $0 &* 7) })
 
         private static func folder() throws -> URL {
@@ -55,6 +59,37 @@
             #expect(stat(target.path, &info) == 0)
             #expect(info.st_mode & 0o777 == 0o600)
             #expect(try Self.contents(folder) == ["out.zip"])
+        }
+
+        @Test func `reveal in Finder shows the saved file, and only once the file is on disk`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let revealed = Recorder2()
+            let target = folder.appending(path: "out.zip")
+            func export(_ destination: URL?, reply: Result<Data, any Error> = .success(Self.archive)) -> MacDiagnosticsExport {
+                MacDiagnosticsExport(
+                    fetch: { _ in try reply.get() }, chooseDestination: { _ in destination },
+                    errorCopy: { _ in "daemon-copy" }, reveal: { revealed.urls.append($0) },
+                )
+            }
+            let cancelled = export(nil)
+            await cancelled.export()
+            cancelled.revealInFinder()
+            let failed = export(target, reply: .failure(DaemonDown()))
+            await failed.export()
+            failed.revealInFinder()
+            #expect(revealed.urls.isEmpty)
+            #expect(failed.savedURL == nil)
+            let saved = export(target)
+            #expect(saved.savedURL == nil)
+            saved.revealInFinder()
+            #expect(revealed.urls.isEmpty)
+            await saved.export()
+            saved.revealInFinder()
+            #expect(revealed.urls == [target])
+            #expect(FileManager.default.fileExists(atPath: target.path))
+            // The user attaches the file themselves; the sheet's note says so.
+            #expect(MacStrings.diagnosticsAttachNote.contains("attach it to your report yourself"))
         }
 
         @Test func `include logs is passed to the daemon and defaults on`() async {

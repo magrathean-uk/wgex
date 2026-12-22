@@ -45,6 +45,9 @@
     public struct MacMenuPresentation {
         public enum Command: Equatable {
             case tunnel(UUID), signIn, endSignIn, open, manage, importFile, about, quit, finishSetup
+            /// System Settings > General > Login Items & Extensions, for a background service that is not approved or installed.
+            case openLoginItems
+            case checkForUpdates, reportProblem, exportDiagnostics
         }
 
         public struct Row: Equatable {
@@ -84,7 +87,19 @@
             action("import", MacStrings.importTunnelsFromFile, .importFile)
             divider("app")
             action("about", MacStrings.aboutWGEX, .about)
-            action("quit", MacStrings.quitWGEX, .quit)
+            // Only a build with an update feed has the command; Debug and Lab builds never do.
+            if let update = model.updateCommand {
+                action("updates", update.title, .checkForUpdates, enabled: update.enabled)
+            }
+            divider("help")
+            action("reportProblem", MacStrings.reportAProblemEllipsis, .reportProblem, help: MacStrings.reportAProblemHelp)
+            action("exportDiagnostics", MacStrings.exportDiagnosticsEllipsis, .exportDiagnostics)
+            divider("exit")
+            // Quit never stops the tunnel: the background service owns it. The title says so while one is up.
+            action(
+                "quit", MacStrings.quitCommandTitle(tunnelUp: model.activeProfileID != nil), .quit,
+                help: MacStrings.quittingDoesNotDisconnectTheTunnel,
+            )
         }
 
         /// One row per tunnel, with the owner's measurements under it and a switch in flight named on its own line.
@@ -148,7 +163,11 @@
                 rows.append(Row(id: "trial", title: MacStrings.menuCutoverTrial(until: deadline), help: MacStrings.menuCutoverTrialHelp))
             }
             let available = !model.hostGuarded && !model.busy && model.pendingAction == nil
-            if unknown {
+            if let notice = model.serviceNotice {
+                // Not approved or not installed: one line and one button, whatever the verdict or the selection.
+                rows.append(Row(id: "reason", title: notice.line))
+                action("stateAction", notice.button, .openLoginItems)
+            } else if unknown {
                 rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
                 action("stateAction", MacStrings.menuOpenWGEX, .open)
             } else if verdict == .blocked {
@@ -165,8 +184,8 @@
             "\(profile.id.uuidString).\(key)"
         }
 
-        private mutating func action(_ id: String, _ title: String, _ command: Command, enabled: Bool = true) {
-            rows.append(Row(id: id, title: title, command: command, enabled: enabled))
+        private mutating func action(_ id: String, _ title: String, _ command: Command, enabled: Bool = true, help: String? = nil) {
+            rows.append(Row(id: id, title: title, command: command, enabled: enabled, help: help))
         }
 
         private mutating func divider(_ id: String) {

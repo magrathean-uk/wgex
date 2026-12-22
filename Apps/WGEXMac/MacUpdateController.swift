@@ -77,6 +77,18 @@
             self.engine = engine
             refreshCanCheck()
             shell.automaticUpdateChecks = engine.automaticChecks
+            // The menu bar item and Settings show the command only for a build that got this far (an engine exists).
+            shell.updateCommandProvider = { [weak self] in
+                guard let self, self.engine != nil else { return nil }
+                if readyVersion != nil {
+                    return MacUpdateCommand(title: MacStrings.installUpdateAndRestartEllipsis, enabled: true)
+                }
+                return MacUpdateCommand(title: MacStrings.checkForUpdates, enabled: canCheckForUpdates)
+            }
+            shell.runUpdateCommand = { [weak self] in
+                guard let self else { return }
+                if readyVersion != nil { installReadyUpdate() } else { checkForUpdates() }
+            }
             shell.setAutomaticUpdateChecks = { [weak self, weak shell] value in
                 self?.engine?.automaticChecks = value
                 shell?.automaticUpdateChecks = self?.engine?.automaticChecks

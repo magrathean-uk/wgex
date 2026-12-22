@@ -26,6 +26,7 @@ public struct WGEXMacApp: App {
         applicationDelegate.launch = { model.willFinishLaunching(event: $0) }
         applicationDelegate.finishLaunch = { model.didFinishLaunching(event: $0) }
         applicationDelegate.reopen = { model.reopenRequested(hasVisibleWindows: $0) }
+        applicationDelegate.openFiles = { model.openFiles($0) }
         applicationDelegate.statusItem = MacStatusItemController(model: model)
         applicationDelegate.flush = { await model.uiWork?.flushPreferences() }
     }
@@ -37,6 +38,10 @@ public struct WGEXMacApp: App {
             }
             CommandGroup(after: .appInfo) {
                 MacAppCommands(model: model, kind: .updates)
+                MacAppCommands(model: model, kind: .help)
+            }
+            CommandGroup(replacing: .help) {
+                MacAppCommands(model: model, kind: .help)
             }
             CommandGroup(replacing: .appSettings) {
                 MacAppCommands(model: model, kind: .settings)
@@ -58,9 +63,11 @@ public struct WGEXMacApp: App {
                     .wgexControl(.main, "connectionCommand", label: command.title)
             }
             CommandGroup(replacing: .appTermination) {
-                Button(MacStrings.quitWGEX) { model.shell.quit { NSApplication.shared.terminate(nil) } }
-                    .keyboardShortcut("q").help(MacStrings.quittingDoesNotDisconnectTheTunnel)
-                    .wgexControl(.main, "quitCommand", label: MacStrings.quitWGEX)
+                Button(MacStrings.quitCommandTitle(tunnelUp: model.shell.activeProfileID != nil)) {
+                    model.shell.quit { NSApplication.shared.terminate(nil) }
+                }
+                .keyboardShortcut("q").help(MacStrings.quittingDoesNotDisconnectTheTunnel)
+                .wgexControl(.main, "quitCommand", label: MacStrings.quitWGEX)
             }
             #if DEBUG
                 CommandMenu("Debug") { MacDebugWindowCommand(model: model) }
@@ -132,13 +139,12 @@ private struct MacMainScene: View {
         }
         .macStatusTime(model.shell)
         .macSurfaceActivity { model.uiWork?.visibility($0, surface: "main", measures: false) }
-        .onChange(of: model.shell.preferences.hideDockIcon) { model.applyDock() }
+        .onChange(of: model.shell.preferences.showDockIcon) { model.applyDock() }
         .dropDestination(for: URL.self) { urls, _ in
             model.routeWindow(.importTunnel)
             model.startImport(urls)
             return !urls.isEmpty && !model.importSaving
         }
-        .onOpenURL { model.routeWindow(.importTunnel); model.openWith([$0]) }
         .task {
             await model.start()
             model.presentInitialOnboarding()
@@ -241,7 +247,7 @@ private struct MacEditorScene: View {
 }
 
 private struct MacAppCommands: View {
-    enum Kind { case about, settings, setup, importTunnel, exportAll, updates }
+    enum Kind { case about, settings, setup, importTunnel, exportAll, updates, help }
     let model: MacAppModel
     let kind: Kind
     @Environment(\.openWindow) private var openWindow
@@ -281,6 +287,11 @@ private struct MacAppCommands: View {
                         .disabled(!model.updates.canCheckForUpdates)
                 }
             }
+        case .help:
+            // Report a Problem opens the GitHub issues page; Export Diagnostics writes a file the user attaches themselves.
+            Button(MacStrings.reportAProblemEllipsis) { model.reportProblem() }
+                .help(MacStrings.reportAProblemHelp)
+            Button(MacStrings.exportDiagnosticsEllipsis) { model.showDiagnosticsExport() }
         case .exportAll:
             Button(MacStrings.exportAllTunnels) { model.requestExportAll(); show(.manageTunnels) }
                 .disabled(model.shell.profiles.isEmpty || model.exportAllRunning)

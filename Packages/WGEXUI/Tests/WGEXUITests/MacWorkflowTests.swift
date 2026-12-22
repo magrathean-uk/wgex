@@ -22,10 +22,10 @@
 
         @Test package func `old preferences preserve each present key and ignore the retired automaticFailover`() throws {
             let decoded = try JSONDecoder().decode(MacPreferences.self, from: Data(
-                #"{"onboardingComplete":true,"hideDockIcon":true,"automaticFailover":false}"#.utf8,
+                #"{"onboardingComplete":true,"showDockIcon":true,"automaticFailover":false}"#.utf8,
             ))
             #expect(decoded.onboardingComplete)
-            #expect(decoded.hideDockIcon)
+            #expect(decoded.showDockIcon)
             #expect(decoded.global == .defaults)
             #expect(decoded.flags == .defaults)
         }
@@ -140,7 +140,7 @@
                 loads += 1
                 await gate.wait()
                 var preferences = MacPreferences()
-                preferences.onboardingComplete = true; preferences.hideDockIcon = true
+                preferences.onboardingComplete = true; preferences.showDockIcon = true
                 return preferences
             }, applyDockPolicy: { dock.append($0) })
             let first = Task { await app.start() }
@@ -157,7 +157,7 @@
             defer { app.stopObserving() }
             #expect(loads == 1)
             #expect(app.shell.preferences.onboardingComplete)
-            #expect(dock == [true])
+            #expect(dock == [false])
         }
 
         @Test package func `editor keeps dirty state until asynchronous save succeeds`() async throws {

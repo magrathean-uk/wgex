@@ -122,15 +122,14 @@
 
         // MARK: General
 
-        @Test func `the Dock switch shows the inverse of the stored hide flag`() {
+        @Test func `the Dock switch is off by default and writes the stored preference`() {
             let model = shell()
             let dock = MacAppPagesPresentation.showsDockIcon(model)
-            model.preferences.hideDockIcon = false
-            #expect(dock.wrappedValue)
-            dock.wrappedValue = false
-            #expect(model.preferences.hideDockIcon)
+            #expect(!dock.wrappedValue)
             dock.wrappedValue = true
-            #expect(!model.preferences.hideDockIcon)
+            #expect(model.preferences.showDockIcon)
+            dock.wrappedValue = false
+            #expect(!model.preferences.showDockIcon)
         }
 
         @Test func `General has no start-up picker; start-up stays on the tunnel page`() throws {
