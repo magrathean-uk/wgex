@@ -272,11 +272,17 @@ absent() { # absent <plist> <keypath>
   if plutil -extract "$2" xml1 -o - "$1" >/dev/null 2>&1; then bad "$(rel "$1"): $2 must not exist"; else ok; fi
 }
 
-common_app_keys() { # common_app_keys <Info.plist> <bonjour|no-bonjour>
+common_app_keys() { # common_app_keys <Info.plist> <bonjour|no-bonjour|no-local-network>
   key "$1" CFBundleIdentifier "$base"
   key "$1" CFBundleExecutable WGEX
+  # The Mac app has no pairing flow and talks to no local device, so it declares neither key. tvOS advertises the pairing
+  # service; iOS has no NSBonjourServices on purpose (IOSSettingsParityTests).
+  if [[ "$2" == no-local-network ]]; then
+    absent "$1" NSLocalNetworkUsageDescription
+    absent "$1" NSBonjourServices
+    return
+  fi
   present "$1" NSLocalNetworkUsageDescription
-  # macOS and tvOS advertise the pairing service; iOS has no NSBonjourServices on purpose (IOSSettingsParityTests).
   if [[ "$2" == bonjour ]]; then
     key "$1" NSBonjourServices.0 _wgex-pair._tcp
   else
@@ -302,7 +308,7 @@ check_mac() {
   check_signature "$app/Contents/MacOS/WGEXDaemon" "$base.daemon" - yes yes
   check_signature "$app/Contents/Helpers/wgex" "$base.cli" - yes yes
   local info="$app/Contents/Info.plist"
-  common_app_keys "$info" bonjour
+  common_app_keys "$info" no-local-network
   document_keys "$info"
   # ADR-030 section 3: Location is requested only to read the Wi-Fi network name; the prompt needs its usage strings.
   present "$info" NSLocationUsageDescription

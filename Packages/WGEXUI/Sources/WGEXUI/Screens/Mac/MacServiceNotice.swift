@@ -8,25 +8,38 @@
     /// because macOS has not approved it or it is not installed. The button opens System Settings > General > Login Items &
     /// Extensions directly, so no tunnel needs to be selected first. Nothing is shown while the service is enabled (a
     /// service that is enabled but not answering has its own line) and nothing under the host guard, which says why elsewhere.
+    ///
+    /// After an update the app is newer than the service (`updateAvailable`): the service must be updated, with an
+    /// administrator prompt, before a tunnel can connect. That has its own notice, shown while the service is otherwise
+    /// enabled, in the window and the menu.
     public struct MacServiceNotice: Equatable, Sendable {
+        public enum Action: Equatable, Sendable { case openApproval, updateService }
+
+        public let action: Action
         public let line: String
         public let button: String
 
-        public init?(state: ServiceState, hostGuarded: Bool) {
+        public init?(state: ServiceState, hostGuarded: Bool, updateAvailable: Bool = false) {
             guard !hostGuarded else { return nil }
             switch state {
-            case .enabled: return nil
+            case .enabled:
+                guard updateAvailable else { return nil }
+                line = MacStrings.serviceNeedsUpdate
+                button = MacStrings.updateServiceEllipsis
+                action = .updateService
+                return
             case .requiresApproval: line = MacStrings.serviceNotApproved
             case .notRegistered, .notFound: line = MacStrings.serviceNotInstalled
             }
             button = MacStrings.openLoginItemsSettings
+            action = .openApproval
         }
     }
 
     public extension MacShellModel {
         /// The service notice for the current state, or nil when the service needs nothing from the user.
         var serviceNotice: MacServiceNotice? {
-            MacServiceNotice(state: serviceState, hostGuarded: hostGuarded)
+            MacServiceNotice(state: serviceState, hostGuarded: hostGuarded, updateAvailable: updateAvailable)
         }
 
         /// Notices approval without a relaunch: while the service is not enabled the registration is read again every
@@ -56,9 +69,17 @@
                         Text(notice.line).fixedSize(horizontal: false, vertical: true)
                             .wgexAX(.main, "serviceNotice", label: notice.line)
                         Spacer(minLength: 12)
-                        Button(notice.button) { model.openApproval() }
-                            .wgexControl(.main, "openLoginItems", label: notice.button)
-                            .lineLimit(1).fixedSize()
+                        switch notice.action {
+                        case .openApproval:
+                            Button(notice.button) { model.openApproval() }
+                                .wgexControl(.main, "openLoginItems", label: notice.button)
+                                .lineLimit(1).fixedSize()
+                        case .updateService:
+                            Button(notice.button) { Task { await model.finishUpdate() } }
+                                .wgexControl(.main, "updateService", label: notice.button)
+                                .lineLimit(1).fixedSize()
+                                .disabled(model.busy)
+                        }
                     }
                 }
                 .accessibilityElement(children: .contain)

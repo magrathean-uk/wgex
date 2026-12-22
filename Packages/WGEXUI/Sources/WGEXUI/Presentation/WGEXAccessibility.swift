@@ -108,6 +108,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .export, id: "wgex.export.share", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.status", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.skipped", requiredAtLaunch: false),
+        Entry(screen: .importReview, id: "wgex.importReview.filesWaiting", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.progress", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.keepFile", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.moveToTrash", requiredAtLaunch: false),
@@ -147,6 +148,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.openBackgroundService", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.openLoginItems", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.serviceNotice", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.updateService", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.signInWarning", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.pasteConfiguration", requiredAtLaunch: true),
         // The sidebar List is an NSTableView: it does not surface this identifier. `wgex.main.surface` is the launch element.
@@ -213,7 +215,6 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .settings, id: "wgex.settings.ipv6", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.logDetail", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.mtu", requiredAtLaunch: false),
-        Entry(screen: .settings, id: "wgex.settings.protectionNotifications", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.reRegisterBackgroundService", requiredAtLaunch: false),
         Entry(screen: .settings, id: "wgex.settings.surface", requiredAtLaunch: true),
         Entry(screen: .settings, id: "wgex.settings.tab", requiredAtLaunch: false),

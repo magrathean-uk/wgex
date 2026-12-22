@@ -168,6 +168,7 @@
                             case .manage, .open: model.routeWindow(.manageTunnels); openWindow()
                             case .finishSetup: model.routeWindow(.setup); openWindow()
                             case .openLoginItems: model.openApproval()
+                            case .updateService: Task { await model.finishUpdate() }
                             case .exportDiagnostics: model.showDiagnosticsExport(); openWindow()
                             default: openWindow()
                             }

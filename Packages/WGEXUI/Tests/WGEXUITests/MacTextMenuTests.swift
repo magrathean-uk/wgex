@@ -118,7 +118,7 @@
             #expect(details.allSatisfy { !$0.isEnabled && $0.action == nil })
             let action = items.first { $0.identifier?.rawValue == "stateAction" }
             switch state {
-            case .blocked: #expect(action?.title == "Sign In to This Network…")
+            case .blocked, .activating, .reconnecting: #expect(action?.title == "Sign In to This Network…")
             case .signIn: #expect(action?.title == "End Sign-In Now")
             case .unknown: #expect(action?.title == "Open WGEX…")
             default: #expect(action == nil)

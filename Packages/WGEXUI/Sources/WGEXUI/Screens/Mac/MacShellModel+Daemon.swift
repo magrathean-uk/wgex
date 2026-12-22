@@ -61,6 +61,7 @@
         /// Announces availability without starting an update or displaying an admin prompt.
         func offerUpdate(_ available: Bool) {
             updateAvailable = available
+            if !available { updatePageShown = false }
         }
 
         /// Only the service-card/onboarding button invokes this administrative action.

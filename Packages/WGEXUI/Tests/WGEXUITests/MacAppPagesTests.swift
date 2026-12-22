@@ -45,11 +45,8 @@
             let expected: [(String, String)] = [
                 // General
                 (MacStrings.selectedTunnel, "Selected tunnel"),
-                (MacStrings.notificationsNotYetAvailable, "Not yet available"),
                 (MacStrings.chooseATunnel, "Choose a tunnel"),
                 (MacStrings.showWGEXInTheDock, "Show WGEX in the Dock"),
-                (MacStrings.notifyMeWhenProtectionChanges, "Notify me when protection changes"),
-                (MacStrings.notificationDeliveryArrivesInA, "Notification delivery arrives in a later update."),
                 (MacStrings.quittingDoesNotDisconnectTheTunnel, "Quitting WGEX does not deactivate the tunnel."),
                 // Protection
                 (MacStrings.killSwitch, "Kill switch"),
@@ -64,13 +61,17 @@
                 (MacStrings.signInWindowWarning, "Your traffic is not protected until the window ends. Use it only to sign in."),
                 (MacStrings.text2Minutes, "2 minutes"),
                 (MacStrings.lockdown, "Lockdown"),
-                (MacStrings.lockdownNote, "Keeps blocking even after a restart, until a tunnel is up."),
+                (
+                    MacStrings.lockdownNote,
+                    "No traffic at all unless a tunnel is up, even after a restart. Printers, NAS and other local devices will be unreachable.",
+                ),
                 (MacStrings.allowLocalNetwork, "Allow local network"), // still used by the iPhone protection page
                 (MacStrings.allowLocalNetworkNote, "Printers, AirPlay and file sharing bypass the tunnel."),
                 (MacStrings.signInWindow, "Sign-in window"),
                 (MacStrings.signInWindowNote, "How long protection pauses for a Wi-Fi sign-in page."),
                 (MacStrings.whatWGEXCannotProtect, "What WGEX cannot protect"),
                 (MacStrings.limitSignInWindow, "During a sign-in window, traffic is unprotected."),
+                (MacStrings.limitMacDirectTraffic, "IPv4 outside split routes and a tunnel's exclusions go direct."),
                 (MacStrings.limitLocalNetwork, "IPv4 outside split routes, allowed LAN traffic and exclusions go direct."),
                 (MacStrings.limitBeforeUnlock, "Before the disk is unlocked at start-up, WGEX is not running."),
             ]
@@ -140,9 +141,6 @@
             #expect(general.contains("\"defaultTunnel\""))
             #expect(general.contains("model.selectionBinding"))
             #expect(!general.contains("$model.selectedProfileID"))
-            #expect(general.contains("MacStrings.notificationDeliveryArrivesInA"))
-            // Deferred delivery is information only: no switch is bound to the stored preference.
-            #expect(!general.contains("Toggle(isOn: model.globalSetting"))
         }
 
         /// Owner decision 20 Dec 2026: the kill switch decides LAN access per tunnel, so the old global switch is gone from the

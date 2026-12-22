@@ -85,6 +85,11 @@
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 skippedList
+                if waitingFiles > 0 {
+                    Text(ImportCopy.filesWaiting(waitingFiles)).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .wgexAX(.importReview, "filesWaiting", label: ImportCopy.filesWaiting(waitingFiles))
+                }
                 // No default action: a Return meant for Add must never land on Move to Trash. Escape keeps the file.
                 HStack {
                     if session.trashOffers.isEmpty {

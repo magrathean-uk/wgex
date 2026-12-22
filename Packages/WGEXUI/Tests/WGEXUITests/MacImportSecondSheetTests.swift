@@ -58,6 +58,30 @@
             #expect(FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path))
         }
 
+        /// Choosing Move to Trash for A touches A alone: B, parked behind that screen, is neither trashed nor read early, and
+        /// once the sheet has gone the next review offers B only.
+        @Test func `moving the first file to the Trash leaves the waiting file alone and then offers only it`() async throws {
+            defer { try? FileManager.default.removeItem(at: root) }
+            let model = app()
+            var trashed: [String] = []
+            model.trashItem = { trashed.append($0.lastPathComponent) }
+            let first = try conf("a.conf")
+            let second = try conf("b.conf")
+            await addFirst(model, first)
+            model.openFiles([second])
+            #expect(ImportCopy.filesWaiting(model.deferredImportFiles.count) == "1 more file will be read after you choose.")
+            model.moveImportSourcesToTrash()
+            #expect(trashed == ["a.conf"])
+            #expect(!model.importing)
+            #expect(FileManager.default.fileExists(atPath: second.path))
+            model.importSheetDismissed()
+            await model.importSession.task?.value
+            #expect(model.importing && model.importReviews.count == 1 && model.deferredImportFiles.isEmpty)
+            await model.confirmAllImports()?.value
+            #expect(names(model) == ["b.conf"])
+            #expect(trashed == ["a.conf"])
+        }
+
         @Test func `a file dropped on or chosen in the sheet while the result is showing waits the same way`() async throws {
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app()

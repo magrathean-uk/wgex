@@ -5,7 +5,7 @@
     import SwiftUI
     import WGEXCore
 
-    /// General (SPEC 8.1): selected tunnel, Dock and notifications. Start-up stays per tunnel on the tunnel page (E1).
+    /// General (SPEC 8.1): selected tunnel, Dock and updates. Start-up stays per tunnel on the tunnel page (E1).
     package struct MacGeneralPage: View {
         @Bindable private var model: MacShellModel
 
@@ -64,15 +64,6 @@
                                 .lineLimit(1).fixedSize()
                             Spacer(minLength: 0)
                         }
-                    }
-                    // Delivery does not exist yet, so this is information, not a switch.
-                    MacControlRow {
-                        Text(MacStrings.notificationsNotYetAvailable)
-                            .foregroundStyle(MacDesign.label2)
-                            .wgexAX(.settings, "protectionNotifications", label: MacStrings.notificationsNotYetAvailable)
-                    } label: {
-                        Text(MacStrings.notifyMeWhenProtectionChanges).lineLimit(1)
-                        Text(MacStrings.notificationDeliveryArrivesInA)
                     }
                 } footer: {
                     Text(MacStrings.quittingDoesNotDisconnectTheTunnel).font(MacDesign.caption).foregroundStyle(MacDesign.label2)

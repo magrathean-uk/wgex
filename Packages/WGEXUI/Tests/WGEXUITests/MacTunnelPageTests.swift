@@ -111,7 +111,8 @@
 
         private func expectedExtra(_ state: State) -> MacTunnelPagePresentation.Extra? {
             switch state {
-            case .blocked: .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page.")
+            case .blocked, .activating,
+                 .reconnecting: .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page.")
             case .signIn: .signInOpen(nil)
             case .unknown: .serviceNotAnswering
             default: nil

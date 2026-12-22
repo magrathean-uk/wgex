@@ -20,6 +20,25 @@
             return MacStrings.allowedNetworksLine(AllowedIPsModel(texts).summary)
         }
 
+        /// Whether the sign-in window may be offered: traffic is blocked (derived from enforcement, even during
+        /// preparing/reasserting), or a tunnel that is meant to be up is connecting, reconnecting or failed. The last case is
+        /// the kill switch off on a captive network: the service still holds back app name resolution then (see
+        /// `docs/protection-semantics.md`), and the service accepts the window whenever a tunnel is intended.
+        var showsCaptiveButton: Bool {
+            if status.protection == .blocked { return true }
+            let verdict = presentation.verdict
+            guard verdict == .connecting || verdict == .reasserting || verdict == .unprotected else { return false }
+            switch status.phase {
+            case .preparing, .configuring, .reasserting, .failed: return true
+            case .idle, .active, .captiveWindow, .stopping: return false
+            }
+        }
+
+        /// ``showsCaptiveButton`` on a status that can be trusted now; what the menu, the page and the confirmation act on.
+        var signInOffered: Bool {
+            showsCaptiveButton && ![ProtectionVerdict.unknown, .stale].contains(presentation.verdict)
+        }
+
         /// Global connection commands stay available while an inactive selection or other work is busy.
         var canToggleActiveConnection: Bool {
             if menuPrimaryControl.armsOrDisarms {

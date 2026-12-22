@@ -33,6 +33,11 @@ public nonisolated enum ImportCopy {
     public static let summaryTitle = "Summary"
     public static let preparing = "Reading files…"
 
+    /// One line under the answer screen when files opened meanwhile wait for the choice.
+    public static func filesWaiting(_ count: Int) -> String {
+        count == 1 ? "1 more file will be read after you choose." : "\(count) more files will be read after you choose."
+    }
+
     public static func destinationReplaces(_ name: String) -> String { "Replaces “\(name)”" }
     public static func servers(_ count: Int) -> String { count == 1 ? "1 server" : "\(count) servers" }
     public static func reading(_ done: Int, of total: Int) -> String { "Reading file \(done) of \(total)" }

@@ -72,7 +72,7 @@ The menu is plain text. It shows:
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**.
 
-When traffic is blocked, the menu also offers **Sign In to This Network…**. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, it offers **Open WGEX…**.
+The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, it offers **Open WGEX…**.
 
 ### The window
 
@@ -262,7 +262,7 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 
 ### The sign-in window (Mac)
 
-Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. When traffic is blocked, the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…**. The menu offers the same.
+Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. With it off, the tunnel may still not come up until you have signed in, and apps get no name resolution in the meantime. So the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…** whenever traffic is blocked, or a tunnel that is meant to be up is connecting, reconnecting or has failed. The menu offers the same. Both ask you to confirm first and warn that your traffic is not protected.
 
 Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
 
@@ -286,7 +286,7 @@ On import, WGEX asks you to choose. The choice is **Block IPv6 outside the tunne
 The **Protection** page lists these on the Mac:
 
 - During a sign-in window, traffic is unprotected.
-- IPv4 outside split routes, allowed local traffic and exclusions go direct.
+- IPv4 outside split routes and a tunnel's exclusions go direct.
 - Before the disk is unlocked at start-up, WGEX is not running.
 
 The fuller list is in [protection semantics](protection-semantics.md).
@@ -359,7 +359,7 @@ Anyone who has a file or QR code with keys can use that tunnel. Delete exported 
 The Mac download can check for updates. In **General**, **Check for updates automatically** is on by default. Turn it off to stop the checks. **Check for Updates…** in the menu checks once when you ask.
 
 - WGEX downloads an update in the background. It installs it only while no tunnel is running, or when you choose. While one waits, the menu item reads **Install Update and Restart…**.
-- A running tunnel stays connected while WGEX restarts. Afterwards the background service asks for your approval to update. Choose **Update service** or **Finish Update…**.
+- A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
 - Only the update server is contacted. No profile of your Mac is sent.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.
 
@@ -395,7 +395,7 @@ If an uninstall started from the command line did not finish, WGEX offers **Fini
 | The background service is not approved yet. | Choose **Open Login Items Settings…** and turn on WGEX. |
 | The background service is not installed. / macOS cannot find the background service. Move WGEX to Applications. | Move WGEX to the Applications folder, open it and choose **Register Again**. |
 | Background service is not answering | Choose **Open Background Service**, then **Register Again**. |
-| The background service is older than this app. | Choose **Update service**. |
+| The background service is older than this app. | Choose **Update Service…** in the menu bar menu or at the top of the window. |
 | Traffic blocked | The tunnel is down with the kill switch on. Choose **Activate** again. On hotel Wi-Fi, use **Sign In to This Network…**. |
 | Connected, peer not responding | Check that the server is up and your network works. |
 | No status received yet. Protection cannot be verified. | Open WGEX. Check the background service. |

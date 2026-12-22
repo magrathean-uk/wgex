@@ -131,8 +131,8 @@ public nonisolated extension MacStrings {
 
     private static let settingsCatalogue: [String] = [
         backgroundServicePage, logPage, addTunnel, sidebarBlocked,
-        general, hideDockIcon, protection, notifications,
-        notificationDeliveryArrivesInA, diagnostics, standard,
+        general, hideDockIcon, protection,
+        diagnostics, standard,
         exportDiagnostics, exportDiagnosticsEllipsis, exportEllipsis, includeLogs, theArchiveHoldsTheseRedactedItems,
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
         diagnosticsSaved, diagnosticsSavedPartial, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
@@ -210,6 +210,7 @@ public nonisolated extension MacStrings {
         menuUnknown, menuOpenWGEX, manageTunnels, importTunnelsFromFile, menuSignInConfirmation, menuSignInWarning, menuSignIn,
         menuEndSignIn, menuMoreTime, signInExtendedOnce,
         menuBlocked,
+        menuSignInMayHelp,
         menuSignInOpen, menuServiceUnavailable, menuWaiting, menuActivating, menuReconnecting, menuTrafficBlocked, menuNotProtected,
         menuInterface, menuAddress, menuIPv6Address, menuHandshake, menuKillSwitch, menuKillSwitchOn,
         endTrialTitle, endTrialKeep, endTrialConfirm, trialRunning, trialChanged, registerAgainUnreachedTitle,
