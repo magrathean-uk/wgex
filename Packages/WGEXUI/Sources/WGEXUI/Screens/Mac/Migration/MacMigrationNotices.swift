@@ -12,7 +12,8 @@
 
         /// Whether any notice shows. The inset above the page exists only then: an empty row costs no space.
         package var showsAny: Bool {
-            model.migration.returnWarning != nil || model.migration.selfTestFailure != nil || model.killSwitchNotApplied
+            model.migration.returnWarning != nil || model.migration.selfTestFailure != nil || model.migration.firstConnect != nil
+                || model.killSwitchNotApplied
                 || model.migration.killSwitchOfferID != nil
                 || model.preferences.migration.suggestionPending || showsFinishSetup
         }
@@ -41,6 +42,7 @@
                     notice(warning.message, check: true) { migration.dismissReturnWarning() }
                 }
                 if migration.killSwitchOfferID != nil { killSwitchOffer }
+                if let rows = model.firstConnectRows, let run = migration.firstConnect { firstConnectTest(rows, run) }
                 if let failure = migration.selfTestFailure {
                     notice(failure, opensWireGuard: migration.wireGuardInstalled()) { migration.selfTestFailure = nil }
                 }
@@ -52,6 +54,31 @@
                 }
             }
             .padding(.top, showsAny ? 8 : 0)
+        }
+
+        /// The test while it runs: its steps as they stand, and Cancel Test. The verdict comes as the notice below when it ends.
+        private func firstConnectTest(_ rows: [FirstConnectProgress.Row], _ run: FirstConnectProgress) -> some View {
+            GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(MigrationCopy.testingTitle).font(.headline)
+                    }
+                    Text(MigrationCopy.testingMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        LabeledContent(row.title, value: row.state.text).font(MacDesign.small)
+                    }
+                    HStack {
+                        Spacer()
+                        Button(run.cancelTitle) { Task { await model.cancelFirstConnectTest() } }
+                            .wgexControl(.main, "cancelTest", label: MigrationCopy.testCancel)
+                            .disabled(run.cancelling)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .contain)
+            .wgexAX(.main, "firstConnectTest", label: MigrationCopy.testingTitle)
         }
 
         /// The one switch, off by default, with the same warning as setup. Done keeps whatever the switch shows.

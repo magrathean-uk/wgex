@@ -14,7 +14,7 @@ private struct MacSourceContractTests {
             path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacCaptiveConfirmation.swift",
         ), encoding: .utf8)
         #expect(confirmation.components(separatedBy: ".sheet(isPresented:").count == 2)
-        #expect(confirmation.contains(".onChange(of: model.showsCaptiveButton)"))
+        #expect(confirmation.contains(".onChange(of: model.signInOffered)"))
         #expect(confirmation.contains("\"cancelCaptiveWindow\""))
         #expect(confirmation.contains("\"confirmCaptiveWindow\""))
         #expect(MacStrings.confirmOpenCaptiveWindow == "Open Sign-In Window")

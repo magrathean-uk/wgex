@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import Testing
+import WGEXCore
 import WGEXDaemonProtocol
 @testable import WGEXUI
 
@@ -35,5 +37,57 @@ private struct MacFirstConnectSelfTestTests {
         #expect(MacFirstConnectSelfTest.outcome(.failed(notRolledBack)) == .interrupted(reason: "the test ran out of time"))
         // No verdict at all.
         #expect(MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(.service))) == .interrupted(reason: MacErrorCopy(.service).title))
+    }
+
+    @Test func `a start the service refused for another VPN is its own outcome, not an interruption`() {
+        #expect(MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(tunnel: .anotherVPNActive))) == .anotherVPNActive)
+    }
+
+    /// Records what the conformer asked for, and holds the prepare or the trial until the test lets it go.
+    private actor Calls {
+        var trials = 0, ends = 0, finishes = 0
+        private(set) var holding = false
+        private var gate: CheckedContinuation<Void, Never>?
+        func hold() async { holding = true; await withCheckedContinuation { gate = $0 } }
+        func trial() async { trials += 1; await hold() }
+        func end() { ends += 1 }
+        func finish() { finishes += 1 }
+        func release() { gate?.resume(); gate = nil }
+    }
+
+    @Test func `Cancel Test during the trial ends it and reports cancelled, even when the trial went on to pass`() async {
+        let calls = Calls()
+        let passed = Self.result()
+        let test = MacFirstConnectSelfTest(
+            prepare: {}, trial: { _ in await calls.trial(); return .passed(passed) }, finish: { await calls.finish() },
+            end: { await calls.end() },
+        )
+        let id = UUID()
+        let running = Task { await test.run(profileID: id) }
+        while await calls.trials == 0 { await Task.yield() }
+        // What the flow does: cancel the task, ask the seam to end what it has going, let the daemon answer.
+        running.cancel()
+        await test.cancel(profileID: id)
+        await calls.release()
+        #expect(await running.value == .cancelled)
+        // Ended once by the cancel and once more after the trial's answer: the tunnel must not stay up.
+        #expect(await calls.ends == 2)
+        #expect(await calls.finishes == 1)
+    }
+
+    @Test func `Cancel Test while the earlier connection is being stopped means the trial never starts`() async {
+        let calls = Calls()
+        let passed = Self.result()
+        let test = MacFirstConnectSelfTest(
+            prepare: { await calls.hold() }, trial: { _ in await calls.trial(); return .passed(passed) },
+            finish: { await calls.finish() }, end: { await calls.end() },
+        )
+        let running = Task { await test.run(profileID: UUID()) }
+        while await !calls.holding { await Task.yield() }
+        running.cancel()
+        await calls.release()
+        #expect(await running.value == .cancelled)
+        #expect(await calls.trials == 0)
+        #expect(await calls.finishes == 1)
     }
 }

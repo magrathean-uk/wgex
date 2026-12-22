@@ -9,6 +9,9 @@ and versions are calendar versions (`YYYY.M.N`).
 
 ### Added
 
+- Mac: the first-connection test after migration shows its steps in the main window while it runs, and **Cancel Test** disconnects, keeps the tunnel saved, applies nothing and leaves the WireGuard app alone.
+- Mac: when another VPN or the official WireGuard app is connected and WGEX's start is refused, every place that shows the refusal now says so and says to turn the other VPN off first. `wgex up` reports `anotherVPNActive` (exit 26) with a message and next step.
+- Mac: the setup step that lists imported tunnels says On-Demand rules are not in the official export. The Protection page and a failed tunnel page explain why other apps cannot look up names while a tunnel is connecting, reconnecting or failed, and how to get out.
 - `wgex list` shows every tunnel with its UUID, state, kill switch and on-demand setting. Every `wgex` command that takes a tunnel now accepts its exact name or its UUID, and refuses a name two tunnels share.
 - `wgex export <tunnel> [--out FILE]` writes a tunnel without its private key or preshared keys, to a new file or standard output; the tool does it itself. Exporting with keys happens only in the app: `wgex export <tunnel> --with-keys` and `wgex export --all` open the app's own export sheet and write nothing. The app asks before it opens the sheet, naming the tunnel, and the sheet and the suggested file name (`<name>.conf`) now say which tunnel they hold.
 - `wgex killswitch <tunnel> on|off`: the running app turns it on at once, and asks you before turning it off (the alert says a program on this Mac asked). After a refusal the app ignores further requests of that kind for ten minutes. The command checks what is actually saved before it reports success.

@@ -43,11 +43,13 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
         case dnsUnverified
         /// Arming was refused because the profile has no on-demand rule.
         case onDemandNotConfigured
+        /// The service refused to start because another VPN's routes are in the way.
+        case anotherVPN
     }
 
     /// Looks up one complete consequence-led row.
     // One exhaustive catalogue lookup: new cases must supply all three copy fields.
-    // swiftlint:disable:next cyclomatic_complexity
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     public init(_ kind: Kind, protection: ProtectionState? = nil) {
         let row: (String, String, String) = switch kind {
         case .deletionBlocked: (MacStrings.deletionBlockedTitle, MacStrings.deletionBlockedConsequence, MacStrings.deletionBlockedAction)
@@ -74,6 +76,7 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
             )
         case .dnsUnverified: (MacStrings.dnsUnverifiedTitle, MacStrings.dnsUnverifiedConsequence, MacStrings.dnsUnverifiedAction)
         case .onDemandNotConfigured: MacStrings.onDemandNotConfiguredRow
+        case .anotherVPN: (MigrationCopy.anotherVPNTitle, MigrationCopy.anotherVPNConsequence, MigrationCopy.anotherVPNAction)
         case .permission: (MacStrings.permissionTitle, MacStrings.permissionConsequence, MacStrings.permissionAction)
         case .timeout: (MacStrings.timeoutTitle, MacStrings.timeoutConsequence, MacStrings.timeoutAction)
         case .engine: (MacStrings.engineTitle, MacStrings.engineConsequence, MacStrings.engineAction)
@@ -139,6 +142,7 @@ public nonisolated struct MacErrorCopy: Sendable, Equatable {
         case .timedOut: .timeout
         case .engine: .engine
         case .cancelled: .cancelled
+        case .anotherVPNActive: .anotherVPN
         }
         self.init(kind)
     }

@@ -285,6 +285,11 @@ public extension DaemonFailure {
         Self(code: .portNotOwned)
     }
 
+    /// A route that is not ours is in the way: another VPN or the official WireGuard app is connected.
+    static var foreignRoute: Self {
+        Self(code: .foreignRoute)
+    }
+
     /// The bounded port operation reached its deadline.
     static var portTimedOut: Self {
         Self(code: .portTimedOut)
@@ -297,6 +302,6 @@ public extension DaemonFailure {
 
     /// Identifies compatibility port failures without treating unrelated canonical errors as port errors.
     var isPortFailure: Bool {
-        (900 ... 903).contains(code)
+        (900 ... 904).contains(code)
     }
 }

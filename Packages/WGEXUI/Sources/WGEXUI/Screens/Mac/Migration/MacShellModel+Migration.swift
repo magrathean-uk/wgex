@@ -250,15 +250,24 @@
             defer { migration.workInProgress = false }
             // A tunnel that did not come from the migration has no WireGuard to go back to: no self-test, just its own handshake.
             let plain = preferences.migration.plainFirstConnectIDs.contains(id)
-            let outcome = plain ? .notRun : await migration.selfTest.run(profileID: id)
-            switch outcome {
-            case let .failed(reason):
-                migration.selfTestFailure = MigrationCopy.selfTestFailed(reason)
+            if !plain, migration.selfTest.performsTest {
+                migration.firstConnect = FirstConnectProgress(profileID: id, startedAt: Date())
+            }
+            let outcome: FirstConnectSelfTestOutcome
+            if plain {
+                outcome = .notRun
+            } else {
+                // A task of its own, so Cancel Test can cancel exactly this run.
+                let test = migration.selfTest
+                let task = Task { await test.run(profileID: id) }
+                migration.firstConnectTask = task
+                outcome = await task.value
+                migration.firstConnectTask = nil
+            }
+            migration.firstConnect = nil
+            if let notice = Self.verdictNotice(outcome) {
+                migration.selfTestFailure = notice
                 return
-            case let .interrupted(reason):
-                migration.selfTestFailure = MigrationCopy.selfTestInterrupted(reason)
-                return
-            case .passed, .notRun: break
             }
             // The test can take minutes: the connection must still be this one, settled and (without a real test) proven.
             // Otherwise nothing is applied and the tunnel keeps waiting for its first connection.
@@ -285,6 +294,31 @@
                 preferences.migration.killSwitchNotApplied = true
             case .deferred: break
             }
+        }
+
+        /// What the notice says when the test did not pass; nil for a pass and for no test (the flow goes on).
+        private static func verdictNotice(_ outcome: FirstConnectSelfTestOutcome) -> String? {
+            switch outcome {
+            case .cancelled: MigrationCopy.selfTestCancelled
+            case .anotherVPNActive: MigrationCopy.selfTestAnotherVPN
+            case let .failed(reason): MigrationCopy.selfTestFailed(reason)
+            case let .interrupted(reason): MigrationCopy.selfTestInterrupted(reason)
+            case .passed, .notRun: nil
+            }
+        }
+
+        /// "Cancel Test": the running first-connection test ends, the tunnel is disconnected and left saved. Asked once; the
+        /// answer comes through `run`, which then reports `.cancelled`.
+        func cancelFirstConnectTest() async {
+            guard let run = migration.firstConnect, !run.cancelling else { return }
+            migration.firstConnect?.cancelling = true
+            migration.firstConnectTask?.cancel()
+            await migration.selfTest.cancel(profileID: run.profileID)
+        }
+
+        /// The rows of the test as they stand now; nil while no test runs.
+        var firstConnectRows: [FirstConnectProgress.Row]? {
+            migration.firstConnect?.rows(lastHandshake: status.health.lastHandshake)
         }
 
         /// "Dismiss" on the suggestion: it does not come back.

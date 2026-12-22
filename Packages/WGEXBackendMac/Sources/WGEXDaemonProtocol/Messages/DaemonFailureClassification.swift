@@ -63,6 +63,7 @@ public extension DaemonFailure {
         case .timedOut: .tunnelTimedOut
         case .engine: .tunnelEngine
         case .cancelled: .tunnelCancelled
+        case .anotherVPNActive: .foreignRoute
         }
     }
 }

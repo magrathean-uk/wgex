@@ -289,6 +289,7 @@ public extension DaemonFailure {
         .portNotOwned: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "notOwned"),
         .portTimedOut: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "timedOut"),
         .portNoAnswer: .init(nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "noAnswer"),
+        .foreignRoute: .init(.tunnel(.anotherVPNActive), .anotherVPNActive, "anotherVPNActive", 26, "DaemonPortError", "foreignRoute"),
         .securitySigningInformation: .init(nil, .backendUnavailable, "daemonUnavailable", 1),
         .securityMissingHash: .init(nil, .backendUnavailable, "daemonUnavailable", 1),
         .securityInvalidBundleLayout: .init(nil, .backendUnavailable, "daemonUnavailable", 1),

@@ -205,6 +205,7 @@ public struct WGEXCLICore: Sendable {
         if let note = protectionNote(status.protectionNote) {
             text += "protectionNote: " + note + "\n"
         }
+        text += failedStatusText(status)
         // Said only when the service reports the kill switch in force; an absent field or an off one adds nothing.
         if status.killSwitchActive == true {
             text += "kill switch: on\n"
@@ -252,6 +253,7 @@ public struct WGEXCLICore: Sendable {
             let message = "No answer from the underlay resolver; check the network connection and retry."
             fields["message"] = message; text += ": " + message
         }
+        if category.name == Self.anotherVPNName { Self.sayAnotherVPN(&fields, &text) }
         if category.name == "protocol", let message = Self.protocolMessage(error) {
             fields["message"] = message; fields["nextStep"] = Self.versionMismatchNextStep
             text += ": " + message + " " + Self.versionMismatchNextStep
@@ -394,6 +396,7 @@ extension WGEXCLICore {
         var fields: [String: Any] = ["phase": Self.phase(status.phase), "protection": Self.protection(status.protection)]
         fields.merge(Self.assessmentFields(status)) { $1 }
         fields["protectionNote"] = Self.protectionNote(status.protectionNote) ?? NSNull() as Any
+        fields.merge(failedStatusFields(status)) { $1 }
         // DNS-free profiles: where the system resolvers are routed (tunnel, outsideTunnel), null with no claim.
         fields["systemDNSRoute"] = status.systemDNSRoute?.rawValue ?? NSNull() as Any
         fields["sequence"] = status.sequence

@@ -60,6 +60,10 @@
         public private(set) var dismissedWarning: ReturnWarning?
         /// The self-test failed; the cause in words.
         public internal(set) var selfTestFailure: String?
+        /// The first-connection test is running: what the window shows, with Cancel Test. Nil while none runs.
+        public internal(set) var firstConnect: FirstConnectProgress?
+        /// The task the running test is in; Cancel Test cancels it.
+        @ObservationIgnored internal var firstConnectTask: Task<FirstConnectSelfTestOutcome, Never>?
         /// The "keep the kill switch off or on" choice offered with a first tunnel added outside migration, and the tunnel it
         /// is offered for. Nil while no offer is showing.
         public internal(set) var killSwitchOfferID: UUID?

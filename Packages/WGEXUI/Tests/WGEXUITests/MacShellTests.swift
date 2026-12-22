@@ -85,46 +85,6 @@
             #expect(!model.showsCaptiveButton)
         }
 
-        /// Kill switch off on a hotel network: nothing is blocked, yet apps get no name resolution while the tunnel is not up.
-        @Test(arguments: [
-            TunnelPhase.preparing(generation),
-            .configuring(generation),
-            .reasserting(generation, reason: .wake),
-            .failed(.timedOut, blockedByPolicy: false, needsSecrets: false)
-        ])
-        func `sign-in is offered for a tunnel that is not up even when nothing is blocked`(_ phase: TunnelPhase) {
-            let model = shell()
-            model.receive(
-                TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: []),
-                at: Self.date,
-            )
-            #expect(model.signInOffered)
-        }
-
-        @Test(arguments: [
-            TunnelPhase.idle,
-            .active(generation),
-            .stopping(generation, reason: .userRequested)
-        ])
-        func `sign-in is not offered for a tunnel that is idle, up or stopping`(_ phase: TunnelPhase) {
-            let model = shell()
-            model.receive(
-                TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: []),
-                at: Self.date,
-            )
-            #expect(!model.signInOffered)
-        }
-
-        @Test
-        func `sign-in is not offered on a status that cannot be trusted`() {
-            let model = shell()
-            model.receive(
-                TunnelStatus(phase: .preparing(Self.generation), protection: .unknown, transport: nil, health: .idle, recentEvents: []),
-                at: Self.date,
-            )
-            #expect(!model.signInOffered)
-        }
-
         /// After an update the service is older than the app: the menu offers the administrator-approved update first, and
         /// keeps the state rows (a blocked Mac still needs its sign-in offer). An unapproved service has its own notice instead.
         @Test
@@ -287,6 +247,60 @@
     }
 
     private extension MacShellTests {
+        /// Kill switch off on a hotel network: nothing is blocked, yet apps get no name resolution while the tunnel is not up.
+        @Test(arguments: [
+            TunnelPhase.preparing(generation),
+            .configuring(generation),
+            .reasserting(generation, reason: .wake),
+            .failed(.timedOut, blockedByPolicy: false, needsSecrets: false),
+        ])
+        func `sign-in is offered for a tunnel that is not up even when nothing is blocked`(_ phase: TunnelPhase) {
+            let model = shell()
+            var status = TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: [])
+            status.activeProfileID = UUID()
+            model.receive(status, at: Self.date)
+            #expect(model.signInOffered)
+        }
+
+        /// After a stop that failed part-way, or a rolled-back cutover, the phase reads failed while no tunnel is meant to be
+        /// up. The service refuses a sign-in window then, so the app does not offer one.
+        @Test
+        func `sign-in is not offered when no tunnel is meant to be up`() {
+            let model = shell()
+            model.receive(
+                TunnelStatus(
+                    phase: .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: .unprotected,
+                    transport: nil, health: .idle, recentEvents: [],
+                ),
+                at: Self.date,
+            )
+            #expect(!model.signInOffered)
+        }
+
+        @Test(arguments: [
+            TunnelPhase.idle,
+            .active(generation),
+            .stopping(generation, reason: .userRequested)
+        ])
+        func `sign-in is not offered for a tunnel that is idle, up or stopping`(_ phase: TunnelPhase) {
+            let model = shell()
+            model.receive(
+                TunnelStatus(phase: phase, protection: .unprotected, transport: nil, health: .idle, recentEvents: []),
+                at: Self.date,
+            )
+            #expect(!model.signInOffered)
+        }
+
+        @Test
+        func `sign-in is not offered on a status that cannot be trusted`() {
+            let model = shell()
+            model.receive(
+                TunnelStatus(phase: .preparing(Self.generation), protection: .unknown, transport: nil, health: .idle, recentEvents: []),
+                at: Self.date,
+            )
+            #expect(!model.signInOffered)
+        }
+
         @Test
         func `failed startup write does not change selection`() async {
             let model = shell(operations: MacShellOperations(saveStartup: { _, _ in throw ServiceError.unsupported }))

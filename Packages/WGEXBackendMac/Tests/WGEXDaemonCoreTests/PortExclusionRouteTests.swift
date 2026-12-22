@@ -95,9 +95,14 @@ private struct PortExclusionRouteTests {
         stack.model.setPrimaryScope(4)
         try stack.model.seed("0.0.0.0", prefix: 1, scope: 0, index: 9, flags: 0x3, gateway: "10.77.0.1")
         try await Self.fullTunnel(stack, ports: ["1911"])
-        await #expect(throws: DaemonFailure.portNotOwned) { try await stack.start() }
+        await #expect(throws: DaemonFailure.foreignRoute) { try await stack.start() }
         let foreign = stack.model.entries.filter { $0.flags & 0x4000 == 0 && Self.key($0) == "0.0.0.0/1@0" }
         #expect(foreign.count == 1 && foreign[0].index == 9 && foreign[0].gatewayAddress == "10.77.0.1")
+        // The failed state names the cause, so the app says "another VPN is active" and not a generic service failure.
+        guard case let .failed(error, _, _) = await stack.controller.status.phase else {
+            Issue.record("the refused start did not publish a failed phase"); return
+        }
+        #expect(error == .anotherVPNActive)
         await stack.controller.cancelBackgroundWork()
     }
 

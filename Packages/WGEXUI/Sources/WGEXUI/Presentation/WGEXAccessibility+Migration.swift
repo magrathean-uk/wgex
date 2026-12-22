@@ -21,6 +21,10 @@ public nonisolated extension WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.migrationCheckAgain", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.migrationDismiss", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.openWireGuard", requiredAtLaunch: false),
+        // The first-connection test while it runs, its Cancel Test, and the note on a failed tunnel page.
+        Entry(screen: .main, id: "wgex.main.firstConnectTest", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.cancelTest", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.failedNote", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.killSwitchOffer", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.killSwitchOfferDone", requiredAtLaunch: false),
         // Rows for an interrupted tunnel save that is still pending, with Retry (shown above the page).

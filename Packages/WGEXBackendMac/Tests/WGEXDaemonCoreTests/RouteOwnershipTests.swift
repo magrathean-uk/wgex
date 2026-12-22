@@ -98,7 +98,7 @@ private struct RouteOwnershipTests {
         #expect(await table.ownedRoutes() == [harness.route])
         let foreign = try RouteMessageCodec.build(.add, route: harness.route, index: 8, sequence: 2, pid: 999)
         try await kernel.seed(RouteMessageCodec.parse(foreign))
-        await #expect(throws: DaemonFailure.portNotOwned) { try await table.reconcile(harness.resources) }
+        await #expect(throws: DaemonFailure.foreignRoute) { try await table.reconcile(harness.resources) }
         try await table.removeRoutes(of: harness.generation)
         #expect(await kernel.requests.filter { $0.type == 2 }.isEmpty)
     }

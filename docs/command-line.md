@@ -87,5 +87,6 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 | 23 | A file could not be read, is too large, or the output file already exists or its folder is missing. |
 | 24 | Import refused: nothing in the file can be added. |
 | 25 | The app could not do it (busy, failed), did not answer in time, or its answer did not match what is saved. |
+| 26 | The service refused to start because another VPN, or the official WireGuard app, seems to be connected (`anotherVPNActive`). The JSON has a fixed `message` and `nextStep`: turn the other VPN off first, then try again. Nothing was changed. `wgex status` shows the same as the `failure` of a failed phase. |
 
 `wgex` with no arguments or an unknown one prints the usage and exits 2.

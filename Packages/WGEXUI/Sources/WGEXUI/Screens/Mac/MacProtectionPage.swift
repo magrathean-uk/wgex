@@ -23,6 +23,7 @@
                     } label: {
                         Text(MacStrings.killSwitch).lineLimit(1)
                         Text(MacStrings.killSwitchNote)
+                        Text(ReconnectingCopy.dnsBlockedWhileReconnecting)
                     }
                     .accessibilityElement(children: .ignore)
                     .wgexAX(.protection, "killSwitch", label: MacStrings.killSwitch)

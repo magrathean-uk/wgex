@@ -98,7 +98,7 @@ private struct Guest6OwnershipFixTests {
         try model.seed("192.0.2.1", scope: 4, index: 4, flags: 0x1004805, gateway: "192.0.2.253")
         _ = try journalCanary(h, model: model, router: "192.0.2.254")
         let table = RouteTable(journal: h.journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 123)
-        await #expect(throws: DaemonFailure.portNotOwned) { try await table.install(h.resources.routes, generation: h.generation) }
+        await #expect(throws: DaemonFailure.foreignRoute) { try await table.install(h.resources.routes, generation: h.generation) }
         #expect(model.canaries.map(\.flags) == [0x1004805])
         #expect(!model.requests.contains { $0.type == RouteOperation.delete.rawValue && $0.index == 4 })
     }

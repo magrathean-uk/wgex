@@ -206,6 +206,8 @@ extension TunnelController {
     private func publishStartFailure(_ failure: any Error, engineFailure: TunnelError?, generation: Generation) async {
         if generation == self.generation {
             let missing = (failure as? DaemonFailure) == .controllerSecretsUnavailable
+            // Another VPN's route is in the way: the failed phase says so, instead of a generic service failure.
+            let otherVPN = (failure as? DaemonFailure)?.kind == .foreignRoute
             if snapshot.protectionNote != .ipv6Unavailable, (failure as? DaemonFailure)?.kind == .pfCanaryFailed {
                 snapshot.protectionNote = .canaryFailed
             }
@@ -224,7 +226,7 @@ extension TunnelController {
             let shown: ProtectionState = missing && !policyBlocksTraffic ? .unprotected : word
             transition(
                 .failed(
-                    engineFailure ?? (missing ? .secretsUnavailable : .backendUnavailable),
+                    engineFailure ?? (missing ? .secretsUnavailable : (otherVPN ? .anotherVPNActive : .backendUnavailable)),
                     blockedByPolicy: shown == .blocked,
                     needsSecrets: missing,
                 ),
