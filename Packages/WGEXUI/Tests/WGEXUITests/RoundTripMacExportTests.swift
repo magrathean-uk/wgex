@@ -217,7 +217,7 @@
         }
 
         @Test
-        func `a mixed archive adds the valid tunnels and lists each one it could not add`() async throws {
+        func `a mixed archive adds the tunnels it can, one to finish among them, and lists each one it could not add`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let entries: [(String, String)] = [
@@ -233,12 +233,13 @@
             rig.app.importURLs([archive])
             let reviews = rig.app.importReviews
             #expect(reviews.count == 6)
-            #expect(reviews.map(\.canImport) == [true, true, true, false, false, true])
-            #expect(!(reviews[3].errors.isEmpty) && !(reviews[4].errors.isEmpty))
+            // "No peers" lacks a server, which is valid: it is added to be finished. Only the broken key is refused.
+            #expect(reviews.map(\.canImport) == [true, true, true, false, true, true])
+            #expect(!reviews[3].errors.isEmpty && reviews[4].needsFinishing)
             await rig.addAll()
-            #expect(rig.app.shell.profiles.count == 4)
-            #expect(Set(rig.app.shell.profiles.map { $0.name.lowercased() }).count == 4)
-            // Two tunnels did not come in, so the archive is not offered for the Trash.
+            #expect(rig.app.shell.profiles.count == 5)
+            #expect(Set(rig.app.shell.profiles.map { $0.name.lowercased() }).count == 5)
+            // One tunnel did not come in, so the archive is not offered for the Trash.
             #expect(rig.app.importSession.trashOffers.isEmpty)
         }
     }

@@ -100,7 +100,7 @@ internal enum CLIImportReader {
         do { parsed = try parseWgQuick(&bytes, name: name.count > limit ? String(name.prefix(limit)) : name) } catch {
             let issues: [ConfigDiagnostic] = switch error {
             case let .diagnostics(list): list
-            case .invalidUTF8: [ConfigDiagnostic(severity: .error, code: .unknownKey, message: "This file is not valid UTF-8 text.")]
+            case .invalidUTF8: [ConfigDiagnostic(severity: .error, code: .unknownKey, message: UserStrings.notUTF8Text)]
             }
             return CLIImportItem(
                 source: source, name: name, outcome: .blocked, errors: issues.filter { $0.severity == .error },
@@ -113,7 +113,7 @@ internal enum CLIImportReader {
         // As the review does: an IPv4-only full tunnel defaults to blocking IPv6 outside the tunnel.
         if profile.validate().contains(where: { $0.code == .ipv6PolicyRequired }) { profile.protection.ipv6Policy = .blockOutside }
         let evaluation = ImportRules.evaluate(
-            profile: profile, name: name, sourceDiagnostics: diagnostics, existing: existing, replacing: nil,
+            profile: profile, name: name, sourceDiagnostics: diagnostics, existing: existing, replacing: nil, admitsDrafts: true,
         )
         let errors = evaluation.diagnostics.filter { $0.severity == .error }
         let warnings = evaluation.diagnostics.filter { $0.severity == .warning }

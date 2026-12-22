@@ -83,9 +83,11 @@
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
-            let directory = root.appendingPathComponent("folder.conf", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            model.importURLs([directory])
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let locked = root.appendingPathComponent("locked.conf")
+            try Data([35]).write(to: locked)
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+            model.importURLs([locked])
             #expect(model.importSession.skipped.map(\.reason) == [ImportCopy.unreadable])
             #expect(model.importing)
         }

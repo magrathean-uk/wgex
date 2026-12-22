@@ -10,15 +10,47 @@ public extension TunnelProfile {
     }
 
     /// The checks a saved document must pass where a tunnel may still lack an address or a server (DEC-088): `validate()`
-    /// without `noAddresses` and `noPeers`. Activation still needs `validate()` to pass.
+    /// without `noAddresses`, `noPeers` and `noAllowedIPs` (the three things `isComplete` asks for). Activation still needs
+    /// `validate()` to pass.
     func storageDiagnostics(carrierActive: Bool = false, publicKeysInUse: Set<PublicKey> = []) -> [ConfigDiagnostic] {
         validate(carrierActive: carrierActive, publicKeysInUse: publicKeysInUse)
-            .filter { $0.code != .noAddresses && $0.code != .noPeers }
+            .filter { $0.code != .noAddresses && $0.code != .noPeers && $0.code != .noAllowedIPs }
     }
 
-    /// Whether the tunnel has at least one address and one peer, the minimum it needs before it can be activated.
+    /// What a valid but unfinished file still needs, as warnings with plain words, for the import review and `wgex import`.
+    /// A missing address or server may be stored as a draft (`storageDiagnostics()`) and only blocks activation. A server
+    /// without AllowedIPs is storable on every platform; it is only worth a word, because nothing would use it.
+    /// `draftsAllowed` is false where the document must be complete to be saved (iOS, tvOS, or replacing a complete tunnel):
+    /// there the missing address or server stays an error from `validate()`.
+    func unfinishedWarnings(draftsAllowed: Bool) -> [ConfigDiagnostic] {
+        var notes: [ConfigDiagnostic] = []
+        if draftsAllowed, interface.addresses.isEmpty {
+            notes.append(ConfigDiagnostic(severity: .warning, code: .noAddresses, message: ImportMessages.needsAddress))
+        }
+        if draftsAllowed, peers.isEmpty {
+            notes.append(ConfigDiagnostic(severity: .warning, code: .noPeers, message: ImportMessages.needsServer))
+        }
+        if hasRoutes {
+            // The tunnel can run; a peer that routes nothing is only worth a word.
+            if peers.contains(where: \.allowedIPs.isEmpty) {
+                notes.append(ConfigDiagnostic(severity: .warning, code: .noAllowedIPs, message: ImportMessages.peerRoutesNothing))
+            }
+        } else if draftsAllowed, !peers.isEmpty {
+            notes.append(ConfigDiagnostic(severity: .warning, code: .noAllowedIPs, message: ImportMessages.needsAllowedIPs))
+        }
+        return notes
+    }
+
+    /// Whether at least one peer has an `AllowedIPs` range, so something would be sent through the tunnel.
+    var hasRoutes: Bool {
+        peers.contains { !$0.allowedIPs.isEmpty }
+    }
+
+    /// The one completeness rule: at least one address, and a peer with at least one `AllowedIPs` range. Anything less cannot
+    /// run: it is not activated, armed, started at boot, registered with the daemon or counted as migrated. Every activation path
+    /// asks this.
     var isComplete: Bool {
-        !interface.addresses.isEmpty && !peers.isEmpty
+        !interface.addresses.isEmpty && hasRoutes
     }
 }
 
@@ -81,6 +113,8 @@ private struct ProfileValidator {
         }
         if profile.peers.isEmpty {
             issue(.noPeers)
+        } else if !profile.hasRoutes {
+            issue(.noAllowedIPs)
         }
         if profile.peers.count > 1024 || profile.interface.dns.count + profile.interface.searchDomains.count > 64 || routes.count > 4096 {
             issue(.limitExceeded)

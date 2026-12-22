@@ -29,6 +29,8 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             "::1",
             "::ffff:192.0.2.1",
             "2001:db8::1/64",
+            // wg-quick accepts a wholly empty value: it adds nothing (the tunnel is then unfinished, see ImportOddFilesTests).
+            "",
         ]
         let invalid = [
             "10.1",
@@ -45,7 +47,6 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             "::/256",
             "01.2.3.4/32",
             "1.2.3.4/32/1",
-            "",
         ]
         return ["Address", "AllowedIPs"].flatMap { field in
             valid.map { ParserVector(field: field, value: $0, code: nil) } + invalid.map { ParserVector(

@@ -112,6 +112,8 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .importReview, id: "wgex.importReview.progress", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.keepFile", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.moveToTrash", requiredAtLaunch: false),
+        Entry(screen: .importReview, id: "wgex.importReview.trashRow", requiredAtLaunch: false),
+        Entry(screen: .importReview, id: "wgex.importReview.finishFirst", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.totals", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.destination", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.peers", requiredAtLaunch: false),

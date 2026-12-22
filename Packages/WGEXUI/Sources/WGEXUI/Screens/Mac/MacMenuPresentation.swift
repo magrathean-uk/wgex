@@ -136,7 +136,7 @@
                     enabled: !model.hostGuarded && !incomplete && (isOwner || isDestination
                         ? (available || model.pendingAction == .connecting(profile.id)) : (!unknown && available)),
                     checked: ticked,
-                    help: incomplete ? MacStrings.activationNeedsAddressAndServer
+                    help: incomplete ? model.activationBlocker(profile) ?? MacStrings.activationNeedsAddressAndServer
                         : name == profile.name ? effectHelp : profile.name + "\n" + effectHelp,
                 ))
                 if incomplete {

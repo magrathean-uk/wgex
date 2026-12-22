@@ -7,7 +7,7 @@ public struct ConfigDiagnostic: Sendable, Hashable, Codable {
         case unknownKey, ignoredHook, amneziaField, duplicateKey, duplicatePeer, invalidCIDR
         case invalidKey, invalidEndpoint, invalidPort, invalidMTU, limitExceeded, controlCharacter, dnsOutsideAllowedIPs
         case noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier
-        case exclusionPortEphemeral, missingDNS
+        case exclusionPortEphemeral, missingDNS, noAllowedIPs
     }
 
     /// A non-standard WireGuard variant that is refused.

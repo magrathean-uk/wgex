@@ -33,6 +33,8 @@
         public internal(set) var importSession = ImportSession()
         /// Moves one file to the Trash, never deletes it. A test seam; only ever called after the user's click.
         @ObservationIgnored internal var trashItem: (URL) throws -> Void = MacAppModel.moveToTrash
+        /// Test seam: runs once a chosen folder has been listed and before any of its files is read.
+        @ObservationIgnored internal var folderListed: (() -> Void)?
         /// Create Empty Tunnel was chosen in the Add sheet; the editor opens once that sheet has gone.
         public internal(set) var pendingEmptyTunnel = false
         /// Files opened while a result sheet awaited its Keep or Move to Trash choice; read after that sheet has gone.

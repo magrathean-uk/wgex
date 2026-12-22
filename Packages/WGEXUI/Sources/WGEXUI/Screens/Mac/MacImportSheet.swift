@@ -18,6 +18,8 @@
         internal let errorMessage: String?
         internal let session: ImportSession
         internal let moveToTrash: () -> Void
+        /// A row's checkbox on the answer screen: the file's id and whether it moves.
+        internal let setTrashSelected: (UUID, Bool) -> Void
         internal let keepFiles: () -> Void
         /// Files opened while the answer screen is showing; they are read after the person has chosen.
         internal let waitingFiles: Int
@@ -42,6 +44,7 @@
             errorMessage: String? = nil,
             session: ImportSession = ImportSession(),
             moveToTrash: @escaping () -> Void = {},
+            setTrashSelected: @escaping (UUID, Bool) -> Void = { _, _ in },
             keepFiles: @escaping () -> Void = {},
             waitingFiles: Int = 0,
             confirm: @escaping (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void = { _, _, _, _ in },
@@ -53,7 +56,7 @@
             self.chooseFile = chooseFile; self.paste = paste; self.createEmpty = createEmpty; self.cancel = cancel
             self.dropProfiles = dropProfiles; self.saving = saving; self.errorMessage = errorMessage
             self.session = session; self.moveToTrash = moveToTrash; self.keepFiles = keepFiles
-            self.waitingFiles = waitingFiles
+            self.setTrashSelected = setTrashSelected; self.waitingFiles = waitingFiles
             self.confirm = confirm; self.confirmAll = confirmAll
         }
 
@@ -241,16 +244,18 @@
         }
 
         /// `addOnly` is setup's migration import: the only way to finish is the plain save, which never connects.
-        public static func actions(for review: ImportReviewModel, addOnly: Bool = false) -> Actions {
+        /// A tunnel that still needs an address, a server or AllowedIPs is only ever added, never activated from the review.
+        public static func actions(for review: ImportReviewModel, addOnly addOnlyRequested: Bool = false) -> Actions {
+            let addOnly = addOnlyRequested || review.needsFinishing
             guard let name = review.replacementName else {
                 if addOnly { return Actions(plain: nil, primary: MacStrings.add, activates: false) }
                 return Actions(plain: MacStrings.add, primary: MacStrings.addAndActivate, activates: true)
             }
-            // Setup's import offers Replace only, even for a running tunnel: no "Replace and Restart" during the migration.
-            if addOnly { return Actions(plain: nil, primary: MacStrings.replaceAction(name), activates: false) }
-            if review.replacementRestartsTunnel {
+            // Whenever a restart will happen the button says so. Only setup's import offers plain Replace for a running tunnel.
+            if review.replacementRestartsTunnel, !addOnlyRequested {
                 return Actions(plain: nil, primary: MacStrings.replaceAndRestartAction(name), activates: false)
             }
+            if addOnly { return Actions(plain: nil, primary: MacStrings.replaceAction(name), activates: false) }
             return Actions(
                 plain: MacStrings.replaceAction(name), primary: MacStrings.replaceAndActivateAction(name), activates: true,
             )

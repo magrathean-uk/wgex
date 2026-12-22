@@ -7,6 +7,9 @@ public struct ImportEvaluation: Sendable, Equatable {
     public var candidate: UUID?
     /// The candidate, when the caller chose to replace it.
     public var target: UUID?
+    /// The file is unfinished (`TunnelProfile.isComplete`) and the candidate is a complete tunnel: it can only be added as a
+    /// new tunnel, never replace it.
+    public var replacementRefusedUnfinished: Bool
     public var duplicates: [Duplicate]
     public var diagnostics: [ConfigDiagnostic]
     /// Errors that remain when the editable name is replaced with a valid one.
@@ -23,9 +26,12 @@ public struct ImportEvaluation: Sendable, Equatable {
 /// The import review rules, shared by the app's review sheet and `wgex import`, so both say the same thing about a file.
 public enum ImportRules {
     /// One pass over a reviewed configuration. `profile` carries the name and IPv6 choice the review currently holds.
+    /// `admitsDrafts` is true where a tunnel may be stored without an address or a server (the Mac, `wgex import`): those
+    /// files are then offered with a warning instead of refused. It does not apply to replacing a complete tunnel, which
+    /// cannot be saved back to an unfinished one (`MacProfileRepository`).
     public static func evaluate(
         profile current: TunnelProfile, name: String, sourceDiagnostics: [ConfigDiagnostic],
-        existing: [TunnelProfile], replacing: UUID?,
+        existing: [TunnelProfile], replacing: UUID?, admitsDrafts: Bool = false,
     ) -> ImportEvaluation {
         let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let key = current.interface.publicKey
@@ -33,25 +39,37 @@ public enum ImportRules {
             $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(wanted) == .orderedSame
                 || $0.interface.publicKey == key
         }?.id
-        let target = replacing != nil && replacing == candidate ? replacing : nil
+        // An unfinished file never replaces a complete tunnel: it could not be saved back to one, and a running one would restart
+        // with nothing to route.
+        let refused = !current.isComplete && existing.first(where: { $0.id == candidate })?.isComplete == true
+        let target = replacing != nil && replacing == candidate && !refused ? replacing : nil
         let duplicates = existing.compactMap { other -> ImportEvaluation.Duplicate? in
             let sameName = other.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(wanted) == .orderedSame
             let sameKey = other.id != target && other.interface.publicKey == key
             return sameName || sameKey ? ImportEvaluation.Duplicate(id: other.id, sameName: sameName, samePublicKey: sameKey) : nil
         }
-        // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation.
+        // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation, and so are the
+        // parser's findings about what is missing: they are recomputed for what this platform may store.
         let inUse = Set(existing.filter { $0.id != target }.map(\.interface.publicKey))
-        let carried = sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired }
+        let drafts = admitsDrafts && existing.first(where: { $0.id == target })?.isComplete != true
+        let recomputed: Set<ConfigDiagnostic.Code> = [.ipv6PolicyRequired, .noAllowedIPs]
+        let carried = sourceDiagnostics.filter { issue in
+            !recomputed.contains(issue.code) && !(drafts && (issue.code == .noAddresses || issue.code == .noPeers))
+        }
+        func review(_ profile: TunnelProfile) -> [ConfigDiagnostic] {
+            (drafts ? profile.storageDiagnostics(publicKeysInUse: inUse) : profile.validate(publicKeysInUse: inUse))
+                + profile.unfinishedWarnings(draftsAllowed: drafts)
+        }
         var seen = Set<ConfigDiagnostic>()
-        let diagnostics = (carried + current.validate(publicKeysInUse: inUse)).filter { seen.insert($0).inserted }
+        let diagnostics = (carried + review(current)).filter { seen.insert($0).inserted }
         var renamed = current
         renamed.name = "Review"
-        let sourceErrors = (carried + renamed.validate(publicKeysInUse: inUse)).filter { $0.severity == .error }
+        let sourceErrors = (carried + review(renamed)).filter { $0.severity == .error }
         let baseline = Set(TunnelProfile(name: "Review").validate())
         let nameHasError = TunnelProfile(name: name).validate().contains { $0.severity == .error && !baseline.contains($0) }
         return ImportEvaluation(
-            candidate: candidate, target: target, duplicates: duplicates, diagnostics: diagnostics,
+            candidate: candidate, target: target, replacementRefusedUnfinished: refused, duplicates: duplicates, diagnostics: diagnostics,
             sourceErrors: sourceErrors, nameHasError: nameHasError,
         )
     }

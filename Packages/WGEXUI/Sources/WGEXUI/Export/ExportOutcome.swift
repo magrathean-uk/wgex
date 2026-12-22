@@ -64,6 +64,8 @@ public nonisolated enum ExportCopy {
     public static let qrNote =
         "Draws this one tunnel, with its private key, as a code on this screen. It is cleared when you close this window."
 
+    /// A tunnel that cannot run yet (no address, server or AllowedIPs range): its file is a draft, and no QR code is drawn for it.
+    public static let unfinished = "A tunnel that is not finished cannot connect yet, so its file is a draft, and no QR code is offered for it."
     public static let originalLinesOmitted = "Comments and unsupported lines from the original file are not included."
 
     /// Lines the file keeps from the original that the tunnel does not use, so what is exported is not only what WGEX shows.

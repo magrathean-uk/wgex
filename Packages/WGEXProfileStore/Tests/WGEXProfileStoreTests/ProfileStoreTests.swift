@@ -209,6 +209,25 @@ private struct ProfileStoreTests {
         #expect(try await ProfileStore(container: directory, admitsIncomplete: true).list().isEmpty)
     }
 
+    /// A tunnel saved by an earlier version, whose servers have no AllowedIPs range, still loads without the opt-in: it
+    /// cannot run (`validate()` refuses it), but it can be listed, finished or deleted.
+    @Test
+    func `a document whose servers route nothing still loads`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var profile = try ProfileQuarantineTests.fixture(name: "No routes")
+        for index in profile.peers.indices {
+            profile.peers[index].allowedIPs = []
+        }
+        #expect(!profile.peers.isEmpty && !profile.isComplete)
+        #expect(profile.validate().contains { $0.code == .noAllowedIPs && $0.severity == .error })
+        try await ProfileStore(container: directory).save(profile)
+        let strict = ProfileStore(container: directory)
+        #expect(try await strict.list() == [profile])
+        #expect(await strict.takeQuarantinedProfiles().isEmpty)
+        #expect(try await strict.load(profile.id) == profile)
+    }
+
     private static func temporaryDirectory() throws -> URL {
         let root = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
             ?? FileManager.default.temporaryDirectory

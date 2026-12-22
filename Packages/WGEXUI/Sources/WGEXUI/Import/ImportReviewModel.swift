@@ -33,6 +33,9 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     public var ipv6Policy: IPv6Policy { didSet { cached = nil } }
     /// Whether the source needs an explicit IPv6 policy because its interface is IPv4-only with full IPv4 routes.
     public let showsIPv6PolicyChoice: Bool
+    /// Where a tunnel may be stored without an address or a server (the Mac), a file that lacks one is offered with a warning and
+    /// finished in the editor; elsewhere it is refused. The owner sets it before the review is shown.
+    public var admitsDrafts = false { didSet { cached = nil } }
     /// "Convert" was chosen: ``profile`` has the convertible hook lines replaced by native settings.
     public var convertsHooks = false { didSet { cached = nil } }
     /// Mac only: the user chose "Run anyway". The owner acts on it after the tunnel is saved, because consent is pinned to the
@@ -103,6 +106,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     private struct Evaluation {
         var candidate: UUID?
         var target: UUID?
+        var replacementRefusedUnfinished: Bool
         var duplicates: [ImportDuplicate]
         var diagnostics: [ConfigDiagnostic]
         var sourceErrors: [ConfigDiagnostic]
@@ -120,16 +124,19 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         evaluationCount += 1
         guard parsed != nil else {
             let result = Evaluation(
-                candidate: nil, target: nil, duplicates: [], diagnostics: sourceDiagnostics,
+                candidate: nil, target: nil, replacementRefusedUnfinished: false, duplicates: [],
+                diagnostics: sourceDiagnostics,
                 sourceErrors: sourceDiagnostics.filter { $0.severity == .error }, nameHasError: false,
             )
             cached = result; return result
         }
         let shared = ImportRules.evaluate(
             profile: profile, name: name, sourceDiagnostics: sourceDiagnostics, existing: existing, replacing: replacing,
+            admitsDrafts: admitsDrafts,
         )
         let result = Evaluation(
             candidate: shared.candidate, target: shared.target,
+            replacementRefusedUnfinished: shared.replacementRefusedUnfinished,
             duplicates: shared.duplicates.map { ImportDuplicate(id: $0.id, sameName: $0.sameName, samePublicKey: $0.samePublicKey) },
             diagnostics: shared.diagnostics, sourceErrors: shared.sourceErrors, nameHasError: shared.nameHasError,
         )
@@ -162,7 +169,13 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     /// incoming tunnel, editing it, or losing the tunnel from the list so another one (or none) matches ends the
     /// decision, and Replace must be chosen again.
     public var replacementTarget: UUID? {
-        evaluation.target
+        replacementRefusedUnfinished ? nil : evaluation.target
+    }
+
+    /// The file is unfinished and the tunnel it matches is complete or running: Replace is not offered, only Add as a new
+    /// tunnel ("Finish it in the editor first"). A tunnel that is running is always complete; both are checked.
+    public var replacementRefusedUnfinished: Bool {
+        evaluation.replacementRefusedUnfinished || needsFinishing && (replacementCandidate.map(isRunning) ?? false)
     }
 
     public var isReplacing: Bool {
@@ -213,6 +226,12 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
 
     public var warnings: [ConfigDiagnostic] {
         diagnostics.filter { $0.severity == .warning }
+    }
+
+    /// The tunnel will be added but cannot run yet (no address, no server, or no AllowedIPs range on any server: the one rule
+    /// `TunnelProfile.isComplete`): it is never connected from the review, and the editor finishes it.
+    public var needsFinishing: Bool {
+        parsed != nil && !profile.isComplete
     }
 
     public var canImport: Bool {

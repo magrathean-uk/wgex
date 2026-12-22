@@ -17,8 +17,17 @@ public func parseWgQuick(
     do {
         var result: ParsedConfiguration?
         try bytes.withUnsafeBytes { raw in
-            var parser = WgQuickParser(raw: raw, limits: limits)
-            result = try parser.parse(name: name)
+            // UTF-16 with a byte-order mark is read as the UTF-8 text it stands for; the copy is wiped when parsing ends.
+            if var converted = try ConfigurationUTF16.utf8(from: raw) {
+                defer { wipeConfigurationInput(&converted) }
+                try converted.withUnsafeBytes { text in
+                    var parser = WgQuickParser(raw: text, limits: limits)
+                    result = try parser.parse(name: name)
+                }
+            } else {
+                var parser = WgQuickParser(raw: raw, limits: limits)
+                result = try parser.parse(name: name)
+            }
         }
         guard let parsed = consume result else { throw ConfigParseError.invalidUTF8 }
         return parsed
@@ -351,8 +360,10 @@ private extension WgQuickParser {
         return number
     }
 
+    /// `Address` and `AllowedIPs` values. A value that is wholly empty (`AllowedIPs =`) is a valid wg-quick line that adds nothing.
     private func ranges(_ field: Field) throws -> [IPAddressRange] {
-        try items(field).map {
+        if field.range.isEmpty { return [] }
+        return try items(field).map {
             do { return try IPAddressRange($0) } catch { throw failure(.invalidCIDR, line: field.line) }
         }
     }

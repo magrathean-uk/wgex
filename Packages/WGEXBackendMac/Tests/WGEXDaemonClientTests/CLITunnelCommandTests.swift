@@ -259,4 +259,34 @@ private struct CLITunnelCommandTests {
         #expect(await core.run(["import", "a.conf", "b.conf"]).exitCode == 2)
         await client.disconnect()
     }
+
+    @Test
+    func `import offers an unfinished file as ready with a warning and reads UTF-16 with a mark`() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (_, _, _, client) = clientFixture()
+        let app = AppDouble()
+        let core = cli(tunnels: [], app: app, client: client)
+
+        // No Address: valid, so it is ready (the app adds it as a tunnel to finish) and the warning says what is missing.
+        let draft = folder.appendingPathComponent("Draft.conf")
+        try Data(Sample.conf().replacingOccurrences(of: "Address = 10.0.0.2/32\n", with: "").utf8).write(to: draft)
+        let unfinished = await core.run(["import", draft.path, "--dry-run"])
+        #expect(unfinished.exitCode == 0 && unfinished.output.contains("ready: \"Draft\""))
+        #expect(unfinished.output.contains("warning: Needs an address before it can connect."))
+
+        // What a PowerShell redirect writes: UTF-16 little-endian with a byte-order mark.
+        let wide = folder.appendingPathComponent("Wide.conf")
+        try (Data([0xFF, 0xFE]) + #require(Sample.conf().data(using: .utf16LittleEndian))).write(to: wide)
+        let read = await core.run(["import", wide.path, "--dry-run"])
+        #expect(read.exitCode == 0 && read.output.contains("ready: \"Wide\""))
+
+        // Without a mark it is refused, and the message says what to do.
+        let unmarked = folder.appendingPathComponent("Plain.conf")
+        try #require(Sample.conf().data(using: .utf16LittleEndian)).write(to: unmarked)
+        let refused = await core.run(["import", unmarked.path])
+        #expect(refused.exitCode == 24 && refused.output.contains("This file is not UTF-8 text"))
+        #expect(app.opened.isEmpty)
+        await client.disconnect()
+    }
 }

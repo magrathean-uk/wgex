@@ -73,6 +73,18 @@ private struct IOSImportTests {
         #expect(model.profiles.map(\.name) == ["Home office"])
     }
 
+    @Test(arguments: [true, false])
+    func `a single conf file saved as UTF-16 with a byte-order mark is reviewed like one inside a zip`(littleEndian: Bool) throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let units = try Array(IOSImportFixtures.fixture().text.utf16)
+        let body = units.flatMap { littleEndian ? [UInt8($0 & 0xFF), UInt8($0 >> 8)] : [UInt8($0 >> 8), UInt8($0 & 0xFF)] }
+        let bytes: [UInt8] = (littleEndian ? [0xFF, 0xFE] : [0xFE, 0xFF]) + body
+        model.importFile(Data(bytes), name: "Office", isArchive: false)
+        #expect(model.review?.name == "Office" && model.review?.canImport == true)
+        #expect(model.operationMessage == nil)
+    }
+
     @Test
     func `a picked file URL is read with its extension and refused when unreadable`() throws {
         let model = makeModel()
