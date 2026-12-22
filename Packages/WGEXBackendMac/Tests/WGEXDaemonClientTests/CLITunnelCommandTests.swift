@@ -261,6 +261,22 @@ private struct CLITunnelCommandTests {
     }
 
     @Test
+    func `import names the exclusions a file carries in a comment`() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (_, _, _, client) = clientFixture()
+        let file = folder.appendingPathComponent("Office.conf")
+        let text = Sample.conf().replacingOccurrences(
+            of: "[Interface]\n", with: "[Interface]\n# WGEX-Exclude = 198.51.100.0/24, files.example\n",
+        )
+        try Data(text.utf8).write(to: file)
+        let result = await cli(tunnels: [], client: client).run(["import", file.path, "--dry-run"])
+        #expect(result.exitCode == 0)
+        #expect(result.output.contains(": Exclusions: 198.51.100.0/24, files.example."))
+        await client.disconnect()
+    }
+
+    @Test
     func `import offers an unfinished file as ready with a warning and reads UTF-16 with a mark`() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }

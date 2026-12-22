@@ -8,7 +8,7 @@ public struct ConfigDiagnostic: Sendable, Hashable, Codable {
         case invalidKey, invalidEndpoint, invalidPort, invalidMTU, limitExceeded, controlCharacter, dnsOutsideAllowedIPs
         case noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier
         case exclusionPortEphemeral, missingDNS, noAllowedIPs
-        case unusualMTU, adjustedMTU, ipv6BlockedIPv4Only, unreadableComment, notUTF8Text
+        case unusualMTU, adjustedMTU, ipv6BlockedIPv4Only, unreadableComment, notUTF8Text, exclusionsInComment
     }
 
     /// A non-standard WireGuard variant that is refused.
@@ -60,22 +60,25 @@ public struct ParseLimits: Sendable, Hashable {
     public let maximumPeers: Int
     public let maximumAllowedIPs: Int
     public let maximumDNS: Int
+    public let maximumAddresses: Int
     public let maximumNameCharacters: Int
 
     public init() {
         maximumBytes = 256 * 1024; maximumLines = 4096; maximumPeers = 1024
-        maximumAllowedIPs = 4096; maximumDNS = 64; maximumNameCharacters = 128
+        maximumAllowedIPs = 4096; maximumDNS = 64; maximumAddresses = 256; maximumNameCharacters = 128
     }
 
     public init(
         maximumBytes: Int, maximumLines: Int, maximumPeers: Int, maximumAllowedIPs: Int,
-        maximumDNS: Int, maximumNameCharacters: Int,
+        maximumDNS: Int, maximumNameCharacters: Int, maximumAddresses: Int = 256,
     ) throws(ConfigurationError) {
         guard (1 ... 256 * 1024).contains(maximumBytes), (1 ... 4096).contains(maximumLines),
               (1 ... 1024).contains(maximumPeers), (1 ... 4096).contains(maximumAllowedIPs),
-              (1 ... 64).contains(maximumDNS), (1 ... 128).contains(maximumNameCharacters)
+              (1 ... 64).contains(maximumDNS), (1 ... 128).contains(maximumNameCharacters),
+              (1 ... 256).contains(maximumAddresses)
         else { throw .invalidLimits }
         self.maximumBytes = maximumBytes; self.maximumLines = maximumLines; self.maximumPeers = maximumPeers
         self.maximumAllowedIPs = maximumAllowedIPs; self.maximumDNS = maximumDNS; self.maximumNameCharacters = maximumNameCharacters
+        self.maximumAddresses = maximumAddresses
     }
 }

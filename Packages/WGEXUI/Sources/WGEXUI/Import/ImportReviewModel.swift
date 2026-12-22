@@ -94,6 +94,12 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         return profile
     }
 
+    /// Why Convert left a line that adds a route.
+    private var hookNotes: [ConfigDiagnostic] {
+        guard convertsHooks, let parsed else { return [] }
+        return parsed.value.profile.convertingHooks().notes
+    }
+
     /// The hook lines that remain after the user's choices, shown verbatim in the review.
     public var hooks: [HookLine] {
         profile.hooks
@@ -121,6 +127,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         let existing = existingProfiles
         let replacing = replacingID
         _ = ipv6Policy
+        _ = convertsHooks
         if let cached { return cached }
         evaluationCount += 1
         guard parsed != nil else {
@@ -132,8 +139,8 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
             cached = result; return result
         }
         let shared = ImportRules.evaluate(
-            profile: profile, name: name, sourceDiagnostics: sourceDiagnostics, existing: existing, replacing: replacing,
-            admitsDrafts: admitsDrafts,
+            profile: profile, name: name, sourceDiagnostics: sourceDiagnostics + hookNotes, existing: existing,
+            replacing: replacing, admitsDrafts: admitsDrafts,
         )
         let result = Evaluation(
             candidate: shared.candidate, target: shared.target,

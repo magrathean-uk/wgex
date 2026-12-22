@@ -49,6 +49,14 @@ private struct WgQuickLimitsTests {
         try check(&bytes, rejected: count > 64)
     }
 
+    @Test(arguments: [256, 257])
+    func `interface address cap counts every Address line`(count: Int) throws {
+        // The fixture has one address of its own.
+        let list = Array(repeating: "10.77.0.3/32", count: count - 1).joined(separator: ",")
+        var bytes = try Array(CodecFixtures.minimal(interface: "Address=\(list)").utf8)
+        try check(&bytes, rejected: count > 256)
+    }
+
     @Test(arguments: [1, 128, 129])
     func `profile name cap is applied by named overload`(count: Int) throws {
         var bytes = try Array(CodecFixtures.minimal().utf8)

@@ -39,6 +39,7 @@ private struct EditorModelTests {
             (.keepaliveClampedByCarrier, [.peers, .transport]), (.exclusionPortEphemeral, [.exclusions]),
             (.missingDNS, [.dns]), (.noAllowedIPs, [.peers]), (.unusualMTU, [.mtu]), (.adjustedMTU, [.mtu]),
             (.ipv6BlockedIPv4Only, [.ipv6Policy]), (.unreadableComment, [.summary]), (.notUTF8Text, [.summary]),
+            (.exclusionsInComment, [.exclusions]),
         ]
         #expect(Set(mappings.map(\.0)) == Set(ConfigDiagnostic.Code.allCases))
         for (code, fields) in mappings {
@@ -112,6 +113,23 @@ private struct EditorModelTests {
             try PrivateKey(bytes: SecretBytes(copying: raw)).publicKey()
         }
         #expect(derived == model.publicKey)
+    }
+
+    @Test
+    func `text that is not a key changes nothing, and a key with spaces around it is taken`() throws {
+        let model = try editor()
+        let id = try #require(model.draft.peers.first?.id)
+        let original = model.privateKeyForField()
+        let presharedKey = model.presharedKeyForField(peerID: id)
+        #expect(!ProfileEditorModel.commitKeyText("not a key", using: { try model.setPrivateKey($0) }))
+        #expect(!ProfileEditorModel.commitKeyText("not a key", using: { try model.setPresharedKey($0, peerID: id) }))
+        #expect(model.canSave && model.canEditAsText && !model.isDirty)
+        #expect(model.privateKeyForField() == original && model.presharedKeyForField(peerID: id) == presharedKey)
+        let other = ProfileEditorModel()
+        other.generateKeypair()
+        let replacement = try #require(other.privateKeyForField())
+        #expect(ProfileEditorModel.commitKeyText(" \(replacement) \n", using: { try model.setPrivateKey($0) }))
+        #expect(model.privateKeyForField() == replacement && model.canSave)
     }
 
     @Test

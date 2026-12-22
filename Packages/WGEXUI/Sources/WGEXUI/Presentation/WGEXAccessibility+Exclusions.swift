@@ -8,6 +8,8 @@ public nonisolated extension WGEXAccessibility {
         // Tunnel page: the unresolved host names warning (live) and the list sheet's rows.
         Entry(screen: .main, id: "wgex.main.exclusionWarning", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.exclusion", requiredAtLaunch: false),
+        // Import review: what the file sends outside the tunnel.
+        Entry(screen: .importReview, id: "wgex.importReview.exclusions", requiredAtLaunch: false),
         // Edit sheet: the list, the add field and its inline problem, Add and Remove.
         Entry(screen: .editor, id: "wgex.editor.exclusion", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.exclusionInput", requiredAtLaunch: false),

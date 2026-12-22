@@ -52,6 +52,27 @@ private struct ImportDiagnosticsTests {
         #expect(exported.contains("Table = off"))
     }
 
+    @Test(arguments: [("Table = off\nTable = 1234", false), ("Table = 1234\nTable = off", true)])
+    func `the last Table line counts`(lines: String, noRoutes: Bool) throws {
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: lines).utf8))
+        #expect(parsed.profile.interface.installsNoRoutes == noRoutes)
+        #expect(parsed.diagnostics.filter { $0.code == .unsupportedSetting }.count == 1)
+    }
+
+    @Test
+    func `exclusions in a comment are a warning with the line and every entry`() throws {
+        let lines = "# WGEX-Exclude = 192.0.2.0/24, files.example\n# WGEX-Exclude = 192.0.2.0/24\n# WGEX-Exclude = 8080/tcp"
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: lines).utf8))
+        let warnings = parsed.diagnostics.filter { $0.code == .exclusionsInComment }
+        // The second line adds nothing new.
+        #expect(warnings.map(\.line) == [4, 6])
+        #expect(warnings.allSatisfy { $0.severity == .warning })
+        #expect(warnings.first?.message.hasPrefix("Exclusions: 192.0.2.0/24, files.example.") == true)
+        #expect(warnings.last?.message.contains("8080/tcp") == true)
+        let plain = try parseWgQuick(Array(CodecFixtures.minimal(interface: "# WGEX-Exclude =").utf8))
+        #expect(!plain.diagnostics.contains { $0.code == .exclusionsInComment })
+    }
+
     @Test(arguments: ["amnezia-fields-rejected", "amnezia-i-fields-rejected"])
     func `amnezia fixtures name the variant`(name: String) throws {
         var bytes = try CodecFixtures.conf(name)

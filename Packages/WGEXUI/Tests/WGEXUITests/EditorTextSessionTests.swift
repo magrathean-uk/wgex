@@ -123,6 +123,22 @@ private struct EditorTextSessionTests {
         #expect(MacStrings.textHooksNote.contains("Run anyway"))
     }
 
+    @Test func `adding and removing Table off in the text changes the tunnel`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.text = session.text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nTable = off\n")
+        let added = session.returnToForm(model)
+        #expect(added && model.isDirty)
+        #expect(try model.validatedProfile().interface.installsNoRoutes)
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.contains("Table = off\n"))
+        session.text = session.text.replacingOccurrences(of: "Table = off\n", with: "")
+        let removed = session.returnToForm(model)
+        #expect(removed)
+        #expect(try !model.validatedProfile().interface.installsNoRoutes)
+    }
+
     @Test func `text that does not parse lists the same problems as the Mac, with line numbers`() throws {
         let model = try editor()
         let key = model.privateKeyForField()

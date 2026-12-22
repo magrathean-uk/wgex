@@ -9,6 +9,7 @@ private struct HookClassifierTests {
         let category: HookCategory
         let proposals: [NativeSettingProposal]
         var tool: String?
+        var phase = HookPhase.postUp
     }
 
     static let vectors: [Vector] = [
@@ -32,8 +33,15 @@ private struct HookClassifierTests {
             category: .convertible,
             proposals: [.dnsServers(["10.77.0.1"]), .route("10.88.0.0/16")],
         ),
-        Vector(text: "resolvconf -d %i", category: .convertible, proposals: []),
-        Vector(text: "ip route del 10.88.0.0/16 dev %i", category: .convertible, proposals: []),
+        Vector(text: "resolvconf -d %i", category: .convertible, proposals: [], phase: .postDown),
+        Vector(text: "ip route del 10.88.0.0/16 dev %i", category: .convertible, proposals: [], phase: .preDown),
+        // When the tunnel stops, a line that sets DNS or a route puts back what was there: nothing for the tunnel to keep.
+        Vector(text: "networksetup -setdnsservers Wi-Fi 192.168.1.1", category: .convertible, proposals: [], phase: .postDown),
+        Vector(text: "ip route add 10.88.0.0/16 dev %i", category: .convertible, proposals: [], phase: .preDown),
+        // When it starts, a deletion narrows what the tunnel carries, and no setting replaces that.
+        Vector(text: "ip route del 10.88.0.0/16 dev %i", category: .linuxOnly, proposals: [], tool: "ip"),
+        Vector(text: "route delete -net 10.88.0.0/16", category: .notConvertible, proposals: [], phase: .preUp),
+        Vector(text: "networksetup -setdnsservers Wi-Fi empty", category: .notConvertible, proposals: []),
         Vector(text: "iptables -A FORWARD -i %i -j ACCEPT", category: .linuxOnly, proposals: [], tool: "iptables"),
         Vector(text: "ip6tables -t nat -A POSTROUTING -j MASQUERADE", category: .linuxOnly, proposals: [], tool: "ip6tables"),
         Vector(text: "nft add rule inet filter forward accept", category: .linuxOnly, proposals: [], tool: "nft"),
@@ -56,7 +64,7 @@ private struct HookClassifierTests {
 
     @Test(arguments: vectors)
     func `classifies each hook line`(vector: Vector) {
-        let result = HookClassifier.classify(vector.text)
+        let result = HookClassifier.classify(vector.text, phase: vector.phase)
         #expect(result.category == vector.category)
         #expect(result.proposals == vector.proposals)
         #expect(result.tool == vector.tool)
@@ -121,12 +129,44 @@ private struct HookConversionTests {
             "resolvectl dns %i 10.77.0.1", "ip route add 10.88.0.0/16 dev %i", "iptables -A FORWARD -j ACCEPT", "touch /tmp/wgex-never",
         ])
         #expect(original.hooks.count == 4)
-        let (converted, count) = original.convertingHooks()
-        #expect(count == 2)
+        let (converted, count, notes) = original.convertingHooks()
+        #expect(count == 2 && notes.isEmpty)
         #expect(converted.interface.dns.map(\.stringRepresentation) == ["10.77.0.1"])
         #expect(converted.peers[0].allowedIPs.map(\.stringRepresentation).contains("10.88.0.0/16"))
         #expect(converted.hooks.map(\.text) == ["iptables -A FORWARD -j ACCEPT", "touch /tmp/wgex-never"])
         // The remaining hooks changed, so their consent pin changed with them.
         #expect(converted.hooksConsentHash != original.hooksConsentHash)
+    }
+
+    @Test
+    func `a line that restores DNS when the tunnel stops never becomes a tunnel resolver, whatever was stored`() throws {
+        let interface = "PostUp = networksetup -setdnsservers Wi-Fi 10.77.0.1\nPostDown = networksetup -setdnsservers Wi-Fi 192.168.1.1"
+        var original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8)).profile
+        // As an earlier version classified and saved it.
+        original.hooks[1].classification = HookClassification(category: .convertible, proposals: [.dnsServers(["192.168.1.1"])])
+        let converted = original.convertingHooks().profile
+        #expect(converted.interface.dns.map(\.stringRepresentation) == ["10.77.0.1"])
+        #expect(converted.hooks.isEmpty)
+    }
+
+    @Test
+    func `with several servers a route no server covers stays a hook line and says why`() throws {
+        let interface = "PostUp = ip route add 10.88.0.0/16 dev %i\nPostUp = ip route add 10.99.1.0/24 dev %i"
+        let peer = try "[Peer]\nPublicKey = \(CodecFixtures.key("client2.pub"))\nAllowedIPs = 10.99.0.0/16"
+        let original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface, peer: peer).utf8)).profile
+        let (converted, count, notes) = original.convertingHooks()
+        #expect(converted.peers == original.peers)
+        #expect(count == 1 && converted.hooks.map(\.text) == ["ip route add 10.88.0.0/16 dev %i"])
+        #expect(notes.map(\.line) == [original.hooks[0].line])
+        #expect(notes.allSatisfy { $0.severity == .warning && $0.message.contains("which server") })
+    }
+
+    @Test
+    func `with Table off a route line is not converted, because no route would be installed`() throws {
+        let interface = "Table = off\nPostUp = ip route add 10.77.0.0/24 dev %i"
+        let original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8)).profile
+        let (converted, count, notes) = original.convertingHooks()
+        #expect(count == 0 && notes.count == 1)
+        #expect(converted.hooks.map(\.text) == original.hooks.map(\.text))
     }
 }

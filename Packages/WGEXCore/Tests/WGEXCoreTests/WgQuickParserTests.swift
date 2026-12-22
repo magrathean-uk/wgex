@@ -284,6 +284,19 @@ private struct WgQuickParserTests {
         var bytes = try Array(CodecFixtures.minimal().utf8)
         bytes.append(35)
         bytes.append(contentsOf: repeatElement(120, count: 256 * 1024 - bytes.count))
+        try checkTiming(bytes)
+    }
+
+    @Test
+    func `one long hook line of repeated leading words parses in the same time`() throws {
+        let room = try 256 * 1024 - CodecFixtures.minimal(interface: "PostUp = ").utf8.count
+        let hook = "PostUp = " + String(repeating: "env ", count: room / 4)
+        let bytes = try Array(CodecFixtures.minimal(interface: hook).utf8)
+        try checkTiming(bytes)
+        #expect(try parseWgQuick(bytes).profile.hooks.map(\.classification.category) == [.notConvertible])
+    }
+
+    private func checkTiming(_ bytes: [UInt8]) throws {
         let start = ContinuousClock.now
         _ = try parseWgQuick(bytes)
         let elapsed = start.duration(to: .now)

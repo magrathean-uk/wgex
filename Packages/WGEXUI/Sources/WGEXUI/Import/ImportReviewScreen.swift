@@ -116,7 +116,7 @@ public struct ImportReviewScreen: View {
         ].compactMap(\.self)
     }
 
-    /// The same facts as the Mac review: destination, peers, addresses, routes and DNS.
+    /// The same facts as the Mac review: destination, peers, addresses, routes, exclusions and DNS.
     private var summarySection: some View {
         let summary = model.summary
         return Section(ImportCopy.summaryTitle) {
@@ -124,6 +124,9 @@ public struct ImportReviewScreen: View {
             LabeledContent(ImportCopy.rowPeers, value: summary.servers)
             LabeledContent(MacStrings.tunnelAddress, value: summary.addresses)
             LabeledContent(MacStrings.routes, value: summary.routes)
+            if let exclusions = summary.exclusions {
+                LabeledContent(MacStrings.exclusions, value: exclusions)
+            }
             LabeledContent(MacStrings.dns, value: summary.dns)
         }
     }
