@@ -47,6 +47,17 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    it, and save the exact scripts used (with their SHA-256) in `FILE.scripts/`
    beside it; nothing is a static copy. `WGEX_LAB_APP` selects a non-default
    bundle.
+   The `admin authorisation:` line (and `lab-fixtures: lab-admin-grant`, always together) is decided by one
+   guest call that prints exactly `lab-fixture` or `system-dialog`; the host stops on anything else or on a failed
+   call. It says `lab fixture` when the fixture or the `admin-grant` note exists, or when the daemon's own record since
+   boot (the public line "admin authorisation: lab fixture", read from the guest's unified log) is there. When it
+   says `system dialog` the guest also keeps a note that a header was issued.
+8. `just lab admin-grant [--void-earlier-headers]` / `just lab admin-grant --restore` (Lab builds only) creates or
+   removes the root-owned fixture that lets admin-gated steps (uninstall, hook consent) skip the macOS dialog.
+   Ordering: grant first, then write evidence. A grant is refused while an earlier header in this guest session said
+   `system dialog`, because that file could then carry steps that skipped the dialog. `--void-earlier-headers`
+   overrides this and records it in the guest note; every evidence file written before that grant is then void and
+   must be redone. The note survives `--restore`, so later headers keep saying `lab fixture` until the guest is reset.
 
 ### Measurements and fixtures on this route
 

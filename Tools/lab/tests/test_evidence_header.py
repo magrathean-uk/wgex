@@ -38,10 +38,10 @@ class EvidenceHeaderTests(unittest.TestCase):
         self.receipt.write_text('{"sourceCommit": "%s"}\n' % SOURCE)
 
     def make(self, checker=None, **overrides):
-        args = dict(app=Path("WGEX.app"), vm="macos26-wgex", version="26.2", build="25C56",
+        args = dict(app=Path("WGEX.app"), vm="macos26-wgex", version="26.2", build="25C56", admin="system-dialog",
                     checker=checker or Checker(path=self.receipt))
         args.update(overrides)
-        return H.header(args.pop("app"), args.pop("vm"), args.pop("version"), args.pop("build"), root=Path(self.dir.name), **args)
+        return H.header(args.pop("app"), args.pop("vm"), args.pop("version"), args.pop("build"), args.pop("admin"), root=Path(self.dir.name), **args)
 
     def test_header_binds_revision_receipt_hash_and_guest_build(self):
         text = self.make()
@@ -67,6 +67,13 @@ class EvidenceHeaderTests(unittest.TestCase):
     def test_receipt_that_does_not_match_the_checkout_is_refused(self):
         with self.assertRaisesRegex(ValueError, "differs"):
             self.make(Checker(receipt_ok=False, path=self.receipt))
+
+    def test_header_always_says_how_admin_steps_were_authorised(self):
+        self.assertIn("admin authorisation: system dialog\n", self.make())
+        self.assertIn("admin authorisation: lab fixture\n", self.make(admin="lab-fixture"))
+        for value in (None, "", "dialog", "lab fixture"):  # no default and no free text: a header cannot omit or invent it
+            with self.assertRaisesRegex(ValueError, "admin authorisation"):
+                self.make(admin=value)
 
     def test_guest_values_cannot_add_header_lines(self):
         with self.assertRaises(ValueError):

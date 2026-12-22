@@ -55,9 +55,18 @@
                 engineFactory: engineFactory,
                 makeDiagnostics: makeDiagnostics,
             )
+            #if WGEX_LAB_BUILD
+                let diagnostics = backend.diagnostics
+                let authorisation = DaemonAuthorisation.system.addingLabFixtureAdmin {
+                    log(.labAdminFixtureGranted)
+                    diagnostics.recordEngine(DaemonRuntimeMessage.labAdminFixtureGranted.rawValue, date: Date(), profileID: nil)
+                }
+            #else
+                let authorisation = DaemonAuthorisation.system
+            #endif
             let composition = try DaemonComposition(
                 controller: backend.controller, daemonVersion: daemonVersion, daemonBuild: daemonBuild,
-                minimumClientBuild: 0, minimumDaemonBuild: Int(storage.floor.read()), authorisation: .system,
+                minimumClientBuild: 0, minimumDaemonBuild: Int(storage.floor.read()), authorisation: authorisation,
             )
             let runtime = DaemonRuntime()
             let monitors = makeMonitors(controller: backend.controller, journal: storage.journal, runtime: runtime, log: log)

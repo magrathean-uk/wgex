@@ -68,6 +68,10 @@ case "$name" in
             [[ "${FAKE_HV:-1}" == 1 ]] || exit 1
             if [[ "$command" == *wgex-lab-host* ]]; then [[ "${FAKE_MARKER:-1}" == 1 ]] || exit 1; fi
             ;;
+          *evidence-header-issued*)
+            [[ "${FAKE_ADMIN_FAIL:-0}" != 1 ]] || exit 1
+            printf '%s\n' "${FAKE_ADMIN:-system-dialog}"
+            ;;
           *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
           *'launchctl print'*) printf '\tstate = running\n' ;;
         esac
@@ -721,5 +725,22 @@ absent 'profile content never appears in argv' 'SYNTHETIC-NOT-A-KEY'
 output_lacks 'profile content never appears in output' 'SYNTHETIC-NOT-A-KEY'
 ln -s "$work/profile.conf" "$work/profile-link.conf"
 run_refuse 'clean import refuses a symlinked source' 'regular file' bash "$clean" --dry-run import default "$work/profile-link.conf"
+# Lab admin grant fixture: guest-guarded on both ends, and the grant is the only thing the script creates.
+run_ok 'admin-grant pipes the guarded guest script with grant' bash "$base/lab.sh" --dry-run admin-grant
+contains 'admin-grant runs as the lab user through exec' 'vm-tart exec -i macos26-wgex bash -s -- admin grant'
+run_ok 'admin-grant --restore asks the guest to remove the fixture' bash "$base/lab.sh" --dry-run admin-grant --restore
+contains 'restore is passed to the guest script' 'vm-tart exec -i macos26-wgex bash -s -- admin restore'
+run_refuse 'admin-grant refuses an unknown argument' 'usage: clean-guest.sh' bash "$base/lab.sh" --dry-run admin-grant --force
+run_refuse 'admin-grant refuses a guest that fails the hypervisor or marker check before the script goes over' 'marker check failed' env FAKE_HV=0 bash "$base/lab.sh" --dry-run admin-grant
+absent 'no guest script ran after the refused check' 'vm-tart exec -i macos26-wgex bash -s'
+run_refuse 'admin-grant refuses a host that is not a VM, before sudo' 'VM required' bash "$base/guest/admin-grant.sh" admin grant
+run_refuse 'admin-grant guest script refuses a mode other than grant or restore' 'mode must be' bash "$base/guest/admin-grant.sh" admin create
+run_ok 'admin-grant --void-earlier-headers is passed to the guest script' bash "$base/lab.sh" --dry-run admin-grant --void-earlier-headers
+contains 'the void choice reaches the guest' 'vm-tart exec -i macos26-wgex bash -s -- admin grant void'
+run_refuse 'admin-grant --restore cannot void headers' 'usage: clean-guest.sh' bash "$base/lab.sh" --dry-run admin-grant --restore --void-earlier-headers
+# The header's admin line: the guest answers exactly lab-fixture or system-dialog; anything else or a failed call stops it (no fail-open).
+run_refuse 'header dies on a guest answer that is neither word' 'unexpected admin authorisation answer' env FAKE_ADMIN=maybe bash "$clean" --dry-run header
+run_refuse 'header dies when the guest call fails, never defaulting to system dialog' 'cannot tell how admin steps were authorised' env FAKE_ADMIN_FAIL=1 bash "$clean" --dry-run header
+contains 'the guest decision also consults the daemon record since boot' 'admin authorisation: lab fixture'
 printf 'tests: %d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))

@@ -27,5 +27,7 @@ public enum DaemonRuntimeMessage: String, Sendable {
     #if WGEX_LAB_BUILD
         /// DEC-013: Lab clients refuse this daemon until it publishes its own code-directory hashes.
         case labIdentityUnpublished = "Lab daemon identity was not published; Lab clients refuse this daemon"
+        /// An admin step was granted by the lab fixture, not the system dialog; evidence must say so.
+        case labAdminFixtureGranted = "admin authorisation: lab fixture"
     #endif
 }

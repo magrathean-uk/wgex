@@ -55,6 +55,8 @@ public enum SystemSecureInstallAuthorisation {
             #if WGEX_LAB_BUILD
                 // Client-side early refusal; the daemon independently enforces the full LabGuard.
                 guard HypervisorPresence.isVirtualMachine(SystemSysctl()) else { throw ServiceError.hostGuard }
+                // Lab fixture run (ADR-017): no dialog; the daemon repeats the whole check and records it.
+                if LabAdminGrant().isHonoured() { return LabAdminGrant.token }
             #endif
             var created: AuthorizationRef?
             guard AuthorizationCreate(nil, nil, [], &created) == errAuthorizationSuccess, let reference = created else {

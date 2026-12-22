@@ -9,7 +9,7 @@ export WGEX_LAB_USER="${WGEX_LAB_USER:-admin}"
 source "$(dirname "$0")/lib.sh"
 # shellcheck source=Config/Scripts/lib.sh
 source "$LAB_ROOT/Config/Scripts/lib.sh"
-usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
+usage='usage: clean-guest.sh [--dry-run] create --yes-pull [--image REF] | wait | marker | install [WGEX.app] | bootstrap [--reset-floor] | admin-grant [--restore] | exec [-i] CMD... | script NAME.sh [ARG...] | import VARIANT FILE|- | header [--out FILE] [--require-published]'
 lab_init "${1:-}"
 [[ "${1:-}" != --dry-run ]] || shift
 action="${1:?$usage}"
@@ -178,6 +178,24 @@ case "$action" in
       lab_die "daemon $label is not running and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), or approve it in the app (Login Items) as in README 'First registration and approval'"
     fi
     ;;
+  admin-grant)
+    # Lab-only stand-in for the administrator dialog: creates (or with --restore removes) the root-owned fixture that a Lab
+    # app and a Lab daemon each check. Guest-guarded; the header records that a fixture was used in this guest.
+    mode=grant
+    void=keep
+    while (($#)); do
+      case "$1" in
+        --restore) mode=restore ;;
+        --void-earlier-headers) void=void ;;
+        *) lab_die "$usage" ;;
+      esac
+      shift
+    done
+    [[ "$mode" == grant || "$void" == keep ]] || lab_die "$usage"
+    exec_wait
+    exec_is_lab
+    lab_exec -i bash -s -- "$LAB_USER" "$mode" "$void" <"$LAB_DIR/guest/admin-grant.sh"
+    ;;
   import)
     variant="${1:?$usage}"
     source_file="${2:?$usage}"
@@ -211,9 +229,22 @@ case "$action" in
     exec_wait
     exec_is_lab
     app="${WGEX_LAB_APP:-$(build_root)/derived-data/Build/Products/Lab/WGEX.app}"
+    # One decision feeds both header lines. The guest prints exactly `lab-fixture` or `system-dialog`; anything else, or a failed
+    # call, stops here (no fail-open). Lab fixture when the fixture or the note `admin-grant` leaves exists, or when the daemon's own
+    # record since boot ("admin authorisation: lab fixture", a fixed public line) is in the unified log. Otherwise the guest also
+    # leaves a note that a header was issued, which `admin-grant` refuses to follow unless --void-earlier-headers is given.
+    # shellcheck disable=SC2016 # expanded by the guest shell
+    admin="$(lab_exec bash -c 'set -eu; u="$1"; d="/Users/$u/lab"
+      if test -e /var/db/wgex-lab-admin-grant || test -e "$d/admin-authorisation-lab-fixture"; then echo lab-fixture; exit 0; fi
+      recorded="$(sudo -n /usr/bin/log show --last boot --style compact --predicate "process == \"WGEXDaemon\" AND eventMessage CONTAINS \"admin authorisation: lab fixture\"")"
+      case "$recorded" in *"admin authorisation: lab fixture"*) echo lab-fixture; exit 0 ;; esac
+      umask 077; mkdir -p "$d"; : >"$d/evidence-header-issued"; echo system-dialog' _ "$LAB_USER" </dev/null)" || lab_die 'cannot tell how admin steps were authorised; no header written'
+    if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then admin=system-dialog; fi
+    [[ "$admin" == lab-fixture || "$admin" == system-dialog ]] || lab_die 'guest gave an unexpected admin authorisation answer; no header written'
+    [[ "$admin" != lab-fixture ]] || extra+=(--fixture lab-admin-grant)
     version="$(lab_exec sw_vers -productVersion </dev/null)"
     build="$(lab_exec sw_vers -buildVersion </dev/null)"
-    text="$(python3 -I -B "$LAB_DIR/../evidence-header.py" --app "$app" --vm "$LAB_VM" --guest-version "$version" --guest-build "$build" ${extra[@]+"${extra[@]}"})" || lab_die 'evidence header refused'
+    text="$(python3 -I -B "$LAB_DIR/../evidence-header.py" --app "$app" --vm "$LAB_VM" --guest-version "$version" --guest-build "$build" --admin-authorisation "$admin" ${extra[@]+"${extra[@]}"})" || lab_die 'evidence header refused'
     if [[ -n "$out" ]]; then printf '%s\n' "$text" >"$out"; else printf '%s\n' "$text"; fi
     ;;
   *) lab_die "$usage" ;;

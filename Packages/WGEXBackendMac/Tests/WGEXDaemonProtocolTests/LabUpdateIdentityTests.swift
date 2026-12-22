@@ -239,6 +239,9 @@
                 let root = try TemporaryRoot()
                 try root.plant(LabDaemonIdentityFile.encode([first]), mode: 0o644)
                 try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: root.published.path)
+                // A volume mounted nosuid drops S_ISUID: that is a setup problem, not a product failure.
+                let actual = try #require(FileManager.default.attributesOfItem(atPath: root.published.path)[.posixPermissions] as? Int)
+                try #require(actual == mode, "this volume did not keep mode \(String(mode, radix: 8)); point TMPDIR at one that does")
                 #expect(throws: DaemonFailure.stateUnsafeMetadata) { try LabDaemonPin.requirement(file: root.file) }
             }
 
