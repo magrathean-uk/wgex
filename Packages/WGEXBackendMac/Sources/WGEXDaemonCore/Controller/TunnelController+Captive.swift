@@ -7,7 +7,9 @@ import WGEXEngineInterface
 import WGEXPolicy
 
 public extension TunnelController {
-    func openCaptiveWindow(seconds requested: Int, connectionUID: UInt32) async throws {
+    /// Opens the sign-in window, or extends the open one (once). `extendOnly` is the `extendCaptiveWindow` request: it never
+    /// opens a window, so asking for more time with none open (or after it closed meanwhile) lowers nothing.
+    func openCaptiveWindow(seconds requested: Int, connectionUID: UInt32, extendOnly: Bool = false) async throws {
         guard (1 ... 3600).contains(requested), (1 ... 3600).contains(settings.captiveWindowSeconds)
         else { throw DaemonFailure.controllerInvalidConfiguration }
         // The daemon's own limit wins (N3): a longer-lived app cache (an older 300 s default) must not be refused after a
@@ -22,15 +24,21 @@ public extension TunnelController {
             _ = try CaptiveWindowModel.extend(
                 current, seconds: seconds, maximum: settings.captiveWindowSeconds, continuous: clock.now, wall: clock.wallNow,
             )
+        } else if extendOnly {
+            throw DaemonFailure.captiveClosed
         }
         // On-demand waits out the sign-in (ADR-030 section 7): an action decided before the window opens is voided, and the
         // window's end evaluates again on the network as it is then.
         onDemandInputReceived()
         defer { onDemandInputApplied(.inputSettled) }
-        try await maintenance { controller, epoch in try await controller.performOpenCaptive(seconds: seconds, generation: epoch) }
+        try await maintenance { controller, epoch in try await controller.performOpenCaptive(
+            seconds: seconds,
+            generation: epoch,
+            extendOnly: extendOnly,
+        ) }
     }
 
-    private func performOpenCaptive(seconds: Int, generation: Generation) async throws {
+    private func performOpenCaptive(seconds: Int, generation: Generation, extendOnly: Bool) async throws {
         if let current = journal.snapshot().captiveWindow {
             let next = try CaptiveWindowModel.extend(
                 current, seconds: seconds, maximum: settings.captiveWindowSeconds, continuous: clock.now, wall: clock.wallNow,
@@ -41,6 +49,7 @@ public extension TunnelController {
             scheduleCaptiveClose(after: max(.zero, next.continuousDeadline - clock.now))
             return
         }
+        guard !extendOnly else { throw DaemonFailure.captiveClosed }
         try await checkpoint(.openCaptive, generation: generation)
         try await applyCaptivePolicy(.error, generation: generation)
         do { try await ports.dns.remove(generation: generation) }

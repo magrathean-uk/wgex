@@ -241,12 +241,9 @@
                 errorCopy: MacAppErrorCopy.resolve,
                 savePreferences: { try await persistence.save($0) },
                 saveStartup: { try await startup.save($0, option: $1) },
-                openCaptiveWindow: { seconds in
-                    try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.openCaptiveWindow(seconds: seconds) }
-                },
-                closeCaptiveWindow: {
-                    try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.closeCaptiveWindow() }
-                },
+                openCaptiveWindow: { seconds in try await viaDaemon { try await daemon.openCaptiveWindow(seconds: seconds) } },
+                extendCaptiveWindow: { seconds in try await viaDaemon { try await daemon.extendCaptiveWindow(seconds: seconds) } },
+                closeCaptiveWindow: { try await viaDaemon { try await daemon.closeCaptiveWindow() } },
                 secureInstall: { try await MacDaemonBridge.mapDaemonError(preservingCopy: true) { try await daemon.secureInstall() } },
                 refreshDaemon: {
                     try await MacDaemonBridge
@@ -296,19 +293,9 @@
                         updated.macOptions = option.profileOptions
                         try await persistence.store.save(updated)
                     },
-                    openCaptiveWindow: { seconds in
-                        let expires = Date().addingTimeInterval(Double(seconds))
-                        var status = backend.currentStatus
-                        status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
-                        status.protection = .captiveWindow(expires: expires)
-                        backend.publish(status)
-                    },
-                    closeCaptiveWindow: {
-                        var status = backend.currentStatus
-                        status.phase = .reasserting(status.phase.generation ?? Generation(rawValue: 0), reason: .pathChanged)
-                        status.protection = .blocked
-                        backend.publish(status)
-                    },
+                    openCaptiveWindow: { try Self.simulateOpen(backend, seconds: $0) },
+                    extendCaptiveWindow: { try Self.simulateExtend(backend, seconds: $0) },
+                    closeCaptiveWindow: { Self.simulateClose(backend) },
                     secureInstall: { .verified }, refreshDaemon: { true },
                     // Simulation: the fake service and the simulation container only; no daemon, keychain or defaults.
                     uninstall: MacUninstallSteps(
@@ -322,6 +309,41 @@
     }
 
     private extension MacAppComposition {
+        /// The service's refusals reach the shell as its typed errors, with the copy preserved.
+        static func viaDaemon<Value>(_ action: () async throws -> Value) async throws -> Value {
+            try await MacDaemonBridge.mapDaemonError(preservingCopy: true, action)
+        }
+
+        /// Simulation of the service's sign-in window: one extension of an open window, as the service allows it.
+        static func simulateOpen(_ backend: FakeTunnelBackend, seconds: Int) throws {
+            let expires = Date().addingTimeInterval(Double(seconds))
+            var status = backend.currentStatus
+            status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
+            status.protection = .captiveWindow(expires: expires)
+            status.captiveWindowExtended = false
+            backend.publish(status)
+        }
+
+        static func simulateExtend(_ backend: FakeTunnelBackend, seconds: Int) throws {
+            var status = backend.currentStatus
+            guard case let .captiveWindow(current) = status.protection, status.captiveWindowExtended == false else {
+                throw ServiceError.unsupported
+            }
+            let expires = max(current, Date().addingTimeInterval(Double(seconds)))
+            status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
+            status.protection = .captiveWindow(expires: expires)
+            status.captiveWindowExtended = true
+            backend.publish(status)
+        }
+
+        static func simulateClose(_ backend: FakeTunnelBackend) {
+            var status = backend.currentStatus
+            status.phase = .reasserting(status.phase.generation ?? Generation(rawValue: 0), reason: .pathChanged)
+            status.protection = .blocked
+            status.captiveWindowExtended = nil
+            backend.publish(status)
+        }
+
         /// Hook consent through the daemon: the grant asks for the administrator right, the others do not.
         static func hookOperations(_ daemon: MacDaemonComposition) -> MacHookOperations {
             MacHookOperations(

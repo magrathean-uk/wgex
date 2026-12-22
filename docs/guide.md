@@ -264,7 +264,7 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 
 Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. When traffic is blocked, the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…**. The menu offers the same.
 
-Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. Lockdown keeps blocking inside the window.
+Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
 
 ### Lockdown
 

@@ -287,8 +287,10 @@ extension TunnelController: DaemonService {
         switch request {
         case let .setGlobalSettings(settings):
             try await setGlobalSettings(settings, connectionUID: context.peer.uid)
-        case let .openCaptiveWindow(seconds), let .extendCaptiveWindow(seconds):
+        case let .openCaptiveWindow(seconds):
             try await openCaptiveWindow(seconds: seconds, connectionUID: context.peer.uid)
+        case let .extendCaptiveWindow(seconds):
+            try await openCaptiveWindow(seconds: seconds, connectionUID: context.peer.uid, extendOnly: true)
         case .closeCaptiveWindow: try await closeCaptiveWindow()
         case .prepareForUpdate: try await prepareForUpdate()
         case let .uninstall(purgeState): try await uninstall(purgeState: purgeState)

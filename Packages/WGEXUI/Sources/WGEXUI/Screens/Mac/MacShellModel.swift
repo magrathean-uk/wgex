@@ -333,6 +333,20 @@
     }
 
     public extension MacShellModel {
+        /// Asks for the one extension of the open sign-in window, as long as the window is the one the service says has not used
+        /// it. The length is the sign-in window's own; the service clamps it, and the page then shows the time it granted.
+        func extendCaptiveWindow() async {
+            guard signInExtension == .offered else { return }
+            await perform { try await self.operations.extendCaptiveWindow(self.preferences.global.captiveWindowSeconds) }
+        }
+
+        /// What the open sign-in window offers: More Time, or nothing but a note that it was used. From the service's status
+        /// alone (never app memory), so it survives a relaunch; nil with no window, or when the service does not say.
+        var signInExtension: MacSignInExtension? {
+            guard case .captiveWindow = status.protection, let extended = status.captiveWindowExtended else { return nil }
+            return extended ? .used : .offered
+        }
+
         func closeCaptiveWindow() async {
             await perform { try await self.operations.closeCaptiveWindow() }
         }

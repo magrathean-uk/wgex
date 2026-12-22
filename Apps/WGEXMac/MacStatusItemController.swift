@@ -80,6 +80,7 @@
             case .quit: model.shell.quit { NSApplication.shared.terminate(nil) }
             case .openLoginItems, .checkForUpdates, .reportProblem, .exportDiagnostics: performApp(command)
             case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
+            case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
             case .signIn: confirmSignIn()
             }
         }

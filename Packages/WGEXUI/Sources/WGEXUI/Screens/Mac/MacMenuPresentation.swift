@@ -4,6 +4,11 @@
     import Foundation
     import WGEXCore
 
+    /// What an open sign-in window offers beyond End: its one extension, or the note that it was used.
+    public enum MacSignInExtension: Equatable, Sendable {
+        case offered, used
+    }
+
     /// What the status item shows, from the verdict and clock alone: the mark, the first menu line and the tooltip.
     /// It never builds the profile rows, so a status or clock change with the menu closed costs a few strings.
     public struct MacStatusSummary: Equatable {
@@ -44,7 +49,7 @@
     /// Plain menu rows, with stable identities so AppKit can update an open menu in place.
     public struct MacMenuPresentation {
         public enum Command: Equatable {
-            case tunnel(UUID), signIn, endSignIn, open, manage, importFile, about, quit, finishSetup
+            case tunnel(UUID), signIn, endSignIn, extendSignIn, open, manage, importFile, about, quit, finishSetup
             /// System Settings > General > Login Items & Extensions, for a background service that is not approved or installed.
             case openLoginItems
             case checkForUpdates, reportProblem, exportDiagnostics
@@ -176,6 +181,11 @@
             } else if verdict == .captiveWindow {
                 rows.append(Row(id: "reason", title: MacStrings.menuSignInOpen))
                 action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)
+                switch model.signInExtension {
+                case .offered?: action("extendAction", MacStrings.menuMoreTime, .extendSignIn, enabled: available)
+                case .used?: rows.append(Row(id: "extendedNote", title: MacStrings.signInExtendedOnce))
+                case nil: break
+                }
             }
         }
 

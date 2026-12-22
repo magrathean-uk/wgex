@@ -159,6 +159,10 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     /// `nil` when the daemon does not report it (a daemon older than the field): the app then leaves its cache alone, as an
     /// absent key must never read as "Lockdown off".
     public var lockdownActive: Bool?
+    /// Whether the open sign-in window (Mac) has used its one extension, as the service journals it. `nil` when no window is
+    /// open and from a service older than the field: the app then offers no extension, as an absent key must never read as
+    /// "not yet extended". Additive optional field; the protocol version does not change.
+    public var captiveWindowExtended: Bool?
     /// Local reporting gap, preserving the original daemon measurement time for copy.
     public var notReportingSince: Date?
     /// Local invalidation marker; no protection claim can be made from this snapshot.
@@ -261,6 +265,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         operationInFlight = try container.decodeIfPresent(Bool.self, forKey: .operationInFlight) ?? false
         policyEnforcing = try container.decodeIfPresent(Bool.self, forKey: .policyEnforcing) ?? false
         lockdownActive = try container.decodeIfPresent(Bool.self, forKey: .lockdownActive)
+        captiveWindowExtended = try container.decodeIfPresent(Bool.self, forKey: .captiveWindowExtended)
         notReportingSince = try container.decodeIfPresent(Date.self, forKey: .notReportingSince)
         reportingUnavailable = try container.decodeIfPresent(Bool.self, forKey: .reportingUnavailable) ?? false
     }
@@ -308,6 +313,7 @@ public extension TunnelStatus {
         phase == other.phase && protection == other.protection && transport == other.transport && health == other.health &&
             activeProfileID == other.activeProfileID && operationInFlight == other.operationInFlight && policyEnforcing == other
             .policyEnforcing && lockdownActive == other.lockdownActive &&
+            captiveWindowExtended == other.captiveWindowExtended &&
             recoveryFailureReason == other.recoveryFailureReason && recentEvents == other.recentEvents &&
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&

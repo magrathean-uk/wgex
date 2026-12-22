@@ -95,6 +95,7 @@ public struct WGEXCLICore: Sendable {
             case "doctor" where args.count == 1:
                 return await doctor(json: json)
             case "cutover": return try await cutover(args, json: json)
+            case "signin": return try await signIn(args, json: json)
             case "up" where args.count == 2: return try await up(args[1], json: json)
             case "uninstall": return await uninstall(Array(args.dropFirst()), json: json)
             case "boot-intent": return try await bootIntent(args, json: json)
@@ -247,9 +248,9 @@ public struct WGEXCLICore: Sendable {
             let message = "No answer from the underlay resolver; check the network connection and retry."
             fields["message"] = message; text += ": " + message
         }
-        if category.name == "protocol", Self.isVersionMismatch(error) {
-            fields["message"] = Self.versionMismatchMessage; fields["nextStep"] = Self.versionMismatchNextStep
-            text += ": " + Self.versionMismatchMessage + " " + Self.versionMismatchNextStep
+        if category.name == "protocol", let message = Self.protocolMessage(error) {
+            fields["message"] = message; fields["nextStep"] = Self.versionMismatchNextStep
+            text += ": " + message + " " + Self.versionMismatchNextStep
         }
         if (error as? DaemonError) == .recovering, case let .status(status) = try? await client.request(.status) {
             fields["protection"] = Self.protection(status.protection)
@@ -280,17 +281,22 @@ public struct WGEXCLICore: Sendable {
 
     /// A background service of another protocol version (after an app update the old service is still running). Fixed copy in
     /// the app's words: the app's own "Update service" step finishes it.
-    private static let versionMismatchMessage = "The background service is from a different version of WGEX."
-    private static let versionMismatchNextStep = "Open the WGEX app to finish the update."
+    internal static let versionMismatchMessage = "The background service is from a different version of WGEX."
+    internal static let versionMismatchNextStep = "Open the WGEX app to finish the update."
 
-    private static func isVersionMismatch(_ error: any Error) -> Bool {
+    /// An answer that could not be read is usually the same thing, but not only that, so it is not stated as a fact.
+    private static let unreadableAnswerMessage =
+        "The background service gave an answer this tool could not read. If WGEX was updated recently, the service may be older."
+
+    private static func protocolMessage(_ error: any Error) -> String? {
         switch error as? DaemonError {
-        case .unsupportedProtocolVersion, .malformedMessage: true
-        default: false
+        case .unsupportedProtocolVersion: versionMismatchMessage
+        case .malformedMessage: unreadableAnswerMessage
+        default: nil
         }
     }
 
-    private static func protection(_ protection: ProtectionState) -> String {
+    internal static func protection(_ protection: ProtectionState) -> String {
         switch protection {
         case .protected: "protected"
         case .blocked: "blocked"

@@ -52,7 +52,7 @@ package extension WGEXCLICore {
         case .connect, .reconnect: "wgex up <profile-id>"
         case .disconnect, .cancel: "wgex down"
         case .checkAgain: "wgex status"
-        case .endCaptiveWindow: "use WGEX in the menu bar"
+        case .endCaptiveWindow: "wgex signin end"
         }
     }
 

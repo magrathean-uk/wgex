@@ -117,7 +117,7 @@ package actor ClientService: DaemonService {
             active = id
             return .started(Generation(rawValue: 77))
         case .stop: return stopReply()
-        default: return .ok
+        default: return captiveReply(request)
         }
     }
 
@@ -131,6 +131,27 @@ package actor ClientService: DaemonService {
             }
             return raw.allSatisfy { $0 == 0xA5 }
         }
+    }
+
+    private func captiveReply(_ request: Request) -> Reply {
+        switch request {
+        case let .extendCaptiveWindow(seconds): return extendWindow(seconds)
+        case .closeCaptiveWindow:
+            status.protection = .blocked; status.captiveWindowExtended = nil
+            return .ok
+        default: return .ok
+        }
+    }
+
+    /// The service's rule: one extension of an open window, nothing opened by asking (the refusal is its one generic error).
+    private func extendWindow(_ seconds: Int) -> Reply {
+        guard case let .captiveWindow(expires) = status.protection, status.captiveWindowExtended != true else {
+            return .error(.tunnel(.backendUnavailable))
+        }
+        // The later of the old deadline and a full window from now, as the service does: the time is stretched, not added.
+        status.protection = .captiveWindow(expires: max(expires, Date().addingTimeInterval(TimeInterval(min(seconds, 120)))))
+        status.captiveWindowExtended = true
+        return .ok
     }
 
     private func stopReply() -> Reply {

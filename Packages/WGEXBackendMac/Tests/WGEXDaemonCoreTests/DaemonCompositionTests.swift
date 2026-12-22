@@ -190,6 +190,22 @@ private struct DaemonCompositionTests {
     }
 
     @Test
+    func `an extend request with no sign-in window open is refused and opens nothing`() async throws {
+        let fixture = try CompositionFixture(harness: ControllerHarness()); try await fixture.connect()
+        _ = try await fixture.installAndStart()
+        let routes = await fixture.harness.ports.routeItems
+        let reply = try await fixture.call(.extendCaptiveWindow(seconds: 6))
+        guard case .error = reply else {
+            Issue.record("an extend with no window open was accepted")
+            return
+        }
+        #expect(fixture.harness.journal.snapshot().captiveWindow == nil)
+        #expect(await fixture.harness.ports.routeItems == routes)
+        #expect(await fixture.harness.controller.status.protection == .protected)
+        #expect(await fixture.harness.controller.status.captiveWindowExtended == nil)
+    }
+
+    @Test
     func `fresh composition recovers intended up from the same directory after modelled process death`() async throws {
         let fixture = try CompositionFixture(harness: ControllerHarness()); try await fixture.connect()
         let first = try await fixture.installAndStart()

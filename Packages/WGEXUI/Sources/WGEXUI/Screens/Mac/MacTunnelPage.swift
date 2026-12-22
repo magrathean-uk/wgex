@@ -118,9 +118,21 @@
                         .wgexControl(.main, "openCaptiveWindow", label: MacStrings.menuSignIn)
                         .lineLimit(1).fixedSize()
                         .disabled(model.busy || model.pendingAction != nil)
-                case .signInOpen:
-                    Text(MacStrings.menuSignInOpen).lineLimit(1)
+                case let .signInOpen(more):
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(MacStrings.menuSignInOpen).lineLimit(1)
+                        if more == .used {
+                            Text(MacStrings.signInExtendedOnce).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
+                        }
+                    }
                     Spacer(minLength: 12)
+                    if more == .offered {
+                        Button(MacStrings.menuMoreTime) { Task { await model.extendCaptiveWindow() } }
+                            .buttonStyle(.macSecondary)
+                            .wgexControl(.protection, "extendCaptiveWindow", label: MacStrings.menuMoreTime)
+                            .lineLimit(1).fixedSize()
+                            .disabled(model.busy)
+                    }
                     Button(MacStrings.menuEndSignIn) { Task { await model.closeCaptiveWindow() } }
                         .buttonStyle(.macSecondary)
                         .wgexControl(.protection, "endCaptiveWindow", label: MacStrings.menuEndSignIn)

@@ -33,8 +33,13 @@ A command that takes a `<tunnel>` accepts the tunnel's **exact name** or its **U
 | `wgex export <tunnel> --with-keys` | Ask the running app to open its own export sheet for that tunnel. The app first asks whether to open it, naming the tunnel (**Cancel** is the default). You then choose the file and confirm the keys in the sheet; the command writes nothing and names no path. |
 | `wgex export --all` | Ask the running app to open its Export All flow. Same: the app asks first, and you finish there. |
 | `wgex import FILE.conf\|FILE.zip [--dry-run]` | Review a file with the app's own rules, then hand it to the running app. `--dry-run` prints the review and stops. |
+| `wgex signin status\|extend\|end` | The sign-in window (the app's menu says "Sign In", its setting "Sign-in window"; the command uses the one word `signin`, as the other commands use `on-demand` and `boot-intent`). `status` prints whether a window is open, the seconds left and whether it was extended. `extend` asks for the one extension, as **More Time** does; it never opens a window. `end` closes the window. These go straight to the background service, which checks them itself (the tunnel's owner, at the console); the app need not be running. |
 | `wgex cutover start <tunnel> --confirm-within <60s..60m>`, `confirm`, `abort`, `status` | A bounded trial of a tunnel with rollback. |
 | `wgex uninstall [--purge] [--yes]` | Remove the background service. |
+
+### What `signin` prints
+
+`wgex signin status` prints `no sign-in window is open`, or `sign-in window open; 87 seconds left; extended: no` (`yes`, or `unknown` from a service that does not report it). With `--json`: `{"open":false}`, or `open`, `secondsLeft`, `expiresAt` and `extended` (true, false or null). `wgex signin extend` prints `extended` and the same line with the time the service granted, which can be less than a full window because the service applies its own limit. With no window open it prints `noSignInWindow`, and after the extension has been used `alreadyExtended`; both exit 10 and nothing changes. If the background service is older than this tool and cannot say whether the window was extended, it prints `serviceTooOld`, exits 17 and asks for nothing. A fault while extending keeps its own status, for example 12 when protection cannot be confirmed. `wgex signin end` prints `sign-in window closed`, or `no sign-in window was open`, and the protection that follows. A window that ends on its own, or an `end` with none open, is not an error.
 
 ### What import prints
 
@@ -72,8 +77,9 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 | 3 | WGEX is not running (`import`, `export --with-keys`, `export --all`, `killswitch`), or `up` found no app to hand over the secrets. |
 | 4 | Authorisation refused. |
 | 8 | The app did not answer a secrets request in time. |
-| 10 | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`). |
+| 10 | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`); or `signin extend` found no window open (`noSignInWindow`) or the extension already used (`alreadyExtended`). |
 | 12 | Protection or stop result unknown. Run `wgex status`. |
+| 17 | The tool and the background service do not understand each other (`protocol`), usually because the service is from another version of WGEX: open the app to finish the update. Also `signin extend` when the service is too old to say whether the window was extended (`serviceTooOld`). |
 | 18 | Stop accepted but teardown incomplete. Repeat `wgex down`. |
 | 19, 20 | Uninstall cleanup step failed, or its result is unknown. Run it again. |
 | 21 | No such tunnel, or no such file. |

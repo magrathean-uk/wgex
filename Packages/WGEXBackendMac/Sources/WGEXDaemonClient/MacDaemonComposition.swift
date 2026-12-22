@@ -173,6 +173,12 @@ public struct MacDaemonComposition: Sendable {
         try await expectOK(.openCaptiveWindow(seconds: seconds))
     }
 
+    /// Asks for the one extension of the open sign-in window; the service refuses when none is open or it was extended.
+    public func extendCaptiveWindow(seconds: Int) async throws {
+        try checkGuard()
+        try await expectOK(.extendCaptiveWindow(seconds: seconds))
+    }
+
     public func closeCaptiveWindow() async throws {
         try checkGuard()
         try await expectOK(.closeCaptiveWindow)
