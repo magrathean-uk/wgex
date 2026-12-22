@@ -309,13 +309,16 @@ pf_version() {
 
 pf_engine() {
   if ((DRY)); then
-    plan "check engine: python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary"
+    plan "check engine: python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary, and provenance.json there must say source_engine_dirty: false"
     return
   fi
-  if (cd "$root" && python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary >/dev/null 2>&1); then
-    pf_ok engine-current
-  else
+  if ! (cd "$root" && python3 -I Engine/scripts/source-digest.py --verify Packages/WGEXEngine/Binary >/dev/null 2>&1); then
     pf_fail engine-current "the built engine does not match its source; run just engine"
+  elif ! python3 -I -c 'import json, sys
+sys.exit(json.load(open(sys.argv[1]))["source_engine_dirty"] is not False)' "$root/Packages/WGEXEngine/Binary/provenance.json" 2>/dev/null; then
+    pf_fail engine-current "the engine was built from uncommitted sources; run just engine --force"
+  else
+    pf_ok engine-current
   fi
 }
 
@@ -597,7 +600,7 @@ check_entitlements_and_profile() {
   local plist="$vdir/embedded-profile.plist" products="$vdir/products" uuid
   if ((DRY)); then
     plan "security cms -D -i $(quote "$app/Contents/embedded.provisionprofile") must carry UUID $(shown "$profile" profile)"
-    plan "bash Tools/lint/check-entitlements.sh --configuration Release --products $(quote "$products") --require mac --variant full --profile <the decoded embedded profile>"
+    plan "bash Tools/lint/check-entitlements.sh --configuration Release --products $(quote "$products") --require mac --variant full --developer-id --profile <the decoded embedded profile>"
     return 0
   fi
   [[ -f "$app/Contents/embedded.provisionprofile" ]] || die "the app has no embedded provisioning profile"
@@ -612,7 +615,7 @@ except (OSError, ValueError, KeyError, AttributeError):
   mkdir -p "$products/Release"
   ln -s "$app" "$products/Release/WGEX.app"
   bash "$root/Tools/lint/check-entitlements.sh" --configuration Release --products "$products" --require mac --variant full \
-    --profile "$plist" || die "the signed app fails Tools/lint/check-entitlements.sh --configuration Release"
+    --developer-id --profile "$plist" || die "the signed app fails Tools/lint/check-entitlements.sh --configuration Release"
   rm -rf "$products" "$plist"
 }
 
@@ -927,11 +930,15 @@ stage_appcast() {
 
 # require_tag_on_commit COMMIT: the tag points at COMMIT locally and on the remote the release is created in.
 require_tag_on_commit() {
-  local want="$1" local_commit url remote_out line sha ref remote_commit=""
+  local want="$1" local_commit url slug owner remote_out line sha ref remote_commit=""
   local_commit="$(git -C "$root" rev-parse "$tag^{commit}")" || die "no local tag $tag"
   [[ "$local_commit" == "$want" ]] || die "refusing to publish: local tag $tag points at $local_commit, the build was made from $want"
   url="$(git -C "$root" remote get-url origin)" || die "no git remote named origin"
-  [[ "$url" == *"$repo"* ]] || die "refusing to publish: origin ($url) is not WGEX_RELEASE_REPO ($repo)"
+  # The last two components, for https, ssh and git@host:owner/name URLs alike.
+  slug="${url%/}"
+  slug="${slug%.git}"
+  owner="${slug%/*}"
+  [[ "${owner##*[/:]}/${slug##*/}" == "$repo" ]] || die "refusing to publish: origin ($url) is not WGEX_RELEASE_REPO ($repo)"
   remote_out="$(git -C "$root" ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")" || die "cannot read the tags of origin"
   while read -r sha ref; do
     # An annotated tag lists the tag object and then its commit as "<tag>^{}": the commit wins.

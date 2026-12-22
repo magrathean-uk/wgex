@@ -2519,6 +2519,12 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                                                 env | overrides | {"CLEAN_DEVELOPMENT_CACHE_ROOT": "/tmp/persistent"})
                         self.assertEqual(persistent.stdout, "/tmp/persistent/wgex-deps")
 
+    def test_release_script_tests_pass(self):
+        """The safety rules of release-mac.sh, against stand-ins for every tool that signs, uploads or contacts Apple."""
+        result = subprocess.run(["bash", str(ROOT / "Config/Scripts/tests/release-mac-test.sh")],
+                                capture_output=True, text=True, timeout=900)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def track_fixture(self, root):
         self.assertTrue(root.is_relative_to(self.work))
         # An unborn fixture exercises real read-only Git discovery, with every
@@ -2553,8 +2559,14 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         source = root / "Engine/go/bridge/main.go"
         source.touch()
         self.assertEqual(self.digest(root).stdout, original.stdout)
+        # Vendored code is compiled into the archive: adding, editing or removing a file there changes the digest.
         vendor = root / "Engine/go/vendor/upstream.go"
-        vendor.write_text("not an input\n")
+        vendor.write_text("vendored\n")
+        added = self.digest(root).stdout
+        self.assertNotEqual(added, original.stdout)
+        vendor.write_text("edited\n")
+        self.assertNotIn(self.digest(root).stdout, (added, original.stdout))
+        vendor.unlink()
         self.assertEqual(self.digest(root).stdout, original.stdout)
         for name in ("Engine/go/bridge/main.go", "Engine/go/vendor/modules.txt", "Engine/scripts/build.sh"):
             path = root / name
@@ -7598,7 +7610,7 @@ elif "--entitlements" in args:
             ent["com.apple.developer.team-identifier"] = team if tool == "team" else "WRONGTEAM1"
         if tool == "extra": ent["com.apple.security.network.client"] = True
     elif variant in ("full", "default", "own-mac", "extra"):
-        group = team + "." + base if variant in ("own-mac", "extra") else "group." + base
+        group = os.environ.get("WGEX_TEST_ENT_GROUP") or (team + "." + base if variant in ("own-mac", "extra") else "group." + base)
         ent = {"com.apple.security.application-groups": [group], "keychain-access-groups": [team + "." + base]}
         if variant != "default":
             ent.update({"com.apple.application-identifier": team + "." + base,
@@ -7664,6 +7676,23 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
         self.assertNotEqual(check("full", own_args).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--profile", str(self.profile)]).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--own-mac"]).returncode, 0)
+        # The Developer ID release is signed with the group that its xcconfig resolves to.
+        settings = {}
+        for name in ("Config/Base.xcconfig", "Config/DeveloperIDRelease.xcconfig"):
+            for line in (ROOT / name).read_text().splitlines():
+                if match := re.match(r"(\w+)\s*=\s*(.*?)\s*$", line):
+                    settings[match[1]] = match[2]
+        group = settings["WGEX_MAC_APP_GROUP"]
+        while "$(" in group:
+            group = re.sub(r"\$\((\w+)\)", lambda match: settings[match[1]], group)
+        release_args = ["--variant", "full", "--developer-id", "--profile", str(self.profile)]
+        release = check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": group})
+        self.assertEqual(release.returncode, 0, release.stderr)
+        self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": "group." + self.BASE}).returncode, 0)
+        self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_TOOL": "bare"}).returncode, 0)
+        self.assertNotEqual(check("extra", release_args).returncode, 0)
+        self.assertEqual(check("own-mac", ["--variant", "full", "--developer-id"]).returncode, 2)
+        self.assertEqual(check("own-mac", release_args + ["--own-mac"]).returncode, 2)
         self.write_profile()
         profile = plistlib.loads(self.profile.read_bytes())
         profile["Entitlements"]["com.apple.security.application-groups"].append("group." + self.BASE)
@@ -7704,7 +7733,7 @@ work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
 control = json.loads((work / "control.json").read_text())
 args = sys.argv[1:]
 path = pathlib.Path(args[-1])
-team, base = "ABCDE12345", "com.magrathean.WGEXApp.dev"
+team, base = "ABCDE12345", "com.magrathean.WGEXApp" + ("" if ".xcarchive/" in str(path) else ".dev")
 identifier = {"WGEXTunnel.appex": base + ".tunnel", "WGEXLiveActivity.appex": base + ".liveactivity"}.get(path.name, base)
 signature = control.get("signature", "development")
 if "-dvv" in args:
@@ -7779,10 +7808,13 @@ else:
         self.put("Engine/scripts/source-digest.py", "import sys\nsys.exit(0)\n")
         # The real verifier and pin files stay in the tree (build.sh runs it after every build); the stand-in gen.sh
         # records the call and installs the reviewed pin the way the real one does.
-        for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved", "project.yml"):
+        for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved", "project.yml",
+                     "Engine/go/go.mod"):
             self.put(name, (ROOT / name).read_text())
         self.put("Config/Scripts/gen.sh", record + "python3 -I Config/Scripts/verify-package-resolved.py --install\n")
-        self.put("Config/Scripts/generate-build-identifiers.sh", record)
+        # The real generator, recorded: the store archive is compared with the identifiers it writes.
+        self.put("Config/Scripts/generate-build-identifiers.sh",
+                 record + (ROOT / "Config/Scripts/generate-build-identifiers.sh").read_text())
         self.stub("xcodebuild", '''#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys
 with (pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "xcodebuild-calls").open("a") as calls:
@@ -7966,6 +7998,21 @@ if args[0] == "archive":
                 self.assertIn(message, result.stderr)
                 self.assertEqual(self.calls("xcodebuild-calls"), [])
                 self.assertFalse((self.work / "steps").exists())
+
+    def test_store_archive_refuses_a_team_other_than_the_compiled_one(self):
+        self.put("Config/Local.xcconfig", "WGEX_TEAM = PERSONAL01\n")
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("is not the configured WGEX_TEAM", result.stderr)
+        self.assertEqual(self.calls("xcodebuild-calls"), [])
+        self.assertFalse((self.work / "steps").exists())
+
+    def test_store_archive_signed_for_another_keychain_group_fails(self):
+        self.control({"entitlements": "wrong-keychain"})
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("WGEXTunnel.appex is not signed for the compiled Keychain group", result.stderr)
+        self.assertNotIn("nothing was exported", result.stdout)
 
     def test_store_archive_without_the_restricted_entitlements_fails(self):
         self.control({"entitlements": "no-ne"})

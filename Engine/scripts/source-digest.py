@@ -74,10 +74,8 @@ def source_digest(root):
              "Engine/go", "Engine/scripts"], stderr=subprocess.PIPE).decode().split("\0")
     except subprocess.CalledProcessError as error:
         raise SourceDiscoveryError("source discovery failed: git ls-files could not enumerate engine inputs; use a readable Git checkout") from error
-    names = {name for name in inputs if name and (
-        name.startswith("Engine/scripts/") or
-        name.startswith("Engine/go/") and (not name.startswith("Engine/go/vendor/") or
-                                           name == "Engine/go/vendor/modules.txt"))}
+    # The vendored modules are included: they are compiled into the archive, and -mod=vendor never checks their contents.
+    names = {name for name in inputs if name}
     digest = hashlib.sha256()
     def add(name, data):
         digest.update(name.encode() + b"\0")

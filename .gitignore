@@ -46,10 +46,21 @@ __pycache__/
 /.env.local
 *.log
 
+# Release products, test results and packet captures
+*.dmg
+*.ipa
+*.xcarchive/
+*.xcresult/
+*.profraw
+*.pcap
+*.pcapng
+/Tools/testpeer/testpeer
+
 # Local signing and tunnel configuration
 *.mobileprovision
 *.provisionprofile
 *.p12
+*.p8
 *.pfx
 *.key
 *.pem

@@ -125,6 +125,7 @@ t_preflight_refuses_each_unsafe_state() {
   preflight_fails "calendar format" "$sed_local 's/^MARKETING_VERSION = .*/MARKETING_VERSION = 2026.1.1/' Config/Base.xcconfig && git commit -qam b" version || return 1
   preflight_fails "stale green marker" "git commit -q --allow-empty -m later && git tag -f v2026.01.1" green || return 1
   preflight_fails "engine out of date" "printf 'import sys\nsys.exit(1)\n' > Engine/scripts/source-digest.py && git commit -qam e && git tag -f v2026.01.1" engine-current || return 1
+  preflight_fails "engine built from uncommitted sources" "printf '{\"source_engine_dirty\": true}' > Packages/WGEXEngine/Binary/provenance.json && git commit -qam e && git tag -f v2026.01.1" engine-current || return 1
   preflight_fails "placeholder team" "$sed_local 's/^WGEX_TEAM = .*/WGEX_TEAM = ABCDE12345/' Config/Local.xcconfig" team || return 1
   preflight_fails "identity missing from the keychain" "$sed_local 's/Fixture Person/Someone Else/' Config/Local.xcconfig" identity || return 1
   preflight_fails "placeholder identity" "$sed_local 's/Fixture Person/Example Developer/' Config/Local.xcconfig" identity || return 1
@@ -515,6 +516,7 @@ t_publish_refuses_stale_or_mismatched_artefacts() {
   publish_refused "zip changed" 'echo x >>"$v/WGEX-$V.zip"' "changed since NOTARISED" || return 1
   publish_refused "dmg changed" 'echo x >>"$v/WGEX-$V.dmg"' "changed since NOTARISED" || return 1
   publish_refused "appcast edited" 'echo "<!-- edited -->" >>"$v/appcast/appcast.xml"' "changed since APPCAST-OK" || return 1
+  publish_refused "origin whose name only starts with the release repository" 'mv "$remote" "$remote-fork" && git remote set-url origin "$remote-fork"' "is not WGEX_RELEASE_REPO" || return 1
   publish_refused "local tag moved" 'git tag -f v$V HEAD~1' "local tag" || return 1
   publish_refused "tag missing on origin" 'git -C "$remote" tag -d v$V' "not on origin" || return 1
   publish_refused "origin tag on another commit" 'git -C "$remote" update-ref refs/tags/v$V "$(git rev-parse HEAD~1)"' "remote tag" || return 1

@@ -12,7 +12,7 @@ imports as the Clang module `CWGEXEngine`.
 
 | Path | Contents |
 |---|---|
-| `go/go.mod`, `go/go.sum` | Module, `go 1.27`, `toolchain go1.27.3`, wireguard-go pin |
+| `go/go.mod`, `go/go.sum` | Module, `go 1.27`, `toolchain go1.27.5`, wireguard-go pin |
 | `go/vendor/` | Every dependency, committed; builds never touch the network |
 | `go/bridge/` | `package main` (required by `-buildmode=c-archive`): one-line `//export wgex_*` wrappers |
 | `go/bridge/wgex.h`, `go/bridge/module.modulemap` | Hand-written header and module map (`CWGEXEngine`); the header cgo generates is discarded |
@@ -113,7 +113,8 @@ Engine/scripts/smoke-macos.sh
    `$(dependency_cache)/go-<slice>`, `CC=$(xcrun -f clang)`, and
    `CGO_CFLAGS`/`CGO_LDFLAGS` of `-isysroot <sdk> -target <triple>`.
    Intermediate archives go to `$(build_root)/engine/out/<slice>`
-   (override with `WGEX_ENGINE_OUT`).
+   (or to `wgex-engine-out` in the folder `WGEX_ENGINE_OUT` names: an absolute
+   path outside the repository).
 4. Runs `verify-slices.sh` on the archives, assembles the XCFramework, sorts
    its `Info.plist` library list, and verifies the packaged slices again.
 5. Writes `Packages/WGEXEngine/Binary/provenance.json`: Go and Xcode
@@ -124,7 +125,7 @@ Engine/scripts/smoke-macos.sh
 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig`,
 else `0.0.0` / `0`. The engine build-info field `script_sha` carries the
 source digest (`source_sha256` in provenance): engine sources, engine scripts,
-`vendor/modules.txt` and the resolved app version/build. The compiling toolchain is keyed
+every file under `vendor/` and the resolved app version/build. The compiling toolchain is keyed
 separately (`toolchain_sha256`: the found `go version` output and the Xcode version and build), for
 the production and the test-support archive alike; the `Toolchain.lock` minimums are in neither key.
 The separate provenance field `script_sha256` remains the pipeline checksum of

@@ -41,7 +41,8 @@ app_version_values
 SCRIPT_SHA="$(source_digest)"
 configure_caches
 BUILD="$(build_root)"
-OUT="${WGEX_ENGINE_TEST_OUT:-$BUILD/engine/out-test}"
+OUT="$BUILD/engine/out-test"
+[[ -z "${WGEX_ENGINE_TEST_OUT:-}" ]] || OUT="$(engine_out_override WGEX_ENGINE_TEST_OUT)"
 XCF="$BIN_DIR/WGEXEngineTest.xcframework"
 cache="$(dependency_cache)/go-macos-wgextest"
 # One build per tree at a time: take the lock before the up-to-date check, so a waiting writer sees the winner's build.
