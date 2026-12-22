@@ -10,9 +10,9 @@ Each cell was checked against the code on `main`. "Not wired" means the code exi
 | Lockdown | Daemon-wide, off by default | Per-tunnel option | None | None |
 | Sign-in window | Yes (default two minutes) | No | No | No |
 | Connect on demand | Yes (ADR-030) | Yes | Not wired | No |
-| Import | `.conf`, clipboard, ZIP | `.conf`, ZIP, QR, paste | Paste only; fake backend | `wgexctl` connects only profiles already registered |
+| Import | `.conf`, clipboard, ZIP, folder | `.conf`, ZIP, QR, paste | Paste only; fake backend | `wgexctl` connects only profiles already registered |
 | Hooks | Off by default; **Convert** or **Run anyway** (administrator consent, pinned to the text) | Never run | Never run | Linux-only hook lines are classified, never run |
-| Command line | `wgex` (`status`, `doctor`, `list`, `up`, `down`, `on-demand`, `boot-intent`, `killswitch`, `import`, `export`, `cutover`, `uninstall`; [details](command-line.md)) | None | None | `wgexctl status`, `connect`, `disconnect` |
+| Command line | `wgex` (`status`, `doctor`, `list`, `up`, `down`, `on-demand`, `boot-intent`, `killswitch`, `signin`, `import`, `export`, `cutover`, `uninstall`; [details](command-line.md)) | None | None | `wgexctl status`, `connect`, `disconnect` |
 | Transport | Plain UDP | Plain UDP | Plain UDP | Plain UDP |
 | Updates | Sparkle check in a signed release build with a feed; can be turned off; none in Debug or Lab builds ([updates](updates.md)) | Builder's own install | None | None |
 
