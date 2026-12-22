@@ -205,6 +205,10 @@ public struct WGEXCLICore: Sendable {
         if let note = protectionNote(status.protectionNote) {
             text += "protectionNote: " + note + "\n"
         }
+        // Said only when the service reports the kill switch in force; an absent field or an off one adds nothing.
+        if status.killSwitchActive == true {
+            text += "kill switch: on\n"
+        }
         if let onDemand = status.onDemand, onDemand.armedProfileID != nil || onDemand.activated {
             text += onDemandText(onDemand)
         }
@@ -398,6 +402,9 @@ extension WGEXCLICore {
         fields["measuredAtContinuous"] = status.measuredAtContinuous ?? NSNull() as Any
         fields["operationInFlight"] = status.operationInFlight
         fields["policyEnforcing"] = status.policyEnforcing
+        // Whether a blocking kill switch is in force now, null from a service that does not say; the lines the log rings took.
+        fields["killSwitchActive"] = status.killSwitchActive.map { $0 as Any } ?? NSNull() as Any
+        fields["logLinesTaken"] = status.logLinesTaken.map { $0 as Any } ?? NSNull() as Any
         fields["cutover"] = Self.cutoverFields(status.cutover)
         fields["cutoverRollbackFailures"] = status.cutoverRollbackFailures
         fields["verifiedAt"] = status.verifiedAt.map { ISO8601DateFormatter().string(from: $0) } ?? NSNull() as Any

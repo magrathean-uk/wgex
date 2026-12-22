@@ -18,7 +18,6 @@ public struct StatusComponentsGallery: View {
             Sparkline(title: "Download", series: PreviewFixtures.downloadSeries, now: PreviewFixtures.referenceDate)
                 .frame(height: 48)
             EventsTimeline(events: PreviewFixtures.events, timeZone: .gmt, locale: Locale(identifier: "en_GB"))
-            CaptiveWindowBanner(expires: PreviewFixtures.referenceDate.addingTimeInterval(272), now: PreviewFixtures.referenceDate) {}
             ForEach(PreviewFixtures.profileSummaries) { summary in
                 ProfileRow(summary: summary)
             }

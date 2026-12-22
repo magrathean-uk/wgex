@@ -203,7 +203,7 @@
             #expect(view.contains("await log.refresh()"))
             #expect(view.contains("panel.allowedContentTypes = [.plainText]"))
             #expect(view.contains("try MacAppPagesPresentation.saveLog(text, to: url)"))
-            #expect(view.contains("model.operationMessage = MacStrings.theLogCouldNotBeSaved"))
+            #expect(view.contains("saveFailed = true"))
             #expect(!view.contains("MacLogFile.write"))
         }
     }

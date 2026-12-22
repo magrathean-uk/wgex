@@ -77,6 +77,11 @@
                         Text(reason).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if let warning = status.warning {
+                        Text(warning).font(MacDesign.caption).foregroundStyle(MacDesign.caution)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .wgexAX(.main, "signInWarning", label: warning)
+                    }
                     if let reporter = status.reporter {
                         Text(reporter).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
                             .fixedSize(horizontal: false, vertical: true)

@@ -189,6 +189,29 @@ private struct KillSwitchControllerTests {
         await rig.controller.cancelBackgroundWork()
     }
 
+    /// Lead decision 1: what the status says is the filter's kill switch now. A saved change is read only at the next start
+    /// (`configureProfile` runs in `performStart`), so the service does NOT apply it at once and the app must say so.
+    @Test(arguments: [false, true])
+    func `the reported kill switch is the applied one: a saved change shows only after the next start`(saved: Bool) async throws {
+        let rig = try await harness { $0.protection.killSwitch = saved }
+        func reported() async throws -> Bool? {
+            try await rig.controller.publicationMeasurement(nextSequence: { 1 }).status.killSwitchActive
+        }
+        #expect(try await reported() == false) // nothing applied: no kill switch in force
+        _ = try await rig.start()
+        #expect(try await reported() == saved)
+
+        var edited = rig.profile
+        edited.protection.killSwitch = !saved
+        let revision = try await rig.registry.installProfile(edited, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+        #expect(revision == 2)
+        #expect(try await reported() == saved, "the saved change is not in force before the next start")
+
+        _ = try await rig.start()
+        #expect(try await reported() == !saved)
+        await rig.controller.cancelBackgroundWork()
+    }
+
     @Test
     func `the sign-in window is two minutes by default and the old allow local network setting is not read`() async throws {
         #expect(MacGlobalSettings.defaults.captiveWindowSeconds == 120)

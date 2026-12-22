@@ -31,6 +31,9 @@
             /// The app's recovery and reporter lines, when the page shows the app's state.
             public let reason: String?
             public let reporter: String?
+            /// While this tunnel's sign-in window is open: the sentence that says traffic is not protected. The countdown is the
+            /// detail line.
+            public let warning: String?
             /// "Activate" or "Deactivate", never an on-demand title (D1).
             public let buttonTitle: String
             public let buttonEnabled: Bool
@@ -131,10 +134,18 @@
                 detail: detail,
                 reason: showsApp ? model.presentation.recoveryDetail : nil,
                 reporter: showsApp ? model.presentation.reporterDetail : nil,
+                warning: Self.isSignInWindow(state) ? ProtectionWarnings.signInWindowOpen : nil,
                 buttonTitle: buttonTitle,
                 buttonEnabled: enabled,
                 extra: extra(model: model, state: state),
             )
+        }
+
+        private static func isSignInWindow(_ state: MacTunnelState) -> Bool {
+            if case .signInWindow = state {
+                return true
+            }
+            return false
         }
 
         private static func extra(model: MacShellModel, state: MacTunnelState) -> Extra? {
@@ -273,13 +284,16 @@
             case .captiveWindow where reported: return MacStrings.killSwitchPaused
             default: break
             }
-            // Applied differs from saved only for a connected tunnel whose daemon answers with fresh verification. Only a saved
-            // On with no policy applied is said: `policyEnforcing` is true for every connected tunnel, with the kill switch on
-            // or off (the filter also carries the DNS and tunnel-range rules), so it says nothing about a saved Off.
-            guard inForce, activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
-                  !status.policyEnforcing
+            // The service applies the kill switch when it connects, so a saved change reaches the packet filter only at the next
+            // connect. The row never shows a state the system is not enforcing: when the service reports a different one in
+            // force (`killSwitchActive`, answered with fresh verification), it says so in words. A service that does not report
+            // the field (older) adds nothing. The global Lockdown blocks whatever the tunnel's own setting says, so with it on
+            // the row says On: that is what is enforced.
+            guard activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
+                  let applied = status.killSwitchActive, applied != inForce
             else { return saved }
-            return MacStrings.killSwitchOnNextConnect
+            if applied, status.lockdownActive == true { return MacStrings.killSwitchOn }
+            return applied ? MacStrings.killSwitchOffAfterReconnect : MacStrings.killSwitchOnAfterReconnect
         }
     }
 #endif

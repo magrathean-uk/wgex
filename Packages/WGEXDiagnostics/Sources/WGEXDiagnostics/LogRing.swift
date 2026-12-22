@@ -26,6 +26,7 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
         var slots: [Chunk?] = Array(repeating: nil, count: LogRing.capacity)
         var head = 0
         var count = 0
+        var linesTaken: UInt64 = 0
 
         mutating func evictMessage() {
             repeat {
@@ -55,6 +56,7 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
         let needed = max(1, (bytes.count + payload - 1) / payload)
         guard needed <= Self.capacity else { return }
         storage.withLock { state in
+            state.linesTaken &+= 1
             while state.count + needed > Self.capacity {
                 state.evictMessage()
             }
@@ -70,6 +72,12 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
 
     public var entryCount: Int {
         storage.withLock { $0.count }
+    }
+
+    /// How many messages the ring has taken since it was made: a count only, never content. Eviction does not lower it, so a
+    /// reader that sees it pass `capacity` knows the ring has wrapped. A message too large for the ring is not taken.
+    public var linesTaken: UInt64 {
+        storage.withLock { $0.linesTaken }
     }
 
     /// Snapshots atomically, reassembles bytes before UTF-8 decoding, then redacts.

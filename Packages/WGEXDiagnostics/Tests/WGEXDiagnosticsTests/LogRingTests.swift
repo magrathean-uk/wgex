@@ -20,6 +20,19 @@ private struct LogRingTests {
     }
 
     @Test
+    func `lines taken keeps counting after the ring wraps and skips what the ring refuses`() {
+        let ring = LogRing()
+        #expect(ring.linesTaken == 0)
+        for index in 0 ..< 5000 {
+            ring.append("line \(index)", category: .dns)
+        }
+        #expect(ring.entryCount == 4096)
+        #expect(ring.linesTaken == 5000)
+        ring.append(String(repeating: "x", count: LogRing.capacity * LogRing.entryByteCount), category: .app)
+        #expect(ring.linesTaken == 5000)
+    }
+
+    @Test
     func `continuations reconstruct utf8 and evict whole messages across wrap`() {
         let ring = LogRing()
         let text = String(repeating: ".", count: 510) + "🦊" + String(repeating: ".", count: 600)

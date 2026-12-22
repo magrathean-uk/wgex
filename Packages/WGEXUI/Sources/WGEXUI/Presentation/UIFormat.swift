@@ -99,11 +99,4 @@ public nonisolated enum CaptiveWindowCopy {
             ? MacStrings.captiveWindowDuration(String(UIFormat.countdown(remaining)))
             : MacStrings.captiveWindowEndedRestoring
     }
-
-    /// Spoken form of ``message(remaining:)``.
-    public static func spokenMessage(remaining: TimeInterval) -> String {
-        remaining > 0
-            ? MacStrings.captiveWindowDuration(String(UIFormat.spokenDuration(remaining)))
-            : MacStrings.captiveWindowEndedRestoring
-    }
 }

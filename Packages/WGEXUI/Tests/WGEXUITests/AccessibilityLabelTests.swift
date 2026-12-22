@@ -85,16 +85,13 @@ private struct AccessibilityLabelTests {
     }
 
     @Test
-    func `secure install, warning sheet, banner and onboarding`() {
+    func `secure install, warning sheet and onboarding`() {
         for state in SecureInstallState.all {
             #expect(SecureInstallCard.accessibilityLabel(for: state).hasPrefix(state.title))
             #expect(!state.detail.isEmpty)
             #expect((state.actionTitle == nil) == (state == .checking || state == .verified))
         }
         #expect(WarningSheet.accessibilityLabel(for: .forceAllTraffic) == "Warning: Force all traffic")
-        for remaining in [300.0, 272, 1, 0, -10] {
-            #expect(CaptiveWindowBanner.accessibilityLabel(remaining: remaining).hasPrefix("Sign-in window. "))
-        }
         #expect(OnboardingCopy.stepLabel(index: 2, count: 7) == "Step 2 of 7")
     }
 
