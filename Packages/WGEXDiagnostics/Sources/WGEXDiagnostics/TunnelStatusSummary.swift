@@ -61,6 +61,7 @@ public enum TunnelStatusSummary {
         case .timedOut: "timed out"
         case let .engine(code): "engine error \(code)"
         case .cancelled: "cancelled"
+        case .anotherVPNActive: "another VPN is active"
         }
     }
 }

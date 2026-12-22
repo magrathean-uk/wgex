@@ -80,6 +80,9 @@
             await model.confirmAllImports()?.value
             #expect(names(model) == ["b.conf"])
             #expect(trashed == ["a.conf"])
+            // B's own question offers B alone: the first file is not offered, or moved, a second time.
+            model.moveImportSourcesToTrash()
+            #expect(trashed == ["a.conf", "b.conf"])
         }
 
         @Test func `a file dropped on or chosen in the sheet while the result is showing waits the same way`() async throws {

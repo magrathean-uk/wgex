@@ -49,6 +49,7 @@ public nonisolated enum EventDescription {
         case .timedOut: MacStrings.timedOut
         case let .engine(code): MacStrings.engineError(String(code))
         case .cancelled: "cancelled"
+        case .anotherVPNActive: MigrationCopy.anotherVPNEvent
         }
     }
 

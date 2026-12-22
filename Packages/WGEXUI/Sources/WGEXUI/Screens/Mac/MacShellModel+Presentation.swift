@@ -26,6 +26,9 @@
         /// `docs/protection-semantics.md`), and the service accepts the window whenever a tunnel is intended.
         var showsCaptiveButton: Bool {
             if status.protection == .blocked { return true }
+            // Only for a tunnel the service still means to bring up: after a failed stop or a rolled-back cutover the phase
+            // can read failed with no tunnel intended, and the service refuses the window then.
+            guard status.activeProfileID != nil else { return false }
             let verdict = presentation.verdict
             guard verdict == .connecting || verdict == .reasserting || verdict == .unprotected else { return false }
             switch status.phase {

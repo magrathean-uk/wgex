@@ -18,6 +18,7 @@
                     VStack(alignment: .leading, spacing: 2) {
                         Text(MigrationCopy.imported(count))
                         note(MigrationNames.list(model.migration.importedNames))
+                        note(MigrationCopy.onDemandNotInExport)
                     }
                 } else {
                     note(MigrationCopy.nothingImportedYet)

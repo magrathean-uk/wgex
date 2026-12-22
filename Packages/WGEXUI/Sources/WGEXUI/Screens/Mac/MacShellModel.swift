@@ -329,7 +329,7 @@
         }
 
         public func openCaptiveWindow() async {
-            guard showsCaptiveButton else { return }
+            guard signInOffered else { return }
             await perform { try await self.operations.openCaptiveWindow(self.preferences.global.captiveWindowSeconds) }
         }
     }

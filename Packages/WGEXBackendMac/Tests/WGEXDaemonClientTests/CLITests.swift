@@ -300,6 +300,22 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 
+    @Test(arguments: [false, true])
+    func `a start refused for another VPN says so and what to do, in the CLI's fixed words`(_ json: Bool) async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        await transport.override(.error(.tunnel(.anotherVPNActive)))
+        let args = ["up", UUID().uuidString] + (json ? ["--json"] : [])
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(args)
+        let message = "Another VPN, or the official WireGuard app, seems to be connected on this Mac, so WGEX did not connect."
+        let next = "Turn the other VPN off first, then try again."
+        #expect(result.exitCode == 26)
+        #expect(result.output == (json
+                ? "{\"error\":\"anotherVPNActive\",\"message\":\"\(message)\",\"nextStep\":\"\(next)\"}\n"
+                : "anotherVPNActive: \(message) \(next)\n"))
+        await client.disconnect()
+    }
+
     @Test
     func `an answer that could not be read is not stated to be a version difference`() async throws {
         let (_, _, transport, client) = clientFixture()

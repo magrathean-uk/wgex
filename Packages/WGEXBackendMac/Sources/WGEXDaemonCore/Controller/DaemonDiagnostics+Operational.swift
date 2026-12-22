@@ -147,6 +147,7 @@
             case .profileNotFound: "profileNotFound"
             case .invalidConfiguration: "invalidConfiguration"
             case .engine: "engine"
+            case .anotherVPNActive: "anotherVPNActive"
             case .anotherTunnelActive, .revisionConflict, .busy, .secretsUnavailable, .backendUnavailable,
                  .serviceRecovering, .permissionDenied, .timedOut, .cancelled: simpleFailureReason(error)
             }

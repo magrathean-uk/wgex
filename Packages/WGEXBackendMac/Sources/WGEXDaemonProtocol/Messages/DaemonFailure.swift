@@ -219,6 +219,9 @@ public struct DaemonFailure: Error, Sendable, Equatable, CustomStringConvertible
         case portTimedOut = 902
         /// DaemonPortError noAnswer; never renumber or reuse.
         case portNoAnswer = 903
+        /// A route that is not WGEX's own is in the way of the tunnel's routes (another VPN is connected); never renumber or
+        /// reuse.
+        case foreignRoute = 904
         /// Code-signing information lookup failed; never renumber or reuse.
         case securitySigningInformation = 950
         /// Signing information omitted a valid hash; never renumber or reuse.

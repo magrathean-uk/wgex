@@ -12,7 +12,7 @@
         package func body(content: Content) -> some View {
             content
                 .sheet(isPresented: $isPresented) { confirmation }
-                .onChange(of: model.showsCaptiveButton) { _, _ in isPresented = false }
+                .onChange(of: model.signInOffered) { _, _ in isPresented = false }
         }
 
         private var confirmation: some View {
@@ -29,7 +29,7 @@
                         isPresented = false
                         Task { await model.openCaptiveWindow() }
                     }.wgexControl(.protection, "confirmCaptiveWindow", label: MacStrings.confirmOpenCaptiveWindow)
-                        .disabled(model.busy || !model.showsCaptiveButton)
+                        .disabled(model.busy || !model.signInOffered)
                 }
             }
             .buttonStyle(.macSecondary)

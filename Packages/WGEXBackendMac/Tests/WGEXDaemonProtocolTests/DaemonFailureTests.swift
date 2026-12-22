@@ -458,6 +458,9 @@ private extension DaemonFailureGoldenTests {
         .init(.portNotOwned, 901, nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "notOwned"),
         .init(.portTimedOut, 902, nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "timedOut"),
         .init(.portNoAnswer, 903, nil, .backendUnavailable, "daemonUnavailable", 1, "DaemonPortError", "noAnswer"),
+        .init(
+            .foreignRoute, 904, .tunnel(.anotherVPNActive), .anotherVPNActive, "anotherVPNActive", 26, "DaemonPortError", "foreignRoute",
+        ),
         .init(.securitySigningInformation, 950, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .init(.securityMissingHash, 951, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),
         .init(.securityInvalidBundleLayout, 952, nil, .backendUnavailable, "daemonUnavailable", 1, "UnknownError", "withheld"),

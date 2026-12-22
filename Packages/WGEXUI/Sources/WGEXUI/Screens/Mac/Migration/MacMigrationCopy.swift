@@ -22,6 +22,9 @@ public nonisolated enum MigrationCopy {
     public static let skip = "Skip"
     public static let nothingImportedYet = "Nothing imported yet. You can skip this step and add tunnels later."
 
+    /// Said once, where the imported tunnels are listed: the official app's export has no On-Demand settings.
+    public static let onDemandNotInExport = "On-Demand rules are not in the export. Set them again on each tunnel's page."
+
     public static func imported(_ count: Int) -> String {
         count == 1 ? "Imported 1 tunnel." : "Imported \(count) tunnels."
     }
@@ -138,4 +141,29 @@ public nonisolated enum MigrationCopy {
     public static func selfTestInterrupted(_ reason: String) -> String {
         "WGEX couldn't finish the test: \(reason). WGEX ends an unfinished test by itself and removes its changes. \(switchBack)"
     }
+
+    // MARK: Another VPN is active (the service refused a start because routes that are not WGEX's are in the way)
+
+    public static let anotherVPNTitle = "Another VPN is active"
+    public static let anotherVPNConsequence = "Another VPN, or the official WireGuard app, seems to be connected on this Mac, so WGEX did not connect. Nothing was changed."
+    public static let anotherVPNAction = "Turn the other VPN off first, then try again."
+    /// The event line after "Activation failed: ".
+    public static let anotherVPNEvent = "another VPN is active"
+    /// The cause in the first-connection test's own words (design section 2.6).
+    public static let anotherVPNCause = "another VPN is active on this Mac"
+    /// The tunnel page's failed state, which says what to do about it.
+    public static let anotherVPNFailedNote = "Another VPN, or the official WireGuard app, seems to be connected. Turn it off first, then choose Activate again."
+
+    /// The first connection could not start because of another VPN. The test did not run, so nothing is "removed".
+    public static let selfTestAnotherVPN = "The test could not start: another VPN, or the official WireGuard app, seems to be connected on this Mac. WGEX did not connect and changed nothing. Turn the other VPN off first, then connect again."
+
+    // MARK: The first-connection test, while it runs
+
+    public static let testingTitle = "Testing your connection"
+    public static let testingMessage = "WGEX checks the handshake, a name lookup and a small secure web request through the tunnel. This takes up to two minutes."
+    public static let testChecking = "Checking…"
+    public static let testCancel = "Cancel Test"
+    public static let testCancelling = "Cancelling…"
+    /// After Cancel Test: the tunnel is off, kept and untested; the old setup was never touched.
+    public static let selfTestCancelled = "You cancelled the test. WGEX disconnected and removed its changes. Your tunnel is saved, and the kill switch has not been turned on. WGEX never starts or stops WireGuard for you; to get back online, turn your tunnel on in the WireGuard app."
 }

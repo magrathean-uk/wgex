@@ -34,6 +34,9 @@
             /// While this tunnel's sign-in window is open: the sentence that says traffic is not protected. The countdown is the
             /// detail line.
             public let warning: String?
+            /// While this tunnel's start has failed: what to do about it (another VPN in the way, or how to get names working
+            /// again). Nil in every other state.
+            public let failedNote: String?
             /// "Activate" or "Deactivate", never an on-demand title (D1).
             public let buttonTitle: String
             public let buttonEnabled: Bool
@@ -135,10 +138,23 @@
                 reason: showsApp ? model.presentation.recoveryDetail : nil,
                 reporter: showsApp ? model.presentation.reporterDetail : nil,
                 warning: Self.isSignInWindow(state) ? ProtectionWarnings.signInWindowOpen : nil,
+                failedNote: showsApp && isActive(model, profile) ? failedNote(model) : nil,
                 buttonTitle: buttonTitle,
                 buttonEnabled: enabled,
                 extra: extra(model: model, state: state),
             )
+        }
+
+        private static func isActive(_ model: MacShellModel, _ profile: TunnelProfile) -> Bool {
+            model.activeProfileID == profile.id
+        }
+
+        /// The way out of a failed start, in the sentence the user needs: Deactivate, or Sign In to This Network… where the
+        /// service offers it. With another VPN in the way it says to turn that off first.
+        private static func failedNote(_ model: MacShellModel) -> String? {
+            guard case let .failed(error, _, _) = model.status.phase else { return nil }
+            let wayOut = model.signInOffered ? ReconnectingCopy.failedWayOutWithSignIn : ReconnectingCopy.failedWayOut
+            return error == .anotherVPNActive ? MigrationCopy.anotherVPNFailedNote + " " + wayOut : wayOut
         }
 
         private static func isSignInWindow(_ state: MacTunnelState) -> Bool {

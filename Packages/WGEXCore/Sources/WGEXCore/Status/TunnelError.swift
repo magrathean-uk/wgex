@@ -28,6 +28,9 @@ public enum TunnelError: Error, Codable, Sendable, Hashable {
     case engine(code: Int32)
     /// The operation was superseded or cancelled.
     case cancelled
+    /// The Mac service refused to start because routes that WGEX does not own are in the way: another VPN, or the
+    /// official WireGuard app, seems to be connected. Nothing was changed.
+    case anotherVPNActive
 }
 
 /// Finite validation reasons. Legacy wire strings are discarded rather than retained.

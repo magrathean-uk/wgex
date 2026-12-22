@@ -120,7 +120,7 @@ private struct Guest5CanaryRouteTests {
             #expect(await kernel.requests.filter { $0.type == 2 }.count == 1)
             #expect(try await table.observed(h.resources).map(\.route) == [canary.route])
         } else {
-            await #expect(throws: DaemonFailure.portNotOwned) { try await table.install(h.resources.routes, generation: h.generation) }
+            await #expect(throws: DaemonFailure.foreignRoute) { try await table.install(h.resources.routes, generation: h.generation) }
             try await table.removeRoutes(of: h.generation)
             #expect(await kernel.requests.allSatisfy { $0.type != 2 })
         }

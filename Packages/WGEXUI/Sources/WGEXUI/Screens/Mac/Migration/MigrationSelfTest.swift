@@ -13,6 +13,12 @@
         /// implementation has asked the daemon to end the trial, which also ends it by itself at its deadline; the flow says so
         /// and applies nothing. `reason` is the plain cause.
         case interrupted(reason: String)
+        /// The person chose Cancel Test. The implementation has ended the trial and disconnected; the tunnel stays saved, untested,
+        /// with nothing armed, and nothing of the other WireGuard app was touched.
+        case cancelled
+        /// The service refused to start the tunnel because another VPN (or the official WireGuard app) is connected: routes that
+        /// are not WGEX's are in the way. Nothing was changed, and the test never ran.
+        case anotherVPNActive
         /// No test is available in this build. The flow carries on as if it passed.
         case notRun
     }
@@ -28,6 +34,10 @@
     /// nothing); the tunnel stays waiting for its first connection.
     public nonisolated protocol FirstConnectSelfTesting: Sendable {
         func run(profileID: UUID) async -> FirstConnectSelfTestOutcome
+        /// Cancel Test. The flow cancels the task `run` runs in and then calls this: `run` answers `.cancelled` when it sees its
+        /// task cancelled, and this ends what the test has going (the armed trial, or the tunnel) without waiting for that. Safe
+        /// at any point of the test, including before its trial is armed; a call with nothing running does nothing.
+        func cancel(profileID: UUID) async
         /// Whether `run` really tests the connection. False for the no-op: the flow then wants a handshake of the
         /// connection's own before it applies anything that blocks traffic.
         var performsTest: Bool { get }
@@ -35,6 +45,7 @@
 
     public extension FirstConnectSelfTesting {
         nonisolated var performsTest: Bool { true }
+        nonisolated func cancel(profileID _: UUID) async {}
     }
 
     /// The default: no test, nothing sent anywhere.

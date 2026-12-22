@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #if os(macOS)
     import Foundation
+    import WGEXCore
     import WGEXDaemonClient
     import WGEXDaemonProtocol
     import WGEXUI
@@ -48,6 +49,18 @@
             try? await shell.daemonHooks.refreshStatus?()
         }
 
+        /// Ends the test's trial by its own id, or stops the tunnel when no trial is armed any more. Bound to the status the daemon
+        /// reports now; never a blind abort, and never anything of another app.
+        private func endTrialOrStop(_ client: DaemonClient) async {
+            if case let .status(status)? = try? await client.request(.status), case .armed = status.cutover,
+               let trial = status.cutoverTrialID
+            {
+                try? await client.endCutoverTrial(trial)
+            } else {
+                try? await client.stopCurrent()
+            }
+        }
+
         /// Installs the daemon-backed self-test. Without a daemon (fake service, host guard) the no-op stays.
         func installFirstConnectSelfTest() {
             guard !shell.simulated, !shell.hostGuarded, let client = daemon?.client else { return }
@@ -56,6 +69,7 @@
                 prepare: { try? await client.stopCurrent() },
                 trial: { await selfTest.firstConnect($0) },
                 finish: { [weak self] in await self?.refreshShellStatus() },
+                end: { [weak self] in await self?.endTrialOrStop(client) },
             )
         }
     }

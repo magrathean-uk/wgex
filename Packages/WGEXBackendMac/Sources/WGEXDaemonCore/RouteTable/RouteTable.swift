@@ -315,7 +315,8 @@ public actor RouteTable: OwnedRouteInspecting {
                 DaemonDiagnostics.interface(expected, current: current, breach: breach)
             }
         #endif
-        return .portNotOwned
+        // Only a route that is not ours at all is another VPN's; every other refusal stays a plain ownership failure.
+        return event == .foreignRoute ? .foreignRoute : .portNotOwned
     }
 
     /// Tunnel routes are removed only while this process still holds the utun (name, index, descriptor). The physical

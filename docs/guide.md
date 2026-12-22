@@ -160,7 +160,7 @@ WGEX can help you move your tunnels over. It never turns off, edits or removes a
 
 ### On the Mac
 
-1. **Bring your WireGuard tunnels.** In the WireGuard app, use **Manage Tunnels**, then the menu, then **Export Tunnels to Zip**. In WGEX choose **Choose Files…**, or drag the files or the ZIP onto the window. WGEX only adds tunnels. It shows how many it found in WireGuard and how many it imported.
+1. **Bring your WireGuard tunnels.** In the WireGuard app, use **Manage Tunnels**, then the menu, then **Export Tunnels to Zip**. In WGEX choose **Choose Files…**, or drag the files or the ZIP onto the window. WGEX only adds tunnels. It shows how many it found in WireGuard and how many it imported. It also says: "On-Demand rules are not in the export. Set them again on each tunnel's page." The export from the WireGuard app has no On-Demand settings, so set them up again in each tunnel's **On-demand activation** section.
 2. **Turn off WireGuard.** WGEX never switches off another app's VPN, so you do it. In the WireGuard app, disconnect every tunnel that is on. Then turn off On-Demand for each one. You can leave the app open. In WGEX, choose **Check Again**. WGEX says one of these:
    - "WireGuard still has a tunnel on". Disconnect it, then choose **Check Again**.
    - "On-Demand is still on". Turn it off in the WireGuard app, then choose **Check Again**.
@@ -234,6 +234,10 @@ If WGEX has not had a report for a while, it says "Last report … Values shown 
 ### The first-connection self-test
 
 The first time a tunnel you brought in through the setup guide connects, WGEX tests it. This takes up to two minutes. Keep WGEX open on iPhone and iPad. The test pauses in the background and starts again when you come back.
+
+On the Mac the main window shows **Testing your connection** while the test runs, with **Cancel Test**. **Cancel Test** disconnects the tunnel and leaves it saved. The kill switch choice is not applied, the WireGuard app is not touched, and the tunnel is tested again the next time it connects. The handshake row follows the tunnel as it connects. The two rows after it read **Checking…** together until the test finishes, because the Mac's service reports one result at the end.
+
+If another VPN, or the official WireGuard app, is connected, the Mac refuses to start the tunnel and the test does not run. The notice says that another VPN seems to be connected and that you should turn it off first. The same message appears wherever you start a tunnel.
 
 On iPhone and iPad it shows three rows:
 
@@ -397,6 +401,8 @@ If an uninstall started from the command line did not finish, WGEX offers **Fini
 | Background service is not answering | Choose **Open Background Service**, then **Register Again**. |
 | The background service is older than this app. | Choose **Update Service…** in the menu bar menu or at the top of the window. |
 | Traffic blocked | The tunnel is down with the kill switch on. Choose **Activate** again. On hotel Wi-Fi, use **Sign In to This Network…**. |
+| Names do not resolve while a tunnel is connecting, reconnecting or failed (Mac) | By design, even with the kill switch off, other apps cannot look up names while a tunnel that should be up is not connected. Wait for it to connect, choose **Deactivate**, or on hotel Wi-Fi choose **Sign In to This Network…**. The Protection page says this too. |
+| Another VPN is active (Mac) | Another VPN, or the official WireGuard app, seems to be connected, so WGEX did not connect. Turn the other VPN off first, then activate again. `wgex up` reports it as `anotherVPNActive`. |
 | Connected, peer not responding | Check that the server is up and your network works. |
 | No status received yet. Protection cannot be verified. | Open WGEX. Check the background service. |
 | The clipboard does not hold a WireGuard configuration. | Copy the whole configuration text and try again. |
