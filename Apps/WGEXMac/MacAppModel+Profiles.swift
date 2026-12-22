@@ -135,7 +135,9 @@
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
             // A save restarts a running tunnel: never while a connect, switch or restart is in flight (the caller looked once,
             // but a self-test or an editor save may have taken minutes since).
-            guard !shell.busy, shell.pendingAction == nil, !shell.isConnectionRequestInFlight else { throw ProtectionSaveDeferred() }
+            guard !shell.busy, shell.pendingAction == nil, !shell.isConnectionRequestInFlight, !importSaving else {
+                throw ProtectionSaveDeferred()
+            }
             protectionSavesInFlight += 1
             defer { protectionSaveFinished() }
             let previous = shell.profiles.first { $0.id == profile.id }

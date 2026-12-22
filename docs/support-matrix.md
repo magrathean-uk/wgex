@@ -12,7 +12,7 @@ Each cell was checked against the code on `main`. "Not wired" means the code exi
 | Connect on demand | Yes (ADR-030) | Yes | Not wired | No |
 | Import | `.conf`, clipboard, ZIP | `.conf`, ZIP, QR, paste | Paste only; fake backend | `wgexctl` connects only profiles already registered |
 | Hooks | Never run today; convert or run anyway is the Mac rule | Never run | Never run | Linux-only hook lines are classified, never run |
-| Command line | `wgex` (`status`, `doctor`, `up`, `down`, `on-demand`, `boot-intent`, `cutover`, `uninstall`) | None | None | `wgexctl status`, `connect`, `disconnect` |
+| Command line | `wgex` (`status`, `doctor`, `list`, `up`, `down`, `on-demand`, `boot-intent`, `killswitch`, `import`, `export`, `cutover`, `uninstall`; [details](command-line.md)) | None | None | `wgexctl status`, `connect`, `disconnect` |
 | Transport | Plain UDP | Plain UDP | Plain UDP | Plain UDP |
 | Updates | None (no update check) | Builder's own install | None | None |
 

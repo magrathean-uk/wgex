@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: MIT
+import Foundation
+
+/// The result of reviewing one parsed configuration against the tunnels already saved.
+public struct ImportEvaluation: Sendable, Equatable {
+    /// A saved tunnel with the same name or the same public key: the one a replacement would overwrite.
+    public var candidate: UUID?
+    /// The candidate, when the caller chose to replace it.
+    public var target: UUID?
+    public var duplicates: [Duplicate]
+    public var diagnostics: [ConfigDiagnostic]
+    /// Errors that remain when the editable name is replaced with a valid one.
+    public var sourceErrors: [ConfigDiagnostic]
+    public var nameHasError: Bool
+
+    public struct Duplicate: Sendable, Hashable {
+        public let id: UUID
+        public let sameName: Bool
+        public let samePublicKey: Bool
+    }
+}
+
+/// The import review rules, shared by the app's review sheet and `wgex import`, so both say the same thing about a file.
+public enum ImportRules {
+    /// One pass over a reviewed configuration. `profile` carries the name and IPv6 choice the review currently holds.
+    public static func evaluate(
+        profile current: TunnelProfile, name: String, sourceDiagnostics: [ConfigDiagnostic],
+        existing: [TunnelProfile], replacing: UUID?,
+    ) -> ImportEvaluation {
+        let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = current.interface.publicKey
+        let candidate = existing.first {
+            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(wanted) == .orderedSame
+                || $0.interface.publicKey == key
+        }?.id
+        let target = replacing != nil && replacing == candidate ? replacing : nil
+        let duplicates = existing.compactMap { other -> ImportEvaluation.Duplicate? in
+            let sameName = other.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(wanted) == .orderedSame
+            let sameKey = other.id != target && other.interface.publicKey == key
+            return sameName || sameKey ? ImportEvaluation.Duplicate(id: other.id, sameName: sameName, samePublicKey: sameKey) : nil
+        }
+        // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation.
+        let inUse = Set(existing.filter { $0.id != target }.map(\.interface.publicKey))
+        let carried = sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired }
+        var seen = Set<ConfigDiagnostic>()
+        let diagnostics = (carried + current.validate(publicKeysInUse: inUse)).filter { seen.insert($0).inserted }
+        var renamed = current
+        renamed.name = "Review"
+        let sourceErrors = (carried + renamed.validate(publicKeysInUse: inUse)).filter { $0.severity == .error }
+        let baseline = Set(TunnelProfile(name: "Review").validate())
+        let nameHasError = TunnelProfile(name: name).validate().contains { $0.severity == .error && !baseline.contains($0) }
+        return ImportEvaluation(
+            candidate: candidate, target: target, duplicates: duplicates, diagnostics: diagnostics,
+            sourceErrors: sourceErrors, nameHasError: nameHasError,
+        )
+    }
+
+    /// `name`, or `name 2`, `name 3`… when a saved tunnel already has it (names compare without regard to case). The base is
+    /// shortened so the numbered name still fits the name limit. `suffixed` joins a name and its number.
+    public static func uniqueName(
+        _ name: String, among profiles: [TunnelProfile],
+        suffixed: (String, String) -> String = { "\($0) \($1)" },
+    ) -> String {
+        let names = Set(profiles.map { $0.name.lowercased() })
+        var candidate = name
+        var suffix = 2
+        while names.contains(candidate.lowercased()) {
+            let overhead = suffixed("", String(suffix)).count
+            let base = String(name.prefix(max(1, ParseLimits.default.maximumNameCharacters - overhead)))
+            candidate = suffixed(base, String(suffix)); suffix += 1
+        }
+        return candidate
+    }
+}

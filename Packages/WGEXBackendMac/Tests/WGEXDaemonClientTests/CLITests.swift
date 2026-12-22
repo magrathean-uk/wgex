@@ -97,7 +97,7 @@ private struct CLITests {
         #expect(stopped.output.contains("\"result\":\"stopped\""))
         #expect(stopped.output.contains("\"phase\":\"idle\""))
         #expect(await service.requests.contains(.stop(profileID: service.id, reason: .userRequested)))
-        #expect(await cli.run(["up", "bad-id", "--json"]) == CLIResult(exitCode: 2, output: "{\"error\":\"usage\"}\n"))
+        #expect(await cli.run(["up", "--json"]) == CLIResult(exitCode: 2, output: "{\"error\":\"usage\"}\n"))
         await client.disconnect()
     }
 

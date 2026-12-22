@@ -77,6 +77,7 @@
                 } footer: {
                     Text(MacStrings.quittingDoesNotDisconnectTheTunnel).font(MacDesign.caption).foregroundStyle(MacDesign.label2)
                 }
+                MacCommandLineToolRows()
             }
             .formStyle(.macCards(title: MacSettingsTab.general.title))
         }

@@ -21,7 +21,10 @@ import WGEXCore
             let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
             guard descriptor >= 0 else { throw ExportError.fileWriteFailed }
             defer { close(descriptor); unlink(temporary.path) }
-            guard fchmod(descriptor, mode_t(0o600)) == 0 else { throw ExportError.fileWriteFailed }
+            // 0600 means owner-only only once an inherited access-control entry is gone too.
+            guard fchmod(descriptor, mode_t(0o600)) == 0, FileAccessControl.clear(descriptor: descriptor) else {
+                throw ExportError.fileWriteFailed
+            }
             try text.bytes.withUnsafeBytes { raw in
                 var offset = 0
                 while offset < raw.count {

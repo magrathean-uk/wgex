@@ -147,6 +147,7 @@ private struct MacMainScene: View {
         }
         .task {
             await model.start()
+            model.startCLIRequests()
             model.presentInitialOnboarding()
         }
         .sheet(

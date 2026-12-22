@@ -168,10 +168,10 @@ private struct StatusTelemetryCLITests {
     }
 
     @Test
-    func `boot-intent needs a profile UUID and on or off`() async {
+    func `boot-intent needs a tunnel and on or off`() async {
         let (service, cli, client) = telemetryFixture()
         let id = service.id
-        #expect(await cli.run(["boot-intent", "not-a-uuid", "on"]).exitCode == 2)
+        #expect(await cli.run(["boot-intent", "on"]).exitCode == 2)
         #expect(await cli.run(["boot-intent", id.uuidString, "maybe"]).exitCode == 2)
         #expect(await cli.run(["boot-intent", id.uuidString]).exitCode == 2)
         #expect(await service.requests.isEmpty)

@@ -10,6 +10,9 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     public let profile: TunnelProfile
     public private(set) var pendingPurpose: Purpose?
     @ObservationIgnored private var confirmedPurpose: Purpose?
+    /// Whether the person has confirmed and keys were handed out (to a file or a QR code) at any time. A closed sheet that
+    /// never did exported nothing.
+    public private(set) var keysWereReleased = false
     @ObservationIgnored private let backing: ParsedConfiguration
     /// Decided from the stored document alone, so the sheet can say what the file will lack before any key is read.
     @ObservationIgnored private let plan: WgQuickExportPlan
@@ -59,7 +62,21 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     }
 
     public var suggestedFilename: String {
-        "WireGuard.conf"
+        Self.filename(forTunnelNamed: profile.name)
+    }
+
+    /// `<name>.conf`, as the official app names its files, so a saved file says which tunnel it holds. Path separators
+    /// and characters that could hide or reorder the name (control, format, line and paragraph separators) become `_`.
+    /// A name with nothing usable, a leading dot or an over-long name gets the fixed fallback.
+    public nonisolated static func filename(forTunnelNamed name: String) -> String {
+        let clean = String(name.unicodeScalars.map { scalar -> Character in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: "_"
+            default: scalar == "/" || scalar == "\\" || scalar == ":" ? "_" : Character(scalar)
+            }
+        }).trimmingCharacters(in: .whitespaces)
+        guard !clean.hasPrefix("."), clean.utf8.count <= 200, clean.contains(where: { $0 != "_" }) else { return "WireGuard.conf" }
+        return clean + ".conf"
     }
 
     public func request(_ purpose: Purpose) {
@@ -77,14 +94,14 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     /// A one-use grant; no secret String or system-share representation is available.
     public func confirmedFileText() throws -> SecretText {
         guard confirmedPurpose == .file else { throw ExportError.confirmationRequired }
-        confirmedPurpose = nil
+        confirmedPurpose = nil; keysWereReleased = true
         return try restoreWgQuickPlan(plan, secrets: backing.secrets)
     }
 
     /// Normalised wg-quick bytes for the QR renderer, including the keys.
     public func confirmedQRPayload() throws -> SecretText {
         guard confirmedPurpose == .qr else { throw ExportError.confirmationRequired }
-        confirmedPurpose = nil
+        confirmedPurpose = nil; keysWereReleased = true
         return try serialiseWgQuick(profile, secrets: backing.secrets)
     }
 }

@@ -38,7 +38,7 @@ private struct OnDemandCLITests {
         #expect(requests.contains(.armOnDemand(profileID: id, hasSecrets: false)))
         #expect(requests.contains(.disarmOnDemand(profileID: id)))
         #expect(await cli.run(["on-demand", id.uuidString, "maybe"]).exitCode == 2)
-        #expect(await cli.run(["on-demand", "not-a-uuid", "on"]).exitCode == 2)
+        #expect(await cli.run(["on-demand", id.uuidString]).exitCode == 2)
         #expect(client.capabilities.contains(.onDemand))
         await client.disconnect()
     }
