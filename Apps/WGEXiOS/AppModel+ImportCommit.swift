@@ -32,8 +32,10 @@ internal extension AppModel {
             let profile = try prepared.validatedProfile()
             saved = try await persist(profile, model: prepared)
         } catch {
-            source?.markFailed(Self.importSaveFailed)
-            operationMessage = Self.importSaveFailed
+            // A refused VPN permission is the person's to fix, so it is named; any other failure is the generic text.
+            let message = (error as? TunnelError) == .permissionDenied ? IOSFailureCopy.permissionNeeded : Self.importSaveFailed
+            source?.markFailed(message)
+            operationMessage = message
             return
         }
         source?.markSaved()

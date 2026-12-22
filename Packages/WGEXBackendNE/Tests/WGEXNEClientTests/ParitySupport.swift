@@ -37,6 +37,8 @@ package actor ParitySystem: VPNManagerSystem {
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
     private var saveFailures = 0
+    private var saveError = TunnelError.backendUnavailable
+    private var disconnectReason: TunnelError?
     private var subscribeHold: SubscribeHold?
     private var restart = RestartScript.connectsAtOnce
     private var confirmations: [UUID: Confirmation] = [:]
@@ -92,8 +94,17 @@ package actor ParitySystem: VPNManagerSystem {
         stopFailure = error
     }
 
-    package func failSaves(_ count: Int) {
-        saveFailures = count
+    package func failSaves(_ count: Int, with error: TunnelError = .backendUnavailable) {
+        saveFailures = count; saveError = error
+    }
+
+    /// What the system says ended the last connection; nil is a connection that ended without an error.
+    package func scriptDisconnectReason(_ reason: TunnelError?) {
+        disconnectReason = reason
+    }
+
+    package func lastDisconnectReason(_: UUID) -> TunnelError? {
+        disconnectReason
     }
 
     /// From now on a subscribe request is taken by the provider at once but answered only on `releaseHeld()`. A send
@@ -175,7 +186,7 @@ package actor ParitySystem: VPNManagerSystem {
         calls.append("save")
         if saveFailures > 0 {
             saveFailures -= 1
-            throw TunnelError.backendUnavailable
+            throw saveError
         }
         stored.removeAll { $0.configuration.profileID == record.configuration.profileID }; stored.append(record)
     }

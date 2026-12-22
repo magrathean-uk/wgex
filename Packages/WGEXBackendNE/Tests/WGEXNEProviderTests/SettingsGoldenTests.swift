@@ -23,6 +23,32 @@ private struct SettingsGoldenTests {
         #expect(try NESettingsGenerator.generate(profile, platform: .tvOS, carrier: true).mtu == 1420)
     }
 
+    @Test
+    func `routes and exclusions reach the system as their networks`() throws {
+        var profile = try GoldenFixture.profile()
+        profile.peers[0].allowedIPs = try ["10.8.0.1/24", "fd01::5/48"].map(IPAddressRange.init)
+        profile.exclusions = try TunnelExclusions(ranges: [IPAddressRange("203.0.113.77/24")])
+        profile.protection.ios = IOSProtection(
+            includeAllNetworks: false, excludeLocalNetworks: false, excludeCellularServices: false,
+            excludeAPNs: false, excludeDeviceCommunication: false,
+        )
+        let settings = try NESettingsGenerator.generate(profile, platform: .iOS)
+        #expect(settings.ipv4?.includedRoutes.map(\.stringRepresentation) == ["10.8.0.0/24"])
+        #expect(settings.ipv6?.includedRoutes.map(\.stringRepresentation) == ["fd01::/48"])
+        #expect(settings.ipv4?.excludedRoutes.map(\.stringRepresentation) == ["203.0.113.0/24"])
+    }
+
+    @Test
+    func `system default DNS installs no tunnel resolver and the other policies keep theirs`() throws {
+        var profile = try GoldenFixture.profile()
+        profile.protection.dnsPolicy = .systemDefault
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).dns == nil)
+        profile.protection.dnsPolicy = .tunnelAll
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).dns?.matchDomains == [""])
+        profile.protection.dnsPolicy = .split(["internal.test"])
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).dns?.matchDomains == ["internal.test"])
+    }
+
     @Test(arguments: GoldenFixture.names)
     func `RT19 network settings match bytes on both platforms`(_ name: String) throws {
         for platform in [ProfilePlatform.iOS, .tvOS] {

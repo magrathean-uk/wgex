@@ -40,7 +40,7 @@ private struct Harness {
     let profile: TunnelProfile
 
     init() throws {
-        system = FakeProviderSystem(clock: clock)
+        system = FakeProviderSystem(clock: clock, opening: nil)
         profile = try GoldenFixture.profile()
         let factory = factory
         controller = ProviderController(
@@ -407,8 +407,8 @@ private struct ProviderReloadRaceTests {
         #expect(await h.system.reasserting)
         try await h.start()
         #expect(await !h.system.reasserting)
-        // Only the new generation's statistics timer remains.
-        await eventually { h.clock.sleeperCount == 1 }
+        // The old generation's reassert timer is gone and the new one has no timer of its own.
+        await eventually { h.clock.sleeperCount == 0 }
         h.clock.advance(90)
         guard case .active = await h.controller.status.phase else { Issue.record("Not active"); return }
         #expect(await h.system.cancels.isEmpty)

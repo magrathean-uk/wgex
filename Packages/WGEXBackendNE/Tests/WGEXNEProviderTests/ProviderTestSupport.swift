@@ -89,8 +89,12 @@ package actor FakeProviderSystem: ProviderSystem {
     private var pathContinuations: [AsyncStream<ProviderPath>.Continuation] = []
     private var holdQuiesce = false
     private var parkedQuiesce: [CheckedContinuation<Void, Never>] = []
-    package init(clock: TestClock, delay: TimeInterval = 0) {
-        self.clock = clock; self.delay = delay
+    /// What a device's path monitor delivers first, as soon as monitoring starts: the physical interface, whatever has
+    /// or has not changed. A test that wants no opening update passes nil.
+    package static let openingPath = ProviderPath(satisfied: true, interfaceIndex: 4, gateways: ["192.0.2.1"])
+    private let opening: ProviderPath?
+    package init(clock: TestClock, delay: TimeInterval = 0, opening: ProviderPath? = FakeProviderSystem.openingPath) {
+        self.clock = clock; self.delay = delay; self.opening = opening
     }
 
     package func apply(_ settings: NESettings?) async throws {
@@ -112,6 +116,9 @@ package actor FakeProviderSystem: ProviderSystem {
     package func paths() -> AsyncStream<ProviderPath> {
         let (stream, continuation) = AsyncStream<ProviderPath>.makeStream()
         pathContinuations.append(continuation)
+        if let opening {
+            continuation.yield(opening)
+        }
         return stream
     }
 

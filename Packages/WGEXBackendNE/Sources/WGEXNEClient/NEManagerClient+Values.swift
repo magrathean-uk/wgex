@@ -24,6 +24,25 @@ extension NEManagerClient {
         return result
     }
 
+    package static func isRunning(_ status: VPNStatus) -> Bool {
+        status == .connected || status == .reasserting
+    }
+
+    package static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? TunnelError) == .cancelled
+    }
+
+    /// The manager reported at launch is the one furthest up, never simply the first listed.
+    package static func preferred(_ records: [VPNManagerRecord]) -> VPNManagerRecord? {
+        let rank: [VPNStatus: Int] = [.connected: 0, .reasserting: 1, .connecting: 2, .disconnecting: 3]
+        return records.compactMap { record in rank[record.status].map { (rank: $0, record: record) } }
+            .min { ($0.rank, $0.record.id.uuidString) < ($1.rank, $1.record.id.uuidString) }?.record
+    }
+
+    package static func map(_ error: any Error) -> TunnelError {
+        (error as? TunnelError) ?? (error is CancellationError ? .cancelled : .backendUnavailable)
+    }
+
     /// Digest of the profile fields the provider reads when it starts or reloads. Name, on-demand rules, Mac options,
     /// retained import text and timestamps are left out: none of them reaches a running tunnel. Secrets appear only as
     /// Keychain references, and unordered maps are sorted so the digest is stable across launches.

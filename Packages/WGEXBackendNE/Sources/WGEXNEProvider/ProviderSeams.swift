@@ -33,11 +33,21 @@ public struct SystemProviderClock: ProviderClock {
     }
 }
 
+/// What the provider compares between two path updates. A move between two networks on the same interface (one Wi-Fi
+/// to another, IPv4 to an IPv6-only network) changes the address families or the gateways, not the interface, so those
+/// count too: the endpoints are resolved again and the sockets rebound.
 public struct ProviderPath: Sendable, Hashable {
     public let satisfied: Bool
     public let interfaceIndex: UInt32?
-    public init(satisfied: Bool, interfaceIndex: UInt32? = nil) {
+    public let supportsIPv4: Bool
+    public let supportsIPv6: Bool
+    /// Sorted gateway descriptions; compared, never logged.
+    public let gateways: [String]
+    public init(
+        satisfied: Bool, interfaceIndex: UInt32? = nil, supportsIPv4: Bool = true, supportsIPv6: Bool = true, gateways: [String] = [],
+    ) {
         self.satisfied = satisfied; self.interfaceIndex = interfaceIndex
+        self.supportsIPv4 = supportsIPv4; self.supportsIPv6 = supportsIPv6; self.gateways = gateways.sorted()
     }
 }
 

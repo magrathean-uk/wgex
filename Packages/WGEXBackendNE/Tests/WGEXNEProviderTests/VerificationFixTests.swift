@@ -50,7 +50,7 @@ private struct VerificationFixTests {
     func `start resolution has a deadline for waiting and noncooperative resolvers`(_ waiting: Bool) async throws {
         let clock = TestClock()
         let profile = try GoldenFixture.profile()
-        let system = FakeProviderSystem(clock: clock)
+        let system = FakeProviderSystem(clock: clock, opening: nil)
         let resolver = StalledResolver(clock: clock, waiting: waiting)
         let factory = RecordingEngineFactory()
         let controller = ProviderController(
@@ -72,7 +72,7 @@ private struct VerificationFixTests {
     func `path resolution times out and releases the lifecycle gate`(_ waiting: Bool) async throws {
         let clock = TestClock()
         let profile = try GoldenFixture.profile()
-        let system = FakeProviderSystem(clock: clock)
+        let system = FakeProviderSystem(clock: clock, opening: nil)
         let resolver = StalledResolver(clock: clock, waiting: waiting)
         await resolver.setStall(false)
         let factory = RecordingEngineFactory()
@@ -83,7 +83,7 @@ private struct VerificationFixTests {
         try await controller.startTunnel(profileID: profile.id)
         await resolver.setStall(true)
         let change = Task { try await controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 7)) }
-        await eventually { await resolver.calls == 2 && clock.sleeperCount == (waiting ? 3 : 2) }
+        await eventually { await resolver.calls == 2 && clock.sleeperCount == (waiting ? 2 : 1) }
         clock.advance(10)
         await #expect(throws: TunnelError.timedOut) { try await change.value }
         await controller.stopTunnel(reason: 17)
@@ -100,7 +100,7 @@ private struct VerificationFixTests {
     func `nil settings deadline bounds stop and lifecycle events cannot touch a closing engine`() async throws {
         let clock = TestClock()
         let profile = try GoldenFixture.profile()
-        let system = FakeProviderSystem(clock: clock)
+        let system = FakeProviderSystem(clock: clock, opening: nil)
         let factory = RecordingEngineFactory()
         let controller = ProviderController(
             system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: FakeResolver(),
@@ -129,7 +129,7 @@ private struct VerificationFixTests {
     func `lifecycle events are noops while shutdown is suspended`() async throws {
         let clock = TestClock()
         let profile = try GoldenFixture.profile()
-        let system = FakeProviderSystem(clock: clock)
+        let system = FakeProviderSystem(clock: clock, opening: nil)
         let factory = RecordingEngineFactory()
         let controller = ProviderController(
             system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: FakeResolver(),

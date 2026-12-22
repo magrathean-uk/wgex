@@ -79,9 +79,11 @@ private struct ProviderLogTests {
         for (index, form) in KeyForms.all.enumerated() {
             let message = "UAPI: private_key=\(form)\npeer '\(form)'"
             let level: EngineLogLine.Level = index.isMultiple(of: 2) ? .error : .info
+            // Identical lines inside ten seconds are counted, not written; each form is checked in a window of its own.
+            h.clock.advance(11)
             await h.engine.emit(log: EngineLogLine(level: level, message: message, date: h.clock.wallNow))
+            await eventually { h.sink.lines.count { $0.hasPrefix("Engine ") } == index + 1 }
         }
-        await eventually { h.sink.lines.count { $0.hasPrefix("Engine ") } == KeyForms.all.count }
         await h.engine.emit(.engine(.deviceClosed(.tunReadError)))
         await eventually { h.sink.lines.contains("Tunnel ended: engine error -9") }
         await h.controller.stopTunnel(reason: 1)

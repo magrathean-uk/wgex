@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Testing
+import WGEXCore
+@testable import WGEXNEClient
+
+/// One enabled VPN configuration at a time, a refused permission prompt, and why a start failed.
+@Suite(.timeLimit(.minutes(1)))
+private struct EnablementAndFailureTests {
+    @Test
+    func `installing another tunnel leaves the running one enabled and running`() async throws {
+        let (first, second) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        try await client.install(second)
+        var edited = first
+        edited.name = "Renamed"
+        try await client.install(edited)
+        let stored = await system.stored
+        #expect(stored.first { $0.id == first.id }?.isEnabled == true)
+        #expect(stored.first { $0.id == second.id }?.isEnabled == false)
+        #expect(await system.running[first.id] != nil)
+        await client.shutdown()
+    }
+
+    @Test
+    func `installing never enables a manager that was off, and starting enables it`() async throws {
+        let (first, _) = try Profiles.pair()
+        var off = Profiles.record(first, .disconnected)
+        off.isEnabled = false
+        let system = ParitySystem(records: [off])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var edited = first
+        edited.name = "Renamed"
+        try await client.install(edited)
+        #expect(await system.stored.first?.isEnabled == false)
+        try await client.start(first.id, transport: nil)
+        #expect(await system.stored.first?.isEnabled == true)
+        await client.shutdown()
+    }
+
+    @Test
+    func `turning on-demand on enables the manager, and turning it off leaves it as it was`() async throws {
+        var (profile, _) = try Profiles.pair()
+        profile.onDemand = .wifiOnly(exceptSSIDs: [])
+        let system = ParitySystem()
+        let client = NEManagerClient(system: system, platform: .iOS)
+        try await client.install(profile)
+        #expect(await system.stored.first?.isEnabled == false)
+        try await client.followOnDemandRules(profile.id)
+        #expect(await system.stored.first?.isEnabled == true)
+        #expect(await system.stored.first?.isOnDemandEnabled == true)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a refused permission prompt is not asked again and is reported as permission denied`() async throws {
+        let (profile, _) = try Profiles.pair()
+        let system = ParitySystem()
+        await system.failSaves(2, with: .permissionDenied)
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await #expect(throws: TunnelError.permissionDenied) { try await client.install(profile) }
+        #expect(await system.calls.filter { $0 == "save" }.count == 1)
+        // The next attempt is the person's own and gets its own prompt.
+        await system.failSaves(0)
+        try await client.install(profile)
+        #expect(await system.stored.count == 1)
+        await client.shutdown()
+    }
+
+    @Test
+    func `any other failed save is still tried once more`() async throws {
+        let (profile, _) = try Profiles.pair()
+        let system = ParitySystem()
+        await system.failSaves(1)
+        let client = NEManagerClient(system: system, platform: .iOS)
+        try await client.install(profile)
+        #expect(await system.calls.filter { $0 == "save" }.count == 2)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a tunnel that goes from connecting to disconnected reports why, and a stop reports nothing`() async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.scriptDisconnectReason(.secretsUnavailable)
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .disconnected)
+        let failed = await updates.until { if case .failed = $0.phase { true } else { false } }
+        #expect(failed?.phase == .failed(.secretsUnavailable, blockedByPolicy: false, needsSecrets: true))
+        #expect(failed?.activeProfileID == nil)
+        // A tunnel that ran and was stopped has no error to show.
+        await system.scriptDisconnectReason(nil)
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .connected)
+        await system.emit(first.id, .disconnecting)
+        await system.emit(first.id, .disconnected)
+        let idle = await updates.until { $0.phase == .idle }
+        #expect(idle != nil)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a newer start is never overwritten by the reason for the earlier failure`() async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.scriptDisconnectReason(.timedOut)
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .disconnected)
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .connected)
+        let active = await updates.until { isActive($0, first) }
+        #expect(active != nil)
+        for _ in 0 ..< 200 {
+            await Task.yield()
+        }
+        var tail = Updates(client)
+        let current = await tail.until { _ in true }
+        #expect(current.map { isActive($0, first) } == true)
+        await client.shutdown()
+    }
+
+    @Test
+    func `the category of a disconnect error carries no text and unknown errors are generic`() {
+        let table: [(String, Int, TunnelError)] = [
+            ("wgex.provider", 1, .secretsUnavailable), ("wgex.provider", 2, .invalidConfiguration(.invalidProfile)),
+            ("wgex.provider", 3, .timedOut), ("wgex.provider", 4, .engine(code: 0)), ("wgex.provider", 5, .permissionDenied),
+            ("wgex.provider", 6, .backendUnavailable), ("wgex.provider", 99, .backendUnavailable),
+            ("NSCocoaErrorDomain", 1, .backendUnavailable),
+        ]
+        for (domain, code, expected) in table {
+            #expect(DisconnectReason.category(domain: domain, code: code) == expected)
+        }
+    }
+}

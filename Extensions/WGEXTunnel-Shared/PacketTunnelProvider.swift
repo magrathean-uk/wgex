@@ -21,7 +21,9 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         let rawID = await state.profileID(provider: self, optionID: optionID)
         guard let rawID, let id = UUID(uuidString: rawID) else { throw NEVPNError(.configurationInvalid) }
         let controller = try await state.controller(provider: self)
-        try await controller.startTunnel(profileID: id)
+        do { try await controller.startTunnel(profileID: id) }
+        // The app reads only a category from the error that ended the start (`ProviderFailureError`), never its text.
+        catch { throw ProviderFailureError.nsError(for: error) }
     }
 
     override public nonisolated func stopTunnel(with reason: NEProviderStopReason) async {

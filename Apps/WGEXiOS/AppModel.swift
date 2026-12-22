@@ -339,6 +339,10 @@ internal extension AppModel {
         }
         // An idle or failed phase already names no tunnel; the last request is kept, as a late idle from the tunnel
         // stopped for a switch can arrive after the next start was asked for.
+        // A tunnel that went down before it came up says why, once, as the failed report arrives.
+        if case let .failed(reason, _, _) = update.phase, status.phase != update.phase {
+            operationMessage = IOSFailureCopy.startFailure(reason)
+        }
         status = update
         trackApply(update)
         observeImportOutcome(update)

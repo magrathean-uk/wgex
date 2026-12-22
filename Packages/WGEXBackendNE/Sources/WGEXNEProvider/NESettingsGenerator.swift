@@ -55,7 +55,8 @@ public enum NESettingsGenerator {
     ) throws -> NESettings {
         var v4 = profile.interface.addresses.filter { !$0.isIPv6 }
         var v6 = profile.interface.addresses.filter(\.isIPv6)
-        let routes = profile.peers.flatMap(\.allowedIPs)
+        // AllowedIPs keep their host bits as written (`10.8.0.1/24`); the system takes each route as its network.
+        let routes = profile.peers.flatMap(\.allowedIPs).map(\.network)
         var routes6 = routes.filter(\.isIPv6)
         // A full IPv4-only tunnel (by AllowedIPs, whatever addresses it has) always drops IPv6 (owner decision 20 Dec 2026),
         // kill switch on or off: `::/0` goes into the tunnel and the engine has no IPv6 peer to carry it, so it is dropped.
@@ -84,13 +85,14 @@ public enum NESettingsGenerator {
                 "fc00::/7",
                 "ff00::/8",
             ].map(IPAddressRange.init) : []
-        let exclusions = lan + excluded.filter { !lan.contains($0) }
+        let exclusions = (lan + excluded.filter { !lan.contains($0) }).map(\.network)
         // Keep the supplied interface prefixes, including /64; NE owns address application.
         v4 = Array(Set(v4)).sorted { $0.stringRepresentation < $1.stringRepresentation }
-        let domains: [String] = switch profile.protection.dnsPolicy {
+        // "System default" leaves DNS to the network: no tunnel resolver is installed, so none can answer for every name.
+        let domains: [String]? = switch profile.protection.dnsPolicy {
         case .tunnelAll: [""]
         case let .split(domains): domains
-        case .systemDefault: []
+        case .systemDefault: nil
         }
         return NESettings(
             tunnelRemoteAddress: "127.0.0.1",
@@ -98,10 +100,10 @@ public enum NESettingsGenerator {
                 addresses: v4, includedRoutes: routes.filter { !$0.isIPv6 }, excludedRoutes: exclusions.filter { !$0.isIPv6 },
             ),
             ipv6: v6.isEmpty ? nil : NESettings.IP(addresses: v6, includedRoutes: routes6, excludedRoutes: exclusions.filter(\.isIPv6)),
-            dns: profile.interface.dns.isEmpty ? nil : NESettings.DNS(
+            dns: profile.interface.dns.isEmpty ? nil : domains.map { domains in NESettings.DNS(
                 servers: profile.interface.dns.map(\.stringRepresentation), searchDomains: profile.interface.searchDomains,
                 matchDomains: domains, allowFailover: false,
-            ),
+            ) },
             mtu: carrier ? min(profile.interface.mtu ?? 1280, 1420) : profile.interface.mtu ?? 1280,
         )
     }

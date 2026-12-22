@@ -10,7 +10,6 @@ public actor ProviderController {
     public private(set) var status = TunnelStatus.idle
     public private(set) var lastStopReason: Int?
     public private(set) var typedStopReason: ProviderStopReason?
-    public private(set) var statisticsTicks = 0
     private let system: any ProviderSystem
     private let profiles: any ProviderProfileLoading
     private let secrets: any ProviderSecretLoading
@@ -19,6 +18,7 @@ public actor ProviderController {
     private let pathFailureLog: @Sendable (String) -> Void
     private let logSink: any ProviderLogSink
     private var logRing = ProviderLogRing()
+    private var engineLines = ProviderLogCoalescer()
     private var logTask: Task<Void, Never>?
     private let platform: ProfilePlatform
     private let makeEngine: EngineFactory
@@ -39,7 +39,6 @@ public actor ProviderController {
     private var unresolvedPath: ProviderPath?
     private var eventTask: Task<Void, Never>?
     private var pathTask: Task<Void, Never>?
-    private var statsTask: Task<Void, Never>?
     private var offlineTask: Task<Void, Never>?
     private var reassertTask: Task<Void, Never>?
     /// What NE believes: set after the first successful start, cleared only by a stop, `fail()` or a failed initial start.
@@ -131,7 +130,6 @@ public actor ProviderController {
             connected = true
             status.phase = .active(generation); status.protection = .unknown
             log("Tunnel active")
-            startStatsTimer()
         } catch {
             // An initial start throws and NE handles it; a failed reload leaves NE connected, so it ends the tunnel itself.
             if reload, token == revision {
@@ -172,7 +170,6 @@ public actor ProviderController {
         guard isActive, engine != nil else { return }
         sleepInstant = clock.continuousNow; sleeping = true
         log("Sleep: timers paused")
-        statsTask?.cancel(); statsTask = nil
         subscriptionTask?.cancel(); subscriptionTask = nil
         await system.quiesceTimers(true)
     }
@@ -199,11 +196,8 @@ public actor ProviderController {
             await fail(error)
             return
         }
-        if !quiesced {
-            startStatsTimer()
-            if let subscriptionInterval {
-                startSubscription(interval: subscriptionInterval)
-            }
+        if !quiesced, let subscriptionInterval {
+            startSubscription(interval: subscriptionInterval)
         }
     }
 
@@ -317,8 +311,16 @@ private extension ProviderController {
         }
         let paths = await system.paths()
         pathTask = Task { [weak self] in
+            var first = true
             for await path in paths {
                 guard !Task.isCancelled else { break }
+                // The monitor's opening update only describes where the tunnel already is.
+                if first, path.satisfied {
+                    first = false
+                    await self?.recordBaseline(path, generation: current)
+                    continue
+                }
+                first = false
                 do { try await self?.pathChanged(path) }
                 catch {
                     if let message = ProviderController.pathChangeFailureLog(error, taskCancelled: Task.isCancelled) {
@@ -358,11 +360,8 @@ private extension ProviderController {
         if quiesced {
             quiesced = false
             await system.quiesceTimers(sleeping)
-            if !sleeping {
-                startStatsTimer()
-                if let subscriptionInterval {
-                    startSubscription(interval: subscriptionInterval)
-                }
+            if !sleeping, let subscriptionInterval {
+                startSubscription(interval: subscriptionInterval)
             }
         }
         let retry = unresolvedPath == next
@@ -380,6 +379,23 @@ private extension ProviderController {
         do {
             try await engine.updateEndpoints(endpoints)
             try await engine.bumpSockets(v4: next.interfaceIndex, v6: next.interfaceIndex)
+        } catch {
+            await fail(error)
+        }
+    }
+
+    /// The first update after monitoring starts is the baseline (a device always delivers one): it is recorded and the
+    /// sockets are bound to its interface. Nothing is resolved again and nothing reasserts, since nothing has changed.
+    /// An opening update that is unsatisfied takes the ordinary path-change route instead.
+    func recordBaseline(_ next: ProviderPath, generation current: Generation) async {
+        await acquire()
+        defer { release() }
+        // A path change that got in first is newer than this opening update.
+        guard isActive, current == generation, path == ProviderPath(satisfied: true), let engine else { return }
+        path = next
+        guard let index = next.interfaceIndex else { return }
+        do {
+            try await engine.bumpSockets(v4: index, v6: index)
         } catch {
             await fail(error)
         }
@@ -482,26 +498,10 @@ private extension ProviderController {
 
     private func quiesceIfOffline(generation: Generation) async {
         guard self.generation == generation, !path.satisfied, engine != nil else { return }
-        quiesced = true; statsTask?.cancel(); statsTask = nil
+        quiesced = true
         log("Offline for 30 seconds: timers paused")
         subscriptionTask?.cancel(); subscriptionTask = nil
         await system.quiesceTimers(true)
-    }
-
-    private func startStatsTimer() {
-        statsTask?.cancel()
-        let clock = clock
-        var deadline = clock.continuousNow + 30
-        statsTask = Task { [weak self] in
-            do {
-                while !Task.isCancelled {
-                    try await clock.sleep(until: deadline)
-                    guard !Task.isCancelled else { break }
-                    await self?.statsTick()
-                    deadline = clock.continuousNow + 30
-                }
-            } catch { /* Teardown or sleep cancels the timer. */ }
-        }
     }
 
     private func startSubscription(interval: TimeInterval) {
@@ -523,12 +523,6 @@ private extension ProviderController {
         subscribedStats = try? await statistics()
     }
 
-    private func statsTick() async {
-        guard engine != nil, !sleeping, !quiesced else { return }
-        _ = try? await statistics()
-        statisticsTicks += 1
-    }
-
     /// Every line is fixed text; nothing from a profile, a key or an endpoint is interpolated.
     func log(_ line: String) {
         logRing.append(line, at: clock.wallNow)
@@ -537,7 +531,9 @@ private extension ProviderController {
 
     private func engineLog(_ line: EngineLogLine, generation current: Generation) {
         guard current == generation, engine != nil else { return }
-        log(ProviderLogText.engine(line))
+        if let text = engineLines.admit(ProviderLogText.engine(line), at: clock.continuousNow) {
+            log(text)
+        }
     }
 
     private func check(_ token: UInt64) throws {
@@ -547,8 +543,11 @@ private extension ProviderController {
     private func cleanup(clearingSettings: Bool = true) async {
         eventTask?.cancel(); eventTask = nil; pathTask?.cancel(); pathTask = nil; logTask?.cancel(); logTask = nil
         reassertTask?.cancel(); reassertTask = nil
-        statsTask?.cancel(); statsTask = nil; offlineTask?.cancel(); offlineTask = nil
+        offlineTask?.cancel(); offlineTask = nil
         subscriptionTask?.cancel(); subscriptionTask = nil; subscribedStats = nil; subscriptionInterval = nil
+        for owed in engineLines.drain() {
+            log(owed)
+        }
         if let engine {
             try? await engine.down(); await engine.shutdown()
         }

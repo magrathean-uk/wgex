@@ -56,7 +56,8 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         manager.isEnabled = record.isEnabled
         manager.onDemandRules = Self.makeRules(record.configuration.onDemandRules)
         manager.isOnDemandEnabled = record.isOnDemandEnabled
-        try await manager.saveToPreferences()
+        do { try await manager.saveToPreferences() }
+        catch { throw DisconnectReason.saveFailure(error) }
         try await manager.loadFromPreferences()
         records[record.id] = record
     }
@@ -123,6 +124,14 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
             guard ContinuousClock.now < deadline else { throw TunnelError.timedOut }
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    @MainActor public func lastDisconnectReason(_ id: UUID) async -> TunnelError? {
+        guard let connection = managers[id]?.connection else { return nil }
+        // The SDK reports the last disconnect error through the completion handler's error, so the async form throws it.
+        do { try await connection.fetchLastDisconnectError() }
+        catch { return DisconnectReason.category(error) }
+        return nil
     }
 
     public func statusEvents() -> AsyncStream<VPNStatusEvent> {
