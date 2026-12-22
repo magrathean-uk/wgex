@@ -39,9 +39,11 @@
             content
                 // The connection began when the system says so, not when this window first saw the tunnel on.
                 .task(id: IOSConnectionStartKey(id: runningID, isActive: isActive)) {
-                    start.observe(on: runningID, now: .now)
-                    if let id = runningID, isActive, let date = await model.connectedDate(of: id) {
-                        start.observe(on: id, now: .now, connectedAt: date)
+                    start.observe(on: runningID)
+                    if let id = runningID, isActive {
+                        // The start is published only once the lookup has answered, nil included.
+                        let date = await model.connectedDate(of: id)
+                        if !Task.isCancelled { start.resolve(on: id, now: .now, connectedAt: date) }
                     }
                 }
                 .task(id: toTest) {

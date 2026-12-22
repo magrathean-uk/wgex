@@ -231,30 +231,38 @@ private struct IOSMigrationTests {
         #expect(due(seen(first, handshake: t0 + 1), attempted: [], progress: progress) == first)
     }
 
-    @Test func `The connection start follows the tunnel that is on`() {
+    @Test func `The connection start follows the tunnel that is on and waits for the system's answer`() {
         var watch = IOSMigrationConnectionStart()
         #expect(watch.start(for: first) == nil)
         let window = IOSMigrationConnectionStart.unknownStartWindow, slack = IOSMigrationConnectionStart.connectedDateSlack
-        // Connect time unknown: a handshake from the last three minutes counts.
-        watch.observe(on: first, now: t0)
-        watch.observe(on: first, now: t0 + 50)
+        // No start is published while the connected-date lookup has not answered: the self-test must not begin on a guess.
+        watch.observe(on: first)
+        #expect(watch.start(for: first) == nil)
+        // An answer of nothing is the only case that uses the three-minute fallback.
+        watch.resolve(on: first, now: t0, connectedAt: nil)
         #expect(watch.start(for: first) == t0 - window && watch.start(for: second) == nil && watch.start(for: nil) == nil)
-        // The system's connected date, once known, replaces the fallback.
-        watch.observe(on: first, now: t0 + 60, connectedAt: t0 - 40)
+        // The same tunnel seen again keeps its start; a date that answers later replaces it.
+        watch.observe(on: first)
+        #expect(watch.start(for: first) == t0 - window)
+        watch.resolve(on: first, now: t0 + 60, connectedAt: t0 - 40)
         #expect(watch.start(for: first) == t0 - 40 - slack)
-        watch.observe(on: second, now: t0 + 60, connectedAt: t0 + 55)
-        #expect(watch.start(for: second) == t0 + 55 - slack && watch.start(for: first) == nil)
-        watch.observe(on: nil, now: t0 + 70)
+        watch.observe(on: second)
+        #expect(watch.start(for: second) == nil && watch.start(for: first) == nil)
+        // An answer for a tunnel that is no longer the one observed is dropped.
+        watch.resolve(on: first, now: t0 + 61, connectedAt: t0)
+        #expect(watch.start(for: first) == nil && watch.start(for: second) == nil)
+        watch.resolve(on: second, now: t0 + 60, connectedAt: t0 + 55)
+        #expect(watch.start(for: second) == t0 + 55 - slack)
+        watch.observe(on: nil)
         #expect(watch.start(for: second) == nil)
-        watch.observe(on: second, now: t0 + 80)
-        #expect(watch.start(for: second) == t0 + 80 - window)
     }
 
     @Test func `A tunnel already up when the app opens is judged by its own connect time`() {
         // Started from Settings while WGEX was away: its handshake came before the app first saw it.
         var watch = IOSMigrationConnectionStart()
         let connected = t0 - 30, handshake = t0 - 28
-        watch.observe(on: first, now: t0, connectedAt: connected)
+        watch.observe(on: first)
+        watch.resolve(on: first, now: t0, connectedAt: connected)
         #expect(handshake > (watch.start(for: first) ?? .distantFuture))
         // A handshake of an earlier connection of the same tunnel does not count.
         #expect(!(t0 - 200 > (watch.start(for: first) ?? .distantFuture)))

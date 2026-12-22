@@ -2,60 +2,37 @@
 
 // swiftformat:disable redundantInternal
 import Foundation
-import NetworkExtension
 import WGEXCore
 import WGEXNEClient
 
-/// What the app needs of the system's saved VPN configurations beyond the backend: the configuration a start by anyone will
-/// read, a write of it that leaves a running session alone, and when a tunnel's connection began. Tests substitute fixed values.
+/// What the app needs of the system's saved VPN configurations beyond starting and stopping: what a start by anyone will read,
+/// a write of it that leaves a running session alone, whether the tunnel is idle, and when a connection began. Every call goes
+/// through the one `NEManagerClient`, the only writer of VPN configurations; tests substitute fixed values or a client over a
+/// fake system.
 internal nonisolated struct SavedConfigurationAccess: Sendable {
     /// The saved configuration of a tunnel; nil when the system holds none for it (or it cannot be read).
     internal var installed: @Sendable (UUID) async -> ProtocolConfiguration?
     /// Writes the configuration the profile builds to the tunnel's existing manager and does nothing else: no start, stop,
-    /// reload or restart. Throws when the tunnel has no manager (a manager is never created here).
-    internal var write: @Sendable (TunnelProfile) async throws -> Void
+    /// reload or restart, no change to enabled or on-demand. Validated as an install is. Returns true when the tunnel was in any
+    /// state other than idle, so the session that runs predates the write. Throws when the tunnel has no manager.
+    internal var write: @Sendable (TunnelProfile) async throws -> Bool
+    /// True when the system has no live connection for the tunnel; nil when that cannot be read.
+    internal var idle: @Sendable (UUID) async -> Bool?
     /// The system's connected date of the tunnel's current connection; nil when it is not connected or unknown.
     internal var connectedDate: @Sendable (UUID) async -> Date?
 
     /// The fixture backend and the simulator have no system configurations.
     internal static let none = SavedConfigurationAccess(
-        installed: { _ in nil }, write: { _ in }, connectedDate: { _ in nil },
+        installed: { _ in nil }, write: { _ in false }, idle: { _ in nil }, connectedDate: { _ in nil },
     )
 
-    /// The real adapter. `system` is the one the backend was made with, so a write here leaves the backend's own manager
-    /// objects current: its next start reads the saved configuration.
-    @MainActor
-    internal static func system(_ system: NetworkExtensionManagerSystem) -> SavedConfigurationAccess {
+    /// The access of the backend itself: its gate orders these calls with its starts, stops and installs.
+    internal static func over(_ client: NEManagerClient) -> SavedConfigurationAccess {
         SavedConfigurationAccess(
-            installed: { await Self.manager(for: $0)?.configuration },
-            write: { profile in
-                let records = try await system.loadAll()
-                guard var record = records.first(where: { $0.configuration.profileID == profile.id }) else {
-                    throw TunnelError.profileNotFound(profile.id)
-                }
-                record.configuration = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
-                record.name = profile.name
-                try await system.save(record)
-            },
-            connectedDate: { await Self.manager(for: $0)?.connectedDate },
+            installed: { await client.savedConfiguration($0) },
+            write: { try await client.saveConfiguration($0) },
+            idle: { await client.isIdle($0) },
+            connectedDate: { await client.connectedDate(of: $0) },
         )
-    }
-
-    private struct Found {
-        let configuration: ProtocolConfiguration
-        let connectedDate: Date?
-    }
-
-    @MainActor
-    private static func manager(for profileID: UUID) async -> Found? {
-        guard let managers = try? await NETunnelProviderManager.loadAllFromPreferences() else { return nil }
-        for manager in managers {
-            guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol,
-                  let data = proto.providerConfiguration?["wgex.configuration"] as? Data,
-                  let configuration = try? JSONDecoder().decode(ProtocolConfiguration.self, from: data),
-                  configuration.profileID == profileID else { continue }
-            return Found(configuration: configuration, connectedDate: manager.connection.connectedDate)
-        }
-        return nil
     }
 }

@@ -6,165 +6,293 @@ import Testing
 @testable import WGEX
 import WGEXCore
 import WGEXNEClient
+import WGEXProfileStore
 import WGEXUI
 
-// The fake backend links only into Debug and Lab builds; Release never imports WGEXTesting.
-#if DEBUG || WGEX_LAB_BUILD
-    import WGEXTesting
+/// Protection saved while a tunnel runs is what the system will start next, whoever starts it (the kill switch must not
+/// depend on the person tapping Restart now), and the page says so for exactly as long as the running session lacks it.
+/// Every test runs the real composition over one fake system: the backend's client and every configuration write share it.
+@MainActor @Suite(.serialized)
+private struct IOSProtectionApplyTests {
+    private struct Rig {
+        let model: AppModel
+        let system: FakeVPNSystem
+        let keychain: FakeKeychain
+        let root: URL
+        let runner: Task<Void, Never>
+        let home: UUID
 
-    /// The system's saved VPN configurations, in memory: what is written, what is read back, when each connection began.
-    private actor SavedSystem {
-        private(set) var written: [ProtocolConfiguration] = []
-        private(set) var installs = 0
-        var saved: [UUID: ProtocolConfiguration] = [:]
-        var connected: [UUID: Date] = [:]
-
-        func record(_ profile: TunnelProfile) {
-            let configuration = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
-            written.append(configuration)
-            saved[profile.id] = configuration
-        }
-
-        func countInstall() { installs += 1 }
-        func set(saved configuration: ProtocolConfiguration, for id: UUID) { saved[id] = configuration }
-        func set(connected date: Date, for id: UUID) { connected[id] = date }
-
-        nonisolated var access: SavedConfigurationAccess {
-            SavedConfigurationAccess(
-                installed: { await self.saved[$0] }, write: { await self.record($0) }, connectedDate: { await self.connected[$0] },
-            )
+        func finish() async {
+            runner.cancel()
+            await runner.value
+            try? FileManager.default.removeItem(at: root)
         }
     }
 
-    /// Protection saved while a tunnel runs is what the system will start next, whoever starts it (the kill switch must not
-    /// depend on the person tapping Restart now), and the page says so for as long as the running session lacks it.
-    @MainActor @Suite(.serialized)
-    private struct IOSProtectionApplyTests {
-        private struct Rig {
-            let model: AppModel
-            let fake: FakeTunnelBackend
-            let system: SavedSystem
-            let runner: Task<Void, Never>
-            let home: UUID
-        }
-
-        private func rig() async throws -> Rig {
-            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
-            let system = SavedSystem()
-            model.applied.access = system.access
-            model.installProfile = { _ in await system.countInstall() }
-            return try Rig(model: model, fake: fake, system: system, runner: runner, home: #require(model.profiles.first).id)
-        }
-
-        private func connect(_ rig: Rig) async throws {
-            await rig.model.setTunnel(rig.home, on: true)
-            try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
-        }
-
-        private func armed(_ rig: Rig) -> ProtectionPolicy {
-            IOSMigrationKillSwitch.armed(rig.model.protection)
-        }
-
-        @Test
-        func `a kill switch saved while the tunnel runs is written to the system at once and waits for a restart`() async throws {
-            let rig = try await rig()
-            try await connect(rig)
-            #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
-            let written = try #require(await rig.system.written.last)
-            #expect(written.ios?.includeAllNetworks == true && written.ios?.excludeLocalNetworks == false)
-            // The running session is not touched: no install through the backend, no stop, no second start.
-            #expect(await rig.system.installs == 0)
-            #expect(!rig.fake.calls.contains(.stop(rig.home)))
-            #expect(rig.model.protectionRestartID == rig.home)
-            await TunnelListSupport.finish(rig.model, rig.runner)
-        }
-
-        @Test
-        func `the pending restart is derived from the saved change and the connection that is running`() async throws {
-            let rig = try await rig()
-            try await connect(rig)
-            #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
-            let model = rig.model
-            // A connection that began before the change has not taken it.
-            model.applied.sessionStart[rig.home] = Date().addingTimeInterval(-60)
-            #expect(model.protectionRestartID == rig.home)
-            // It is stored, so a relaunch finds the same answer.
-            let stored = try JSONDecoder().decode(ShellPreferences.self, from: JSONEncoder().encode(model.preferenceSnapshot))
-            #expect(stored.protectionChangedAt?[rig.home] != nil)
-            // A connection that began after the change has it.
-            await rig.system.set(connected: Date().addingTimeInterval(60), for: rig.home)
-            model.applied.sessionStart[rig.home] = nil
-            await model.refreshSessionStart(rig.home)
-            #expect(model.protectionRestartID == nil)
-            await TunnelListSupport.finish(rig.model, rig.runner)
-        }
-
-        @Test
-        func `a saved configuration that differs from its profile is written again at launch without restarting anything`() async throws {
-            let rig = try await rig()
-            let model = rig.model
-            try await connect(rig)
-            model.profiles[0].protection.killSwitch = true
-            let stale = try ProtocolConfigurationBuilder.build(#require(model.profiles.first).withKillSwitch(false), platform: .iOS)
-            await rig.system.set(saved: stale, for: rig.home)
-            await model.reconcileInstalledConfigurations()
-            #expect(await rig.system.written.last?.ios?.includeAllNetworks == true)
-            #expect(model.protectionRestartID == rig.home)
-            #expect(!rig.fake.calls.contains(.stop(rig.home)))
-            // Nothing differs now: nothing is written again.
-            let count = await rig.system.written.count
-            await model.reconcileInstalledConfigurations()
-            #expect(await rig.system.written.count == count)
-            await TunnelListSupport.finish(model, rig.runner)
-        }
-
-        @Test
-        func `a tunnel that disconnects gets its saved configuration checked`() async throws {
-            let rig = try await rig()
-            let model = rig.model
-            try await connect(rig)
-            model.profiles[0].protection.killSwitch = true
-            await rig.system.set(
-                saved: ProtocolConfigurationBuilder.build(model.profiles[0].withKillSwitch(false), platform: .iOS),
-                for: rig.home,
-            )
-            await model.setTunnel(rig.home, on: false)
-            try await TunnelListSupport.eventually { await rig.system.written.last?.ios?.includeAllNetworks == true }
-            await TunnelListSupport.finish(model, rig.runner)
-        }
-
-        @Test
-        func `turning on the kill switch restarts the tunnel and waits until it is up again`() async throws {
-            let rig = try await rig()
-            let model = rig.model
-            try await connect(rig)
-            #expect(await model.armKillSwitch(armed(rig), for: rig.home))
-            #expect(rig.fake.calls.contains(.stop(rig.home)))
-            #expect(rig.fake.calls.filter { $0 == .start(rig.home, transport: nil) }.count == 2)
-            #expect(AppModel.isActive(model.status.phase))
-            #expect(!model.killSwitchRestarting && model.protectionRestartID == nil && model.operationMessage == nil)
-            await TunnelListSupport.finish(model, rig.runner)
-        }
-
-        @Test
-        func `a failed restart still saves the kill switch and says it is on at the next connect`() async throws {
-            let rig = try await rig()
-            let model = rig.model
-            try await connect(rig)
-            rig.fake.faults.arm("stop", error: TunnelError.backendUnavailable)
-            #expect(await model.armKillSwitch(armed(rig), for: rig.home))
-            #expect(await rig.system.written.last?.ios?.includeAllNetworks == true)
-            #expect(model.operationMessage == PlatformStrings.killSwitchNextConnect)
-            #expect(!model.killSwitchRestarting)
-            await TunnelListSupport.finish(model, rig.runner)
-        }
+    private func model(_ root: URL, _ system: FakeVPNSystem, _ keychain: FakeKeychain) -> AppModel {
+        let client = NEManagerClient(system: system, platform: .iOS)
+        return AppModel(composition: IOSAppComposition(
+            container: root, keychain: keychain, backend: client, savedConfiguration: .over(client),
+        ))
     }
 
-    private extension TunnelProfile {
-        func withKillSwitch(_ on: Bool) -> TunnelProfile {
-            var copy = self
-            copy.protection.killSwitch = on
-            return copy
-        }
+    private func launch(_ root: URL, _ system: FakeVPNSystem, _ keychain: FakeKeychain) async throws -> (AppModel, Task<Void, Never>) {
+        let model = model(root, system, keychain)
+        let runner = Task { await model.run() }
+        try await TunnelListSupport.until { !model.restorationPending }
+        return (model, runner)
     }
-#endif
+
+    /// A launched app with one imported tunnel; `onDemand` gives it a rule, which arms the manager.
+    private func rig(onDemand: Bool = false) async throws -> Rig {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-protection-\(UUID().uuidString)", isDirectory: true)
+        let system = FakeVPNSystem(), keychain = FakeKeychain()
+        let (model, runner) = try await launch(root, system, keychain)
+        model.prepareFixture()
+        await model.confirmImport()
+        var profile = try #require(model.profiles.first)
+        if onDemand {
+            profile.onDemand = .wifiOnly(exceptSSIDs: [])
+            try await model.store.save(profile)
+            model.replaceProfile(profile)
+            try await model.installProfile(profile)
+            #expect(await model.followOnDemandRules(profile.id))
+        }
+        return Rig(model: model, system: system, keychain: keychain, root: root, runner: runner, home: profile.id)
+    }
+
+    private func connectFromApp(_ rig: Rig) async throws {
+        await rig.model.setTunnel(rig.home, on: true)
+        try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
+    }
+
+    private func connectFromSettings(_ rig: Rig) async throws {
+        await rig.system.startFromSettings(rig.home)
+        try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
+    }
+
+    private func armed(_ rig: Rig) -> ProtectionPolicy {
+        IOSMigrationKillSwitch.armed(rig.model.profiles[0].protection)
+    }
+
+    private func forcesAllTraffic(_ configuration: ProtocolConfiguration?) -> Bool {
+        configuration?.ios?.includeAllNetworks == true
+    }
+
+    // MARK: The kill switch reaches the system and the restarted session
+
+    @Test
+    func `a kill switch saved while an on-demand tunnel runs is in the saved configuration and the restarted session`() async throws {
+        let rig = try await rig(onDemand: true)
+        try await connectFromApp(rig)
+        #expect(await rig.system.saved(rig.home)?.isOnDemandEnabled == true)
+        #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
+        // The system holds it at once; the running session took the earlier configuration and the page says so.
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        #expect(await !forcesAllTraffic(rig.system.session(rig.home)))
+        #expect(rig.model.protectionRestartID == rig.home)
+        await rig.model.restartTunnel(rig.home)
+        try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
+        // Stopping and starting wrote nothing older back, and the new session started with the kill switch.
+        let saved = try #require(await rig.system.saved(rig.home))
+        #expect(forcesAllTraffic(saved.configuration) && saved.isOnDemandEnabled && saved.isEnabled)
+        #expect(await forcesAllTraffic(rig.system.session(rig.home)))
+        #expect(rig.model.protectionRestartID == nil)
+        await rig.finish()
+    }
+
+    @Test
+    func `a tunnel first started from Settings gets the kill switch through Restart now`() async throws {
+        let rig = try await rig()
+        #expect(await rig.system.saved(rig.home)?.isEnabled == false)
+        try await connectFromSettings(rig)
+        #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
+        #expect(rig.model.protectionRestartID == rig.home)
+        await rig.model.restartTunnel(rig.home)
+        try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        #expect(await forcesAllTraffic(rig.system.session(rig.home)))
+        #expect(rig.model.protectionRestartID == nil)
+        await rig.finish()
+    }
+
+    @Test
+    func `the kill switch of a running tunnel is turned on by a restart, and the tunnel comes back up`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        #expect(await rig.model.armKillSwitch(armed(rig), for: rig.home))
+        #expect(AppModel.isActive(rig.model.status.phase))
+        #expect(await forcesAllTraffic(rig.system.session(rig.home)))
+        #expect(!rig.model.killSwitchRestarting && rig.model.protectionRestartID == nil && rig.model.operationMessage == nil)
+        await rig.finish()
+    }
+
+    @Test
+    func `a restart whose start is refused ends the wait at once and says the tunnel is off`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        rig.model.applied.settleTimeout = .seconds(60)
+        await rig.system.failStart(.backendUnavailable)
+        let began = ContinuousClock.now
+        #expect(await rig.model.armKillSwitch(armed(rig), for: rig.home))
+        #expect(ContinuousClock.now - began < .seconds(10))
+        #expect(rig.model.operationMessage == PlatformStrings.killSwitchTunnelOff)
+        #expect(!rig.model.killSwitchRestarting)
+        // The kill switch is saved for the next connection.
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        try await TunnelListSupport.until { rig.model.status.phase == .idle }
+        await rig.finish()
+    }
+
+    // MARK: Pending means the session started before the change
+
+    @Test
+    func `a change saved while the tunnel is still connecting stays pending until that session ends`() async throws {
+        let rig = try await rig()
+        await rig.system.holdConnecting(true)
+        await rig.model.setTunnel(rig.home, on: true)
+        try await TunnelListSupport.until { rig.model.isTunnelOn(rig.home) }
+        #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
+        #expect(rig.model.protectionRestartID == rig.home)
+        // The tunnel connects later than the change was written: the connection still began before it.
+        await rig.system.setConnectedDate(Date().addingTimeInterval(60), for: rig.home)
+        await rig.system.finishConnecting(rig.home)
+        try await TunnelListSupport.until { AppModel.isActive(rig.model.status.phase) }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(rig.model.protectionRestartID == rig.home)
+        #expect(await !forcesAllTraffic(rig.system.session(rig.home)))
+        await rig.model.setTunnel(rig.home, on: false)
+        try await TunnelListSupport.until { rig.model.applied.pending.isEmpty }
+        #expect(rig.model.protectionRestartID == nil)
+        await rig.finish()
+    }
+
+    @Test
+    func `the pending mark is stored with the change and survives a relaunch while the tunnel runs`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
+        // On disk already: nothing else has saved the preferences since.
+        let file = rig.root.appendingPathComponent("ios-shell.json")
+        let stored = try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file))
+        #expect(stored.protectionPending == [rig.home])
+        rig.runner.cancel()
+        let (second, runner) = try await launch(rig.root, rig.system, rig.keychain)
+        try await TunnelListSupport.until { second.protectionRestartID == rig.home }
+        runner.cancel()
+        await runner.value
+        await rig.finish()
+    }
+
+    @Test
+    func `a mark kept from an earlier launch ends when the system says the tunnel is idle`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        #expect(await rig.model.saveProtection(armed(rig), for: rig.home))
+        rig.runner.cancel()
+        // The tunnel went down while the app was away.
+        await rig.system.stopFromSettings(rig.home)
+        let (second, runner) = try await launch(rig.root, rig.system, rig.keychain)
+        try await TunnelListSupport.until { second.applied.pending.isEmpty }
+        let file = rig.root.appendingPathComponent("ios-shell.json")
+        #expect(try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file)).protectionPending == nil)
+        runner.cancel()
+        await runner.value
+        await rig.finish()
+    }
+
+    @Test
+    func `a configuration that differs from its profile is written again without restarting anything`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        let model = rig.model
+        model.profiles[0].protection.killSwitch = true
+        await model.reconcileInstalledConfigurations()
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        #expect(await !forcesAllTraffic(rig.system.session(rig.home)))
+        #expect(model.protectionRestartID == rig.home)
+        // The mark is on disk in the same step.
+        let file = rig.root.appendingPathComponent("ios-shell.json")
+        #expect(try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file)).protectionPending == [rig.home])
+        await rig.finish()
+    }
+
+    // MARK: One way to change protection
+
+    @Test
+    func `protection set on the shared value goes through the one save path and is written to the system`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        let model = rig.model
+        model.protection = armed(rig)
+        await model.savePreferences()
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        #expect(model.protectionRestartID == rig.home)
+        #expect(try await model.storedProfile(rig.home)?.protection.killSwitch == true)
+        await rig.finish()
+    }
+
+    @Test
+    func `a protection change the save refuses is shown undone`() async throws {
+        let rig = try await rig()
+        let model = rig.model
+        var refused = try #require(model.profiles.first).protection
+        refused.dnsPolicy = .split([])
+        model.protection = refused
+        await model.savePreferences()
+        #expect(try model.protection == (#require(model.profiles.first).protection))
+        #expect(try await model.storedProfile(rig.home)?.protection.dnsPolicy != .split([]))
+        await rig.finish()
+    }
+
+    @Test
+    func `a protection save that the install would refuse is refused while the tunnel runs, and nothing is written`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        let before = try #require(await rig.system.saved(rig.home))
+        var invalid = try #require(rig.model.profiles.first).protection
+        invalid.dnsPolicy = .split([])
+        #expect(await !rig.model.saveProtection(invalid, for: rig.home))
+        #expect(await rig.system.saved(rig.home) == before)
+        #expect(try await rig.model.storedProfile(rig.home)?.protection.dnsPolicy != .split([]))
+        #expect(rig.model.operationMessage == "Protection settings for “\(rig.model.profiles[0].name)” could not be saved.")
+        #expect(rig.model.protectionRestartID == nil)
+        await rig.finish()
+    }
+
+    @Test
+    func `always-on lockdown arms the on-demand rule, from the editor and from the protection save`() async throws {
+        let rig = try await rig()
+        let model = rig.model
+        let profile = try #require(model.profiles.first)
+        await model.openEditor(profile)
+        let editor = try #require(model.editor)
+        var changed = try editor.validatedProfile()
+        changed.protection.alwaysOnLockdown = true
+        #expect(await model.commitEdit(changed, model: editor) == .saved)
+        var saved = try #require(await rig.system.saved(rig.home))
+        #expect(saved.isOnDemandEnabled && saved.isEnabled && !saved.configuration.onDemandRules.isEmpty)
+        // Turned off again through the protection save: the rule is disarmed.
+        var off = changed.protection
+        off.alwaysOnLockdown = false
+        #expect(await model.saveProtection(off, for: rig.home))
+        saved = try #require(await rig.system.saved(rig.home))
+        #expect(!saved.isOnDemandEnabled && saved.configuration.onDemandRules.isEmpty)
+        await rig.finish()
+    }
+
+    // MARK: The system changes behind the app
+
+    @Test
+    func `a disconnect checks the saved configuration again and writes the profile's, without restarting`() async throws {
+        let rig = try await rig()
+        try await connectFromApp(rig)
+        let model = rig.model
+        model.profiles[0].protection.killSwitch = true
+        await rig.model.setTunnel(rig.home, on: false)
+        try await TunnelListSupport.eventually { await forcesAllTraffic(rig.system.saved(rig.home)?.configuration) }
+        // The session ended: nothing waits for it.
+        #expect(model.protectionRestartID == nil)
+        await rig.finish()
+    }
+}

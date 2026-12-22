@@ -70,6 +70,22 @@ private struct EnablementAndFailureTests {
     }
 
     @Test
+    func `a start the system refuses leaves the report idle, not at connecting`() async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.failStart(.backendUnavailable)
+        await #expect(throws: TunnelError.backendUnavailable) { try await client.start(first.id, transport: nil) }
+        // No status change comes from the system for a start it refused; the report must still end at idle.
+        let coming = await updates.until { if case .preparing = $0.phase { true } else { false } }
+        #expect(coming != nil)
+        let last = await updates.until { $0.phase == .idle }
+        #expect(last?.phase == .idle)
+        await client.shutdown()
+    }
+
+    @Test
     func `any other failed save is still tried once more`() async throws {
         let (profile, _) = try Profiles.pair()
         let system = ParitySystem()

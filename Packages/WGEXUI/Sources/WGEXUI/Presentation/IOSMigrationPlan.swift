@@ -218,15 +218,20 @@ public nonisolated struct IOSMigrationConnectionStart: Equatable, Sendable {
 
     public init() {}
 
-    /// `on` is the tunnel that is up or on its way up, nil when none is; `connectedAt` is the system's connected date for it,
-    /// nil while unknown. A date that arrives later replaces the fallback.
-    public mutating func observe(on: UUID?, now: Date, connectedAt: Date? = nil) {
+    /// `on` is the tunnel that is up or on its way up, nil when none is. A tunnel that is new here has no start yet: none is
+    /// published until `resolve` has the system's answer, so nothing is judged from a guess that the answer then replaces.
+    public mutating func observe(on: UUID?) {
         if on != profileID {
             profileID = on
-            startedAt = on.map { _ in connectedAt.map { $0 - Self.connectedDateSlack } ?? now - Self.unknownStartWindow }
-        } else if on != nil, let connectedAt {
-            startedAt = connectedAt - Self.connectedDateSlack
+            startedAt = nil
         }
+    }
+
+    /// The system's connected date for `on`, once the lookup has answered: nil means it knows none, and only then does the
+    /// fallback window count. A date for a tunnel that is no longer the observed one is dropped.
+    public mutating func resolve(on: UUID, now: Date, connectedAt: Date?) {
+        guard on == profileID else { return }
+        startedAt = connectedAt.map { $0 - Self.connectedDateSlack } ?? now - Self.unknownStartWindow
     }
 
     public func start(for id: UUID?) -> Date? {

@@ -74,7 +74,9 @@ internal extension AppModel {
             let stored = try await persist(profile, model: saved)
             // A new policy arms or disarms the manager. Existing policies only retry pending activation, so an ordinary
             // save never re-arms a tunnel the user turned off.
-            let policyEdited = previous.map { $0.onDemand != stored.onDemand } ?? IOSOnDemandForm(policy: stored.onDemand).isEnabled
+            // Always-on lockdown compiles into the on-demand rules, so changing it changes them too.
+            let policyEdited = previous.map { Self.onDemandRulesChanged(from: $0, to: stored) }
+                ?? (IOSOnDemandForm(policy: stored.onDemand).isEnabled || stored.protection.alwaysOnLockdown)
             await adoptSaved(stored, replacing: profile.id)
             let abandoned = token.map { abandonedEdits.contains($0) } ?? false
             // Only the editor that submitted this edit closes, and only while its wait is still open; a newer draft or
@@ -98,6 +100,13 @@ internal extension AppModel {
         } catch {
             return failedEdit(error, token: token, listedName: listedName)
         }
+    }
+
+    /// True when the saved on-demand options, or the rules compiled from them and from always-on lockdown, differ.
+    static func onDemandRulesChanged(from old: TunnelProfile, to new: TunnelProfile) -> Bool {
+        old.onDemand != new.onDemand
+            || ProtocolConfigurationBuilder.build(old, platform: .iOS).onDemandRules
+            != ProtocolConfigurationBuilder.build(new, platform: .iOS).onDemandRules
     }
 
     /// Puts the saved profile in the list (the first save of a new profile adds it) and follows its protection.
@@ -169,16 +178,23 @@ internal extension AppModel {
         isBusy = true
         defer { isBusy = false }
         let running = isTunnelOn(id)
+        var rulesChanged = false
+        var message: String?
         do {
             // The stored document is the base, so nothing the in-memory copy lacks is written back.
             guard let previous = try await storedProfile(id) else { throw ProfileStoreError.notFound }
             var updated = previous
             updated.protection = policy
-            let stored = try await persistProtection(updated, previous: previous, whileRunning: running)
-            if !running {
-                applied.changedAt[id] = nil
-            } else if stored.protection != previous.protection {
-                applied.changedAt[id] = Date()
+            // Validated exactly as an install is, also while the tunnel runs: a policy the provider would refuse at every
+            // start is never saved.
+            guard !updated.validate().contains(where: { $0.severity == .error }) else {
+                throw TunnelError.invalidConfiguration(.invalidProfile)
+            }
+            let (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running)
+            notePending(id, changed: stored.protection != previous.protection, sessionPredates: running || predates)
+            // The mark goes to the shell file in this step, not with a later preference save.
+            if !persistPending() {
+                message = "Settings could not be saved."
             }
             if let index = profiles.firstIndex(where: { $0.id == id }) {
                 profiles[index].protection = stored.protection
@@ -186,11 +202,16 @@ internal extension AppModel {
             if selectedProfileID == id {
                 protection = stored.protection
             }
+            rulesChanged = Self.onDemandRulesChanged(from: previous, to: stored)
         } catch {
             operationMessage = "Protection settings for “\(listed.name)” could not be saved."
             return false
         }
-        operationMessage = nil
+        // Always-on lockdown compiles into the on-demand rules: a change to them arms or disarms the manager.
+        if rulesChanged, await !settleOnDemandEdit(id) {
+            message = Self.onDemandFailedMessage
+        }
+        operationMessage = message
         return true
     }
 

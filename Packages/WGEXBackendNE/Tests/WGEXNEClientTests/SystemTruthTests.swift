@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: MIT
+
+import Foundation
+import Testing
+import WGEXCore
+@testable import WGEXNEClient
+
+/// What the client decides and reports comes from what the system says now, and a read that fails never undoes what the
+/// system accepted or blocks a stop.
+@Suite(.timeLimit(.minutes(1)))
+private struct SystemTruthTests {
+    private func killSwitch(_ profile: TunnelProfile) -> TunnelProfile {
+        var copy = profile
+        copy.protection.killSwitch = true
+        return copy
+    }
+
+    private func record(_ profile: TunnelProfile, _ status: VPNStatus) -> VPNManagerRecord {
+        var record = Profiles.record(profile, status)
+        record.isEnabled = true; record.isOnDemandEnabled = true
+        return record
+    }
+
+    @Test(arguments: [VPNStatus.connecting, .disconnecting])
+    func `changed protection flags while the tunnel is coming up or going down record an older session and report it`(
+        _ status: VPNStatus,
+    ) async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, status)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        #expect(try await client.installProfile(killSwitch(profile)))
+        #expect(await system.stored.first?.configuration.ios?.includeAllNetworks == true)
+        let calls = await system.calls
+        #expect(!calls.contains("stop") && !calls.contains("start"))
+        // The session is recorded as older: once the system has the tunnel connected, the next install restarts it.
+        await system.emit(profile.id, .connected)
+        #expect(try await client.installProfile(killSwitch(profile)) == false)
+        #expect(await system.calls.suffix(2) == ["stop", "start"])
+        await client.shutdown()
+    }
+
+    @Test
+    func `an install decides on the status the system reports now, not on an event that is stale`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        // A late event says connected while the system has the tunnel down.
+        await system.replay(profile.id, .connected)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        #expect(try await client.installProfile(killSwitch(profile)) == false)
+        let calls = await system.calls
+        #expect(!calls.contains("stop") && !calls.contains("start"))
+        await client.shutdown()
+    }
+
+    @Test
+    func `a stop still asks the system to stop when the settings cannot be read, and says on-demand may bring it back`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await system.failLoads(1)
+        #expect(try await client.stopTunnel(profile.id) == .onDemandMayRestart)
+        let calls = await system.calls
+        #expect(calls.contains("stop") && !calls.contains("save"))
+        #expect(await system.stored.first?.isOnDemandEnabled == true)
+        // Readable again: on-demand is turned off first, and nothing is left to report.
+        await system.emit(profile.id, .connected)
+        #expect(try await client.stopTunnel(profile.id) == .stopped)
+        #expect(await system.stored.first?.isOnDemandEnabled == false)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a save the system accepted is a success even when reading it back fails, and the next read is fresh`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await system.failLoads(3, after: 1)
+        #expect(try await client.saveConfiguration(killSwitch(profile)) == false)
+        #expect(await system.calls.filter { $0 == "save" }.count == 1)
+        #expect(await system.stored.first?.configuration.ios?.includeAllNetworks == true)
+        await system.failLoads(0)
+        #expect(await client.savedConfiguration(profile.id)?.ios?.includeAllNetworks == true)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a save after the system changed behind the client keeps the enabled state the system has`() async throws {
+        let profile = try GoldenFixture.profile()
+        var idle = record(profile, .disconnected)
+        idle.isEnabled = false; idle.isOnDemandEnabled = false
+        let system = ParitySystem(records: [idle])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        #expect(await client.isIdle(profile.id) == true)
+        // Settings > VPN selects and starts it; the client's copy still says "not enabled".
+        await system.changeBehind(profile.id) { $0.isEnabled = true }
+        await system.emit(profile.id, .connected, stream: false)
+        #expect(try await client.saveConfiguration(killSwitch(profile)))
+        #expect(await system.stored.first?.isEnabled == true)
+        await client.shutdown()
+    }
+
+    @Test
+    func `the reconcile reads every saved tunnel and its idle state from one load`() async throws {
+        let (first, second) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .connected), Profiles.record(second, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        let tunnels = try #require(await client.savedTunnels())
+        #expect(await system.calls.filter { $0 == "load" }.count == 1)
+        #expect(Dictionary(uniqueKeysWithValues: tunnels.map { ($0.profileID, $0.isIdle) }) == [first.id: false, second.id: true])
+        await system.failLoads(1)
+        #expect(await client.savedTunnels() == nil)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a status that arrives while a load is in flight is reported after it`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { $0.phase == .idle } != nil)
+        await system.holdNextLoad()
+        let read = Task { await client.isIdle(profile.id) }
+        await system.waitUntilLoadHeld()
+        await system.emit(profile.id, .connected)
+        await system.releaseLoad()
+        _ = await read.value
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        #expect(await client.isIdle(profile.id) == false)
+        await client.shutdown()
+    }
+}

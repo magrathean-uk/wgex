@@ -26,24 +26,29 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
     public init() {}
 
     @MainActor public func loadAll() async throws -> [VPNManagerRecord] {
-        // Drop every previously mutated instance, including after a failed save.
-        managers = [:]; records = [:]
+        // Built apart and assigned only after the await: a failed load leaves the last loaded managers in place (a stop still
+        // reaches the tunnel), and a status change that arrives during the load never meets empty tables.
         let loaded = try await NETunnelProviderManager.loadAllFromPreferences()
+        var loadedManagers: [UUID: NETunnelProviderManager] = [:]
+        var loadedRecords: [UUID: VPNManagerRecord] = [:]
         for manager in loaded {
             guard let proto = manager.protocolConfiguration as? NETunnelProviderProtocol,
                   let data = proto.providerConfiguration?["wgex.configuration"] as? Data,
                   let configuration = try? JSONDecoder().decode(ProtocolConfiguration.self, from: data),
                   proto.providerBundleIdentifier == configuration.providerBundleIdentifier else { continue }
             let id = configuration.profileID
-            managers[id] = manager
-            records[id] = VPNManagerRecord(
+            loadedManagers[id] = manager
+            loadedRecords[id] = VPNManagerRecord(
                 id: id, configuration: configuration, name: manager.localizedDescription ?? "WGEX",
                 isEnabled: manager.isEnabled, isOnDemandEnabled: manager.isOnDemandEnabled,
                 status: Self.map(manager.connection.status),
                 profileRevision: proto.providerConfiguration?[Self.revisionKey] as? String,
             )
         }
-        return Array(records.values)
+        managers = loadedManagers; records = loadedRecords
+        // A change reported while the load was in flight was read from the older managers: report every status again.
+        emitStatuses()
+        return Array(loadedRecords.values)
     }
 
     @MainActor public func save(_ record: VPNManagerRecord) async throws {
@@ -58,7 +63,9 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         manager.isOnDemandEnabled = record.isOnDemandEnabled
         do { try await manager.saveToPreferences() }
         catch { throw DisconnectReason.saveFailure(error) }
-        try await manager.loadFromPreferences()
+        // The system has accepted the save: a failed read-back does not make it a failed save. The manager already holds the
+        // saved values, and the client reads the preferences again before it relies on them.
+        try? await manager.loadFromPreferences()
         records[record.id] = record
     }
 
@@ -132,6 +139,10 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         do { try await connection.fetchLastDisconnectError() }
         catch { return DisconnectReason.category(error) }
         return nil
+    }
+
+    @MainActor public func connectedDate(_ id: UUID) async -> Date? {
+        managers[id]?.connection.connectedDate
     }
 
     public func statusEvents() -> AsyncStream<VPNStatusEvent> {

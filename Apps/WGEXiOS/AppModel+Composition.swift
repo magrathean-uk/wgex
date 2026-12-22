@@ -127,13 +127,13 @@ internal struct IOSAppComposition {
             backend = nil
             savedConfiguration = .none
         } else {
-            let system = NetworkExtensionManagerSystem()
-            savedConfiguration = .system(system)
-            backend = NEManagerClient(
-                system: system,
+            let client = NEManagerClient(
+                system: NetworkExtensionManagerSystem(),
                 platform: .iOS,
                 purgeSecrets: Self.purge(container: resolvedContainer, bridge: bridge),
             )
+            savedConfiguration = .over(client)
+            backend = client
         }
     }
 

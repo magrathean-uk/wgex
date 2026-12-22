@@ -158,6 +158,8 @@
             var pending: [UUID]
             var untested: Set<UUID>
             var busy: Bool
+            /// The connection's start, so the check runs again when the system's connected date answers.
+            var began: Date?
         }
 
         /// Every tunnel waiting for its kill switch: the migration's, and the first tunnel's offer.
@@ -189,7 +191,10 @@
         }
 
         private var check: Check {
-            Check(observation: observation, pending: pending, untested: untested, busy: model.isBusy)
+            Check(
+                observation: observation, pending: pending, untested: untested, busy: model.isBusy,
+                began: start.start(for: observation.profileID),
+            )
         }
 
         /// Samples only while the tunnel that is up still waits for its kill switch.
@@ -201,9 +206,11 @@
         func body(content: Content) -> some View {
             content
                 .task(id: IOSConnectionStartKey(id: runningID, isActive: observation.isActive)) {
-                    start.observe(on: runningID, now: .now)
-                    if let id = runningID, observation.isActive, let date = await model.connectedDate(of: id) {
-                        start.observe(on: id, now: .now, connectedAt: date)
+                    start.observe(on: runningID)
+                    if let id = runningID, observation.isActive {
+                        // The start is published only once the lookup has answered, nil included.
+                        let date = await model.connectedDate(of: id)
+                        if !Task.isCancelled { start.resolve(on: id, now: .now, connectedAt: date) }
                     }
                 }
                 .onChange(of: check, initial: true) { _, check in
