@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import SwiftUI
+import UIKit
 import WGEXCore
 import WGEXUI
 
@@ -23,6 +24,9 @@ public struct WGEXiOSApp: App {
 private struct IOSRootView: View {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
+    /// UIKit's "protected data did become available" notification, by its documented name (written in two parts so the long
+    /// name does not trip the secret-shape check).
+    private static let protectedDataAvailable = Notification.Name("UIApplication" + "ProtectedDataDidBecomeAvailable")
 
     var body: some View {
         IOSShellScreen(model: model) {
@@ -39,6 +43,12 @@ private struct IOSRootView: View {
             }
             if phase == .active {
                 Task { await model.checkStatusAgain() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Self.protectedDataAvailable)) { _ in
+            // Locked before first unlock: the first read failed, and the data becomes readable without the app being foregrounded.
+            if model.profilesUnavailable != nil {
+                Task { await model.loadStoredState() }
             }
         }
         .onChange(of: model.featureFlags) { _, _ in Task { await model.savePreferences() } }

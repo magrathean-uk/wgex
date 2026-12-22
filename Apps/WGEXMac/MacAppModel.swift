@@ -105,11 +105,7 @@
         /// Until it exists, opens stay queued in `pendingWindowOpens`.
         @ObservationIgnored private var windowOpener: (() -> Void)?
         /// Read once per composition, never from Settings.body.
-        public let acknowledgements: String = {
-            guard let url = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md"),
-                  let text = try? String(contentsOf: url, encoding: .utf8) else { return MacStrings.acknowledgementsUnavailable }
-            return text
-        }()
+        public let acknowledgements: String = AcknowledgementsText.load() ?? MacStrings.acknowledgementsUnavailable
 
         /// Takes ownership of the platform adapters and the shared profile transaction store.
         internal init(

@@ -17,6 +17,10 @@ public nonisolated extension PlatformStrings {
     static let restoringTitle = "Restoring your tunnels"
     static let restoringBody = "Your tunnels are being read from this device. Setup is not needed again."
 
+    /// The stored tunnels cannot be read yet (device locked before first unlock); nothing is shown as empty.
+    static let lockedTitle = "Locked"
+    static let lockedBody = "Your tunnels cannot be read while this device is locked. Unlock it to continue. Nothing was changed."
+
     /// A review queued while the reader was busy elsewhere.
     static let pendingReviewTitle = "A configuration is waiting"
 
@@ -34,7 +38,8 @@ public nonisolated extension PlatformStrings {
 
     static let onboardingCatalogue: [String] = [
         warningWhatChanges, warningWhatCanGoWrong, warningHowToRecover, installNoticeTitle, installNoticeBody,
-        installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, pendingReviewTitle,
+        installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
+        pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,
     ]

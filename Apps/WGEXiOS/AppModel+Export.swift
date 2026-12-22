@@ -13,6 +13,17 @@ internal extension AppModel {
         Self.engineVersion(info: Bundle.main.infoDictionary)
     }
 
+    /// The bundled third-party notices (About > Acknowledgements), read once.
+    static let bundledAcknowledgements = AcknowledgementsText.load()
+    var acknowledgements: String? {
+        Self.bundledAcknowledgements
+    }
+
+    /// True while the stored tunnels cannot be read; the shell shows a locked state instead of setup or an empty list.
+    var storeLocked: Bool {
+        profilesUnavailable != nil
+    }
+
     static let engineRevisionKey = "WGEXEngineRevision"
     static let engineRevisionMissing = "Not recorded in this build"
 

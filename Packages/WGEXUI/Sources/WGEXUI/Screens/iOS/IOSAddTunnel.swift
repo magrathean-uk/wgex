@@ -344,6 +344,21 @@
         }
     }
 
+    /// The stored tunnels cannot be read yet. The app retries when protected data becomes available.
+    internal struct IOSLockedView: View {
+        internal var body: some View {
+            ContentUnavailableView {
+                Label(PlatformStrings.lockedTitle, systemImage: "lock")
+            } description: {
+                Text(PlatformStrings.lockedBody)
+            }
+            .padding(IOSDesign.Space.page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(IOSDesign.pageBackground)
+            .accessibilityIdentifier("wgex.locked")
+        }
+    }
+
     // swiftformat:enable redundantInternal
 
     /// A sheet page's default action as a full-width primary button, pinned under the cards on the page background.

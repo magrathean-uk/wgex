@@ -33,6 +33,18 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
         plan.unusedLineCount > 0 ? ExportCopy.unusedLinesKept(plan.unusedLineCount) : nil
     }
 
+    /// What an export of these stored tunnels says about the imported files, the same strings the sheet shows, decided from the
+    /// documents alone (no key is read), so a page can show them before anything is saved or shared. For several tunnels the
+    /// unused lines are counted together.
+    public static func notices(for profiles: [TunnelProfile]) -> [String] {
+        let plans = profiles.map(planWgQuickExport)
+        var notices: [String] = []
+        if plans.contains(where: \.fidelity.omitsOriginalLines) { notices.append(ExportCopy.originalLinesOmitted) }
+        let unused = plans.reduce(0) { $0 + $1.unusedLineCount }
+        if unused > 0 { notices.append(ExportCopy.unusedLinesKept(unused)) }
+        return notices
+    }
+
     /// The stored profile's own original text is used, with edits applied in place; nothing else is supplied.
     public init(profile: TunnelProfile, secrets: consuming ParsedSecrets) {
         self.profile = profile
@@ -61,6 +73,9 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
         serialiseWgQuick(profile)
     }
 
+    /// The name a single-tunnel file starts with; also the page's value before the model exists.
+    public nonisolated static let defaultFilename = "WireGuard.conf"
+
     public var suggestedFilename: String {
         Self.filename(forTunnelNamed: profile.name)
     }
@@ -75,7 +90,7 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
             default: scalar == "/" || scalar == "\\" || scalar == ":" ? "_" : Character(scalar)
             }
         }).trimmingCharacters(in: .whitespaces)
-        guard !clean.hasPrefix("."), clean.utf8.count <= 200, clean.contains(where: { $0 != "_" }) else { return "WireGuard.conf" }
+        guard !clean.hasPrefix("."), clean.utf8.count <= 200, clean.contains(where: { $0 != "_" }) else { return defaultFilename }
         return clean + ".conf"
     }
 

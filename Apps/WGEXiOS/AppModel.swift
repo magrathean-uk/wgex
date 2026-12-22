@@ -192,9 +192,7 @@ internal final class AppModel: IOSAppState {
         log = IOSLogState(file: composition.logFile)
         let profileStore = ProfileStore(container: composition.container)
         store = profileStore
-        profileRepository = composition.persistentKeychain.map {
-            MobileProfileRepository(container: composition.container, store: profileStore, keychain: $0)
-        }
+        profileRepository = composition.repository(store: profileStore)
         #if DEBUG || WGEX_LAB_BUILD
             scenario = composition.scenario
         #endif
@@ -492,7 +490,8 @@ internal extension AppModel {
 
     func savePreferences() async {
         // An untrusted (empty) list must never overwrite the stored order or selection.
-        guard profilesUnavailable == nil else { return }
+        // Nor may the defaults of a launch that has not read the stored state yet.
+        guard profilesUnavailable == nil, !restorationPending else { return }
         settings.app.featureFlags = featureFlags
         settings.app.selectedProfileID = selectedProfileID
         settings.macGlobal.notifications = notifications

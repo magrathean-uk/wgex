@@ -169,6 +169,9 @@ targets:
     sources:
       - path: Apps/WGEXiOS
         excludes: ["*.entitlements", "Info.plist"]
+      # The one root notices file, bundled as a resource so About > Acknowledgements shows the reviewed text.
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     settings:
       groups: [signing, appTesting]
       base:

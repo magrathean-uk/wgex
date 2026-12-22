@@ -16,6 +16,7 @@
         private let profile: TunnelProfile
         @State private var flow: TunnelExportFlow
         @State private var document: ConfigurationFile?
+        @State private var filename = ExportModel.defaultFilename
         @State private var showsFileExporter = false
         @State private var code: QRCodeView?
         @State private var outcome: ExportOutcome?
@@ -58,6 +59,7 @@
                 Text(ExportCopy.sectionTitle)
             } footer: {
                 Text(ExportCopy.shareNote)
+                ForEach(ExportModel.notices(for: [profile]), id: \.self) { Text($0) }
             }
             .confirmationDialog(
                 confirmingPurpose == .qr ? ExportCopy.qrConfirmTitle : ExportCopy.fileConfirmTitle,
@@ -77,7 +79,7 @@
             }
             .onDisappear { clear() }
             .fileExporter(
-                isPresented: $showsFileExporter, document: document, contentType: .data, defaultFilename: "WireGuard.conf",
+                isPresented: $showsFileExporter, document: document, contentType: .data, defaultFilename: filename,
             ) { result in
                 document = nil
                 switch result {
@@ -105,6 +107,7 @@
                     if let failure = shown.failure { outcome = .failed(failure) } else { code = shown }
                 case .file:
                     document = try ConfigurationFile(grant.confirmedFileText())
+                    filename = grant.suggestedFilename
                     showsFileExporter = true
                 }
             } catch { outcome = .failed(.generic) }

@@ -273,10 +273,15 @@
     public struct IOSAboutPage: View {
         private let engineVersion: String
         private let exportLog: (@MainActor @Sendable () -> Data)?
+        private let acknowledgements: String?
 
         /// `exportLog` is the shared log's export; with it the Help group also offers the diagnostics file.
-        public init(engineVersion: String, exportLog: (@MainActor @Sendable () -> Data)? = nil) {
+        /// `acknowledgements` is the bundled notices text; nil when the build could not load it.
+        public init(
+            engineVersion: String, acknowledgements: String? = nil, exportLog: (@MainActor @Sendable () -> Data)? = nil,
+        ) {
             self.engineVersion = engineVersion
+            self.acknowledgements = acknowledgements
             self.exportLog = exportLog
         }
 
@@ -299,6 +304,12 @@
                     LabeledContent("wombat-vpn", value: MacStrings.wombatLicence)
                     LabeledContent(MacStrings.firezoneSwiftComponents, value: MacStrings.firezoneLicence)
                     Text(MacStrings.thirdPartyLicenceNoticesAre).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    NavigationLink {
+                        IOSAcknowledgementsPage(text: acknowledgements ?? MacStrings.acknowledgementsUnavailable)
+                    } label: {
+                        LabeledContent(MacStrings.acknowledgements, value: acknowledgements == nil ? MacStrings.unavailable : "")
+                    }
+                    .accessibilityIdentifier("wgex.about.acknowledgements")
                 }
                 helpSection
                 Section {} footer: {
