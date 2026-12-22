@@ -18,7 +18,7 @@ just test mac    # also: ios, tv, all, or a package name
 just check       # fast gate: lint, macOS matrix, debug build, unit and race tests
 ```
 
-`just build mac` signs ad hoc. `ios` and `tv` build for the simulators. `ios-device` and `build-own-mac` need your own signing identity: copy `Config/Local.xcconfig.example` to the same name without `.example` (git-ignored) and set your team, certificate and provisioning profile. Nothing personal is committed.
+`just build mac` signs ad hoc. `just build ios-store release <TEAM_ID>` archives the iPhone and iPad app for the App Store or TestFlight with your team and the full entitlements (a plain Xcode archive of Release is ad hoc and carries none of them); it refuses without a team and never exports or uploads. `ios` and `tv` build for the simulators. `ios-device` and `build-own-mac` need your own signing identity: copy `Config/Local.xcconfig.example` to the same name without `.example` (git-ignored) and set your team, certificate and provisioning profile. Nothing personal is committed.
 
 ## What the build gives you
 

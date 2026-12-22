@@ -10,6 +10,11 @@
 # and the Debug bundle base, into $CLEAN_DEV_BUILDS. It only ever runs
 # `xcodebuild build`: no archive, no export, no Developer ID or distribution
 # identity or profile. `just install-ios-device <udid>` installs the result.
+# ios-store archives WGEX-iOS in Release for the App Store or TestFlight: `just build ios-store release <TEAM_ID>`. The owner's
+# Apple team is passed on the command line and the build is refused without it (Release.xcconfig signs ad hoc with empty
+# entitlements, so a plain Xcode archive would carry no Network Extension, app group or keychain group). Automatic signing, the
+# full entitlements and the team are set here, and the archive is checked for them. It only ever runs `xcodebuild archive`:
+# no export and no upload; the owner validates and distributes the archive from Xcode's Organizer.
 set -euo pipefail
 for name in "${!WGEX_OWN_MAC_@}"; do
   echo "build: inherited $name is forbidden in ordinary builds" >&2
@@ -19,7 +24,7 @@ done
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$WGEX_ROOT"
 
-platform="${1:?usage: build.sh <mac|ios|ios-device|tv|all> [debug|release]}"
+platform="${1:?usage: build.sh <mac|ios|ios-device|ios-store|tv|all> [debug|release] [team-id for ios-store]}"
 configuration="$(configuration_name "${2:-debug}")"
 # A Release build never inherits the lab switch (by presence, as build-own-mac.sh does); Debug lab builds are unaffected.
 if [[ "$configuration" == Release && -n "${WGEX_LAB_BUILD+x}" ]]; then
@@ -43,6 +48,19 @@ if [[ "$platform" == ios-device ]]; then
     exit 2
   fi
   device_team="$(xcconfig_value WGEX_TEAM "$configuration")"
+fi
+
+if [[ "$platform" == ios-store ]]; then
+  # Refused before anything is generated or built.
+  if [[ "$configuration" != Release ]]; then
+    echo "build: ios-store archives Release only: just build ios-store release <TEAM_ID>" >&2
+    exit 2
+  fi
+  store_team="${3:-}"
+  if [[ ! "$store_team" =~ ^[A-Z0-9]{10}$ ]]; then
+    echo "build: ios-store needs the owner's Apple developer team ID (ten letters and digits) as the third argument: just build ios-store release <TEAM_ID>. Nothing was built." >&2
+    exit 2
+  fi
 fi
 
 require_current_engine
@@ -76,6 +94,54 @@ build_one() { # build_one <scheme> <destination> <products-subdir> [xcodebuild a
   [[ "$scheme" == WGEX-TV ]] || assert_engine_revision "$(derived_data)/Build/Products/$products/WGEX.app"
 }
 
+# The store archive: Release, Automatic signing on the owner's team and the full entitlements, set here because the Release
+# configuration itself signs ad hoc. Archives only; nothing is exported or uploaded.
+archive_store() {
+  local archive label="WGEX-iOS-archive-Release" codes
+  archive="$(build_root)/ios-store/WGEX.xcarchive"
+  rm -rf -- "$archive"
+  echo "build: WGEX-iOS (Release archive, team $store_team)"
+  set +e
+  xcodebuild archive -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} \
+    -project WGEX.xcodeproj \
+    -scheme WGEX-iOS \
+    -configuration Release \
+    -destination 'generic/platform=iOS' \
+    -archivePath "$archive" \
+    -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates \
+    -derivedDataPath "$(derived_data)" \
+    -allowProvisioningUpdates \
+    CODE_SIGN_STYLE=Automatic \
+    "DEVELOPMENT_TEAM=$store_team" \
+    "CODE_SIGN_IDENTITY=Apple Development" \
+    PROVISIONING_PROFILE_SPECIFIER= \
+    WGEX_RESTRICTED_ENTITLEMENTS=YES 2>&1 |
+    xcodebuild_filter "$label"
+  codes=("${PIPESTATUS[@]}")
+  set -e
+  xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}" || return
+  python3 -I -B Config/Scripts/verify-package-resolved.py --generated || return
+  assert_engine_revision "$archive/Products/Applications/WGEX.app" || return
+  verify_store_entitlements "$archive/Products/Applications" || return
+  echo "build: archive -> $archive"
+  echo "build: nothing was exported or uploaded. Validate and distribute the archive from Xcode (Window > Organizer)."
+}
+
+# The archived app and its tunnel must carry the restricted entitlements; an ad hoc archive carries none of them.
+verify_store_entitlements() { # verify_store_entitlements <Applications directory>
+  local app="$1/WGEX.app" bundle entitlements key
+  for bundle in "$app" "$app/PlugIns/WGEXTunnel.appex"; do
+    entitlements="$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null || true)"
+    for key in com.apple.developer.networking.networkextension com.apple.security.application-groups keychain-access-groups; do
+      if [[ "$entitlements" != *"$key"* ]]; then
+        echo "build: FAIL ${bundle#"$1"/} is signed without $key; the archive cannot store tunnels" >&2
+        return 1
+      fi
+    done
+  done
+  echo "build: ok   archive carries the Network Extension, app group and keychain entitlements"
+}
+
 # The About pages read WGEXEngineRevision from the built app; an empty or unexpanded value fails the build.
 assert_engine_revision() { # assert_engine_revision <app bundle>
   local app="$1" plist revision
@@ -106,6 +172,7 @@ case "$platform" in
       PROVISIONING_PROFILE_SPECIFIER= \
       WGEX_RESTRICTED_ENTITLEMENTS=YES
     ;;
+  ios-store) archive_store ;;
   tv)
     if ! grep -q 'tvOS' < <(xcrun simctl list runtimes); then
       echo "build: no tvOS simulator runtime installed (P0-11); building for the generic tvOS Simulator destination"
@@ -118,7 +185,7 @@ case "$platform" in
     "$0" tv "$configuration"
     ;;
   *)
-    echo "build: unknown platform $platform (expected mac, ios, ios-device, tv or all)" >&2
+    echo "build: unknown platform $platform (expected mac, ios, ios-device, ios-store, tv or all)" >&2
     exit 2
     ;;
 esac

@@ -25,7 +25,9 @@
         }
 
         public var body: some View {
-            if model.storeLocked {
+            if model.storageUnavailable {
+                IOSStorageUnavailableView()
+            } else if model.storeLocked {
                 IOSLockedView()
             } else if model.restorationPending {
                 IOSRestoringView()

@@ -314,7 +314,7 @@ private struct WGEXiOSUnitTests {
             let home = try #require(model.profiles.first).id
             await model.setTunnel(home, on: true)
             try await TunnelListSupport.until { model.status.phase == .active(Generation(rawValue: 1)) }
-            #expect(await model.saveProtection(ProtectionPolicy(ipv6Policy: .tunnel), for: home))
+            #expect(await model.saveProtection(IOSMigrationKillSwitch.armed(model.protection), for: home))
             #expect(model.protectionRestartID == home)
             await rig.gate.open()
             await model.restartTunnel(home)
@@ -334,7 +334,7 @@ private struct WGEXiOSUnitTests {
             let home = try #require(model.profiles.first).id
             await model.setTunnel(home, on: true)
             try await TunnelListSupport.until { model.status.phase == .active(Generation(rawValue: 1)) }
-            #expect(await model.saveProtection(ProtectionPolicy(ipv6Policy: .tunnel), for: home))
+            #expect(await model.saveProtection(IOSMigrationKillSwitch.armed(model.protection), for: home))
             rig.fake.faults.arm("stop", error: TunnelError.backendUnavailable)
             await model.restartTunnel(home)
             #expect(model.operationMessage == IOSEditFeedback.restartFailed("Home"))

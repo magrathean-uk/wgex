@@ -62,6 +62,13 @@ internal struct IOSAppComposition {
     /// in-memory identity store keeps the unjournalled shared path. Only this path gets journalled transactions.
     internal let persistentKeychain: any PersistentReferenceSecretStore?
     internal let container: URL
+    /// True on a device when the app group cannot be opened (an ad hoc or wrongly signed build). Nothing is then read or
+    /// written, and the app shows a blocking page; only the simulator may use a temporary directory instead.
+    internal let storageUnavailable: Bool
+    /// The system's saved VPN configurations, beyond what the backend offers (SavedConfigurationAccess.swift).
+    internal let savedConfiguration: SavedConfigurationAccess
+    /// Deletes every WGEX Keychain item, for the first launch after an install; nil without a real Keychain.
+    internal let wipeKeychain: (@Sendable () async throws -> Void)?
     internal let logFile: SharedLogFile
     #if DEBUG || WGEX_LAB_BUILD
         internal let scenario: FakeScenario?
@@ -86,7 +93,9 @@ internal struct IOSAppComposition {
         #if DEBUG
             crashPoint = DebugTermination.hook(arguments: arguments)
         #endif
-        let resolvedContainer = container ?? Self.defaultContainer(fake: fake, arguments: arguments)
+        let defaultURL = container == nil ? Self.defaultContainer(fake: fake, simulator: simulator, arguments: arguments) : nil
+        let resolvedContainer = container ?? defaultURL ?? Self.unusableContainer
+        storageUnavailable = container == nil && defaultURL == nil
         usesFakeBackend = fake
         vpnUnavailableOnSimulator = !fake && simulator
         self.container = resolvedContainer
@@ -99,6 +108,8 @@ internal struct IOSAppComposition {
                 secrets = memory
                 secretComposition = ProfileComposition(strategy: .identities(memory))
                 persistentKeychain = nil
+                savedConfiguration = .none
+                wipeKeychain = nil
                 scenario = FakeScenario.parse(arguments: arguments)
                 return
             }
@@ -107,15 +118,19 @@ internal struct IOSAppComposition {
             appearanceOverride = nil
         #endif
         let keychain = KeychainSecretStore()
+        wipeKeychain = { try await keychain.deleteAll() }
         let bridge = ProfileComposition(strategy: .persistentReferences(keychain))
         secrets = keychain
         secretComposition = bridge
         persistentKeychain = keychain
         if simulator {
             backend = nil
+            savedConfiguration = .none
         } else {
+            let system = NetworkExtensionManagerSystem()
+            savedConfiguration = .system(system)
             backend = NEManagerClient(
-                system: NetworkExtensionManagerSystem(),
+                system: system,
                 platform: .iOS,
                 purgeSecrets: Self.purge(container: resolvedContainer, bridge: bridge),
             )
@@ -125,7 +140,11 @@ internal struct IOSAppComposition {
     /// The real path with injected seams, for tests that must not touch the Keychain or Network Extension.
     internal init(
         container: URL, keychain: any PersistentReferenceSecretStore, backend: any TunnelBackend?, simulator: Bool = false,
+        savedConfiguration: SavedConfigurationAccess = .none, wipeKeychain: (@Sendable () async throws -> Void)? = nil,
     ) {
+        storageUnavailable = false
+        self.wipeKeychain = wipeKeychain
+        self.savedConfiguration = savedConfiguration
         usesFakeBackend = false
         vpnUnavailableOnSimulator = simulator
         appearanceOverride = nil
@@ -153,7 +172,11 @@ internal struct IOSAppComposition {
         return SharedLogFile(directory: container)
     }
 
-    private static func defaultContainer(fake: Bool, arguments: [String]) -> URL {
+    /// A path nothing can be written under, standing in for the container of a build that has none.
+    private static let unusableContainer = URL(fileURLWithPath: "/dev/null/WGEX-storage-unavailable", isDirectory: true)
+
+    /// The app group's container. On a device there is no other place: nil means this build cannot store tunnels.
+    private static func defaultContainer(fake: Bool, simulator: Bool, arguments: [String]) -> URL? {
         #if DEBUG || WGEX_LAB_BUILD
             // `-WGEXFakeContainer <directory>` keeps the fake backend's stored tunnels and preferences across launches, so a UI
             // test can relaunch and find them. Without it every fake launch starts empty in its own temporary directory.
@@ -164,8 +187,11 @@ internal struct IOSAppComposition {
         if fake {
             return FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-fake-\(UUID().uuidString)", isDirectory: true)
         }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BuildIdentifiers.current.appGroup)
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-unavailable", isDirectory: true)
+        if let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: BuildIdentifiers.current.appGroup) {
+            return group
+        }
+        // The simulator has no entitlements to check; a device without the app group never falls back to a temporary directory.
+        return simulator ? FileManager.default.temporaryDirectory.appendingPathComponent("WGEX-unavailable", isDirectory: true) : nil
     }
 
     /// The backend's secret purge: reads the profile (still stored when `remove` runs) and deletes its Keychain items.

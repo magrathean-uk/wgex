@@ -204,7 +204,7 @@ WGEX keeps watching. If the WireGuard app turns a tunnel on again, or another VP
 
 1. **Bring your WireGuard tunnels.** In the WireGuard app, choose Settings, then **Export Tunnels to Zip**, and save the ZIP to Files. In WGEX choose **Choose Files**. You can also pick `.conf` files, scan a QR code or paste a configuration. Tunnels are only added. Nothing connects yet. Choose **Skip** if you have none.
 2. **Turn off WireGuard.** iOS keeps one VPN active, and WGEX can't see or control another app's VPN. Connecting WGEX switches the other VPN off. Open the WireGuard app, turn off each tunnel, and turn off On-Demand for each tunnel, or WireGuard may take over again. Then turn on **I turned off every tunnel in the WireGuard app** and **I turned off On-Demand for each tunnel**. If WGEX says a VPN may be on, that is only a hint and it can be wrong. Wait a moment and choose **Check Again**.
-3. **Block traffic if the tunnel drops.** The **Kill switch** switch is off by default. WGEX saves it for each tunnel only after that tunnel has connected once. If it cannot save it, you see **Kill switch not saved**. You can turn it on in Settings > Protection.
+3. **Block traffic if the tunnel drops.** The **Kill switch** switch is off by default. WGEX saves it for each tunnel only after that tunnel has connected once. WGEX then restarts that tunnel once, so the setting is really in force, and shows "Turning on the kill switch…" meanwhile. If the restart fails, the kill switch is on the next time the tunnel connects. If it cannot save it, you see **Kill switch not saved**. You can turn it on in Settings > Protection.
 4. **First connection.** The [self-test](#the-first-connection-self-test) runs.
 5. **Afterwards.** WGEX says you can delete your tunnels in the WireGuard app, or the app itself, and the exported ZIP in Files, because it holds your private keys. WGEX can't do that for you.
 
@@ -284,6 +284,8 @@ Where to change it:
 
 - **Mac:** **Edit…** on the tunnel's page, then the **Protection** group, then **Kill switch: block internet if the tunnel drops**.
 - **iPhone and iPad:** Settings > **Protection**, then **Force all traffic**. WGEX asks you to confirm, because of what it can do. App Store and TestFlight updates can leave the device without internet until you restart it. Traffic can leave outside the tunnel during an update. With local access allowed, CarPlay and Personal Hotspot can stop working. If you lose internet after an update, restart the device.
+
+  WGEX saves the change at once, also while the tunnel is connected, so a start from Settings, Control Centre, connect on demand or after a restart of the phone uses it. A tunnel that is already connected keeps the setting it started with: its page says **On after the tunnel restarts**, with **Restart now**, until it restarts. That note survives closing WGEX.
 
 On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Paused**, **Off**, **On after you reconnect**, **Off after you reconnect** or **Unavailable**. The **Local network** row reads **Allowed** or **Not allowed**.
 

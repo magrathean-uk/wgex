@@ -102,8 +102,8 @@ engine-test:
     bash Engine/scripts/build-test-support.sh
 
 # Build a platform: mac (ad hoc), ios or tv (simulators), or all [P0-03]
-build platform configuration="debug":
-    bash Config/Scripts/build.sh {{platform}} {{configuration}}
+build platform configuration="debug" *rest:
+    bash Config/Scripts/build.sh {{platform}} {{configuration}} {{rest}}
 
 # Install the Development-signed `just build ios-device` result on a connected iPhone or iPad [M06-T09]
 [positional-arguments]

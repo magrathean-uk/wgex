@@ -69,8 +69,31 @@ internal nonisolated struct TakeoverInputs: Sendable {
 }
 
 internal extension AppModel {
-    /// Reads the system once and sets or clears the notice. Called on foreground and on every status or configuration change.
+    /// Reads the system and sets or clears the notice. Called on foreground and on every status or configuration change, so
+    /// calls are coalesced: at most one read per `takeoverCoalescing` (500 ms), and callers arriving while one is waiting
+    /// share it. A read starts at once when none ran in the last interval.
     func checkTakeover() async {
+        if let waiting = watch.takeoverPending {
+            await waiting.value
+            return
+        }
+        let interval = watch.takeoverCoalescing
+        let wait = watch.lastTakeoverRead.map { interval - $0.duration(to: .now) } ?? .zero
+        guard wait > .zero else {
+            await readTakeover()
+            return
+        }
+        let task = Task { @MainActor in
+            try? await Task.sleep(for: wait)
+            watch.takeoverPending = nil
+            await readTakeover()
+        }
+        watch.takeoverPending = task
+        await task.value
+    }
+
+    private func readTakeover() async {
+        watch.lastTakeoverRead = .now
         guard backend != nil, !restorationPending else {
             if takeoverNotice != nil { watch.takeoverNotice = nil }
             return
@@ -86,7 +109,8 @@ internal extension AppModel {
 
     /// Checks now, then again on each VPN status and configuration change, until cancelled. No timers.
     func watchTakeover() async {
-        let changes = AsyncStream<Void> { continuation in
+        // Changes that arrive while a check waits or reads collapse into one more check.
+        let changes = AsyncStream<Void>(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let center = NotificationCenter.default
             let tokens = [Notification.Name.NEVPNStatusDidChange, .NEVPNConfigurationChange].map { name in
                 center.addObserver(forName: name, object: nil, queue: .main) { _ in continuation.yield() }

@@ -112,12 +112,12 @@ grep -q '| A2 First launch | none | FAIL | broke |' "$WORK/r1/record-iphone.md" 
 ! grep -q '| not available |' "$WORK/r1/record-iphone.md" || fail "a shipped feature is marked as waiting"
 echo "ok: answers, the required note and the synthetic-data notice are written"
 
-# Resume: the next prompt is B1, and nothing answered is asked again.
+# Resume: the next prompt is A4 (the step after A3), and nothing answered is asked again.
 rec "$WORK/r1" $'p\n\nq\n' >"$WORK/resume.out" || true
 grep -q 'Resuming' "$WORK/resume.out" || fail "resume not announced"
 ! grep -q '^\[A1\]' "$WORK/resume.out" || fail "resume asked an answered step again"
-python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["steps"]; assert {s["id"]:s["result"] for s in d}["B1"]=="pass"' \
-  "$WORK/r1/record-iphone.json" || fail "resume did not continue at B1"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["steps"]; assert {s["id"]:s["result"] for s in d}["A4"]=="pass"' \
+  "$WORK/r1/record-iphone.json" || fail "resume did not continue at A4"
 echo "ok: resume continues after the last answer"
 expect "resume refuses another revision" 1 "belongs to revision" -- rec "$WORK/r1" "" --sha ffffffff
 mkdir -p "$WORK/bad"
@@ -151,9 +151,9 @@ expect "an iPhone record refuses an iPad's identifier" 1 "but the record is for 
   --udid 00008110-SYNTHETICUDID0001
 
 # Finished: every step answered gives exit 0 and counts every step.
-answers="$(python3 -I -c 'print("p\n\n" * 34, end="")')"
+answers="$(python3 -I -c 'print("p\n\n" * 54, end="")')"
 expect "a finished sitting exits 0" 0 "Complete." -- rec "$WORK/r6" "$answers"$'\n'
-grep -q 'Progress | 34 of 34 answered: 34 pass, 0 fail, 0 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
+grep -q 'Progress | 54 of 54 answered: 54 pass, 0 fail, 0 not available' "$WORK/r6/record-iphone.md" || fail "final progress line wrong"
 echo "ok: a finished record counts every step"
 
 # --- the checklist document and the template list the same steps ---------------------------------------------------------

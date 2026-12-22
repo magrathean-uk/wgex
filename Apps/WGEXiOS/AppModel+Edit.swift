@@ -154,8 +154,9 @@ internal extension AppModel {
     }
 
     /// Saves one tunnel's protection policy by its own identity; the selected or running tunnel is not involved. The
-    /// change goes through the journalled save that keeps the keys. An idle tunnel is installed straight away; a running
-    /// one keeps its settings until it restarts, which `restartTunnel` does on request.
+    /// change goes through the journalled save that keeps the keys and is written to the system's VPN configuration at once,
+    /// running or not, so a start by anyone reads it. A running tunnel keeps the settings it started with until it restarts,
+    /// which `restartTunnel` does on request; the page says so for as long as that is true.
     func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
         guard !isBusy else {
             operationMessage = IOSEditFeedback.busy
@@ -173,7 +174,12 @@ internal extension AppModel {
             guard let previous = try await storedProfile(id) else { throw ProfileStoreError.notFound }
             var updated = previous
             updated.protection = policy
-            let stored = try await persistProtection(updated, previous: previous, install: !running)
+            let stored = try await persistProtection(updated, previous: previous, whileRunning: running)
+            if !running {
+                applied.changedAt[id] = nil
+            } else if stored.protection != previous.protection {
+                applied.changedAt[id] = Date()
+            }
             if let index = profiles.firstIndex(where: { $0.id == id }) {
                 profiles[index].protection = stored.protection
             }
@@ -184,29 +190,8 @@ internal extension AppModel {
             operationMessage = "Protection settings for “\(listed.name)” could not be saved."
             return false
         }
-        if running {
-            needsReinstall.insert(id)
-            protectionRestartID = id
-        } else {
-            needsReinstall.remove(id)
-            if protectionRestartID == id {
-                protectionRestartID = nil
-            }
-        }
         operationMessage = nil
         return true
-    }
-
-    func persistProtection(_ updated: TunnelProfile, previous: TunnelProfile, install: Bool) async throws -> TunnelProfile {
-        if let profileRepository {
-            let manager = install ? profileManager : MobileProfileRepository.Manager(install: { _ in }, remove: profileManager.remove)
-            return try await profileRepository.saveKeepingKeys(updated, previous: previous, manager: manager)
-        }
-        if install {
-            return try await saveKeepingKeys(updated, previous: previous)
-        }
-        try await store.save(updated)
-        return updated
     }
 
     func closeEditor() {

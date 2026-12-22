@@ -50,8 +50,10 @@ public final class MobileProfileRepository {
     }
 
     public enum Restoration {
-        /// `unreadable` names stored documents that could not be read (kept on disk, never deleted).
-        case ready(profiles: [TunnelProfile], unreadable: [UUID], pending: Pending)
+        /// `unreadable` names stored documents that could not be read (kept on disk, never deleted). `keyMissing` names listed
+        /// profiles whose private-key item is not in the Keychain (a backup restored to another device, where keys that are
+        /// bound to the old device do not come along): they are listed, and cannot be started until their file is imported again.
+        case ready(profiles: [TunnelProfile], unreadable: [UUID], pending: Pending, keyMissing: [UUID])
         case unavailable(Unavailable)
     }
 
@@ -290,7 +292,7 @@ public final class MobileProfileRepository {
         try? writeJournal(journal)
         pending.retiringItems = journal.retiring.count
         guard let visible = try? await store.list() else { return .unavailable(.profilesUnreadable) }
-        return .ready(profiles: visible, unreadable: unreadable, pending: pending)
+        return await .ready(profiles: visible, unreadable: unreadable, pending: pending, keyMissing: keysMissing(visible))
     }
 
     /// A locked or denied Keychain answers `.locked`, `.system` or `.unavailable`; a missing item is just a missing key.
@@ -314,6 +316,47 @@ public final class MobileProfileRepository {
 }
 
 extension MobileProfileRepository {
+    /// The listed profiles whose private-key item does not exist. Only a plain "not found" counts: any other answer (locked,
+    /// denied, unavailable) says nothing about the item, and the profile is not flagged.
+    private func keysMissing(_ profiles: [TunnelProfile]) async -> [UUID] {
+        var missing: [UUID] = []
+        for profile in profiles {
+            guard case let .keychain(reference) = profile.secrets.privateKey else { continue }
+            do { _ = try await keychain.load(persistentReference: reference) }
+            catch SecretStoreError.notFound { missing.append(profile.id) }
+            catch { continue }
+        }
+        return missing
+    }
+
+    /// What `removeLeftoverKeys` did.
+    public enum LeftoverKeyCleanup: Equatable, Sendable {
+        /// Every WGEX Keychain item was deleted: the store held nothing, so none of them could be live.
+        case removed
+        /// The store holds a tunnel, an unreadable document or unfinished work: nothing is deleted, ever, on this launch.
+        case notEmpty
+        /// Protected data is not available yet, another operation is running, the store or journal could not be read, or the
+        /// deletion failed: nothing was decided, try again at the next launch.
+        case undecided
+    }
+
+    /// Keychain items survive deleting the app, so a reinstall starts with the old keys still stored. For the first launch
+    /// after an install (the caller's marker is absent) this deletes WGEX's leftover items, and only when it is certain none
+    /// is live: protected data is available, the store was read, and it holds no tunnel, no unreadable document and no
+    /// journal entry. It holds the repository's operation lock, so no save can start in the meantime. Never called at other
+    /// times, and never a sweep of "unreferenced" items.
+    public func removeLeftoverKeys(
+        protectedDataAvailable: Bool, wipe: () async throws -> Void,
+    ) async -> LeftoverKeyCleanup {
+        guard protectedDataAvailable, !working else { return .undecided }
+        working = true
+        defer { working = false }
+        guard let journal = try? readJournal(), let listed = try? await store.list() else { return .undecided }
+        guard listed.isEmpty, quarantined.isEmpty, journal.isEmpty else { return .notEmpty }
+        do { try await wipe() } catch { return .undecided }
+        return .removed
+    }
+
     /// The stored document decides. The one this save wrote finishes forward; anything else (the previous revision, or a
     /// newer one) is left as it is and only this save's orphan items go.
     private func resolve(_ intent: PendingSave, in journal: inout Journal, manager: Manager) async throws {
