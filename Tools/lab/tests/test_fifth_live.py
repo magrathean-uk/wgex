@@ -21,7 +21,8 @@ import pipe_input
 ROOT, LIVE = replay.ROOT, replay.LIVE
 GUEST = ROOT / "Tools/lab/tart/guest"
 IPERF3 = replay.module("fifth_iperf3", "iperf3-asset.py")
-VARIANTS = ["default", "full4", "full4-name", "dual", "dns", "lockdown", "wrong-key"]
+VARIANTS = ["default", "full4", "full4-name", "dual", "dns", "nodns", "nodns-split", "second", "psk", "lockdown", "wrong-key"]
+DNS_FREE = {"nodns": b"0.0.0.0/1, 128.0.0.0/1\n", "nodns-split": b"10.77.0.0/24\n"}
 D5 = "daemonD5DNSVerification"
 STAMP = b"2026-10-28 01:00:00.000 WGEXDaemon: "
 
@@ -158,16 +159,20 @@ class PeerKeyCheckTests(unittest.TestCase):
 
 
 class ProfileDNSTests(unittest.TestCase):
-    """L11: every generated variant carries the tunnel resolver."""
+    """L11: every generated variant carries the tunnel resolver, except the two DNS-free ones (issue 9)."""
     setUp = peer.PeerSetupTests.setUp
     run_script = peer.PeerSetupTests.run_script
 
     def test_every_profile_variant_carries_the_tunnel_resolver(self):
-        for name in ["client1.key", "client2.key"]:
+        for name in ["client1.key", "client2.key", "client3.key", "client4.key", "psk.key"]:
             (self.state / name).write_text("fixture input omitted\n")
         for variant in VARIANTS:
             result = self.run_script("peer-provision.sh", "profile", variant)
             self.assertEqual(result.returncode, 0, variant)
+            if variant in DNS_FREE:
+                self.assertNotIn(b"DNS", result.stdout, variant + ": no DNS line at all")
+                self.assertIn(b"AllowedIPs = " + DNS_FREE[variant], result.stdout, variant)
+                continue
             self.assertEqual(result.stdout.count(b"DNS = 10.77.0.1\n"), 1, variant)
             self.assertIn(b"DNS = 10.77.0.1\n", result.stdout.split(b"[Peer]")[0], variant + ": DNS belongs to [Interface]")
         accepted = re.search(r'case "\$variant" in ([^)]*)\)', (ROOT / "Tools/lab/profile.sh").read_text())[1]

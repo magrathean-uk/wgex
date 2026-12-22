@@ -6,7 +6,7 @@ peer_die() {
   exit 1
 }
 peer_variant() {
-  case "$1" in default | full4 | full4-name | dual | dns | lockdown | wrong-key) ;; *) peer_die 'profile variant: default, full4, full4-name, dual, dns, lockdown, wrong-key' ;; esac
+  case "$1" in default | full4 | full4-name | dual | dns | nodns | nodns-split | second | psk | lockdown | wrong-key) ;; *) peer_die 'profile variant: default, full4, full4-name, dual, dns, nodns, nodns-split, second, psk, lockdown, wrong-key' ;; esac
 }
 # shellcheck disable=SC2034 # boot_conf is read by peer-provision.sh, which sources this file
 peer_guard() {

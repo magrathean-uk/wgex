@@ -17,8 +17,9 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 PEER = str(ROOT / "Tools/lab/lima/vm-lima")  # limactl directly; no wrapper directory
 CLI = "/Applications/WGEX.app/Contents/Helpers/wgex"
-# The guest's lab user (M03-T11), as WGEX_LAB_USER in Tools/lab/tart/lib.sh: labuser on the macOS 26 guests, admin on macOS 27.
-GUEST_USER = os.environ.get("WGEX_LAB_USER") or "labuser"
+# The guest's lab user, as WGEX_LAB_USER in Tools/lab/tart/lib.sh: admin on the clean guest (the default), labuser only with
+# WGEX_LAB_GUEST=legacy for a hand-built guest.
+GUEST_USER = os.environ.get("WGEX_LAB_USER") or ("labuser" if os.environ.get("WGEX_LAB_GUEST") == "legacy" else "admin")
 if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", GUEST_USER):
     raise ValueError("WGEX_LAB_USER must be a short account name")
 GUEST_BIN = f"/Users/{GUEST_USER}/lab/bin"
@@ -100,6 +101,9 @@ _peer_key_spec.loader.exec_module(PEER_KEY)
 _verdict_spec = importlib.util.spec_from_file_location("live_lab_verdict", ROOT / "Tools/lab/verdict.py")
 VERDICT = importlib.util.module_from_spec(_verdict_spec)
 _verdict_spec.loader.exec_module(VERDICT)
+_lifecycle_spec = importlib.util.spec_from_file_location("live_lab_lifecycle", ROOT / "Tools/lab/lifecycle/lifecycle.py")
+LIFECYCLE = importlib.util.module_from_spec(_lifecycle_spec)
+_lifecycle_spec.loader.exec_module(LIFECYCLE)
 _iperf3_spec = importlib.util.spec_from_file_location("live_lab_iperf3", ROOT / "Tools/lab/iperf3-asset.py")
 IPERF3 = importlib.util.module_from_spec(_iperf3_spec)
 _iperf3_spec.loader.exec_module(IPERF3)
@@ -1400,6 +1404,28 @@ class Session:
     def update_running(self):
         return json.loads(self.update_action("running", deadline=CORPUS_STEP_SECONDS))
 
+    def lifecycle_state(self):
+        """What the user owns and the service's registrations, reduced in the guest (Tools/lab/lifecycle/guest-lifecycle.sh:
+        digests and counts only): one digest over the profile documents, one over the key references, the daemon's background
+        item registrations. An unreadable store or list fails the row; it never reads as unchanged."""
+        def read(action):
+            return self.ssh(shlex.join(["bash", self.stage + "/guest-lifecycle.sh", action]), record_stdout=True).decode(errors="replace")
+
+        try:
+            store = LIFECYCLE.store_view(LIFECYCLE.parse_fields(read("store")))
+            services = LIFECYCLE.service_view(read("services"))
+        except LIFECYCLE.Unreadable as error:
+            raise RowFailure("updateStateUnreadable", str(error)) from None
+
+        def digest(key):
+            return hashlib.sha256("\n".join(f"{ident}:{item[key]}" for ident, item in sorted(store["profiles"].items())).encode()).hexdigest()[:12]
+
+        return dict(profileDigest=digest("doc"), keyDigest=digest("keys"), btmRegistrations=services["btm"]["daemon"])
+
+    def peer_handshake(self):
+        """The lab peer's clock and its latest handshake times (one call, one clock); None when it cannot be read."""
+        return LIFECYCLE.parse_handshakes(self.peer("sh", "-c", "date +%s; sudo -n wg show wg0 latest-handshakes", check=False).decode(errors="replace"))
+
     def press_finish_update(self, keep_probing=lambda: None):
         """Settings > Service shows Finish update once the new app sees an older daemon (MacDaemonBridge offerUpdate).
         keep_probing runs between the steps of opening Settings, selecting the tab and the offer wait, so the hand-off probes stay
@@ -1514,7 +1540,8 @@ class Session:
         observation.update(baseVersion=VERDICT.UPDATE.receipt_version(base.get("buildInputs")),
                            updateVersion=VERDICT.UPDATE.receipt_version(receipt["buildInputs"]), samples=[],
                            expected=dict(baseDaemon=base.get("artefacts", {}).get("daemon"), updateDaemon=receipt["artefacts"].get("daemon")))
-        for name, directory in (("guest-update.sh", ROOT / "Tools/lab/update"), ("wrapping-key.sh", ROOT / "Tools/lab/tart/guest")):
+        for name, directory in (("guest-update.sh", ROOT / "Tools/lab/update"), ("wrapping-key.sh", ROOT / "Tools/lab/tart/guest"),
+                                ("guest-lifecycle.sh", ROOT / "Tools/lab/lifecycle")):
             self.guest_file((directory / name).read_bytes(), name)
         # The transfer is staging, not part of the update: it happens before any window.
         archive = self.output / "update.zip"
@@ -1526,6 +1553,7 @@ class Session:
                  deadline=UPDATE_TRANSFER_SECONDS)
         self.update_action("unpack", deadline=UPDATE_TRANSFER_SECONDS)
         observation["before"] = self.update_running()
+        observation["before"].update(self.lifecycle_state())
         since = self.update_action("stamp").decode().strip()
 
         probes, phase, daemon_lines = [], dict(state="protected", label="replace"), {}
@@ -1553,6 +1581,8 @@ class Session:
             phase.update(state="blocked", label="handoff")
             keep_probing(force=True)
             self.pause(1)
+            # The peer's own clock, read before the press: a handshake after the hand-off is not older than this.
+            observation["peerSince"] = (self.peer_handshake() or {}).get("now")
             observation["pressedAt"] = self.press_finish_update(keep_probing)
             observation.update(offerShown=True, finishPressed=True)
             pressed, swapped = self.runner.monotonic(), None
@@ -1589,6 +1619,8 @@ class Session:
         observation["clockToleranceSeconds"] = self.clock_tolerance
         records.append(self.generate("protected", role="update:after"))
         observation["after"] = self.update_running()
+        observation["after"].update(self.lifecycle_state())
+        observation["handshake"] = self.peer_handshake()
         observation["daemonLog"] = self.collect_daemon_log(since, daemon_lines)
         return records
 

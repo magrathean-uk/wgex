@@ -234,5 +234,42 @@ class FocusTests(unittest.TestCase):
             self.assertIn(marker, script)
 
 
+class ExportRestoreTests(unittest.TestCase):
+    """Issue 13: the readings of M07-EXPORT-RESTORE that decide the row, on recorded guest and peer text."""
+
+    def test_the_archive_must_hold_one_configuration_with_a_key_per_tunnel(self):
+        good = M.archive_fields("archive entries=3 confs=3 keys=3")
+        self.assertEqual([c["met"] for c in M.archive_checks(good, 3)], [True, True])
+        short = M.archive_fields("archive entries=3 confs=2 keys=2")
+        self.assertEqual([c["met"] for c in M.archive_checks(short, 3)], [False, False])
+        keyless = M.archive_fields("archive entries=3 confs=3 keys=0")
+        self.assertEqual([c["met"] for c in M.archive_checks(keyless, 3)], [True, False])
+
+    def test_an_unreadable_archive_reading_fails_every_check(self):
+        for text in ("", "export-restore: no such archive", "archive entries=x confs=3 keys=3"):
+            self.assertEqual(M.archive_fields(text), {}, text)
+            self.assertEqual([c["met"] for c in M.archive_checks(M.archive_fields(text), 3)], [False, False])
+
+    def test_missing_names_are_reported_by_file_stem(self):
+        self.assertEqual(M.lab_names_in(["wgex-lab-default.conf", "wgex-lab-a.conf"], ["wgex-lab-default", "wgex-lab-b"]), ["wgex-lab-b"])
+
+    def test_only_a_newer_recent_peer_handshake_counts(self):
+        text = "AAAA\t1700000100\nBBBB\t0\n"
+        self.assertEqual(M.handshake_epoch(text), 1700000100)
+        self.assertEqual(M.handshake_epoch("error: wg0 missing"), 0)
+        self.assertTrue(M.fresh_handshake(1700000000, 1700000100, 1700000130)[0])
+        self.assertFalse(M.fresh_handshake(1700000100, 1700000100, 1700000130)[0], "the old handshake of the tunnel before the export")
+        self.assertFalse(M.fresh_handshake(0, 1700000100, 1700000400)[0], "too old")
+        self.assertFalse(M.fresh_handshake(0, 0, 1700000400)[0], "none at all")
+
+    def test_the_row_is_catalogued_and_its_guest_helpers_are_staged(self):
+        self.assertIn("M07-EXPORT-RESTORE", M.ROWS)
+        self.assertIs(M.RUNS["M07-EXPORT-RESTORE"], M.Rows.export_restore)
+        staged = {name for _, name in M.GUEST_HELPERS}
+        self.assertTrue({"menu-item.applescript", "export-restore.sh"} <= staged)
+        for folder, name in M.GUEST_HELPERS:
+            self.assertTrue((ROOT / "Tools/lab" / folder / name).is_file(), name)
+
+
 if __name__ == "__main__":
     unittest.main()

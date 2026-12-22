@@ -148,7 +148,7 @@ def main(argv=None, factory=rfb.Client):
     parser.add_argument("out", nargs="?")
     parser.add_argument("--vnc-file", required=True)
     parser.add_argument("--login-file", default=os.environ.get("WGEX_LAB_LOGIN_FILE") or os.path.join(os.environ.get("WGEX_LAB_VM_ROOT") or os.path.expanduser("~/wgex-lab-vm"), "lab-login"))
-    parser.add_argument("--user", default=os.environ.get("WGEX_LAB_USER", "labuser"))
+    parser.add_argument("--user", default=os.environ.get("WGEX_LAB_USER") or ("labuser" if os.environ.get("WGEX_LAB_GUEST") == "legacy" else "admin"))
     parser.add_argument("--secret-stdin", action="store_true")
     parser.add_argument("--not-before", type=float, default=0.0)
     parser.add_argument("--deadline", type=float, default=0.0)

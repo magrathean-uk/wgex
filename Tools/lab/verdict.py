@@ -24,6 +24,10 @@ PROFILE_ALLOWED_IPS = {
     "dns": ["10.77.0.0/24"],
     "lockdown": ["0.0.0.0/1", "128.0.0.0/1"],
     "wrong-key": ["0.0.0.0/1", "128.0.0.0/1"],
+    "nodns": ["0.0.0.0/1", "128.0.0.0/1"],
+    "nodns-split": ["10.77.0.0/24"],
+    "second": ["0.0.0.0/1", "128.0.0.0/1"],  # the second authorised client (10.77.0.3, its own key)
+    "psk": ["10.77.0.0/24"],  # the client whose peer entry carries a preshared key (10.77.0.4)
 }
 # Lab topology: the vmnet underlay host and router (receiver host, SSH escape-hatch source) and the relay endpoint
 # (profile Endpoint and relay listener 192.168.64.1:51820); a test reads both from the lab scripts. The relay

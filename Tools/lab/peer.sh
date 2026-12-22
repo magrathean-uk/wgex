@@ -46,7 +46,7 @@ while (($#)); do
   shift
 done
 case "$conf" in "$LAB_ROOT"/*) lab_die 'the client profile never goes into the repository' ;; esac
-case "$variant" in default | full4 | full4-name | dual | dns | lockdown | wrong-key) ;; *) lab_die 'invalid peer profile variant' ;; esac
+case "$variant" in default | full4 | full4-name | dual | dns | nodns | nodns-split | second | psk | lockdown | wrong-key) ;; *) lab_die 'invalid peer profile variant' ;; esac
 mirror="${WGEX_LAB_APT_MIRROR:-https://deb.debian.org/debian}"
 [[ "$mirror" =~ ^https?://[a-zA-Z0-9./:_-]+$ ]] || lab_die 'invalid apt mirror'
 if [[ "$dry" == 1 ]]; then

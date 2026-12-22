@@ -180,9 +180,128 @@ a blank figure.
   files are changed only after the app is gone (a running app writes its preferences back).
   Then open the app in the guest to see setup.
 
-Everything after step 7 in this README (snapshots, `gui`, `verdict`, captures)
-still runs through the SSH helpers and is unchanged; `WGEX_LAB_USER=admin` and
-`WGEX_LAB_VM` apply as in "macOS 27 guest".
+8. `just lab clean ssh` (`--dry-run` first) adds key-only SSH, so the rows that
+   drive the guest over SSH (`snapshot`, `gui`, `verdict`, captures, the M07 and
+   M08 drivers) run on this guest. Inside the guest, through `tart exec` and the
+   image's passwordless sudo, it turns on Remote Login for `admin` with an sshd
+   drop-in (`/etc/ssh/sshd_config.d/050-wgex-lab.conf`: password and
+   keyboard-interactive off, `AuthenticationMethods publickey`, `AllowUsers`),
+   authorises ONE lab-only public key tagged `wgex-lab-ssh`, reads the effective
+   sshd settings back, and then pins the guest's host key as `just lab trust`
+   does and checks that a password-only attempt is refused. The key pair is
+   made on the host under `$WGEX_LAB_VM_ROOT/lab-ssh/` (mode 0600, never printed,
+   never in argv, never `~/.ssh`); only the public half reaches the guest.
+   Remote Login is switched with `launchctl` because `systemsetup` needs Full
+   Disk Access, which the guest agent does not have. `just lab clean ssh
+   --remove` removes the authorised key, the drop-in and Remote Login in the
+   guest and keeps the key pair on the host. Take the `ready` snapshot afterwards
+   (`just lab snapshot ready`): rows restore it, and the snapshot keeps sshd and
+   the authorised key.
+
+On this route the SSH defaults are the clean guest's: user `admin`, VM
+`macos26-wgex`, the lab key above. `WGEX_LAB_GUEST=legacy` returns to the older
+hand-built guests' defaults (user `labuser`, the Mac's `~/.ssh/id_ed25519`);
+`WGEX_LAB_USER`, `WGEX_LAB_VM` and `WGEX_LAB_KEY` still override either. The
+macOS 27 guest is `WGEX_LAB_VM=macos27-wgex` with `WGEX_LAB_SNAPSHOT_PREFIX=macos27-`.
+The rows tied to macOS 27 on purpose (`AUTH-REAL`, `ready-snapshot.py`) keep their
+guard and say why in the refusal.
+
+- `just lab ondemand list | pending | plan ROW | run ROW --out DIR` runs the
+  on-demand rows no earlier row covered (slow stop then start, duplicate and
+  coalesced network events, boot with the network absent, interface loss inside
+  the sign-in window, manual stop then an en0 cycle and a wake). They use the
+  tart-exec route (the agent keeps answering with en0 down or absent) and need
+  the profile's Ethernet rule saved once through the app (`just lab verdict
+  ONDEMAND-ETH` does that). `pending` prints the generated list of every row that
+  cannot run unattended, with the reason; `Tools/lab/pending-rows.py --table`
+  prints every `rows.json` row with whether it runs on the clean guest.
+
+- `just lab traffic plan | run --profile split|full|nodns|nodns-split|failstart
+  --out DIR [--echo-port N]` (issue 9) proves real traffic and DNS for one
+  imported profile with observers outside the app: the peer's own `wg show`
+  (handshake time and byte counters), tcpdump on the peer's `wg0`, tcpdump on
+  en0 and the tunnel interface in the guest, and a TCP echo on the peer's tunnel
+  address. Profiles: `split` = `default`, `full` = `full4`, `nodns` and
+  `nodns-split` = the DNS-less variants (`just lab profile nodns`; no DNS line,
+  full or split routes), `failstart` = `wrong-key` (a start that cannot finish).
+  Import the variant through the app as `wgex-lab-<variant>` first, and have the
+  peer up with `just lab relay start` running. The run records, then judges in
+  `Tools/lab/traffic.py`: handshake and rising counters, a two-way payload and the
+  egress address the far end saw, where the DNS query for a unique name leaves
+  (guest en0 against the tunnel interface, and at the far end), a negative
+  control (TTL-1 probes to a TEST-NET address outside the lab routes: through the
+  tunnel on a full profile, never on a split one; the same probes with the
+  tunnel down must leave on en0 and never reach the far end), a resolver change
+  while connected (the primary service's DNS is pointed at a TEST-NET address and
+  restored, also on failure), and a before-connect against after-disconnect
+  compare of routes and resolvers. For the DNS-less profiles `wgex status`
+  `systemDNSRoute` must name where the system resolvers are routed and the
+  queries must follow it; the summary says the system resolvers stayed in use.
+  Output is `name: ok` or `name: FAIL detail` per check and a non-zero exit on
+  any failure; a reading that is missing is a FAIL that says so. The summary
+  file holds the evidence header and counts only; the raw record
+  (`traffic-<profile>.raw.txt`, lab addresses) stays in the local evidence folder
+  and is never attached. IPv6 is named UNVERIFIED in every run: the lab has none.
+  The far end is the lab peer; there is no listener on a public address, so a
+  public egress address is not observed.
+
+- `just lab lifecycle midsave create|edit|draft | removal PHASE [VARIANT] | upgrade SCENARIO --out DIR` are the three
+  lifecycle procedures (an app killed in the middle of a save, removal and reinstall from Settings, the upgrade matrix over two
+  bundles). Each takes `--dry-run` first, writes its evidence with the header under `--out`, prints one `name: ok` or
+  `name: FAIL detail` line per check and exits 1 on a failure and 3 when only the owner can do the next step (an administrator
+  dialog's Cancel, a Login Items approval). Administrator steps use the lab grant (`just lab admin-grant`) only; a password is
+  never typed. They drive the app through the M07 accessibility helpers over the guarded session (`just lab clean ssh`), not
+  through `tart exec`. Each driver's docstring gives its run order; the rules are in `Tools/lab/lifecycle/lifecycle.py`.
+- `just lab diag cases | plan --case C | run --case C --out DIR` exercises the
+  diagnostics export and Save Log through the real app (issue 14): Help >
+  Export Diagnostics... and the Log page's Save Log, with the save panel driven
+  through the accessibility helpers (`guest/save-panel.applescript`,
+  `guest/menu-item.applescript`). Cases: `complete`, `restart`, `ring-wrap`
+  (more than 4096 daemon status lines, counted from the Lab daemon's own log
+  lines), `section-oversize` (a pf section over 1 MiB), `low-space` (a 4 MiB disk
+  image filled to the last block), `readonly` (a read-only image), `denied` (a
+  folder that refuses writes), `cancelled`, `save-log`. The guest unpacks the
+  archive and compares it with the keys of the imported lab profiles without
+  printing them (counts and a profile/key label only); `diag.py` judges the
+  record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
+  no lab key to compare against fails. `redaction-setup` cannot be made from
+  outside the product and fails by name. `--dry-run` prints the plan only.
+
+### Procedures: one list
+
+Run from the repository root. `OUT` is a new directory outside the repository (for example `OUT=/private/tmp/lab-evidence`). Add `--dry-run`
+after `just lab` to see any plan first; every step below writes its result under `--out` behind the evidence header, prints one
+`name: ok` or `name: FAIL detail` line per check and exits non-zero when a check fails or cannot be made. "SSH" means `just lab clean
+ssh` was done once. "Grant" means `just lab admin-grant` (the header says when it was used). "Console" means the owner is logged in at
+the guest console with the TCC rows from `just lab gui seed-tcc`.
+
+| Procedure | Command line | A pass prints | Needs | Gives evidence for |
+|---|---|---|---|---|
+| Build | `just lab build` | no `prepare provenance failed`; `WGEX.app`, `.lab-build.sha256`, `.lab-provenance.json` exist (a failure adds `build: cause: ...`) | a tree whose product paths equal main's | T1, T19 |
+| Install and bootstrap | `just lab clean install` then `just lab clean bootstrap` (reused guest: up to 90 s; floor refusal: `--reset-floor --reboot`) | last line `daemon: ok pid N started S s after the install, build B` (the daemon also answered a status request) | | T7 |
+| Peer and relay | `just lab peer up`, then `WGEX_LAB_PEER_ADDRESS=127.0.0.1 just lab relay start`; `just lab relay stop` needs no variable | `peer up`'s `next:` line; `relay running`; later `relay stopped` | | T6, T9, T10, T18 |
+| Clean SSH | `just lab clean ssh` then `just lab snapshot ready` | `ssh-host-key-pinned: ok`, `ssh-key-only: ok`; `just lab ssh -- 'id -un'` prints `admin` | | the SSH rows, T8 |
+| Profile variants | `just lab peer client-conf --variant V` (V: `default full4 nodns nodns-split second psk wrong-key ...`), `just lab clean import V FILE`, then Add Tunnel in the app | `client profile written (0600, not shown)` | peer up | 2, 9, 11 |
+| Peer loss | `WGEX_LAB_ALLOW_DIRTY=1 just lab peerloss run --profile split --kill-switch off --traffic traffic --block both --out $OUT` | `== states-killed`, a non-zero drop count, `first-flip` and recovery figures, `ok: evidence in ...` | peer, relay | 9 (loss and return) |
+| Restart to up | `WGEX_LAB_ALLOW_DIRTY=1 just lab restart-up --out $OUT --trials 3 --surface both` | each `app` trial starts `selected wgex-lab-default`, delays of seconds, `ok: evidence in ...` | peer, relay, Console | T13, T14 |
+| Kill switch, exclusions | `just lab check killswitch --profile split --expect off --out $OUT`; `just lab check exclusions --out $OUT` | `killswitch: ok`; `exclusions: ok pf rules and routes unchanged across the dump` | Console (exclusions) | T12, T15 |
+| Launch smoke | `just lab clean smoke --out $OUT --launches 5` | six lines (`summary requested launches failed crashes verdict`) all `ok` | app installed and bootstrapped, Console | T4 |
+| First-run reset | `just lab clean reset-onboarding --out $OUT [--wipe-tunnels]` | `quit: ok`, `first-run: ok ...`, `tunnels: ok kept N ...` | | first-run screen |
+| Traffic and DNS | `just lab traffic run --profile split\|full\|nodns\|nodns-split\|failstart --out $OUT` (one run per profile; `just lab traffic plan` lists the steps) | every line `name: ok`, `ok: evidence in .../traffic-P.txt`, `note ipv6: UNVERIFIED` | peer, relay, the variant imported as `wgex-lab-<variant>` | 9 |
+| Exclusions life cycle | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m08/m08-rows.py EXCL-REPLACE-SWITCH --report-root $OUT` | `$OUT/EXCL-REPLACE-SWITCH/verdict.json`: `result: passed`, `liveAcceptance: true`, `switch:protected` met | SSH, Grant, peer with the second client, relay, the `full4` profile saved | 11 |
+| Export and restore | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m07/m07-rows.py M07-EXPORT-RESTORE --report-root $OUT` | `result: passed`; `archiveEntries archiveKeys archiveNames tunnelsRemoved restoredAll restoredCount restoredConnects peerHandshake keysNotInLogs` met | SSH, Grant, peer, relay, Console | 13 |
+| On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok` (see WORKER-NOTES); `OD-SIGNIN-EXTEND` always fails `cannot be made` (no product seam) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
+| Pending list | `just lab ondemand pending` | every row that cannot run unattended, with its reason | | 10 |
+| Killed save | `just lab lifecycle midsave edit\|create\|draft --out $OUT/mid-KIND` | per relaunch `revisionComplete pendingRepair noKeyMaterialInJournal keysLoad` ok; then `daemonAcceptsTunnel labProfileConnects handshake pskConnects pskHandshake` ok | SSH, Grant, service running, `wgex-lab-default` and `wgex-lab-psk` saved | 2 |
+| Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` (order in WORKER-NOTES) | per phase the checks named in WORKER-NOTES; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall | 6 |
+| Upgrade matrix | `bash Tools/lab/update/build.sh` once, then `just lab lifecycle upgrade downgrade\|old-app-new-service\|new-app-old-service\|killed-handoff\|pending-approval\|decline-retry --out $OUT/DIR` | `unchanged@end registrations connects handshake` ok plus the scenario's checks (`downgradeRefused` needs the daemon's refusal line) | SSH, Grant (`decline-retry`: none), a second bundle, the owner for `pending-approval` and `decline-retry` | 7 |
+| Update row | `just lab verdict M5.3-07` | `PASS`, including `profilesAndKeysUnchanged oneBackgroundItem handshakeAfterHandoff` | SSH, Grant, a second bundle | 7 |
+| Diagnostics | `just lab diag run --case complete\|restart\|ring-wrap\|section-oversize\|low-space\|readonly\|denied\|cancelled\|save-log --out $OUT` (`just lab diag cases` lists them) | `ok: evidence in ...`; `section-oversize` shows `pf-labelled-too-large` and `section-fixed-note` ok; `redaction-setup` always fails `cannot be made` | Console, the lab profiles imported (`wgex-lab-default`, `wgex-lab-wrong-key`) | 14 |
+| Decision record | `python3 -I -B Tools/lab/decision.py record --commit SHA --mac-ledger 26=L26.json --mac-ledger 27=L27.json --scope 26=S26.json --device iphone=R.json ...` | three `verdict:` lines (`pass` or `pass-with-waivers`), exit 0 | the evidence of the rows above | 23 |
+
+The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
+`Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). The pass lines above are what the offline tests check the parsers
+against; none of these procedures has run in a guest yet.
 
 ## Legacy SSH route
 
@@ -562,7 +681,7 @@ Each ledger command includes bounded, credential-redacted stderr. Failed prepare
 
 Managed `just lab relay start` reports a foreign listener with lsof and refuses to replace it. The owner must verify the current PID before stopping a foreign process; historical PIDs are not instructions to signal it. Start is idempotent when the managed relay already runs. `just lab relay mtu on|off` controls the row-scoped 1252-byte UDP datagram filter.
 
-The default client profile is IPv4-only split (10.77.0.0/24 AllowedIPs), matching the importable P1-11 setup. `just lab profile full4` generates IPv4 /1 routes; `dual` adds fd77::2/64 and IPv6 /1 routes. Every variant carries `DNS = 10.77.0.1` (L11: since M1-06 a DNS-less tunnel never reports protected), so `dns` remains a valid name with the same content as `default`; Lockdown/wrong-key use full4 routes. Select peer topology with `just lab peer up --variant default|full4|dual|dns|lockdown|wrong-key` (one variant, optionally --adopt). Profile generation re-stages the current provision script and guard; never edit them by hand on the peer. Peer up re-keys wg0, so regenerate and import the selected profile afterwards.
+The default client profile is IPv4-only split (10.77.0.0/24 AllowedIPs), matching the importable P1-11 setup. `just lab profile full4` generates IPv4 /1 routes; `dual` adds fd77::2/64 and IPv6 /1 routes. Every variant carries `DNS = 10.77.0.1` (L11: since M1-06 a DNS-less tunnel never reports protected) except the two DNS-less ones, `nodns` (full routes) and `nodns-split`, which exist to test the system-resolver route; `dns` has the same content as `default`; Lockdown/wrong-key use full4 routes. Two variants have their own client: `second` (its own key, 10.77.0.3, full routes) is the peer's second authorised client, so two tunnels can handshake with one peer, and `psk` (its own key, 10.77.0.4, split routes) is the client whose peer entry holds a preshared key, the same key being in the profile's `[Peer]` section (`peer up` makes both keys and the preshared key new each time, like every other key). A peer whose state predates them says to run `just lab peer up` again. Select peer topology with `just lab peer up --variant default|full4|dual|dns|nodns|nodns-split|second|psk|lockdown|wrong-key` (one variant, optionally --adopt). Profile generation re-stages the current provision script and guard; never edit them by hand on the peer. Peer up re-keys wg0, so regenerate and import the selected profile afterwards.
 
 Full-tunnel catalogue rows explicitly use full4. Rows declared `dependencies.daemonD5DNSVerification` (daemon D5) until M1-16 merged the fix (e90bfff); M1-10c cleared the key, so live dispatch accepts the rows again, and guest run 6 confirms D5. The dependency mechanism stays available for future gates.
 

@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: MIT
+"""The judge of `just lab traffic` (issue 9). The raw record below has the shape the guest and peer scripts print; every
+test changes one thing in a passing record and expects the named check to fail. No VM: recorded text only."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location("traffic", Path(__file__).resolve().parents[1] / "traffic.py")
+T = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(T)
+
+ADDRESS, DNS, TUN = "10.77.0.2", "10.77.0.1", "utun5"
+SYSTEM = "192.168.64.1"
+TOKEN, QUERY_A, QUERY_B = "tok-up-1", "a-1.wgex-lab.test", "b-1.wgex-lab.test"
+ROUTES = """Routing tables
+
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            192.168.64.1       UGScg                 en0
+192.168.64.0/24    link#4             UCS                   en0
+192.168.64.1       aa:bb:cc:dd:ee:ff  UHLWIir               en0   1180
+"""
+RESOLVERS = """DNS configuration
+
+resolver #1
+  search domain[0] : lab.example
+  nameserver[0] : 192.168.64.1
+  if_index : 4 (en0)
+  flags    : Request A records
+  reach    : 0x00020002 (Reachable,Directly Reachable Address)
+
+DNS configuration (for scoped queries)
+
+resolver #1
+  nameserver[0] : 192.168.64.1
+  if_index : 4 (en0)
+  flags    : Scoped, Request A records
+  reach    : 0x00020002 (Reachable,Directly Reachable Address)
+"""
+
+
+def packet(stamp, src, sport, dst, dport, rest="UDP, length 16"):
+    return f"{stamp} IP {src}.{sport} > {dst}.{dport}: {rest}"
+
+
+def query(stamp, dst, name, src=ADDRESS):
+    return packet(stamp, src, 5353, dst, 53, f"4242+ A? {name}. (40)")
+
+
+def snapshot(routes=ROUTES, resolvers=RESOLVERS):
+    return f"== routes\n{routes}== routes6\n== resolvers\n{resolvers}"
+
+
+def record(profile="split", **change):
+    """A passing record for the profile; keyword arguments replace whole steps."""
+    spec = T.PROFILES[profile]
+    full, dns = spec["full"], spec["dns"]
+    allowed = "0.0.0.0/1,128.0.0.0/1" if full else "10.77.0.0/24"
+    neg = (T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
+    route = "tunnel" if full else "outsideTunnel"
+    # Where the system resolver's query goes without a DNS line follows the claimed route.
+    dns_dst, dns_iface = (DNS, TUN) if dns else (SYSTEM, TUN if full else "en0")
+    probe_up_tunnel = [packet(100.0, ADDRESS, 4000, *neg)] if full else []
+    probe_up_en0 = [] if full else [packet(100.0, "192.168.64.5", 4000, *neg)]
+    peer_probe = [packet(100.0, ADDRESS, 4000, *neg)] if full else []
+    steps = dict(
+        facts=f"facts address={ADDRESS} dns={DNS if dns else 'none'} allowed={allowed}",
+        killswitch="killswitch value=true",
+        before=snapshot(),
+        down="\n".join([
+            "== capture down en0", packet(50.0, "192.168.64.5", 4000, *neg),
+            "== wg0 down", "payload local=none sent=tok-down-1 reply=", "udp-probe dst=203.0.113.9 port=9 sent=3"]),
+        connect=f"connect result=protected iface={TUN}",
+        **{"status-up": f"status phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
+        **{"counters-0": f"peer handshake=1000 rx=100 tx=100 now=1010\nguest iface={TUN} ibytes=500 obytes=500"},
+        up="\n".join([
+            f"== capture up en0", *probe_up_en0, *([query(101.0, dns_dst, QUERY_A, "192.168.64.5")] if dns_iface == "en0" else []),
+            f"== capture up {TUN}", *probe_up_tunnel, *([query(101.0, dns_dst, QUERY_A)] if dns_iface == TUN else []),
+            "== wg0 up", *peer_probe, *([query(101.0, dns_dst, QUERY_A)] if dns_iface == TUN else []),
+            f"payload local={ADDRESS} sent={TOKEN} reply=ack:{T.sha(TOKEN)}", f"udp-probe dst=203.0.113.9 port=9 sent=3",
+            f"dns-query name={QUERY_A}", f"102.000 from={ADDRESS} token={TOKEN}"]),
+        **{"counters-1": f"peer handshake=1005 rx=900 tx=800 now=1020\nguest iface={TUN} ibytes=9000 obytes=8000"},
+        **{"status-resolver": f"status phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
+        resolver="\n".join([
+            "== capture resolver en0",
+            f"== capture resolver {TUN}",
+            *([query(110.0, DNS, QUERY_B)] if dns else [query(110.0, T.CHANGED_RESOLVER, QUERY_B)] if full else []),
+            "== wg0 resolver", *([query(110.0, DNS, QUERY_B)] if dns else []),
+            *([] if dns or full else ["== capture resolver en0", query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5")]),
+            f"dns-query name={QUERY_B}"]),
+        after=snapshot())
+    steps.update(change)
+    return "".join(f"@@ {name}\n{text}\n" for name, text in steps.items())
+
+
+def verdicts(profile, **change):
+    checks = T.judge(profile, record(profile, **change))
+    return {name: (met, detail) for name, met, detail in checks.items}
+
+
+class PassingRecordsTests(unittest.TestCase):
+    def test_every_profile_passes_a_record_that_shows_what_it_should(self):
+        for profile in ("split", "full", "nodns", "nodns-split"):
+            result = verdicts(profile)
+            failing = {name: detail for name, (met, detail) in result.items() if not met}
+            self.assertEqual(failing, {}, profile)
+
+    def test_a_missing_step_is_a_failed_check_not_a_pass(self):
+        broken = record("split").replace("@@ resolver\n", "@@ other\n")
+        checks = T.judge("split", broken)
+        self.assertTrue(checks.failed())
+        self.assertIn("resolver", checks.lines()[0])
+
+
+class BaselineTests(unittest.TestCase):
+    def test_a_stale_handshake_or_flat_counters_fail(self):
+        self.assertFalse(verdicts("split", **{"counters-1": "peer handshake=500 rx=900 tx=800 now=1020\nguest iface=utun5 ibytes=9000 obytes=8000"})["handshake"][0])
+        flat = verdicts("split", **{"counters-1": "peer handshake=1005 rx=100 tx=800 now=1020\nguest iface=utun5 ibytes=9000 obytes=500"})
+        self.assertFalse(flat["peerCountersRise"][0])
+        self.assertFalse(flat["guestCountersRise"][0])
+
+    def test_unreadable_counters_say_they_cannot_be_checked(self):
+        result = verdicts("split", **{"counters-1": "FAIL wg0 has no peer"})
+        self.assertIn("cannot be checked", result["handshake"][1])
+        self.assertFalse(result["peerCountersRise"][0])
+
+    def test_payload_needs_the_right_answer_and_the_peer_log(self):
+        text = record("split").replace(f"ack:{T.sha(TOKEN)}", "ack:wrong")
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", text).items)["payloadTwoWay"])
+        lost = record("split").replace(f"102.000 from={ADDRESS} token={TOKEN}", "")
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", lost).items)["payloadTwoWay"])
+
+    def test_the_far_end_must_see_the_profile_address(self):
+        text = record("split").replace(f"from={ADDRESS}", "from=192.168.64.5")
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", text).items)["egressAddress"])
+
+
+class NegativeControlTests(unittest.TestCase):
+    def test_a_split_probe_that_enters_the_tunnel_fails(self):
+        probe = packet(100.0, ADDRESS, 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT)
+        text = record("split").replace("== wg0 up", f"== capture up {TUN}\n{probe}\n== wg0 up")
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("split", text).items)["splitNegativeControl"])
+
+    def test_a_full_probe_on_en0_instead_of_the_tunnel_fails(self):
+        text = record("full").replace("== capture up en0", "== capture up en0\n" + packet(100.0, "192.168.64.5", 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT))
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("full", text).items)["fullUsesTunnel"])
+
+    def test_with_the_tunnel_down_the_far_end_must_stay_silent_and_the_probe_leave_on_en0(self):
+        noisy = record("full").replace("== wg0 down", "== wg0 down\n" + packet(50.0, ADDRESS, 4000, "10.77.0.1", 7777))
+        result = dict((n, m) for n, m, _ in T.judge("full", noisy).items)
+        self.assertFalse(result["downFarEndSilent"])
+        nowhere = record("full").replace("== capture down en0\n" + packet(50.0, "192.168.64.5", 4000, T.NEGATIVE_DESTINATION, T.NEGATIVE_PORT), "== capture down en0")
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("full", nowhere).items)["downEgressIsPhysical"])
+
+
+class DnsTests(unittest.TestCase):
+    def test_a_configured_resolver_must_be_used_in_the_tunnel_and_never_on_en0(self):
+        leak = record("full").replace("== capture up en0", "== capture up en0\n" + query(101.0, SYSTEM, QUERY_A, "192.168.64.5"))
+        result = dict((n, m) for n, m, _ in T.judge("full", leak).items)
+        self.assertFalse(result["dnsNotOnPhysical"])
+        self.assertTrue(result["dnsInTunnel"])
+
+    def test_a_query_to_another_resolver_inside_the_tunnel_is_not_the_tunnel_resolver(self):
+        text = record("full").replace(f"{ADDRESS}.5353 > {DNS}.53: 4242+ A? {QUERY_A}.", f"{ADDRESS}.5353 > {SYSTEM}.53: 4242+ A? {QUERY_A}.", 1)
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("full", text).items)["dnsInTunnel"])
+
+    def test_without_a_dns_line_the_status_must_claim_a_route_and_the_queries_follow_it(self):
+        silent = record("nodns", **{"status-up": "status phase=active protection=protected systemDNSRoute=none"})
+        result = dict((n, m) for n, m, _ in T.judge("nodns", silent).items)
+        self.assertFalse(result["dnsRouteClaimed"])
+        self.assertFalse(result["dnsFollowsRoute"], "no claim, nothing to compare with")
+        lying = record("nodns", **{"status-up": "status phase=active protection=protected systemDNSRoute=outsideTunnel"})
+        self.assertFalse(dict((n, m) for n, m, _ in T.judge("nodns", lying).items)["dnsFollowsRoute"])
+
+    def test_the_dns_free_run_says_the_system_resolvers_stayed_in_use(self):
+        notes = T.judge("nodns-split", record("nodns-split")).notes
+        self.assertTrue(any("system resolvers stay in use" in note and "system resolver" in note for note in notes), notes)
+
+    def test_a_resolver_change_that_leaks_or_takes_over_fails(self):
+        taken = record("split", resolver="\n".join(["== capture resolver en0", query(110.0, T.CHANGED_RESOLVER, QUERY_B, "192.168.64.5"),
+                                                    f"== capture resolver {TUN}", "== wg0 resolver", f"dns-query name={QUERY_B}"]))
+        result = dict((n, m) for n, m, _ in T.judge("split", taken).items)
+        self.assertFalse(result["resolverChangeNotOnPhysical"])
+        self.assertFalse(result["resolverChangeKeepsTunnelResolver"])
+
+
+class RestorationTests(unittest.TestCase):
+    def test_routes_left_behind_after_disconnect_fail_and_neighbour_noise_does_not(self):
+        leftover = ROUTES + "0/1                utun5               USc                 utun5\n"
+        self.assertFalse(verdicts("split", after=snapshot(routes=leftover))["routesRestored"][0])
+        noise = ROUTES.replace("UHLWIir               en0   1180", "UHLWIir               en0   1011")
+        self.assertTrue(verdicts("split", after=snapshot(routes=noise))["routesRestored"][0])
+
+    def test_a_resolver_that_stays_changed_fails_and_reachability_noise_does_not(self):
+        changed = RESOLVERS.replace("192.168.64.1", T.CHANGED_RESOLVER)
+        self.assertFalse(verdicts("split", after=snapshot(resolvers=changed))["resolversRestored"][0])
+        noise = RESOLVERS.replace("0x00020002", "0x00000002")
+        self.assertTrue(verdicts("split", after=snapshot(resolvers=noise))["resolversRestored"][0])
+
+    def test_an_empty_before_snapshot_cannot_pass_the_compare(self):
+        result = verdicts("split", before=snapshot(routes="", resolvers=""), after=snapshot(routes="", resolvers=""))
+        self.assertFalse(result["routesRestored"][0])
+        self.assertIn("no routes to compare", result["routesRestored"][1])
+
+    def test_failed_start_must_not_protect_and_must_restore(self):
+        good = "".join(f"@@ {n}\n{t}\n" for n, t in dict(
+            facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
+            connect="connect result=not-protected iface=none", after=snapshot()).items())
+        self.assertFalse(T.judge("failstart", good).failed())
+        protected = good.replace("result=not-protected", "result=protected")
+        self.assertTrue(T.judge("failstart", protected).failed())
+        left = good.replace("@@ after\n", "@@ after\n").replace("== resolvers\n", "== resolvers\n", 1)
+        left = left[:left.rindex("@@ after")] + "@@ after\n" + snapshot(routes=ROUTES + "0/1 utun5 USc utun5\n") + "\n"
+        self.assertTrue(T.judge("failstart", left).failed())
+
+
+class OutputTests(unittest.TestCase):
+    def test_lines_have_the_documented_shape_and_ipv6_is_named_unverified(self):
+        import io, contextlib, tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt") as handle:
+            handle.write(record("split"))
+            handle.flush()
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                status = T.main(["traffic.py", "judge", "split", handle.name])
+        lines = out.getvalue().splitlines()
+        self.assertEqual(status, 0)
+        self.assertTrue(all(line.startswith("note ") or line.endswith(": ok") or ": FAIL " in line for line in lines), lines)
+        self.assertTrue(any(line.startswith("note ipv6: UNVERIFIED") for line in lines))
+        self.assertFalse(any(SYSTEM in line or "192.168.64" in line for line in lines), "no network addresses in summary lines")
+
+
+if __name__ == "__main__":
+    unittest.main()

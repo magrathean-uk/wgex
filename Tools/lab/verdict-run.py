@@ -249,6 +249,8 @@ def main(argv=None):
         # M03-T11: a row with its own driver (AUTH-REAL) runs only through it, live, with --report-root; the shared pipeline
         # would judge it on leak windows it does not have.
         driver = DRIVERS.get(row["driver"])
+        if driver is None and row.get("command"):
+            parser.error(f"{args.row} does not run through the verdict pipeline: {row['command']}")
         if driver is None or args.dry_run or args.no_install or args.controls or args.report_root is None:
             parser.error(f"{args.row} runs through its own driver: --report-root DIR only")
         os.execv(sys.executable, [sys.executable, "-I", "-B", str(LAB / driver), "--report-root", str(args.report_root)])

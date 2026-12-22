@@ -632,8 +632,8 @@ def product_commit():
 
 
 def run(args):
-    if os.environ.get("WGEX_LAB_VM") != "macos27-wgex" or os.environ.get("WGEX_LAB_USER") != "admin":
-        raise SystemExit(f"{ROW} runs on WGEX_LAB_VM=macos27-wgex with WGEX_LAB_USER=admin")
+    if os.environ.get("WGEX_LAB_GUEST") == "legacy" or os.environ.get("WGEX_LAB_VM", "macos26-wgex") not in ("macos26-wgex", "macos27-wgex") or os.environ.get("WGEX_LAB_USER", "admin") != "admin":
+        raise SystemExit(f"{ROW} runs on the clean guest: WGEX_LAB_VM=macos26-wgex or macos27-wgex, user admin, not WGEX_LAB_GUEST=legacy")
     live = load("pxrow_verdict_live", LAB / "verdict-live.py")
     auth = load("pxrow_auth_real", LAB / "auth-real.py")
     session = live.Session(ROW, {}, no_install=True)
@@ -664,7 +664,7 @@ def run(args):
     guest = session.provenance.get("guestOS", {}) if isinstance(session.provenance, dict) else {}
     record = dict(schemaVersion=1, row=ROW, attempt=args.attempt, startedAt=started, endedAt=PX.stamp(), result=result, verdict=outcome,
                   cause=f"{type(error).__name__}: {error}"[:300] if error else None, checks=checks, product=product_commit(),
-                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest macos27-wgex",
+                  guest=f"macOS {guest.get('productVersion', '?')} ({guest.get('buildVersion', '?')}) guest {os.environ.get('WGEX_LAB_VM', 'macos26-wgex')}",
                   physical=m.get("physical"), router=m.get("router"), tunnelIf=m.get("tunnelIf"), echo=m.get("echo"), stun=m.get("stun"),
                   anchorNat=m.get("anchorNat"), anchorRules=m.get("anchorRules"), expectedText=m.get("expectedText"), notes=notes,
                   cleanupWarnings=warnings, buildRoot=build_label(session.output), provenance=session.provenance)

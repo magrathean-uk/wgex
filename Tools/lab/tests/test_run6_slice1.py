@@ -21,7 +21,7 @@ RUN = replay.module("slice1_verdict_run", "verdict-run.py")
 _lint_spec = importlib.util.spec_from_file_location("slice1_secret_shapes", ROOT / "Tools/lint/secret-shapes.py")
 LINT = importlib.util.module_from_spec(_lint_spec)
 _lint_spec.loader.exec_module(LINT)
-SPLIT, FULL = ["default", "dns"], ["full4", "full4-name", "dual", "lockdown", "wrong-key"]
+SPLIT, FULL = ["default", "dns", "nodns-split", "psk"], ["full4", "full4-name", "dual", "lockdown", "wrong-key", "nodns", "second"]
 
 
 def fixture(name):
@@ -57,7 +57,7 @@ class SplitProfileLeakRuleTests(unittest.TestCase):
 
     def test_variants_are_classified_from_allowed_ips_that_match_the_peer_generator(self):
         script = (ROOT / "Tools/lab/lima/peer-provision.sh").read_text()
-        block = script[script.index("AllowedIPs = "):]
+        block = script[script.index("printf 'AllowedIPs = '"):]
         generated = {}
         for names, value in re.findall(r"(?m)^\s+([a-z0-9| -]+)\) printf '([^']*)\\n' ;;$", block[:block.index("esac")]):
             for name in names.split("|"):

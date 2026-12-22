@@ -543,7 +543,7 @@ def receiver(records, received=()):
 
 
 class DriverTests(unittest.TestCase):
-    def update_session(self, directory, swap_after=2, slow_step=0, log_reads=None, probe_start_polls=0):
+    def update_session(self, directory, swap_after=2, slow_step=0, log_reads=None, probe_start_polls=0, after_state=None):
         session = object.__new__(LIVE.Session)
         session.output, session.stage, session.row_observation, session.cleanups = Path(directory), "/stage", {}, []
         session.runner, session.clock = Clock(), dict(offsetSeconds=0, uncertaintySeconds=0.5)
@@ -608,6 +608,12 @@ class DriverTests(unittest.TestCase):
             start = probe["started"]
             return dict(marker_record(probe["nonce"], probe["state"], start, start + LIVE.UPDATE_PROBE_ROUNDS / 2), role=probe["role"])
 
+        # Issue 7: the guest's digests and registrations, and the lab peer's clock then its handshakes (one call each).
+        states = iter([dict(profileDigest="aaaaaaaaaaaa", keyDigest="bbbbbbbbbbbb", btmRegistrations=1),
+                       after_state or dict(profileDigest="aaaaaaaaaaaa", keyDigest="bbbbbbbbbbbb", btmRegistrations=1)])
+        peers = iter([dict(now=100, epochs=[50]), dict(now=130, epochs=[120])])
+        session.lifecycle_state = lambda: next(states)
+        session.peer_handshake = lambda: next(peers)
         session.update_action = action
         session.command = command
         session.handoff_sample = sample
@@ -659,7 +665,18 @@ class DriverTests(unittest.TestCase):
         checks = V.row_checks("update", session.row_observation)
         self.assertTrue(all(check["met"] for check in checks), checks)
         self.assertIn("handoffProbedThroughout", [check["name"] for check in checks])
+        self.assertTrue({"profilesAndKeysUnchanged", "oneBackgroundItem", "handshakeAfterHandoff"} <= {check["name"] for check in checks})
         self.assertTrue(session.cleanups)
+
+    def test_a_hand_off_that_changes_a_profile_or_duplicates_the_registration_fails_the_row(self):
+        for state, failing in ((dict(profileDigest="cccccccccccc", keyDigest="bbbbbbbbbbbb", btmRegistrations=1), "profilesAndKeysUnchanged"),
+                               (dict(profileDigest="aaaaaaaaaaaa", keyDigest="dddddddddddd", btmRegistrations=1), "profilesAndKeysUnchanged"),
+                               (dict(profileDigest="aaaaaaaaaaaa", keyDigest="bbbbbbbbbbbb", btmRegistrations=2), "oneBackgroundItem")):
+            with self.subTest(failing=failing, state=state), tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
+                session, _, _ = self.update_session(directory, after_state=state)
+                session.update_row("full4")
+                unmet = [check["name"] for check in V.row_checks("update", session.row_observation) if not check["met"]]
+                self.assertEqual(unmet, [failing])
 
     def test_update_probes_overlap_from_before_the_quit_until_after_recovery(self):
         with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:

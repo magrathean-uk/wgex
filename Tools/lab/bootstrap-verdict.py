@@ -10,8 +10,10 @@ Input (stdin or a file): the key=value facts `tart/guest/bootstrap.sh facts` pri
   installed_exe=PATH    the daemon binary inside the installed bundle
   installed_at=EPOCH    when that file arrived in the guest (its change time: a copy makes a new file)
   build=N               the installed bundle's CFBundleVersion
+  answer=ok|none        a real request (`wgex status --json`) returned a status; loaded and running prove nothing, a daemon that
+                        refuses to start on purpose stays alive for 60 s
 Output: one line, `daemon: ok ...` or `daemon: FAIL <reason>`; exit 0 only for ok. The reasons are fixed words the caller
-acts on (`not-loaded`, `not-running`, `wrong-executable`, `older-than-install`); a fact that is missing or malformed is
+acts on (`not-loaded`, `not-running`, `wrong-executable`, `older-than-install`, `not-answering`); a fact that is missing or malformed is
 `facts-unreadable`, never a pass. A reused guest's daemon that has run since before the install is the old build even though
 its label, its executable path and its state all look right, so the start time is compared with the install."""
 import re
@@ -26,6 +28,7 @@ REASONS = {
     "not-running": "launchd knows the daemon but no process is running",
     "wrong-executable": "the running process is not the installed daemon binary",
     "older-than-install": "the running daemon started before this build was installed, so it is the previous build",
+    "not-answering": "the daemon runs but a status request got no answer (it may be refusing to start; see its log)",
 }
 
 
@@ -41,7 +44,7 @@ def parse(text):
 def judge(text):
     """(word, detail): word is `ok` or one of REASONS."""
     facts = parse(text)
-    for key in ("loaded", "installed_exe", "installed_at", "build"):
+    for key in ("loaded", "installed_exe", "installed_at", "build", "answer"):
         if not facts.get(key):
             return "facts-unreadable", f"no {key}"
     if facts["loaded"] not in ("0", "1") or not facts["installed_at"].isdigit() or not facts["build"].isdigit():
@@ -57,6 +60,8 @@ def judge(text):
     started, installed = int(facts["started"]), int(facts["installed_at"])
     if started + SLACK < installed:
         return "older-than-install", f"started {installed - started} s before the install"
+    if facts["answer"] != "ok":
+        return "not-answering", f"answer={facts['answer']}"
     return "ok", f"pid {facts['pid']} started {started - installed} s after the install, build {facts['build']}"
 
 
