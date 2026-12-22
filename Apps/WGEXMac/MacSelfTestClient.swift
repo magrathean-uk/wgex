@@ -66,7 +66,6 @@
             guard !shell.simulated, !shell.hostGuarded, let client = daemon?.client else { return }
             let selfTest = selfTestClient
             shell.migration.selfTest = MacFirstConnectSelfTest(
-                prepare: { try? await client.stopCurrent() },
                 trial: { await selfTest.firstConnect($0) },
                 finish: { [weak self] in await self?.refreshShellStatus() },
                 end: { [weak self] in await self?.endTrialOrStop(client) },

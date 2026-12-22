@@ -31,6 +31,17 @@
             return false
         }
 
+        /// Starts the tunnel the app has installed. One place for every start the app makes (menu, tunnel page, setup guide,
+        /// command line selection, start at login): a tunnel still waiting for its first-connect test starts as the trial, so
+        /// that is its first and only connection; any other tunnel starts as usual.
+        package func startInstalled(_ id: UUID) async throws {
+            if awaitsFirstConnectTest(id) {
+                try await startAsFirstConnectTrial(id)
+            } else {
+                try await backend.start(id, transport: nil)
+            }
+        }
+
         /// Whether deleting `profile` deactivates it first (SPEC 6.4): it is the active tunnel and up or coming up, which
         /// includes Activating, Reconnecting and the sign-in window, or a start for it is still in flight.
         func deletionDeactivatesFirst(_ profile: TunnelProfile) -> Bool {

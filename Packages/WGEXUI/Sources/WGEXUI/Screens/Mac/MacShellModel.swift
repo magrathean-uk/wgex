@@ -264,7 +264,7 @@
                 }
                 // Cancel may have arrived while installation was awaiting XPC.
                 guard self.requestedProfileID == profile.id else { return }
-                try await self.backend.start(profile.id, transport: nil)
+                try await self.startInstalled(profile.id)
             }
         }
 

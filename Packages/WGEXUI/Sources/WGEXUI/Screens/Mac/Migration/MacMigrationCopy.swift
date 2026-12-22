@@ -129,7 +129,7 @@ public nonisolated enum MigrationCopy {
             .joined(separator: "\n")
     }
 
-    public static let killSwitchNotApplied = "WGEX couldn't turn on blocking. You can turn it on in Settings."
+    public static let killSwitchNotApplied = "WGEX couldn't turn on blocking. Open the tunnel, choose Edit…, and turn on Kill switch under Protection."
 
     public static let openWireGuard = "Open WireGuard"
     private static let switchBack = "To get back online, open WireGuard and turn your tunnel back on, and On-Demand too if you used it. WGEX never starts or stops WireGuard for you."

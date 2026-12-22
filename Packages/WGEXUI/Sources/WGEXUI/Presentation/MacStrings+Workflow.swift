@@ -131,7 +131,7 @@ public nonisolated extension MacStrings {
     /// Consequence for the secureRequired workflow outcome.
     static let secureRequiredConsequence = "The requested operation is unavailable until the app and service are secured."
     /// Action for the secureRequired workflow outcome.
-    static let secureRequiredAction = "Choose Secure Install… in Settings → Service."
+    static let secureRequiredAction = "Open the Background Service page and choose Secure install."
     /// Title for the busy workflow outcome.
     static let busyTitle = "Operation in progress"
     /// Consequence for the busy workflow outcome.

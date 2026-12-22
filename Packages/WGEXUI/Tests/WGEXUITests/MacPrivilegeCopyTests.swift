@@ -30,8 +30,8 @@ import WGEXUI
             let copy = MacAppErrorCopy.resolve(reason)
             #expect(copy == MacErrorCopy(.secureRequired))
             #expect(copy.title == "Secure install needed")
-            #expect(copy.action.contains("Secure Install"))
-            #expect(copy.action.contains("Settings"))
+            #expect(copy.action.contains("Secure install"))
+            #expect(copy.action.contains("Background Service"))
         }
     }
 #endif

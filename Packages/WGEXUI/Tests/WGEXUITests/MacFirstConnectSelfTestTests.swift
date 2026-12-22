@@ -59,11 +59,11 @@ private struct MacFirstConnectSelfTestTests {
         let calls = Calls()
         let passed = Self.result()
         let test = MacFirstConnectSelfTest(
-            prepare: {}, trial: { _ in await calls.trial(); return .passed(passed) }, finish: { await calls.finish() },
+            trial: { _ in await calls.trial(); return .passed(passed) }, finish: { await calls.finish() },
             end: { await calls.end() },
         )
         let id = UUID()
-        let running = Task { await test.run(profileID: id) }
+        let running = Task { await test.start(profileID: id) }
         while await calls.trials == 0 { await Task.yield() }
         // What the flow does: cancel the task, ask the seam to end what it has going, let the daemon answer.
         running.cancel()
@@ -75,19 +75,15 @@ private struct MacFirstConnectSelfTestTests {
         #expect(await calls.finishes == 1)
     }
 
-    @Test func `Cancel Test while the earlier connection is being stopped means the trial never starts`() async {
+    @Test func `a connection the service already brought up is neither stopped nor restarted to be tested`() async {
         let calls = Calls()
         let passed = Self.result()
         let test = MacFirstConnectSelfTest(
-            prepare: { await calls.hold() }, trial: { _ in await calls.trial(); return .passed(passed) },
-            finish: { await calls.finish() }, end: { await calls.end() },
+            trial: { _ in await calls.trial(); return .passed(passed) }, finish: { await calls.finish() },
+            end: { await calls.end() },
         )
-        let running = Task { await test.run(profileID: UUID()) }
-        while await !calls.holding { await Task.yield() }
-        running.cancel()
-        await calls.release()
-        #expect(await running.value == .cancelled)
+        #expect(await test.run(profileID: UUID()) == .notRun)
         #expect(await calls.trials == 0)
-        #expect(await calls.finishes == 1)
+        #expect(await calls.ends == 0)
     }
 }

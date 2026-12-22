@@ -255,16 +255,11 @@
             if !plain, migration.selfTest.performsTest {
                 migration.firstConnect = FirstConnectProgress(profileID: id, startedAt: Date())
             }
-            let outcome: FirstConnectSelfTestOutcome
-            if plain {
-                outcome = .notRun
+            // A tunnel that is already up (the service started it) is never dropped to be tested.
+            let outcome: FirstConnectSelfTestOutcome = if plain {
+                .notRun
             } else {
-                // A task of its own, so Cancel Test can cancel exactly this run.
-                let test = migration.selfTest
-                let task = Task { await test.run(profileID: id) }
-                migration.firstConnectTask = task
-                outcome = await task.value
-                migration.firstConnectTask = nil
+                await perform(test: id) { await $0.run(profileID: id) }
             }
             migration.firstConnect = nil
             if let notice = Self.verdictNotice(outcome) {
@@ -274,14 +269,58 @@
             // The test can take minutes: the connection must still be this one, settled and (without a real test) proven.
             // Otherwise nothing is applied and the tunnel keeps waiting for its first connection.
             guard connectionSettled(id), outcome == .passed || handshakeSinceStart(id) else { return }
+            markFirstConnectDone(id, plain: plain)
+            if preferences.migration.killSwitchPending.contains(id) {
+                await applyPending(id, applyKillSwitch)
+            }
+        }
+
+        /// Runs `call` on the seam in a task of its own, so Cancel Test can cancel exactly this run, and keeps the progress rows
+        /// while it runs.
+        private func perform(
+            test id: UUID, _ call: @escaping @Sendable (any FirstConnectSelfTesting) async -> FirstConnectSelfTestOutcome,
+        ) async -> FirstConnectSelfTestOutcome {
+            let test = migration.selfTest
+            let task = Task { await call(test) }
+            migration.firstConnectTask = task
+            let outcome = await task.value
+            migration.firstConnectTask = nil
+            return outcome
+        }
+
+        /// The tunnel's first connection is handled: it leaves the list, and the "remove the old setup" suggestion is queued.
+        private func markFirstConnectDone(_ id: UUID, plain: Bool) {
             preferences.migration.firstConnectIDs.removeAll { $0 == id }
             preferences.migration.plainFirstConnectIDs.removeAll { $0 == id }
             if !plain, !preferences.migration.suggestionDismissed {
                 preferences.migration.suggestionPending = true
             }
-            if preferences.migration.killSwitchPending.contains(id) {
-                await applyPending(id, applyKillSwitch)
+        }
+
+        /// The tunnel is still waiting for its first connection and a real test exists: activating it starts it as the trial.
+        /// A tunnel not brought in by the setup guide (plain) keeps the ordinary start.
+        func awaitsFirstConnectTest(_ id: UUID) -> Bool {
+            migration.selfTest.performsTest && preferences.migration.firstConnectIDs.contains(id)
+                && !preferences.migration.plainFirstConnectIDs.contains(id)
+        }
+
+        /// The app's own start of a tunnel awaiting its test: the trial is the first and only connection. The app installed the
+        /// tunnel already. A pass confirms it and queues the kill-switch save (which the observer applies once the connection is
+        /// settled); a failure leaves the Mac disconnected, as it was, with the cause said, and is never retried here.
+        func startAsFirstConnectTrial(_ id: UUID) async throws {
+            guard !migration.workInProgress else { throw MacWorkflowError.operationInProgress }
+            migration.workInProgress = true
+            defer { migration.workInProgress = false }
+            migration.selfTestFailure = nil
+            migration.firstConnect = FirstConnectProgress(profileID: id, startedAt: Date())
+            let outcome = await perform(test: id) { await $0.start(profileID: id) }
+            migration.firstConnect = nil
+            if let notice = Self.verdictNotice(outcome) {
+                migration.selfTestFailure = notice
+                return
             }
+            guard outcome == .passed else { return }
+            markFirstConnectDone(id, plain: false)
         }
 
         /// One tunnel leaves the pending list only once its own save worked. A failure keeps it pending, is said, and is not

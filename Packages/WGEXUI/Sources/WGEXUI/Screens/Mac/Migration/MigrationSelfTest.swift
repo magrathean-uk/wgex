@@ -24,15 +24,20 @@
     }
 
     /// THE SEAM for the first-connect self-test. The Mac app installs the daemon-backed conformer
-    /// (`MacFirstConnectSelfTest`): it restarts the tunnel as a cutover trial, runs the checks and confirms or rolls back.
+    /// (`MacFirstConnectSelfTest`): it starts the tunnel as a cutover trial, runs the checks and confirms or rolls back.
     /// Without a daemon (previews, tests) `NoOpFirstConnectSelfTest` stays and reports `.notRun`.
     ///
-    /// Contract: called once per migrated tunnel, after that tunnel is up from an ordinary start (the trial is not armed
-    /// before it; moving the seam ahead of the first start is the daemon change's call). Pass or `.notRun` lets the flow
-    /// apply the kill-switch choice to that tunnel and show the "remove the old setup" suggestion. On `.failed` the
-    /// implementation must itself stop the tunnel and undo what WGEX changed (the flow only shows the cause and applies
-    /// nothing); the tunnel stays waiting for its first connection.
+    /// Contract: the first connection of a migrated tunnel IS the trial. `start` is that connection: the app calls it in place
+    /// of the ordinary start, so nothing is connected, dropped and connected again, and no traffic enters an untested tunnel.
+    /// Pass lets the flow apply the kill-switch choice to that tunnel and show the "remove the old setup" suggestion. On
+    /// `.failed` the implementation must itself have disconnected and undone what WGEX changed (the flow only shows the cause
+    /// and applies nothing); the tunnel stays waiting for its first connection.
+    ///
+    /// `run` is for a connection that is already up (the service started it at login or on demand). It must never drop that
+    /// connection to test it.
     public nonisolated protocol FirstConnectSelfTesting: Sendable {
+        /// Starts the tunnel as the trial and answers with its verdict. Called instead of an ordinary start.
+        func start(profileID: UUID) async -> FirstConnectSelfTestOutcome
         func run(profileID: UUID) async -> FirstConnectSelfTestOutcome
         /// Cancel Test. The flow cancels the task `run` runs in and then calls this: `run` answers `.cancelled` when it sees its
         /// task cancelled, and this ends what the test has going (the armed trial, or the tunnel) without waiting for that. Safe
@@ -46,6 +51,7 @@
     public extension FirstConnectSelfTesting {
         nonisolated var performsTest: Bool { true }
         nonisolated func cancel(profileID _: UUID) async {}
+        nonisolated func start(profileID: UUID) async -> FirstConnectSelfTestOutcome { await run(profileID: profileID) }
     }
 
     /// The default: no test, nothing sent anywhere.
