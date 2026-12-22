@@ -65,8 +65,7 @@ private struct WgQuickRedactionTests {
         let byteIdentical = exported.bytes.withUnsafeBytes { $0.elementsEqual(text.utf8) }
         #expect(byteIdentical == !redacted)
         let decoded = try JSONDecoder().decode(OriginalText.self, from: JSONEncoder().encode(parsed.original))
-        #expect(decoded == parsed.original)
-        #expect(decoded.wasRedacted == redacted)
+        #expect(decoded.text == parsed.original.text)
         var roundTrip = exported.bytes.withUnsafeBytes { Array($0) }
         let again = try parseWgQuick(&roundTrip)
         #expect(again.profile.interface == parsed.profile.interface)
@@ -119,12 +118,17 @@ private struct WgQuickRedactionTests {
     }
 
     @Test
-    func `legacy original text decodes without redaction metadata`() throws {
-        let legacy = ##"{"text":"# safe","sha256OfOriginal":"AA=="}"##
-        let decoded = try JSONDecoder().decode(OriginalText.self, from: Data(legacy.utf8))
+    func `an old original with digests decodes without them and is stored without them`() throws {
+        let old = ##"{"text":"# safe","sha256OfOriginal":"AA==","sha256OfRedactedOriginal":"AQ=="}"##
+        let decoded = try JSONDecoder().decode(OriginalText.self, from: Data(old.utf8))
+        #expect(decoded.text == "# safe")
+        #expect(decoded.sha256OfOriginal.isEmpty)
         #expect(!decoded.wasRedacted)
-        #expect(decoded.sha256OfRedactedOriginal == nil)
-        #expect(decoded == OriginalText(text: "# safe", sha256OfOriginal: Data([0])))
+        let stored = try String(
+            decoding: JSONEncoder().encode(OriginalText(text: "# safe", sha256OfOriginal: Data([0]), sha256OfRedactedOriginal: Data([1]))),
+            as: UTF8.self,
+        )
+        #expect(stored == ##"{"text":"# safe"}"##)
     }
 
     private func expectNoFixtureSecrets(_ original: OriginalText) throws {

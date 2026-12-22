@@ -46,6 +46,30 @@ private struct ProfileStoreTests {
     }
 
     @Test
+    func `a save the store could not read back fails and leaves the saved file alone; storable drops only the original`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ProfileStore(container: directory)
+        var profile = try ProfileQuarantineTests.fixture(name: "Big")
+        try await store.save(profile)
+        // Escape-heavy hook text at the parse limit, held once in `hooks` and once in the original: JSON doubles every quote.
+        let quotes = String(repeating: "\"", count: OriginalText.maximumStoredBytes - 64)
+        profile.hooks = [HookLine(phase: .postUp, text: quotes, classification: HookClassification(category: .notConvertible))]
+        profile.original = OriginalText(text: quotes, sha256OfOriginal: Data())
+        #expect(try ProfileDocument(profile: profile).encoded().count > ProfileStore.maximumProfileBytes)
+        await #expect(throws: ProfileStoreError.invalidDocument) { try await store.save(profile) }
+        #expect(try await store.load(profile.id).hooks.isEmpty) // the file that was there is unchanged
+        let storable = ProfileStore.storable(profile)
+        #expect(storable.original == nil && storable.hooks == profile.hooks)
+        try await store.save(storable)
+        #expect(try await store.load(profile.id) == storable)
+        // A document that fits keeps its original.
+        var small = try ProfileQuarantineTests.fixture(name: "Small")
+        small.original = OriginalText(text: "# kept", sha256OfOriginal: Data())
+        #expect(ProfileStore.storable(small).original?.text == "# kept")
+    }
+
+    @Test
     func `crash after fsync before rename keeps previous document byte for byte`() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -37,7 +37,8 @@
         fileprivate var newSecrets: [SecretID]
         /// Keys the committed document no longer references; retired after the commit.
         fileprivate var retiredSecrets: [SecretID]
-        /// The document before the save (nil for a new tunnel) and the one this save writes: the revision markers.
+        /// The document before the save (nil for a new tunnel), whole so that a rollback restores its kept original, and the
+        /// one this save writes, without it: the revision markers (compared with `publicCopy` on both sides).
         fileprivate var previous: TunnelProfile?
         fileprivate var saved: TunnelProfile
         /// Whether this save creates the daemon registration.
@@ -95,7 +96,13 @@
         ) {
             self.crashPoint = crashPoint
             self.store = store; self.secrets = secrets
-            self.installProfile = installProfile; self.removeProfile = removeProfile; self.checkDeletion = checkDeletion
+            // The daemon never receives the kept original: its registry refuses a document that carries one.
+            self.installProfile = { profile in
+                var wire = profile
+                wire.original = nil
+                try await installProfile(wire)
+            }
+            self.removeProfile = removeProfile; self.checkDeletion = checkDeletion
             journalURL = container.appendingPathComponent("mac-profile-transactions.json")
         }
 
@@ -111,14 +118,20 @@
             defer { working = false; operationEnded?() }
             let (keys, prepared) = try validatedKeys(profile, parsed: parsed, previous: previous)
             let complete = prepared.isComplete
-            let (writes, saved) = try await planCopyOnWrite(keys, saved: prepared)
+            let (writes, planned) = try await planCopyOnWrite(keys, saved: prepared)
+            // The kept original names its keys by placeholder: point them at the references the document now holds.
+            // One over the stored bound, or with a placeholder off a key line, is not kept; nor is one that would take the encoded
+            // document over the store's bound. The journal below carries the public copy without it.
+            var saved = planned
+            saved.original = profile.original?.retargeted(from: profile.secrets, to: planned.secrets)
+            saved = ProfileStore.storable(saved)
             let retired = Set(previous.map(Self.accounts) ?? []).subtracting(Self.accounts(saved))
             if let pending = try readJournal().pendingSaves.first(where: { $0.profileID == saved.id }) {
                 try await resolveBeforeSave(pending, previous: previous)
             }
             var intent = PendingSave(
                 profileID: saved.id, newSecrets: writes.map(\.0), retiredSecrets: retired.sorted { $0.account < $1.account },
-                previous: Self.publicCopy(previous), saved: Self.publicCopy(saved) ?? saved,
+                previous: previous, saved: Self.publicCopy(saved) ?? saved,
                 registersNew: complete && previous?.isComplete != true,
             )
             try crashPoint?(.planned)
@@ -331,7 +344,6 @@
             _ profile: TunnelProfile, parsed: borrowing ParsedSecrets, previous: TunnelProfile?,
         ) throws -> ([(SecretID, MacKeyBuffer)], TunnelProfile) {
             var saved = profile
-            saved.original = nil
             let keys = try prepareKeys(profile, parsed: parsed, previous: previous, saved: &saved)
             let complete = saved.isComplete
             guard complete || previous?.isComplete != true,

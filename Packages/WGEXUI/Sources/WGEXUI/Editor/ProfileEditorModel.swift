@@ -45,7 +45,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     private var baselineRevision = 0
-    private var retainsOriginal = true
     public private(set) var keyErrors: Set<EditorField> = [] {
         didSet { validationRevision += 1 }
     }
@@ -139,9 +138,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     /// Call only after the owner has successfully stored the profile and keys.
     public func markSaved() {
-        if isDirty {
-            retainsOriginal = false
-        }
         initialDraft = draft; initialPrivateKey = privateKey; initialPresharedKeys = presharedKeys
         baselineRevision = secretRevision
     }
@@ -260,12 +256,12 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         keyErrors = keyErrors.filter { $0 != .presharedKey(id) }; keyResetRevision += 1
     }
 
-    /// A validated public profile. Edits invalidate retained original text.
+    /// A validated public profile. The kept original text stays: an export applies the edits onto it.
     public func validatedProfile() throws -> TunnelProfile {
         guard canSave else { throw ConfigValidationError(diagnostics: diagnostics.map(\.diagnostic)) }
         var result = candidateProfile
-        if isDirty || !retainsOriginal {
-            result.original = nil; result.updatedAt = Date()
+        if isDirty {
+            result.updatedAt = Date()
         }
         return result
     }
@@ -369,6 +365,9 @@ public extension ProfileEditorModel {
             sourceProfile.hooks = profile.hooks // hooks are kept with the text; they run only after consent (see `hookChoice`)
             draft.hooks = profile.hooks
             publicKey = profile.interface.publicKey; privateKey = key; presharedKeys = keys
+            // What the user saw and saved is what exports: the kept original is rebuilt from this text (keys as placeholders),
+            // pointed at the references the form holds. None is kept when the text cannot be stored as an original.
+            sourceProfile.original = profile.original?.retargeted(from: profile.secrets, to: candidateProfile.secrets)
             keyErrors = []; secretRevision += 1; keyResetRevision += 1
         } catch { throw ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .invalidKey)]) }
         let parserOnly: Set<ConfigDiagnostic.Code> = [.ignoredHook, .unsupportedSetting, .unknownKey, .amneziaField]

@@ -8,6 +8,7 @@ or was a key in use. Addresses are `10.77.0.0/16` and documentation ranges. Rebu
 |---|---|
 | `conf/wgex-comments-multi-peer.conf` | four peers, PSK, keepalive, `MTU`, `ListenPort`, `# WGEX-Exclude`, non-ASCII comment |
 | `conf/legacy-settings.conf` | `FwMark`, `SaveConfig`, `Table = off`, three hook lines |
+| `conf/key-shaped-comment.conf` | a retired private key and a public key in comments: never stored, exported as `$WGEX_REDACTED$` |
 | `conf/same-key-{a,b}.conf` | one private key, two files, different peers |
 | `conf/malformed-{bad-key,no-peer,binary}.conf` | three different ways to be refused |
 | `archives/mixed.zip` | tunnels in a folder, a case-only twin, a broken tunnel, `notes.txt`, a directory entry, Finder metadata |

@@ -60,7 +60,7 @@ private struct TunnelExclusionsTests {
         let legacy = try JSONDecoder().decode(TunnelProfile.self, from: JSONSerialization.data(withJSONObject: object))
         #expect(legacy.exclusions == .empty)
         profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24", "example.org"])
-        #expect(try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(profile)) == profile)
+        #expect(try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(profile)) == profile.asStored)
         #expect(try JSONDecoder().decode(TunnelExclusions.self, from: Data("{}".utf8)) == .empty)
     }
 

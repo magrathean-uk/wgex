@@ -84,8 +84,7 @@ private final class FakeManager {
             install: { profile in
                 self.installs += 1
                 self.onInstall?()
-                var stored = profile
-                stored.original = nil
+                let stored = profile
                 if self.cancelInstall {
                     self.cancelInstall = false // the undo runs in its own task and is not cancelled
                     throw CancellationError()
@@ -154,7 +153,12 @@ private final class Rig {
         let composition = ProfileComposition(strategy: .persistentReferences(keychain))
         #expect(Set(manager.installed.keys) == Set(profiles.map(\.id)), "manager set", sourceLocation: sourceLocation)
         for profile in profiles {
-            #expect(manager.installed[profile.id] == profile, "manager revision", sourceLocation: sourceLocation)
+            // The manager is handed the stored document without the kept original, which the rig no longer strips itself. That
+            // the system configuration has no field for it either is asserted where it is built (`ProtocolGoldenTests`).
+            var wire = profile
+            wire.original = nil
+            #expect(manager.installed[profile.id] == wire, "manager revision", sourceLocation: sourceLocation)
+            #expect(manager.installed[profile.id]?.original == nil, "no original reaches the manager", sourceLocation: sourceLocation)
             #expect(await (try? composition.load(profile)) != nil, "keys load", sourceLocation: sourceLocation)
         }
         #expect(keychain.count == items, "no orphaned items", sourceLocation: sourceLocation)
@@ -517,5 +521,29 @@ private extension MobileProfileRepositoryTests {
         let ready = try #require(await isReady(rig.restoreTwice()))
         #expect(ready.pending.isEmpty)
         try await rig.expectAgreement(items: 2)
+    }
+}
+
+@MainActor
+extension MobileProfileRepositoryTests {
+    /// A file near the parse limit with escape-heavy hook text: the quotes double when encoded, in the hook line and in the kept
+    /// original. The document must stay one the store (and so the tunnel provider) can read, so the original is not kept.
+    @Test
+    private func `an original that would take the document over the store's bound is not kept, and the tunnel stays loadable`(
+    ) async throws {
+        let rig = Rig()
+        let parsed = try fixture("Heavy")
+        var profile = parsed.profile
+        let quotes = String(repeating: "\"", count: OriginalText.maximumStoredBytes - 128)
+        profile.hooks = [HookLine(phase: .postUp, text: quotes, classification: HookClassification(category: .notConvertible))]
+        let header = "[Interface]\nPrivateKey = \(profile.secrets.privateKey.placeholder)\n# "
+        profile.original = OriginalText(text: header + quotes, sha256OfOriginal: Data())
+        let saved = try await rig.launch().save(profile, secrets: parsed.secrets, previous: nil, manager: rig.manager.adapter)
+        #expect(saved.original == nil && saved.hooks == profile.hooks)
+        #expect(try await rig.stored() == [saved], "listed, not quarantined")
+        try await rig.expectAgreement(items: 1 + saved.secrets.presharedKeys.count)
+        // The same file without the escape-heavy hook keeps its original.
+        let ordinary = try await rig.save("Ordinary")
+        #expect(ordinary.original != nil)
     }
 }

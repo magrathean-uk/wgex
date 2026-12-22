@@ -4,6 +4,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import WGEX
+import WGEXAppComposition
 import WGEXCore
 import WGEXNEClient
 import WGEXProfileStore
@@ -518,5 +519,46 @@ private extension WGEXiOSKeychainBridgeTests {
         #expect(first.profiles.isEmpty)
         #expect(keychain.count == 0)
         #expect(try await first.store.list().isEmpty)
+    }
+}
+
+extension WGEXiOSKeychainBridgeTests {
+    @Test
+    private func `an imported file exports as the same bytes after a relaunch, with its comments and its keys`() async throws {
+        let root = container()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let keychain = FakeKeychain()
+        let first = model(root, keychain)
+        func base64(_ encode: (inout SecretBytes) throws -> Void) throws -> String {
+            var bytes = try SecretBytes(zeroedCount: 44)
+            try encode(&bytes)
+            return bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        }
+        let privateKey = try PrivateKey.generate(), peer = try PrivateKey.generate(), preshared = try PresharedKey.generate()
+        let file = try """
+        # Written by hand, kept as written
+        [Interface]
+        PrivateKey=\(base64 { try privateKey.encode(into: &$0, encoding: .base64) })   # laptop
+        Address = 192.0.2.2/32
+        fwmark = 1234
+        # the server
+        [Peer]
+        PublicKey = \(peer.publicKey().base64)
+        PresharedKey = \(base64 { try preshared.encode(into: &$0, encoding: .base64) })
+        AllowedIPs = 0.0.0.0/0
+        Endpoint = vpn.example.invalid:51820
+        # end (no final line break)
+        """
+        first.importFile(Data(file.utf8), name: "Home", isArchive: false)
+        await first.confirmImport()
+        #expect(first.profiles.count == 1)
+        let relaunched = try await relaunch(root, keychain)
+        let profile = try #require(relaunched.profiles.first)
+        guard case .keychain = profile.secrets.privateKey else { Issue.record("not a keychain reference"); return }
+        let export = try await ExportModel(profile: profile, secrets: relaunched.secretComposition.load(profile))
+        #expect(export.fidelity == .original)
+        export.request(.file); export.confirm()
+        let text = try export.confirmedFileText().bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        #expect(text == file)
     }
 }

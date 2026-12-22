@@ -20,7 +20,7 @@
             let root: URL
             let out: URL
             let app: MacAppModel
-            /// Normalised wg-quick bytes per tunnel name, taken before the keys moved into the secret store.
+            /// The imported file's bytes per tunnel name: an unedited tunnel exports as the file it came from.
             let expected: [String: [UInt8]]
         }
 
@@ -40,10 +40,10 @@
             var profiles: [TunnelProfile] = []
             var expected: [String: [UInt8]] = [:]
             for (name, fixture) in entries {
-                var bytes = try EditorFixtures.bytes(fixture)
+                let source = try EditorFixtures.bytes(fixture)
+                var bytes = source
                 let parsed = try parseWgQuick(&bytes, name: name)
-                let text = try serialiseWgQuick(parsed.profile, secrets: parsed.secrets)
-                expected[name] = text.bytes.withUnsafeBytes { Array($0) }
+                expected[name] = source
                 try await profiles.append(repository.save(parsed.profile, secrets: parsed.secrets, previous: nil))
             }
             shell.profiles = profiles

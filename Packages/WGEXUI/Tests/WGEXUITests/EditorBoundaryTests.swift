@@ -175,13 +175,13 @@ private struct EditorBoundaryTests {
     }
 
     @Test
-    func `saving an edited draft never re enables stale original export`() throws {
+    func `saving an edited draft keeps the original text for the export to edit`() throws {
         let parsed = try EditorFixtures.parsed()
         let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
         model.draft.mtu = model.draft.mtu == "1400" ? "1401" : "1400"
         #expect(model.isDirty)
         model.markSaved()
         #expect(!model.isDirty)
-        #expect(try model.validatedProfile().original == nil)
+        #expect(try model.validatedProfile().original == parsed.profile.original)
     }
 }

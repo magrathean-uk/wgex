@@ -29,6 +29,24 @@ private struct ProtocolGoldenTests {
 
     private static let identifiers = BuildIdentifiers(base: "test.wgex", team: "TEST")
 
+    /// The seam to the system: what the provider configuration holds is what `ProtocolConfiguration` encodes, and it has no field
+    /// for a kept original, however the profile that goes in is made.
+    @Test(arguments: [ProfilePlatform.iOS, .tvOS])
+    func `a kept original never reaches the protocol configuration`(_ platform: ProfilePlatform) throws {
+        var profile = try GoldenFixture.profile(GoldenFixture.names[0])
+        let marker = "ORIGINAL-FILE-COMMENT-\(UUID().uuidString)"
+        profile.original = OriginalText(
+            text: "# \(marker)\n[Interface]\nPrivateKey = $WGEX_SECRET:\(UUID().uuidString)$\n",
+            sha256OfOriginal: Data(),
+        )
+        let value = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: Self.identifiers)
+        let text = try String(decoding: Self.encoded(value), as: UTF8.self)
+        #expect(!text.contains(marker) && !text.contains("WGEX_SECRET") && !text.localizedCaseInsensitiveContains("original"))
+        #expect(try Self.encoded(value) == Self.encoded(ProtocolConfigurationBuilder.build(
+            { var bare = profile; bare.original = nil; return bare }(), platform: platform, identifiers: Self.identifiers,
+        )))
+    }
+
     @Test(arguments: GoldenFixture.names)
     func `RT19 protocol values match bytes on both platforms`(_ name: String) throws {
         for platform in [ProfilePlatform.iOS, .tvOS] {

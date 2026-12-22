@@ -131,6 +131,8 @@ internal final class AppModel: IOSAppState {
     /// The saved and started results of the last Add and Activate, shown until dismissed.
     internal var importOutcome: IOSImportOutcome?
     internal var importDiagnostics: [ConfigDiagnostic] = []
+    /// Files of an archive that were not tunnels, named for the review; empty for any other source.
+    internal var importSkipped: [ImportSkipped] = []
     internal private(set) var statusHistory: [String] = []
     internal private(set) var settings = SettingsDocument()
     internal let backend: any TunnelBackend?

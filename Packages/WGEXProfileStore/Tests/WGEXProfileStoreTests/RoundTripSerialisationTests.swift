@@ -99,10 +99,12 @@ package struct RoundTripSerialisationTests {
         try await ProfileStore(container: root, admitsIncomplete: true).save(profile)
         let loaded = try #require(try await ProfileStore(container: root, admitsIncomplete: true).list().first)
         let original = try #require(loaded.original)
-        #expect(original == parsed.original)
-        let restored = try exportOriginalWgQuick(original, secrets: parsed.secrets)
+        #expect(original.text == parsed.original.text)
+        // The stored form carries no digest of the raw import; the export is planned from the document alone.
+        #expect(original.sha256OfOriginal.isEmpty && original.sha256OfRedactedOriginal == nil)
+        let restored = try restoreWgQuickPlan(planWgQuickExport(loaded), secrets: parsed.secrets)
         let text = restored.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
-        if !original.wasRedacted {
+        if !parsed.original.wasRedacted {
             #expect(text == source)
         }
         #expect(!text.contains("$WGEX_SECRET:"))

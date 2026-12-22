@@ -40,7 +40,7 @@ private struct PortExclusionTests {
             .ports.isEmpty)
         var profile = try Self.parsed().profile
         profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24", "1911/tcp", "6881-6889"])
-        #expect(try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(profile)) == profile)
+        #expect(try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(profile)) == profile.asStored)
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(PortExclusion.self, from: Data(#"{"lower":1,"upper":2000}"#.utf8))
         }

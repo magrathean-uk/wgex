@@ -140,7 +140,7 @@ public final class MobileProfileRepository {
         var intent = PendingSave(
             profileID: profile.id,
             newKeys: plan.values.sorted { $0.account < $1.account },
-            previous: Self.publicCopy(previous),
+            previous: previous,
         )
         try record(intent)
         do {
@@ -162,7 +162,7 @@ public final class MobileProfileRepository {
         try begin()
         defer { working = false }
         try await settlePending(profile.id, previous: previous, manager: manager)
-        var intent = PendingSave(profileID: profile.id, newKeys: [], previous: Self.publicCopy(previous), saved: Self.publicCopy(profile))
+        var intent = PendingSave(profileID: profile.id, newKeys: [], previous: previous, saved: Self.publicCopy(profile))
         try record(intent)
         do {
             try crashPoint?(.intentWritten)
@@ -177,7 +177,7 @@ public final class MobileProfileRepository {
     ) async throws -> TunnelProfile {
         try await store.save(saved)
         try crashPoint?(.documentSaved)
-        try await manager.install(saved)
+        try await manager.install(Self.wire(saved))
         try crashPoint?(.installed)
         // Committed. From here the save reports success whatever happens to the journal or the retirement.
         await commit(intent)
@@ -321,7 +321,7 @@ extension MobileProfileRepository {
         let wroteIt = Self.wrote(intent, stored)
         if wroteIt, !intent.rollingBack {
             if let saved = intent.saved {
-                try await manager.install(saved)
+                try await manager.install(Self.wire(saved))
             }
             complete(intent, in: &journal)
         } else {
@@ -355,7 +355,7 @@ extension MobileProfileRepository {
         let now = try await storedDocument(intent.profileID)
         if intent.managerPending {
             if let target {
-                try await manager.install(target)
+                try await manager.install(Self.wire(target))
             } else {
                 try await removeManager(intent.profileID, manager)
             }
@@ -478,6 +478,13 @@ extension MobileProfileRepository {
     private static func wrote(_ intent: PendingSave, _ stored: TunnelProfile?) -> Bool {
         guard let saved = intent.saved, let stored else { return false }
         return publicCopy(stored) == saved
+    }
+
+    /// What the system manager is handed: the profile without its kept original text, which stays in the app's own document.
+    private static func wire(_ profile: TunnelProfile) -> TunnelProfile {
+        var copy = profile
+        copy.original = nil
+        return copy
     }
 
     fileprivate static func publicCopy(_ profile: TunnelProfile?) -> TunnelProfile? {

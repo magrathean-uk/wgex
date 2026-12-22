@@ -28,21 +28,24 @@ internal final class SecretTransaction {
         do {
             switch strategy {
             case .persistentReferences:
-                saved.original = nil // Original placeholders refer to the unsealed references.
                 saved.secrets.privateKey = try await write(profile.secrets.privateKey, profile: profile, secrets: secrets)
                 for (peer, reference) in profile.secrets.presharedKeys {
                     saved.secrets.presharedKeys[peer] = try await write(reference, profile: profile, secrets: secrets)
                 }
+                // The original's placeholders name the unsealed references; point them at the sealed ones. An original over
+                // the stored bound, or one that would take the encoded document over the store's, is not kept.
+                saved.original = profile.original?.retargeted(from: profile.secrets, to: saved.secrets)
             case .identities:
                 for reference in secrets.references.keys {
                     _ = try await write(reference, profile: profile, secrets: secrets)
                 }
+                saved.original = profile.original?.retargeted(from: profile.secrets, to: profile.secrets)
             }
         } catch {
             await rollback()
             throw error
         }
-        return saved
+        return ProfileStore.storable(saved)
     }
 
     internal func rollback() async {

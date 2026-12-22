@@ -245,6 +245,13 @@
             }
         }
 
+        /// Every file of an archive is accounted for: each tunnel has its review, each other file is named here with its reason.
+        private func listSkipped(_ entries: [String], of archive: URL) {
+            importSession.skipped += ImportSkipped.listing(
+                entries, archive: archive.lastPathComponent, reason: ImportCopy.notAConfFile,
+            )
+        }
+
         /// A file that could not be opened or read: gone, or present but unreadable.
         private func skipUnreadable(_ url: URL) {
             let reason = FileManager.default.fileExists(atPath: url.path) ? ImportCopy.unreadable : ImportCopy.notFound
@@ -283,11 +290,13 @@
                 var data = try MacImportSources.readBounded(url, limit: limit)
                 defer { data.resetBytes(in: 0 ..< data.count) }
                 var made: [ImportReviewModel] = []
-                var otherEntries = 0
+                var skippedEntries: [String] = []
                 if isArchive {
                     // One bad entry still refuses the whole archive: stage the small parsed reviews, publish on success.
                     do {
-                        otherEntries = try MacImportSources.scan(data) { name, bytes in made.append(makeReview(&bytes, name: name)) }
+                        skippedEntries = try MacImportSources.scanNamingSkipped(data) { name, bytes in
+                            made.append(makeReview(&bytes, name: name))
+                        }
                     } catch MacImportSources.Failure.tooLarge {
                         // The file itself was within the limit, so it is an entry or the expanded total.
                         skip(url.lastPathComponent, ImportCopy.archiveEntryTooLarge); return
@@ -302,7 +311,7 @@
                 var source = ImportSourceFile(url: url)
                 source.expected = made.count
                 source.removedKeyMaterial = made.contains(where: \.removedKeyMaterialHook)
-                source.otherEntries = otherEntries
+                source.otherEntries = skippedEntries.count
                 source.identity = identity
                 source.resolved = url.resolvingSymlinksInPath()
                 source.isLink = (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) ?? false
@@ -311,6 +320,7 @@
                 }
                 importSession.sources.append(source)
                 importReviews.append(contentsOf: made)
+                listSkipped(skippedEntries, of: url)
             } catch let failure as MacImportSources.Failure {
                 skip(url, failure: failure, isArchive: isArchive)
             } catch {

@@ -20,6 +20,27 @@ private struct ZipArchiveScopeTests {
     }
 
     @Test
+    func `a hostile entry name is cleaned before it can be shown`() throws {
+        let key = Data(repeating: 9, count: 32).base64EncodedString()
+        let hostile = [
+            "readme.txt: Not a .conf file, so it was not imported.\nwork.conf was added.txt", "x\u{202E}fnoc.txt", "notes-\(key)-.txt",
+            "line\u{2028}break.txt", String(repeating: "d/", count: 5000) + "leaf.txt",
+        ]
+        let entries = hostile.map { Entry(name: Array($0.utf8), bytes: [1]) } + [Entry(name: Array("work.conf".utf8), bytes: [65])]
+        let skipped = try ZipArchiveReader.scanNamingSkipped(Self.archive(entries)) { _, _ in }
+        #expect(skipped.count == hostile.count)
+        for name in skipped {
+            #expect(name.unicodeScalars
+                .allSatisfy { ![.control, .format, .lineSeparator, .paragraphSeparator].contains($0.properties.generalCategory) })
+            #expect(!name.contains(key))
+            #expect(name.count <= ZipArchiveReader.maximumDisplayCharacters)
+        }
+        #expect(skipped[0].hasPrefix("readme.txt: Not a .conf file") && !skipped[0].contains("\n"))
+        #expect(skipped[1] == "x?fnoc.txt")
+        #expect(skipped[4].hasSuffix("leaf.txt"))
+    }
+
+    @Test
     func `ignored expanded bytes count towards the total bound`() throws {
         let half = ZipArchiveReader.maximumBytes / 2
         let first = Entry(name: Array("one.bin".utf8), bytes: [], advertisedSize: half)

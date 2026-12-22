@@ -11,10 +11,29 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     public private(set) var pendingPurpose: Purpose?
     @ObservationIgnored private var confirmedPurpose: Purpose?
     @ObservationIgnored private let backing: ParsedConfiguration
+    /// Decided from the stored document alone, so the sheet can say what the file will lack before any key is read.
+    @ObservationIgnored private let plan: WgQuickExportPlan
 
-    /// Only supply `original` metadata while the profile remains unedited.
+    /// What the saved file will carry of the imported one (see `planWgQuickExport`).
+    public var fidelity: ExportFidelity {
+        plan.fidelity
+    }
+
+    /// Shown on the sheet when the file cannot keep the imported file's own lines; nil otherwise.
+    public var originalLinesNotice: String? {
+        plan.fidelity.omitsOriginalLines ? ExportCopy.originalLinesOmitted : nil
+    }
+
+    /// Shown when the file keeps lines of the imported file that the tunnel does not use (`Table`, `FwMark`, `SaveConfig`...); nil
+    /// when it keeps none.
+    public var unusedLinesNotice: String? {
+        plan.unusedLineCount > 0 ? ExportCopy.unusedLinesKept(plan.unusedLineCount) : nil
+    }
+
+    /// The stored profile's own original text is used, with edits applied in place; nothing else is supplied.
     public init(profile: TunnelProfile, secrets: consuming ParsedSecrets) {
         self.profile = profile
+        plan = planWgQuickExport(profile)
         backing = ParsedConfiguration(
             profile: profile,
             diagnostics: [],
@@ -24,7 +43,7 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     }
 
     public init(parsed: consuming ParsedConfiguration) {
-        profile = parsed.profile; backing = parsed
+        profile = parsed.profile; plan = planWgQuickExport(parsed.profile); backing = parsed
     }
 
     public var description: String {
@@ -59,10 +78,7 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     public func confirmedFileText() throws -> SecretText {
         guard confirmedPurpose == .file else { throw ExportError.confirmationRequired }
         confirmedPurpose = nil
-        if let original = profile.original {
-            return try exportOriginalWgQuick(original, secrets: backing.secrets)
-        }
-        return try serialiseWgQuick(profile, secrets: backing.secrets)
+        return try restoreWgQuickPlan(plan, secrets: backing.secrets)
     }
 
     /// Normalised wg-quick bytes for the QR renderer, including the keys.

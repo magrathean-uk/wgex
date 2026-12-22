@@ -29,6 +29,8 @@
         func checkStatusAgain() async
         var review: ImportReviewModel? { get }
         var importDiagnostics: [ConfigDiagnostic] { get }
+        /// Files of an imported archive that were not tunnels, each with its reason; the review names them.
+        var importSkipped: [ImportSkipped] { get }
         /// Reviews still waiting, the current one included; an archive queues one review per configuration.
         var pendingReviewCount: Int { get }
         /// Every review still waiting, the current one first; a zip import shows them as one ticked list.
@@ -134,6 +136,7 @@
         func exportModel(for _: TunnelProfile) async throws -> ExportModel { throw ExportError.unsupportedPlatform }
         var switchRequest: IOSSwitchRequest? { nil }
         var importOutcome: IOSImportOutcome? { nil }
+        var importSkipped: [ImportSkipped] { [] }
         var protectionRestartID: UUID? { nil }
         func restartTunnel(_: UUID) async {}
         func confirmSwitch() async {}
