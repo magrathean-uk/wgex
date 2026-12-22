@@ -193,6 +193,7 @@ internal final class AppModel: IOSAppState {
             let pauseState = applied
             let install = composition.savedConfiguration.install
             installProfile = { profile in
+                guard profile.isComplete else { return }
                 let configured = await pauseState.effective(profile)
                 if let install {
                     // The system's answer about the running session is kept for the save that asked (AppModel+Session.swift).
@@ -209,7 +210,7 @@ internal final class AppModel: IOSAppState {
         secrets = composition.secrets
         container = composition.container
         log = IOSLogState(file: composition.logFile)
-        let profileStore = ProfileStore(container: composition.container)
+        let profileStore = ProfileStore(container: composition.container, admitsIncomplete: true)
         store = profileStore
         profileRepository = composition.repository(store: profileStore)
         #if DEBUG || WGEX_LAB_BUILD
@@ -467,6 +468,7 @@ internal extension AppModel {
             operationMessage = PlatformStrings.keyMissing
             return
         }
+        if on, let reason = unfinishedReason(id) { operationMessage = reason; return }
         isBusy = true
         defer { isBusy = false }
         if on {
@@ -495,6 +497,7 @@ internal extension AppModel {
     func startTunnel(_ id: UUID, using backend: any TunnelBackend) async -> StartResult {
         // A tunnel whose key item is gone cannot start; nothing is stopped for it.
         if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false) }
+        if unfinishedReason(id) != nil { return .failed(stoppedPrevious: false, stopFailed: false) }
         var stopped = false
         if let running = activeProfileID, running != id {
             manualStopRequested = true

@@ -119,15 +119,19 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
             groups.append(TunnelPageGroup(id: "server.\(index)", title: title, rows: rows))
         }
         let notes = up ? TunnelPageRows.exclusionNotes(status) : []
-        groups.append(Self.protectionGroup(
-            profile,
-            exclusions: plainExclusions,
-            shown: exclusions,
-            protection: protection,
-            notes: notes,
-            restartPending: restartPending,
-            paused: signInPause?.profileID == profile.id,
-        ))
+        // A tunnel that is not finished has no VPN configuration to protect: the kill switch, local network, exclusions and
+        // on-demand rows come with the editor's finishing save.
+        if profile.isComplete {
+            groups.append(Self.protectionGroup(
+                profile,
+                exclusions: plainExclusions,
+                shown: exclusions,
+                protection: protection,
+                notes: notes,
+                restartPending: restartPending,
+                paused: signInPause?.profileID == profile.id,
+            ))
+        }
         groups.append(Self.advancedGroup(profile, up: up, sample: sample, device: device))
         self.groups = groups
     }

@@ -19,14 +19,14 @@ internal extension AppModel {
     func openEditor(_ profile: TunnelProfile) async {
         do {
             let packed = try await secretComposition.load(profile)
-            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: featureFlags)
+            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: featureFlags, allowsIncomplete: true)
         } catch SecretStoreError.notFound where usesFakeBackend {
             operationMessage = "Profile keys are unavailable. Import the profile again."
         } catch { operationMessage = "Profile keys are unavailable." }
     }
 
     func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
-        let saved = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+        let saved = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags, allowsIncomplete: true)
         guard !isBusy else {
             throw EditorSaveRejected(message: IOSEditFeedback.busy)
         }

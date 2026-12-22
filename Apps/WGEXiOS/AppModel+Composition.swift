@@ -196,7 +196,7 @@ internal struct IOSAppComposition {
 
     /// The backend's secret purge: reads the profile (still stored when `remove` runs) and deletes its Keychain items.
     private static func purge(container: URL, bridge: ProfileComposition) -> @Sendable (UUID) async throws -> Void {
-        let store = ProfileStore(container: container)
+        let store = ProfileStore(container: container, admitsIncomplete: true)
         return { id in
             let profile: TunnelProfile
             do { profile = try await store.load(id) }

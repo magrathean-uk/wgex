@@ -105,7 +105,10 @@
                         }
                     }
                 }
-                IOSTunnelExportSection<Model>(model: model, profile: profile)
+                // A tunnel that is not finished has no file, QR code or share to offer: the editor finishes it first.
+                if profile.isComplete {
+                    IOSTunnelExportSection<Model>(model: model, profile: profile)
+                }
                 Section {
                     Button(role: .destructive) { requestDelete(profile) } label: {
                         Text(MacStrings.deleteTunnel).frame(maxWidth: .infinity)
@@ -137,8 +140,19 @@
                         }
                     }
                 }
-                .disabled(model.isBusy || model.applyingProfileID == profileID || model.keyIsMissing(profileID))
+                .disabled(
+                    model.isBusy || model.applyingProfileID == profileID || model.keyIsMissing(profileID) || !profile.isComplete,
+                )
                 .accessibilityIdentifier("wgex.tunnel.switch")
+                if !profile.isComplete {
+                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                        Text(PlatformStrings.needsFinishing).font(IOSDesign.body.weight(.semibold))
+                        Text(PlatformStrings.needsFinishingReason(for: profile)).font(IOSDesign.footer)
+                            .foregroundStyle(IOSDesign.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("wgex.tunnel.needsFinishing")
+                }
                 if model.keyIsMissing(profileID) {
                     Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                         .accessibilityIdentifier("wgex.tunnel.keyMissing")

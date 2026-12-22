@@ -347,6 +347,11 @@
         private func tunnelLabel(_ profile: TunnelProfile) -> some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
                 tunnelLine(profile)
+                if !profile.isComplete {
+                    Text("\(PlatformStrings.needsFinishing). \(PlatformStrings.needsFinishingReason(for: profile))")
+                        .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        .accessibilityIdentifier("wgex.tunnel.needsFinishing.\(profile.id.uuidString)")
+                }
                 if model.keyIsMissing(profile.id) {
                     Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                         .accessibilityIdentifier("wgex.tunnel.keyMissing.\(profile.id.uuidString)")
