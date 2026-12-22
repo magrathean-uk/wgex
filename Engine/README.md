@@ -74,9 +74,9 @@ wireguard-go has no hooks for handshakes or traffic, so each engine samples
 | Kind | Rule |
 |---|---|
 | `handshakeCompleted` (1) | A peer's last handshake time advanced, or a peer seen for the first time (new or replaced by `wgex_set_config`) has a handshake newer than the previous sample. |
-| `txWithoutRx` (2) | `tx_bytes` grew (data, keepalive or handshake initiation) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. |
+| `txWithoutRx` (2) | `tx_bytes` grew or the bind was handed datagrams for the peer (data, keepalive or handshake initiation; a send that failed counts, but never shortens the wait) and `rx_bytes` has not grown for 15 s (`KeepaliveTimeout + RekeyTimeout`) since the first such sample; repeated every further 15 s while it persists, with `window` 1, 2, ... and the same `since`. The daemon forces a handshake at window 1 and declares the peer lost 7 s later (`RekeyTimeout + 2 s`) unless one completes: about 22 to 23 s after the last reply with traffic or failing sends, about k + 22 s idle with PersistentKeepalive k, at the next traffic idle without keepalive. An endpoint change rebases the send-attempt baseline only. |
 | `rx` (3) | Any peer's `rx_bytes` grew; at most one event per 5 s. |
-| `endpointChanged` (4) | A peer's endpoint changed to a new value (roaming or update). |
+| `endpointChanged` (4) | A peer's endpoint changed to a new value (roaming or update). Not rx, not a recovery and not a new peer: a pending `txWithoutRx` window keeps its start. |
 | `engine` (0) | `socketsBumped`, `transportChanged`, `configRestored`, `deviceClosed`. |
 
 Times are therefore accurate to the 1 s sampling period.

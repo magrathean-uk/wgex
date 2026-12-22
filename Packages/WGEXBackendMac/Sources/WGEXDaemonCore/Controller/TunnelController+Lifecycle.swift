@@ -19,10 +19,13 @@ public extension TunnelController {
         let payload = try Self.pendingSecrets(consume bundle)
         return try await withCommand(origin == .onDemand ? .onDemandStart : .start, profile: profileID, input: false) { admission in
             try await prepareStart(admission, profileID: profileID)
-            return try await start(
+            let started = try await start(
                 profileID: profileID, connectionUID: connectionUID, payload: payload, transport: transport,
                 expectedGeneration: expectedGeneration, origin: origin, admission: admission,
             )
+            // A committed ordinary start supersedes the last trial's reported outcome (a cutover's own start does not come here).
+            dropFinishedCutoverOutcome(of: profileID)
+            return started
         }
     }
 

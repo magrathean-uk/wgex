@@ -217,6 +217,16 @@ package extension TunnelController {
         return false
     }
 
+    /// The status reports the outcome of the last trial only until it is superseded: a later ordinary start of that tunnel
+    /// that has committed, or the tunnel's removal, ends it. A trial still armed or with its rollback pending is never
+    /// dropped (its record guards the rollback), and a failed journal write keeps the report rather than hide it.
+    func dropFinishedCutoverOutcome(of profileID: UUID) {
+        guard let trial = journal.snapshot().cutover, trial.profileID == profileID,
+              !cutoverRollbackUnfinished, !cutoverIsArmed else { return }
+        do { try journal.mutate(generation: nil) { $0.cutover = nil } } catch { return }
+        refreshCutoverStatus(); publish()
+    }
+
     func refreshCutoverStatus() {
         if cutoverIsArmed || journal.snapshot().cutover?.rollbackPending == true {
             revokeCommitAdmissions(DaemonFailure(code: .slotRefused))

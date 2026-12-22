@@ -24,12 +24,16 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         package var pump: OrderedEventPump?
     }
 
-    private var recovering = false
+    package private(set) var recovering = false
 
     /// Restricts requests while startup reconciliation or its retry is pending.
     public func setRecovering(_ value: Bool) {
         recovering = value
+        if !value { hold.release() }
     }
+
+    /// Starts held while recovery runs, and the per-user stop epochs that order them against later stops.
+    package var hold = RecoveryHold()
 
     /// The run's first-publication fence (DEC-011); nil until a composition runs.
     package var startupFence: StartupFence?
@@ -143,9 +147,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         }
         guard let build = connection.clientBuild else { throw DaemonError.handshakeRequired }
         try validateSecretMethod(envelope.body, secrets: secrets)
-        if recovering {
-            try await validateRecoveryRequest(envelope.body)
-        }
+        try await gateRecovery(envelope.body, uid: connection.peer.uid)
         try await holdForFirstPublication(envelope.body)
         let sent = envelope.body.kind
         guard try await routeStopCurrent(&envelope, callerUID: connection.peer.uid) else { return .ok }

@@ -14,6 +14,8 @@ internal struct EndpointRotationState {
     internal var attemptStarted: Duration?
     /// When an unanswered first txWithoutRx window becomes a lost peer unless a handshake arrives first.
     internal var peerLossCheckAt: Duration?
+    /// Runs the check at its due time; the maintenance tick is the backstop.
+    internal var peerLossTask: Task<Void, Never>?
     internal var backoffSeconds: Int = 5
     internal var awaitingIPv6 = false
     internal var retryTask: Task<Void, Never>?

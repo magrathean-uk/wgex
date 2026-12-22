@@ -24,6 +24,18 @@ On macOS, a connected split profile sends IPv4 traffic outside its tunnel routes
 - **The status word follows the rules.** `blocked` is claimed only when the loaded packet filter really ends in `block all` (or is the fail-safe block-all load); a kill-switch-off failure state is `unprotected`, and "blocked by policy" (which decides Disconnect versus Reconnect and whether a profile can be deleted) comes from the same source.
 - **Known open points:** the ICMPv6 and MLD passes and their pfctl read-back names (including type 143) are checked in the test suite only, not on hardware; IPv6 blocks still use `block drop`, so apps without fast fallback wait for a timeout; with the kill switch off, app DNS in the connecting and failed states is blocked by the DNS block (only the daemon's own resolver passes), by design.
 
+## When "Protected" stops (dead peer detection)
+
+"Protected" means the tunnel is up and the peer has been answering. The engine counts a send as outbound intent whether or not the operating system accepted it, so a firewall, pf rule or dead interface that makes sends fail is noticed as well as a peer that stops replying. Failing sends never shorten the wait: a wake, a roam, a pf reload or a few seconds of "host unreachable" must not flip the status. When no reply has come for 15 s the daemon forces a handshake, and if none completes within 7 s (the handshake retry interval of 5 s plus 2 s) the tunnel stops being "Protected". The check runs at that moment, not on the next 5 s tick.
+
+- **With traffic or failing sends:** the window opens 15 s after the last reply and the peer is declared lost 7 s later unless a handshake completes: about 22 to 23 s in all (the engine samples once a second).
+- **Idle with PersistentKeepalive k:** about k + 22 s (the first keepalive is the first send).
+- **Idle without keepalive:** at the next traffic; nothing is sent, so nothing can be noticed.
+
+What changed for idle tunnels: a send that fails now counts like one that succeeds, so a failed keepalive, or a failed handshake attempt after a wake or socket change, starts the same 15 s window a successful one starts; before, it was invisible. An idle tunnel whose peer is briefly unreachable is therefore declared lost no earlier than a tunnel with traffic: the window must still run 15 s, and a forced handshake that completes during the following 7 s keeps it "Protected". A lasting outage is now detected at about k + 22 s, where before failed sends were never seen. The count of consecutive failed sends is kept for diagnostics (engine log) only.
+
+A live peer that only answers keepalives late, and a wake from sleep, never change the status: a forced handshake that completes keeps it "Protected". With the kill switch off, traffic keeps leaving through the tunnel's routes during those seconds; the status is the signal, not a block.
+
 ## Tunnel exclusions
 
 A tunnel can list addresses, CIDR ranges (IPv4 and IPv6) and host names whose traffic leaves on the physical network instead of the tunnel while the tunnel is up. Excluded traffic also bypasses the kill switch, and the Protection page says so.

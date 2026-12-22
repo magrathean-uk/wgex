@@ -389,6 +389,7 @@ extension TunnelController: DaemonService {
                 tunnelLog(id, "hooks consent record could not be removed after the tunnel was removed")
                 operationLog("hooks consent revoke failed")
             }
+            dropFinishedCutoverOutcome(of: id)
             await refreshArmedSelection()
             // The armed retention goes with the profile: its release finds no other retention reason left.
             _ = try? await completeReleases(of: [id], for: admission)
