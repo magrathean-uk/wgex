@@ -2,7 +2,19 @@
 # SPDX-License-Identifier: MIT
 # Tree-wide lint gate behind `just lint`. Runs every linter, then reports all
 # failures together. Fixtures under Tools/lint/tests are excluded.
+#
+# Default: tracked files only (the index). `--include-untracked` (`just lint-new`) adds the untracked files that
+# .gitignore does not ignore, with the same linters and configuration, and never writes the index; it exists for
+# contributors and sandboxed workers who cannot stage a new file. Only the flag turns it on: an inherited
+# WGEX_LINT_INCLUDE_UNTRACKED is dropped, so `just lint` always means the same thing.
 set -uo pipefail
+unset WGEX_LINT_INCLUDE_UNTRACKED
+if (($# == 1)) && [[ "$1" == --include-untracked ]]; then
+  export WGEX_LINT_INCLUDE_UNTRACKED=1
+elif (($# > 0)); then
+  echo "usage: lint.sh [--include-untracked]" >&2
+  exit 2
+fi
 # shellcheck source=Tools/lint/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$LINT_ROOT" || exit 1
@@ -81,4 +93,8 @@ if ((${#failed[@]} > 0)); then
   printf 'lint: FAILED: %s\n' "${failed[*]}" >&2
   exit 1
 fi
-echo "lint: all checks passed"
+if [[ "${WGEX_LINT_INCLUDE_UNTRACKED:-}" == 1 ]]; then
+  echo "lint: all checks passed (tracked files and untracked, non-ignored files)"
+else
+  echo "lint: all checks passed"
+fi
