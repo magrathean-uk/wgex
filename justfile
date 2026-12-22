@@ -224,6 +224,11 @@ test-tsan:
 check-release-link platform="all" mode="ordinary":
     bash Engine/scripts/check-link.sh --release {{platform}} {{mode}}
 
+# App Store readiness of the iPhone and iPad app, local files only: `just store check` (listing limits, banned marks,
+# privacy manifests, export-compliance key) or `just store selftest`. Sends nothing to Apple.
+store action="check":
+    python3 -I -B Tools/store/check.py {{action}}
+
 # Fail-closed check of the tracked docs source: present, non-empty, citations and links resolve [M1-13]
 docs-check:
     python3 -I Tools/docs/check.py

@@ -32,6 +32,7 @@ just bootstrap     # doctor, engine, engine-test, gen; first checkout
 just check         # fast gate: doctor, lint, macOS matrix, debug build, unit/race tests
 just check-full    # milestone gate: simulator matrix, release checks, TSan, fuzz, scripts and Lab compile
 just docs-check    # docs/ source present and non-empty, cited paths and relative links resolve
+just store check   # App Store listing limits, banned marks, privacy manifests, export key; `just store selftest` proves it (docs/store/)
 just packages-matrix   # every package for macOS, iOS Simulator and tvOS Simulator
 just testpeer -- --help   # the userspace WireGuard test peer (Tools/testpeer)
 ```

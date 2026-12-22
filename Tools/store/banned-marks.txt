@@ -1,0 +1,33 @@
+# Third-party names and marks that must not appear in the App Store name, subtitle, promotional text or description
+# (docs/store/ios-listing.md). The keywords field is exempt. One term per line, matched case-insensitively as whole
+# words; lines starting with # are comments.
+WireGuard
+Apple
+iPhone
+iPad
+iOS
+iPadOS
+macOS
+tvOS
+App Store
+TestFlight
+iCloud
+Siri
+Face ID
+Touch ID
+Android
+Windows
+Linux
+Google
+Microsoft
+Cloudflare
+Mullvad
+Proton
+ProtonVPN
+NordVPN
+ExpressVPN
+Surfshark
+Tailscale
+OpenVPN
+IPsec
+Netflix
