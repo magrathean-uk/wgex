@@ -49,6 +49,9 @@ public nonisolated enum ExportOutcome: Equatable, Sendable {
 
 /// Words for the export choices: what each one contains and who can use it.
 public nonisolated enum ExportCopy {
+    public static let sectionTitle = "Export"
+    public static let tunnelPreparing = "Reading this tunnel's keys…"
+
     // The three single-tunnel exports, named by purpose and scope.
     public static let shareTitle = "Share without keys"
     public static let shareNote =

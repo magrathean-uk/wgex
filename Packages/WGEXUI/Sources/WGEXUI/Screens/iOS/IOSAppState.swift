@@ -51,6 +51,9 @@
         func exportLog() -> Data
         /// Writes a temporary ZIP only for an explicit export action. The share sheet removes it on dismissal.
         func exportArchive() async throws -> URL
+        /// Reads one tunnel's keys and builds its export model. Called only after the person has confirmed that the export
+        /// holds private keys.
+        func exportModel(for profile: TunnelProfile) async throws -> ExportModel
         /// The pinned wireguard-go revision used by the bundled provider.
         var engineVersion: String { get }
         func toggleConnection() async
@@ -100,6 +103,7 @@
 
         var restorationPending: Bool { false }
         func checkStatusAgain() async {}
+        func exportModel(for _: TunnelProfile) async throws -> ExportModel { throw ExportError.unsupportedPlatform }
         var switchRequest: IOSSwitchRequest? { nil }
         var importOutcome: IOSImportOutcome? { nil }
         var protectionRestartID: UUID? { nil }
