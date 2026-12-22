@@ -274,7 +274,9 @@
                 try writeJournal(journal)
             }
             for profile in journal.deleting {
-                guard await isStillAsRecorded(profile) else {
+                // A document that cannot be read now proves nothing: its deletion stays recorded for a later pass.
+                guard let unchanged = try? await isStillAsRecorded(profile) else { continue }
+                guard unchanged else {
                     journal.deleting.removeAll { $0.id == profile.id }
                     try writeJournal(journal)
                     continue
@@ -287,12 +289,10 @@
         }
 
         /// Whether a recorded deletion may be replayed: the stored document is the one the person deleted, or is already gone.
-        /// One that was changed since, or cannot be read, is kept with its keys.
-        private func isStillAsRecorded(_ profile: TunnelProfile) async -> Bool {
-            do {
-                guard let stored = try await storedDocument(profile.id) else { return true }
-                return Self.publicCopy(stored) == Self.publicCopy(profile)
-            } catch { return false }
+        /// One that was changed since is kept with its keys. Throws when the document cannot be read.
+        private func isStillAsRecorded(_ profile: TunnelProfile) async throws -> Bool {
+            guard let stored = try await storedDocument(profile.id) else { return true }
+            return Self.publicCopy(stored) == Self.publicCopy(profile)
         }
 
         private func processDeletion(_ profile: TunnelProfile, journal: inout Journal) async throws {

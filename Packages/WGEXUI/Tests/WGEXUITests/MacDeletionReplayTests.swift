@@ -93,6 +93,28 @@
             #expect(try await !rig.hasPrivateKey(changed))
         }
 
+        @Test func `a deletion whose document cannot be read is replayed once it can be`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let deleted = try await failedDeletion(rig)
+            let document = rig.root.appendingPathComponent("profiles/\(deleted.id.uuidString).json")
+            let aside = rig.root.appendingPathComponent("aside.json")
+            // A directory in the document's place exists but cannot be read as a file, whoever runs the test.
+            try FileManager.default.moveItem(at: document, to: aside)
+            try FileManager.default.createDirectory(at: document, withIntermediateDirectories: false)
+            try await rig.repository().reconcile()
+            #expect(try await rig.hasPrivateKey(deleted))
+            #expect(rig.daemon.installed == [deleted.id])
+
+            try FileManager.default.removeItem(at: document)
+            try FileManager.default.moveItem(at: aside, to: document)
+            #expect(try await rig.store.load(deleted.id) == deleted)
+            try await rig.repository().reconcile()
+            #expect(try await rig.store.list().isEmpty)
+            #expect(try await !rig.hasPrivateKey(deleted))
+            #expect(rig.daemon.installed.isEmpty)
+        }
+
         @Test func `deleting a tunnel settles its unfinished save, which cannot register it again`() async throws {
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
