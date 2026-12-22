@@ -31,9 +31,11 @@ internal struct ShellPreferences: Codable, Hashable {
     internal var automaticFailover = true
     /// The guided migration's progress, so a relaunch resumes the run.
     internal var migration: IOSMigrationProgress?
+    /// The kill switch answer given at the first tunnel added outside the migration, so it is asked once.
+    internal var firstTunnelOffer: IOSFirstTunnelOffer?
 
     private enum CodingKeys: String, CodingKey {
-        case onboardingComplete, profileOrder, protection, automaticFailover, migration
+        case onboardingComplete, profileOrder, protection, automaticFailover, migration, firstTunnelOffer
         case legacyOnDemand = "onDemand"
         case legacyOnDemandProfileID = "onDemandProfile"
         case onDemandActivation

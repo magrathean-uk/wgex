@@ -180,10 +180,11 @@ private struct IOSMigrationTests {
 
     private func due(
         _ observation: IOSMigrationKillSwitch.Observation, start: Date? = nil, attempted: Set<UUID> = [],
-        known: [UUID]? = nil, progress: IOSMigrationProgress? = nil,
+        known: [UUID]? = nil, progress: IOSMigrationProgress? = nil, untested: Set<UUID> = [],
     ) -> UUID? {
         IOSMigrationKillSwitch.due(
-            progress: progress ?? pendingProgress(), observation: observation, connectionStart: start ?? t0,
+            pending: (progress ?? pendingProgress()).killSwitchPending, untested: untested,
+            observation: observation, connectionStart: start ?? t0,
             attempted: attempted, knownIDs: known ?? [old, first, second],
         )
     }
@@ -207,7 +208,7 @@ private struct IOSMigrationTests {
         #expect(due(seen(first, current: false, handshake: t0 + 1)) == nil)
         #expect(due(seen(nil, handshake: t0 + 1)) == nil)
         #expect(IOSMigrationKillSwitch.due(
-            progress: pendingProgress(), observation: seen(first, handshake: t0 + 1), connectionStart: nil,
+            pending: pendingProgress().killSwitchPending, observation: seen(first, handshake: t0 + 1), connectionStart: nil,
             attempted: [], knownIDs: [first],
         ) == nil)
     }
@@ -293,18 +294,22 @@ private struct IOSMigrationTests {
 }
 
 private extension IOSMigrationTests {
-    @Test func `The suggestion is due once, after a finished run's first connection`() {
+    @Test func `The suggestion is due once, after a finished run's first connection passed its test`() {
         var progress = IOSMigrationProgress(existing: [old])
         let ids = [old, first]
-        #expect(!progress.suggestsCleanup(connected: true, knownIDs: ids))
+        #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: ids))
         progress.complete()
-        #expect(!progress.suggestsCleanup(connected: false, knownIDs: ids))
-        #expect(!progress.suggestsCleanup(connected: true, knownIDs: [old]))
-        #expect(progress.suggestsCleanup(connected: true, knownIDs: ids))
+        #expect(!progress.suggestsCleanup(connectedID: nil, knownIDs: ids))
+        #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: [old]))
+        #expect(!progress.suggestsCleanup(connectedID: old, knownIDs: ids))
+        // A tunnel that has not passed the self-test, or failed it, is never followed by the clean-up advice.
+        #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: ids))
+        progress.passedSelfTest(first)
+        #expect(progress.suggestsCleanup(connectedID: first, knownIDs: ids))
         progress.shownSuggestion()
-        #expect(!progress.suggestsCleanup(connected: true, knownIDs: ids))
+        #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: ids))
         var stopped = IOSMigrationProgress(existing: [old]); stopped.stop()
-        #expect(!stopped.suggestsCleanup(connected: true, knownIDs: ids))
+        #expect(!stopped.suggestsCleanup(connectedID: first, knownIDs: ids))
     }
 
     @Test func `The suggestion promises no automatic rollback`() {

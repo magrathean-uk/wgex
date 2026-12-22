@@ -93,6 +93,22 @@
         func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
         /// True until the stored tunnels and preferences have been read once; a returning user sees a loading state, not setup.
         var restorationPending: Bool { get }
+        /// The kill switch offered at the first tunnel added outside the migration; nil until the person has answered.
+        var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
+        /// The first-connect self-test while it runs; nil otherwise.
+        var selfTestProgress: IOSSelfTestProgress? { get }
+        /// A failed self-test, shown until dismissed.
+        var selfTestFailure: IOSSelfTestFailureNotice? { get }
+        /// Tests a migrated tunnel after its first connection. It judges the tunnel (records a pass, or disconnects it) unless
+        /// the calling task is cancelled first, which judges nothing. `connectionStart` is when this connection began.
+        func runSelfTest(_ id: UUID, connectionStart: Date) async
+        func dismissSelfTestFailure()
+        /// WGEX's configuration seems to have been replaced by another VPN; nil when all is well.
+        var takeoverNotice: IOSVPNTakeover.Notice? { get }
+        /// Reads the system's configurations once; the foreground and every change notification call it.
+        func checkTakeover() async
+        /// Calls `checkTakeover` on every VPN status and configuration change notification until cancelled.
+        func watchTakeover() async
     }
 
     public extension IOSAppState {
@@ -102,6 +118,18 @@
         }
 
         var restorationPending: Bool { false }
+        var firstTunnelOffer: IOSFirstTunnelOffer? {
+            get { nil }
+            set {}
+        }
+
+        var selfTestProgress: IOSSelfTestProgress? { nil }
+        var selfTestFailure: IOSSelfTestFailureNotice? { nil }
+        func runSelfTest(_: UUID, connectionStart _: Date) async {}
+        func dismissSelfTestFailure() {}
+        var takeoverNotice: IOSVPNTakeover.Notice? { nil }
+        func checkTakeover() async {}
+        func watchTakeover() async {}
         func checkStatusAgain() async {}
         func exportModel(for _: TunnelProfile) async throws -> ExportModel { throw ExportError.unsupportedPlatform }
         var switchRequest: IOSSwitchRequest? { nil }
