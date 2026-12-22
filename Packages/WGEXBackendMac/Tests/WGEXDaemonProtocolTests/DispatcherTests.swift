@@ -5,6 +5,43 @@ import Testing
 import WGEXCore
 import WGEXDaemonProtocol
 
+/// What one subscriber received, in order. `marker` is a statistics sample with no scope, which every subscriber gets: once
+/// it has arrived, everything published before it has been delivered or withheld.
+private final class EventRecorder: Sendable {
+    private let events = Mutex<[Event]>([])
+
+    var callbacks: XPCClientCallbacks {
+        XPCClientCallbacks(event: { [self] data in
+            if let event = try? WireCodec.decode(Event.self, from: data) {
+                events.withLock { $0.append(event) }
+            }
+        })
+    }
+
+    static let marker = Event.statistics(TunnelStatistics(
+        generation: 1, sampledAt: Date(timeIntervalSince1970: 0), interfaceName: nil, listenPort: nil, peers: [],
+    ))
+
+    var received: [String] {
+        events.withLock { $0 }.map { event in
+            switch event {
+            case let .log(line): line.message
+            case .status: "status"
+            case .statistics: "marker"
+            default: "unexpected"
+            }
+        }
+    }
+
+    /// The events up to the marker; gives up after about five seconds, and the caller's comparison then fails.
+    func drained() async throws -> [String] {
+        for _ in 0 ..< 1000 where !received.contains("marker") {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return received
+    }
+}
+
 private struct DispatcherTests {
     @Test
     func `impostor rejected before decode or controller dispatch`() async {
@@ -105,13 +142,8 @@ private struct DispatcherTests {
     func `subscription count and uid log filtering`() async throws {
         let service = DispatcherService()
         let dispatcher = DaemonDispatcher(service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1)
-        let delivered = Mutex<[Event]>([])
-        let callbacks = XPCClientCallbacks(event: { data in
-            if let event = try? WireCodec.decode(Event.self, from: data) {
-                delivered.withLock { $0.append(event) }
-            }
-        })
-        let first = try await handshaken(dispatcher, callbacks: callbacks)
+        let recorder = EventRecorder()
+        let first = try await handshaken(dispatcher, callbacks: recorder.callbacks)
         #expect(try await call(first, .subscribeEvents(includeLogs: true)) == .ok)
         var retained: [InMemoryXPCTransport] = []
         for _ in 1 ..< 16 {
@@ -126,13 +158,34 @@ private struct DispatcherTests {
             profileID: nil,
         )
         await dispatcher.publish(.log(.init(date: Date(), category: "test", message: "own", profileID: service.profile)), profileID: nil)
-        for _ in 0 ..< 100 where delivered.withLock({ $0.isEmpty }) {
-            await Task.yield()
-        }
-        #expect(delivered.withLock { $0.count } == 1)
+        await dispatcher.publish(EventRecorder.marker, profileID: nil)
+        #expect(try await recorder.drained() == ["own", "marker"])
         await first.invalidate()
         #expect(try await call(excess, .subscribeEvents(includeLogs: true)) == .ok)
         #expect(retained.count == 15)
+    }
+
+    @Test
+    func `status and log events stay with the user they belong to`() async throws {
+        let service = DispatcherService()
+        let dispatcher = DaemonDispatcher(service: service, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1)
+        let owner = EventRecorder(), withoutLogs = EventRecorder(), second = EventRecorder()
+        let transports = try await [
+            handshaken(dispatcher, callbacks: owner.callbacks),
+            handshaken(dispatcher, callbacks: withoutLogs.callbacks),
+            handshaken(dispatcher, uid: 502, callbacks: second.callbacks),
+        ]
+        for (transport, includeLogs) in zip(transports, [true, false, true]) {
+            #expect(try await call(transport, .subscribeEvents(includeLogs: includeLogs)) == .ok)
+        }
+        await dispatcher.publish(.log(.init(date: Date(), category: "test", message: "own", profileID: service.profile)), profileID: nil)
+        // The owner comes from the profile in one status and is named by the controller in the other.
+        await dispatcher.publish(.status(.idle), profileID: service.profile)
+        await dispatcher.publish(.status(.idle), profileID: nil, ownerUID: 501)
+        await dispatcher.publish(EventRecorder.marker, profileID: nil)
+        #expect(try await owner.drained() == ["own", "status", "status", "marker"])
+        #expect(try await withoutLogs.drained() == ["status", "status", "marker"])
+        #expect(try await second.drained() == ["marker"])
     }
 
     @Test

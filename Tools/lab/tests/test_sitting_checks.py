@@ -30,6 +30,7 @@ OTHER = "11111111-2222-4333-8444-555555555555"
 VPS4 = "203.0.113.7"
 VPS6 = "2001:db8::7"
 ISP4 = "198.51.100.23"
+DIRECT6 = ["--direct6", "2001:db8:1::9"]  # what direct6 read on the link before the tunnel
 DNSIP = "10.66.0.1"
 
 # ---- real-format fixtures ----------------------------------------------------------------------------------------
@@ -428,13 +429,21 @@ class Base(unittest.TestCase):
             argv = list(argv) + ["--workdir", os.path.join(self.tmp.name, "cap-%d" % len(os.listdir(self.tmp.name)))]
         code = C.main(list(argv), runner=fake, out=out)
         text = out.getvalue()
-        verdicts = [line for line in text.splitlines() if re.match(r"^%s: (PASS|FAIL) - " % argv[0], line)]
+        verdicts = [line for line in text.splitlines() if re.match(r"^%s: (PASS|FAIL|NOT PROVEN) - " % argv[0], line)]
         self.assertEqual(len(verdicts), 1, text)
         return code, text, verdicts[0]
 
     def passes(self, argv, fake):
         code, text, verdict = self.check(argv, fake)
         self.assertEqual(code, 0, text)
+        return text
+
+    def unproven(self, argv, fake, needle):
+        code, text, verdict = self.check(argv, fake)
+        self.assertEqual(code, 3, text)
+        self.assertIn("%s: NOT PROVEN - " % argv[0], verdict)
+        self.assertIn(needle, verdict)
+        self.assertNotIn("PASS", text)
         return text
 
     def fails(self, argv, fake, needle):
@@ -729,12 +738,17 @@ class AddressChecks(Base):
         self.fails(["s1", "--vps4", VPS4], Fake(curl_rules(v4=(0, "", ""))), "could not measure")
 
     def test_s2_blocked_and_through_the_vps(self):
-        self.passes(["s2", "--vps6", "none"], Fake(curl_rules()))
+        self.passes(["s2", "--vps6", "none"] + DIRECT6, Fake(curl_rules()))
         self.fails(["s2", "--vps6", "none"], Fake(curl_rules(v6=ok("2001:db8:99::1\n"))), "a leak")
         self.fails(["s2", "--vps6", "none"], Fake(curl_rules(v6=ok(""))), "exited 0 with no address")
         self.passes(["s2", "--vps6", VPS6], Fake(curl_rules(v6=ok(VPS6 + "\n"))))
         self.fails(["s2", "--vps6", VPS6], Fake(curl_rules(v6=ok("2001:db8:99::1\n"))), "a leak")
         self.fails(["s2", "--vps6", VPS6], Fake(curl_rules()), "could not measure")
+
+    def test_direct6_reads_the_links_own_ipv6(self):
+        self.assertIn("direct IPv6 address 2001:db8:1::9",
+                      self.passes(["direct6"], Fake(curl_rules(v6=ok("2001:db8:1::9\n")))))
+        self.fails(["direct6"], Fake(curl_rules()), "no direct IPv6 address")
 
     def test_direct(self):
         self.passes(["direct", "--vps4", VPS4], Fake(curl_rules(v4=ok(ISP4 + "\n"))))
@@ -959,16 +973,22 @@ class InterfaceChecks(Base):
 
     def test_s123_runs_s1_s2_s3_and_protection(self):
         fake = self.s123()
-        text = self.passes(["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP], fake)
+        text = self.passes(["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP] + DIRECT6, fake)
         self.assertIn("physical=en0 tunnel=utun4", text)
         self.assertEqual(len(fake.ran("/usr/bin/curl")), 4)  # IPv4 from the first service; IPv6 asks all three
         self.assertEqual(len(fake.ran("/usr/bin/dig")), 5)
+
+    def test_s123_passes_on_that_s2_was_not_proven(self):
+        args = ["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP]
+        self.unproven(args, self.s123(), "no direct IPv6 reading from before the tunnel")
+        # A failure elsewhere stays a failure.
+        self.fails(args, self.s123(v4=ok(ISP4 + "\n")), "s123: FAIL - S1 printed")
 
     def test_s123_ethernet_leg_needs_the_ethernet_adapter(self):
         # Round 4 item 5: with Wi-Fi still preferred the Ethernet leg must fail.
         args = ["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP, "--phys", "en7"]
         self.fails(args, self.s123(), "the physical interface is en0, not en7")
-        self.passes(args, self.s123(netstat=NETSTAT_ETHERNET, phys="en7"))
+        self.passes(args + DIRECT6, self.s123(netstat=NETSTAT_ETHERNET, phys="en7"))
 
     def test_s123_failures(self):
         args = ["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP]
@@ -1771,7 +1791,7 @@ class ProbeFallbacks(Base):
     def test_failed_transfers_are_not_measurements_in_any_ipv4_caller(self):
         # One complete leakwatch probe isolates transfer handling from a final sample's shrinking time budget.
         callers = (["s1", "--vps4", VPS4], ["leakwatch", "--vps4", VPS4, "--window", "3"],
-                   ["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP],
+                   ["s123", "--vps4", VPS4, "--vps6", "none", "--dns", DNSIP] + DIRECT6,
                    ["direct", "--vps4", VPS4], ["s8", "--profile", PROFILE, "--vps4", VPS4], ["addresses"])
         for rc in (18, 28):
             for body in (VPS4, ISP4):
@@ -1817,10 +1837,18 @@ class ProbeFallbacks(Base):
         # and the reverse: an IPv4 reply to an IPv6 request is no IPv6 address
         self.fails(["s2", "--vps6", VPS6], probe_fake(v6={u: http(VPS4) for u in C.PROBE_URLS}), "could not measure")
 
-    def test_s2_without_an_ipv6_reply_passes(self):
-        self.passes(["s2", "--vps6", "none"], probe_fake(v6={u: NO_ROUTE for u in C.PROBE_URLS}))
-        self.passes(["s2", "--vps6", "none"], probe_fake(v6={ME: DNS_FAIL, IDENT: NO_ROUTE,
-                                                             IPME: (28, "", "curl: (28) timed out\n")}))
+    def test_s2_is_blocked_only_on_a_link_with_ipv6_and_after_a_connection_that_failed(self):
+        args = ["s2", "--vps6", "none"]
+        no_route = {u: NO_ROUTE for u in C.PROBE_URLS}
+        timed_out = (28, "", "curl: (28) Connection timed out after 5000 milliseconds\n")
+        self.passes(args + DIRECT6, probe_fake(v6=no_route))
+        self.passes(args + DIRECT6, probe_fake(v6={ME: DNS_FAIL, IDENT: NO_ROUTE, IPME: timed_out}))
+        self.passes(args + DIRECT6, probe_fake(v6={ME: DNS_FAIL, IDENT: DNS_FAIL, IPME: timed_out}))
+        self.unproven(args, probe_fake(v6=no_route), "no direct IPv6 reading from before the tunnel")
+        lookup_timeout = (28, "", "curl: (28) Resolving timed out after 5000 milliseconds\n")
+        for answer in (DNS_FAIL, lookup_timeout, (127, "", "/usr/bin/curl: not found\n")):
+            self.unproven(args + DIRECT6, probe_fake(v6={u: answer for u in C.PROBE_URLS}),
+                          "no connection over IPv6 was tried")
 
     def test_s2_with_an_ipv6_reply_fails(self):
         for url in C.PROBE_URLS:
@@ -1833,8 +1861,7 @@ class ProbeFallbacks(Base):
         self.fails(["s2", "--vps6", "none"], probe_fake(v6=answers), "exited 0 with no address")
         # IPv4-only replies are inconclusive. They cannot mask a later native IPv6 reply.
         fake = probe_fake(v6={ME: http(VPS4), IDENT: NO_ROUTE, IPME: NO_ROUTE})
-        text = self.passes(["s2", "--vps6", "none"], fake)
-        self.assertIn("S2 not proven on this link", text)
+        self.unproven(["s2", "--vps6", "none"] + DIRECT6, fake, "S2 not proven on this link")
         mixed = probe_fake(v6={ME: http(VPS4), IDENT: http("2001:db8:99::1"), IPME: NO_ROUTE})
         self.fails(["s2", "--vps6", "none"], mixed, "2001:db8:99::1 although IPv6 must be blocked")
         # VPS6 set: VPS6 from the second service passes, any other IPv6 address fails as a leak
@@ -1864,7 +1891,7 @@ class ProbeFallbacks(Base):
         self.fails(args, probe_fake(v6=offline), "could not measure")
         self.passes(args, probe_fake(v6={ME: NO_ROUTE, IDENT: http(VPS6)}))
         self.fails(args, probe_fake(v6={ME: http("2001:db8:99::1")}), "a leak")
-        self.passes(["s2", "--vps6", "none"], probe_fake(v6=offline))
+        self.passes(["s2", "--vps6", "none"] + DIRECT6, probe_fake(v6=offline))
         with contextlib.redirect_stderr(io.StringIO()):  # the loose flag is gone: a usage error, no probe
             self.assertEqual(C.main(["s2", "--vps6", VPS6, "--allow-unreachable"], runner=probe_fake(v6=offline),
                                     out=io.StringIO()), 2)
@@ -1893,11 +1920,12 @@ class ProbeFallbacks(Base):
                 # An expected IPv6 body with a failed transfer cannot certify VPS6 either.
                 answers = {u: (rc, http(VPS6)[1], "curl: transfer failed\n") for u in C.PROBE_URLS}
                 self.fails(["s2", "--vps6", VPS6], probe_fake(v6=answers), "could not measure")
-                # Without exit 0 or exactly one IPv6 address there is no reachability evidence.
+                # Without exit 0 or exactly one IPv6 address there is no reachability evidence, and an answered
+                # transfer is no blocked connection either.
                 for body in ("", CHALLENGE, VPS4, VPS6 + "\n" + VPS6):
-                    self.passes(["s2", "--vps6", "none"],
-                                probe_fake(v6={u: (rc, http(body)[1], "curl: transfer failed\n")
-                                               for u in C.PROBE_URLS}))
+                    self.unproven(["s2", "--vps6", "none"] + DIRECT6,
+                                  probe_fake(v6={u: (rc, http(body)[1], "curl: transfer failed\n")
+                                                 for u in C.PROBE_URLS}), "no connection over IPv6 was tried")
 
     def test_s123_keeps_failed_ipv6_transfer_evidence(self):
         for rc in (18, 28):

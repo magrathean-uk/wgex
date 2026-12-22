@@ -509,6 +509,14 @@ class LifecycleTests(unittest.TestCase):
                                                    routes={"192.0.2.7": "utun5"}))), set())
         self.assertIn("filterHasNoResidue", failed(M.lifecycle_checks("remove", [], {"192.0.2.0/24"}, observed(page="None"))))
 
+    def test_a_filter_that_was_not_read_never_shows_that_an_exclusion_is_gone(self):
+        entry = "198.51.100.0/24"
+        self.assertTrue(M.range_gone(ANCHOR, entry)["met"])
+        self.assertFalse(M.range_gone(f"pass out quick on en0 inet from any to {entry} no state\nblock drop all", entry)["met"])
+        for unread in ("", "# error rules\n", "block drop all\n# error anchors\n"):
+            self.assertFalse(M.range_gone(unread, entry)["met"], unread)
+            self.assertIn("filterHasNoResidue", failed(M.lifecycle_checks("remove", [], {entry}, observed(page="None", anchor=unread))))
+
     def test_each_tunnels_packets_are_told_apart_at_the_peer_by_its_own_address(self):
         record = {"packets": [[1.0, "udp", M.TUNNEL_ADDRESS, 1911, "203.0.113.9", 9], [2.0, "udp", M.SECOND_ADDRESS, 1911, "203.0.113.9", 9]]}
         self.assertEqual([f["src"] for f in M.peer_flows(record)], [M.TUNNEL_ADDRESS])

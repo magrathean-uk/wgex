@@ -215,6 +215,96 @@ class RestartUpGuestTests(GuestHarness):
         self.assertFalse([line for line in self.calls() if line.startswith("asu")])
 
 
+class ObserverGuestTests(GuestHarness):
+    """The observers' own failures: each is printed or refused, never an empty reading."""
+    KEY = "SYNTHETIC-NOT-A-KEY-0000000000000000000000000"
+    ARCHIVE = "/Users/admin/lab/m07/export.zip"
+
+    def sudo(self, extra):
+        (self.bin / "sudo").write_text(FAKES["sudo"].replace("esac", "esac\n" + extra))
+
+    def traffic_state(self, name, text):
+        path = self.home / "lab/traffic" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def test_a_resolver_that_cannot_be_restored_keeps_its_saved_setting_and_fails_the_clean_up(self):
+        for saved in ("Ethernet\nnone\n", "Ethernet\n192.0.2.1 192.0.2.2\n"):
+            with self.subTest(saved=saved):
+                self.log.write_text("")
+                self.sudo('[[ "$*" != *networksetup* ]] || exit 1')
+                state = self.traffic_state("resolver-original", saved)
+                result = self.run_script("traffic.sh", "cleanup")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL the resolver could not be restored", result.stdout)
+                self.assertNotIn("resolver restored", result.stdout)
+                self.assertEqual(state.read_text(), saved)
+                self.assertFalse([line for line in self.calls() if "rm -rf" in line])
+
+    def test_a_restored_resolver_is_reported_and_the_state_removed(self):
+        state = self.traffic_state("resolver-original", "Ethernet\nnone\n")
+        result = self.run_script("traffic.sh", "cleanup")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("resolver restored", result.stdout)
+        self.assertFalse(state.exists())
+        self.index(r"networksetup -setdnsservers Ethernet empty$")
+        self.index(r"rm -rf .*/lab/traffic$")
+
+    def test_a_capture_is_filtered_when_it_is_read_and_says_when_it_was_cut(self):
+        self.traffic_state("up-en0.pcap", "")
+        for lines, cut in ((2000, False), (2001, True)):
+            with self.subTest(lines=lines):
+                self.sudo('[[ "$*" != *tcpdump* ]] || for ((i = 0; i < %d; i++)); do echo packet; done' % lines)
+                result = self.run_script("traffic.sh", "capture-stop", "up")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.count("packet\n"), 2000)
+                self.assertEqual("FAIL the capture was cut" in result.stdout, cut)
+        self.index(r"tcpdump .*port 53 or port 853 or host 203\.0\.113\.9$")
+
+    def scan(self, log, status=0):
+        (self.root / "guard.sh").write_text("guest_guard() { :; }\n")
+        (self.bin / "unzip").write_text(f"#!/bin/bash\nprintf '[Interface]\\nPrivateKey = {self.KEY}=\\n'\n")
+        (self.bin / "unzip").chmod(0o755)
+        (self.state / "log").write_text(log)
+        self.sudo('[[ "$*" != *"log show"* ]] || { cat "$STATE/log"; exit %d; }' % status)
+        return self.run_script("../../m07/guest/export-restore.sh", "log-scan", "1800", self.ARCHIVE)
+
+    def test_the_log_scan_counts_the_lines_it_read_at_every_level(self):
+        lines = ("2026-01-01 10:00:00.000 I  WGEX[200:1a] [com.example:ui] opened\n"
+                 "2026-01-01 10:00:01.000 Db WGEXDaemon[100:2b] [com.example:tunnel] started\n")
+        self.assertEqual(self.scan(lines).stdout, "log-secret-hits 0 lines 2\n")
+        self.index(r"log show .*--info --debug ")
+        self.assertEqual(self.scan(lines + f"2026-01-01 10:00:02.000 Db WGEXDaemon[100:2b] {self.KEY}=\n").stdout, "log-secret-hits 1 lines 3\n")
+
+    def test_a_log_that_was_not_read_is_no_scan(self):
+        line = "2026-01-01 10:00:00.000 I  WGEX[200:1a] [com.example:ui] opened\n"
+        header = 'Filtering the log data using "process == "WGEX" OR process == "WGEXDaemon""\n'
+        for log, status in (("", 1), (line, 1), ("", 0), (header, 0)):
+            with self.subTest(log=log, status=status):
+                result = self.scan(log, status)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("log-secret-hits", result.stdout)
+
+    def test_a_filter_that_cannot_be_read_is_an_error_not_an_empty_anchor(self):
+        (self.root / "guard.sh").write_text("guest_guard() { :; }\n")
+        self.sudo('[[ "$*" != *pfctl* ]] || exit 1')
+        result = self.run_script("../../m08/guest/m08-actions.sh", "anchor")
+        self.assertEqual(result.stdout, "# error rules\n# error anchors\n", result.stderr)
+
+    def test_an_on_demand_action_that_stops_before_its_record_leaves_the_earlier_runs_identifier(self):
+        record = self.home / "lab/ondemand/record-od-manual-stop-cycle"
+        record.parent.mkdir(parents=True)
+        record.write_text("meta run-id=fedcba9876543210\n")
+        run = "0123456789abcdef"
+        # No saved profile answers in the fixture guest, so the action refuses before it starts a record.
+        failed = self.run_script("ondemand.sh", run, "manual-stop-cycle", "wgex-lab-default", "20", "5", "od-manual-stop-cycle")
+        self.assertEqual(failed.returncode, 1, failed.stderr)
+        self.assertIn("FAIL no saved profile", failed.stdout)
+        collected = self.run_script("ondemand.sh", run, "collect", "od-manual-stop-cycle")
+        self.assertEqual(collected.stdout, "meta run-id=fedcba9876543210\n", "the judge refuses this record: it names another run")
+
+
 class ResetOnboardingGuestTests(GuestHarness):
     """The app's first-run state is onboardingComplete and the migration record in mac-preferences.json (MacPersistence);
     tunnel documents are profiles/, their lab key files lab-secrets/. The fake app keeps running until it is told to quit."""

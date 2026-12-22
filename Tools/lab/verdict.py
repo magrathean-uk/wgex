@@ -551,7 +551,10 @@ def parse_power(text):
 
 
 def captive_passes(rules):
-    """Captive TCP 80/443 pass rules in a `pfctl -a com.apple/wgex -sr` read-back (numeric or service-name ports)."""
+    """Captive TCP 80/443 pass rules in a `pfctl -a com.apple/wgex -sr` read-back (numeric or service-name ports). The rows
+    that count them have rules loaded throughout, so a text without any rule is a failed read: -1, neither open nor closed."""
+    if not any(line.startswith(("pass", "block")) for line in rules.splitlines()):
+        return {"port80": -1, "port443": -1}
     counts = {"port80": 0, "port443": 0}
     for line in rules.splitlines():
         if not line.startswith("pass") or "proto tcp" not in line:

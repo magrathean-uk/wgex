@@ -53,10 +53,16 @@ step() {
 record() {
   "$@" >>"$raw" 2>&1 || printf 'FAIL command failed: %s\n' "${1##*/}" >>"$raw"
 }
+cleaned=yes
 cleanup() {
   guest resolver-change restore >/dev/null 2>&1 || true
   guest disconnect >/dev/null 2>&1 || true
-  guest cleanup >/dev/null 2>&1 || true
+  step cleanup
+  # The guest's clean-up restores the resolver as well; when it fails, the guest may keep the lab's test resolver.
+  guest cleanup >>"$raw" 2>&1 || {
+    cleaned=no
+    log 'FAIL the guest clean-up failed: the guest may keep the test resolver; see the end of the raw record'
+  }
   peer_run cleanup >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -109,8 +115,8 @@ else
   step counters-1
   record peer_run wg-counters
   [[ -z "$iface" || "$iface" == none ]] || record guest counters "$iface"
-  record guest resolver-change set
   step status-resolver
+  record guest resolver-change set
   record guest status
   step resolver
   guest_window resolver none "b-$nonce.wgex-lab.test" "${iface:-utun0}" no
@@ -124,7 +130,7 @@ cleanup
 log "profile $profile ($name); kill switch saved: $(sed -n 's/^killswitch value=//p' "$raw" | awk 'NR == 1')"
 log "raw record (lab addresses, keep local, never attach): $raw"
 log '== result'
-if python3 -I -B "$judge" judge "$profile" "$raw" | tee -a "$file"; then
+if python3 -I -B "$judge" judge "$profile" "$raw" | tee -a "$file" && [[ "$cleaned" == yes ]]; then
   log "ok: evidence in $file"
 else
   log 'FAIL traffic'

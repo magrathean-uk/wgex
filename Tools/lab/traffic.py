@@ -180,11 +180,29 @@ def compare(before, after, kind):
 
 # Checks.
 
+def observer_failure(steps, names, captures=()):
+    """Why the text of these steps proves nothing, or None: a FAIL line of an observer in one of them, or no capture block in
+    the last one for an interface in `captures` (wg0 is the peer's). No block is a capture that never ran, not an empty one."""
+    for name in names:
+        if any(line.startswith("FAIL") for line in steps[name].splitlines()):
+            return f"an observer failed in step {name} (the FAIL line is in the raw record)"
+    blocks = sections(steps[names[-1]])
+    absent = [i for i in captures if (f"wg0 {names[-1]}" if i == "wg0" else f"capture {names[-1]} {i}") not in blocks]
+    return f"no capture of {', '.join(absent)} in step {names[-1]}" if absent else None
+
+
 class Checks:
     def __init__(self):
-        self.items, self.notes = [], []
+        self.items, self.notes, self.blocked = [], [], None
+
+    def reading(self, steps, *names, captures=()):
+        """The checks added from here on read these steps; when an observer failed there, none of them can be made."""
+        self.blocked = observer_failure(steps, names, captures)
 
     def add(self, name, met, detail):
+        if self.blocked:
+            self.cannot(name, self.blocked)
+            return
         self.items.append((name, bool(met), detail))
 
     def cannot(self, name, why):
@@ -215,6 +233,12 @@ def seen_on(guest, iface, destination, port, protocol="udp"):
     return [p for p in guest.get(iface, []) if p["dst"] == destination and p["dport"] == port and p["proto"] == protocol]
 
 
+def probe_sent(win):
+    """Whether the guest says that at least one datagram of the outside probe was sent in this window."""
+    sent = fields(win["text"], "udp-probe").get("sent", "")
+    return sent.isdigit() and int(sent) > 0
+
+
 def judge(profile, raw):
     """The checks of one run as a Checks object. `raw` is the host script's record."""
     spec, steps, checks = PROFILES[profile], split_steps(raw), Checks()
@@ -223,6 +247,7 @@ def judge(profile, raw):
     if missing:
         checks.cannot("record", "steps missing from the record: " + ", ".join(missing))
         return checks
+    checks.reading(steps, "facts")
     facts = fields(steps["facts"], "facts")
     address, dns = facts.get("address", ""), facts.get("dns", "")
     expect_dns = spec["dns"]
@@ -240,17 +265,28 @@ def judge(profile, raw):
     connect = fields(steps["connect"], "connect")
     iface = connect.get("iface", "")
     status = fields(steps["status-up"], "status")
+    checks.reading(steps, "connect", "status-up")
     checks.add("connected", connect.get("result") == "protected" and status.get("protection") == "protected",
                f"connect result {connect.get('result', 'missing')}, status protection {status.get('protection', 'missing')}")
     if not re.fullmatch(r"utun\d+", iface):
         checks.cannot("tunnelInterface", "the tunnel interface is not named in the record")
         return checks
+    # The echo server of every window is started in the killswitch step.
+    checks.reading(steps, "killswitch", "down", captures=("en0", "wg0"))
     judge_down(checks, window(steps["down"]), spec, address)
     up = window(steps["up"])
-    judge_baseline(checks, steps, up, iface, address)
+    checks.reading(steps, "counters-0", "counters-1")
+    judge_counters(checks, steps, iface)
+    checks.reading(steps, "up")
+    judge_payload(checks, up, address)
+    checks.reading(steps, "status-up", "up", captures=("en0", iface, "wg0"))
     judge_negative(checks, up, spec, iface, address)
     judge_dns(checks, "dns", up, iface, status, spec, context)
+    checks.reading(steps, "status-resolver", "resolver", captures=("en0", iface, "wg0"))
+    if not any(line.startswith("resolver set ") for line in steps["status-resolver"].splitlines()):
+        checks.blocked = checks.blocked or "the record does not show that the system resolver was changed"
     judge_resolver_change(checks, window(steps["resolver"]), iface, fields(steps["status-resolver"], "status"), spec, context)
+    checks.reading(steps, "before", "after")
     for kind in ("routes", "resolvers"):
         before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)
         if before is None or after is None:
@@ -260,8 +296,8 @@ def judge(profile, raw):
     return checks
 
 
-def judge_baseline(checks, steps, up, iface, address):
-    """Handshake and counters (the peer's own `wg show`, an observer outside the app), the two-way payload, the egress address."""
+def judge_counters(checks, steps, iface):
+    """Handshake and counters (the peer's own `wg show`, an observer outside the app)."""
     zero, one = fields(steps["counters-0"], "peer"), fields(steps["counters-1"], "peer")
     try:
         handshake, now = int(one["handshake"]), int(one["now"])
@@ -280,6 +316,10 @@ def judge_baseline(checks, steps, up, iface, address):
         checks.add("guestCountersRise", sent > 0 and received > 0, f"{iface} carried {sent} bytes out and {received} bytes in")
     except (KeyError, ValueError):
         checks.cannot("guestCountersRise", "the guest interface counters are unreadable")
+
+
+def judge_payload(checks, up, address):
+    """The two-way payload and the egress address."""
     token, reply = up["payload"].get("sent", ""), up["payload"].get("reply", "")
     checks.add("payloadTwoWay", bool(token) and reply == "ack:" + sha(token) and any(e.get("token") == token for e in up["echo"]),
                "the peer logged the token and the guest read the peer's answer" if token and reply == "ack:" + sha(token) else
@@ -291,6 +331,9 @@ def judge_baseline(checks, steps, up, iface, address):
 
 def judge_negative(checks, up, spec, iface, address):
     """A destination outside every lab route: through the tunnel on a full profile, never through it on a split one."""
+    if not probe_sent(up):
+        checks.cannot("fullUsesTunnel" if spec["full"] else "splitNegativeControl", "the record does not show that the probe was sent")
+        return
     in_tunnel = seen_on(up["guest"], iface, NEGATIVE_DESTINATION, NEGATIVE_PORT)
     on_en0 = seen_on(up["guest"], "en0", NEGATIVE_DESTINATION, NEGATIVE_PORT)
     at_peer = [p for p in up["peer"] if p["dst"] == NEGATIVE_DESTINATION and p["dport"] == NEGATIVE_PORT and p["src"] == address]
@@ -307,8 +350,11 @@ def judge_down(checks, down, spec, address):
     """The same probes with the tunnel down: the payload fails, nothing reaches the far end, the probe leaves on en0."""
     on_en0 = seen_on(down["guest"], "en0", NEGATIVE_DESTINATION, NEGATIVE_PORT)
     at_peer = [p for p in down["peer"] if p["src"] == address]
-    checks.add("downPayloadFails", not down["payload"].get("reply") and not down["echo"],
-               "with the tunnel down the echo server is out of reach and logged nothing")
+    if down["payload"].get("sent"):
+        checks.add("downPayloadFails", not down["payload"].get("reply") and not down["echo"],
+                   "with the tunnel down the echo server is out of reach and logged nothing")
+    else:
+        checks.cannot("downPayloadFails", "the record does not show that the payload was tried")
     checks.add("downFarEndSilent", not at_peer, f"{len(at_peer)} packets from the tunnel address reached the far end while the tunnel was down")
     checks.add("downEgressIsPhysical", bool(on_en0), f"the probe left on en0 {len(on_en0)} times with the tunnel down (the egress address differs from the tunnel run)")
 
@@ -363,7 +409,10 @@ def judge_resolver_change(checks, win, iface, status, spec, context):
 def failed_start(steps, checks):
     """A start that cannot complete (the wrong-key profile): never protected, and nothing is left behind after `down`."""
     connect = fields(steps["connect"], "connect")
-    checks.add("startFailed", connect.get("result") in ("not-protected", "refused"),
+    checks.reading(steps, "before", "connect", "after")
+    if connect.get("result") == "refused":
+        checks.blocked = checks.blocked or "the connect command was refused, so no start was attempted"
+    checks.add("startFailed", connect.get("result") == "not-protected",
                f"connect result {connect.get('result', 'missing')} (the tunnel must not reach protected with a wrong key)")
     for kind in ("routes", "resolvers"):
         before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)

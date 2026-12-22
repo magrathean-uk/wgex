@@ -486,7 +486,10 @@ class ParserTests(unittest.TestCase):
                  "pass out quick on en0 proto udp from any to any port = 443\n"
                  "pass out quick on en0 proto tcp from any to any port = 8080\n")
         self.assertEqual(V.captive_passes(rules), {"port80": 1, "port443": 2})
-        self.assertEqual(V.captive_passes(""), {"port80": 0, "port443": 0})
+        self.assertEqual(V.captive_passes("block drop out quick on en0 all\n"), {"port80": 0, "port443": 0})
+        # The rows count while rules are loaded: no rule at all is a read that failed, and neither open nor closed.
+        for unread in ("", "pfctl: /dev/pf: Permission denied\n"):
+            self.assertEqual(V.captive_passes(unread), {"port80": -1, "port443": -1})
 
     def test_request_failures_and_en0_samples(self):
         lines = ["2026-10-30 10:00:00.000 " + TYPED, UNTYPED, "status: phase=idle protection=blocked reason=none"]
