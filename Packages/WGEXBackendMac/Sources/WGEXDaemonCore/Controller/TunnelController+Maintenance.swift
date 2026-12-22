@@ -18,6 +18,7 @@ extension TunnelController {
         let document = journal.snapshot()
         status.policyEnforcing = document.pfPolicy != .disconnected
         status.lockdownActive = settings.lockdown
+        status.captiveWindowExtended = document.captiveWindow?.extended
         status.sequence = try nextSequence()
         let owner = intended?.ownerUID ?? document.protectionOwnerUID
         #if WGEX_LAB_BUILD

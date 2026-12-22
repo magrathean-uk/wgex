@@ -11,8 +11,8 @@
         public enum Extra: Equatable, Sendable {
             /// Blocked: offer the sign-in window, with the minutes from the Sign-in window setting.
             case signIn(note: String)
-            /// The sign-in window is open: offer to end it.
-            case signInOpen
+            /// The sign-in window is open: offer to end it, and the one extension while the service says it is unused.
+            case signInOpen(MacSignInExtension?)
             /// Unknown and the service does not answer: lead to the Background Service page.
             case serviceNotAnswering
             /// Unknown although the service answers: what it reports cannot be verified; lead to the same page.
@@ -141,7 +141,7 @@
             switch state {
             case .blocked where model.showsCaptiveButton:
                 .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds)))
-            case .signInWindow: .signInOpen
+            case .signInWindow: .signInOpen(model.signInExtension)
             case .unknown:
                 // Answering with unverified information is not the same as no answer (#30).
                 model.status.serviceResponding && !model.presentation.isStale ? .serviceUnverified : .serviceNotAnswering

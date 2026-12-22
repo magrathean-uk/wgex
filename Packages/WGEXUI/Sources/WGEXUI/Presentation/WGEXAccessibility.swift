@@ -173,6 +173,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .protection, id: "wgex.protection.defaultTunnel", requiredAtLaunch: false),
         Entry(screen: .protection, id: "wgex.protection.endCaptiveBanner", requiredAtLaunch: false),
         Entry(screen: .protection, id: "wgex.protection.endCaptiveWindow", requiredAtLaunch: false),
+        Entry(screen: .protection, id: "wgex.protection.extendCaptiveWindow", requiredAtLaunch: false),
         Entry(screen: .protection, id: "wgex.protection.killSwitch", requiredAtLaunch: false),
         Entry(screen: .protection, id: "wgex.protection.lockdown", requiredAtLaunch: false),
         Entry(screen: .protection, id: "wgex.protection.secureInstall", requiredAtLaunch: false),

@@ -25,7 +25,7 @@ WGEX is a menu bar app. It has no Dock icon unless **Show WGEX in the Dock** on 
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**, which reads **Quit WGEX (Tunnel Stays Up)** while a tunnel is active.
 
-When traffic is blocked the menu offers **Sign In to This Network…**; while the Sign-in window is open it offers **End Sign-In Now**. When the Background service is not answering it offers **Open WGEX…**. An unfinished guided migration adds **Finish setting up**, and a returning official WireGuard tunnel or another VPN adds a warning line.
+When traffic is blocked the menu offers **Sign In to This Network…**; while the Sign-in window is open it offers **End Sign-In Now** and, once, **More Time**. When the Background service is not answering it offers **Open WGEX…**. An unfinished guided migration adds **Finish setting up**, and a returning official WireGuard tunnel or another VPN adds a warning line.
 
 While WGEX is the front app its own menu bar also has **Set Up WGEX…**, **Settings…**, **Create Empty Tunnel**, **Export All Tunnels…** and a **Tunnel** menu whose one command acts on the selected tunnel.
 
@@ -45,7 +45,7 @@ The page is titled with the tunnel's name and starts with its status and an **Ac
 
 **Edit…**, **Export…** and **Delete Tunnel…** sit at the foot. Every value can be selected and copied; keys are shortened on screen and copied in full. The private key is never shown here.
 
-When traffic is blocked the page offers the Sign-in window with a short explanation; while the window is open it offers **End Sign-In Now**. When the Background service is not answering the page offers **Open Background Service**.
+When traffic is blocked the page offers the Sign-in window with a short explanation; while the window is open it offers **End Sign-In Now** and, until it has been used, **More Time** (one extension; afterwards the page says "This window was extended once."). When the Background service is not answering the page offers **Open Background Service**.
 
 ### Add, Review and Edit sheets
 

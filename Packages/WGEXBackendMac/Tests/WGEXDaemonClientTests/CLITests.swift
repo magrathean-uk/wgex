@@ -300,6 +300,19 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 
+    @Test
+    func `an answer that could not be read is not stated to be a version difference`() async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        await transport.override(.error(.malformedMessage))
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", UUID().uuidString])
+        #expect(result.exitCode == 17)
+        #expect(result.output.hasPrefix("protocol: The background service gave an answer this tool could not read."))
+        #expect(result.output.hasSuffix("Open the WGEX app to finish the update.\n"))
+        #expect(!result.output.contains("is from a different version"))
+        await client.disconnect()
+    }
+
     @Test(arguments: [
         (DaemonError.tunnel(.timedOut), Int32(8)), (.tunnel(.engine(code: -5)), 9), (.tunnel(.cancelled), 10),
         (.anotherTunnelActive, 6), (.recovering, 5), (.protectionUnknown(reason: "fixed"), 12),

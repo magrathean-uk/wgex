@@ -112,7 +112,7 @@
         private func expectedExtra(_ state: State) -> MacTunnelPagePresentation.Extra? {
             switch state {
             case .blocked: .signIn(note: "Opens 2 minutes without protection so you can reach the sign-in page.")
-            case .signIn: .signInOpen
+            case .signIn: .signInOpen(nil)
             case .unknown: .serviceNotAnswering
             default: nil
             }
@@ -485,7 +485,7 @@
             let status = try page(shell(.signIn)).status
             #expect(status.word == "Unprotected for 4:32")
             #expect(status.detail == "Unprotected for 4:32 to sign in to this network")
-            #expect(status.extra == .signInOpen)
+            #expect(status.extra == .signInOpen(nil))
         }
 
         @Test func `an answering service with unverified information differs from no service`() throws {

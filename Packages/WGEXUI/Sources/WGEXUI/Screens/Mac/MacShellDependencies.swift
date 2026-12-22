@@ -23,6 +23,8 @@
         public var savePreferences: (MacPreferences) async throws -> Void
         public var saveStartup: (TunnelProfile, MacStartupOption) async throws -> Void
         public var openCaptiveWindow: (Int) async throws -> Void
+        /// Asks the service for the open window's one extension, of the given length (it clamps to its own limit).
+        public var extendCaptiveWindow: (Int) async throws -> Void
         public var closeCaptiveWindow: () async throws -> Void
         public var secureInstall: () async throws -> SecureInstallState
         public var refreshDaemon: () async throws -> Bool
@@ -55,6 +57,7 @@
             savePreferences: @escaping (MacPreferences) async throws -> Void = { _ in },
             saveStartup: @escaping (TunnelProfile, MacStartupOption) async throws -> Void = { _, _ in throw ServiceError.unsupported },
             openCaptiveWindow: @escaping (Int) async throws -> Void = { _ in throw ServiceError.unsupported },
+            extendCaptiveWindow: @escaping (Int) async throws -> Void = { _ in throw ServiceError.unsupported },
             closeCaptiveWindow: @escaping () async throws -> Void = { throw ServiceError.unsupported },
             secureInstall: @escaping () async throws -> SecureInstallState = { throw ServiceError.unsupported },
             refreshDaemon: @escaping () async throws -> Bool = { false },
@@ -70,6 +73,7 @@
             self.savePreferences = savePreferences
             self.saveStartup = saveStartup
             self.openCaptiveWindow = openCaptiveWindow
+            self.extendCaptiveWindow = extendCaptiveWindow
             self.closeCaptiveWindow = closeCaptiveWindow
             self.secureInstall = secureInstall
             self.refreshDaemon = refreshDaemon

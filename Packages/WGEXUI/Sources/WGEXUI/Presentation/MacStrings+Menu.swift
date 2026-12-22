@@ -14,6 +14,8 @@ public nonisolated extension MacStrings {
     static let menuSignIn = "Sign In to This Network…"
     static let menuEndSignIn = "End Sign-In Now"
     static let menuBlocked = "Kill switch is blocking traffic"
+    static let menuMoreTime = "More Time"
+    static let signInExtendedOnce = "This window was extended once."
     static let menuSignInOpen = "Sign-in window is open"
     static let menuServiceUnavailable = "Background service is not answering"
     static let menuWaiting = "Waiting for the server to answer"
