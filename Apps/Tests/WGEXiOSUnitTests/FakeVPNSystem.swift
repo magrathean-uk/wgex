@@ -14,6 +14,7 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     private var dates: [UUID: Date] = [:]
     private var holdConnecting = false
     private var startFailure: TunnelError?
+    private var loadFailure = false
     private var sequence: UInt64 = 0
     private let events = AsyncStream<VPNStatusEvent>.makeStream()
 
@@ -21,8 +22,9 @@ internal actor FakeVPNSystem: VPNManagerSystem {
 
     // MARK: VPNManagerSystem
 
-    internal func loadAll() -> [VPNManagerRecord] {
-        stored.map { record in
+    internal func loadAll() throws -> [VPNManagerRecord] {
+        if loadFailure { throw TunnelError.backendUnavailable }
+        return stored.map { record in
             var copy = record
             copy.status = statuses[record.id] ?? .disconnected
             return copy
@@ -98,6 +100,11 @@ internal actor FakeVPNSystem: VPNManagerSystem {
 
     internal func finishConnecting(_ id: UUID) {
         set(id, .connected)
+    }
+
+    /// The settings cannot be read (the device is locked, the system is busy) until this is turned off.
+    internal func failLoads(_ fail: Bool) {
+        loadFailure = fail
     }
 
     internal func failStart(_ error: TunnelError?) {

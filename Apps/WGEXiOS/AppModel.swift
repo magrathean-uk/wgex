@@ -191,9 +191,15 @@ internal final class AppModel: IOSAppState {
             readStatistics = { try await backend.statistics() }
             // A window open on a tunnel keeps its configuration paused through an edit; the saved setting is what changes.
             let pauseState = applied
+            let install = composition.savedConfiguration.install
             installProfile = { profile in
                 let configured = await pauseState.effective(profile)
-                try await backend.install(configured)
+                if let install {
+                    // The system's answer about the running session is kept for the save that asked (AppModel+Session.swift).
+                    try await pauseState.outcome.note(install(configured))
+                } else {
+                    try await backend.install(configured)
+                }
             }
         } else {
             readStatistics = { throw TunnelError.backendUnavailable }
@@ -473,8 +479,8 @@ internal extension AppModel {
         }
         do {
             manualStopRequested = true
-            try await backend.stop(id)
-            operationMessage = nil
+            let mayRestart = try await stopReportingOnDemand(id, using: backend)
+            operationMessage = mayRestart ? PlatformStrings.stoppedOnDemandMayRestart : nil
             endSignInPauseAfterStop(id)
         } catch { operationMessage = "The connection request failed. Protection cannot be assumed." }
     }
@@ -531,8 +537,7 @@ internal extension AppModel {
     /// Keychain references an in-flight save is about to retire, so the stored document is the base and the write goes
     /// through the repository; while a save or deletion is running it is skipped (the next change writes it).
     private func saveSelectedProfilePreferences() async throws {
-        guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
-        let id = profiles[index].id
+        guard let id = profiles.first(where: { $0.id == selectedProfileID })?.id else { return }
         if let stored = try await storedProfile(id), stored.protection != protection {
             // What the person sees must be what is saved: a change that is refused is shown undone.
             let saved = isBusy ? false : await saveProtection(protection, for: id)
@@ -540,13 +545,15 @@ internal extension AppModel {
                 protection = stored.protection
             }
         }
+        // The list can change while those awaits ran (a deletion, a reorder): the tunnel is found again by its identity.
+        guard let index = profiles.firstIndex(where: { $0.id == id }) else { return }
         guard let profileRepository else {
             setFailover(&profiles[index])
             try await store.save(profiles[index])
             return
         }
         guard !profileRepository.isBusy else { return }
-        let stored = try await store.load(profiles[index].id)
+        let stored = try await store.load(id)
         var updated = stored
         setFailover(&updated)
         guard updated != stored else { return }

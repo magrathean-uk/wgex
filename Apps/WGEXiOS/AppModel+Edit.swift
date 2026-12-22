@@ -71,11 +71,11 @@ internal extension AppModel {
         }
         do {
             let previous = try await storedProfile(profile.id)
-            let stored = try await persist(profile, model: saved)
+            let stored = try await persistEdit(profile, model: saved, previous: previous, running: token != nil)
             // A new policy arms or disarms the manager. Existing policies only retry pending activation, so an ordinary
             // save never re-arms a tunnel the user turned off.
             // Always-on lockdown compiles into the on-demand rules, so changing it changes them too.
-            let policyEdited = previous.map { Self.onDemandRulesChanged(from: $0, to: stored) }
+            let policyEdited = previous.map { Self.onDemandNeedsFollowing(from: $0, to: stored) }
                 ?? (IOSOnDemandForm(policy: stored.onDemand).isEnabled || stored.protection.alwaysOnLockdown)
             await adoptSaved(stored, replacing: profile.id)
             let abandoned = token.map { abandonedEdits.contains($0) } ?? false
@@ -107,6 +107,16 @@ internal extension AppModel {
         old.onDemand != new.onDemand
             || ProtocolConfigurationBuilder.build(old, platform: .iOS).onDemandRules
             != ProtocolConfigurationBuilder.build(new, platform: .iOS).onDemandRules
+    }
+
+    /// True when the manager's arming must follow the saved rules. Turning always-on lockdown off with the on-demand options
+    /// unchanged only swaps the any-network rule for the tunnel's own, so it never arms: the manager is disarmed only when no
+    /// rule remains, and otherwise keeps the armed state it has (a tunnel the person turned off stays off).
+    static func onDemandNeedsFollowing(from old: TunnelProfile, to new: TunnelProfile) -> Bool {
+        guard onDemandRulesChanged(from: old, to: new) else { return false }
+        let lockdownOff = old.protection.alwaysOnLockdown && !new.protection.alwaysOnLockdown && old.onDemand == new.onDemand
+        guard lockdownOff else { return true }
+        return ProtocolConfigurationBuilder.build(new, platform: .iOS).onDemandRules.isEmpty
     }
 
     /// Puts the saved profile in the list (the first save of a new profile adds it) and follows its protection.
@@ -190,8 +200,16 @@ internal extension AppModel {
             guard !updated.validate().contains(where: { $0.severity == .error }) else {
                 throw TunnelError.invalidConfiguration(.invalidProfile)
             }
-            let (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running)
-            notePending(id, changed: stored.protection != previous.protection, sessionPredates: running || predates)
+            // The mark is written before the system is, while the app sees the tunnel on.
+            let changed = updated.protection != previous.protection
+            let markedBefore = markBeforeWrite(id, changed: changed, running: running)
+            let stored: TunnelProfile, predates: Bool
+            do { (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running) }
+            catch {
+                restoreMark(id, was: markedBefore)
+                throw error
+            }
+            await settleMark(id, changed: stored.protection != previous.protection, running: running, predates: predates)
             // The mark goes to the shell file in this step, not with a later preference save.
             if !persistPending() {
                 message = "Settings could not be saved."
@@ -202,7 +220,7 @@ internal extension AppModel {
             if selectedProfileID == id {
                 protection = stored.protection
             }
-            rulesChanged = Self.onDemandRulesChanged(from: previous, to: stored)
+            rulesChanged = Self.onDemandNeedsFollowing(from: previous, to: stored)
         } catch {
             operationMessage = "Protection settings for “\(listed.name)” could not be saved."
             return false

@@ -70,6 +70,8 @@ public nonisolated extension PlatformStrings {
     /// The Kill switch row of the tunnel page while a Pause for Sign-In window is open.
     static let killSwitchPaused = "Paused for sign-in"
     static let killSwitchTurningOn = "Turning on the kill switch…"
+    /// Disconnect when the system's settings could not be read: the tunnel was told to stop, but on-demand stayed armed.
+    static let stoppedOnDemandMayRestart = "The tunnel was stopped. On-demand could not be turned off, so it may connect again by itself."
     static let killSwitchNextConnect = "The kill switch is saved and will be on the next time the tunnel connects."
     /// The editor refuses a port exclusion here: packet-filter ports exist only on the Mac.
     static let portsCannotBeExcluded = "Ports cannot be excluded on this device."
@@ -126,7 +128,7 @@ public nonisolated extension PlatformStrings {
         archiveCouldNotBeExported, closingDoesNotDeactivateTheTunnel, killSwitchNote, dnsPolicy, limitRouteExclusions,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
         killSwitchOnAfterRestart, killSwitchOffAfterRestart, killSwitchPaused, killSwitchTurningOn, killSwitchNextConnect,
-        localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,
+        stoppedOnDemandMayRestart, localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,
         editorGenerate, editorKeepalive, editorSeconds, editorMoveUp, editorMoveDown,
     ]
 }

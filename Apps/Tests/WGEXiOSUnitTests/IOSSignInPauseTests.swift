@@ -258,8 +258,8 @@ private struct IOSSignInPauseTests {
         let model = rig.model
         let access = model.applied.access
         model.applied.access = SavedConfigurationAccess(
-            installed: access.installed, write: { _ in throw TunnelError.backendUnavailable },
-            idle: access.idle, connectedDate: access.connectedDate,
+            tunnels: access.tunnels, write: { _ in throw TunnelError.backendUnavailable },
+            connectedDate: access.connectedDate, hasSystem: access.hasSystem, install: access.install, stop: access.stop,
         )
         await model.startSignInPause(rig.home)
         #expect(model.signInPause == nil && model.operationMessage == PlatformStrings.signInPauseFailed)
