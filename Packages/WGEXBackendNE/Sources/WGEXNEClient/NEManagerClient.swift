@@ -4,39 +4,7 @@
 // 229ac31b37b5fbde2961e7f87df8181abd7fd46f, Apache-2.0
 // Copyright Firezone, Inc. Licensed under Apache-2.0; see Vendor/firezone/NOTICE and LICENSE.
 import Foundation
-import Synchronization
 import WGEXCore
-
-/// Broadcasts ordered snapshots; each subscriber receives the current state first.
-private final class StatusHub: Sendable {
-    private struct State {
-        var latest = TunnelStatus.idle
-        var subscribers: [UUID: AsyncStream<TunnelStatus>.Continuation] = [:]
-    }
-
-    private let state = Mutex(State())
-    func stream() -> AsyncStream<TunnelStatus> {
-        let id = UUID()
-        let (stream, continuation) = AsyncStream<TunnelStatus>.makeStream(bufferingPolicy: .bufferingNewest(64))
-        state.withLock { state in
-            state.subscribers[id] = continuation
-            continuation.yield(state.latest)
-        }
-        continuation.onTermination = { [weak self] _ in
-            self?.state.withLock { _ = $0.subscribers.removeValue(forKey: id) }
-        }
-        return stream
-    }
-
-    func publish(_ status: TunnelStatus) {
-        state.withLock { state in
-            state.latest = status
-            for subscriber in state.subscribers.values {
-                subscriber.yield(status)
-            }
-        }
-    }
-}
 
 /// Preferences operations are serialised across suspension points by a FIFO gate. Intent revisions suppress obsolete starts/stops after a
 /// newer user request arrives. Status follows the manager that is up: a tunnel started from Settings > VPN, by on-demand or by this client
@@ -141,8 +109,11 @@ public actor NEManagerClient: TunnelBackend {
             try await loadIfNeeded()
             let configuration = ProtocolConfigurationBuilder.build(profile, platform: platform, identifiers: identifiers)
             let old = find(profile.id)
-            var desired = old ?? VPNManagerRecord(id: profile.id, configuration: configuration, name: profile.name)
-            desired.configuration = configuration; desired.name = profile.name; desired.isEnabled = true
+            // Installing never changes which configuration is enabled: iOS enables one VPN configuration at a time, across apps,
+            // and enabling another deselects the one that runs. An existing manager keeps its flag and a new one starts
+            // disabled; starting a tunnel or turning on on-demand is what enables one.
+            var desired = old ?? VPNManagerRecord(id: profile.id, configuration: configuration, name: profile.name, isEnabled: false)
+            desired.configuration = configuration; desired.name = profile.name
             desired.isOnDemandEnabled = old?.isOnDemandEnabled ?? false
             desired.profileRevision = Self.profileRevision(profile)
             try await write(desired)
@@ -163,7 +134,10 @@ public actor NEManagerClient: TunnelBackend {
         do {
             try await loadIfNeeded()
             guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
-            record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty; try await write(record)
+            record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
+            // On-demand only fires for the enabled configuration, so arming it enables this one.
+            record.isEnabled = record.isEnabled || record.isOnDemandEnabled
+            try await write(record)
         } catch { throw Self.map(error) }
     }
 
@@ -364,14 +338,6 @@ private extension NEManagerClient {
         await exchange.delivery.value
     }
 
-    static func isRunning(_ status: VPNStatus) -> Bool {
-        status == .connected || status == .reasserting
-    }
-
-    static func isCancellation(_ error: any Error) -> Bool {
-        error is CancellationError || (error as? TunnelError) == .cancelled
-    }
-
     func apply(_ desired: VPNManagerRecord, over old: VPNManagerRecord, operation: UInt64) async throws {
         if old.configuration.ios != desired.configuration.ios || old.configuration.enforceRoutes != desired.configuration.enforceRoutes {
             try await restart(desired, operation: operation)
@@ -451,6 +417,16 @@ private extension NEManagerClient {
         }
     }
 
+    /// Replaces the idle report of a tunnel that failed to start by one that says why. Dropped when anything newer
+    /// has happened to that manager meanwhile, so a later start or stop is never overwritten.
+    func reportStartFailure(_ id: UUID, reason: TunnelError, after sequence: UInt64) {
+        guard sequences[id] == sequence, statuses[id] == .disconnected, focus == id,
+              published?.manager == id, published?.status == .disconnected else { return }
+        var snapshot = Self.status(.disconnected, generation: generation)
+        snapshot.phase = .failed(reason, blockedByPolicy: false, needsSecrets: reason == .secretsUnavailable)
+        hub.publish(snapshot)
+    }
+
     func prime() async {
         guard records == nil || observer == nil else { return }
         await acquire()
@@ -475,6 +451,7 @@ private extension NEManagerClient {
         guard profileIDs[id] != nil, event.sequence > sequences[id, default: 0] else { return }
         sequences[id] = event.sequence
         guard statuses[id] != event.status else { return }
+        let previous = statuses[id]
         statuses[id] = event.status
         if let index = records?.firstIndex(where: { $0.id == id }) {
             records?[index].status = event.status
@@ -482,6 +459,15 @@ private extension NEManagerClient {
         // A tunnel that has gone down reads the saved profile when it next connects.
         if event.status == .disconnected || event.status == .invalid {
             unapplied[id] = nil
+        }
+        // A tunnel that never came up leaves its reason with the system, not in the status.
+        if previous == .connecting, event.status == .disconnected {
+            let system = system
+            Task { [weak self] in
+                if let reason = await system.lastDisconnectReason(id) {
+                    await self?.reportStartFailure(id, reason: reason, after: event.sequence)
+                }
+            }
         }
         if VPNManagerRecord.isLive(event.status) {
             let continuing = published.map { $0.manager == id && VPNManagerRecord.isLive($0.status) } ?? false
@@ -499,13 +485,6 @@ private extension NEManagerClient {
                 publish(event.status, for: id)
             }
         }
-    }
-
-    /// The manager reported at launch is the one furthest up, never simply the first listed.
-    static func preferred(_ records: [VPNManagerRecord]) -> VPNManagerRecord? {
-        let rank: [VPNStatus: Int] = [.connected: 0, .reasserting: 1, .connecting: 2, .disconnecting: 3]
-        return records.compactMap { record in rank[record.status].map { (rank: $0, record: record) } }
-            .min { ($0.rank, $0.record.id.uuidString) < ($1.rank, $1.record.id.uuidString) }?.record
     }
 
     func loadIfNeeded() async throws {
@@ -552,7 +531,8 @@ private extension NEManagerClient {
                 return
             } catch {
                 failedWrite = true; records = nil
-                guard attempt == 0 else { throw error }
+                // A refused permission prompt is final: a second save would only ask again.
+                guard attempt == 0, (error as? TunnelError) != .permissionDenied else { throw error }
                 // Never reuse a manager mutated by the failed save. The adapter replaces its objects on load.
                 try await reload()
             }
@@ -589,10 +569,6 @@ private extension NEManagerClient {
         } else {
             statisticsWaiters.removeFirst().resume()
         }
-    }
-
-    static func map(_ error: any Error) -> TunnelError {
-        (error as? TunnelError) ?? (error is CancellationError ? .cancelled : .backendUnavailable)
     }
 }
 

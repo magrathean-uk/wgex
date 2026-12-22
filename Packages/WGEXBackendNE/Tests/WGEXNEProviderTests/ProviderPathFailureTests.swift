@@ -64,7 +64,7 @@ private struct PathHarness {
     let profile: TunnelProfile
 
     init() throws {
-        system = FakeProviderSystem(clock: clock)
+        system = FakeProviderSystem(clock: clock, opening: nil)
         profile = try GoldenFixture.profile()
         let factory = factory
         let sink = sink
@@ -249,6 +249,8 @@ private struct ProviderPathFailureTests {
         let h = try PathHarness()
         try await h.start()
         await h.resolver.script(call: 2, .fail)
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 4))
+        await eventually { await h.engine.calls.contains(.bumpSockets(v4: 4, v6: 4)) }
         await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 7))
         await eventually { await h.engine.calls.contains(bump7) }
         await eventually { !h.log.isEmpty }
@@ -261,6 +263,8 @@ private struct ProviderPathFailureTests {
         let h = try PathHarness()
         try await h.start()
         await h.resolver.script(call: 2, .park)
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 4))
+        await eventually { await h.engine.calls.contains(.bumpSockets(v4: 4, v6: 4)) }
         await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 7))
         await eventually { await h.resolver.isParked(2) }
         await h.controller.stopTunnel(reason: 1)

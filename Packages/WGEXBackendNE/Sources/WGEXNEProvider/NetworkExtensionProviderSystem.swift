@@ -60,7 +60,7 @@ public final class NetworkExtensionProviderSystem: ProviderSystem {
     }
 
     public func cancel(_ error: TunnelError) {
-        provider?.cancelTunnelWithError(error)
+        provider?.cancelTunnelWithError(ProviderFailureError.nsError(for: error))
     }
 
     /// Engine timers stay alive; controller-owned statistics timers are cancelled separately.
@@ -75,6 +75,8 @@ public final class NetworkExtensionProviderSystem: ProviderSystem {
             continuation.yield(ProviderPath(
                 satisfied: path.status == .satisfied,
                 interfaceIndex: path.availableInterfaces.first.map { UInt32($0.index) },
+                supportsIPv4: path.supportsIPv4, supportsIPv6: path.supportsIPv6,
+                gateways: path.gateways.map { "\($0)" },
             ))
         }
         continuation.onTermination = { _ in monitor.cancel() }

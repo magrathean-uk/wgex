@@ -46,7 +46,8 @@ package enum ProviderLogText {
     package static let redactedRun = 40
 
     private static let failureNames: [TunnelError: String] = [
-        .anotherTunnelActive: "another tunnel is active", .revisionConflict: "revision conflict", .busy: "busy",
+        .anotherTunnelActive: "another tunnel is active", .anotherVPNActive: "another VPN is active",
+        .revisionConflict: "revision conflict", .busy: "busy",
         .secretsUnavailable: "secrets unavailable", .backendUnavailable: "backend unavailable",
         .serviceRecovering: "service recovering", .permissionDenied: "permission denied", .timedOut: "timed out",
         .cancelled: "cancelled",

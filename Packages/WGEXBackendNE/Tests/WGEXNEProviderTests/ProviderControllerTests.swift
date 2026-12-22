@@ -16,7 +16,7 @@ private struct Harness {
 
     init(delay: TimeInterval = 0, engineFailure: Bool = false) throws {
         clock = TestClock()
-        system = FakeProviderSystem(clock: clock, delay: delay)
+        system = FakeProviderSystem(clock: clock, delay: delay, opening: nil)
         resolver = FakeResolver()
         engine = try FakeEngine(configuration: EngineConfiguration(tun: .networkExtension(descriptor: 42)))
         if engineFailure {
@@ -164,7 +164,7 @@ private struct ProviderControllerTests {
         let h = try Harness()
         try await h.start()
         try await h.controller.pathChanged(ProviderPath(satisfied: false))
-        await eventually { h.clock.sleeperCount >= 2 }
+        await eventually { h.clock.sleeperCount >= 1 }
         h.clock.advance(30)
         #expect(await !h.system.quiesced)
         await eventually { h.clock.sleeperCount >= 1 }
@@ -192,32 +192,29 @@ private struct ProviderControllerTests {
     }
 
     @Test
-    func `statistics on request and thirty second tick and subscribed timer only while armed`() async throws {
+    func `an idle tunnel runs no timer and the subscribed timer runs only while armed`() async throws {
         let h = try Harness()
         try await h.start()
+        #expect(h.clock.sleeperCount == 0)
         _ = try await h.controller.statistics()
         #expect(await h.engine.calls.filter { $0 == .statistics }.count == 1)
-        await eventually { h.clock.sleeperCount == 1 }
-        h.clock.advance(30)
-        await eventually { await h.controller.statisticsTicks == 1 }
         let subscribe = try ProviderCodec.encode(ProviderMessage.subscribeStats(interval: 2))
         let reply = try #require(await h.controller.handle(subscribe))
         #expect(try ProviderCodec.decode(ProviderReply.self, from: reply) == .ok)
-        await eventually { h.clock.sleeperCount == 2 }
+        await eventually { h.clock.sleeperCount == 1 }
         h.clock.advance(2)
         await eventually { await h.controller.subscriptionSample() != nil }
         _ = try await h.controller.handle(ProviderCodec.encode(ProviderMessage.unsubscribeStats))
-        await eventually { h.clock.sleeperCount == 1 }
+        await eventually { h.clock.sleeperCount == 0 }
         #expect(await h.controller.subscriptionSample() == nil)
         await h.controller.stopTunnel(reason: 1)
-        await eventually { h.clock.sleeperCount == 0 }
     }
 
     @Test
     func `twenty start stop cycles release timers and engine streams`() async throws {
         let clock = TestClock()
         let profile = try GoldenFixture.profile()
-        let system = FakeProviderSystem(clock: clock)
+        let system = FakeProviderSystem(clock: clock, opening: nil)
         let factory = RecordingEngineFactory()
         let controller = ProviderController(
             system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: FakeResolver(),

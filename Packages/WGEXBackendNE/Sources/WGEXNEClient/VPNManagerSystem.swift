@@ -4,6 +4,7 @@
 // 229ac31b37b5fbde2961e7f87df8181abd7fd46f, Apache-2.0
 // Copyright Firezone, Inc. Licensed under Apache-2.0; see Vendor/firezone/NOTICE and LICENSE.
 import Foundation
+import WGEXCore
 
 public enum VPNStatus: String, Codable, Sendable, CaseIterable {
     case invalid, disconnected, connecting, connected, reasserting, disconnecting
@@ -61,6 +62,15 @@ public protocol VPNManagerSystem: Sendable {
     func startConfirmed(_ id: UUID, revision: String?) async throws
     func statusEvents() async -> AsyncStream<VPNStatusEvent>
     func sendProviderMessage(_ id: UUID, data: Data) async throws -> Data
+    /// Why the manager's last connection ended, as a category; nil when it ended without an error (a stop) or the system
+    /// cannot say. Never carries text from the error.
+    func lastDisconnectReason(_ id: UUID) async -> TunnelError?
+}
+
+public extension VPNManagerSystem {
+    func lastDisconnectReason(_: UUID) async -> TunnelError? {
+        nil
+    }
 }
 
 /// How a restart's confirmation reads each status of the restarted manager from its start request on. Connected
