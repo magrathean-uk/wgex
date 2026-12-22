@@ -90,10 +90,8 @@ internal extension AppModel {
         if requestedProfileID == profile.id {
             requestedProfileID = nil
         }
-        needsReinstall.remove(profile.id)
-        if protectionRestartID == profile.id {
-            protectionRestartID = nil
-        }
+        applied.forget(profile.id)
+        keysMissing.remove(profile.id)
         if applyingProfileID == profile.id {
             endApply(message: IOSEditFeedback.interrupted(profile.name))
         }

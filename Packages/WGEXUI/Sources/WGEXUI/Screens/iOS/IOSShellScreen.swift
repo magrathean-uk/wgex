@@ -336,7 +336,18 @@
 
         /// The name, truncated in the middle so both ends of a long name stay visible, with the state word kept whole
         /// beside it; at accessibility text sizes the name takes up to three lines with the word under it.
-        @ViewBuilder private func tunnelLabel(_ profile: TunnelProfile) -> some View {
+        /// A tunnel whose private key is not in the Keychain says so under its name; it cannot be started (see `IOSAppState`).
+        private func tunnelLabel(_ profile: TunnelProfile) -> some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                tunnelLine(profile)
+                if model.keyIsMissing(profile.id) {
+                    Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        .accessibilityIdentifier("wgex.tunnel.keyMissing.\(profile.id.uuidString)")
+                }
+            }
+        }
+
+        @ViewBuilder private func tunnelLine(_ profile: TunnelProfile) -> some View {
             let word = IOSTunnelPagePresentation.listWord(
                 profileID: profile.id, status: model.status,
                 activeProfileID: model.activeProfileID, userInitiated: model.userInitiated,

@@ -21,6 +21,13 @@ public nonisolated extension PlatformStrings {
     static let lockedTitle = "Locked"
     static let lockedBody = "Your tunnels cannot be read while this device is locked. Unlock it to continue. Nothing was changed."
 
+    /// A listed tunnel whose private-key item is not in the Keychain.
+    static let keyMissing = "Key missing. Import the file again."
+
+    /// A device build without the app group: nothing can be stored, so nothing is offered.
+    static let storageUnavailableTitle = "This build cannot store tunnels."
+    static let storageUnavailableBody = "WGEX cannot open its shared storage, so it cannot keep tunnels or keys. Install a build signed for this app: from TestFlight or the App Store, or from Xcode with your own team."
+
     /// A review queued while the reader was busy elsewhere.
     static let pendingReviewTitle = "A configuration is waiting"
 
@@ -39,6 +46,7 @@ public nonisolated extension PlatformStrings {
     static let onboardingCatalogue: [String] = [
         warningWhatChanges, warningWhatCanGoWrong, warningHowToRecover, installNoticeTitle, installNoticeBody,
         installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
+        storageUnavailableTitle, storageUnavailableBody, keyMissing,
         pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,

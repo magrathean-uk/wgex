@@ -68,10 +68,17 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var editGate: EditGate?
     /// Edits whose wait ended before their save returned, by apply token. `isBusy` stays set until the save itself returns.
     @ObservationIgnored internal var abandonedEdits: Set<Int> = []
-    /// The running tunnel whose saved protection change still needs a restart to reach the system's VPN settings.
-    internal var protectionRestartID: UUID?
-    /// Tunnels whose stored profile must be installed again before they next start from this app.
-    @ObservationIgnored internal var needsReinstall: Set<UUID> = []
+    /// When each tunnel's protection was last changed and which connection each running tunnel is on, so a running session
+    /// that started before a saved change is told apart from one that has it (AppModel+Protection.swift).
+    internal let applied = ProtectionApplyState()
+    /// True on a device build that cannot open the app group: nothing is read or written, and a blocking page is shown.
+    internal let storageUnavailable: Bool
+    /// Listed tunnels whose private-key item is not in the Keychain; they cannot be started (AppModel+KeyCleanup.swift).
+    internal var keysMissing: Set<UUID> = []
+    /// Deletes every WGEX Keychain item; nil where there is no Keychain (fake backend, simulator).
+    @ObservationIgnored internal let wipeKeychain: (@Sendable () async throws -> Void)?
+    /// Tells the first launch after an install; tests substitute it.
+    @ObservationIgnored internal var launchMarker = LaunchMarker.system
     /// An edit's safety deadline reports an unconfirmed outcome. Tests shorten it.
     @ObservationIgnored internal var applyDeadline: Duration = .seconds(45)
     /// Hands a saved profile to the backend; tests substitute a delayed installer.
@@ -170,11 +177,15 @@ internal final class AppModel: IOSAppState {
             automaticFailover: automaticFailover,
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
+            protectionChangedAt: applied.changedAt.isEmpty ? nil : applied.changedAt,
         )
     }
 
     internal init(composition: IOSAppComposition) {
         usesFakeBackend = composition.usesFakeBackend
+        storageUnavailable = composition.storageUnavailable
+        wipeKeychain = composition.wipeKeychain
+        applied.access = composition.savedConfiguration
         vpnUnavailableOnSimulator = composition.vpnUnavailableOnSimulator
         secretComposition = composition.secretComposition
         appearanceOverride = composition.appearanceOverride
@@ -206,7 +217,7 @@ internal final class AppModel: IOSAppState {
 
     /// Called by the root's structured task; cancellation ends the status subscription.
     internal func run() async {
-        guard !started else { return }
+        guard !started, !storageUnavailable else { return }
         started = true
         logLifecycle(.started)
         defer { started = false; logLifecycle(.stopped) }
@@ -228,6 +239,7 @@ internal final class AppModel: IOSAppState {
                 onboardingComplete = preferences.onboardingComplete
                 migration = preferences.migration
                 watch.firstTunnelOffer = preferences.firstTunnelOffer
+                applied.changedAt = preferences.protectionChangedAt ?? [:]
                 // A run that was left for later, or interrupted, comes back at the step it was on.
                 if migration?.resumesOnLaunch == true { onboardingComplete = false }
                 protection = preferences.protection
@@ -247,6 +259,9 @@ internal final class AppModel: IOSAppState {
             }
             await retryOnDemandActivations()
             restorationPending = false
+            // A configuration that no longer matches its saved profile is written back now, restarting nothing, so a start
+            // by anyone (Settings, Control Centre, connect on demand, a restart of the phone) reads what the person saved.
+            await reconcileInstalledConfigurations()
             #if DEBUG || WGEX_LAB_BUILD
                 if let scenario {
                     prepareFixture()
@@ -265,35 +280,6 @@ internal final class AppModel: IOSAppState {
 
     internal static let profilesUnavailableMessage = "Profiles are locked or unavailable. Unlock the device and try again; nothing was changed."
     internal static let cleanupPendingMessage = "Some earlier changes could not be finished. They are kept and retried on the next launch."
-
-    /// The profile list, only after interrupted saves and deletions are resolved. False when it cannot be trusted.
-    private func restoreProfiles() async -> Bool {
-        guard let repository = profileRepository else {
-            // The fake backend's in-memory identity store keeps the unjournalled shared path.
-            do { profiles = try await store.list(); profilesUnavailable = nil; return true }
-            catch {
-                profilesUnavailable = .profilesUnreadable
-                operationMessage = Self.profilesUnavailableMessage
-                return false
-            }
-        }
-        switch await repository.restore(manager: profileManager) {
-        case let .ready(listed, unreadable, pending):
-            profiles = listed
-            profilesUnavailable = nil
-            pendingCleanup = pending
-            if !pending.isEmpty || !unreadable.isEmpty {
-                operationMessage = Self.cleanupPendingMessage
-            } else if operationMessage == Self.profilesUnavailableMessage {
-                operationMessage = nil
-            }
-            return true
-        case let .unavailable(reason):
-            profilesUnavailable = reason
-            operationMessage = Self.profilesUnavailableMessage
-            return false
-        }
-    }
 
     /// The backend side of a journalled transaction: the profile's NETunnelProviderManager. Keys are never purged here.
     internal var profileManager: MobileProfileRepository.Manager {
@@ -332,18 +318,51 @@ internal final class AppModel: IOSAppState {
 }
 
 internal extension AppModel {
+    /// The profile list, only after interrupted saves and deletions are resolved. False when it cannot be trusted.
+    private func restoreProfiles() async -> Bool {
+        guard let repository = profileRepository else {
+            // The fake backend's in-memory identity store keeps the unjournalled shared path.
+            do { profiles = try await store.list(); profilesUnavailable = nil; return true }
+            catch {
+                profilesUnavailable = .profilesUnreadable
+                operationMessage = Self.profilesUnavailableMessage
+                return false
+            }
+        }
+        switch await repository.restore(manager: profileManager) {
+        case let .ready(listed, unreadable, pending, keyMissing):
+            keysMissing = Set(keyMissing)
+            profiles = listed
+            profilesUnavailable = nil
+            await removeLeftoverKeysOnFirstLaunch()
+            pendingCleanup = pending
+            if !pending.isEmpty || !unreadable.isEmpty {
+                operationMessage = Self.cleanupPendingMessage
+            } else if operationMessage == Self.profilesUnavailableMessage {
+                operationMessage = nil
+            }
+            return true
+        case let .unavailable(reason):
+            profilesUnavailable = reason
+            operationMessage = Self.profilesUnavailableMessage
+            return false
+        }
+    }
+
     /// The list follows the system: a tunnel started or stopped in Settings > VPN or by on-demand names its profile here.
     func receive(_ update: TunnelStatus) {
         if update.phase != status.phase {
             logPhase(update.phase)
         }
-        // An idle or failed phase already names no tunnel; the last request is kept, as a late idle from the tunnel
-        // stopped for a switch can arrive after the next start was asked for.
         // A tunnel that went down before it came up says why, once, as the failed report arrives.
         if case let .failed(reason, _, _) = update.phase, status.phase != update.phase {
             operationMessage = IOSFailureCopy.startFailure(reason)
         }
+        // An idle or failed phase already names no tunnel; the last request is kept, as a late idle from the tunnel
+        // stopped for a switch can arrive after the next start was asked for.
+        let previous = status.phase
         status = update
+        noteSession(previous: previous, update: update)
         trackApply(update)
         observeImportOutcome(update)
         if let id = update.activeProfileID, id != selectedProfileID, profiles.contains(where: { $0.id == id }) {
@@ -415,6 +434,10 @@ internal extension AppModel {
             operationMessage = backendMessage
             return
         }
+        if on, keysMissing.contains(id) {
+            operationMessage = PlatformStrings.keyMissing
+            return
+        }
         isBusy = true
         defer { isBusy = false }
         if on {
@@ -440,6 +463,8 @@ internal extension AppModel {
 
     /// Stops a different running tunnel, then starts `id` and nothing else. The caller owns `isBusy`.
     func startTunnel(_ id: UUID, using backend: any TunnelBackend) async -> StartResult {
+        // A tunnel whose key item is gone cannot start; nothing is stopped for it.
+        if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false) }
         var stopped = false
         if let running = activeProfileID, running != id {
             manualStopRequested = true
@@ -453,15 +478,10 @@ internal extension AppModel {
         manualStopRequested = false
         requestedProfileID = id
         do {
-            // A protection change saved while this tunnel ran reaches the system's VPN settings only by installing again.
-            if needsReinstall.contains(id), let profile = profiles.first(where: { $0.id == id }) {
-                try await installProfile(profile)
-                needsReinstall.remove(id)
-                if protectionRestartID == id {
-                    protectionRestartID = nil
-                }
-            }
+            // The saved configuration is always already in the system (saveProtection and the launch check write it), so a
+            // start from here reads the same settings as one from Settings or connect on demand.
             try await backend.start(id, transport: nil)
+            applied.changedAt[id] = nil
             return .started
         } catch { return .failed(stoppedPrevious: stopped, stopFailed: false) }
     }

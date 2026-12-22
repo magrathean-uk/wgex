@@ -191,7 +191,7 @@ private func isReady(
     _ restoration: MobileProfileRepository
         .Restoration,
 ) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
-    if case let .ready(profiles, _, pending) = restoration { return (profiles, pending) }
+    if case let .ready(profiles, _, pending, _) = restoration { return (profiles, pending) }
     return nil
 }
 

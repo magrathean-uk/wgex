@@ -83,11 +83,31 @@ This is part of the first run, so do it now, on a fresh install. If you are not 
 2. In WGEX at "Bring your WireGuard tunnels" tap Choose Files and pick that zip. iOS asks to add a VPN: read "iOS will ask to add a VPN", tap Continue and approve with Face ID, Touch ID or your passcode.
 3. Look for "N tunnels added." and the names under "Added to WGEX". Tap Continue.
 4. At "Turn off WireGuard": in the WireGuard app turn off each tunnel and its On-Demand, then switch on "I turned off every tunnel in the WireGuard app" and "I turned off On-Demand for each tunnel". If a hint says a VPN may be on, wait and tap Check Again. Continue.
-5. At "Block traffic if the tunnel drops" leave "Kill switch" off for now (step C9 covers it), or switch it on and read the local-network warning. Continue through the remaining first-run steps to "Finish setup".
+5. At "Block traffic if the tunnel drops" leave "Kill switch" off for now (steps C9 and C12 cover it), or switch it on and read the local-network warning. Continue through the remaining first-run steps to "Finish setup".
 6. Activate an imported tunnel. Look for the alert "WGEX is connected" and its three numbered steps back to WireGuard; tap OK.
 7. Then follow the steps back: turn off the WGEX tunnel, open the WireGuard app and turn its tunnel on. The WGEX tunnel must show Inactive and WireGuard must be the active VPN.
 
 Look for: tunnels are only added, nothing connects before you ask, WGEX never claims to see or control the other VPN, "Finish Later" leaves a "Setup is not finished" notice with "Finish setting up", and delete the exported zip from Files when done (it holds keys).
+
+#### A4. Migration with WireGuard still connected
+
+**Needs:** official-wireguard-app
+
+1. Delete WGEX (E3) and reinstall it, or use a device that has not run the migration. In the official WireGuard app turn on one tunnel and leave it connected.
+2. In WGEX start the guided migration and import the exported zip (A3 step 2). Approve the iOS prompt.
+3. At the moment WGEX saves ("N tunnels added."), watch the official WireGuard app and Settings > VPN. Do this before you reach "Turn off WireGuard".
+
+Look for: record whether the official WireGuard VPN drops (disconnects, or Settings > VPN selects another configuration) when WGEX saves its tunnels, and which configuration Settings > VPN shows as selected afterwards. Saving a tunnel must not turn off or replace the other VPN, and must not turn a WGEX tunnel on.
+
+#### A5. Self-test after relaunch
+
+**Needs:** official-wireguard-app, wireguard-server
+
+1. With a migrated tunnel whose first-connect test has not passed, connect it in WGEX. While "Testing the connection" shows, swipe WGEX away and reopen it within 10 seconds.
+2. Separately, on a fresh migration, turn the migrated tunnel on from Settings > VPN first (do not open WGEX), wait half a minute, then open WGEX.
+3. Let the test finish in each case.
+
+Look for: the test passes on a working tunnel in both cases and no "no handshake" failure appears; the working tunnel is never disconnected by the test. If a test fails, record whether the tunnel really had no handshake (Latest handshake on the tunnel page) and whether WGEX switched it off.
 
 ### Part B. Getting tunnels in
 
@@ -181,6 +201,27 @@ Look for: the notes appear before you confirm, the file saves, and it re-imports
 
 Look for: the code appears only after the confirmation, the second device opens the review with the same tunnel, and the code is gone when the app leaves the foreground or you tap Done.
 
+#### B10. Import while connected
+
+**Needs:** wireguard-server
+
+1. With tunnel A Active and on-demand set to Wi-Fi (C5), add a second `.conf` with plain Add (not Add and Activate), as in B1.
+2. Then edit another idle tunnel's DNS and save.
+3. Look at Settings > VPN after each of the two changes.
+4. Toggle Wi-Fi off and on in Control Center.
+
+Look for: tunnel A stays Active through both changes and does not reconnect; record which configuration Settings > VPN shows as selected after each change (it should stay A's); and record whether A's Connect On Demand still fires after toggling Wi-Fi.
+
+#### B11. AllowedIPs with host bits
+
+**Needs:** wireguard-server
+
+1. Make a `.conf` whose peer has `AllowedIPs = <the server's own tunnel address>/24` (host bits set, for example the server's address with a /24), and import it (B1).
+2. Connect and wait for Active.
+3. Reach a second address in that subnet, and the server's tunnel address, from Safari or a ping app.
+
+Look for: the tunnel connects with a handshake and reaches the subnet. Record whether the review showed the entry as written or normalised, and whether the page's routes list the network.
+
 ### Part C. Running a tunnel
 
 #### C1. Start, traffic and handshake
@@ -264,14 +305,14 @@ Look for: the status word leaves Active honestly while the network is gone and r
 
 **Needs:** wireguard-server, second-device
 
-1. Import the full-tunnel config. Settings group > Protection > switch on "Force all traffic"; read the warning ("What changes", "What can go wrong", "How to recover") and confirm.
-2. Tap "Restart now" if the page says "Saved. The change to … applies after it restarts."
+1. Import the full-tunnel config. Settings group > Protection > switch on "Force all traffic"; read the warning ("What changes", "What can go wrong", "How to recover") and confirm, then Save.
+2. With the tunnel already Active, the page must not show the switch as simply on: it says "On after the tunnel restarts" and offers "Restart now". Tap "Restart now". (Step C12 does the same without "Restart now"; this step is the one that uses it.)
 3. With the tunnel Active, load a page in Safari.
-4. Switch "Allow local network" on and reach the second device on your local network; then switch it off and try again.
+4. With "Force all traffic" on, try to reach the second device on your local network, and look at the "Allow local network" switch.
 5. Make the server unreachable (stop wg0 on the lab peer) and try Safari again, then restore it.
 6. Turn the tunnel off in WGEX and try Safari.
 
-Look for: traffic goes through the tunnel; with "Allow local network" off the second device is unreachable, with it on it is reachable; while the server is unreachable Safari fails rather than loading outside the tunnel; after the tunnel is turned off ordinary connectivity returns.
+Look for: traffic goes through the tunnel; with "Force all traffic" on, the second device on the local network is unreachable and the "Allow local network" switch is off and disabled (it cannot be turned on while Force all traffic is on); while the server is unreachable Safari fails rather than loading outside the tunnel; after the tunnel is turned off ordinary connectivity returns.
 
 #### C10. Extension termination and restart
 
@@ -291,6 +332,134 @@ Look for: with on-demand on, iOS restarts the tunnel and WGEX returns to Active;
 2. Open WGEX before and after the first unlock if you can.
 
 Look for: with on-demand off the tunnel is Inactive and connectivity is normal; with on-demand on it comes back by itself; WGEX never shows a stale Active.
+
+#### C12. Kill switch without Restart now
+
+**Needs:** wireguard-server, second-device
+
+1. Import the full-tunnel config, connect it and wait for Active. Do not tap "Restart now" at any point in this step. Turn on "Force all traffic" in Protection, confirm and Save. The page must say "On after the tunnel restarts".
+2. Force-quit WGEX from the app switcher. In Settings > VPN turn the WGEX configuration off, then on again.
+3. Without opening WGEX, try to reach the second device on your local network, and load a page in Safari. Then open WGEX and read the Protection page and the tunnel page.
+4. Repeat from a fresh connection: turn Force all traffic off, Save and restart; connect, turn Force all traffic on while connected, Save, then turn the tunnel off and on from Control Center instead of Settings.
+5. Repeat the first part through the migration's kill switch (A3 step 5) or the first-tunnel offer: leave the kill switch on, let it apply after the first connection and watch the status line "Turning on the kill switch…".
+
+Look for: after the restart from Settings or Control Center the second device is unreachable (the system flag is in force), Safari loads through the tunnel, and WGEX shows Force all traffic on without the "after the tunnel restarts" note. In the migration or offer case WGEX restarts the tunnel itself, shows "Turning on the kill switch…" and then Active, and nothing needs tapping. If the restart fails WGEX says the kill switch will be on the next time it connects.
+
+#### C13. First seconds after connect
+
+**Needs:** wireguard-server
+
+1. Turn the tunnel on and watch the status word and Settings > VPN for 30 seconds, as in C1.
+2. Repeat with PersistentKeepalive removed from the tunnel (edit, save, restart).
+
+Look for: the status goes Connecting then Active and stays there; record any flip from Active to Reasserting or "Reconnecting" in the first 30 seconds, and the time to the first handshake, with and without keepalive.
+
+#### C14. iPad one window
+
+**Needs:** wireguard-server
+
+1. On an iPad (answer "not available" on an iPhone), try to open a second WGEX window: Stage Manager, Split View or the app switcher's "Show All Windows".
+2. With the tunnel Active, turn it off and on from Control Center and watch WGEX.
+3. Start the first-connect test of a migrated tunnel (A5) and look for how many progress rows show.
+
+Look for: WGEX offers no second window; the one window follows Control Center and Settings both ways; at most one self-test progress row appears.
+
+#### C15. Profile without DNS
+
+**Needs:** wireguard-server, cellular-sim
+
+1. Import a `.conf` with no `DNS =` line (B1). Connect it on home Wi-Fi with the kill switch off, and open a page by name in Safari.
+2. Repeat on cellular (Wi-Fi off).
+3. Turn Force all traffic on (restart the tunnel) and repeat both.
+
+Look for: record in each of the four cases whether Safari resolves names. With the kill switch on, home Wi-Fi often hands out a LAN resolver; record whether names stop resolving, because queries to a LAN resolver are forced into the tunnel where the server cannot reach it.
+
+#### C16. Provider failure with the kill switch on
+
+**Needs:** wireguard-server
+
+1. Turn Force all traffic on, restart (C12) and turn on-demand off. With the tunnel Active, edit the endpoint to a host name that does not resolve and save, so the in-place reload fails.
+2. Load a page in Safari and read the tunnel page.
+
+Look for: record whether traffic is blocked or flows, what WGEX shows (never Active) and whether a reason for the failure is given. Restore the endpoint afterwards.
+
+#### C17. App update over a running tunnel
+
+**Needs:** wireguard-server, debug-launch
+
+1. With the tunnel Active, run `just device install <device>` again from the Mac. Do this four times: kill switch off and on, each with on-demand off and on.
+2. During each install keep a page loading in Safari; afterwards open WGEX.
+
+Look for: record in each case whether the tunnel comes back by itself and how long it took, and whether traffic was blocked or leaked meanwhile (with the kill switch on it must be blocked, not leaked). WGEX never shows Active while Settings shows Not Connected.
+
+#### C18. Host-name endpoint and IPv6-only network
+
+**Needs:** wireguard-server
+
+1. Use `Endpoint = name:port` with a host name for the lab peer and connect (C1).
+2. If you can, join an IPv6-only NAT64 Wi-Fi (the Mac's Internet Sharing with NAT64 makes one) and connect there.
+3. While Active, switch directly between two Wi-Fi networks.
+
+Look for: the tunnel connects by host name; record whether it connects on the IPv6-only network and whether it recovers by itself after switching networks. Answer "not available" for the parts you cannot set up and say which.
+
+#### C19. Local Network privacy
+
+**Needs:** wireguard-server, second-device
+
+1. With the lab peer on your local network, open Settings > Privacy & Security > Local Network and check that WGEX is listed.
+2. Turn it off for WGEX, disconnect and reconnect the tunnel.
+3. Run the first-connect test of a migrated tunnel (A5) if one is available, with the tunnel's DNS server on the local network.
+
+Look for: record whether the handshake still works with the permission off, and whether the test's DNS probe to a tunnel DNS server prompts for access or fails. Turn the permission back on afterwards.
+
+#### C20. Before first unlock with kill switch and on-demand
+
+**Needs:** wireguard-server
+
+1. Turn Force all traffic on and on-demand on (any interface) for the tunnel and restart it. Restart the device and do not unlock it.
+2. Wait 2 minutes on the lock screen. If you can, call the device and send it a push message.
+3. Unlock and time how long until the tunnel is Active.
+
+Look for: record whether traffic was blocked while locked, whether the call and the push arrived, and the seconds from unlock to Active.
+
+#### C21. Always-on lockdown
+
+**Needs:** wireguard-server
+
+1. If the tunnel's editor offers Always-on lockdown on this device, turn it on and Save, then restart the tunnel. Otherwise answer "not available".
+2. With the tunnel Active, switch the WGEX configuration off in Settings > VPN.
+3. Look at Connect On Demand for it in Settings, load a page in Safari and open WGEX.
+
+Look for: record whether iOS turns Connect On Demand off, whether traffic flows, and whether WGEX still claims lockdown or protection.
+
+#### C22. Allow local network off without Force all traffic
+
+**Needs:** wireguard-server, second-device
+
+1. Import the full-tunnel config. With Force all traffic off, turn "Allow local network" off, Save and restart the tunnel.
+2. Try to reach the second device on your local network. Then turn the switch on, Save, restart and try again.
+
+Look for: record whether the second device becomes unreachable with the switch off. iOS may ignore the setting unless Force all traffic is on; if it does, the page's wording must not promise a block.
+
+#### C23. System default DNS on a full tunnel
+
+**Needs:** wireguard-server
+
+1. On a full tunnel (`AllowedIPs = 0.0.0.0/0, ::/0`) open Protection > DNS and choose System default, Save and restart the tunnel.
+2. Open a DNS-leak test page you trust in Safari and read which resolver answers.
+3. Repeat with the tunnel's own DNS.
+
+Look for: record whether the tunnel's resolver or the network's resolver answers under System default, and that the page's warning ("System DNS …") says so.
+
+#### C24. Extension memory
+
+**Needs:** wireguard-server, debug-launch
+
+1. In Xcode choose Debug > Attach to Process by PID or Name and attach to WGEXTunnel while the tunnel is Active.
+2. Watch the memory gauge during the C1 traffic and during a large download.
+3. Repeat with a configuration that has a few thousand AllowedIPs entries.
+
+Look for: record the peak memory in each case against the extension's limit of roughly 50 MB, and whether the tunnel ever stops by itself.
 
 ### Part D. Interrupted saves and a locked store
 
@@ -344,7 +513,7 @@ Look for: one tunnel with the last values that were saved, one VPN configuration
 2. At the iOS prompt to add a VPN configuration tap Don't Allow.
 3. Quit and reopen WGEX twice.
 
-Look for: the app says the tunnel was not saved; no tunnel is listed and Settings > VPN has no WGEX configuration; importing the same file again afterwards works and the tunnel is saved once.
+Look for: the app says the tunnel was not saved; no tunnel is listed and Settings > VPN has no WGEX configuration; importing the same file again afterwards works and the tunnel is saved once. Note how many times iOS asked for the permission (it should be once for the one save) and the exact message WGEX showed after you refused; the message should say that the permission was refused, not only that the save failed.
 
 #### D6. Failed install
 
@@ -408,3 +577,30 @@ Look for: the tunnel is deactivated, then gone from the list; its VPN configurat
 3. Delete your scratch folder of `.conf`, `.zip` and QR images, the exported zip and the saved log in Files, and remove the throwaway client from the lab peer.
 
 Look for: no WGEX VPN configuration remains in Settings, the VPN indicator is gone, ordinary connectivity works and no tunnel keeps running. To repeat the sitting, reinstall with `just device install`.
+
+#### E4. Log flood
+
+**Needs:** wireguard-server
+
+1. With a full tunnel Active and Safari reloading a page, turn on Airplane Mode for 2 minutes, then off.
+2. Export the log (E1).
+
+Look for: count the "Failed to send" lines (a few, not thousands) and check that lines from before the outage are still in the file.
+
+#### E5. Reinstall leaves nothing behind
+
+**Needs:** none
+
+1. With tunnels saved, delete the app (E3) and install it again with `just device install <device>`.
+2. Open WGEX.
+
+Look for: the welcome pages and an empty list (no tunnel from before), and no VPN configuration in Settings. iOS keeps Keychain items when an app is deleted; WGEX removes its own leftover items on the first launch after an install, and only when it finds no tunnel of its own.
+
+#### E6. Tunnels restored to another device
+
+**Needs:** second-device
+
+1. Restore a backup of the device that holds WGEX tunnels onto a second device (or restore this one to a new device). Answer "not available" if you cannot.
+2. Open WGEX on the restored device and look at the tunnel list and each tunnel's page.
+
+Look for: a tunnel whose key was not carried over is listed as "Key missing. Import the file again." and cannot be switched on; it never connects, and importing its file again repairs it.

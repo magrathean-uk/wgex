@@ -234,14 +234,30 @@ private struct IOSMigrationTests {
     @Test func `The connection start follows the tunnel that is on`() {
         var watch = IOSMigrationConnectionStart()
         #expect(watch.start(for: first) == nil)
+        let window = IOSMigrationConnectionStart.unknownStartWindow, slack = IOSMigrationConnectionStart.connectedDateSlack
+        // Connect time unknown: a handshake from the last three minutes counts.
         watch.observe(on: first, now: t0)
         watch.observe(on: first, now: t0 + 50)
-        #expect(watch.start(for: first) == t0 && watch.start(for: second) == nil && watch.start(for: nil) == nil)
-        watch.observe(on: second, now: t0 + 60)
-        #expect(watch.start(for: second) == t0 + 60 && watch.start(for: first) == nil)
+        #expect(watch.start(for: first) == t0 - window && watch.start(for: second) == nil && watch.start(for: nil) == nil)
+        // The system's connected date, once known, replaces the fallback.
+        watch.observe(on: first, now: t0 + 60, connectedAt: t0 - 40)
+        #expect(watch.start(for: first) == t0 - 40 - slack)
+        watch.observe(on: second, now: t0 + 60, connectedAt: t0 + 55)
+        #expect(watch.start(for: second) == t0 + 55 - slack && watch.start(for: first) == nil)
         watch.observe(on: nil, now: t0 + 70)
+        #expect(watch.start(for: second) == nil)
         watch.observe(on: second, now: t0 + 80)
-        #expect(watch.start(for: second) == t0 + 80)
+        #expect(watch.start(for: second) == t0 + 80 - window)
+    }
+
+    @Test func `A tunnel already up when the app opens is judged by its own connect time`() {
+        // Started from Settings while WGEX was away: its handshake came before the app first saw it.
+        var watch = IOSMigrationConnectionStart()
+        let connected = t0 - 30, handshake = t0 - 28
+        watch.observe(on: first, now: t0, connectedAt: connected)
+        #expect(handshake > (watch.start(for: first) ?? .distantFuture))
+        // A handshake of an earlier connection of the same tunnel does not count.
+        #expect(!(t0 - 200 > (watch.start(for: first) ?? .distantFuture)))
     }
 
     @Test func `The kill switch step says it is saved after the first connection`() {

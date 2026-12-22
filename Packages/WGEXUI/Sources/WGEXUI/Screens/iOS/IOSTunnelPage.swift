@@ -85,6 +85,7 @@
                 device: UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone,
                 now: Date(),
                 report: model.reportState,
+                restartPending: model.protectionRestartID == profileID,
             )
             return Form {
                 statusSection(page.status, profile: profile)
@@ -132,8 +133,12 @@
                         }
                     }
                 }
-                .disabled(model.isBusy || model.applyingProfileID == profileID)
+                .disabled(model.isBusy || model.applyingProfileID == profileID || model.keyIsMissing(profileID))
                 .accessibilityIdentifier("wgex.tunnel.switch")
+                if model.keyIsMissing(profileID) {
+                    Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        .accessibilityIdentifier("wgex.tunnel.keyMissing")
+                }
                 if model.applyingProfileID == profileID {
                     HStack(spacing: IOSDesign.Space.medium) {
                         ProgressView()

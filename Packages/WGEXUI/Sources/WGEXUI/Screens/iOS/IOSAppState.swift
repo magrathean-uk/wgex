@@ -95,6 +95,19 @@
         func dismissImportOutcome()
         /// Saves one tunnel's protection policy, whichever tunnel is selected or running. False when it was not saved.
         func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
+        /// Saves the kill switch for a tunnel that has just proved itself, and when that tunnel is up restarts it (stop, start,
+        /// wait until it is up again) so the saved setting is really in force. False when it was not saved. A restart that
+        /// fails leaves the tunnel as the failure handling defines and tells the person the kill switch is on at the next connect.
+        func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
+        /// True while `armKillSwitch` restarts the tunnel; the shell shows "Turning on the kill switch…".
+        var killSwitchRestarting: Bool { get }
+        /// When the system says this tunnel's current connection began; nil when unknown or not connected.
+        func connectedDate(of id: UUID) async -> Date?
+        /// True when this tunnel's private key is not in the Keychain (a backup restored to another device): it is listed as
+        /// needing its file again and cannot be started.
+        func keyIsMissing(_ id: UUID) -> Bool
+        /// True on a device build that cannot open the app group: nothing is read or written and a blocking page is shown.
+        var storageUnavailable: Bool { get }
         /// True until the stored tunnels and preferences have been read once; a returning user sees a loading state, not setup.
         var restorationPending: Bool { get }
         /// True while the stored tunnels cannot be read (device locked, store denied). The list is then unknown, not empty,
@@ -125,6 +138,11 @@
         }
 
         var restorationPending: Bool { false }
+        var storageUnavailable: Bool { false }
+        func keyIsMissing(_: UUID) -> Bool { false }
+        var killSwitchRestarting: Bool { false }
+        func connectedDate(of _: UUID) async -> Date? { nil }
+        func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }
         var acknowledgements: String? { nil }
         var firstTunnelOffer: IOSFirstTunnelOffer? {

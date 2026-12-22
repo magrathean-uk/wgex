@@ -344,6 +344,21 @@
         }
     }
 
+    /// A device build that cannot open the app group: a dead end by design, never a fallback to temporary storage.
+    internal struct IOSStorageUnavailableView: View {
+        internal var body: some View {
+            ContentUnavailableView {
+                Label(PlatformStrings.storageUnavailableTitle, systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(PlatformStrings.storageUnavailableBody)
+            }
+            .padding(IOSDesign.Space.page)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(IOSDesign.pageBackground)
+            .accessibilityIdentifier("wgex.storageUnavailable")
+        }
+    }
+
     /// The stored tunnels cannot be read yet. The app retries when protected data becomes available.
     internal struct IOSLockedView: View {
         internal var body: some View {

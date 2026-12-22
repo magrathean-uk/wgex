@@ -22,6 +22,10 @@ internal final class FirstConnectState {
     @ObservationIgnored internal var selfTestEpoch = 0
     /// The test's budget and retry interval (two minutes and five seconds); tests shorten them.
     @ObservationIgnored internal var selfTestTiming: (budget: Duration, retry: Duration) = (.seconds(120), .seconds(5))
+    /// The shortest time between two reads of the system's configurations by the takeover check; tests shorten it.
+    @ObservationIgnored internal var takeoverCoalescing: Duration = .milliseconds(500)
+    @ObservationIgnored internal var lastTakeoverRead: ContinuousClock.Instant?
+    @ObservationIgnored internal var takeoverPending: Task<Void, Never>?
     /// What the takeover check reads instead of the system; tests substitute fixed values.
     @ObservationIgnored internal var takeoverInputs: TakeoverInputs?
 

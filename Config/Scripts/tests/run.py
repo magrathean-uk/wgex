@@ -7797,6 +7797,11 @@ if args[0] == "build":
     if not info.exists():
         info.parent.mkdir(parents=True, exist_ok=True)
         info.write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
+if args[0] == "archive":
+    # An archive holds the app and its tunnel under Products/Applications, with the same expanded engine revision.
+    app = pathlib.Path(args[args.index("-archivePath") + 1]) / "Products/Applications/WGEX.app"
+    (app / "PlugIns/WGEXTunnel.appex").mkdir(parents=True, exist_ok=True)
+    (app / "Info.plist").write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
 ''')
         (self.bin / "python3").symlink_to(sys.executable)  # the pin verifier needs tomllib; /usr/bin/python3 may predate it
         self.stub("codesign", self.CODESIGN)
@@ -7921,12 +7926,59 @@ if args[0] == "build":
                 self.assertEqual(list(self.scratch.iterdir()), [])
         unknown = self.run_script("Config/Scripts/build.sh", "ios-devices")
         self.assertEqual(unknown.returncode, 2)
-        self.assertIn("expected mac, ios, ios-device, tv or all", unknown.stderr)
+        self.assertIn("expected mac, ios, ios-device, ios-store, tv or all", unknown.stderr)
+
+    # --- just build ios-store -------------------------------------------------------------------------------------------
+
+    def test_store_archive_is_signed_for_the_owners_team_and_never_exports_or_uploads(self):
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (call,) = self.calls("xcodebuild-calls")
+        self.assertEqual(call[0], "archive")
+        pairs = {call[index]: call[index + 1] for index in range(len(call) - 1) if call[index].startswith("-")}
+        self.assertEqual(pairs["-scheme"], "WGEX-iOS")
+        self.assertEqual(pairs["-configuration"], "Release")
+        self.assertEqual(pairs["-destination"], "generic/platform=iOS")
+        self.assertTrue(Path(pairs["-archivePath"]).is_relative_to(self.builds), pairs["-archivePath"])
+        for setting in ("-allowProvisioningUpdates", "CODE_SIGN_STYLE=Automatic", "DEVELOPMENT_TEAM=" + self.TEAM,
+                        "PROVISIONING_PROFILE_SPECIFIER=", "WGEX_RESTRICTED_ENTITLEMENTS=YES"):
+            self.assertIn(setting, call)
+        for word in call:
+            self.assertNotRegex(word, r"(?i)exportArchive|upload|altool|notar|WGEX_LAB_BUILD")
+        self.assertEqual(self.calls("xcrun-calls"), [])
+        self.assertIn("--configuration Release", (self.work / "steps").read_text())
+        self.assertIn("nothing was exported or uploaded", result.stdout)
+
+    def test_store_archive_refusals_build_nothing(self):
+        cases = (
+            (("ios-store",), "archives Release only"),
+            (("ios-store", "debug", self.TEAM), "archives Release only"),
+            (("ios-store", "release"), "needs the owner's Apple developer team ID"),
+            (("ios-store", "release", ""), "needs the owner's Apple developer team ID"),
+            (("ios-store", "release", "abcde12345"), "needs the owner's Apple developer team ID"),
+            (("ios-store", "release", "ABCDE1234"), "needs the owner's Apple developer team ID"),
+            (("ios-store", "release", "ABCDE12345; rm"), "needs the owner's Apple developer team ID"),
+        )
+        for args, message in cases:
+            with self.subTest(args=args):
+                result = self.run_script("Config/Scripts/build.sh", *args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.calls("xcodebuild-calls"), [])
+                self.assertFalse((self.work / "steps").exists())
+
+    def test_store_archive_without_the_restricted_entitlements_fails(self):
+        self.control({"entitlements": "no-ne"})
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("is signed without com.apple.developer.networking.networkextension", result.stderr)
+        self.assertNotIn("nothing was exported", result.stdout)
 
     def test_justfile_install_recipe_passes_one_quoted_argument(self):
         text = (ROOT / "justfile").read_text()
         self.assertIn('[positional-arguments]\ninstall-ios-device udid:\n    bash Config/Scripts/install-ios-device.sh "$@"\n', text)
-        self.assertIn("build platform configuration=\"debug\":\n    bash Config/Scripts/build.sh {{platform}} {{configuration}}\n", text)
+        self.assertIn(
+            'build platform configuration="debug" *rest:\n    bash Config/Scripts/build.sh {{platform}} {{configuration}} {{rest}}\n', text)
 
     # --- just install-ios-device ---------------------------------------------------------------------------------------
 

@@ -201,19 +201,32 @@ public nonisolated enum IOSMigrationKillSwitch {
     }
 }
 
-/// When the tunnel that is on began this connection. It starts when the app first sees the tunnel on, and starts over
-/// when the tunnel goes off or another one takes over, so an older handshake never counts as this connection's.
+/// When the tunnel that is on began this connection: the system's own connected date for that tunnel, not the moment this
+/// app first saw it, so a tunnel started from Settings or on demand while WGEX was away, or a relaunch during the test, is
+/// judged by its own handshake. It starts over when the tunnel goes off or another one takes over, so an older tunnel's
+/// handshake never counts as this connection's. When the connected date is unknown a handshake from the last three minutes
+/// counts.
 public nonisolated struct IOSMigrationConnectionStart: Equatable, Sendable {
     public private(set) var profileID: UUID?
     public private(set) var startedAt: Date?
 
+    /// How far back a handshake counts when the system gives no connected date.
+    public static let unknownStartWindow: TimeInterval = 180
+    /// The system marks a tunnel connected around its first handshake, and which comes first is not specified; a sample
+    /// only ever reports the running session's own handshake, so a few seconds of slack cannot admit an older session's.
+    public static let connectedDateSlack: TimeInterval = 5
+
     public init() {}
 
-    /// `on` is the tunnel that is up or on its way up, nil when none is.
-    public mutating func observe(on: UUID?, now: Date) {
-        guard on != profileID else { return }
-        profileID = on
-        startedAt = on == nil ? nil : now
+    /// `on` is the tunnel that is up or on its way up, nil when none is; `connectedAt` is the system's connected date for it,
+    /// nil while unknown. A date that arrives later replaces the fallback.
+    public mutating func observe(on: UUID?, now: Date, connectedAt: Date? = nil) {
+        if on != profileID {
+            profileID = on
+            startedAt = on.map { _ in connectedAt.map { $0 - Self.connectedDateSlack } ?? now - Self.unknownStartWindow }
+        } else if on != nil, let connectedAt {
+            startedAt = connectedAt - Self.connectedDateSlack
+        }
     }
 
     public func start(for id: UUID?) -> Date? {

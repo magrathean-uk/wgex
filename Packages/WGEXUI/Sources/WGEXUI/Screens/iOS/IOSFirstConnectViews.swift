@@ -21,9 +21,13 @@
             return id
         }
 
+        private var isActive: Bool {
+            if case .active = model.status.phase { return true }
+            return false
+        }
+
         private var toTest: UUID? {
-            var active = false
-            if case .active = model.status.phase { active = true }
+            let active = isActive
             return IOSSelfTestGate.tunnelToTest(
                 progress: model.migration, runningID: runningID, isActive: active,
                 reportIsCurrent: model.reportState == .current, inForeground: scenePhase == .active,
@@ -33,12 +37,24 @@
 
         func body(content: Content) -> some View {
             content
-                .onChange(of: runningID, initial: true) { _, on in start.observe(on: on, now: .now) }
+                // The connection began when the system says so, not when this window first saw the tunnel on.
+                .task(id: IOSConnectionStartKey(id: runningID, isActive: isActive)) {
+                    start.observe(on: runningID, now: .now)
+                    if let id = runningID, isActive, let date = await model.connectedDate(of: id) {
+                        start.observe(on: id, now: .now, connectedAt: date)
+                    }
+                }
                 .task(id: toTest) {
                     guard let id = toTest, let began = start.start(for: id) else { return }
                     await model.runSelfTest(id, connectionStart: began)
                 }
         }
+    }
+
+    /// What a window re-reads the system's connected date on: another tunnel, or the same one becoming connected.
+    internal struct IOSConnectionStartKey: Hashable {
+        internal let id: UUID?
+        internal let isActive: Bool
     }
 
     /// The test's visible progress, and the notice of a failed test with the three steps back to WireGuard.
@@ -60,6 +76,16 @@
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("wgex.selfTest.progress")
+                }
+            }
+            if model.killSwitchRestarting {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text(PlatformStrings.killSwitchTurningOn).font(IOSDesign.body.weight(.semibold))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("wgex.killSwitch.restarting")
                 }
             }
             if let failure = model.selfTestFailure {

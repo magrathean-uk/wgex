@@ -3,6 +3,8 @@
 // swiftformat:disable redundantInternal
 #if DEBUG || WGEX_LAB_BUILD
     import Foundation
+    import NetworkExtension
+    import Synchronization
     import Testing
     @testable import WGEX
     import WGEXCore
@@ -104,6 +106,25 @@
             model.manualStopRequested = true
             await model.checkTakeover()
             #expect(model.takeoverNotice == nil)
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `a burst of status changes reads the system's configurations a few times, not once per change`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home"])
+            model.watch.takeoverCoalescing = .milliseconds(200)
+            let reads = Mutex(0)
+            model.takeoverInputs = TakeoverInputs(readings: { reads.withLock { $0 += 1 }; return [] }, otherVPNSeemsActive: { false })
+            let watcher = Task { await model.watchTakeover() }
+            try await TunnelListSupport.until { reads.withLock { $0 } >= 1 }
+            for _ in 0 ..< 40 {
+                NotificationCenter.default.post(name: .NEVPNStatusDidChange, object: nil)
+                NotificationCenter.default.post(name: .NEVPNConfigurationChange, object: nil)
+            }
+            try await Task.sleep(for: .milliseconds(900))
+            watcher.cancel()
+            // The first read, then the burst collapsed into one or two more: never one read per notification.
+            #expect(reads.withLock { $0 } <= 4)
             await TunnelListSupport.finish(model, runner)
         }
     }

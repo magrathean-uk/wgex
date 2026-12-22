@@ -150,8 +150,23 @@
                 .disabled(draft?.policy.killSwitchInForce ?? false)
                 .accessibilityIdentifier("wgex.protection.forceAllTraffic")
             } footer: {
-                Text(PlatformStrings.forceAllTrafficNote)
+                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    // The running session has not taken the saved setting: the switch is not shown as simply on or off.
+                    if let saved = pendingForceAll {
+                        Text(saved ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
+                            .font(IOSDesign.footer.weight(.semibold))
+                            .accessibilityIdentifier("wgex.protection.forceAllPending")
+                    }
+                    Text(PlatformStrings.forceAllTrafficNote)
+                }
             }
+        }
+
+        /// The saved Force all traffic value while it waits for the running tunnel to restart; nil when nothing waits.
+        private var pendingForceAll: Bool? {
+            guard let profileID, IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: profileID),
+                  let saved = model.profiles.first(where: { $0.id == profileID }) else { return nil }
+            return saved.protection.effectiveIOS.includeAllNetworks
         }
 
         /// Allow Local Network follows what Force all traffic leaves open.

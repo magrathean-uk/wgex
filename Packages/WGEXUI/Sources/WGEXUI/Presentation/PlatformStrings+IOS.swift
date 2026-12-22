@@ -62,6 +62,11 @@ public nonisolated extension PlatformStrings {
     /// General footer on iPhone and iPad.
     static let closingDoesNotDeactivateTheTunnel = "Closing WGEX does not deactivate the tunnel."
     /// Protection: note under Force all traffic.
+    /// Beside the Force all traffic switch while the running tunnel has not taken the saved setting.
+    static let forceAllOnAfterRestart = "On after the tunnel restarts"
+    static let forceAllOffAfterRestart = "Off after the tunnel restarts"
+    static let killSwitchTurningOn = "Turning on the kill switch…"
+    static let killSwitchNextConnect = "The kill switch is saved and will be on the next time the tunnel connects."
     static let forceAllTrafficNote = "Sends traffic that iOS normally lets bypass a VPN through the tunnel."
     /// Protection: the DNS policy picker.
     static let dnsPolicy = "DNS"
@@ -102,6 +107,7 @@ public nonisolated extension PlatformStrings {
         pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice, exportZipArchive, exportZipArchiveNote,
         archiveCouldNotBeExported, closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
+        forceAllOnAfterRestart, forceAllOffAfterRestart, killSwitchTurningOn, killSwitchNextConnect,
         editorGenerate, editorKeepalive, editorSeconds, editorMoveUp, editorMoveDown,
     ]
 }

@@ -200,8 +200,11 @@
 
         func body(content: Content) -> some View {
             content
-                .onChange(of: runningID, initial: true) { _, on in
-                    start.observe(on: on, now: .now)
+                .task(id: IOSConnectionStartKey(id: runningID, isActive: observation.isActive)) {
+                    start.observe(on: runningID, now: .now)
+                    if let id = runningID, observation.isActive, let date = await model.connectedDate(of: id) {
+                        start.observe(on: id, now: .now, connectedAt: date)
+                    }
                 }
                 .onChange(of: check, initial: true) { _, check in
                     guard !check.busy else { return }
@@ -219,7 +222,8 @@
                 attempted: attempted, knownIDs: model.profiles.map(\.id),
             ), let profile = model.profiles.first(where: { $0.id == id }) else { return }
             attempted.insert(id)
-            let saved = await model.saveProtection(IOSMigrationKillSwitch.armed(profile.protection), for: id)
+            // Saves it, and restarts the tunnel when it is up, so what the person sees is what the system enforces.
+            let saved = await model.armKillSwitch(IOSMigrationKillSwitch.armed(profile.protection), for: id)
             if saved {
                 model.migration?.appliedKillSwitch(to: id)
                 model.firstTunnelOffer?.applied(to: id)

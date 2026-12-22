@@ -80,6 +80,7 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         device: Device,
         now: Date = Date(),
         report: IOSReportState = .current,
+        restartPending: Bool = false,
     ) {
         title = profile.name
         let isActive = activeProfileID == profile.id
@@ -117,18 +118,30 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
             groups.append(TunnelPageGroup(id: "server.\(index)", title: title, rows: rows))
         }
         let notes = up ? TunnelPageRows.exclusionNotes(status) : []
-        groups.append(Self.protectionGroup(profile, exclusions: plainExclusions, shown: exclusions, protection: protection, notes: notes))
+        groups.append(Self.protectionGroup(
+            profile,
+            exclusions: plainExclusions,
+            shown: exclusions,
+            protection: protection,
+            notes: notes,
+            restartPending: restartPending,
+        ))
         groups.append(Self.advancedGroup(profile, up: up, sample: sample, device: device))
         self.groups = groups
     }
 
     private static func protectionGroup(
         _ profile: TunnelProfile, exclusions: [String], shown: [String], protection: ProtectionPolicy, notes: [String],
+        restartPending: Bool,
     ) -> TunnelPageGroup {
-        TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
+        // A saved change that the running session has not taken is not shown as in force.
+        let forceAll = protection.effectiveIOS.includeAllNetworks
+        let forceAllValue = restartPending
+            ? (forceAll ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
+            : (forceAll ? MacStrings.killSwitchOn : MacStrings.off)
+        return TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
             TunnelPageRow(
-                "forceAllTraffic", PlatformStrings.forceAllTraffic,
-                protection.effectiveIOS.includeAllNetworks ? MacStrings.killSwitchOn : MacStrings.off, link: .protectionPage,
+                "forceAllTraffic", PlatformStrings.forceAllTraffic, forceAllValue, link: .protectionPage,
             ),
             TunnelPageRow(
                 "localNetwork", MacStrings.localNetwork,

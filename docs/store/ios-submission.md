@@ -56,11 +56,11 @@ Marked **Owner** where a person with the account must act.
 4. Engineering done in this repository: manifests, export key, listing, policy, checks. Still open for an engineer: the in-app privacy policy link (item 6).
 5. **Owner:** confirm the export classification and follow [export-compliance.md](export-compliance.md) (item 10).
 6. Run `just build ios` and `just store check`; both must pass.
-7. **Owner:** archive the Release build in Xcode with the organisation's distribution signing. No script in this repository archives, signs or uploads.
+7. **Owner:** archive with the repository's own step, never with a plain Xcode archive: `just build ios-store release <TEAM_ID>`, with the organisation's ten-character team ID on the command line (it refuses without one, and refuses Debug). `Config/Release.xcconfig` signs ad hoc with empty entitlements, so an archive made in Xcode without the step's settings carries no Network Extension, app group or keychain-access-groups entitlement and cannot store or start a tunnel. The step archives Release with automatic signing for that team and the full entitlements, then checks that the archived app and its tunnel carry the three restricted entitlements; the archive is `WGEX.xcarchive` under the build root's `ios-store` folder. It never exports or uploads. Open the archive in Xcode's Organizer to validate and to distribute with the organisation's distribution signing (step 11).
 8. **Owner:** create the app record in App Store Connect (name, bundle ID, primary language English (UK), SKU). Paste the [listing](ios-listing.md): subtitle, promotional text, description, keywords, URLs, copyright, category.
 9. **Owner:** answer the age rating questions and the App Privacy questions as in the listing; add the privacy policy URL.
 10. **Owner:** complete App Encryption Documentation (step 5).
-11. **Owner:** upload the build with Xcode or Transporter; wait for processing.
+11. **Owner:** validate and upload the archive from step 7 with Xcode's Organizer (or export it and use Transporter); wait for processing. No script in this repository exports or uploads.
 12. **Owner:** add the screenshots (later task), choose the build, set the availability list so that no territory needing a VPN licence is included (item 5).
 13. **Owner:** replace the placeholder in the App Review notes with the demo configuration; keep the server online during review (item 13). Add App Review contact name, email and phone.
 14. **Owner:** submit for review. Answer reviewer messages in App Store Connect.
