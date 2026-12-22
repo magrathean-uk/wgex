@@ -72,4 +72,11 @@ public final class ArchiveExportFlow {
         if case let .ready(url) = phase { discard(url) }
         phase = .idle
     }
+
+    /// The page went away: an archive still being prepared is thrown away when it is done. One already handed to the share
+    /// sheet stays until the sheet closes.
+    public func leavePage() {
+        if case .ready = phase { return }
+        close()
+    }
 }

@@ -65,6 +65,15 @@ internal struct TVModelTests {
         model.clear(); #expect(model.review == nil && model.text.isEmpty)
     }
 
+    @Test internal func `a pasted split IPv4 tunnel leaves IPv6 alone`() throws {
+        let model = TVPasteImportModel()
+        model.text = Self.fixture.replacingOccurrences(of: "0.0.0.0/0", with: "10.0.0.0/8")
+        model.prepare()
+        let review = try #require(model.review)
+        #expect(review.canImport && !review.profile.isIPv4OnlyFullTunnel)
+        #expect(review.profile.protection.ipv6Policy == .tunnel)
+    }
+
     @Test internal func `invalid paste still routes to review`() throws {
         let model = TVPasteImportModel(); model.text = "not a configuration"; model.prepare()
         let review = try #require(model.review)

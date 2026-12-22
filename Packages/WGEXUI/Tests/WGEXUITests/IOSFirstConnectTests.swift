@@ -26,13 +26,21 @@ private final class FakeProbes: IOSSelfTestProbing {
     private let log = Mutex<[String]>([])
     let dns: IOSSelfTestProbeOutcome
     let head: IOSSelfTestProbeOutcome
-    init(dns: IOSSelfTestProbeOutcome = .success, head: IOSSelfTestProbeOutcome = .success) { self.dns = dns; self.head = head }
+    let found: [String]
+    init(
+        dns: IOSSelfTestProbeOutcome = .success, head: IOSSelfTestProbeOutcome = .success, found: [String] = ["198.51.100.7"],
+    ) {
+        self.dns = dns; self.head = head; self.found = found
+    }
+
     var calls: [String] { log.withLock { $0 } }
     func resolve(host _: String, server _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome {
         log.withLock { $0.append("dns") }; return dns
     }
 
-    func head(host _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome {
+    func addresses(host _: String, timeout _: Duration) async -> [String] { found }
+
+    func head(host _: String, address _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome {
         log.withLock { $0.append("head") }; return head
     }
 
@@ -47,6 +55,9 @@ private struct IOSFirstConnectTests {
         .reading(IOSSelfTestSample(lastHandshake: start + 5, rxBytes: rx))
     }
 
+    /// Readings whose received bytes grow every time the tunnel is asked.
+    private var growing: [IOSSelfTestReading] { (0 ..< 40).map { fresh(rx: 100 + UInt64($0) * 50) } }
+
     private func run(
         _ readings: [IOSSelfTestReading], probes: FakeProbes = FakeProbes(), full: Bool = true, dns: String? = "10.0.0.1",
     ) async -> (IOSSelfTestResult, [String]) {
@@ -59,9 +70,15 @@ private struct IOSFirstConnectTests {
     // MARK: The checks
 
     @Test func `A full tunnel passes on a fresh handshake, a DNS answer and an HTTPS reply`() async {
-        let (result, calls) = await run([fresh()])
+        let (result, calls) = await run(growing)
         #expect(result == .passed)
         #expect(calls == ["dns", "head"])
+    }
+
+    @Test func `A web reply that brought nothing through the tunnel is not a pass`() async {
+        let (result, calls) = await run([fresh()])
+        guard case let .failed(cause, progress) = result else { Issue.record("expected a failure"); return }
+        #expect(cause == .noTraffic && progress.traffic == .failed(.noTraffic) && calls.contains("head"))
     }
 
     @Test func `A handshake from before this connection never passes and the test ends at the budget`() async {
@@ -74,7 +91,6 @@ private struct IOSFirstConnectTests {
     }
 
     @Test func `A full tunnel is never passed on keepalive growth alone`() async {
-        let growing = (0 ..< 40).map { fresh(rx: 100 + UInt64($0) * 50) }
         let (result, _) = await run(growing, probes: FakeProbes(head: .noAnswer))
         guard case let .failed(cause, progress) = result else { Issue.record("expected a failure"); return }
         #expect(cause == .noTraffic && progress.traffic == .failed(.noTraffic) && progress.fallback == .skipped(.notNeeded))
@@ -95,7 +111,7 @@ private struct IOSFirstConnectTests {
     }
 
     @Test func `A tunnel without a DNS server skips that step and still needs the web request`() async {
-        let (result, calls) = await run([fresh()], dns: nil)
+        let (result, calls) = await run(growing, dns: nil)
         #expect(result == .passed && calls == ["head"])
     }
 
@@ -114,7 +130,7 @@ private struct IOSFirstConnectTests {
     }
 
     @Test func `A provider that does not answer is skipped, not counted against the tunnel`() async {
-        let (result, _) = await run([.unreadable, .unreadable, fresh()])
+        let (result, _) = await run([.unreadable, .unreadable] + growing)
         #expect(result == .passed)
     }
 
@@ -209,6 +225,46 @@ private struct IOSFirstConnectTests {
         )
         #expect(system.dnsServer == nil)
         #expect(full.host == "captive.apple.com" && full.budget == .seconds(120) && full.retryInterval == .seconds(5))
+    }
+
+    private func test(
+        _ profile: TunnelProfile, _ readings: [IOSSelfTestReading], found: [String],
+    ) async -> (IOSSelfTestResult, [String]) {
+        let probes = FakeProbes(found: found)
+        let runner = IOSSelfTestRunner(
+            plan: IOSSelfTestPlan(profile: profile, connectionStart: start),
+            tunnel: FakeTunnel(readings), probes: probes, clock: FakeClock(),
+        )
+        let result = await runner.run { _ in }
+        return (result, probes.calls)
+    }
+
+    @Test func `With IPv6 allowed outside, the web request goes to an IPv4 address or not at all`() async throws {
+        var profile = try profile(dns: ["10.0.0.1"], routes: ["0.0.0.0/0"])
+        profile.protection.ipv6Policy = .allowOutside
+        #expect(await test(profile, growing, found: ["198.51.100.7"]).1.contains("head"))
+        #expect(await !test(profile, growing, found: ["2001:db8::7"]).1.contains("head"))
+    }
+
+    @Test func `An exclusion that covers the test host skips the web request and needs received data`() async throws {
+        var profile = try profile(dns: ["10.0.0.1"], routes: ["0.0.0.0/0"])
+        profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24"])
+        let grew = await test(profile, growing, found: ["198.51.100.7"])
+        #expect(grew.0 == .passed && !grew.1.contains("head"))
+        let idle = await test(profile, [fresh()], found: ["198.51.100.7"])
+        guard case let .failed(cause, progress) = idle.0 else { Issue.record("expected a failure"); return }
+        #expect(cause == .noTraffic && progress.traffic == .skipped(.splitTunnel))
+        #expect(await test(profile, growing, found: ["203.0.113.7"]).1.contains("head"), "another address stays in the tunnel")
+        // Force all traffic makes the system ignore exclusions, so the request is made.
+        profile.protection.killSwitch = true
+        #expect(await test(profile, growing, found: ["198.51.100.7"]).1.contains("head"))
+    }
+
+    @Test func `An excluded DNS server is not asked, and an excluded test host makes no full tunnel`() throws {
+        var profile = try profile(dns: ["10.0.0.1"], routes: ["0.0.0.0/0"])
+        profile.exclusions = try TunnelExclusions(entries: ["10.0.0.0/8", "captive.apple.com"])
+        let plan = IOSSelfTestPlan(profile: profile, connectionStart: start)
+        #expect(plan.dnsServer == nil && !plan.fullTunnel)
     }
 
     @Test func `The query asks for the A record of the test host and only its own answer counts`() throws {

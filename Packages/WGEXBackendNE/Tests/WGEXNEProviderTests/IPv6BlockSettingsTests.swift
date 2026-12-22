@@ -43,6 +43,29 @@ private struct IPv6BlockSettingsTests {
         #expect(try NESettingsGenerator.generate(dual, platform: .iOS).ipv6?.addresses.map(\.stringRepresentation) == ["fd00::2/64"])
     }
 
+    @Test(arguments: [ProfilePlatform.iOS, .tvOS], [["0.0.0.0/0", "::/0"], ["10.0.0.0/8", "fd01::/48"]])
+    func `IPv6 routes of a tunnel with only an IPv4 address stay in the tunnel`(platform: ProfilePlatform, allowed: [String]) throws {
+        var profile = try v4Only(allowed)
+        let settings = try NESettingsGenerator.generate(profile, platform: platform)
+        #expect(settings.ipv6?.addresses.map(\.stringRepresentation) == ["fdf0:7765:7800::1/128"])
+        #expect(settings.ipv6?.includedRoutes.map(\.stringRepresentation) == [allowed[1]])
+        #expect(settings.ipv4?.includedRoutes.map(\.stringRepresentation) == [allowed[0]])
+        profile.protection.ipv6Policy = .allowOutside
+        #expect(try NESettingsGenerator.generate(profile, platform: platform).ipv6 == nil)
+    }
+
+    @Test
+    func `IPv4 routes of a tunnel with only an IPv6 address stay in the tunnel`() throws {
+        var profile = try v4Only(["0.0.0.0/0", "::/0"])
+        profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)
+        let settings = try NESettingsGenerator.generate(profile, platform: .iOS)
+        #expect(settings.ipv4?.addresses.map(\.stringRepresentation) == ["192.0.0.8/32"])
+        #expect(settings.ipv4?.includedRoutes.map(\.stringRepresentation) == ["0.0.0.0/0"])
+        #expect(settings.ipv6?.addresses.map(\.stringRepresentation) == ["fd00::2/128"])
+        profile.peers[0].allowedIPs = try ["::/0"].map(IPAddressRange.init)
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).ipv4 == nil)
+    }
+
     /// S4: an IPv6 address with only 0.0.0.0/0 routed leaked IPv6 on iOS: the route is added next to the real address.
     @Test(arguments: [ProfilePlatform.iOS, .tvOS], [false, true])
     func `a dual-address tunnel that routes only IPv4 still routes IPv6 into the tunnel`(

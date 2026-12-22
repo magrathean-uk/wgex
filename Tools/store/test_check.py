@@ -172,6 +172,23 @@ class StoreCheckTests(unittest.TestCase):
         self.assertIn("NSPrivacyTracking", err)
         self.assertIn("not valid for it", err)
 
+    def test_undeclared_user_defaults_fail_and_declared_ones_pass(self):
+        for source in ("Apps/WGEXiOS/Marker.swift", "Packages/WGEXUI/Sources/WGEXUI/Marker.swift"):
+            with self.subTest(source=source):
+                tree = make_tree()
+                (tree / source).parent.mkdir(parents=True, exist_ok=True)
+                (tree / source).write_text("// UserDefaults in a comment\n", encoding="utf-8")
+                self.assertEqual(run(tree)[0], 0)
+                (tree / source).write_text("let seen = UserDefaults.standard.bool(forKey: key)\n", encoding="utf-8")
+                code, _, err = run(tree)
+                self.assertEqual(code, 1)
+                self.assertIn(f"does not declare user defaults, used in {source}", err)
+                declared = dict(GOOD_MANIFEST, NSPrivacyAccessedAPITypes=[
+                    {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]}
+                ])
+                write_plist(tree / check.APP_MANIFEST, declared)
+                self.assertEqual(run(tree)[0], 0)
+
     def test_missing_source_manifest_fails(self):
         tree = make_tree()
         (tree / check.MANIFESTS[2][0]).unlink()

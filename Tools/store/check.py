@@ -4,7 +4,8 @@
 Reads local files only. It never contacts Apple or any other server, and it signs, uploads and notarises nothing.
 
 Fails when: a listing field is over its limit; a banned mark appears outside the keywords field; a privacy manifest is
-missing from the source or from a built iOS bundle (skipped, with a line saying so, when no build is present); or the
+missing from the source or from a built iOS bundle (skipped, with a line saying so, when no build is present); the
+iPhone app or a package it links uses user defaults and the app's manifest does not declare them; or the
 export-compliance key is absent from an iOS Info.plist.
 """
 
@@ -50,6 +51,12 @@ API_REASONS = {
     _CATEGORY + "ActiveKeyboards": {"3EC4.1", "54BD.1"},
     _CATEGORY + "UserDefaults": {"CA92.1", "1C8F.1", "C56D.1", "AC6B.1"},
 }
+
+# Swift that reads or writes user defaults, and where the iPhone app's code lives: its own sources and every shared
+# package except the ones only the Mac or the tests link.
+USER_DEFAULTS = re.compile(r"\b(?:NS)?UserDefaults\b|@(?:AppStorage|SceneStorage)\b")
+APP_MANIFEST = MANIFESTS[0][0]
+UNLINKED_PACKAGES = {"WGEXBackendMac", "WGEXTesting", "WGEXUITesting"}
 
 
 def parse_listing(text):
@@ -135,8 +142,34 @@ def check_manifest_content(path):
     return errors
 
 
+def user_defaults_sources(root):
+    """The Swift files of the iPhone app and its packages that use user defaults (text after // is ignored)."""
+    folders = [Path(root) / "Apps/WGEXiOS"]
+    folders += [path for path in (Path(root) / "Packages").glob("*/Sources") if path.parent.name not in UNLINKED_PACKAGES]
+    found = []
+    for folder in folders:
+        for path in sorted(folder.rglob("*.swift")):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            if any(USER_DEFAULTS.search(line.split("//", 1)[0]) for line in lines):
+                found.append(path.relative_to(root).as_posix())
+    return found
+
+
+def check_user_defaults(root):
+    used = user_defaults_sources(root)
+    if not used:
+        return []
+    try:
+        entries = read_plist(Path(root) / APP_MANIFEST).get("NSPrivacyAccessedAPITypes", [])
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return []  # check_sources reports a missing or unreadable manifest.
+    if any(entry.get("NSPrivacyAccessedAPIType") == _CATEGORY + "UserDefaults" for entry in entries):
+        return []
+    return [f"manifest: {APP_MANIFEST} does not declare user defaults, used in {', '.join(used)}"]
+
+
 def check_sources(root):
-    errors = []
+    errors = check_user_defaults(root)
     for source, _ in MANIFESTS:
         path = Path(root) / source
         if not path.is_file():

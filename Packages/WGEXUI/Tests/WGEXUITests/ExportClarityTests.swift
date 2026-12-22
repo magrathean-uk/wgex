@@ -108,6 +108,22 @@ private struct ExportClarityTests {
         #expect(recorder.discarded.count == 1)
     }
 
+    @Test func `leaving the page discards a late archive but not one in the share sheet`() async {
+        let recorder = Recorder()
+        let flow = flow(recorder)
+        flow.request()
+        let late = flow.confirm()
+        flow.leavePage()
+        await late?.value
+        #expect(flow.phase == .idle && recorder.discarded.count == 1)
+        flow.request()
+        await flow.confirm()?.value
+        flow.leavePage()
+        #expect(flow.phase == .ready(URL(filePath: "/tmp/wgex-test/WireGuard.zip")) && recorder.discarded.count == 1)
+        flow.close()
+        #expect(recorder.discarded.count == 2)
+    }
+
     @Test func `the Mac sheet no longer has a second Done in the hosting scene`() throws {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

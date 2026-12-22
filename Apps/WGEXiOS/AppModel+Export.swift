@@ -49,7 +49,9 @@ internal extension AppModel {
             .appendingPathComponent("\(IOSTunnelArchive.exportFolderPrefix)\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(
-                at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700],
+                at: directory, withIntermediateDirectories: false,
+                // Files made in the folder take its protection: once closed, the archive is unreadable while the device is locked.
+                attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen],
             )
             return try await IOSTunnelArchive
                 .write(names: snapshot.map(\.name), to: directory.appendingPathComponent("WireGuard.zip")) { index in

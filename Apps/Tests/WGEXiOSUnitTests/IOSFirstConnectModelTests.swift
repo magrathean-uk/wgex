@@ -14,7 +14,8 @@
     private struct ScriptedProbes: IOSSelfTestProbing {
         var answers: IOSSelfTestProbeOutcome
         func resolve(host _: String, server _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { answers }
-        func head(host _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { answers }
+        func addresses(host _: String, timeout _: Duration) async -> [String] { ["198.51.100.7"] }
+        func head(host _: String, address _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { answers }
         func nudge(address _: String) async {}
     }
 
@@ -28,12 +29,14 @@
             run.complete()
             model.migration = run
             model.selfTestTiming = (.milliseconds(400), .milliseconds(50))
+            let received = Mutex(UInt64(0))
             model.readStatistics = {
-                try TunnelStatistics(
+                let rxBytes: UInt64 = received.withLock { $0 += 10; return $0 }
+                return try TunnelStatistics(
                     generation: 1, sampledAt: .now, interfaceName: "utun1", listenPort: nil,
                     peers: [PeerStatistics(
                         publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now,
-                        rxBytes: 10, txBytes: 10, persistentKeepalive: nil,
+                        rxBytes: rxBytes, txBytes: 10, persistentKeepalive: nil,
                     )],
                 )
             }

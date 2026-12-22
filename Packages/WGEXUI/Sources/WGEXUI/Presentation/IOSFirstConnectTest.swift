@@ -13,7 +13,7 @@ public nonisolated enum IOSSelfTestFailure: String, Sendable, Equatable, CaseIte
 public nonisolated enum IOSSelfTestSkip: String, Sendable, Equatable, CaseIterable {
     /// The tunnel has no DNS server inside its routes; a server outside them is reached without the tunnel.
     case noDNS
-    /// The tunnel does not route all IPv4 traffic, so a request to the test host would not go through it.
+    /// The tunnel does not route the test host (a split tunnel or an exclusion), so a request to it would not go through it.
     case splitTunnel
     /// Another step gave the evidence.
     case notNeeded
@@ -97,6 +97,8 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
     public var fullTunnel: Bool
     /// Where the idle-tunnel datagram goes when no DNS server can be asked; nil when nothing is routed.
     public var nudgeTarget: String?
+    /// The IPv4 routes the tunnel installs, less the exclusions; the web request goes only to an address inside them.
+    public var routes: [IPAddressRange]
     /// When this connection began. A handshake older than this is not proof of this connection.
     public var connectionStart: Date
     /// The same host as the Mac test: macOS and iOS already contact it for captive-portal detection.
@@ -105,27 +107,32 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
     public var retryInterval: Duration = .seconds(5)
     public var probeTimeout: Duration = .seconds(10)
 
-    public init(dnsServer: String?, fullTunnel: Bool, nudgeTarget: String?, connectionStart: Date) {
+    public init(dnsServer: String?, fullTunnel: Bool, nudgeTarget: String?, connectionStart: Date, routes: [IPAddressRange] = [.allIPv4]) {
         self.dnsServer = dnsServer; self.fullTunnel = fullTunnel; self.nudgeTarget = nudgeTarget
-        self.connectionStart = connectionStart
+        self.connectionStart = connectionStart; self.routes = routes
     }
 
     /// Reads the plan off a profile. A DNS server counts only when the profile's DNS policy uses the tunnel's servers and the
     /// server lies inside a peer's routes; when in doubt the DNS step is skipped, never failed.
     public init(profile: TunnelProfile, connectionStart: Date) {
-        let routes = profile.peers.flatMap(\.allowedIPs)
+        let allowed = profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 }
+        // Force all traffic makes the system ignore exclusions.
+        let exclusions = profile.protection.effectiveIOS.includeAllNetworks ? TunnelExclusions.empty : profile.exclusions
+        let routes = TunnelExclusions.carve(allowed, excluding: exclusions.ranges)
         var server: String?
         if profile.protection.dnsPolicy != .systemDefault {
             server = profile.interface.dns.map(\.address).first { address in
-                !address.isIPv6 && routes.contains { $0.contains(address) }
+                routes.contains { $0.contains(address) }
             }?.address
         }
-        let full = routes.contains { !$0.isIPv6 && $0.prefixLength == 0 }
+        let full = allowed.contains { $0.prefixLength == 0 }
         var nudge: String?
         if let documentation = try? IPAddressRange("192.0.2.1"), routes.contains(where: { $0.contains(documentation) }) {
             nudge = "192.0.2.1"
         }
-        self.init(dnsServer: server, fullTunnel: full, nudgeTarget: nudge, connectionStart: connectionStart)
+        self.init(dnsServer: server, fullTunnel: full, nudgeTarget: nudge, connectionStart: connectionStart, routes: routes)
+        // The provider resolves an excluded name to addresses this plan does not know.
+        if exclusions.hostNames.contains(host) { fullTunnel = false }
     }
 }
 
@@ -154,13 +161,15 @@ public nonisolated enum IOSSelfTestProbeOutcome: Sendable, Equatable {
     case success, noAnswer, timedOut
 }
 
-/// The network probes. Each honours its `timeout` and cancellation; the app's own traffic leaves through the tunnel when the
-/// tunnel is on, so no interface is chosen.
+/// The network probes. Each honours its `timeout` and cancellation. No interface is chosen: the runner picks addresses inside
+/// the tunnel's routes.
 public nonisolated protocol IOSSelfTestProbing: Sendable {
     /// One UDP A query for `host` to `server`; any well-formed reply proves the round trip.
     func resolve(host: String, server: String, timeout: Duration) async -> IOSSelfTestProbeOutcome
-    /// HTTPS `HEAD /` to `host`, certificate validated, no system proxy; any HTTP status line passes.
-    func head(host: String, timeout: Duration) async -> IOSSelfTestProbeOutcome
+    /// The IPv4 addresses of `host` from the system's resolver; empty when there is no answer.
+    func addresses(host: String, timeout: Duration) async -> [String]
+    /// HTTPS `HEAD /` to `address`, certificate validated for `host`, no system proxy; any HTTP status line passes.
+    func head(host: String, address: String, timeout: Duration) async -> IOSSelfTestProbeOutcome
     /// One small datagram to `address`, nothing awaited, so an idle tunnel's peer answers with its keepalive.
     func nudge(address: String) async
 }
@@ -225,8 +234,7 @@ public nonisolated struct IOSSelfTestRunner: Sendable {
         }
         guard await dnsStep(&state, deadline: deadline) else { return }
         if plan.fullTunnel {
-            state.progress.fallback = .skipped(.notNeeded)
-            await headStep(&state, deadline: deadline)
+            await headStep(&state, sample, deadline: deadline)
         } else {
             state.progress.traffic = .skipped(.splitTunnel)
             await growthStep(&state, sample, deadline: deadline)
@@ -249,14 +257,35 @@ public nonisolated struct IOSSelfTestRunner: Sendable {
         return state.progress.dns == .passed
     }
 
-    private func headStep(_ state: inout State, deadline: Duration) async {
+    /// The request goes over IPv4 to an address the tunnel routes, and counts only when the tunnel received data meanwhile. A
+    /// host the tunnel does not route is treated like one outside a split tunnel.
+    private func headStep(_ state: inout State, _ sample: IOSSelfTestSample, deadline: Duration) async {
         guard state.progress.traffic != .passed else { return }
+        guard let lookup = probeTimeout(deadline) else { state.progress.traffic = .failed(.timedOut); return }
+        let addresses = await probes.addresses(host: plan.host, timeout: lookup)
+        let routed = addresses.first(where: isRouted)
+        if routed == nil, !addresses.isEmpty {
+            state.progress.traffic = .skipped(.splitTunnel)
+            await growthStep(&state, sample, deadline: deadline)
+            return
+        }
+        state.progress.fallback = .skipped(.notNeeded)
+        guard let target = routed else { state.progress.traffic = .failed(.noTraffic); return }
+        // No reading, no verdict: the next pass tries again, and sees a tunnel that ended.
+        guard case let .reading(before) = await tunnel.sample() else { return }
         guard let timeout = probeTimeout(deadline) else { state.progress.traffic = .failed(.timedOut); return }
-        switch await probes.head(host: plan.host, timeout: timeout) {
-        case .success: state.progress.traffic = .passed
+        switch await probes.head(host: plan.host, address: target, timeout: timeout) {
+        case .success:
+            guard case let .reading(after) = await tunnel.sample() else { return }
+            state.progress.traffic = after.rxBytes > before.rxBytes ? .passed : .failed(.noTraffic)
         case .noAnswer: state.progress.traffic = .failed(.noTraffic)
         case .timedOut: state.progress.traffic = .failed(.timedOut)
         }
+    }
+
+    private func isRouted(_ address: String) -> Bool {
+        guard let address = try? IPAddressRange(address) else { return false }
+        return plan.routes.contains { $0.contains(address) }
     }
 
     /// Split tunnel: received bytes must have grown since the handshake. With no DNS reply to count, one datagram into the
