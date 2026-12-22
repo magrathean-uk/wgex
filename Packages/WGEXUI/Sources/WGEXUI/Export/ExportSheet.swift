@@ -28,6 +28,8 @@ public struct ExportSheet: View {
 
     public var body: some View {
         Form {
+            // The sheet can be opened for a tunnel the person did not just click (from the command line), so it names it.
+            Section { LabeledContent(ExportCopy.tunnelLabel, value: model.profile.name) }
             #if !os(tvOS)
                 Section {
                     ShareLink(ExportCopy.shareTitle, item: model.shareableText)
@@ -105,6 +107,7 @@ public struct ExportSheet: View {
         NavigationStack {
             Form {
                 let isQR = model.pendingPurpose == .qr
+                LabeledContent(ExportCopy.tunnelLabel, value: model.profile.name)
                 Text(isQR ? ExportCopy.qrConfirmMessage : ExportCopy.fileConfirmMessage)
                 Button(isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton) { confirm() }
                     .wgexControl(.export, "confirm", label: isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton)

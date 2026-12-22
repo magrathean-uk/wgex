@@ -52,6 +52,8 @@ public nonisolated enum ExportCopy {
     public static let sectionTitle = "Export"
     public static let tunnelPreparing = "Reading this tunnel's keys…"
 
+    /// Labels the row that names the tunnel a sheet or a keys confirmation is about.
+    public static let tunnelLabel = "Tunnel"
     // The three single-tunnel exports, named by purpose and scope.
     public static let shareTitle = "Share without keys"
     public static let shareNote =

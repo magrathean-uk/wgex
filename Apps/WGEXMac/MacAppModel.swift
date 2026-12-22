@@ -50,6 +50,8 @@
         /// Asks for the all-tunnels key warning; the archive is only written after the user confirms it.
         public var exportAllConfirming = false
         public internal(set) var exportAllRunning = false
+        /// True from the all-tunnels save panel opening until the export it leads to has ended (or the panel was cancelled).
+        public internal(set) var exportAllChoosingFile = false
         /// What the last all-tunnels export did: saved, cancelled or failed; nil before one and after it was acknowledged.
         public internal(set) var exportAllOutcome: ExportOutcome?
         /// Fixed copy for the all-tunnels export's alert (saved or failed); never a payload or system description. A

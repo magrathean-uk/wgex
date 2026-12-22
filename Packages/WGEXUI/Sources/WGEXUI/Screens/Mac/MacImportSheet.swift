@@ -278,15 +278,7 @@
     /// Keep Both: a name already in use gets a numbered suffix, as the review always did.
     public enum MacImportNaming {
         public static func unique(_ name: String, among profiles: [TunnelProfile]) -> String {
-            let names = Set(profiles.map { $0.name.lowercased() })
-            var candidate = name
-            var suffix = 2
-            while names.contains(candidate.lowercased()) {
-                let overhead = MacStrings.profileNameWithSuffix("", String(suffix)).count
-                let base = String(name.prefix(max(1, ParseLimits.default.maximumNameCharacters - overhead)))
-                candidate = MacStrings.profileNameWithSuffix(base, String(suffix)); suffix += 1
-            }
-            return candidate
+            ImportRules.uniqueName(name, among: profiles, suffixed: MacStrings.profileNameWithSuffix)
         }
     }
 

@@ -112,7 +112,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     /// One pass over the inputs, reused until one of them changes. Reading the inputs here (even on a hit) keeps the
     /// observation of a view that only reads cached results correct.
     private var evaluation: Evaluation {
-        let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = name
         let existing = existingProfiles
         let replacing = replacingID
         _ = ipv6Policy
@@ -125,33 +125,13 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
             )
             cached = result; return result
         }
-        let current = profile
-        let key = current.interface.publicKey
-        let candidate = existing.first {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(wanted) == .orderedSame
-                || $0.interface.publicKey == key
-        }?.id
-        let target = replacing != nil && replacing == candidate ? replacing : nil
-        let duplicates = existing.compactMap { other -> ImportDuplicate? in
-            let sameName = other.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                .caseInsensitiveCompare(wanted) == .orderedSame
-            let sameKey = other.id != target && other.interface.publicKey == key
-            return sameName || sameKey ? ImportDuplicate(id: other.id, sameName: sameName, samePublicKey: sameKey) : nil
-        }
-        // Revalidate edited fields. Only the original IPv6-policy diagnostic is replaced by current validation.
-        let inUse = Set(existing.filter { $0.id != target }.map(\.interface.publicKey))
-        let carried = sourceDiagnostics.filter { $0.code != .ipv6PolicyRequired }
-        var seen = Set<ConfigDiagnostic>()
-        let diagnostics = (carried + current.validate(publicKeysInUse: inUse)).filter { seen.insert($0).inserted }
-        // Errors that remain when the editable name is replaced with a valid one.
-        var renamed = current
-        renamed.name = "Review"
-        let sourceErrors = (carried + renamed.validate(publicKeysInUse: inUse)).filter { $0.severity == .error }
-        let baseline = Set(TunnelProfile(name: "Review").validate())
-        let nameHasError = TunnelProfile(name: name).validate().contains { $0.severity == .error && !baseline.contains($0) }
+        let shared = ImportRules.evaluate(
+            profile: profile, name: name, sourceDiagnostics: sourceDiagnostics, existing: existing, replacing: replacing,
+        )
         let result = Evaluation(
-            candidate: candidate, target: target, duplicates: duplicates, diagnostics: diagnostics,
-            sourceErrors: sourceErrors, nameHasError: nameHasError,
+            candidate: shared.candidate, target: shared.target,
+            duplicates: shared.duplicates.map { ImportDuplicate(id: $0.id, sameName: $0.sameName, samePublicKey: $0.samePublicKey) },
+            diagnostics: shared.diagnostics, sourceErrors: shared.sourceErrors, nameHasError: shared.nameHasError,
         )
         cached = result
         return result

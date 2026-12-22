@@ -31,6 +31,19 @@ private struct ExportModelTests {
     }
 
     @Test
+    func `the suggested file name says which tunnel it holds and cannot hide or move anything`() {
+        #expect(ExportModel.filename(forTunnelNamed: "Home") == "Home.conf")
+        #expect(ExportModel.filename(forTunnelNamed: "Büro 2") == "Büro 2.conf")
+        // Separators would leave the chosen folder; bidirectional and control characters would disguise the name.
+        #expect(ExportModel.filename(forTunnelNamed: "a/b\\c:d") == "a_b_c_d.conf")
+        #expect(ExportModel.filename(forTunnelNamed: "Home\u{202E}fnoc.exe") == "Home_fnoc.exe.conf")
+        #expect(ExportModel.filename(forTunnelNamed: "line\nbreak\u{2028}x") == "line_break_x.conf")
+        for unusable in ["", "   ", "///", ".hidden", String(repeating: "n", count: 201)] {
+            #expect(ExportModel.filename(forTunnelNamed: unusable) == "WireGuard.conf")
+        }
+    }
+
+    @Test
     func `QR payload is exactly normalised wg quick text`() throws {
         let parsed = try EditorFixtures.parsed()
         let expected = try serialiseWgQuick(parsed.profile, secrets: parsed.secrets)

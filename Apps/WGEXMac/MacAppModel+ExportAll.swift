@@ -22,11 +22,18 @@
         /// Takes the confirmed warning to the save panel, then writes the archive.
         func confirmExportAll() {
             exportAllConfirming = false
+            exportAllChoosingFile = true
             let panel = NSSavePanel()
             panel.nameFieldStringValue = MacStrings.exportAllFilename
             panel.allowedContentTypes = [.zip]
-            guard panel.runModal() == .OK, let url = panel.url else { exportAllOutcome = .cancelled; return }
-            Task { await exportAll(to: url) }
+            guard panel.runModal() == .OK, let url = panel.url else {
+                exportAllChoosingFile = false; exportAllOutcome = .cancelled
+                return
+            }
+            Task {
+                await exportAll(to: url)
+                exportAllChoosingFile = false
+            }
         }
 
         /// Writes the archive and reports only fixed copy on failure. Returns whether the file was written.

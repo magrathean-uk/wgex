@@ -17,6 +17,7 @@ historical record of decisions made before that; where they differ, these pages 
 - [Protection semantics](protection-semantics.md)
 - [Threat model](threat-model.md)
 - [WGEX on the Mac](mac-app.md)
+- [The `wgex` command line tool](command-line.md)
 - [Architecture decision records](adr/README.md)
 - [iPhone and iPad device acceptance](acceptance/iphone-ipad.md): the per-device checklist and record
 - [Guided migration off the official WireGuard app (design)](design/migration.md)

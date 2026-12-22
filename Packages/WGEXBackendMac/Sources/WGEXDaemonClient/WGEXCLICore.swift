@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
@@ -35,9 +36,15 @@ public struct CLIConsole: Sendable {
 
 /// CLI commands share the app's client, but never receive a SecretStore.
 public struct WGEXCLICore: Sendable {
-    private let client: DaemonClient
+    internal let client: DaemonClient
     private let service: any ServiceControlling
-    private let identifiers: BuildIdentifiers
+    internal let identifiers: BuildIdentifiers
+    /// The app's saved tunnels, read-only: names for `list` and for every command that takes a tunnel.
+    internal let catalog: CLITunnelCatalog
+    /// The running app, which holds the Keychain and the profile repository: import, export and kill switch go through it.
+    internal let app: CLIAppLink
+    /// The effective user of this process. Root reads root's store and spool, never the person's.
+    internal let effectiveUserID: @Sendable () -> uid_t
 
     private let plistExists: @Sendable () -> Bool
     private let grant: @Sendable () async throws -> any SecureInstallGrant
@@ -50,7 +57,13 @@ public struct WGEXCLICore: Sendable {
         plistExists: @escaping @Sendable () -> Bool = { ServiceController.bundledPlistExists() },
         grant: @escaping @Sendable () async throws -> any SecureInstallGrant = { try await SystemSecureInstallAuthorisation.grant() },
         console: CLIConsole = .standard,
+        catalog: CLITunnelCatalog = .appStore,
+        app: CLIAppLink? = nil,
+        effectiveUserID: @escaping @Sendable () -> uid_t = { geteuid() },
     ) {
+        self.effectiveUserID = effectiveUserID
+        self.catalog = catalog
+        self.app = app ?? .standard(bundleID: identifiers.app)
         self.grant = grant
         self.console = console
         self.client = client
@@ -61,8 +74,20 @@ public struct WGEXCLICore: Sendable {
 
     public func run(_ arguments: [String]) async -> CLIResult {
         let json = arguments.contains("--json")
-        let args = arguments.filter { $0 != "--json" }
-        guard let command = args.first else { return usage(json: json) }
+        let given = arguments.filter { $0 != "--json" }
+        guard let command = given.first else { return usage(json: json) }
+        if ["list", "killswitch", "export", "import"].contains(command), effectiveUserID() == 0 {
+            return runWithoutSudo(json: json)
+        }
+        switch resolvingTunnelArgument(given, json: json) {
+        case let .failure(result): return result
+        case let .success(args):
+            if ["list", "killswitch", "export", "import"].contains(command) { return await tunnelCommand(args, json: json) }
+            return await dispatch(command, args, json: json)
+        }
+    }
+
+    private func dispatch(_ command: String, _ args: [String], json: Bool) async -> CLIResult {
         do {
             switch command {
             case "status" where args.count == 1:
@@ -249,50 +274,6 @@ public struct WGEXCLICore: Sendable {
         return render(fields, json: json, text: text + "\n", code: category.code)
     }
 
-    private func usage(json: Bool) -> CLIResult {
-        render(
-            ["error": "usage"],
-            json: json,
-            text: "usage: wgex status|doctor|up <profile UUID>|down [profile UUID] [--json]\n"
-                + "       wgex on-demand <profile UUID> on|off [--json]\n"
-                + "       wgex boot-intent <profile UUID> on|off [--json]\n"
-                + "       wgex cutover start <profile UUID> --confirm-within <60s..60m> [--json]\n"
-                + "       wgex cutover confirm|abort|status [--json]\n"
-                + "       wgex uninstall [--purge] [--yes] [--json]\n"
-                + "Exit codes: 0 done; 1 daemon unavailable; 2 usage; 4 authorisation refused;\n"
-                + "  10 uninstall declined; 19 uninstall cleanup step failed (names the step; rerun resumes);\n"
-                + "  20 uninstall result unknown (rerun)\n"
-                + "  12 protection or stop result unknown: the daemon did not confirm it. Run wgex status; once it answers,\n"
-                + "     repeat wgex down if the tunnel is still up\n"
-                + "  18 stop accepted but teardown incomplete: the tunnel is not confirmed down. Run wgex status,\n"
-                + "     and repeat wgex down until the phase is idle\n"
-                + "A start (up) acknowledgement is a request, not proof of protection; wgex status shows phase and protection.\n"
-                + "Secrets for up and cutover start, when absent from the daemon store:\n"
-                + "  owner: app secrets handoff; non-owner (including root): unauthorised (exit 4)\n"
-                + "  no app: secretsUnavailable (exit 3); silent app: timedOut (exit 8)\n",
-            code: 2,
-        )
-    }
-
-    private func render(_ fields: [String: Any], json: Bool, text: String, code: Int32 = 0) -> CLIResult {
-        guard json else { return CLIResult(exitCode: code, output: text) }
-        let bytes = (try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data()
-        return CLIResult(exitCode: code, output: String(decoding: bytes, as: UTF8.self) + "\n")
-    }
-
-    private static func phase(_ phase: TunnelPhase) -> String {
-        switch phase {
-        case .idle: "idle"
-        case .preparing: "preparing"
-        case .configuring: "configuring"
-        case .active: "active"
-        case .reasserting: "reasserting"
-        case .captiveWindow: "captiveWindow"
-        case .stopping: "stopping"
-        case .failed: "failed"
-        }
-    }
-
     private static func protection(_ protection: ProtectionState) -> String {
         switch protection {
         case .protected: "protected"
@@ -363,7 +344,7 @@ extension WGEXCLICore {
     private static let startupAttempts = 4
 
     /// The status with its telemetry, read again while the daemon answers `recovering` at startup.
-    private func observe() async throws -> StatusTelemetry {
+    internal func observe() async throws -> StatusTelemetry {
         var attempt = 1
         while true {
             do { return try await client.statusTelemetry() } catch DaemonError.recovering where attempt < Self.startupAttempts {
