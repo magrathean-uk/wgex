@@ -142,13 +142,17 @@ public enum HookClassifier {
     ]
     private static let wgLinuxSubcommands: Set<String> = ["set", "setconf", "addconf", "syncconf"]
 
-    /// A longer line is no DNS or route command; it is kept and shown, never taken apart.
+    /// A longer line is no DNS or route command; it is kept and shown, and only its start is read, for a Linux-only tool.
     private static let maximumClassifiedBytes = 4096
 
     /// `phase` decides what a line means: when the tunnel stops, a DNS or route line only cleans up; when it starts, a deletion
     /// changes what the tunnel carries.
     public static func classify(_ text: String, phase: HookPhase = .postUp) -> HookClassification {
-        guard text.utf8.count <= maximumClassifiedBytes else { return HookClassification(category: .notConvertible) }
+        guard text.utf8.count <= maximumClassifiedBytes else {
+            let start = String(decoding: text.utf8.prefix(maximumClassifiedBytes), as: UTF8.self)
+            let tool = linuxTool(in: start, isCut: true)
+            return HookClassification(category: tool == nil ? .notConvertible : .linuxOnly, tool: tool)
+        }
         if let groups = parse(text) {
             var proposals: [NativeSettingProposal] = []
             var all = true
@@ -225,7 +229,8 @@ public enum HookClassifier {
         open == "\"" && (c == "$" || c == "`" || c == "\\" && next != "n")
     }
 
-    private static func words(_ piece: String) -> [String]? {
+    /// `isCut`: the piece ends where a long line was cut, perhaps inside quotes, so only the words before the last are whole.
+    private static func words(_ piece: String, isCut: Bool = false) -> [String]? {
         var result: [String] = []
         var current = ""
         var started = false
@@ -242,8 +247,8 @@ public enum HookClassifier {
                 current.append(c)
             }
         }
-        if quote != nil { return nil }
-        if started || !current.isEmpty { result.append(current) }
+        if quote != nil { return isCut ? result : nil }
+        if !isCut, started || !current.isEmpty { result.append(current) }
         return result
     }
 
@@ -382,11 +387,12 @@ public enum HookClassifier {
 
     // MARK: Linux-only detection
 
-    /// Looks at the first word of every command-like chunk, however the line is built.
-    private static func linuxTool(in text: String) -> String? {
+    /// Looks at the first word of every command-like chunk, however the line is built. `isCut`: `text` is only the start of a line.
+    private static func linuxTool(in text: String, isCut: Bool = false) -> String? {
         let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
         for chunk in text.split(whereSeparator: { separators.contains($0) }) {
-            guard let parts = words(String(chunk).replacingOccurrences(of: "$(", with: " "))?
+            let piece = String(chunk).replacingOccurrences(of: "$(", with: " ")
+            guard let parts = words(piece, isCut: isCut && chunk.endIndex == text.endIndex)?
                 .drop(while: { ["sudo", "env", "exec", "nohup"].contains($0) }),
                 let first = parts.first else { continue }
             let tool = String(first.split(separator: "/").last ?? Substring(first))

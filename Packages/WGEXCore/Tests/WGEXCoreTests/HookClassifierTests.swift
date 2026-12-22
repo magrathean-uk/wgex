@@ -70,6 +70,41 @@ private struct HookClassifierTests {
         #expect(result.tool == vector.tool)
     }
 
+    /// Lines over the 4,096 bytes that are taken apart for conversion.
+    static let longVectors: [Vector] = [
+        Vector(
+            text: "iptables -A FORWARD -s " + Array(repeating: "192.0.2.1", count: 500).joined(separator: ",") + " -j ACCEPT",
+            category: .linuxOnly, proposals: [], tool: "iptables",
+        ),
+        // The cut falls inside the quotes.
+        Vector(
+            text: "sudo iptables -A FORWARD -m comment --comment \"" + String(repeating: "x", count: 5000) + "\" -j ACCEPT",
+            category: .linuxOnly, proposals: [], tool: "iptables",
+        ),
+        Vector(
+            text: "echo up; ip6tables -A FORWARD -s " + Array(repeating: "2001:db8::1", count: 500).joined(separator: ","),
+            category: .linuxOnly, proposals: [], tool: "ip6tables",
+        ),
+        Vector(
+            text: "networksetup -setdnsservers Wi-Fi" + String(repeating: " 10.77.0.1", count: 500),
+            category: .notConvertible, proposals: [],
+        ),
+        // The cut falls after the "ip" of "ipconfig", which is not the Linux tool.
+        Vector(
+            text: "echo " + String(repeating: "x", count: 4088) + ";ipconfig getifaddr en0",
+            category: .notConvertible, proposals: [],
+        ),
+    ]
+
+    @Test(arguments: longVectors)
+    func `a line too long to convert still names its Linux-only tool`(vector: Vector) {
+        #expect(vector.text.utf8.count > 4096)
+        let result = HookClassifier.classify(vector.text, phase: vector.phase)
+        #expect(result.category == vector.category)
+        #expect(result.proposals == vector.proposals)
+        #expect(result.tool == vector.tool)
+    }
+
     @Test
     func `classification is attached to the diagnostic with plain English advice`() throws {
         let interface = "PostUp = resolvectl dns %i 10.77.0.1\nPostUp = iptables -A FORWARD -j ACCEPT\nPostUp = notify-admin"

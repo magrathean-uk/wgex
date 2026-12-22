@@ -41,7 +41,7 @@ public extension ProfileEditorModel {
         allowsIncomplete && !sourceProfile.isComplete
     }
 
-    /// Whether any field holds text that does not parse (or a key is missing), so the draft cannot be written as a file.
+    /// Whether any field holds text the parser refuses (or a key is missing), so the draft cannot be written as a file.
     var hasFieldErrors: Bool {
         !fieldDiagnostics.isEmpty
     }
@@ -147,6 +147,10 @@ extension ProfileEditorModel {
         }
         for part in Self.parts(draft.addresses) where (try? IPAddressRange(part)) == nil {
             issue(.invalidCIDR, .addresses)
+        }
+        // The parser refuses a file with more, so the draft could not come back from Edit as Text or an export.
+        if Self.parts(draft.addresses).count > ParseLimits.default.maximumAddresses {
+            issue(.limitExceeded, .addresses)
         }
         for part in Self.parts(draft.dns) where (try? DNSServer(part)) == nil {
             issue(.invalidDNS, .dns)
