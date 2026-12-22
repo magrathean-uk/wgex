@@ -8,12 +8,12 @@ This file is the short version for anyone, person or agent, who changes the code
 
 | Path | What it holds |
 | --- | --- |
-| `Apps/` | `WGEXMac`, `WGEXiOS`, `WGEXTV`, the `wgex` command (`WGEXCLI`) and the hosted tests |
+| `Apps/` | `WGEXMac`, `WGEXiOS`, `WGEXTV`, each with its entitlements, the `wgex` command (`WGEXCLI`) and the hosted tests |
 | `Daemon/` | The executable of the Mac service; its logic is in `Packages/WGEXBackendMac` |
-| `Extensions/` | Packet tunnel extensions and the Live Activity |
+| `Extensions/` | Packet tunnel extensions, with their entitlements, and the Live Activity |
 | `Packages/` | Swift packages: `WGEXCore` (parser, values), `WGEXPolicy`, `WGEXProfileStore`, `WGEXBackendMac` (daemon, XPC, pf), `WGEXBackendNE` (iPhone tunnel), `WGEXEngine`, `WGEXDiagnostics`, `WGEXUI` and others |
 | `Engine/` | The Go engine, its C bridge, the paused Linux core (`go/wgexd`) and build scripts |
-| `Config/` | Build settings, entitlements, scripts and their tests |
+| `Config/` | Build settings, the launch constraint of the Mac service, scripts and their tests |
 | `Tools/` | Linters, lab, store, fuzz and device tools |
 | `Tests/` | Shared fixtures, UI tests and integration tests |
 | `Vendor/` | Source taken from other projects, with its provenance in `Vendor/PATCHES.md` |
@@ -27,10 +27,10 @@ Do not edit upstream code (`Engine/go/vendor/`, `Vendor/`) or generated files. T
 | --- | --- |
 | Check the tools | `just doctor` |
 | First checkout: tools, engine, project | `just bootstrap` |
-| Build | `just build mac`, `just build ios`, or `just engine` for the engine alone |
+| Build | `just build mac`, `just build ios`, or `just engine` for the engine alone; `just engine-test` builds the engine variant that the `WGEXEngine` tests link |
 | Test one package | `just test <Package>`, with the name of a folder in `Packages/`; the core is `just test WGEXCore` |
 | Test the iPhone app | `just test ios`; it runs in a simulator |
-| Test the engine | `just engine-test` |
+| Test the engine | `just test engine` and `just test go-race` |
 | Lint the whole tree | `just lint-new`; unlike `just lint` it also reads files that Git does not track yet |
 | Documents | `just docs-check` |
 | Test the build scripts | `just tooling-selftest`, or one class such as `just tooling-selftest JobsCapTests` |
@@ -47,7 +47,7 @@ Run the smallest check that proves the change while you work, then `just lint-ne
 - **With the kill switch or Lockdown on, traffic stays blocked when in doubt.** No change of tunnel, network or process may open a gap. A new tunnel starts with the kill switch off, because it can cut a person off.
 - **Hooks do not run by default.** A hook in a configuration is text from a stranger that would run as root. It runs only on the Mac, through `/bin/sh`, after the person and an administrator agree to that exact text. Never on iPhone or iPad.
 - **Keys stay where they belong.** They live in the Keychain and the daemon's sealed store. They never reach a log, an error text, the command line or a diagnostics export, and leave the app only when the person exports tunnels and confirms that the file holds keys.
-- **No telemetry, no accounts.** Every network request that the app makes itself is named in `docs/privacy.md`. Only a signed Mac release that is built with an update address checks for updates.
+- **No telemetry, no accounts.** Besides the tunnel and the name lookups it needs, the app makes two requests of its own: the first-connection self-test, which looks up and contacts `captive.apple.com`, and the update check, only in a signed Mac release built with an update address. Name any new one in `docs/privacy.md`.
 - **Standard WireGuard `.conf` files only.** What the stock client accepts must import, and an export must work there again. The import review shows everything that will take effect.
 - **The daemon trusts nobody by default.** It admits callers by code signature and checks the right for each request, because it runs as root.
 - **The engine is linked only into the daemon and the tunnel extensions**, and packages depend on each other only as `Tools/lint/check-package-deps.sh` allows, so that the apps stay free of privileged code.
@@ -62,7 +62,7 @@ Test data is synthetic: made-up keys, and names and addresses from the documenta
 
 ## Needs the maintainer's approval first
 
-- Everything that signs with a real identity, uploads, publishes, installs an app or drives a guest, a device or a test peer: `just release mac`, `just build-own-mac`, `just build ios-store`, `just build ios-device`, `just install-ios-device`, `just device`, `just lab` and `just testpeer`. Setting `WGEX_RELEASE_SEND_TO_APPLE` or `WGEX_RELEASE_PUBLISH` is the maintainer's own step, never yours.
+- Everything that signs with a real identity, uploads, publishes, installs an app or drives a guest, a device or a test peer: `just release mac`, `just build-own-mac`, `just build ios-store release <TEAM_ID>`, `just build ios-device`, `just install-ios-device`, `just device`, `just lab` and `just testpeer`. Setting `WGEX_RELEASE_SEND_TO_APPLE` or `WGEX_RELEASE_PUBLISH` is the maintainer's own step, never yours.
 - Entitlements, signing requirements and bundle identifiers.
 - The XPC protocol, the journal and the stored document format.
 - New dependencies, code from other projects, `LICENSE` and the App Store text.
