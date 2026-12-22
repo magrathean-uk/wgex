@@ -26,6 +26,7 @@ internal extension PolicyEnforcer {
         let count = try PacketFilterReadback.canaryEvaluations(readback.stdout)
         guard count > baseline else { throw DaemonFailure.pfVerification }
         canaryBaseline = count
+        evaluationLostSeen = false // the canary was evaluated: the main rule set calls the anchor and pf is on
         recoveryStep(.verified)
         switch loadedPolicy {
         case _ where earlierPassSeen && !earlierRechecking: verificationStatus = .unknown

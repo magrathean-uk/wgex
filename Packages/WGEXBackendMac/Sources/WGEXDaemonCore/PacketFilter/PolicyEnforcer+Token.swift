@@ -16,8 +16,8 @@ public extension PolicyEnforcer {
             try await loadBlockingReplacement()
         }
         // The reference and the blocking load never wait for the earlier-rule check: it only decides what is claimed.
-        try await verifyStockAnchor()
-        stockCheckedForApply = true
+        // A missing anchor is noted, never thrown here: a stop acquires the reference too. A claim refuses it in its own apply.
+        stockCheckedForApply = try await readMainRules() != nil
         try await verifyRestoredToken()
         token = try await lifecycle.acquire()
         guard let token else { throw DaemonFailure.pfToken }

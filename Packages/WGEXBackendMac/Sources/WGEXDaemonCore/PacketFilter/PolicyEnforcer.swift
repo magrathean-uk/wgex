@@ -39,6 +39,9 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// Something ahead of WGEX's anchor can pass traffic (error 308). It changes what is claimed, never what is loaded: once
     /// seen it stays until a run of the main rule set check finds nothing, whatever applies and repairs happen meanwhile.
     internal var earlierPassSeen = false
+    /// pf does not evaluate WGEX's rules: the main rule set no longer calls `anchor "com.apple/*"`, or packet filtering is off.
+    /// Like `earlierPassSeen` it changes what is claimed, never what is loaded or let go of; it stays until a clean check.
+    internal var evaluationLostSeen = false
     /// An apply re-runs the check after it measures, so its measurement does not take the last run's word for it.
     internal var earlierRechecking = false
     internal var blockingUnderlayIdentity: PFUnderlayIdentity?
@@ -190,6 +193,11 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// Another program's rule ahead of WGEX's anchor can pass traffic (308): the rules are loaded, but no protection is claimed.
     public func earlierPassRule() async -> Bool {
         earlierPassSeen
+    }
+
+    /// The packet filter does not evaluate WGEX's rules (stock anchor missing, or pf off): nothing can be claimed.
+    public func evaluationLost() async -> Bool {
+        evaluationLostSeen
     }
 
     /// The text the verifier measures, or nil while the phase is unknown (tests only, M08-T18 R4).
@@ -382,7 +390,7 @@ internal extension PolicyEnforcer {
     /// call com.apple/*. Neither is repaired here (no `-e`, no main ruleset load); either failure reports failed.
     func evaluationErrors() async -> [any Error] {
         do {
-            guard try await runner.isEnabled() else { return [DaemonFailure.pfVerification] }
+            guard try await runner.isEnabled() else { evaluationLostSeen = true; return [DaemonFailure.pfVerification] }
             try await verifyStockAnchor()
             return []
         } catch { return [error] }
@@ -403,7 +411,8 @@ internal extension PolicyEnforcer {
             try await loadBlockingReplacement()
         }
         if !stockCheckedForApply, canaryProbe == nil || token == nil || needsReferenceCheck {
-            try await verifyStockAnchor()
+            // Where protection is claimed the missing anchor refuses; a blocking text is loaded all the same.
+            if Self.claims(policy) { try await verifyStockAnchor() } else { try await noteStockAnchor() }
         }
         stockCheckedForApply = false
         try await verifyRestoredToken()
@@ -452,7 +461,7 @@ internal extension PolicyEnforcer {
             try await loadBlockingReplacement()
         }
         if !stockCheckedForApply, canaryProbe == nil || token == nil || needsReferenceCheck {
-            try await verifyStockAnchor()
+            try await noteStockAnchor() // letting go is never held back by what the check finds
         }
         stockCheckedForApply = false
         try await verifyRestoredToken()
@@ -463,7 +472,7 @@ internal extension PolicyEnforcer {
             emptyPending = false; retainingNAT = false
             try? persistNATRecovery()
         }
-        earlierPassSeen = false // nothing is claimed with the empty anchor
+        earlierPassSeen = false; evaluationLostSeen = false // nothing is claimed with the empty anchor
         try await completeApply(policy, text: "", reloaded: reloaded)
     }
 
@@ -489,8 +498,15 @@ internal extension PolicyEnforcer {
         }
         verificationStatus = text.isEmpty ? .unprotected : .rulesVerified
         if !text.isEmpty, let canaryProbe {
-            try await sendCanary(canaryProbe)
-            _ = try await measureCanary(after: canaryBaseline, checkingEnabled: false)
+            do {
+                try await sendCanary(canaryProbe)
+                _ = try await measureCanary(after: canaryBaseline, checkingEnabled: false)
+            } catch {
+                // A blocking text only tightens: when pf does not evaluate it at all, that is what is reported, not a failed stop.
+                guard !Self.claims(policy), let failure = error as? DaemonFailure,
+                      failure.kind == .pfVerification || failure.kind == .pfCanaryFailed, await evaluationLostNow() else { throw error }
+                verificationStatus = .unknown
+            }
         }
     }
 
