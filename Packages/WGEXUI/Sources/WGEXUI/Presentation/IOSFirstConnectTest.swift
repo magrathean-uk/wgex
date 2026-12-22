@@ -119,10 +119,14 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
         // Force all traffic makes the system ignore exclusions.
         let exclusions = profile.protection.effectiveIOS.includeAllNetworks ? TunnelExclusions.empty : profile.exclusions
         let routes = TunnelExclusions.carve(allowed, excluding: exclusions.ranges)
+        // An IPv6 server counts only when the interface has its own IPv6 address: nothing answers a placeholder address.
+        let allowed6 = profile.interface.addresses.contains { $0.isIPv6 }
+            ? profile.peers.flatMap(\.allowedIPs).filter(\.isIPv6) : []
         var server: String?
         if profile.protection.dnsPolicy != .systemDefault {
             server = profile.interface.dns.map(\.address).first { address in
-                routes.contains { $0.contains(address) }
+                guard address.isIPv6 else { return routes.contains { $0.contains(address) } }
+                return allowed6.contains { $0.contains(address) } && !exclusions.ranges.contains { $0.contains(address) }
             }?.address
         }
         let full = allowed.contains { $0.prefixLength == 0 }

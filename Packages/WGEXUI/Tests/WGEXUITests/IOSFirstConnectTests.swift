@@ -267,6 +267,27 @@ private struct IOSFirstConnectTests {
         #expect(plan.dnsServer == nil && !plan.fullTunnel)
     }
 
+    @Test func `An IPv6 DNS server the tunnel routes is asked, so an idle IPv6-only tunnel can pass`() async throws {
+        var profile = try profile(dns: ["fd00::1"], routes: ["fd00::/64"])
+        profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)
+        #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == "fd00::1")
+        let (result, calls) = await test(profile, growing, found: [])
+        #expect(result == .passed && calls == ["dns"])
+    }
+
+    @Test func `An IPv6 DNS server that is excluded, not routed or behind a placeholder address is not asked`() throws {
+        var profile = try profile(dns: ["fd00::1"], routes: ["0.0.0.0/0", "::/0"])
+        profile.interface.addresses = try ["10.8.0.2/32"].map(IPAddressRange.init)
+        #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "only a placeholder IPv6 address")
+        profile.interface.addresses = try ["10.8.0.2/32", "fd00::2/128"].map(IPAddressRange.init)
+        #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == "fd00::1")
+        profile.exclusions = try TunnelExclusions(entries: ["fd00::1/128"])
+        #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "excluded")
+        profile.exclusions = .empty
+        profile.peers[0].allowedIPs = try ["0.0.0.0/0", "fd01::/64"].map(IPAddressRange.init)
+        #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "outside the routes")
+    }
+
     @Test func `The query asks for the A record of the test host and only its own answer counts`() throws {
         let query = try #require(IOSSelfTestDNS.query(host: "captive.apple.com", id: 0x1234))
         #expect(Array(query.prefix(4)) == [0x12, 0x34, 0x01, 0x00] && query.suffix(4) == [0, 1, 0, 1])
