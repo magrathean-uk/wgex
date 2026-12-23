@@ -50,6 +50,19 @@
             #expect(await published { receiver.value.stage = .confirmSAS; await model.refresh() })
         }
 
+        @Test internal func `a failed attempt keeps a code that still works on screen`() async {
+            let receiver = TVFakePairingReceiver(value: TVPairingSnapshot(payload: "wgex-pair://v2/abc/key"))
+            let model = TVPairingModel(receiver: receiver)
+            await model.newCode()
+            receiver.value.payload = "wgex-pair://v2/abc/key"
+            receiver.value.attempts = 1; receiver.value.lastAttemptFailed = true
+            await model.refresh()
+            #expect(model.snapshot.stage == .waiting && model.snapshot.isLive && model.snapshot.lastAttemptFailed)
+            #expect(model.snapshot.payload == "wgex-pair://v2/abc/key")
+            receiver.value.stage = .failed; await model.refresh()
+            #expect(!model.snapshot.isLive)
+        }
+
         @Test internal func `sas acceptance and attempt budget`() async {
             let receiver = TVFakePairingReceiver(value: TVPairingSnapshot(stage: .confirmSAS, sas: "123456", attempts: 3))
             let model = TVPairingModel(receiver: receiver)

@@ -26,9 +26,9 @@
                     }
                     Text("Status stream: \(TVConnectionState.presentation(model.status).primary)")
                     EventsTimeline(events: TVConnectionState.events(model.status.recentEvents))
-                    Button(TVConnectionState.isRunning(model.status.phase) ? "Disconnect" : "Connect") {
-                        Task { await model.connect() }
-                    }.disabled(model.selected == nil || model.busy)
+                    let next: ProtectionAction = TVConnectionState.isRunning(model.status.phase) ? .disconnect : .connect
+                    Button(next.title) { Task { await model.perform(next) } }
+                        .disabled(model.selected == nil || model.busy)
                 }.padding(40).focusSection()
             }
             .task(id: saveRevision) { _ = await model.finishStagedImport() }

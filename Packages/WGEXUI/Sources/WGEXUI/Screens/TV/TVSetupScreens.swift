@@ -6,44 +6,47 @@
 
     public struct TVFirstRunScreen: View {
         @Binding private var settings: TVSettings
+        private let capability: TVCapability
         private let onContinue: () -> Void
-        public init(settings: Binding<TVSettings>, onContinue: @escaping () -> Void) {
-            _settings = settings; self.onContinue = onContinue
+        public init(settings: Binding<TVSettings>, capability: TVCapability, onContinue: @escaping () -> Void) {
+            _settings = settings; self.capability = capability; self.onContinue = onContinue
         }
 
         public var body: some View {
             OnboardingStep(
                 title: "Your connection. Your server.",
-                message: "Import a configuration for your own WireGuard server. No accounts. No provided servers. No analytics. What leaves this device: your WireGuard traffic and local pairing messages.",
+                message: capability.firstRunMessage,
                 index: 1,
                 count: 2,
                 primary: OnboardingAction("Continue") {
                     settings.privacyAccepted = true; onContinue()
                 },
             ) {
-                Toggle("Keep connected (always-on)", isOn: $settings.alwaysOn)
-                Text("Apple TV cannot enforce a kill switch").font(.footnote)
+                Toggle("Keep connected (always-on)", isOn: $settings.alwaysOn).disabled(!capability.canUseTunnels)
+                Text(PlatformStrings.appleTVCannotEnforceAKillSwitch).font(.footnote)
             }
             .padding(60).focusSection().accessibilityIdentifier("tv.firstRun")
         }
     }
 
     public struct TVEmptyProfilesScreen: View {
+        private let capability: TVCapability
         private let onPair: () -> Void
         private let onPaste: () -> Void
-        public init(onPair: @escaping () -> Void, onPaste: @escaping () -> Void) {
-            self.onPair = onPair; self.onPaste = onPaste
+        public init(capability: TVCapability, onPair: @escaping () -> Void, onPaste: @escaping () -> Void) {
+            self.capability = capability; self.onPair = onPair; self.onPaste = onPaste
         }
 
         public var body: some View {
             OnboardingStep(
                 title: "Add your first profile",
-                message: "Use a configuration made for this Apple TV.",
+                message: capability.canUseTunnels ? PlatformStrings.tvFirstProfile : PlatformStrings.tvCannotAddProfile,
                 index: 2,
                 count: 2,
                 primary: OnboardingAction("Add from iPhone or Mac", perform: onPair),
                 secondary: OnboardingAction("Paste a configuration", perform: onPaste),
             )
+            .disabled(!capability.canUseTunnels)
             .padding(60).focusSection().accessibilityIdentifier("tv.empty")
         }
     }
@@ -51,8 +54,9 @@
     public struct TVSettingsScreen: View {
         @Binding private var settings: TVSettings
         @Binding private var flags: FeatureFlags
-        public init(settings: Binding<TVSettings>, flags: Binding<FeatureFlags>) {
-            _settings = settings; _flags = flags
+        private let capability: TVCapability
+        public init(settings: Binding<TVSettings>, flags: Binding<FeatureFlags>, capability: TVCapability) {
+            _settings = settings; _flags = flags; self.capability = capability
         }
 
         public var body: some View {
@@ -61,11 +65,9 @@
                     Toggle("Keep connected (always-on)", isOn: $settings.alwaysOn)
                     Text("Reconnect automatically on any network. Disconnecting manually pauses always-on until you connect again.")
                     Toggle("Allow LAN", isOn: $settings.allowLAN)
-                    Text(
-                        "Route enforcement is enabled. Allow LAN excludes local network routes so local devices can be reached outside the tunnel.",
-                    )
-                    Text("Apple TV cannot enforce a kill switch").font(.footnote)
-                }.focusSection()
+                    Text(PlatformStrings.tvAllowLANMeaning)
+                    Text(PlatformStrings.appleTVCannotEnforceAKillSwitch).font(.footnote)
+                }.disabled(!capability.canUseTunnels).focusSection()
                 Section("DNS policy") {
                     Picker("DNS policy", selection: $settings.dnsPolicy) {
                         Text("All DNS through the tunnel").tag(DNSPolicy.tunnelAll)
@@ -77,9 +79,9 @@
                     if settings.dnsPolicy == .systemDefault {
                         Text("DNS queries can leave outside the tunnel.")
                     }
-                }.focusSection()
+                }.disabled(!capability.canUseTunnels).focusSection()
                 Section("Display") { Toggle("Events on screen", isOn: $settings.eventsOnScreen) }.focusSection()
-                TransportSettingsSection(flags: $flags).focusSection()
+                TransportSettingsSection(flags: $flags).disabled(!capability.canUseTunnels).focusSection()
                 if flags.relayTransports {
                     Section("Transports") { Text("Direct WireGuard"); Text("No relay is configured yet.") }.focusSection()
                 }

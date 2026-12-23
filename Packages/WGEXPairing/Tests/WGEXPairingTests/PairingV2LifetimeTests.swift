@@ -42,6 +42,7 @@ private struct PairingV2LifetimeTests {
         let second = await rig.tv.invitation
         #expect(second.sessionID != first.sessionID); #expect(second.publicKey != first.publicKey)
         #expect(await rig.tv.qrText != firstQR); #expect(await rig.tv.retainsKeyMaterial)
+        #expect(await rig.tv.invitationIsPending)
 
         // A sender still holding the spent QR is a stray: refused, and the fresh QR stays as it is.
         let (tvWire, senderWire) = InMemoryPairingTransport.pair()
@@ -74,7 +75,11 @@ private struct PairingV2LifetimeTests {
         await expectPairingError(frames[variant].1) { try await rig.tv.advance() }
         #expect(await rig.tv.state == .failed); #expect(await rig.tv.attempts == 0)
         #expect(await rig.tv.invitation == pending)
-        try await rig.handshake(); try await rig.confirm(); try await rig.transfer()
+        #expect(await rig.tv.invitationIsPending, "the TV must keep showing a code that still works")
+        try await rig.handshake()
+        #expect(await rig.tv.invitationIsPending == false)
+        try await rig.confirm(); try await rig.transfer()
+        #expect(await rig.tv.invitationIsPending == false)
     }
 
     @Test
@@ -139,6 +144,7 @@ private struct PairingV2LifetimeTests {
         }
         #expect(sessions.count == PairingSession.maximumAttempts)
         #expect(await tv.state == .exhausted); #expect(await tv.retainsKeyMaterial == false)
+        #expect(await tv.invitationIsPending == false)
         let (wire, _) = InMemoryPairingTransport.pair()
         await expectPairingError(.attemptsExhausted) { try await tv.start(transport: wire) }
         #expect(await advertisement.stops == 1); #expect(await sink.stores == 0)

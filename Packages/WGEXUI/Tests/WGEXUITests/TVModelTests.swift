@@ -42,6 +42,29 @@ internal struct TVModelTests {
         #expect(TVConnectionState.events([event]).first?.kind == .protectionChanged(.unknown))
     }
 
+    @Test internal func `both tabs age a report the same way and a build without a tunnel promises nothing`() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var status = TunnelStatus.idle; status.phase = .active(Generation(rawValue: 1)); status.protection = .unsupported
+        let fresh = TVConnectionState.presentation(status, capability: .simulated, sampledAt: now, now: now)
+        #expect(fresh.primary == "Connected" && fresh.action == .disconnect)
+        let old = TVConnectionState.presentation(status, capability: .simulated, sampledAt: now, now: now.addingTimeInterval(60))
+        #expect(old.verdict == .stale && old.action == .checkAgain)
+        for sampledAt in [now, nil] {
+            let none = TVConnectionState.presentation(status, capability: .unavailable, sampledAt: sampledAt, now: now)
+            #expect(none.verdict == .unknown && none.colour == .unknown && none.ring == .none)
+            #expect(none.primary == PlatformStrings.tvCannotConnect && none.secondary == PlatformStrings.tvNothingProtected)
+        }
+        #expect(!TVCapability.unavailable.canUseTunnels && TVCapability.simulated.canUseTunnels)
+        #expect(TVCapability.simulated.notice.contains("simulated"))
+    }
+
+    @Test internal func `the notices are cut into blocks without losing a line`() {
+        let text = (1 ... 40).map { "line \($0)" }.joined(separator: "\n") + "\n\nend\n"
+        let blocks = AcknowledgementsText.blocks(of: text)
+        #expect(blocks.count == 3)
+        #expect(blocks.joined(separator: "\n") == text)
+    }
+
     @Test internal func `defaults and policy`() {
         let settings = TVSettings()
         #expect(settings.alwaysOn && settings.allowLAN)

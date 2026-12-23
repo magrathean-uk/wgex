@@ -585,7 +585,7 @@ ZIP import permits at most 1,024 entries including ignored files and directories
 
 ## 11. Pairing (`WGEXPairing`, **not shipped to users**)
 
-The library and its tests exist. Apple TV is parked, so no app reaches it.
+The library and its tests exist. Apple TV is parked: a release build of the TV app switches pairing off and never opens the receiver. Only development builds reach it.
 
 Protocol version 2 is the only LAN version (ADR-022). Hybrid post-quantum HPKE, suite `XWingMLKEM768X25519_SHA256_AES_GCM_256`, base mode. **QR mode**: the scanned code pins the TV's key by digest. **Manual mode** (no camera, or chosen on both devices): commit-then-reveal of the TV's key. Both modes compare the same six digits on both screens before anything secret is sent.
 

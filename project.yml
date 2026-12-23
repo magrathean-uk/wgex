@@ -248,6 +248,9 @@ targets:
     sources:
       - path: Apps/WGEXTV
         excludes: ["*.entitlements", "Info.plist"]
+      # The extension links the engine, so the app carries the notices too (Settings > About > Acknowledgements).
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     settings:
       groups: [signing, appTesting]
       base:

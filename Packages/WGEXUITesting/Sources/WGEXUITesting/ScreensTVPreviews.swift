@@ -6,7 +6,11 @@
     import WGEXUI
 
     private struct TVScreenPreview: View {
-        enum Screen { case connection, profiles, firstRun, empty, settings, pairing, sas, expired, overwrite, completed, paste, review }
+        enum Screen {
+            case connection, unavailable, profiles, firstRun, empty, settings
+            case pairing, sas, expired, overwrite, completed, paste, review
+        }
+
         let screen: Screen
         @State private var settings = TVSettings()
         @State private var flags = FeatureFlags.defaults
@@ -25,21 +29,27 @@
             NavigationStack {
                 switch screen {
                 case .connection:
-                    TVConnectionScreen(name: "Home · Apple TV", status: .idle, settings: settings, sampledAt: Date()) { _ in }
+                    TVConnectionScreen(
+                        name: "Home · Apple TV", status: .idle, settings: settings, capability: .simulated, sampledAt: Date(),
+                    ) { _ in }
+                case .unavailable:
+                    TVConnectionScreen(name: "Home · Apple TV", status: .idle, settings: settings, capability: .unavailable) { _ in }
                 case .profiles:
                     TVProfilesScreen(
                         profiles: [PreviewFixtures.profile],
                         selectedID: PreviewFixtures.profile.id,
                         status: .idle,
-                        onConnect: { _ in },
+                        capability: .simulated,
+                        sampledAt: Date(),
+                        onAction: { _, _ in },
                         onEdit: { _ in },
                         onDelete: { _ in },
                         onPair: {},
                         onPaste: {},
                     )
-                case .firstRun: TVFirstRunScreen(settings: $settings) {}
-                case .empty: TVEmptyProfilesScreen(onPair: {}, onPaste: {})
-                case .settings: TVSettingsScreen(settings: $settings, flags: $flags)
+                case .firstRun: TVFirstRunScreen(settings: $settings, capability: .simulated) {}
+                case .empty: TVEmptyProfilesScreen(capability: .simulated, onPair: {}, onPaste: {})
+                case .settings: TVSettingsScreen(settings: $settings, flags: $flags, capability: .simulated)
                 case .pairing, .sas, .expired, .overwrite, .completed:
                     TVPairingScreen(model: TVPairingModel(receiver: TVFakePairingReceiver(value: TVPairingSnapshot(
                         payload: "wgex-pair://v2/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -60,6 +70,8 @@
 
     #Preview("TV Connection Light") { TVScreenPreview(screen: .connection).preferredColorScheme(.light) }
     #Preview("TV Connection Dark") { TVScreenPreview(screen: .connection).preferredColorScheme(.dark) }
+    #Preview("TV Unavailable Light") { TVScreenPreview(screen: .unavailable).preferredColorScheme(.light) }
+    #Preview("TV Unavailable Dark") { TVScreenPreview(screen: .unavailable).preferredColorScheme(.dark) }
     #Preview("TV Profiles Light") { TVScreenPreview(screen: .profiles).preferredColorScheme(.light) }
     #Preview("TV Profiles Dark") { TVScreenPreview(screen: .profiles).preferredColorScheme(.dark) }
     #Preview("TV First Run Light") { TVScreenPreview(screen: .firstRun).preferredColorScheme(.light) }

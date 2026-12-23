@@ -29,7 +29,9 @@ private struct TVRootView: View {
     internal var body: some View {
         Group {
             if !model.settings.privacyAccepted {
-                TVFirstRunScreen(settings: $model.settings) { Task { await model.saveSettings() } }
+                TVFirstRunScreen(settings: $model.settings, capability: model.capability) {
+                    Task { await model.saveSettings() }
+                }
             } else {
                 TabView(selection: $tab) {
                     Tab("Connection", systemImage: "shield", value: 0) {
@@ -41,18 +43,10 @@ private struct TVRootView: View {
                                     name: model.selected?.name ?? "Choose a profile",
                                     status: model.status,
                                     settings: model.settings,
-                                    flags: model.flags,
+                                    capability: model.capability,
                                     sampledAt: model.sampledAt,
                                     busy: model.busy,
-                                ) { action in
-                                    Task {
-                                        if action == .checkAgain {
-                                            await model.refreshStatus()
-                                        } else {
-                                            await model.connect()
-                                        }
-                                    }
-                                }
+                                ) { action in Task { await model.perform(action) } }
                             }
                         }
                     }
@@ -62,7 +56,10 @@ private struct TVRootView: View {
                                 profiles: model.profiles,
                                 selectedID: model.selectedID,
                                 status: model.status,
-                                onConnect: { profile in Task { await model.connect(profile); tab = 0 } },
+                                capability: model.capability,
+                                sampledAt: model.sampledAt,
+                                busy: model.busy,
+                                onAction: { profile, action in Task { await model.perform(action, on: profile); tab = 0 } },
                                 onEdit: { profile in Task { await model.openEditor(profile) } },
                                 onDelete: { profile in Task { await model.delete(profile) } },
                                 onPair: openPairing,
@@ -72,7 +69,7 @@ private struct TVRootView: View {
                     }
                     Tab("Settings", systemImage: "gear", value: 2) {
                         NavigationStack {
-                            TVSettingsScreen(settings: $model.settings, flags: $model.flags)
+                            TVSettingsScreen(settings: $model.settings, flags: $model.flags, capability: model.capability)
                                 .disabled(model.busy)
                             #if DEBUG
                                 .toolbar {
@@ -84,6 +81,7 @@ private struct TVRootView: View {
                 }
             }
         }
+        .modifier(TVNotice(capability: model.capability, message: model.message))
         .task { await model.run() }
         .onChange(of: model.settings) { _, _ in Task { await model.saveSettings() } }
         .onChange(of: model.flags) { _, _ in Task { await model.saveSettings() } }
@@ -91,7 +89,7 @@ private struct TVRootView: View {
             NavigationStack {
                 Group {
                     if value == .pairing, let pairing {
-                        TVPairingScreen(model: pairing)
+                        TVPairingScreen(model: pairing, isSample: model.usesTemporaryStore)
                     } else {
                         TVPasteImportScreen(model: model.paste, existing: model.profiles) { profile, keys, connect in
                             try model.stageImport(profile, keys: keys, connect: connect)
@@ -106,6 +104,7 @@ private struct TVRootView: View {
                 }
                 .toolbar { Button("Done") { route = nil } }
             }
+            .modifier(TVNotice(capability: model.capability, message: model.message))
         }
         .sheet(isPresented: Binding(get: { model.editor != nil }, set: {
             if !$0 {
@@ -124,19 +123,13 @@ private struct TVRootView: View {
                         .focusSection()
                 }
             }
-        }
-        .overlay(alignment: .bottom) {
-            VStack {
-                Text("Preview backend. No VPN configuration is installed.").font(.footnote)
-                if let message = model.message {
-                    Text(message).accessibilityIdentifier("tv.operationMessage")
-                }
-            }.padding().background(.regularMaterial)
+            // The editor shows its own failures.
+            .modifier(TVNotice(capability: model.capability, message: nil))
         }
     }
 
     private var empty: some View {
-        TVEmptyProfilesScreen(onPair: openPairing, onPaste: { route = .paste })
+        TVEmptyProfilesScreen(capability: model.capability, onPair: openPairing, onPaste: { route = .paste })
     }
 
     private func openPairing() {
@@ -148,5 +141,24 @@ private struct TVRootView: View {
             pairing = TVPairingModel(receiver: TVPairingAdapter(app: model))
         }
         route = .pairing
+    }
+}
+
+/// What this build can do and how the last request ended, below the content of the screen or sheet it is applied to. A sheet
+/// covers the screen under it, so each carries its own.
+private struct TVNotice: ViewModifier {
+    internal let capability: TVCapability
+    internal let message: String?
+
+    internal func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom) {
+            VStack {
+                Label(capability.notice, systemImage: "info.circle").font(.footnote).accessibilityIdentifier("tv.capabilityNotice")
+                if let message {
+                    Text(message).accessibilityIdentifier("tv.operationMessage")
+                }
+            }
+            .frame(maxWidth: .infinity).padding().background(.regularMaterial)
+        }
     }
 }

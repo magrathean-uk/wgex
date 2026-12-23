@@ -1252,6 +1252,17 @@ class ToolingTests(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(expected, problems[0])
 
+    def test_every_app_with_an_engine_extension_bundles_the_notices(self):
+        """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""
+        targets = dict(re.findall(r"^  (WGEX[\w-]*):\n((?:    .*\n|\n)+)", (ROOT / "project.yml").read_text(), re.M))
+        engine = {name for name, body in targets.items() if "product: WGEXEngine\n" in body and "type: app-extension" in body}
+        apps = {name: body for name, body in targets.items()
+                if "type: application" in body and any(f"- target: {extension}\n" in body for extension in engine)}
+        self.assertLessEqual({"WGEXiOS", "WGEXTV"}, set(apps))
+        for name, body in apps.items():
+            with self.subTest(app=name):
+                self.assertIn("      - path: THIRD_PARTY_NOTICES.md\n        buildPhase: resources\n", body)
+
     def test_project_is_regenerated_when_the_source_file_set_changes(self):
         """A rebase that adds a Swift file under Apps/ must regenerate WGEX.xcodeproj; no change must not."""
         root = self.work / "project-stamp-tree"

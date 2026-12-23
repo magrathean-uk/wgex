@@ -5,19 +5,26 @@
 
     public struct TVPairingScreen: View {
         @Bindable private var model: TVPairingModel
-        public init(model: TVPairingModel) {
-            self.model = model
+        private let isSample: Bool
+        /// `isSample` marks a pairing without a receiver behind it, as in the simulator.
+        public init(model: TVPairingModel, isSample: Bool = false) {
+            self.model = model; self.isSample = isSample
         }
 
         public var body: some View {
             ScrollView {
                 VStack(spacing: 32) {
                     Text("Add from iPhone or Mac").font(.largeTitle.bold())
+                    if isSample {
+                        Text(PlatformStrings.tvSamplePairing)
+                    }
                     content
-                    if model.snapshot.stage != .completed {
+                    if model.snapshot.isLive {
                         Text("Expires in \(model.countdown)").monospacedDigit()
                             .accessibilityLabel("Pairing code expires in \(model.secondsRemaining) seconds")
                         Text("Attempts: \(model.snapshot.attempts) of 3").font(.footnote)
+                    }
+                    if model.snapshot.stage != .completed {
                         Button("New code") { Task { await model.newCode() } }.disabled(model.isBusy)
                     }
                 }.padding(60).focusSection()
@@ -41,14 +48,17 @@
             ), titleVisibility: .visible) {
                 Button("Replace existing", role: .destructive) { Task { await model.overwrite(true) } }
                 Button("Cancel", role: .cancel) { Task { await model.overwrite(false) } }
-            } message: { Text("A profile with this public key already exists. Its saved configuration will be replaced.") }
+            } message: { Text(PlatformStrings.tvReplaceProfile) }
         }
 
         @ViewBuilder private var content: some View {
             switch model.snapshot.stage {
             case .waiting:
                 TVPairingQR(payload: model.snapshot.payload)
-                Text("Scan this QR in WGEX on your iPhone, or choose this Apple TV in WGEX on your Mac.")
+                if model.snapshot.lastAttemptFailed {
+                    Text(PlatformStrings.tvAttemptNotFinished)
+                }
+                Text(PlatformStrings.tvNoSender).foregroundStyle(.secondary)
             case .confirmSAS:
                 Text("Confirm this code").font(.title2)
                 if let sas = model.snapshot.sas {
@@ -60,13 +70,13 @@
                     Button("Accept") { Task { await model.confirm(true) } }.disabled(!model.canConfirm)
                     Button("Decline", role: .cancel) { Task { await model.confirm(false) } }
                 }.focusSection()
-            case .receiving: ProgressView("Receiving profile securely")
+            case .receiving: ProgressView(PlatformStrings.tvAwaitingProfile)
             case .overwrite: Text("Review the overwrite confirmation before continuing.")
-            case .completed: Label("Profile received. Ready to connect.", systemImage: "checkmark.circle")
-            case .expired: Text("This code has expired. Generate a new code to pair.")
-            case .exhausted: Text("Three attempts were used. Generate a new code to pair.")
-            case .failed: Text("Pairing failed. Check the other device or generate a new code.")
-            case .stopped: Text("Pairing stopped")
+            case .completed: Label(PlatformStrings.tvPairingCompleted, systemImage: "checkmark.circle")
+            case .expired: Text(PlatformStrings.tvPairingExpired)
+            case .exhausted: Text(PlatformStrings.tvPairingExhausted)
+            case .failed: Text(PlatformStrings.tvPairingFailed)
+            case .stopped: Text(PlatformStrings.tvPairingStopped)
             }
         }
     }
@@ -95,7 +105,7 @@
             .background(.white)
             .onChange(of: payload, initial: true) { _, payload in store = Self.makeStore(payload) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Pairing QR code. Scan with WGEX on your iPhone.")
+            .accessibilityLabel("Pairing QR code")
         }
 
         private static func makeStore(_ payload: String) -> QRImageStore? {

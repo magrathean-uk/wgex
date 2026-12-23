@@ -18,7 +18,7 @@ WGEX is a WireGuard client for Apple devices. It is free and open source. The so
 | macOS 26 | A menu bar app (no Dock icon unless you turn it on) plus a root launch daemon (`WGEXDaemon`) that owns the tunnel, routes, DNS and a `pf` kill switch. The kill switch is a per-tunnel option, **off by default**. |
 | iPhone and iPad (iOS 27) | App plus a packet tunnel provider (NetworkExtension). The kill switch maps to `includeAllNetworks`. |
 | Linux | **Paused.** A service contract, Linux helpers and `wgexctl` exist; there is no daemon entry point, so nothing runs. |
-| Apple TV (tvOS 27) | **Parked.** The target and a shared provider build, but a release build of the app uses an unwired backend and reports protection as unknown. |
+| Apple TV (tvOS 27) | **Parked.** The target and a shared provider build, but a release build of the app has no tunnel: it says so on every screen, and its connect, add, edit and pairing actions are switched off. |
 
 See the [support matrix](support-matrix.md) for detail and the [architecture](architecture.md) for how the parts fit.
 
