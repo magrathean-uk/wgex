@@ -29,9 +29,12 @@ command -v python3 >/dev/null 2>&1 || {
   exit 3
 }
 # The suites compare resolved paths, and macOS can supply a /var/... symlink path with a trailing slash:
-# use the physical TMPDIR before the prerequisite check reads it.
-TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
-export TMPDIR
+# use the physical TMPDIR before the prerequisite check reads it. One that cannot be entered is left as it is, so that the
+# check names it with the fix.
+if physical="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"; then
+  TMPDIR="$physical"
+  export TMPDIR
+fi
 python3 -I -B Tools/lab/prereq.py --scope lab-scripts || exit 3
 # shellcheck source=Config/Scripts/lib.sh
 source "$root/Config/Scripts/lib.sh"
