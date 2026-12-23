@@ -311,35 +311,37 @@
             try await MacDaemonBridge.mapDaemonError(preservingCopy: true, action)
         }
 
-        /// Simulation of the service's sign-in window: one extension of an open window, as the service allows it.
-        static func simulateOpen(_ backend: FakeTunnelBackend, seconds: Int) throws {
-            let expires = Date().addingTimeInterval(Double(seconds))
-            var status = backend.currentStatus
-            status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
-            status.protection = .captiveWindow(expires: expires)
-            status.captiveWindowExtended = false
-            backend.publish(status)
-        }
-
-        static func simulateExtend(_ backend: FakeTunnelBackend, seconds: Int) throws {
-            var status = backend.currentStatus
-            guard case let .captiveWindow(current) = status.protection, status.captiveWindowExtended == false else {
-                throw ServiceError.unsupported
+        #if DEBUG || WGEX_LAB_BUILD
+            /// Simulation of the service's sign-in window: one extension of an open window, as the service allows it.
+            static func simulateOpen(_ backend: FakeTunnelBackend, seconds: Int) throws {
+                let expires = Date().addingTimeInterval(Double(seconds))
+                var status = backend.currentStatus
+                status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
+                status.protection = .captiveWindow(expires: expires)
+                status.captiveWindowExtended = false
+                backend.publish(status)
             }
-            let expires = max(current, Date().addingTimeInterval(Double(seconds)))
-            status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
-            status.protection = .captiveWindow(expires: expires)
-            status.captiveWindowExtended = true
-            backend.publish(status)
-        }
 
-        static func simulateClose(_ backend: FakeTunnelBackend) {
-            var status = backend.currentStatus
-            status.phase = .reasserting(status.phase.generation ?? Generation(rawValue: 0), reason: .pathChanged)
-            status.protection = .blocked
-            status.captiveWindowExtended = nil
-            backend.publish(status)
-        }
+            static func simulateExtend(_ backend: FakeTunnelBackend, seconds: Int) throws {
+                var status = backend.currentStatus
+                guard case let .captiveWindow(current) = status.protection, status.captiveWindowExtended == false else {
+                    throw ServiceError.unsupported
+                }
+                let expires = max(current, Date().addingTimeInterval(Double(seconds)))
+                status.phase = .captiveWindow(status.phase.generation ?? Generation(rawValue: 0), expires: expires)
+                status.protection = .captiveWindow(expires: expires)
+                status.captiveWindowExtended = true
+                backend.publish(status)
+            }
+
+            static func simulateClose(_ backend: FakeTunnelBackend) {
+                var status = backend.currentStatus
+                status.phase = .reasserting(status.phase.generation ?? Generation(rawValue: 0), reason: .pathChanged)
+                status.protection = .blocked
+                status.captiveWindowExtended = nil
+                backend.publish(status)
+            }
+        #endif
 
         /// Hook consent through the daemon: the grant asks for the administrator right, the others do not.
         static func hookOperations(_ daemon: MacDaemonComposition) -> MacHookOperations {
