@@ -421,7 +421,7 @@
             rig.secrets.deleteError = nil
             await #expect(throws: TunnelError.backendUnavailable) { try await rig.repository().reconcile() }
             rig.daemon.failRemoval = false; try await rig.repository().reconcile()
-            #expect(try await rig.daemon.profiles.isEmpty && rig.store.list().isEmpty)
+            #expect(rig.daemon.profiles.isEmpty); #expect(try await rig.store.list().isEmpty)
             try await rig.expectOnlyKeys(of: nil)
         }
 
