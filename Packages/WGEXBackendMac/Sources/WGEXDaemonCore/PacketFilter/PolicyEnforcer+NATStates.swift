@@ -14,6 +14,21 @@ internal extension PolicyEnforcer {
         }
     }
 
+    /// States that a withdrawn pass left behind and no kill has ended yet: a failed apply then falls back to the blocking load.
+    var withdrawnStatesPending: Bool {
+        !splitIPv4StateInterfaces.isEmpty || !dnsStates.pending.isEmpty || !outsideIPv6States.pending.isEmpty
+    }
+
+    /// Records the "allow IPv6 outside" pass the committed text holds and ends the states of one it withdrew or narrowed. A
+    /// failed kill stays pending, fails the apply and is retried by the fail-closed blocking load.
+    func killWithdrawnIPv6States(recording pass: PFOutsideIPv6Pass?) async throws {
+        outsideIPv6States.record(pass)
+        for interface in outsideIPv6States.pending.sorted(by: { $0.name < $1.name }) {
+            try await runner.killStates(.interface(interface))
+            outsideIPv6States.markClean(interface)
+        }
+    }
+
     /// The ledgers a previous process journalled (M08-T19, dnsfree review High 1), their states pending, and the resolver
     /// record as read.
     static func restoredLedgers(_ state: PFTokenState) -> (PFNATLedger, PFDNSStateLedger, [String]) {
@@ -26,18 +41,20 @@ internal extension PolicyEnforcer {
         return (nat, dns, state.dnsDestinations ?? [])
     }
 
-    /// The blocking load's state clean-up after the NAT states: the split IPv4 interfaces, then every resolver it withdrew
-    /// from the system-resolver exception. Each runs even after the other fails.
+    /// The blocking load's state clean-up after the NAT states: the split IPv4 interfaces, the "allow IPv6 outside" pass, then
+    /// every resolver it withdrew. Each runs even after another fails.
     func killBlockingStates() async -> [any Error] {
         var errors: [any Error] = []
         do { try await killSplitIPv4States(on: splitIPv4StateInterfaces) }
+        catch { errors.append(error) }
+        do { try await killWithdrawnIPv6States(recording: nil) }
         catch { errors.append(error) }
         do { try await killWithdrawnDNSStates(recording: []) }
         catch { errors.append(error) }
         return errors
     }
 
-    /// The system-resolver exception's states (dnsfree review High 1): pf keeps them floating, so neither the replacement
+    /// The physical resolver passes' states (dnsfree review High 1): pf keeps them floating, so neither the replacement
     /// rules nor an interface flush end them. Records the resolvers the committed text passes, then kills every withdrawn
     /// resolver's states on all interfaces, retried at once; a kill that keeps failing stays pending, fails the apply and
     /// is retried by the fail-closed blocking load.

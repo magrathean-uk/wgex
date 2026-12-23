@@ -34,6 +34,19 @@ private struct KillSwitchControllerTests {
         await on.controller.cancelBackgroundWork()
     }
 
+    /// A service that goes away, for good or for an update that macOS has to allow first, leaves no block behind that nobody can
+    /// remove; a kill switch keeps its block.
+    @Test(arguments: [false, true], [false, true])
+    func `an orderly termination keeps the block only with the kill switch on`(killSwitch: Bool, update: Bool) async throws {
+        let rig = try await harness { $0.protection.killSwitch = killSwitch }
+        _ = try await rig.start()
+        await rig.controller.cancelBackgroundWork()
+        if update { try await rig.controller.prepareForUpdate() } else { try await rig.controller.shutdownCleanly() }
+        #expect(await rig.ports.policy == (killSwitch ? .error : .disconnecting))
+        #expect(rig.journal.snapshot().intent != nil)
+        #expect(rig.journal.snapshot().pfToken != nil)
+    }
+
     /// Lead decision on worker note 7: a kill-switch-off tunnel that has failed for good (secrets missing, nothing retries)
     /// renders as disconnected, no blocks. A kill switch keeps blocking there, and a tunnel still reconnecting keeps the
     /// failure text either way.

@@ -83,6 +83,16 @@ private struct EditorProtectionToggleTests {
         #expect(EditorProtectionCopy.lockdownWarning(platform: platform)?.contains("unreachable") == true)
     }
 
+    @Test func `a kill switch that leaves the network's resolver reachable says so`() {
+        var policy = ProtectionPolicy(ipv6Policy: .tunnel)
+        #expect(EditorProtectionCopy.systemResolverNote(policy, dnsServers: []) == nil)
+        policy.killSwitch = true
+        #expect(EditorProtectionCopy.systemResolverNote(policy, dnsServers: []) == MacStrings.killSwitchSystemResolver)
+        #expect(EditorProtectionCopy.systemResolverNote(policy, dnsServers: ["10.8.0.1"]) == nil)
+        policy.dnsPolicy = .split(["corp.example"])
+        #expect(EditorProtectionCopy.systemResolverNote(policy, dnsServers: ["10.8.0.1"]) == MacStrings.killSwitchSystemResolver)
+    }
+
     @Test func `Apple TV has neither warning because it cannot enforce either option`() {
         #expect(EditorProtectionCopy.killSwitchWarning(platform: .tvOS) == nil)
         #expect(EditorProtectionCopy.lockdownWarning(platform: .tvOS) == nil)
@@ -117,6 +127,7 @@ private struct EditorProtectionToggleTests {
         for marker in [
             "MacStrings.killSwitchOption",
             "EditorProtectionCopy.killSwitchWarning",
+            "EditorProtectionCopy.systemResolverNote",
             "MacTunnelLockdownRow",
             "\"alwaysOnLockdown\"",
         ] {

@@ -38,7 +38,7 @@ One window with a sidebar. Under **Tunnels** are your tunnels, each with a short
 The page is titled with the tunnel's name and starts with its status and an **Activate** or **Deactivate** button. Groups follow in a fixed order:
 
 - **Traffic** (only while the tunnel is up): download, upload and last handshake.
-- **Addresses**: tunnel address, IPv6 address, DNS and routes.
+- **Addresses**: tunnel address, IPv6 address, DNS and routes. While the tunnel runs, **Name lookups** says where lookups go that the listed DNS servers do not answer through the tunnel.
 - **Server**: name, address, public key and keepalive. A tunnel with several servers shows **Server 1**, **Server 2** and so on.
 - **Protection**: the kill switch state (a tunnel's own option, set in its editor), **Lockdown**, and the **Sign-in window** length (1, 2, 5 or 10 minutes), then what WGEX cannot protect: traffic during a Sign-in window, IPv4 outside split routes and exclusions, and the time before the disk is unlocked at start-up. A tunnel's local network row only shows whether the kill switch blocks it. The full list of known gaps is in [protection-semantics.md](protection-semantics.md).
 - **Advanced**: interface, MTU and this Mac's public key.
@@ -69,7 +69,7 @@ The first connection of an imported tunnel runs a self-test of up to two minutes
 
 - **General**: **Selected tunnel** (the tunnel the window shows), **Show WGEX in the Dock** (off by default), **Check for updates automatically** and **Check for Updates…** (only where this build has an updater). How a tunnel starts on its own (Never, When I log in, At start-up) is on that tunnel's page. **Command line tool** shows where `wgex` is (**Copy Path**) and offers the one line that links it into `/usr/local/bin` (**Copy Command**); see [the command line page](command-line.md).
 - **Protection**: the kill switch state, with the sentence that, even with it off, other apps cannot look up names while a tunnel that should be up is connecting, reconnecting or has failed (by design: it keeps names from leaking outside the tunnel); Lockdown and the Sign-in window length (there is no Allow local network switch: a tunnel's kill switch and Lockdown block the local network), then what WGEX cannot protect: traffic during a Sign-in window, IPv4 outside split routes, traffic to a tunnel's [exclusions](protection-semantics.md#tunnel-exclusions), and the time before the disk is unlocked at start-up. The full list of known gaps is in [protection-semantics.md](protection-semantics.md).
-  While a split profile is connected, IPv4 traffic outside its tunnel routes goes directly over the physical network, and DNS stays in the tunnel.
+  While a split profile is connected, IPv4 traffic outside its tunnel routes goes directly over the physical network. Name lookups go through the tunnel if its DNS server is in Allowed IPs.
 - **Background Service**: whether it is running, whether macOS has allowed it, and whether the copy in Applications is verified. **Open Login Items Settings…** and **Register Again** are here. **Uninstall WGEX…** sits alone at the foot and lets you choose whether to keep your tunnels.
 - **Log**: Events (time, category, plain sentence) and a Raw log, with **Save Log…** and **Export Diagnostics…**. Newest entries are at the bottom. Diagnostics exports never include private keys.
 - **About**: version and build, the MIT licence, thanks to the WireGuard project, acknowledgements and the WireGuard trademark notice.

@@ -346,7 +346,7 @@ public extension TunnelController {
         let held = !keep && teardownGateHeld
         let current = await ports.policy.current()
         if keep || held || requiresStartupProtection || current != .disconnected {
-            try await applyGated(keep ? .error : .disconnected, generation: generation, recovery: true)
+            try await applyGated(terminationPolicy, generation: generation, recovery: true)
         }
         if keep || held {
             try await acquireToken(generation)

@@ -71,7 +71,7 @@ The table of claims per platform is in [protection semantics](protection-semanti
 
 The Mac Protection page shows three limits: traffic during a sign-in window, IPv4 that goes direct (split routes and exclusions), and the time before the disk is unlocked at start-up. The other gaps are not shown there; [protection semantics](protection-semantics.md) lists them. In particular, the app does not say that a logout without Lockdown leaves traffic unprotected.
 
-Known gaps: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; interim admin-to-root exposure before secure install.
+Known gaps: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; on the Mac, name lookups of a tunnel without a DNS server, with System DNS or Split DNS, or with a DNS server outside AllowedIPs leave outside the tunnel, also with the kill switch or Lockdown on; interim admin-to-root exposure before secure install.
 
 ## 5. Logging and redaction rules
 

@@ -59,6 +59,7 @@ private struct KillSwitchPolicyTests {
             resolvers: context.resolvers, tunnelDNS: context.tunnelDNS, lanTunnelDNS: context.lanTunnelDNS,
             lanSubnets: context.lanSubnets, tunnelRanges: context.tunnelRanges, useSystemDNS: context.useSystemDNS,
             consoleUID: context.consoleUID, scopedResolvers: context.scopedResolvers,
+            outsideDNS: context.outsideDNS, listenPort: context.listenPort,
         )
     }
 
@@ -179,6 +180,20 @@ private struct KillSwitchPolicyTests {
         #expect(on.contains { $0.contains("proto tcp") && $0.contains("to any port 443") && $0.contains("user 501") })
         #expect(try !lines(.error, profile(), captive: true).contains { $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
         #expect(try !lines(.error, profile(killSwitch: true)).contains { $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
+    }
+
+    /// A peer without an Endpoint connects to the profile's ListenPort: only that port, only while the tunnel may be up.
+    @Test(arguments: [PFPhase.connecting, .connected, .error, .lockdown])
+    func `a ListenPort passes inbound under the kill switch while connecting or connected`(phase: PFPhase) throws {
+        var listening = try profile(killSwitch: true)
+        listening.interface.listenPort = 51821
+        listening.peers[0].endpoint = nil
+        let passes = ["inet", "inet6"].map { "pass in quick on en0 \($0) proto udp from any to (en0) port 51821 keep state (if-bound)" }
+        let rules = try lines(phase, listening), open = phase == .connecting || phase == .connected
+        #expect(rules.filter { $0.contains("port 51821") } == (open ? passes : []))
+        #expect(rules.last == Self.blockAll)
+        listening.interface.listenPort = nil
+        #expect(try !lines(phase, listening).contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") })
     }
 
     @Test(arguments: [PFPhase.connecting, .error, .disconnecting])
@@ -319,7 +334,7 @@ private extension KillSwitchPolicyTests {
         #expect(try !lines(.connected, split).contains(Self.v6Block))
         let allow = try lines(.connected, profile(.v4Only, policy: .allowOutside))
         #expect(!allow.contains(Self.v6Block))
-        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state"))
+        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state (if-bound)"))
     }
 
     @Test

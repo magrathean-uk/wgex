@@ -139,7 +139,7 @@ private struct WgQuickParser {
     /// What the file does not say but the import settles without asking: an IPv4-only full tunnel blocks IPv6 outside the tunnel
     /// (owner decision 6a; the person may choose otherwise), and a comment that was not text is noted once.
     private mutating func applyImportDefaults(to profile: inout TunnelProfile) {
-        if profile.isIPv4OnlyFullTunnel, !profile.interface.addresses.contains(where: \.isIPv6) {
+        if profile.isIPv4OnlyFullTunnel {
             profile.protection.ipv6Policy = .blockOutside
         }
         if unreadableComment {

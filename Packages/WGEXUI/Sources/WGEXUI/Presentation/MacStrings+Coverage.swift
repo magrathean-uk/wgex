@@ -28,6 +28,7 @@ public nonisolated extension MacStrings {
 
     private static let editorCatalogue: [String] = [
         dns, dnsSystemResolver, dnsSystemResolverThroughTunnel, dnsSystemResolverOutsideTunnel, mtu, name, addresses, endpoint,
+        nameLookups, dnsServerOutsideTunnel, killSwitchSystemResolver,
         interface, listenPort, allowedIPs, publicKey,
         profileEditor, privateKey, presharedKey, searchDomains, peers,
         persistentKeepaliveSeconds, keepaliveValidation, ipv6Policy, tunnelIPv6, blockIPv6OutsideTheTunnel,

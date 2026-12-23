@@ -4,7 +4,7 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 public extension TunnelController {
-    /// DNS-free profiles leave DNS unchanged; configured tunnel DNS still needs applied evidence.
+    /// Profiles without DNS servers or with System DNS leave DNS unchanged; configured tunnel DNS still needs applied evidence.
     /// Applying this at the XPC boundary covers status replies and every pushed heartbeat without
     /// changing the controller's blocking policy or the unrelated lifecycle implementation.
     func qualifyStatus(_ status: TunnelStatus, profileID: UUID?) async -> QualifiedDaemonStatus {

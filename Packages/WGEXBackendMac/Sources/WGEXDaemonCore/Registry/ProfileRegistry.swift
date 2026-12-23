@@ -246,7 +246,7 @@ public actor ProfileRegistry {
     }
 
     private func observeProfile(_ profile: TunnelProfile) {
-        dnsConfigured[profile.id] = !profile.interface.dns.isEmpty
+        dnsConfigured[profile.id] = profile.installsTunnelDNS
         profileRegistered(profile)
     }
 

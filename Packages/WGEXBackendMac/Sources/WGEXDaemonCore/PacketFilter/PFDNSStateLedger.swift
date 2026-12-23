@@ -42,3 +42,40 @@ package struct PFDNSStateLedger: Sendable {
         pending = []
     }
 }
+
+/// The "allow IPv6 outside" pass as a text holds it: its interface and the tunnel ranges blocked before it. The same pass over
+/// other ranges lets other destinations out, so it counts as another pass.
+package struct PFOutsideIPv6Pass: Sendable, Hashable {
+    package let interface: PFInterface
+    package let blockedRanges: String
+
+    package init(interface: PFInterface, blockedRanges: String) {
+        self.interface = interface; self.blockedRanges = blockedRanges
+    }
+}
+
+/// The states of the "allow IPv6 outside" pass, bound to its interface. pf passes a packet with a state before it reads a rule,
+/// so a load that withdraws the pass (a stop under Lockdown, a saved edit that blocks IPv6) must also end the connections it
+/// had let out. A load that keeps the pass keeps them.
+package struct PFOutsideIPv6Ledger: Sendable {
+    /// The passes the anchor holds, or may hold after a load whose outcome is not known.
+    package private(set) var installed: Set<PFOutsideIPv6Pass> = []
+    /// Interfaces whose states are still to be ended.
+    package private(set) var pending: Set<PFInterface> = []
+
+    /// Called right before a commit, which can install the pass even if its read-back fails.
+    package mutating func attempt(_ pass: PFOutsideIPv6Pass?) {
+        if let pass { installed.insert(pass) }
+    }
+
+    /// A committed load holds `pass`, or none: every other pass is withdrawn.
+    package mutating func record(_ pass: PFOutsideIPv6Pass?) {
+        let next = Set([pass].compactMap(\.self))
+        pending.formUnion(installed.subtracting(next).map(\.interface))
+        installed = next
+    }
+
+    package mutating func markClean(_ interface: PFInterface) {
+        pending.remove(interface)
+    }
+}

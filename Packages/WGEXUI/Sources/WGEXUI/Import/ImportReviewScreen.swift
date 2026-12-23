@@ -168,7 +168,7 @@ private extension View {
     }
 }
 
-/// Shared import choice; tunnel routing is unavailable when the interface has no IPv6 address.
+/// Shared import choice for a tunnel that carries IPv4 only, so IPv6 through the tunnel is not offered.
 package struct ImportIPv6PolicyPicker: View {
     @Bindable package var model: ImportReviewModel
 

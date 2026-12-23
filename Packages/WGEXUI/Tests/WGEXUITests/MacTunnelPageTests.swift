@@ -197,6 +197,26 @@
             #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
         }
 
+        @Test(arguments: [
+            (DNSPolicy.systemDefault, SystemDNSRoute?.some(.outsideTunnel), String?.some("System resolver, outside the tunnel")),
+            (.split(["corp.example"]), .some(.tunnel), .some("Other domains: System resolver, through the tunnel")),
+            (.tunnelAll, .some(.outsideTunnel), .some("Outside the tunnel: a DNS server is not in Allowed IPs")),
+            (.tunnelAll, nil, nil),
+        ])
+        func `a tunnel with DNS servers says where other lookups go`(
+            _ policy: DNSPolicy, _ route: SystemDNSRoute?, _ want: String?,
+        ) throws {
+            var profile = try home()
+            profile.protection.dnsPolicy = policy
+            var reported = status(.active, active: profile.id)
+            reported.systemDNSRoute = route
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [profile], status: reported, now: date,
+            )
+            #expect(value(page(model), "nameLookups") == want)
+        }
+
         @Test func `the sign-in offer follows the sign-in window setting`() throws {
             let model = try shell(.blocked)
             model.preferences.global.captiveWindowSeconds = 60

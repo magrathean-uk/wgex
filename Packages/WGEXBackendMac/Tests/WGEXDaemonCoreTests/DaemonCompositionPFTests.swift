@@ -217,12 +217,12 @@ private struct DaemonCompositionPFTests {
             .handshakeCompleted(peer: harness.profile.peers[0].publicKey, at: harness.clock.wallNow),
             generation: controller.currentGeneration,
         )
+        let beforeTicks = await system.calls.count
         for _ in 0 ..< 12 {
-            harness.clock.advance(.seconds(5))
-            let before = await system.calls.count
-            try await controller.tick()
-            #expect(await system.calls.count - before <= 2)
+            harness.clock.advance(.seconds(5)); try await controller.tick()
         }
+        // A tick reads the canary's count before and after its own canary; every sixth tick also reads the references.
+        #expect(await system.calls.count - beforeTicks <= 26)
         #expect(start <= 20); #expect(restart <= 20)
         #expect(tick <= 2); #expect(warmTick <= 2)
         guard let root = ProcessInfo.processInfo.environment["CLEAN_DEV_BUILDS"] else { return }

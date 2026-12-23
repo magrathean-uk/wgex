@@ -44,6 +44,11 @@
                 if let warning = EditorProtectionCopy.killSwitchWarning(platform: .mac) {
                     MacRowCaption(warning, tone: .caution)
                 }
+                if let note = EditorProtectionCopy.systemResolverNote(
+                    model.draft.protection, dnsServers: ProfileEditorModel.parts(model.draft.dns),
+                ) {
+                    MacRowCaption(note, tone: .caution)
+                }
             }
         }
 

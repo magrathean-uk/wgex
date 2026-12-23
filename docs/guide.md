@@ -177,6 +177,7 @@ If a tunnel with the same name or key already exists, you see **A tunnel with th
 | No server has an AllowedIPs range, so nothing would use the tunnel and it cannot connect. | No peer has an `AllowedIPs` range. It is added, and you add one in the editor. |
 | This peer routes nothing. | One peer's `AllowedIPs` is empty but another peer has a range. The tunnel can run. |
 | IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy. | Nothing is required. See [IPv6 on IPv4-only tunnels](#ipv6-on-ipv4-only-tunnels). |
+| DNS traffic to a configured resolver may leave outside the tunnel because its address is outside AllowedIPs. | Your lookups go to that server without the tunnel. To send them through it, add the server's address to AllowedIPs, if the VPN allows it. |
 | MTU = 1200 is outside the usual 1280 to 1500. It is unusual, kept as written. | WGEX can apply the value, so it keeps it. Check it only if the tunnel is slow or drops large packets. |
 | WGEX cannot apply MTU = 9000 to this tunnel and will use 1500 instead. The original line is kept. | The value is below what the tunnel can use (1280 with an IPv6 address, 576 with IPv4 only) or above 1500. The tunnel is still added with the nearest value, and you can change it in the editor. `MTU = 0` means the MTU is chosen automatically. |
 | A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected. | A comment held bytes that are not UTF-8 text, or control characters. Only WGEX's saved copy of the comment changes; every setting is read as written. |
@@ -298,6 +299,8 @@ The kill switch is a setting of one tunnel. It is **off by default** for a new t
 
 When it is on, traffic that does not use the tunnel is blocked while the tunnel is meant to be up. That includes the local network. WGEX warns you: "Printers, NAS and other local devices will be unreachable while this tunnel is active."
 
+On the Mac there is one exception. If the tunnel has no DNS server, or uses **System DNS** or **Split DNS**, lookups still go to the network's own DNS server, and that server can see the names of the sites you visit. The editor says so. To keep lookups in the tunnel, give it a DNS server that Allowed IPs cover and choose **All DNS through the tunnel**.
+
 Where to change it:
 
 - **Mac:** **Edit…** on the tunnel's page, then the **Protection** group, then **Kill switch: block internet if the tunnel drops**.
@@ -327,6 +330,8 @@ With Lockdown on, printers, NAS and other local devices are unreachable. The mig
 If a tunnel routes all IPv4 traffic but not IPv6, IPv6 traffic could leave outside it. WGEX blocks IPv6 outside the tunnel while that tunnel is connected. This holds with the kill switch on or off.
 
 On import, WGEX does not ask. It blocks IPv6 outside the tunnel and says so in one line ("IPv6 is blocked while this tunnel is on, because it carries IPv4 only"). The command line does the same. The choice is **Block IPv6 outside the tunnel** by default. In the review and in the editor you can also choose **Tunnel IPv6** or **Allow IPv6 outside the tunnel** in the editor, under **IPv6 policy**. On iPhone and iPad the review says "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
+
+If you later change such a tunnel to carry only some addresses, the block stays until you choose another **IPv6 policy** in the editor, which says so.
 
 ### What WGEX cannot protect
 
@@ -465,7 +470,7 @@ If none of these fit, export diagnostics and report the problem.
 
 ### My Mac has no internet
 
-The kill switch and Lockdown block traffic on purpose, and the block stays if the background service stops. Closing or quitting WGEX does not lift it. Try these steps in order, and stop when the internet is back. Your traffic is then not protected.
+The kill switch and Lockdown block traffic on purpose, and the block stays if the background service stops, for example when you turn WGEX off in Login Items or when macOS asks you to allow the service again after an update. It ends when you allow the service and the tunnel connects, or when the Mac restarts. Closing or quitting WGEX does not lift it. Try these steps in order, and stop when the internet is back. Your traffic is then not protected.
 
 1. **Deactivate the tunnel.** Choose **Deactivate** on the tunnel's page, or choose the ticked tunnel in the menu bar menu. If the button reads **Disable on-demand and deactivate**, choose that. If it reads **Cancel**, choose that.
 2. **Turn Lockdown off.** Open the **Protection** page and turn off **Lockdown**. You are asked for an administrator's approval. Lockdown can be on because a tunnel has **Always-on lockdown**, and deactivating that tunnel does not release it.

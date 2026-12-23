@@ -150,6 +150,34 @@ private struct DNSProtectionReasonTests {
     }
 
     @Test
+    func `System DNS on a tunnel with DNS servers is protected and names the system resolver's route`() async throws {
+        let harness = try ControllerHarness()
+        await harness.ports.setSelectedInterface("underlay-test", for: "192.0.2.53")
+        var profile = harness.profile; profile.protection.dnsPolicy = .systemDefault
+        _ = try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
+        _ = try await harness.start()
+        #expect(await harness.ports.dnsItems.isEmpty)
+        let qualified = await harness.controller.qualifyStatus(harness.controller.status, profileID: profile.id)
+        #expect(qualified.status.protection == .protected)
+        #expect(qualified.reasons.isEmpty)
+        #expect(qualified.status.systemDNSRoute == .outsideTunnel)
+        await harness.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `a DNS server outside AllowedIPs is reported outside the tunnel`() async throws {
+        let harness = try ControllerHarness()
+        await harness.ports.setSelectedInterface("underlay-test", for: "198.51.100.53")
+        var profile = harness.profile
+        profile.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
+        profile.interface.dns = try [DNSServer("198.51.100.53")]
+        _ = try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
+        _ = try await harness.start()
+        #expect(await harness.controller.status.systemDNSRoute == .outsideTunnel)
+        await harness.controller.cancelBackgroundWork()
+    }
+
+    @Test
     func `a stale DNS registration drops the system resolver route claim`() async throws {
         let harness = try ControllerHarness(); try await harness.install()
         var status = TunnelStatus.idle; status.protection = .protected; status.systemDNSRoute = .tunnel

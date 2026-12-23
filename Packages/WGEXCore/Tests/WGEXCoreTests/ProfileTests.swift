@@ -15,7 +15,7 @@ private enum ProfileFixture {
             ),
             peers: [PeerConfiguration(publicKey: key(2), allowedIPs: [IPAddressRange("192.0.2.0/24")])],
             secrets: SecretReferences(privateKey: .keychain(persistentRef: Data([1, 2, 3]))),
-            protection: ProtectionPolicy(ipv6Policy: .blockOutside),
+            protection: ProtectionPolicy(ipv6Policy: .tunnel),
             createdAt: Date(timeIntervalSince1970: 100),
         )
     }
@@ -191,16 +191,20 @@ private struct PolicyTests {
     }
 
     @Test(arguments: [IPv6Policy.tunnel, .blockOutside, .allowOutside])
-    func `a full IPv4 tunnel without IPv6 is never asked about, and says it blocks IPv6 unless allowed`(policy: IPv6Policy) throws {
+    func `a tunnel that blocks IPv6 is never asked about and always says so`(policy: IPv6Policy) throws {
         var profile = try ProfileFixture.make(); profile.protection.ipv6Policy = policy
         profile.peers[0].allowedIPs = try [IPAddressRange("0.0.0.0/1"), IPAddressRange("128.0.0.0/1")]
-        var codes = Set(profile.validate().map(\.code))
+        let codes = Set(profile.validate().map(\.code))
         #expect(!codes.contains(.ipv6PolicyRequired))
         #expect(codes.contains(.ipv6BlockedIPv4Only) == (policy != .allowOutside))
         #expect(profile.validate().filter { $0.code == .ipv6BlockedIPv4Only }.allSatisfy { $0.severity == .warning })
+        func notices() -> [String] { profile.validate().filter { $0.code == .ipv6BlockedIPv4Only }.map(\.message) }
+        // An IPv6 address changes nothing: AllowedIPs alone decide.
         try profile.interface.addresses.append(IPAddressRange("2001:db8::1/64"))
-        codes = Set(profile.validate().map(\.code))
-        #expect(!codes.contains(.ipv6BlockedIPv4Only))
+        #expect(notices() == (policy == .allowOutside ? [] : [UserStrings.ipv6BlockedIPv4Only]))
+        // Narrowed to a split tunnel, only a stored block still holds, and it still says so.
+        profile.peers[0].allowedIPs = try [IPAddressRange("192.0.2.0/24")]
+        #expect(notices() == (policy == .blockOutside ? [UserStrings.ipv6BlockedByPolicy] : []))
     }
 
     @Test

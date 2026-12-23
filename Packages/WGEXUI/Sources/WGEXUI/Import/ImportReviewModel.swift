@@ -31,7 +31,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     @ObservationIgnored public var isRunning: (UUID) -> Bool = { _ in false }
     /// Policy saved by either import action; IPv4 full tunnels default to blocking IPv6 outside the tunnel.
     public var ipv6Policy: IPv6Policy { didSet { cached = nil } }
-    /// Whether the source needs an explicit IPv6 policy because its interface is IPv4-only with full IPv4 routes.
+    /// Whether the source gets the IPv6 choice, because it carries all IPv4 traffic and not the IPv6 default.
     public let showsIPv6PolicyChoice: Bool
     /// Where a tunnel may be stored without an address or a server (the Mac), a file that lacks one is offered with a warning and
     /// finished in the editor; elsewhere it is refused. The owner sets it before the review is shown.

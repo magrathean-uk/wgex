@@ -18,8 +18,8 @@ public enum PacketFilterRenderer {
         if !blocks(phase: phase, modifiers: modifiers), phase == .disconnecting {
             // Kill switch off and the user has left the tunnel: nothing is blocked. Only the liveness canary and the loopback
             // pass remain, so the anchor still proves it is loaded. While the intent to be connected holds (connecting,
-            // reasserting, error, a sign-in window) the full ruleset below renders without its final `block all`, so the DNS,
-            // tunnel-range and IPv6 protections hold through a roam or a wake.
+            // reasserting, error) the full ruleset below renders without its final `block all`, so the DNS, tunnel-range and
+            // IPv6 protections hold through a roam or a wake; a sign-in window keeps the DNS and IPv6 blocks.
             builder.addCanary()
             try builder.add(on: PFInterface("lo0"))
             return builder.rules
@@ -185,6 +185,7 @@ private struct PFRuleBuilder {
                     state: true,
                 )
             }
+            listenPort()
         }
     }
 
@@ -219,6 +220,7 @@ private struct PFRuleBuilder {
                 if modifiers.captiveWindow {
                     // System DNS may be emitted by mDNSResponder rather than the console uid.
                     add(.pass, .outbound, on: underlay, proto: proto, to: .literal(resolver.text), port: 53, state: true)
+                    rules[rules.count - 1].ifBound = true
                 }
             }
         }
@@ -226,9 +228,9 @@ private struct PFRuleBuilder {
             for address in context.tunnelDNS {
                 dnsPass(address, on: context.tunnel)
             }
-            for address in context.lanTunnelDNS {
-                // With state: the reply of the profile's own LAN resolver is inbound on the underlay, and no LAN pass
-                // admits it any more (a kill switch blocks the local network).
+            for address in context.lanTunnelDNS + context.outsideDNS {
+                // With state: the reply of the profile's own resolver outside the tunnel is inbound on the underlay, and no
+                // LAN pass admits it any more (a kill switch blocks the local network).
                 dnsPass(address, on: underlay, state: true)
             }
         }
@@ -239,8 +241,9 @@ private struct PFRuleBuilder {
         }
     }
 
-    /// The system-resolver exception of a connected DNS-free profile: ports 53 and 853 on the tunnel, and on the link
-    /// unless the resolver is IPv6 and IPv6 outside the tunnel is blocked (`systemDNSUnderlayResolvers`).
+    /// The system-resolver exception of a connected profile without DNS servers, or with System DNS or Split DNS: ports 53
+    /// and 853 on the tunnel, and on the link unless the resolver is IPv6 and IPv6 outside the tunnel is blocked
+    /// (`systemDNSUnderlayResolvers`).
     mutating func systemDNS(_ resolver: PFAddress, proto: PFRule.ProtocolName, phase: PFPhase) {
         guard phase == .connected, !modifiers.captiveWindow, context.useSystemDNS else { return }
         let physical = PacketFilterRenderer.systemDNSUnderlayResolvers(phase: phase, modifiers: modifiers, context: context)
@@ -372,7 +375,9 @@ private struct PFRuleBuilder {
                 icmp: address.isIPv6 ? 2 : 3,
             )
         }
-        if !context.tunnelRanges.isEmpty {
+        // A sign-in window has withdrawn the tunnel's routes on purpose, and the page it exists for may sit at any address
+        // of these ranges, so the block is left out there; the kill switch's final block still covers everything else.
+        if !context.tunnelRanges.isEmpty, !modifiers.captiveWindow {
             let family: PFRule.Family? = context.tunnelRanges.allSatisfy { !$0.isIPv6 } ? .ipv4
                 : (context.tunnelRanges.allSatisfy(\.isIPv6) ? .ipv6 : nil)
             add(.block, .outbound, on: blockInterface, family: family, to: .literal("<\(PacketFilterRenderer.tunnelTable(context))>"))
@@ -393,6 +398,7 @@ private extension PFRuleBuilder {
                     uid: context.consoleUID,
                     state: true,
                 )
+                rules[rules.count - 1].ifBound = true
             }
         }
         // Sign-in pages hosted on the LAN (FortiGate :1003, UniFi :8880 and :8843, MikroTik hotspot) use other ports. The window
@@ -409,6 +415,7 @@ private extension PFRuleBuilder {
                     uid: context.consoleUID,
                     state: true,
                 )
+                rules[rules.count - 1].ifBound = true
             }
         }
         // `allowLAN` is deliberately not rendered: a kill switch blocks the local network (owner decision 20 Dec 2026), and a
@@ -426,8 +433,21 @@ private extension PFRuleBuilder {
                 rules[rules.count - 1].routeTo = apple.tunnel
             }
         }
-        if modifiers.ipv6Policy == .allowOutside, !modifiers.captiveWindow, phase != .lockdown {
+        if PFPolicyModel.allowsOutsideIPv6(phase: phase, modifiers: modifiers) {
+            // Bound to the interface, so the enforcer can end its states once a load withdraws or narrows the pass.
             add(.pass, .outbound, on: underlay, family: .ipv6, state: true)
+            rules[rules.count - 1].ifBound = true
+        }
+    }
+
+    /// A profile's ListenPort admits its peers: UDP to the interface's own address on that port, while connecting or
+    /// connected. Without it a kill switch drops the first handshake of a peer that has no Endpoint, and of one whose address
+    /// has changed. The state, bound to the interface, carries the replies.
+    mutating func listenPort() {
+        guard modifiers.canary != .loopback, let port = context.listenPort else { return }
+        for family in [PFRule.Family.ipv4, .ipv6] {
+            add(.pass, .inbound, on: underlay, family: family, proto: .udp, to: .interfaceAddress(underlay), port: port, state: true)
+            rules[rules.count - 1].ifBound = true
         }
     }
 }

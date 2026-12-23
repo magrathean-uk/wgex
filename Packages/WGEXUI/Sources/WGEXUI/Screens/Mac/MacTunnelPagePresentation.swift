@@ -73,8 +73,8 @@
                 ]))
             }
             var addresses = TunnelPageRows.addresses(profile, routes: routes)
-            if up, profile.interface.dns.isEmpty {
-                addresses.append(Row("dns", MacStrings.dns, MacStrings.dnsRoute(model.status.systemDNSRoute)))
+            if up, let lookups = Self.lookups(profile, route: model.status.systemDNSRoute) {
+                addresses.append(lookups)
             }
             if !addresses.isEmpty {
                 groups.append(Group(id: "addresses", title: MacStrings.addresses, rows: addresses))
@@ -104,6 +104,13 @@
             advanced.append(TunnelPageRows.keyRow("publicKey", MacStrings.thisMacsPublicKey, profile.interface.publicKey))
             groups.append(Group(id: "advanced", title: MacStrings.advancedGroup, rows: advanced))
             self.groups = groups
+        }
+
+        /// Where name lookups go: the DNS row itself without DNS servers, or a row beside the listed ones when some lookups do not
+        /// use them through the tunnel.
+        private static func lookups(_ profile: TunnelProfile, route: SystemDNSRoute?) -> Row? {
+            guard !profile.interface.dns.isEmpty else { return Row("dns", MacStrings.dns, MacStrings.dnsRoute(route)) }
+            return MacStrings.lookupRoute(profile.protection.dnsPolicy, route: route).map { Row("nameLookups", MacStrings.nameLookups, $0) }
         }
 
         // MARK: Status

@@ -80,7 +80,7 @@ private struct PacketFilterTests {
             .map(PacketFilterRenderer.render).joined(separator: "\n")
         // Expected pfctl -vsr text based on the stateful defaults in macOS pf.conf(5).
         let readback = """
-        @24 pass out quick on en0 inet6 all flags S/SA keep state
+        @24 pass out quick on en0 inet6 all flags S/SA keep state (if-bound)
           [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]
         @25 pass out quick on en0 inet from (en0) to any flags S/SA keep state (if-bound)
           [ Evaluations: 0 Packets: 0 Bytes: 0 States: 0 ]

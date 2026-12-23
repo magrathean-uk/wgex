@@ -5,7 +5,7 @@ public nonisolated extension MacStrings {
     /// Progress while registration is being replaced.
     static let finishingUpdate = "Finishing the update…"
     /// Replacement registration requires a new System Settings approval.
-    static let needsApprovalAgain = "Needs approval again"
+    static let needsApprovalAgain = "Needs approval again. With a kill switch or Lockdown on, traffic stays blocked until you allow WGEX or restart the Mac."
     /// A heartbeat proves service liveness independently of protection verification.
     static let serviceResponding = "Background service is responding"
     /// Install evidence is unavailable without a service report.

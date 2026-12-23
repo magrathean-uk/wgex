@@ -127,9 +127,9 @@ private struct ImportFidelityTests {
 
     // MARK: IPv6 on IPv4-only tunnels
 
-    @Test
-    func `a full IPv4 tunnel without an IPv6 address imports, blocks IPv6 and says so once`() throws {
-        let parsed = try parseWgQuick(Array(Self.text(allowedIPs: "0.0.0.0/0").utf8))
+    @Test(arguments: ["10.77.0.2/32", "10.77.0.2/32, fd77::2/128"])
+    func `a full IPv4-only tunnel imports, blocks IPv6 and says so once, whatever addresses it has`(addresses: String) throws {
+        let parsed = try parseWgQuick(Array(Self.text(addresses: addresses, allowedIPs: "0.0.0.0/0").utf8))
         #expect(!parsed.diagnostics.contains { $0.severity == .error })
         #expect(parsed.profile.protection.ipv6Policy == .blockOutside)
         #expect(Self.codes(parsed).filter { $0 == .ipv6BlockedIPv4Only }.count == 1)
@@ -140,9 +140,9 @@ private struct ImportFidelityTests {
         #expect(!allowed.validate().contains { $0.code == .ipv6BlockedIPv4Only })
     }
 
-    @Test(arguments: [("10.77.0.2/32, fd77::2/128", "0.0.0.0/0"), ("10.77.0.2/32", "0.0.0.0/0, ::/0"), ("10.77.0.2/32", "10.77.0.0/24")])
-    func `a tunnel that is not a full IPv4-only one keeps its policy and has no IPv6 line`(addresses: String, allowedIPs: String) throws {
-        let parsed = try parseWgQuick(Array(Self.text(addresses: addresses, allowedIPs: allowedIPs).utf8))
+    @Test(arguments: ["0.0.0.0/0, ::/0", "10.77.0.0/24"])
+    func `a tunnel that is not a full IPv4-only one keeps its policy and has no IPv6 line`(allowedIPs: String) throws {
+        let parsed = try parseWgQuick(Array(Self.text(allowedIPs: allowedIPs).utf8))
         #expect(parsed.profile.protection.ipv6Policy == .tunnel)
         #expect(!Self.codes(parsed).contains(.ipv6BlockedIPv4Only))
     }

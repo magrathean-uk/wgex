@@ -36,11 +36,12 @@ public enum ProtectionNote: Int, Codable, Sendable, Hashable {
     case canaryFailed = 4
 }
 
-/// Where a DNS-free profile's system resolvers are reached, from the routes and resolvers the daemon allowed at connect.
+/// Where name lookups that need not use the tunnel go: to the system resolvers of a profile without DNS servers, with System
+/// DNS or with Split DNS, and to DNS servers outside AllowedIPs. From the routes and resolvers the daemon allowed at connect.
 public enum SystemDNSRoute: String, Codable, Sendable, Hashable {
-    /// Every system resolver is routed into the tunnel.
+    /// Every such resolver is routed into the tunnel.
     case tunnel
-    /// Every system resolver is routed outside the tunnel (LAN, excluded or outside AllowedIPs).
+    /// At least one such resolver is routed outside the tunnel (LAN, excluded or outside AllowedIPs).
     case outsideTunnel
 }
 
@@ -216,8 +217,8 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     /// Address and host-name exclusions this backend does not apply because Force all traffic is on (iPhone and iPad,
     /// M08-R01 F2), canonical text; shown with `UserStrings.exclusionsForceAllTraffic`. Empty elsewhere.
     public var forceAllIgnoredExclusions: [String] = []
-    /// Route of the system resolvers for a connected DNS-free profile; nil when DNS is configured, nothing is connected,
-    /// or the evidence is mixed or missing (then no claim either way).
+    /// Route of the name lookups that need not use the tunnel (``SystemDNSRoute``); nil when the tunnel's own servers answer
+    /// every name through it, nothing is connected, or the evidence is mixed or missing (then no claim either way).
     public var systemDNSRoute: SystemDNSRoute?
     /// Most recent events, oldest first, at most ``recentEventLimit``.
     public private(set) var recentEvents: [TunnelEvent]

@@ -282,6 +282,14 @@ package extension TunnelController {
         return givesUpBlocking ? .disconnecting : .error
     }
 
+    /// What an orderly termination leaves loaded. With the kill switch (or Lockdown) on, the blocking text stays. With it off,
+    /// the failure text would go on blocking the lookups of every program with no process left to remove it, so only the
+    /// canary and loopback stay; the next start loads the blocks again. Names can be looked up outside the tunnel meanwhile.
+    var terminationPolicy: PacketFilterPolicy {
+        guard intended != nil || settings.lockdown else { return .disconnected }
+        return policyBlocksTraffic ? .error : .disconnecting
+    }
+
     /// A kill-switch-off tunnel that has failed for good: the state waits for the user (the secrets are missing, so no retry
     /// runs) and the tunnel is not trying to come back. Its failure text would keep blocking the app's DNS (and the tunnel
     /// ranges and IPv6) for a connection that is not being re-established, so it renders as disconnected: the canary and

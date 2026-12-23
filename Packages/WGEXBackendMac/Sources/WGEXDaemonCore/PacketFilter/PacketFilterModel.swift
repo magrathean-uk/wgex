@@ -261,6 +261,10 @@ public struct PFContext: Sendable {
     package let scopedResolvers: [PFResolver]
     public let tunnelDNS: [PFAddress]
     public let lanTunnelDNS: [PFAddress]
+    /// The profile's DNS servers that no AllowedIPs entry carries: their route is the physical one, so port 53 passes there.
+    package let outsideDNS: [PFAddress]
+    /// The profile's ListenPort, passed inbound to the interface's own address so a peer without an Endpoint can connect.
+    package let listenPort: UInt16?
     public let useSystemDNS: Bool
     public let lanSubnets: [IPAddressRange]
     public let tunnelRanges: [IPAddressRange]
@@ -274,7 +278,7 @@ public struct PFContext: Sendable {
         underlay: PFInterface, tunnel: PFInterface? = nil, endpoints: [PFEndpoint] = [],
         resolvers: [PFAddress] = [], tunnelDNS: [PFAddress] = [], lanTunnelDNS: [PFAddress] = [],
         lanSubnets: [IPAddressRange] = [], tunnelRanges: [IPAddressRange] = [], useSystemDNS: Bool = false, consoleUID: UInt32,
-        scopedResolvers: [PFResolver] = [],
+        scopedResolvers: [PFResolver] = [], outsideDNS: [PFAddress] = [], listenPort: UInt16? = nil,
     ) throws {
         guard lanSubnets.allSatisfy({ $0.networkPrefixLength > 0 }),
               lanTunnelDNS.allSatisfy({ address in lanSubnets.contains { $0.contains(address.range) } })
@@ -287,6 +291,7 @@ public struct PFContext: Sendable {
         }
         self.tunnelDNS = Array(Set(tunnelDNS)).sorted()
         self.lanTunnelDNS = Array(Set(lanTunnelDNS)).sorted()
+        self.outsideDNS = Array(Set(outsideDNS)).sorted(); self.listenPort = listenPort
         self.useSystemDNS = useSystemDNS
         self.lanSubnets = Array(Set(lanSubnets.map(\.network))).sorted()
         self.tunnelRanges = Array(Set(tunnelRanges.filter { $0.networkPrefixLength > 0 }.map(\.network) + tunnelDNS.map(\.range))).sorted()

@@ -109,6 +109,8 @@ public enum UserStrings {
     }
 
     public static let ipv6BlockedIPv4Only = "IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy."
+    /// The same notice for a split tunnel, where only the stored policy blocks IPv6.
+    public static let ipv6BlockedByPolicy = "IPv6 is blocked while this tunnel is on, because its IPv6 policy blocks it outside the tunnel. You can choose another IPv6 policy."
     public static let unreadableComment = "A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected."
 
     /// Copy only. Notification delivery must filter user-initiated transitions and apply rate limits (P5-32).

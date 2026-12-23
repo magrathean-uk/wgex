@@ -43,6 +43,7 @@ package extension TunnelController {
         }
         let finished = await finishStop(
             profileID: profileID, explicit: explicit && marked, generation: generation, holdBlocking: failed || !blockingLoaded,
+            update: reason == .update,
         )
         failed = finished || failed
         await runDownHooks(.postDown, downHooks)
@@ -166,8 +167,18 @@ package extension TunnelController {
     /// The empty anchor is the final policy only when every earlier step succeeded (M08-T19 R1, R2): after a failed step
     /// (the blocking policy, DNS or route removal, the engine, a checkpoint) the final step reloads the stop's blocking
     /// policy and keeps the reference, so the failed stop publishes failed over the blocking text and the retry finishes.
-    private func finishStop(profileID: UUID, explicit: Bool, generation: Generation, holdBlocking: Bool) async -> Bool {
-        let final = holdBlocking && failurePolicy == .disconnected ? PacketFilterPolicy.disconnecting : failurePolicy
+    /// A finished stop for an update leaves what an orderly termination leaves (`terminationPolicy`): the service may stay
+    /// away until macOS allows the new one.
+    private func finishStop(
+        profileID: UUID, explicit: Bool, generation: Generation, holdBlocking: Bool, update: Bool,
+    ) async -> Bool {
+        let final: PacketFilterPolicy = if holdBlocking, failurePolicy == .disconnected {
+            .disconnecting
+        } else if update, !holdBlocking, failurePolicy == .error {
+            terminationPolicy
+        } else {
+            failurePolicy
+        }
         let finalFailed = await stopStep(.finalPolicy, generation: generation) {
             try await self.applyPolicy(final, generation: generation)
         }

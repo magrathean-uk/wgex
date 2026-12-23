@@ -39,6 +39,13 @@ package enum EditorProtectionCopy {
         ProtectionWarnings.killSwitchTurnedOn(platform: platform)
     }
 
+    /// Beside a Mac kill switch that is on: the network's own resolver stays reachable for a tunnel without DNS servers, and
+    /// with System DNS or Split DNS. Nil when the tunnel's servers answer every name.
+    package static func systemResolverNote(_ policy: ProtectionPolicy, dnsServers: [String]) -> String? {
+        guard policy.killSwitchInForce, dnsServers.isEmpty || policy.dnsPolicy != .tunnelAll else { return nil }
+        return MacStrings.killSwitchSystemResolver
+    }
+
     /// The one line under always-on lockdown.
     package static let lockdownSummary = MacStrings.alwaysOnLockdownSummary
 

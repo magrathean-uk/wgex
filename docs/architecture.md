@@ -165,7 +165,7 @@ public struct ConfigDiagnostic: Sendable, Hashable, Codable {
         noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier,
         unusualMTU, adjustedMTU, ipv6BlockedIPv4Only, unreadableComment, notUTF8Text }
     // ipv6PolicyRequired is kept for stored documents and is no longer raised: an IPv4-only full tunnel blocks IPv6 by
-    // default and reports ipv6BlockedIPv4Only. An MTU never stops an import: unusualMTU and adjustedMTU are warnings.
+    // default. ipv6BlockedIPv4Only is reported for every tunnel that blocks IPv6. An MTU never stops an import: unusualMTU and adjustedMTU are warnings.
     public var severity: Severity; public var code: Code; public var line: Int?; public var message: String
 }
 public func parseWgQuick(_ bytes: borrowing [UInt8], limits: ParseLimits = .default) throws(ConfigParseError) -> ParsedConfiguration
@@ -450,9 +450,9 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Load with `pfctl -o none -a com.apple/wgex -f -` (rules on stdin; `-o none` because the default optimiser drops rules it considers subsets and reorders `quick` rules, so the read-back never matched); verify with `pfctl -a com.apple/wgex -sr` parsed against the model; dry-run with `-n` first.
 - pfctl output drifts between OS releases (RISK-27): macOS 26 prints `Token : N` for `-E` where 15 printed `Token: N`, and `-s References` is a table (PID, process, TOKEN, TIMESTAMP). Parsers accept both forms and keep a golden transcript per release.
 - Lab builds only (`WGEX_LAB_BUILD`): two stateful `pass` rules for TCP/22 from the vmnet host keep the lab's SSH alive through blocking phases (`PFContext.labEscapeHatch`). A blocking ruleset otherwise strands the guest. Production never sets it; every lab leak verdict records the exception.
-- **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (a VM check verifies that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect.
+- **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (a VM check verifies that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect. A state outlives the rule that made it, and an interface flush ends only states bound to that interface, so the passes that apps use on the underlay (the split IPv4 pass, "allow IPv6 outside", the sign-in window, `ListenPort`) are `keep state (if-bound)`. A load that withdraws the split IPv4 pass, or withdraws or narrows the IPv6 pass, flushes its interface before the policy counts as verified; the states of a withdrawn resolver are killed by destination.
 - Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
-- Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor sends one datagram and checks the counter with `pfctl -a com.apple/wgex -vsr` at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
+- Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor reads the counter, sends one datagram and reads the counter again with `pfctl -a com.apple/wgex -vsr`; it must have risen between the two reads, because ordinary packets raise it as well. It does so at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
 Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
 
@@ -463,7 +463,7 @@ pass in quick on <tun> all
 pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port> user root keep state      # per endpoint candidate
 pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state        # per carrier bootstrap address (phase 6)
 pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state    # UnderlayResolver only
-pass out quick on <tun> proto {udp tcp} to <tunnel-dns-ip> port 53                                          # explicit; a LAN tunnel DNS gets a pass on <ulay> here, nowhere else
+pass out quick on <tun> proto {udp tcp} to <tunnel-dns-ip> port 53                                          # explicit; a tunnel DNS server on the LAN or outside AllowedIPs gets a pass on <ulay> here, nowhere else
 block drop out quick proto {tcp udp} from any to any port {53 853}                                          # DNS block precedes every LAN pass (golden-test asserts the index)
 pass out quick on <ulay> proto udp from any port 68 to {255.255.255.255, (<ulay>:network)} port 67
 pass in  quick on <ulay> proto udp from any port 67 to any port 68
@@ -478,7 +478,7 @@ pass quick on <ulay> from any to {169.254.0.0/16, 224.0.0.0/24, 255.255.255.255,
 block drop quick all
 ```
 
-`connecting` = the same without the `<tun>` passes; `error` = `connecting` without endpoint passes; `lockdown` = `error`; `disconnected` = anchor emptied (unless lockdown). Captive window (§7.7) adds `pass out quick on <ulay> proto tcp from any to any port {80 443} user <console uid>` and `pass out quick on <ulay> proto {udp tcp} to <dhcp-resolvers> port 53` and withdraws routes and DNS. `route-to` for Apple services bypassing routing is a version-gated addition, not decided yet. Every policy has a golden file and a lab verdict.
+`connecting` = the same without the `<tun>` passes; `error` = `connecting` without endpoint passes; `lockdown` = `error`; `disconnected` = anchor emptied (unless lockdown). Connected profiles without a DNS server, with System DNS or with Split DNS also pass the system resolvers on ports 53 and 853. A `ListenPort` is passed inbound (UDP, to `(<ulay>)`) while connecting and connected. Captive window (§7.7) leaves out the tunnel-range block and adds `pass out quick on <ulay> proto tcp from any to any port {80 443} user <console uid>` and `pass out quick on <ulay> proto {udp tcp} to <dhcp-resolvers> port 53` and withdraws routes and DNS. `route-to` for Apple services bypassing routing is a version-gated addition, not decided yet. Every policy has a golden file and a lab verdict.
 
 ### 7.5 `UnderlayResolver`
 Go package `resolver` exposed through the bridge (`wgex_resolve(host, ifindex_v4, ifindex_v6, resolvers_json) → json`), used by the daemon for endpoint and carrier bootstrap resolution under blocking policies and for all re-resolution. Queries go from root sockets bound to the underlay to the resolvers configd lists for the primary service; TCP fallback; results cached with TTL and persisted (last-known-good) in the journal. mDNSResponder is never relied upon while blocking.

@@ -26,14 +26,18 @@ package enum PFPolicyModel {
         let lanDNS = dns.filter { address in
             !ranges.contains { $0.contains(address.range) } && modifiers.underlay.lanSubnets.contains { $0.contains(address.range) }
         }
-        // DNS-free means no DNS server (dnsfree review Medium 5): a `DNS =` line with search domains only installs no DNS
-        // configuration (TunnelController.networkDNS), so the system resolver answers and the exception applies alike.
+        // Without a DNS server (dnsfree review Medium 5: a `DNS =` line with search domains only counts as none), with System
+        // DNS and for the names outside a Split DNS list, the system resolver answers (TunnelController.networkDNS).
         let systemResolvers = try (modifiers.underlay.resolvers + modifiers.underlay.supplementalResolvers).map(PFResolver.init)
+        // System DNS installs no server of the profile, so none of them needs a way out.
+        let outsideDNS = try (profile?.dnsServersOutsideTunnel ?? []).map { try PFAddress($0.stringRepresentation) }
+            .filter { !lanDNS.contains($0) }
         let nextContext = try PFContext(
             underlay: PFInterface(name), resolvers: systemResolvers.map(\.address),
-            tunnelDNS: dns.filter { !lanDNS.contains($0) }, lanTunnelDNS: lanDNS,
-            lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile != nil && dns.isEmpty,
+            tunnelDNS: dns.filter { !lanDNS.contains($0) && !outsideDNS.contains($0) }, lanTunnelDNS: lanDNS,
+            lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile?.asksSystemResolvers == true,
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
+            outsideDNS: profile?.installsTunnelDNS == true ? outsideDNS : [], listenPort: profile?.interface.listenPort,
         )
         return try (nextContext, PFModifiers(
             // A kill switch blocks the local network (owner decision 20 Dec 2026): the global setting is no longer read.
@@ -53,6 +57,36 @@ package enum PFPolicyModel {
             return nil
         }
         return context.underlay
+    }
+
+    /// "Allow IPv6 outside" is rendered in every phase of the tunnel except a sign-in window and the global lockdown.
+    package static func allowsOutsideIPv6(phase: PFPhase, modifiers: PFModifiers) -> Bool {
+        modifiers.ipv6Policy == .allowOutside && !modifiers.captiveWindow && phase != .lockdown
+    }
+
+    /// The "allow IPv6 outside" pass a rendered text holds, for the enforcer's state clean-up; nil when it holds none.
+    /// `context` is the configured one: the ranges a phase leaves out of its table are not a change of the pass.
+    package static func outsideIPv6Pass(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> PFOutsideIPv6Pass? {
+        guard allowsOutsideIPv6(phase: phase, modifiers: modifiers),
+              phase != .disconnecting || PacketFilterRenderer.blocks(phase: phase, modifiers: modifiers) else { return nil }
+        return PFOutsideIPv6Pass(
+            interface: modifiers.ipv6Underlay ?? context.underlay, blockedRanges: PacketFilterRenderer.tunnelTable(context),
+        )
+    }
+
+    /// AllowedIPs that together carry the whole internet (0.0.0.0/1 with 128.0.0.0/1, or the list of "Exclude private
+    /// networks") mean the same as 0.0.0.0/0, which is never in the table: blocking them while a tunnel without a kill switch is
+    /// connecting or failed would cut nearly all traffic although the status says unprotected. Private ranges and ranges
+    /// inside a wider one stay, as they do beside 0.0.0.0/0.
+    package static func withoutInternetRanges(_ ranges: [IPAddressRange]) -> [IPAddressRange] {
+        func narrowed(_ family: [IPAddressRange], beside privateRanges: [IPAddressRange], all: IPAddressRange) -> [IPAddressRange] {
+            guard IPAddressRange.merged(family + privateRanges).contains(all) else { return family }
+            return family.filter { range in
+                privateRanges.contains { $0.contains(range) } || family.contains { $0 != range && $0.contains(range) }
+            }
+        }
+        return narrowed(ranges.filter { !$0.isIPv6 }, beside: IPAddressRange.privateIPv4, all: .allIPv4)
+            + narrowed(ranges.filter(\.isIPv6), beside: [], all: .allIPv6)
     }
 
     /// The phase, modifiers and context a policy renders with: the policy's own endpoints, resolvers and tunnel over the
@@ -77,6 +111,7 @@ package enum PFPolicyModel {
             guard expires > Date() else { throw DaemonFailure.pfInvalidInput("expired captive window") }
             phase = .error; captive = true
         }
+        let opensInternet = phase != .connected && !PacketFilterRenderer.blocks(phase: phase, modifiers: modifiers)
         let effective = try PFContext(
             underlay: context.underlay,
             tunnel: tunnel,
@@ -85,9 +120,10 @@ package enum PFPolicyModel {
             tunnelDNS: context.tunnelDNS,
             lanTunnelDNS: context.lanTunnelDNS,
             lanSubnets: context.lanSubnets,
-            tunnelRanges: context.tunnelRanges,
+            tunnelRanges: opensInternet ? withoutInternetRanges(context.tunnelRanges) : context.tunnelRanges,
             useSystemDNS: context.useSystemDNS,
             consoleUID: context.consoleUID, scopedResolvers: phase == .connecting ? [] : context.scopedResolvers,
+            outsideDNS: context.outsideDNS, listenPort: context.listenPort,
         )
         return (phase, PFModifiers(
             allowLAN: modifiers.allowLAN, captiveWindow: captive,
@@ -98,6 +134,27 @@ package enum PFPolicyModel {
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
             routesUnmanaged: modifiers.routesUnmanaged,
         ), preserveLabContext(effective, original: context))
+    }
+}
+
+package extension TunnelProfile {
+    /// macOS asks this tunnel's DNS servers while it is connected; System DNS leaves the network's own resolvers in place.
+    var installsTunnelDNS: Bool {
+        !interface.dns.isEmpty && protection.dnsPolicy != .systemDefault
+    }
+
+    /// The network's own resolvers answer all names (no DNS server, or System DNS) or those outside a Split DNS list.
+    var asksSystemResolvers: Bool {
+        interface.dns.isEmpty || protection.dnsPolicy != .tunnelAll
+    }
+
+    /// The DNS servers no AllowedIPs entry carries, so their route is the physical one. An IPv6 server is not among them while
+    /// IPv6 outside the tunnel is blocked: `::/0` then goes into the tunnel.
+    var dnsServersOutsideTunnel: [DNSServer] {
+        let carried = interface.addresses + peers.flatMap(\.allowedIPs)
+        return interface.dns.filter { server in
+            !carried.contains { $0.contains(server.address) } && !(server.address.isIPv6 && effectiveIPv6Policy == .blockOutside)
+        }
     }
 }
 
