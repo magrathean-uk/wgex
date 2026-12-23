@@ -6,6 +6,8 @@ public enum DaemonRuntimeMessage: String, Sendable {
     case adminRightDefinitionFailed = "Administrative right definition failed; administrative requests remain policy-checked"
     /// Missing wrapping material requires secure installation.
     case wrappingKeyUnavailable = "Wrapping key is unavailable; secure install is required before storing secrets"
+    /// The journal was damaged: what it said about Lockdown is unknown, so Lockdown is on.
+    case journalReplaced = "The service's journal was damaged and has been replaced; Lockdown is on until an administrator turns it off"
     /// Owned PF references are reacquired without releasing a foreign reference.
     case externalReferenceReleased = "Owned pf enable reference was externally released; reacquiring"
     /// The monitor cannot currently verify protection.

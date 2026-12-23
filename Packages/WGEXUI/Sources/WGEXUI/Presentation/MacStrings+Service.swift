@@ -51,15 +51,13 @@ public nonisolated extension MacStrings {
     /// Copy used in the secure-install checklist.
     static let wGEXIsInApplicationsAndThe = "WGEX is in Applications and the privileged service matches this app"
     /// Copy used in the secure-install checklist.
-    static let moveWGEXToTheApplications = "Move WGEX to the Applications folder. Until then, an administrator account could replace the privileged service"
+    static let moveWGEXToTheApplications = "Move WGEX to the Applications folder, named WGEX, and open it from there. Then choose Register Again. Until then no tunnel can start"
     /// Copy used in the secure-install checklist.
     static let secureInstallNeededWGEXCanBe = "Secure install needed. WGEX can be changed by another process running as you. Secure the app before activating a tunnel"
     /// Copy used in the secure-install checklist.
     static let thePrivilegedServiceCouldNotBe = "The privileged service could not be verified against this app. Protection cannot be verified until it is"
     /// Copy used in the secure-install checklist.
     static let thePrivilegedServiceIsOlder = "The background service is older than this app. Update it before activating a tunnel"
-    /// Copy used in the secure-install checklist.
-    static let installInApplications = "Install in Applications"
     /// Copy used in the secure-install checklist.
     static let verifyAgain = "Verify again"
     /// Copy used in the secure-install checklist.

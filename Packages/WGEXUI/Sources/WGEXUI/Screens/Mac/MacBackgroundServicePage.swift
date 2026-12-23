@@ -20,10 +20,10 @@
 
         package var body: some View {
             let facts = MacAppPagesPresentation.serviceFacts(
-                state: model.serviceState, running: model.daemonRunning, install: model.secureInstall,
+                state: model.serviceState, running: model.daemonRunning, install: model.shownInstall,
             )
             let nextStep = MacAppPagesPresentation.nextStep(
-                state: model.serviceState, running: model.daemonRunning, install: model.secureInstall,
+                state: model.serviceState, running: model.daemonRunning, install: model.shownInstall,
                 updateAvailable: model.updateAvailable,
                 needsRegistration: model.serviceState == .notRegistered || model.serviceState == .notFound,
             )

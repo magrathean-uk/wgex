@@ -237,9 +237,16 @@ extension TunnelController {
         eventTask = Task { [weak self] in
             await withDiscardingTaskGroup { group in
                 group.addTask {
+                    // The engine logs one error per batch it cannot send: equal lines would push everything else out.
+                    var repeats = LogLineCoalescer()
                     for await line in await engine.logs {
                         guard !Task.isCancelled else { break }
-                        diagnostics.recordEngine(line.message, date: line.date, profileID: profileID)
+                        if let text = repeats.admit(line.message, at: line.date.timeIntervalSinceReferenceDate) {
+                            diagnostics.recordEngine(text, date: line.date, profileID: profileID)
+                        }
+                    }
+                    for owed in repeats.drain() {
+                        diagnostics.recordEngine(owed, date: Date(), profileID: profileID)
                     }
                 }
                 for await event in await engine.events {

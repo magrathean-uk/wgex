@@ -7,6 +7,9 @@
     /// App-supplied daemon operations kept separate from install repair and local status replay.
     @MainActor
     public struct MacDaemonHooks {
+        /// This copy of WGEX runs from somewhere other than /Applications/WGEX.app, read once at launch. macOS would register a
+        /// service that refuses every tunnel, so setup says to move the app instead of registering it.
+        public var outsideApplications = false
         /// Explicit update authorisation and registration; never called on reconnect.
         public var finishUpdate: (() async throws -> Void)?
         /// Shared kernel clock supplied by the daemon adapter; previews use process uptime.
@@ -105,6 +108,11 @@
     }
 
     public extension MacShellModel {
+        /// The install state the service page shows: a misplaced app is known before any service has answered.
+        var shownInstall: SecureInstallState {
+            daemonHooks.outsideApplications ? .needsAttention(.notInApplications) : secureInstall
+        }
+
         /// Announces availability without starting an update or displaying an admin prompt.
         func offerUpdate(_ available: Bool) {
             updateAvailable = available

@@ -15,7 +15,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 ## 2. Trust boundaries and adversaries
 
 1. **Hostile configuration input** (QR, `.conf`, ZIP, pairing payload, pasted text, Open-In): bounded parse. Nothing in it runs by default. Hook lines (`PreUp`, `PostUp`, `PreDown`, `PostDown`) are commands: on the Mac they can run as root, but only across the consent boundary in item 9; on iPhone and iPad they never run.
-2. **Other processes of the same user on the Mac**: can talk to the daemon's Mach service only if they pass the code-signing requirement; **until secure install has completed, such a process can modify the user-owned bundle and obtain root** (ADR-025); App Management TCC is the only interim control. After secure install the bundle is root-owned and the daemon refuses privileged operations while any bundle file is non-root-writable.
+2. **Other processes of the same user on the Mac**: can talk to the daemon's Mach service only if they pass the code-signing requirement; **until secure install has completed, such a process can modify the user-owned bundle and obtain root** (ADR-025); App Management TCC is the only interim control. After secure install the bundle is root-owned and the daemon refuses privileged operations while any bundle file is non-root-writable. That protects what is inside the bundle, not its name in the folder: `/Applications` is writable by the admin group, so a process of an administrator's account can still rename the whole bundle and put another in its place (section 7).
 3. **Other local users**: cannot read a user's Keychain items; cannot drive another user's profiles; cannot change global protection settings without the admin right; cannot start a tunnel unless they are the console user (authorisation table in `architecture.md` §5).
 4. **Network adversary**: drop, inject, redirect; mitigated by WireGuard, bound sockets, REALITY/TLS authentication of carriers with named-certificate validation even for numeric addresses, and the kill switch during reconnects.
 5. **Malicious app on iOS/tvOS**: sandbox; the provider trusts only its containing app.
@@ -27,7 +27,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 ## 3. Controls by component
 
 ### 3.1 Mac daemon
-- Launched by launchd from `BundleProgram`; refuses to run outside `/Applications` in Release; performs secure install after approval (root ownership, non-writable); launch constraints if enforced; refuses privileged operations while the bundle is writable by non-root.
+- Launched by launchd from `BundleProgram`; refuses every tunnel outside `/Applications` and says so; performs secure install after approval (root ownership, non-writable); launch constraints if enforced; refuses privileged operations while the bundle is writable by non-root.
 - XPC: listener-level and per-connection code-signing requirements with Developer ID OIDs and `get-task-allow` exclusion; `.privileged` lookups on the client; secrets only after a successful `hello`; authorisation by uid, console session and the `manage-protection` admin right; no cross-uid access; anti-rollback floor and `minClientBuild`.
 - Closed message schema (binary plist Codable enums); limits; daemon-allocated generations; no file paths, routes or resolvers from the client outside the validated profile.
 - External processes: `/sbin/pfctl` (mutating, arguments built by the daemon) and `/usr/sbin/scutil --dns` (read-only, for verification and diagnostics). `pfctl -E` starts through a fixed `/bin/sh` line that waits until the attempt is in the journal; it holds no text from a client or a configuration. Routes, addresses and the DNS key are native calls.
@@ -71,7 +71,7 @@ The table of claims per platform is in [protection semantics](protection-semanti
 
 The Mac Protection page shows three limits: traffic during a sign-in window, IPv4 that goes direct (split routes and exclusions), and the time before the disk is unlocked at start-up. The other gaps are not shown there; [protection semantics](protection-semantics.md) lists them. In particular, the app does not say that a logout without Lockdown leaves traffic unprotected.
 
-Known gaps: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; on the Mac, name lookups of a tunnel without a DNS server, with System DNS or Split DNS, or with a DNS server outside AllowedIPs leave outside the tunnel, also with the kill switch or Lockdown on; interim admin-to-root exposure before secure install.
+Known gaps: macOS early-boot window until the daemon's first enforcing status; pf pass rules persist while the daemon is dead (captive window); logout without Lockdown leaves traffic unprotected; Apple services that bypass routing on some macOS builds; iOS `includeAllNetworks` update lockout and real-IP leak during updates; CarPlay/Personal Hotspot with local sharing on, local DNS/mDNS with it off; tvOS no kill switch; trusted Wi-Fi names can be imitated; LAN allowance; on the Mac, name lookups of a tunnel without a DNS server, with System DNS or Split DNS, or with a DNS server outside AllowedIPs leave outside the tunnel, also with the kill switch or Lockdown on; admin-to-root exposure, which secure install narrows but does not end (section 7).
 
 ## 5. Logging and redaction rules
 
@@ -92,7 +92,9 @@ Private by default; public only phase names, error codes, interface names, gener
 
 The user-facing gaps are also in [protection semantics](protection-semantics.md).
 
-1. Interim admin-to-root exposure before secure install completes (ADR-025).
+1. Admin-to-root exposure (ADR-025). Before secure install, any process of the user can change the service. After it, two ways remain:
+   - Software running as an administrator can replace the whole bundle, because macOS lets the admin group rename entries in `/Applications`. A replaced service runs none of the checks above, and the launch constraint is part of the same bundle. App Management consent and what macOS itself checks when a background item changes are the remaining controls; neither has been tested for this case. An account without administrator rights cannot do it.
+   - A process that opened a bundle file for writing before secure install keeps that access, because secure install changes the owner and mode of the existing files and does not replace them. "Verified" describes the files at the time of the check. A running service refuses privileged requests once a file has changed, but the next start would load it. To rule this out, install a fresh copy and secure it before running anything you do not trust.
 2. macOS early-boot leak window: accepted; Lockdown enforces once the daemon, after launch, reports its first enforcing status (ADR-009); captive pass rules persisting while the daemon is dead.
 3. pf and route-table use outside Apple's supported API surface (ADR-003).
 4. tvOS has no kill switch.

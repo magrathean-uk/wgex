@@ -37,6 +37,14 @@
             #expect(attention.primary == .verifyInstall(title: SecureInstallState.needsAttention(.bundleWritable).actionTitle ?? ""))
             #expect(attention.message == SecureInstallState.needsAttention(.bundleWritable).detail)
 
+            // A misplaced app outranks everything, registration included, and offers no lead button that cannot succeed.
+            for state in [ServiceState.enabled, .notRegistered, .requiresApproval] {
+                let misplaced = step(state, running: false, install: .needsAttention(.notInApplications), registration: true)
+                #expect(misplaced.step == .installAttention && misplaced.primary == nil)
+                #expect(misplaced.message.hasPrefix("Move WGEX to the Applications folder"))
+                #expect(misplaced.alternatives.contains(.registerAgain))
+            }
+
             let update = step(.enabled, update: true)
             #expect(update.step == .updatePending && update.primary == .finishUpdate)
             // An older service of another protocol version refuses the connection: that is an update, not a slow start.

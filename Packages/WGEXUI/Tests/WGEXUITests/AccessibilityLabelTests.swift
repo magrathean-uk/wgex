@@ -89,7 +89,8 @@ private struct AccessibilityLabelTests {
         for state in SecureInstallState.all {
             #expect(SecureInstallCard.accessibilityLabel(for: state).hasPrefix(state.title))
             #expect(!state.detail.isEmpty)
-            #expect((state.actionTitle == nil) == (state == .checking || state == .verified))
+            let noAction: [SecureInstallState] = [.checking, .verified, .needsAttention(.notInApplications)]
+            #expect((state.actionTitle == nil) == noAction.contains(state))
         }
         #expect(WarningSheet.accessibilityLabel(for: .forceAllTraffic) == "Warning: Force all traffic")
         #expect(OnboardingCopy.stepLabel(index: 2, count: 7) == "Step 2 of 7")

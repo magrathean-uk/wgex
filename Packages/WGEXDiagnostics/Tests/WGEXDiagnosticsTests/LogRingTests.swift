@@ -33,6 +33,29 @@ private struct LogRingTests {
     }
 
     @Test
+    func `a read with a recent cursor redacts only the lines it returns`() {
+        let ring = LogRing()
+        let start = Date(timeIntervalSince1970: 1000)
+        for index in 0 ..< 2000 {
+            // Every tenth line spans two chunks.
+            let text = "line \(index)" + String(repeating: ".", count: index.isMultiple(of: 10) ? 600 : 0)
+            ring.append(text, category: .engine, date: start.addingTimeInterval(Double(index)))
+        }
+        var redacted = 0
+        let recent = ring.recentLines(since: start.addingTimeInterval(1990), limit: 512) { redacted += 1; return $0 }
+        #expect(redacted == 10 && recent.matching == 10)
+        #expect(recent.lines.first?.message.hasPrefix("line 1990.") == true)
+        #expect(recent.lines.first?.message.utf8.count == 609)
+        #expect(recent.lines.last?.message == "line 1999")
+        redacted = 0
+        let bounded = ring.recentLines(since: nil, limit: 20) { redacted += 1; return $0 }
+        #expect(redacted == 20 && bounded.matching == 2000)
+        #expect(bounded.lines.map { String($0.message.prefix(9)) } == (1980 ..< 2000).map { "line \($0)" })
+        #expect(ring.recentLines(using: Redactor(), since: start.addingTimeInterval(9999), limit: 512).lines.isEmpty)
+        #expect(ring.recentLines(using: Redactor(), since: nil, limit: 0).lines.isEmpty)
+    }
+
+    @Test
     func `continuations reconstruct utf8 and evict whole messages across wrap`() {
         let ring = LogRing()
         let text = String(repeating: ".", count: 510) + "🦊" + String(repeating: ".", count: 600)

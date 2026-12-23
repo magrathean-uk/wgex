@@ -129,9 +129,9 @@ public nonisolated extension MacStrings {
     /// Title for the downgrade workflow outcome.
     static let downgradeTitle = "Older service refused"
     /// Consequence for the downgrade workflow outcome.
-    static let downgradeConsequence = "The background service is older than the trusted version."
+    static let downgradeConsequence = "A newer version of WGEX has already run on this Mac, so the background service of this older one does not start."
     /// Action for the downgrade workflow outcome.
-    static let downgradeAction = "Install the current service from the \(backgroundServicePage) page."
+    static let downgradeAction = "Install that version or a newer one. An older version cannot replace a newer one."
     /// Title for the secureRequired workflow outcome.
     static let secureRequiredTitle = "Secure install needed"
     /// Consequence for the secureRequired workflow outcome.

@@ -22,7 +22,7 @@ WGEX is pre-alpha software. Some builds differ from this guide, for example a bu
 1. Open the download and drag **WGEX** onto the **Applications** link.
 2. Open WGEX from the Applications folder.
 
-Keep WGEX in the Applications folder. If it is somewhere else, the app says "Move WGEX to the Applications folder" and the background service cannot be checked.
+Keep WGEX in the Applications folder, under the name WGEX. If it is somewhere else, the app says "Move WGEX to the Applications folder" in setup and on the **Background Service** page, and no tunnel can start.
 
 If you build WGEX yourself, the [build guide](build.md) shows how. There is no prebuilt release yet.
 
@@ -433,6 +433,7 @@ A signed Mac release with an update feed checks for updates. None has been publi
 - Without secure install WGEX may install an update by itself while no tunnel is running and nothing is open in WGEX. While one waits, the menu item reads **Install Update and Restart…**.
 - A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
 - WGEX asks the update server for the list of releases and downloads them from GitHub. No profile of your Mac is sent.
+- You cannot go back to an older version. Its background service refuses to run, and the **Background Service** page says **Downgrade detected**. Install the newer version again, or one that is newer still.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.
 
 iPhone and iPad update the way you installed them.
@@ -469,6 +470,9 @@ If the background service is not running, for example because you never allowed 
 | The background service is not approved yet. | Choose **Open Login Items Settings…** and turn on WGEX. |
 | The background service is not installed. / macOS cannot find the background service. Move WGEX to Applications. | Move WGEX to the Applications folder, open it, choose **Open Background Service** and then **Register Again**. |
 | Secure install needed. Secure the app before activating a tunnel. | Choose **Open Background Service**, then **Secure install**, and enter an administrator's password. |
+| Move WGEX to the Applications folder … | Quit WGEX, drag it to the Applications folder and open it there. The name must be WGEX, not "WGEX 2". Then choose **Register Again** on the **Background Service** page. |
+| Downgrade detected | A newer version of WGEX has already run on this Mac. Install that version or a newer one. |
+| Lockdown is on, but you did not turn it on | The service's own record was damaged, for example by a disk error. It could not tell whether Lockdown was on, so it chose the safe side. Until the service restarts, the **Log** page says so under **Raw**. Turn **Lockdown** off on the **Protection** page if you do not want it. |
 | Background service is not answering | Choose **Open Background Service**, then **Register Again**. If you have no internet, see [My Mac has no internet](#my-mac-has-no-internet). |
 | The background service is older than this app. | Choose **Update Service…** in the menu bar menu or at the top of the window. |
 | Traffic blocked | The tunnel is down with the kill switch or Lockdown on. To get the internet back without the tunnel, choose **Deactivate**; with Lockdown on, turn that off too. To try the tunnel again, choose **Activate**. On hotel Wi-Fi, use **Sign In to This Network…**. On a Mac, see [My Mac has no internet](#my-mac-has-no-internet). |

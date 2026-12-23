@@ -173,3 +173,39 @@ package enum JournalRecord {
         return fields
     }
 }
+
+extension DaemonJournal {
+    /// Damaged files must not keep the service down for good: no tunnel would start, nothing could say why, and a stored
+    /// Lockdown would not be applied after a restart. The files are kept as `*.damaged` and a safe document takes their
+    /// place: the last checkpoint if it can still be read, otherwise an empty one. What the lost records said about Lockdown
+    /// is unknown, so it is on, and only an administrator can turn it off; after an uninstall the marker keeps the service
+    /// inert instead. The checkpoint is replaced before the log is emptied, so a crash in between repairs again and never
+    /// leaves a journal without the block. A newer version, unsafe metadata and a read error are not damage and still refuse.
+    package static func repairIfDamaged(_ directory: StateDirectory) throws -> Bool {
+        do { _ = try load(directory); return false }
+        catch where isDamage(error) { /* Replaced below. */ }
+        let kept = try? directory.read("journal.json").map { try JSONDecoder().decode(JournalCheckpoint.self, from: $0) }
+        var document = kept?.document ?? DaemonJournalDocument()
+        document.cleanShutdownAt = nil
+        if document.uninstall == nil {
+            document.settings.lockdown = true
+        }
+        for name in ["journal.json", "journal.log"] {
+            if let bytes = try directory.read(name) {
+                // Kept for a later look only: a full volume must not stop the repair.
+                try? directory.replace(name + ".damaged", with: bytes)
+            }
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        try directory.replace("journal.json", with: encoder.encode(JournalCheckpoint(
+            document: document, sequence: kept?.sequence ?? 0,
+        )))
+        try directory.truncate("journal.log", to: 0, durable: true)
+        return true
+    }
+
+    /// Content that does not decode or fails its checksum, as opposed to files this build must not touch.
+    private static func isDamage(_ error: any Error) -> Bool {
+        error is DecodingError || error as? DaemonFailure == .stateInvalidDocument
+    }
+}

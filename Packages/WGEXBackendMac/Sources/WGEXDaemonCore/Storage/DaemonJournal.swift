@@ -314,8 +314,13 @@ public final class DaemonJournal: DaemonJournalling {
     private let directory: StateDirectory
     private let state: Mutex<JournalState>
     private let transactions = NSLock()
-    public init(directory: StateDirectory) throws {
+    /// This launch found the stored files damaged and replaced them (`DaemonJournal.repairIfDamaged`).
+    public let replacedDamagedFiles: Bool
+
+    /// `repairingDamage` is the daemon's start: a damaged journal is replaced by a safe one instead of refusing every launch.
+    public init(directory: StateDirectory, repairingDamage: Bool = false) throws {
         self.directory = directory
+        replacedDamagedFiles = try repairingDamage && Self.repairIfDamaged(directory)
         var (restored, migrate) = try Self.load(directory)
         state = Mutex(restored)
         if migrate {
@@ -324,9 +329,9 @@ public final class DaemonJournal: DaemonJournalling {
         }
     }
 
-    /// The one load path, shared by `init` and in-place recovery: reads journal.json and journal.log, replays, truncates a
-    /// torn tail and compacts. `migrate` is true when the result must be rewritten as a version-2 checkpoint.
-    private static func load(_ directory: StateDirectory) throws -> (state: JournalState, migrate: Bool) {
+    /// The one load path, shared by `init`, the damage check and in-place recovery: reads journal.json and journal.log,
+    /// replays, truncates a torn tail and compacts. `migrate` is true when the result must be rewritten as a version-2 checkpoint.
+    package static func load(_ directory: StateDirectory) throws -> (state: JournalState, migrate: Bool) {
         let checkpoint: JournalCheckpoint
         let stored = try directory.read("journal.json")
         if let bytes = stored {

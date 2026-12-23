@@ -24,7 +24,7 @@ A command that takes a `<tunnel>` accepts the tunnel's **exact name** or its **U
 | --- | --- |
 | `wgex list` | Name, UUID, state, kill switch and on-demand for every saved tunnel. State is `connected`, `idle`, another phase while the tunnel is changing, or `unknown` when the background service does not answer. |
 | `wgex status` | Phase and protection of the active tunnel, with the next step. A line `left out, also used by this network:` (in `--json` the list `localNetworkOverlaps`) names ranges of the tunnel that the network this Mac is on uses too. |
-| `wgex doctor` | Versions, background service state and secure install. |
+| `wgex doctor` | Versions, background service state and secure install. `downgradeDetected` in place of `daemonUnavailable` means that a newer WGEX has already run on this Mac: install that version or a newer one. |
 | `wgex up <tunnel>` / `wgex down [tunnel]` | Ask for a start or a stop. A start is a request, not proof of protection; `wgex status` shows that. |
 | `wgex on-demand <tunnel> on\|off` | Arm or disarm connect on demand. |
 | `wgex boot-intent <tunnel> on\|off` | Start before login. |

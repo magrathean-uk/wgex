@@ -118,7 +118,7 @@ private struct DeviceBehaviourTests {
 
     @Test
     func `counts still owed when the tunnel stops are written, and distinct texts are never merged`() {
-        var coalescer = ProviderLogCoalescer()
+        var coalescer = LogLineCoalescer()
         #expect(coalescer.admit("a", at: 0) == "a")
         #expect(coalescer.admit("a", at: 1) == nil)
         #expect(coalescer.admit("a", at: 2) == nil)

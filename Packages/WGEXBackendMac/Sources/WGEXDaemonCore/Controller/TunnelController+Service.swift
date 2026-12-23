@@ -315,15 +315,13 @@ extension TunnelController: DaemonService {
         case .statistics:
             return try await .statistics(sampleStatistics())
         case let .logs(since, limit):
-            let lines = try await diagnostics.logs(
-                since: since,
-                limit: max(0, min(limit, 512)),
-                visibleProfileIDs: context.visibleProfileIDs,
+            let lines = try await OffActor.logs(
+                diagnostics, since: since, limit: max(0, min(limit, 512)), visibleProfileIDs: context.visibleProfileIDs,
             )
             return .logs(lines.filter { $0.profileID.map(context.visibleProfileIDs.contains) ?? true })
         case let .diagnostics(options):
             let visible = context.visibleProfileIDs.intersection(options.profileIDs)
-            return try await .diagnostics(diagnostics.bundle(options, visibleProfileIDs: visible))
+            return try await .diagnostics(OffActor.bundle(diagnostics, options, visibleProfileIDs: visible))
         default: throw DaemonError.malformedMessage
         }
     }
@@ -392,6 +390,7 @@ extension TunnelController: DaemonService {
                 operationLog("hooks consent revoke failed")
             }
             dropFinishedCutoverOutcome(of: id)
+            await forgetUnusedEndpointAddresses()
             await refreshArmedSelection()
             // The armed retention goes with the profile: its release finds no other retention reason left.
             _ = try? await completeReleases(of: [id], for: admission)

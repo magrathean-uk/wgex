@@ -91,16 +91,69 @@ private struct StateStorageTests {
     }
 
     @Test
-    func `minimum build floor rejects rollback survives restart and permits explicit lowering`() throws {
+    func `minimum build floor rejects rollback and survives restart`() throws {
         let harness = try ControllerHarness()
         let floor = MinimumBuildFloor(directory: harness.directory)
         try floor.admit(build: 20); try floor.admit(build: 20)
         #expect(throws: DaemonFailure.floorDowngradeDetected) { try floor.admit(build: 19) }
         #expect(try MinimumBuildFloor(directory: harness.directory).read() == 20)
-        try floor.allowDowngrade(to: 10); try floor.admit(build: 11)
-        #expect(try floor.read() == 11)
+        try floor.admit(build: 21)
+        #expect(try floor.read() == 21)
         try harness.directory.replace("min-build", with: Data("broken".utf8))
         #expect(throws: DaemonFailure.stateInvalidDocument) { try floor.admit(build: 99) }
+    }
+
+    @Test
+    func `a damaged checkpoint is set aside and Lockdown stands in for what it said`() throws {
+        let harness = try ControllerHarness()
+        let damaged = Data("not a journal".utf8)
+        try harness.directory.replace("journal.json", with: damaged)
+        #expect(throws: (any Error).self) { _ = try DaemonJournal(directory: harness.directory) }
+        let journal = try DaemonJournal(directory: harness.directory, repairingDamage: true)
+        #expect(journal.replacedDamagedFiles)
+        var expected = DaemonJournalDocument(); expected.settings.lockdown = true
+        #expect(journal.snapshot() == expected)
+        #expect(try harness.directory.read("journal.json.damaged") == damaged)
+        // Durable, usable and not repaired twice.
+        let generation = try journal.allocate(intent: nil)
+        let reopened = try DaemonJournal(directory: harness.directory, repairingDamage: true)
+        #expect(!reopened.replacedDamagedFiles)
+        #expect(reopened.snapshot().settings.lockdown && reopened.snapshot().generation == generation)
+    }
+
+    @Test
+    func `a damaged log keeps the checkpoint it extends and turns Lockdown on`() throws {
+        let harness = try ControllerHarness()
+        let intent = TunnelIntent(profileID: harness.profile.id, ownerUID: 501)
+        let generation = try harness.journal.allocate(intent: intent)
+        try harness.journal.mutate(generation: generation) { $0.settings.captiveWindowSeconds = 60 }
+        var log = try #require(try harness.directory.read("journal.log"))
+        try #require(!log.isEmpty)
+        log[log.count - 1] ^= 1
+        try harness.directory.replace("journal.log", with: log)
+        #expect(throws: DaemonFailure.stateInvalidDocument) { _ = try DaemonJournal(directory: harness.directory) }
+        let journal = try DaemonJournal(directory: harness.directory, repairingDamage: true)
+        #expect(journal.replacedDamagedFiles)
+        #expect(journal.snapshot().intent == intent && journal.snapshot().generation == generation)
+        #expect(journal.snapshot().settings.lockdown)
+        #expect(try harness.directory.read("journal.log.damaged") == log)
+        #expect(try DaemonJournal(directory: harness.directory).snapshot() == journal.snapshot())
+    }
+
+    @Test
+    func `a journal of a newer version and a healthy one are never replaced`() throws {
+        let harness = try ControllerHarness()
+        try harness.journal.mutate(generation: nil) { $0.settings.captiveWindowSeconds = 60 }
+        let healthy = try DaemonJournal(directory: harness.directory, repairingDamage: true)
+        #expect(!healthy.replacedDamagedFiles && !healthy.snapshot().settings.lockdown)
+        var newer = DaemonJournalDocument(); newer.schemaVersion = 3
+        let bytes = try JSONEncoder().encode(newer)
+        try harness.directory.replace("journal.json", with: bytes)
+        #expect(throws: DaemonFailure.journalInvalidVersion) {
+            _ = try DaemonJournal(directory: harness.directory, repairingDamage: true)
+        }
+        #expect(try harness.directory.read("journal.json") == bytes)
+        #expect(try harness.directory.read("journal.json.damaged") == nil)
     }
 
     @Test

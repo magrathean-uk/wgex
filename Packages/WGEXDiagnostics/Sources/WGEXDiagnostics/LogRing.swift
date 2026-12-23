@@ -80,36 +80,40 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
         storage.withLock { $0.linesTaken }
     }
 
-    /// Snapshots atomically, reassembles bytes before UTF-8 decoding, then redacts.
-    /// Ownership and per-uid filtering belong to the daemon before export.
+    /// Every line, oldest first. Ownership and per-uid filtering belong to the daemon before export.
     public func redactedLines(using redactor: Redactor) -> [RedactedLine] {
+        recentLines(using: redactor, since: nil, limit: Self.capacity).lines
+    }
+
+    /// The newest `limit` lines not older than `since`, oldest first, and how many lines matched `since` before that limit.
+    /// Only the returned lines are redacted: redaction is the expensive part, and a client polls with a recent `since`.
+    /// Lines of the `excluded` category neither return nor count.
+    public func recentLines(
+        using redactor: Redactor, since: Date?, limit: Int, excluding excluded: LogCategory? = nil,
+    ) -> (lines: [RedactedLine], matching: Int) {
+        recentLines(since: since, limit: limit, excluding: excluded) { redactor.redact($0) }
+    }
+
+    /// Snapshots atomically, reassembles bytes before UTF-8 decoding, then redacts. Package access only lets a test count redactions.
+    package func recentLines(
+        since: Date?, limit: Int, excluding excluded: LogCategory? = nil, redact: (String) -> String,
+    ) -> (lines: [RedactedLine], matching: Int) {
         let chunks = storage.withLock { state in
             (0 ..< state.count).compactMap { state.slots[(state.head + $0) % Self.capacity] }
         }
-        var lines: [RedactedLine] = []
-        var bytes: [UInt8] = []
-        var date = Date(timeIntervalSince1970: 0)
-        var category = LogCategory.app
-        var hasLine = false
-        func flush() {
-            lines.append(RedactedLine(
-                date: date,
-                category: category.rawValue,
-                message: redactor.redact(String(decoding: bytes, as: UTF8.self)),
-            ))
+        // Every chunk of a message carries the message's date and category.
+        let matching = chunks.filter { chunk in (since.map { chunk.date >= $0 } ?? true) && chunk.category != excluded }
+        let starts = matching.indices.filter { matching[$0].bytes.first == 0 }
+        let kept = starts.suffix(max(0, limit))
+        let lines = kept.enumerated().map { offset, start -> RedactedLine in
+            let end = kept.dropFirst(offset + 1).first ?? matching.endIndex
+            let bytes = matching[start ..< end].flatMap { $0.bytes.dropFirst() }
+            return RedactedLine(
+                date: matching[start].date,
+                category: matching[start].category.rawValue,
+                message: redact(String(decoding: bytes, as: UTF8.self)),
+            )
         }
-        for chunk in chunks {
-            if chunk.bytes.first == 0 {
-                if hasLine {
-                    flush()
-                }
-                bytes = []; date = chunk.date; category = chunk.category; hasLine = true
-            }
-            bytes.append(contentsOf: chunk.bytes.dropFirst())
-        }
-        if !chunks.isEmpty {
-            flush()
-        }
-        return lines
+        return (lines, starts.count)
     }
 }

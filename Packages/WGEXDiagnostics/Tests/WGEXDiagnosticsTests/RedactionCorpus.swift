@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 
-/// Synthetic values only. Each of the 17 families has 20 distinct, deterministic seeds (340 leaks).
+/// Synthetic values only. Each of the 19 families has 20 distinct, deterministic seeds (380 leaks).
 package enum RedactionCorpus {
     package struct Leak {
         package let value: String
@@ -39,6 +39,9 @@ package enum RedactionCorpus {
             Leak(value: hex, message: "private_key=\(hex)", exact: false),
             Leak(value: "198.51.100.\(index + 1)", message: "endpoint 198.51.100.\(index + 1):51820", exact: false),
             Leak(value: "2001:db8::\(index + 1)", message: "endpoint [2001:db8::\(index + 1)]:51820", exact: false),
+            // The form the macOS route command prints, and a label set directly before the address.
+            Leak(value: "2001:db8:\(index)::1", message: "add host 2001:db8:\(index)::1: gateway fe80::1", exact: false),
+            Leak(value: "2001:db8:\(index)::2", message: "address:2001:db8:\(index)::2", exact: false),
             Leak(value: "/tunnel-\(index)/upgrade", message: "{\"path\": \"/tunnel-\(index)/upgrade\"}", exact: false),
         ]
     }

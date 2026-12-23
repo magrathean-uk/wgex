@@ -109,7 +109,6 @@ public nonisolated extension MacStrings {
         checkingSecureInstall, secureInstallVerified, secureInstallNeedsAttention, verifyingTheAppLocationAndThe,
         wGEXIsInApplicationsAndThe,
         moveWGEXToTheApplications, secureInstallNeededWGEXCanBe, thePrivilegedServiceCouldNotBe, thePrivilegedServiceIsOlder,
-        installInApplications,
         verifyAgain, updateService, inProgress, notStarted, needsAttention,
         needsApproval, approved, approval, allowWGEXInSystemSettingsUnder, enabled,
         running, waitingForTheBackgroundService, registered, registerTheBackgroundServiceTo, theBackgroundServiceSLaunchd,

@@ -128,6 +128,19 @@ private struct CLITests {
         await client.disconnect()
     }
 
+    @Test
+    func `doctor names a service that refuses because a newer build has run`() async {
+        let (_, _, transport, client) = clientFixture()
+        await transport.override(.error(.downgradeDetected))
+        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let text = await cli.run(["doctor"])
+        #expect(text.exitCode == 1)
+        #expect(text.output.hasPrefix("downgradeDetected: \(UserStrings.downgradeDetected)\n"))
+        #expect(text.output.contains("daemonReachable: false\n"))
+        #expect(await cli.run(["doctor", "--json"]).output.contains("\"error\":\"downgradeDetected\""))
+        await client.disconnect()
+    }
+
     @Test(arguments: [false, true])
     func `doctor outside the app reports unavailable without querying service state`(_ reachable: Bool) async throws {
         let (_, _, transport, client) = clientFixture()

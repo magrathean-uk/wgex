@@ -121,12 +121,13 @@
         }
 
         /// macOS only asks for approval once the service is registered and setup has no Register button (SPEC 7), so
-        /// entering step 2 registers it: once, only when the fresh state says it is not registered, never under the host guard.
+        /// entering step 2 registers it: once, only when the fresh state says it is not registered, never under the host guard
+        /// and never from outside the Applications folder.
         func enterBackgroundServiceStep() async {
             setupRegistrationFailed = false
             guard !hostGuarded else { return }
             await refreshService()
-            guard onboardingStep == .backgroundService, serviceState == .notRegistered else { return }
+            guard onboardingStep == .backgroundService, serviceState == .notRegistered, !daemonHooks.outsideApplications else { return }
             await registerFromSetup()
         }
 
@@ -146,9 +147,11 @@
             return serviceState == .notFound || (serviceState == .notRegistered && setupRegistrationFailed)
         }
 
-        /// The secure install state setup waits for. Previews have no service that measures it, so nothing holds them.
+        /// The secure install state setup waits for: first a misplaced app, which no service has to report. Previews have no
+        /// service that measures the install, so nothing holds them.
         var setupInstall: SecureInstallState {
-            daemonHooks.secureInstallStatus == nil ? .verified : secureInstall
+            guard !daemonHooks.outsideApplications else { return shownInstall }
+            return daemonHooks.secureInstallStatus == nil ? .verified : secureInstall
         }
 
         /// Step 2's one plain line under the Background service row, if anything stops the service.

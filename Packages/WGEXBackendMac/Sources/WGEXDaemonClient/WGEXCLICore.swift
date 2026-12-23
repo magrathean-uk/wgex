@@ -228,7 +228,16 @@ public struct WGEXCLICore: Sendable {
         } else {
             serviceState = "unavailable (query from the app; the CLI runs outside the app bundle)"
         }
-        let reachable = await (try? client.connect()) != nil
+        let reachable: Bool
+        var refusal = "daemonUnavailable", explanation = ""
+        do { _ = try await client.connect(); reachable = true }
+        catch {
+            reachable = false
+            if error as? DaemonError == .downgradeDetected {
+                refusal = "downgradeDetected"
+                explanation = ": " + UserStrings.downgradeDetected
+            }
+        }
         let secureInstall: String = if reachable, let report = try? await client.secureInstallStatus() {
             switch report.state {
             case .verified: "verified"
@@ -243,8 +252,9 @@ public struct WGEXCLICore: Sendable {
             "daemonReachable": reachable, "serviceState": serviceState,
             "secureInstall": secureInstall,
         ]
-        fields["error"] = reachable ? nil : "daemonUnavailable"
-        let text = (reachable ? "" : "daemonUnavailable\n") + "app: \(identifiers.app)\ncli: \(identifiers.cli)\ndaemon: \(identifiers.daemonService)\n"
+        fields["error"] = reachable ? nil : refusal
+        let text = (reachable ? "" : refusal + explanation + "\n")
+            + "app: \(identifiers.app)\ncli: \(identifiers.cli)\ndaemon: \(identifiers.daemonService)\n"
             + "daemonReachable: \(reachable)\nserviceState: \(serviceState)\nsecureInstall: \(secureInstall)\n"
         return render(fields, json: json, text: text, code: reachable ? 0 : 1)
     }

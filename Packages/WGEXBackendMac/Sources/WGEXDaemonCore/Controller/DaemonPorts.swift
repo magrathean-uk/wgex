@@ -10,9 +10,16 @@ public protocol DaemonClock: HealthClock {
     /// Shared kernel continuous seconds in production; injected clocks keep tests in one time domain.
     var continuousNow: TimeInterval { get }
     func sleep(for duration: Duration) async throws
+    /// A periodic wait that may end up to `tolerance` late, so the system can combine it with other wake-ups.
+    func sleep(for duration: Duration, tolerance: Duration) async throws
 }
 
 public extension DaemonClock {
+    /// Injected clocks wake exactly on time.
+    func sleep(for duration: Duration, tolerance _: Duration) async throws {
+        try await sleep(for: duration)
+    }
+
     /// Uses the same kernel clock as XPC clients, rather than this controller's relative origin.
     var continuousNow: TimeInterval {
         XPCClock.continuousSeconds
@@ -32,6 +39,10 @@ public struct ContinuousDaemonClock: DaemonClock {
 
     public func sleep(for duration: Duration) async throws {
         try await ContinuousClock().sleep(for: duration)
+    }
+
+    public func sleep(for duration: Duration, tolerance: Duration) async throws {
+        try await ContinuousClock().sleep(for: duration, tolerance: tolerance)
     }
 }
 

@@ -178,7 +178,7 @@
                         .fixedSize(horizontal: false, vertical: true)
                         .wgexAX(.onboarding, "registrationProblem", label: problem)
                 }
-                if !model.canAdvance || next.step == .updatePending {
+                if !model.canAdvance || next.step == .updatePending || next.step == .installAttention {
                     MacServiceNextStepView(
                         step: next,
                         simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,

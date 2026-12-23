@@ -14,6 +14,11 @@ configurations; use freshly generated test keys.
 
 WGEX is pre-alpha. Only the `main` branch receives fixes.
 
+If a release turns out to be vulnerable, it is withdrawn, a fixed version with a higher
+build number follows, and a GitHub security advisory names both. Do not go back to an
+older version on a Mac: the background service refuses to run below the newest build it
+has seen ([`docs/release.md`](docs/release.md#withdrawing-a-release)).
+
 ## Telemetry
 
 WGEX collects no telemetry, analytics or crash reports. Debug and Lab builds never

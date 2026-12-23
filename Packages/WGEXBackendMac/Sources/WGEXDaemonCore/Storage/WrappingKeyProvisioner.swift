@@ -6,7 +6,8 @@ import WGEXProfileStore
 
 /// Secure install may create a missing wrapping key; boot may only read it.
 public protocol DaemonKeyProvisioning: DaemonKeyProvider {
-    /// Creates a missing key and verifies a noninteractive read. Existing keys are never rotated.
+    /// Creates a missing key and verifies a noninteractive read. Existing keys are never rotated. What was sealed with a key
+    /// that no longer exists cannot be opened by anyone, so it is removed first; the app still holds those keys.
     func provision() throws
 }
 
@@ -19,6 +20,7 @@ public struct WrappingKeyProvisioner: DaemonKeyProvisioning {
     private let legacyAccess: @Sendable () throws -> Bool
     private let repairAccess: @Sendable () throws -> Void
     private let hasEncryptedState: @Sendable () throws -> Bool
+    private let discardEncryptedState: @Sendable () throws -> Void
 
     /// Callbacks borrow secret memory and must not retain a plaintext copy.
     public init(
@@ -28,7 +30,9 @@ public struct WrappingKeyProvisioner: DaemonKeyProvisioning {
         repairAccess: @escaping @Sendable () throws -> Void = {},
         legacyAccess: @escaping @Sendable () throws -> Bool = { false },
         hasEncryptedState: @escaping @Sendable () throws -> Bool = { false },
+        discardEncryptedState: @escaping @Sendable () throws -> Void = { throw SecretStoreError.unavailable },
     ) {
+        self.discardEncryptedState = discardEncryptedState
         self.read = read; self.create = create; self.generate = generate; self.hasEncryptedState = hasEncryptedState
         self.repairAccess = repairAccess; self.legacyAccess = legacyAccess
     }
@@ -40,12 +44,16 @@ public struct WrappingKeyProvisioner: DaemonKeyProvisioning {
         return key
     }
 
-    /// A failed read other than not-found never authorises replacement.
+    /// A failed read other than not-found never authorises replacement, nor the removal of anything sealed. Runs only for an
+    /// administrator's explicit Secure Install.
     public func provision() throws {
         if try existingKeyIsReady() {
             return
         }
-        guard try !hasEncryptedState() else { throw SecretStoreError.unavailable }
+        if try hasEncryptedState() {
+            try discardEncryptedState()
+            guard try !hasEncryptedState() else { throw SecretStoreError.unavailable }
+        }
         let generated = try generate()
         guard generated.count == 32 else { throw SecretStoreError.unavailable }
         do { try create(generated) }
@@ -102,5 +110,36 @@ public struct WrappingKeyReadPolicy: DaemonKeyProvider {
             warnLegacy()
         }
         return key
+    }
+}
+
+/// The files sealed with the wrapping key: the daemon's copies of profile secrets and the bundles kept for a start without
+/// the app. Names only; nothing here opens one.
+package struct SealedStateFiles: Sendable {
+    private let folders: [StateDirectory]
+
+    package init(directory: StateDirectory) throws {
+        let secrets = try directory.directory("secrets")
+        folders = try [secrets, secrets.directory("bundles")]
+    }
+
+    package static func system() throws -> SealedStateFiles {
+        try SealedStateFiles(directory: StateDirectory(root: URL(fileURLWithPath: "/Library/Application Support/WGEX"), ownerUID: 0))
+    }
+
+    package func isPresent() throws -> Bool {
+        try folders.contains { try !Self.sealed(in: $0).isEmpty }
+    }
+
+    package func discard() throws {
+        for folder in folders {
+            for name in try Self.sealed(in: folder) {
+                try folder.remove(name)
+            }
+        }
+    }
+
+    private static func sealed(in folder: StateDirectory) throws -> [String] {
+        try folder.filenames().filter { $0.hasSuffix(".blob") }
     }
 }

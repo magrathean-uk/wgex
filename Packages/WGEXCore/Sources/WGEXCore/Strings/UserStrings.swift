@@ -56,7 +56,7 @@ public enum UserStrings {
     public static let failed = "Failed"
     public static let secureInstallNeeded = "Secure install needed"
     public static let secretsUnavailable = "Unlock this device to make the tunnel keys available."
-    public static let downgradeDetected = "This daemon is older than the installed security version. Update WGEX before connecting."
+    public static let downgradeDetected = "This WGEX is older than one that has already run on this Mac. Install that version or a newer one."
     public static let systemDNSWarning = "DNS queries may leave the tunnel when the system resolver is used."
     public static let unsupportedSchema = "This profile uses an unsupported schema version. Update WGEX before importing it."
     public static let invalidTransport = "The transport selection is invalid. Choose an available candidate and disable automatic failback."

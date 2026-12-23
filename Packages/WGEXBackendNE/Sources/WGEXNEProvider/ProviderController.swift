@@ -18,7 +18,7 @@ public actor ProviderController {
     private let pathFailureLog: @Sendable (String) -> Void
     private let logSink: any ProviderLogSink
     private var logRing = ProviderLogRing()
-    private var engineLines = ProviderLogCoalescer()
+    private var engineLines = LogLineCoalescer()
     private var logTask: Task<Void, Never>?
     private let platform: ProfilePlatform
     private let makeEngine: EngineFactory

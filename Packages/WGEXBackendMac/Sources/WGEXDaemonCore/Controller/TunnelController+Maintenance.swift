@@ -161,7 +161,7 @@ public extension TunnelController {
     func tick() async throws {
         publish()
         guard !uninstallFenced else { return } // Inert during and after an uninstall (M05-T07).
-        try await requireSecureInstall()
+        try await requireSecureInstallOnTick()
         if needsRecovery || startup.reconciliationPending {
             try await retryStartupOnTick()
             return

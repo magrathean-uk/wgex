@@ -5,7 +5,8 @@ import Synchronization
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// Anti-rollback publication is serialised so competing clients cannot lower the floor.
+/// Anti-rollback publication is serialised. Nothing lowers the floor: a service below it answers `downgradeDetected`
+/// (`DaemonRuntime.answerDowngrade`) and exits, and only a build at least as high runs again.
 public final class MinimumBuildFloor: Sendable {
     private let directory: StateDirectory
     private let lock = Mutex<Void>(())
@@ -21,11 +22,6 @@ public final class MinimumBuildFloor: Sendable {
                 try write(build)
             }
         }
-    }
-
-    /// The XPC owner must verify the admin right before calling this method.
-    public func allowDowngrade(to build: UInt64) throws {
-        try lock.withLock { _ in try write(build) }
     }
 
     public func read() throws -> UInt64 {

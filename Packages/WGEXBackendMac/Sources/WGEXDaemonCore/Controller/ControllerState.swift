@@ -96,6 +96,8 @@ internal struct StartupState {
     internal var bootSelectionSuppressed: Bool = false
     internal var reconciliationPending: Bool = false
     internal var installWasVerified: Bool = false
+    /// When the bundle was last found verified; nil after any other answer.
+    internal var installVerifiedAt: Duration?
     internal var secureInstallRegressed: Bool = false
 }
 

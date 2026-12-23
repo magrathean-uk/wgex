@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 import WGEXEngineInterface
@@ -64,6 +65,22 @@ package enum OffActor {
         _ device: any TunnelDeviceConfiguring, identity: TunnelIdentity, generation: Generation,
     ) async throws {
         try await device.removeAddresses(identity, generation: generation)
+    }
+
+    /// Redacting log lines is long, synchronous work, and it changes nothing the controller holds. The two diagnostics reads
+    /// never wait on the host for good, so they take no `OffActorCall` slot and one client's read never refuses another's.
+    @concurrent
+    package static func logs(
+        _ diagnostics: any DaemonDiagnosticsProviding, since: Date?, limit: Int, visibleProfileIDs: Set<UUID>,
+    ) async throws -> [RedactedLogLine] {
+        try await diagnostics.logs(since: since, limit: limit, visibleProfileIDs: visibleProfileIDs)
+    }
+
+    @concurrent
+    package static func bundle(
+        _ diagnostics: any DaemonDiagnosticsProviding, _ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>,
+    ) async throws -> DiagnosticsBundle {
+        try await diagnostics.bundle(request, visibleProfileIDs: visibleProfileIDs)
     }
 }
 

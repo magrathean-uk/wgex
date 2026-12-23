@@ -42,9 +42,9 @@ public extension WGEXCore.SecureInstallState {
     /// Action title, if the state has one.
     var actionTitle: String? {
         switch self {
-        case .checking, .verified: nil
+        // Only the person can move the app; asking the service again cannot change the answer.
+        case .checking, .verified, .needsAttention(.notInApplications): nil
         case .notReporting: MacStrings.verifyAgain
-        case .needsAttention(.notInApplications): MacStrings.installInApplications
         case .needsAttention(.bundleWritable): MacStrings.secureInstall
         case .needsAttention(.serviceNotVerified): MacStrings.verifyAgain
         case .needsAttention(.serviceOutdated): MacStrings.updateService

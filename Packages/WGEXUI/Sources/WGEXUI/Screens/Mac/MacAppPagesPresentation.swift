@@ -132,7 +132,10 @@
         private static func serviceStep(
             state: ServiceState, running: Bool, install: SecureInstallState, updateAvailable: Bool, needsRegistration: Bool,
         ) -> ServiceStep {
-            if needsRegistration {
+            if install == .needsAttention(.notInApplications) {
+                // Nothing else helps until the app is in its place, not even registering the service.
+                .installAttention
+            } else if needsRegistration {
                 .registrationNeeded
             } else if state == .requiresApproval {
                 .approvalPending

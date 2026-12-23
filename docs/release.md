@@ -61,6 +61,18 @@ Preflight refuses every placeholder (`ABCDE12345`, `REPLACE_WITH…`, `*.invalid
 
 Output goes to `<build root>/release/<version>/` (override with `WGEX_RELEASE_OUT`, an absolute path outside the repository). The appcast lists the current release only: its download URL points at that release's tag.
 
+## Withdrawing a release
+
+Do this when a published release breaks connections or has a security flaw. All of it is the owner's work.
+
+1. **Stop the offer.** Replace `appcast.xml` at the feed address with the signed feed of the release before it, unchanged from that release's version directory. If there is none, take the file down. A Mac that already runs the faulty build is then offered nothing, and other Macs stop downloading it. A copy that was already downloaded still installs.
+2. **Mark it on GitHub.** Turn the release into a pre-release, write "Withdrawn" and the reason at the top of its notes, and remove the DMG and the zip from it. Keep the tag.
+3. **Publish a fixed version** with a higher `CURRENT_PROJECT_VERSION` than the withdrawn one, through all the steps above. If the fix is not ready, publish the last good code again under a new version and a higher build number: that is the only way back for people who keep WGEX installed.
+4. **For a security flaw**, publish a GitHub security advisory that names the affected versions, the fixed version and what to do until it is installed.
+5. **Say what to do** in the release notes and the advisory.
+
+**An older version cannot be installed over a newer one.** The background service records the highest build that has run on a Mac and refuses to run below it, so the older app reports "Downgrade detected" and cannot connect. Never advise people to put the previous version back. Until the fix is out they can turn the tunnel off, and Lockdown if it is on, and use another WireGuard client, or uninstall WGEX with **Also remove tunnels and settings** after exporting the tunnels; that also removes the record, so an older version can be installed afterwards.
+
 ## Proving the script without a certificate
 
 `just release check` runs every stage in dry-run on the current tree, runs preflight against a throwaway repository with a fake identity and fake keychain and Sparkle tools, then runs `Config/Scripts/tests/release-mac-test.sh`. `just tooling-selftest`, and so `just check`, runs those tests too. They cover stage order, `all` stopping at the first failing command and at `notarise` without the flag, the version-bound owner flags, the build hygiene and product checks, markers that bind to the files, placeholder and keychain checks, calendar version arithmetic, no stapling after a rejected or unreadable submission, the unsigned-feed refusal and the publish guards. Every tool that signs, uploads or contacts Apple is replaced by a stand-in that only records that it was called.

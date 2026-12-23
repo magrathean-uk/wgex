@@ -304,6 +304,11 @@ public actor ProfileRegistry {
 
 /// Removal and two-phase purge.
 public extension ProfileRegistry {
+    /// The endpoint hosts of every registered tunnel, whoever owns it: what the journal may still remember addresses for.
+    internal func endpointHosts() throws -> Set<String> {
+        try Set(repository.all().flatMap { $0.registration.profile.peers.compactMap { $0.endpoint?.host } })
+    }
+
     func removeProfile(_ id: UUID, purgeSecrets: Bool, connectionUID: UInt32) async throws {
         if let tombstone = try removeUnlocked(id, purgeSecrets: purgeSecrets, connectionUID: connectionUID) {
             try await deletePurged(tombstone)

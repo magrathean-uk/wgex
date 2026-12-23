@@ -106,6 +106,7 @@
                 ),
             )
             let shell = MacShellModel(dependencies: dependencies)
+            shell.daemonHooks.outsideApplications = permitted && Bundle.main.bundleURL.path != "/Applications/WGEX.app"
             configureProfileAccess(access, shell: shell)
             reregisterOnConnection(shell: shell, repository: repository, daemon: daemon)
             relay.armedWithSSIDList = { [weak shell] in

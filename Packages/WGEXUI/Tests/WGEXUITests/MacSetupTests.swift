@@ -127,6 +127,18 @@
             #expect(!model.setupOffersRegisterAgain)
         }
 
+        @Test func `an app outside the Applications folder registers nothing and says to move it`() async {
+            let service = FakeServiceController()
+            let model = shell(service: service)
+            #expect(model.shownInstall == model.secureInstall)
+            model.daemonHooks.outsideApplications = true
+            await model.advanceOnboarding()
+            #expect(model.onboardingStep == .backgroundService)
+            #expect(service.calls.isEmpty)
+            #expect(!model.canAdvance)
+            #expect(model.shownInstall == .needsAttention(.notInApplications))
+        }
+
         @Test func `a refused registration shows one line and Register Again, which retries`() async {
             let service = FakeServiceController()
             service.faults.arm("register", error: ServiceError.system(code: 42))

@@ -72,6 +72,18 @@
             let monitors = makeMonitors(controller: backend.controller, journal: storage.journal, runtime: runtime, log: log)
             await serve(runtime: runtime, composition: composition, backend: backend, monitors: monitors, log: log, failure: failure)
         }
+
+        /// A service below the build floor keeps refusing, but says why: while the executable holds before it exits, every
+        /// request is answered with `downgradeDetected`, so the app and `wgex doctor` can name the cause. It reads and changes
+        /// no state, so nothing is restored either. Nil for every other startup failure.
+        static func answerDowngrade(_ failure: any Error, daemonVersion: String, daemonBuild: Int) -> NSXPCDaemonListener? {
+            guard failure as? DaemonFailure == .floorDowngradeDetected else { return nil }
+            let listener = NSXPCDaemonListener(
+                daemon: RefusedDowngradeService.dispatcher(daemonVersion: daemonVersion, daemonBuild: daemonBuild),
+            )
+            listener.start()
+            return listener
+        }
     }
 
     private struct SystemRuntimeStorage: Sendable {
@@ -85,7 +97,10 @@
             try SystemStateAdapters.excludeFromTimeMachine(directory)
             floor = MinimumBuildFloor(directory: directory)
             try floor.admit(build: UInt64(build))
-            journal = try DaemonJournal(directory: directory)
+            journal = try DaemonJournal(directory: directory, repairingDamage: true)
+            if journal.replacedDamagedFiles {
+                log(.journalReplaced)
+            }
             keyProvider = SystemDaemonKeyProvider()
             do { _ = try keyProvider.wrappingKey() }
             catch { log(.wrappingKeyUnavailable) }
@@ -148,6 +163,10 @@
         makeDiagnostics: DaemonRuntime.DiagnosticsFactory,
     ) throws -> SystemRuntimeBackend {
         let diagnostics = makeDiagnostics { try await network.snapshot() }
+        if storage.journal.replacedDamagedFiles {
+            // Also in the daemon-wide ring, which the app's Log page and the diagnostics export show.
+            diagnostics.recordEngine(DaemonRuntimeMessage.journalReplaced.rawValue, date: Date(), profileID: nil)
+        }
         let store = try DaemonSecretStore(
             directory: storage.directory, keyProvider: storage.keyProvider,
             observeBundle: { try diagnostics.registerSecretWire($0) },
@@ -163,7 +182,7 @@
                 system: SystemSecureInstall(), provisionKey: { try storage.keyProvider.provision() },
                 validateKey: { _ = try storage.keyProvider.wrappingKey() },
             )
-        } catch { secureInstall = UnavailableSecureInstall() }
+        } catch { secureInstall = UnavailableSecureInstall(daemonExecutablePath: Bundle.main.executableURL?.path) }
         let hooks = try HookService(
             store: DirectoryHookConsentStore(directory: storage.directory),
             log: { profileID, line in diagnostics.recordEngine(line, date: Date(), profileID: profileID) },

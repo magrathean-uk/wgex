@@ -78,11 +78,10 @@
                 }
                 return bytes
             }, repairAccess: { try Self.repairAccess() }, legacyAccess: { try Self.hasLegacyACL(Self.keychain()) }, hasEncryptedState: {
-                let directory = try StateDirectory(root: URL(fileURLWithPath: "/Library/Application Support/WGEX"), ownerUID: 0)
-                let secrets = try directory.directory("secrets")
-                let bundles = try secrets.directory("bundles")
-                return try secrets.filenames().contains { $0.hasSuffix(".blob") }
-                    || bundles.filenames().contains { $0.hasSuffix(".blob") }
+                try SealedStateFiles.system().isPresent()
+            }, discardEncryptedState: {
+                try SealedStateFiles.system().discard()
+                Logger(subsystem: BuildIdentifiers.daemonService, category: "wrapping-key").warning("sealedWithoutKeyRemoved")
             }).provision()
         }
 

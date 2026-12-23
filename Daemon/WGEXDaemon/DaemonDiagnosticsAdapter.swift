@@ -229,10 +229,13 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     private func collectLogs(
         since: Date?, limit: Int, visibleProfileIDs: Set<UUID>, exporting: Bool = false,
     ) -> (kept: [RedactedLogLine], omitted: Int) {
-        let all = scoped(visibleProfileIDs).flatMap { id, ring in
-            ring.redactedLines(using: redactor).filter { line in
-                (since.map { line.date >= $0 } ?? true) && !(exporting && line.category == LogCategory.hook.rawValue)
-            }.map { line in
+        let bound = max(0, min(limit, 512))
+        var matching = 0
+        let newest = scoped(visibleProfileIDs).flatMap { id, ring -> [RedactedLogLine] in
+            // Each ring gives at most the whole reply, so older lines are skipped before they are redacted.
+            let recent = ring.recentLines(using: redactor, since: since, limit: bound, excluding: exporting ? .hook : nil)
+            matching += recent.matching
+            return recent.lines.map { line in
                 RedactedLogLine(
                     date: line.date,
                     category: line.category,
@@ -241,14 +244,14 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
                 )
             }
         }.sorted { $0.date < $1.date }
-        let lines = all.suffix(max(0, min(limit, 512)))
+        let lines = newest.suffix(bound)
         var kept: [RedactedLogLine] = [], used = 0
         for line in lines.reversed() {
             used += line.message.utf8.count + Self.replyLineOverhead
             guard used <= Self.replyByteBudget else { break }
             kept.append(line)
         }
-        return (Array(kept.reversed()), all.count - kept.count)
+        return (Array(kept.reversed()), matching - kept.count)
     }
 
     public func bundle(_ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>) async throws -> DiagnosticsBundle {
