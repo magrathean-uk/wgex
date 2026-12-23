@@ -63,10 +63,11 @@ public enum KeyShape {
                     return false
                 }
             }
-            let whole = length == 43 && hasUpper && hasLower && isCanonicalEnd(last)
-            // In `NAME=value` the `=` is no padding: only the end of the field or a separator after it makes it one.
+            let endsAsKey = hasUpper && hasLower && isCanonicalEnd(last)
+            // In `NAME=value` the `=` is no padding: only the end of the field or a separator after it makes it one, or, where the
+            // text goes on directly (`s/x/KEY=/`, a URL path), a run in mixed case that ends as the 32 bytes of a key do.
             let continues = next.map { isBase64($0, url: false) || isBase64($0, url: true) } ?? false
-            let found = whole || (isPadded && !continues)
+            let found = (length == 43 && endsAsKey) || (isPadded && (!continues || endsAsKey))
             self = KeyRun(url: url)
             if let next, isBase64(next, url: url) {
                 take(next)

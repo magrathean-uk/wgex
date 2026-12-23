@@ -35,6 +35,10 @@
                 if self.secureInstall == .verified {
                     self.uninstall.serviceVerified()
                     await self.daemonHooks.daemonReady?()
+                    // A new wrapping key means that the service's copies of the tunnel keys are gone, while its tunnels are not.
+                    for profile in self.profiles where profile.isComplete {
+                        await self.resendKeys(of: profile, evenRunning: true)
+                    }
                     // On setup's own service step Continue completes setup, together with the migration it opens.
                     if !self.showsOnboarding || self.onboardingStep != .backgroundService {
                         await self.completeOnboarding()

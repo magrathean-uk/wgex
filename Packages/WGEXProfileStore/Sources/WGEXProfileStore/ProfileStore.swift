@@ -123,14 +123,24 @@ public actor ProfileStore {
             throw ProfileStoreError.invalidDocument
         }
         if document != original {
-            let expected = document
+            try publishMigrated(document, from: original, to: url)
+        }
+        return document.profile
+    }
+
+    /// Replaces the stored document with its migrated form once that reads back. A write that the system refuses, on a full disk for
+    /// one, does not make a tunnel unreadable that was read without fault: while the steps changed only the version, the file stays
+    /// as it is and a later load tries again.
+    private func publishMigrated(_ document: ProfileDocument, from original: ProfileDocument, to url: URL) throws {
+        do {
             try atomicWrite(document.encoded(), to: url) { candidate in
                 try self.hook?(.beforeMigrationReadBack, candidate)
                 let readBack = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: candidate))
-                guard readBack == expected else { throw ProfileStoreError.invalidDocument }
+                guard readBack == document else { throw ProfileStoreError.invalidDocument }
             }
+        } catch ProfileStoreError.system where document.profile == original.profile {
+            // The next load migrates it again.
         }
-        return document.profile
     }
 
     /// The profile as it can be stored: without its kept original when the encoded document would be over

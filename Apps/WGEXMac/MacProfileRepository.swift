@@ -365,6 +365,8 @@
             if removalRefused, !journal.unregistering.contains(intent.profileID) {
                 journal.unregistering.append(intent.profileID)
             }
+            // The undo of a save that the app did not finish sends nothing, so it proves nothing: an earlier mark stays.
+            guard intent.rollingBack || !isAcknowledged(intent.profileID) else { return }
             journal.mark(intent.profileID, unacknowledged: !isAcknowledged(intent.profileID))
         }
 

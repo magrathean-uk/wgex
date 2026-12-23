@@ -53,7 +53,7 @@ public func restoreWgQuickPlan(_ plan: WgQuickExportPlan, secrets: borrowing Par
 }
 
 private enum WgQuickOriginalEditor {
-    static let redaction = "$WGEX_REDACTED$"
+    static let redaction = OriginalText.redactionMarker
     static let secretKeys: Set<String> = ["privatekey", "presharedkey"]
     /// Keys the tunnel holds; every other key line of an original is one the export keeps but WGEX does not use.
     static let modelledKeys: Set<String> = [

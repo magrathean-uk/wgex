@@ -121,6 +121,30 @@ private struct ProfileStoreTests {
     }
 
     @Test
+    func `a full disk does not make a tunnel of an earlier version unreadable`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profile = try ProfileQuarantineTests.fixture(name: "Version three")
+        let url = Self.profileURL(profile.id, in: directory)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let previous = try ProfileDocument(profile: profile, schemaVersion: 3).encoded()
+        try previous.write(to: url)
+        let full = ProfileStore(container: directory, writeHook: { point, _ in
+            if case .temporaryFileSynced = point {
+                throw ProfileStoreError.system(ENOSPC)
+            }
+        })
+        #expect(try await full.list() == [profile])
+        #expect(await full.takeQuarantinedProfiles().isEmpty)
+        #expect(try Data(contentsOf: url) == previous)
+        // A save says that it failed, and the version is written once there is room.
+        await #expect(throws: ProfileStoreError.system(ENOSPC)) { try await full.save(profile) }
+        #expect(try await ProfileStore(container: directory).load(profile.id) == profile)
+        let migrated = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: url))
+        #expect(migrated.schemaVersion == ProfileDocument.currentSchemaVersion)
+    }
+
+    @Test
     func `serialized concurrent writers leave a complete document`() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

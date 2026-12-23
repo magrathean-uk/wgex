@@ -323,7 +323,8 @@ private extension WgQuickParser {
                 ))
                 continue
             }
-            if PublicFieldSafety.containsKey(bytes) {
+            // A line whose key was masked, as a kept original read again has it, is the removed line, never a command to run.
+            if PublicFieldSafety.containsKey(bytes) || text(field.range).contains(OriginalText.redactionMarker) {
                 profile.hooks.append(HookLine(phase: phase, text: "", retained: false, line: field.line, classification: none))
                 diagnostics.append(ConfigDiagnostic(
                     severity: .warning, code: .ignoredHook, line: field.line,

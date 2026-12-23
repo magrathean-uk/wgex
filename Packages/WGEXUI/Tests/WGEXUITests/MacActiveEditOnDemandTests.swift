@@ -84,6 +84,29 @@
             #expect(!rig.backend.calls.contains(.start(original.id, transport: nil)))
         }
 
+        @Test(arguments: [true, false])
+        func `Add All sends the keys it replaced to a service that starts the tunnel by itself`(armed: Bool) async throws {
+            let rig = MacActiveEditRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let original = try await rig.saved(armed: armed, options: armed ? .init() : MacStartupOption.boot.profileOptions)
+            var idle = TunnelStatus.idle
+            idle.onDemand = OnDemandStatus(armedProfileID: armed ? original.id : nil, network: .wifi, decision: .disconnect)
+            rig.app.shell.receive(idle, at: Date())
+            rig.app.shell.receiveConnection(.connected(daemonBuild: 1))
+            let replacement = try ImportReviewModel(parsed: EditorFixtures.parsed("single-peer-full-tunnel"), existingProfiles: [original])
+            replacement.setReplacing(true)
+            let added = try ImportReviewModel(parsed: EditorFixtures.parsed("multi-peer-split"), existingProfiles: [original])
+            added.name = "Office"
+            rig.app.importReviews = [replacement, added]
+            await rig.app.confirmAllImports()?.value
+            #expect(rig.app.shell.profiles.count == 2)
+            let stored = try await rig.app.profileStore.load(original.id)
+            #expect(stored.secrets != original.secrets)
+            #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
+            #expect(rig.startups.saved.map(\.0) == (armed ? [] : [original.id]))
+            #expect(!rig.backend.calls.contains(where: MacActiveEditRig.tunnelCalls))
+        }
+
         // MARK: Retirement after the commit
 
         @Test func `a key that cannot be retired after the save commits still applies the edit`() async throws {

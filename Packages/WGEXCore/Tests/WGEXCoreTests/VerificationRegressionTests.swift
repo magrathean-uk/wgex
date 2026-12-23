@@ -88,6 +88,23 @@ private struct VerificationRegressionTests {
         }
     }
 
+    @Test
+    func `a padded key between slashes in a hook line is found, and a long name before a value is not one`() throws {
+        let key = shapes[0]
+        for hook in [
+            "sed -i s/@@KEY@@/\(key)/ /etc/vpn/x.conf",
+            "sed -i s/KEYHERE/\(key)/g /etc/vpn/x.conf",
+            "curl https://api.example.test/v1/\(key)/up",
+        ] {
+            let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = \(hook)").utf8))
+            #expect(parsed.profile.hooks.map(\.retained) == [false])
+            #expect(!parsed.original.text.contains(key))
+        }
+        let name = String(repeating: "LONGNAME", count: 6)
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = env \(name)=1 /opt/up").utf8))
+        #expect(parsed.profile.hooks.map(\.retained) == [true])
+    }
+
     @Test(arguments: ["127.1", "010.0.0.1", "::ffff:010.0.0.1", "::ffff:127.1"])
     func `all literal consumers reject historical IPv4 forms including IPv6 tails`(host: String) {
         let endpoint = host.contains(":") ? "[\(host)]:1" : "\(host):1"

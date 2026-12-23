@@ -157,6 +157,44 @@ private struct EditorTextSessionTests {
         #expect(MacStrings.textHooksNote.contains("Run anyway"))
     }
 
+    /// The save after `apply` can fail with the text view still open; what the screen then shows is what the next Save applies.
+    @Test func `the first text typed back after an applied edit is applied again`() throws {
+        let model = try editor("ipv6-dual-stack")
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        let first = session.text
+        session.text = first.replacingOccurrences(of: "MTU = 1380", with: "MTU = 1400")
+        let edited = session.apply(to: model)
+        #expect(edited && model.draft.mtu == "1400")
+        #expect(session.isActive && !session.isEdited && model.isDirty)
+        session.text = first
+        let restored = session.apply(to: model)
+        #expect(restored && model.draft.mtu == "1380")
+    }
+
+    @Test func `a command removed for its key stays removed when another line of the text is edited`() throws {
+        let key = try #require(EditorFixtures.keys().last)
+        let commands = "PostUp = /opt/notify up\nPostUp = wg set %i peer X preshared-key <(echo \(key))\n"
+        let file = try String(decoding: EditorFixtures.bytes(), as: UTF8.self)
+            .replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n" + commands)
+        let parsed = try parseWgQuick(Array(file.utf8), name: "Home")
+        let approved = try #require(parsed.profile.hooksConsentHash)
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets, allowsIncomplete: true)
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.contains("<(echo $WGEX_REDACTED$)"))
+        session.text = session.text.replacingOccurrences(of: "MTU = 1380", with: "MTU = 1400")
+        let returned = session.returnToForm(model)
+        #expect(returned)
+        #expect(try model.validatedProfile().hooksConsentHash == approved, "the approval of the other command stands")
+        #expect(try model.validatedProfile().hooks.map(\.retained) == [true, false])
+        // The file's own lines are still there, also after a further edit in the form.
+        model.draft.mtu = "1390"
+        #expect(try planWgQuickExport(model.validatedProfile()).fidelity == .originalWithEdits)
+        try session.open(model, hidingKeys: true)
+        #expect(session.problems.isEmpty && session.text.hasPrefix("# WGEX TEST FIXTURE"))
+    }
+
     @Test func `adding and removing Table off in the text changes the tunnel`() throws {
         let model = try editor()
         var session = EditorTextSession()

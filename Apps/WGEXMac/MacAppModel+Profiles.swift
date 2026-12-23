@@ -403,12 +403,16 @@
             }
             return Task {
                 var restart: (profile: TunnelProfile, armed: Bool)?
+                var replaced: [(saved: TunnelProfile, previous: TunnelProfile?)] = []
                 for item in staged {
                     guard let saved = await saveStaged(item) else { continue }
-                    if item.running { restart = (saved, item.armed) }
+                    if item.running { restart = (saved, item.armed) } else { replaced.append((saved, item.previous)) }
                 }
                 closeSavedBatch(chosen, listed: atStart)
                 importSaving = false
+                for item in replaced {
+                    await resendReplacedKeys(item.saved, previous: item.previous)
+                }
                 if let restart {
                     await shell.restartRunningTunnel(restart.profile, rearming: restart.armed)
                 }

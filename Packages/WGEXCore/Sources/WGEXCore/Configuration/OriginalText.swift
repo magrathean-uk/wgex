@@ -3,6 +3,9 @@ import CryptoKit
 import Foundation
 
 public struct OriginalText: Codable, Sendable, Hashable {
+    /// Stands in the kept text for a key-shaped token that no key line holds.
+    package static let redactionMarker = "$WGEX_REDACTED$"
+
     /// Parsed secrets use "$WGEX_SECRET:<ref-id>$"; other key-shaped tokens use "$WGEX_REDACTED$".
     /// Ignored directive values, including inline comments, become "<removed>".
     public var text: String
@@ -81,8 +84,7 @@ public struct OriginalText: Codable, Sendable, Hashable {
     ) {
         let protected = (secrets.map(\.0) + publicValues + ignoredValues).sorted { $0.lowerBound < $1.lowerBound }
         let redactions = OriginalKeyRedactor.ranges(in: raw, excluding: protected)
-        let marker = "$WGEX_REDACTED$"
-        let irreversible = (redactions.map { ($0, marker) } + ignoredValues.map { ($0, "<removed>") })
+        let irreversible = (redactions.map { ($0, Self.redactionMarker) } + ignoredValues.map { ($0, "<removed>") })
             .sorted { $0.0.lowerBound < $1.0.lowerBound }
         let replacements = (secrets + irreversible).sorted { $0.0.lowerBound < $1.0.lowerBound }
         var publicBytes: [UInt8] = []; publicBytes.reserveCapacity(raw.count)

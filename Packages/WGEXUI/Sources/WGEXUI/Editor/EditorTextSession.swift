@@ -10,6 +10,7 @@ package struct EditorTextSession {
     package private(set) var isActive = false
     /// The editor's buffer; holds the keys only while `isActive`, and only as typed once they are shown (see `keysHidden`).
     package var text = ""
+    /// The buffer as the model has it: as it was opened, or as it was last applied.
     package private(set) var entry = ""
     /// While true, the private and preshared key values in `text` are replaced by ``EditorKeyMask/token``; they come back
     /// from the form's own secrets when the text is applied or the keys are shown.
@@ -19,10 +20,12 @@ package struct EditorTextSession {
     package private(set) var problems: [String] = []
     /// Shown in either view until the next Edit as Text or Save: warnings kept from applied text, or the text dropped.
     package private(set) var notice: [String] = []
+    /// The parser's warnings about the text as it was last applied.
+    private var warnings: [String] = []
 
     package init() {}
 
-    /// The buffer differs from what Edit as Text opened with.
+    /// The buffer differs from what the model holds.
     package var isEdited: Bool {
         isActive && text != entry
     }
@@ -36,6 +39,7 @@ package struct EditorTextSession {
         entry = text
         problems = full.omitsOriginalLines ? [ExportCopy.originalLinesOmitted] : []
         notice = []
+        warnings = []
         isActive = true
     }
 
@@ -60,12 +64,15 @@ package struct EditorTextSession {
     /// changes nothing, so what the tunnel keeps of the imported file stays.
     package mutating func apply(to model: ProfileEditorModel) -> Bool {
         guard isEdited else {
-            problems = []
+            problems = warnings
             return true
         }
         var bytes = Array((keysHidden ? Self.revealed(text, model) : text).utf8)
         do {
-            problems = try MacTunnelProblems.lines(model.applyConfigurationText(&bytes))
+            warnings = try MacTunnelProblems.lines(model.applyConfigurationText(&bytes))
+            problems = warnings
+            // After a save that fails, the first text typed back is an edit again.
+            entry = text
             return true
         } catch {
             problems = EditorTextProblems.lines(error)

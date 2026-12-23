@@ -221,10 +221,11 @@
             }
         }
 
-        /// The keys of a tunnel that is down were replaced in a save. The service starts it without the app while it is armed or set
-        /// to start before login, so it gets the new keys now; otherwise it would keep asking for them until the next connect.
-        func resendKeys(of profile: TunnelProfile) async {
-            guard !hostGuarded, daemonRunning, !isRunningTunnel(profile.id) else { return }
+        /// The keys of a tunnel that is down were replaced in a save, or the service lost its copy of them. The service starts the
+        /// tunnel without the app while it is armed or set to start before login, so it gets the keys now; otherwise it would keep
+        /// asking for them until the next connect. `evenRunning` is for the lost copy: a running tunnel needs one for its next start.
+        func resendKeys(of profile: TunnelProfile, evenRunning: Bool = false) async {
+            guard !hostGuarded, daemonRunning, evenRunning || !isRunningTunnel(profile.id) else { return }
             do {
                 if isOnDemandArmed(profile.id) {
                     // The keys belong to the saved document, so the service has to hold that one first.
