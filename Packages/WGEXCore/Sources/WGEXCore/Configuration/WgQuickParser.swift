@@ -226,7 +226,7 @@ private struct WgQuickParser {
 
     private mutating func store(_ field: Field, key: String) throws {
         if key == "allowedips" {
-            let count = raw[field.range].reduce(1) { $1 == 44 ? $0 + 1 : $0 }
+            let count = itemCount(field)
             guard count <= limits.maximumAllowedIPs - allowedCount else { throw failure(.limitExceeded, line: field.line) }
             allowedCount += count
         }
@@ -369,6 +369,19 @@ private extension WgQuickParser {
         text(field.range).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
+    /// How many items `items` returns, counted before any text is made of them.
+    private func itemCount(_ field: Field) -> Int {
+        var count = 0, inItem = false
+        for byte in raw[field.range] {
+            if byte == 44 {
+                inItem = false
+            } else if !inItem, byte != 32, byte != 9 {
+                inItem = true; count += 1
+            }
+        }
+        return count
+    }
+
     private func number(_ field: Field, code: ConfigDiagnostic.Code, allowZero: Bool = false) throws -> UInt16 {
         let value = text(field.range)
         guard !value.isEmpty, value.utf8.allSatisfy({ (48 ... 57).contains($0) }), let number = UInt16(value), allowZero || number > 0
@@ -385,8 +398,8 @@ private extension WgQuickParser {
 
     private func readAddresses(_ section: Section, into profile: inout TunnelProfile) throws {
         for field in section.lists["address"] ?? [] {
-            let count = raw[field.range].reduce(1) { $1 == 44 ? $0 + 1 : $0 }
-            guard field.range.isEmpty || count <= limits.maximumAddresses - profile.interface.addresses.count
+            let count = itemCount(field)
+            guard count <= limits.maximumAddresses - profile.interface.addresses.count
             else { throw failure(.limitExceeded, line: field.line) }
             profile.interface.addresses += try ranges(field)
         }

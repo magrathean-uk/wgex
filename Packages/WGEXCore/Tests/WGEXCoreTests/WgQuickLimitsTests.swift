@@ -94,6 +94,29 @@ private struct WgQuickLimitsTests {
         #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(&bytes, name: "XX", limits: limits) }
     }
 
+    /// An empty item, as a trailing comma leaves one, adds nothing and so counts for nothing.
+    @Test(arguments: [("10.77.0.0/24,", 1), (" , 10.77.0.0/24, ,", 1), ("10.77.0.0/24, 10.78.0.0/24,", 2)])
+    func `empty items do not count towards a limit`(_ list: String, _ items: Int) throws {
+        for (maximum, accepted) in [(items, true), (items - 1, false)] where maximum > 0 {
+            let limits = try ParseLimits(
+                maximumBytes: 1024, maximumLines: 64, maximumPeers: 1, maximumAllowedIPs: maximum, maximumDNS: 1,
+                maximumNameCharacters: 32, maximumAddresses: maximum,
+            )
+            for text in try [
+                CodecFixtures.minimal().replacingOccurrences(of: "AllowedIPs = 10.77.0.0/24", with: "AllowedIPs = \(list)"),
+                CodecFixtures.minimal().replacingOccurrences(of: "Address = 10.77.0.2/32", with: "Address = \(list)"),
+            ] {
+                var bytes = Array(text.utf8)
+                do {
+                    let profile = try parseWgQuick(&bytes, limits: limits).profile
+                    #expect(accepted && max(profile.interface.addresses.count, profile.peers[0].allowedIPs.count) == items)
+                } catch let ConfigParseError.diagnostics(diagnostics) {
+                    #expect(!accepted && diagnostics.first?.code == .limitExceeded)
+                }
+            }
+        }
+    }
+
     @Test
     func `captured secrets are wiped when later parsing fails`() throws {
         let reports = Mutex<[SecretBytes.WipeReport]>([])
