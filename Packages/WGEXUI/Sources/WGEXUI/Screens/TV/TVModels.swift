@@ -114,6 +114,11 @@ public final class TVPasteImportModel: CustomStringConvertible, CustomReflectabl
         Mirror(self, children: EmptyCollection<Mirror.Child>())
     }
 
+    /// Whether the tunnel under review drops IPv6 outside it, with the choice made in the review; the screen says so.
+    public var blocksOutsideIPv6: Bool {
+        review?.profile.effectiveIPv6Policy == .blockOutside
+    }
+
     public func prepare(existing: [TunnelProfile] = []) {
         prepare(bytes: Array(text.utf8), existing: existing)
     }
