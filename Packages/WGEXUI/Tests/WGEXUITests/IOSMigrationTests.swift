@@ -24,14 +24,36 @@ private struct IOSMigrationTests {
     }
 
     @Test func `Skipping the import skips the steps that need a tunnel`() {
-        let skipped = IOSOnboardingStep.sequence(imported: false)
-        #expect(!skipped.contains(.turnOffWireGuard) && !skipped.contains(.killSwitch) && skipped.contains(.bringTunnels))
-        #expect(IOSOnboardingStep.bringTunnels.following(imported: false) == .onDemand)
-        #expect(IOSOnboardingStep.bringTunnels.following(imported: true) == .turnOffWireGuard)
-        #expect(IOSOnboardingStep.onDemand.preceding(imported: false) == .bringTunnels)
-        #expect(IOSOnboardingStep.onDemand.preceding(imported: true) == .killSwitch)
-        #expect(IOSOnboardingStep.forceAllTraffic.following(imported: true) == nil)
-        #expect(IOSOnboardingStep.onDemand.position(imported: false) == 4 && IOSOnboardingStep.onDemand.position(imported: true) == 6)
+        #expect(IOSOnboardingStep.sequence(imported: false, fromWireGuard: true) == [.welcome, .explainVPN, .bringTunnels])
+        #expect(IOSOnboardingStep.bringTunnels.following(imported: false, fromWireGuard: true) == nil, "Skip ends the setup")
+        #expect(IOSOnboardingStep.bringTunnels.following(imported: true, fromWireGuard: true) == .turnOffWireGuard)
+        #expect(IOSOnboardingStep.connect.preceding(imported: true, fromWireGuard: true) == .killSwitch)
+        #expect(IOSOnboardingStep.connect.following(imported: true, fromWireGuard: true) == nil)
+        #expect(IOSOnboardingStep.connect.position(imported: true, fromWireGuard: true) == 6)
+    }
+
+    @Test func `Tunnels from elsewhere never bring up the WireGuard app`() {
+        let steps = IOSOnboardingStep.sequence(imported: true, fromWireGuard: false)
+        #expect(steps == [.welcome, .explainVPN, .bringTunnels, .killSwitch, .connect])
+        #expect(IOSOnboardingStep.killSwitch.preceding(imported: true, fromWireGuard: false) == .bringTunnels)
+        #expect(IOSOnboardingStep.connect.position(imported: true, fromWireGuard: false) == 5)
+    }
+
+    @Test func `A run saved on a closing step of an earlier version comes back on the one that replaced it`() {
+        #expect(IOSOnboardingStep(name: "onDemand") == .connect && IOSOnboardingStep(name: "forceAllTraffic") == .connect)
+        #expect(IOSOnboardingStep(name: "gone") == nil)
+    }
+
+    @Test func `The answer about the WireGuard app is asked once and kept, and an older run counts as a move from it`() throws {
+        var progress = IOSMigrationProgress(existing: [])
+        #expect(progress.origin == .unanswered && !progress.isFromWireGuard)
+        let open = try JSONDecoder().decode(IOSMigrationProgress.self, from: JSONEncoder().encode(progress))
+        #expect(open.origin == .unanswered)
+        progress.answer(.elsewhere)
+        #expect(try JSONDecoder().decode(IOSMigrationProgress.self, from: JSONEncoder().encode(progress)).origin == .elsewhere)
+        let older = #"{"phase":"completed","stepName":"forceAllTraffic","baseline":[]}"#
+        let decoded = try JSONDecoder().decode(IOSMigrationProgress.self, from: Data(older.utf8))
+        #expect(decoded.isFromWireGuard && decoded.leftOut.isEmpty)
     }
 
     @Test func `The import step explains the export and names every source`() {
@@ -270,7 +292,8 @@ private struct IOSMigrationTests {
 
     @Test func `The kill switch step says it is saved after the first connection`() {
         let body = PlatformStrings.migrationKillSwitchBody
-        #expect(body.contains("only after that tunnel has connected once") && body.contains("next time the tunnel starts"))
+        #expect(body.contains("only after that tunnel has connected once") && body.contains("reconnects that tunnel once"))
+        #expect(PlatformStrings.firstTunnelKillSwitchBody.contains("reconnects once"))
         #expect(PlatformStrings.migrationKillSwitchNotSaved.contains("tries again"))
     }
 
@@ -305,8 +328,8 @@ private struct IOSMigrationTests {
 
     @Test func `The clean-up alert carries a three step guide back to WireGuard`() {
         #expect(PlatformStrings.migrationReturnSteps.count == 3)
-        let message = PlatformStrings.migrationCleanupMessage
-        #expect(message.contains(PlatformStrings.migrationCleanupBody) && message.contains("Settings > VPN"))
+        let message = PlatformStrings.migrationCleanupMessage(tested: ["Home"], leftOut: [])
+        #expect(message.contains(PlatformStrings.migrationCleanupBody) && message.contains("VPN in the iOS Settings app"))
         for (index, step) in PlatformStrings.migrationReturnSteps.enumerated() {
             #expect(message.contains("\(index + 1). \(step)"))
         }
@@ -320,6 +343,7 @@ private struct IOSMigrationTests {
 private extension IOSMigrationTests {
     @Test func `The suggestion is due once, after a finished run's first connection passed its test`() {
         var progress = IOSMigrationProgress(existing: [old])
+        progress.answer(.wireGuardApp)
         let ids = [old, first]
         #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: ids))
         progress.complete()
@@ -332,15 +356,40 @@ private extension IOSMigrationTests {
         #expect(progress.suggestsCleanup(connectedID: first, knownIDs: ids))
         progress.shownSuggestion()
         #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: ids))
-        var stopped = IOSMigrationProgress(existing: [old]); stopped.stop()
+        var stopped = IOSMigrationProgress(existing: [old])
+        stopped.answer(.wireGuardApp); stopped.passedSelfTest(first); stopped.stop()
         #expect(!stopped.suggestsCleanup(connectedID: first, knownIDs: ids))
+        var elsewhere = IOSMigrationProgress(existing: [old])
+        elsewhere.answer(.elsewhere); elsewhere.passedSelfTest(first); elsewhere.complete()
+        #expect(!elsewhere.suggestsCleanup(connectedID: first, knownIDs: ids), "there is nothing in WireGuard to clean up")
+    }
+
+    @Test func `With two imported tunnels the suggestion waits for the second one's test`() {
+        var progress = IOSMigrationProgress(existing: [old])
+        progress.answer(.wireGuardApp); progress.complete()
+        progress.passedSelfTest(first)
+        #expect(!progress.suggestsCleanup(connectedID: first, knownIDs: [old, first, second]))
+        progress.passedSelfTest(second)
+        #expect(progress.suggestsCleanup(connectedID: second, knownIDs: [old, first, second]))
+    }
+
+    @Test func `Tunnels an import left out are remembered and named, and the app and the zip are then kept`() throws {
+        var progress = IOSMigrationProgress(existing: [])
+        progress.leaveOut(["Office", "Cabin"]); progress.leaveOut(["Office"])
+        let decoded = try JSONDecoder().decode(IOSMigrationProgress.self, from: JSONEncoder().encode(progress))
+        #expect(decoded.leftOut == ["Office", "Cabin"])
+        #expect(decoded.stillLeftOut(knownNames: ["Home", "Cabin"]) == ["Office"], "added in a second import")
+        let message = PlatformStrings.migrationCleanupMessage(tested: ["Home"], leftOut: ["Office"])
+        #expect(message.contains("Home") && message.contains("Not added to WGEX: Office."))
+        #expect(message.contains(PlatformStrings.migrationCleanupKeep) && !message.contains(PlatformStrings.migrationCleanupFiles))
+        progress.complete(); progress.leaveOut(["Later"])
+        #expect(!progress.leftOut.contains("Later"), "an import after setup is not part of the move")
     }
 
     @Test func `The suggestion promises no automatic rollback`() {
-        let body = PlatformStrings.migrationCleanupBody
-        #expect(body.contains("can't undo"))
-        #expect(body.contains("private keys"))
-        #expect(!PlatformStrings.migrationCleanupMessage.lowercased().contains("automatic"))
+        let message = PlatformStrings.migrationCleanupMessage(tested: ["Home"], leftOut: [])
+        #expect(PlatformStrings.migrationCleanupBody.contains("can't undo") && message.contains("private keys"))
+        #expect(!message.lowercased().contains("automatic"))
     }
 
     // MARK: Stable controls

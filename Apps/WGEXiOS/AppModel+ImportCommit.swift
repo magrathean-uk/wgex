@@ -70,14 +70,41 @@ internal extension AppModel {
         }
     }
 
-    /// Follows live status for the tunnel an Add and Activate asked to start.
     static let importSaveFailed = "The profile could not be saved. Try again."
 
+    /// Follows live status for the tunnel an Add and Activate asked to start.
     func observeImportOutcome(_ update: TunnelStatus) {
-        guard let outcome = importOutcome, outcome.start == .connecting else { return }
+        guard let outcome = importOutcome, outcome.isAwaited else { return }
         let names = update.activeProfileID.map { $0 == outcome.profileID } ?? (requestedProfileID == outcome.profileID)
         guard names else { return }
         importOutcome?.observe(update.phase)
+        guard importOutcome?.awaitsReply == true, watch.replyWatch == nil else { return }
+        watch.replyWatch = Task {
+            while let outcome = importOutcome, outcome.awaitsReply {
+                await followReply(outcome.profileID)
+            }
+            watch.replyWatch = nil
+        }
+    }
+
+    /// The system calls a tunnel connected once its settings are applied. Only a handshake shows that the server answered, and
+    /// a sample holds none but the running session's. It looks until one comes, the tunnel ends or the result is dismissed;
+    /// after `replyTiming.limit` the result says that no reply has come yet.
+    private func followReply(_ id: UUID) async {
+        let deadline = ContinuousClock.now.advanced(by: watch.replyTiming.limit)
+        while let outcome = importOutcome, outcome.profileID == id, outcome.awaitsReply {
+            let sample = try? await readStatistics()
+            guard importOutcome?.profileID == id else { return }
+            if let sample, isTunnelOn(id), sample.peers.contains(where: { $0.lastHandshake != nil }) {
+                importOutcome?.answered()
+                return
+            }
+            if ContinuousClock.now >= deadline, importOutcome?.start == .connecting {
+                let quiet = profiles.first(where: { $0.id == id }).map { IOSImportOutcome.staysQuiet($0) } ?? false
+                importOutcome?.unanswered(quiet: quiet)
+            }
+            try? await Task.sleep(for: watch.replyTiming.poll)
+        }
     }
 
     func confirmSwitch() async {

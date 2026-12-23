@@ -2,8 +2,9 @@
 import Foundation
 import WGEXCore
 
-/// Where a guided migration off the official WireGuard app stands. It is saved with the app's preferences, so a relaunch
-/// resumes the run. It holds no tunnel data and no secrets, only step names and tunnel ids.
+/// Where first-run setup, with its guided migration off the official WireGuard app, stands. It is saved with the app's
+/// preferences, so a relaunch resumes the run. It holds no secrets: only step names, tunnel ids and the names of the tunnels
+/// that were left out of an import.
 public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
     public enum Phase: String, Codable, Sendable {
         /// The run is on screen.
@@ -14,6 +15,11 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
         case stopped
         /// The last step was finished.
         case completed
+    }
+
+    /// The answer to the one question on the import step: whether the tunnels come from the WireGuard app on this device.
+    public enum Origin: String, Codable, Sendable {
+        case unanswered, wireGuardApp, elsewhere
     }
 
     public private(set) var phase: Phase
@@ -33,15 +39,22 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
     public private(set) var suggestionShown: Bool
     /// Imported tunnels that passed the first-connect self-test. The kill switch and the clean-up suggestion wait for it.
     public private(set) var selfTestPassed: [UUID]
+    /// Where the tunnels come from. Only `wireGuardApp` brings the advice about that app: turning it off, going back to it
+    /// and deleting its tunnels.
+    public private(set) var origin: Origin
+    /// Names of tunnels an import of this run held but did not add: left unticked, refused or cancelled.
+    public private(set) var leftOut: [String]
 
     /// A new run, started with the tunnels that already exist.
     public init(existing: [UUID]) {
         phase = .running; stepName = IOSOnboardingStep.bringTunnels.name; baseline = existing
         killSwitchApplied = []; killSwitchChosen = false; killSwitchPending = []; killSwitchFailed = []
         suggestionShown = false; selfTestPassed = []
+        origin = .unanswered; leftOut = []
     }
 
-    /// Saved files from before the kill switch was deferred have none of the new keys.
+    /// Saved files from before the kill switch was deferred have none of the new keys. Those from before the question about
+    /// the WireGuard app were written by a run that treated every tunnel as moved from it.
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         phase = try values.decode(Phase.self, forKey: .phase)
@@ -53,6 +66,26 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
         killSwitchFailed = try values.decodeIfPresent([UUID].self, forKey: .killSwitchFailed) ?? []
         suggestionShown = try values.decodeIfPresent(Bool.self, forKey: .suggestionShown) ?? false
         selfTestPassed = try values.decodeIfPresent([UUID].self, forKey: .selfTestPassed) ?? []
+        origin = try values.decodeIfPresent(Origin.self, forKey: .origin) ?? .wireGuardApp
+        leftOut = try values.decodeIfPresent([String].self, forKey: .leftOut) ?? []
+    }
+
+    /// Whether the advice about the WireGuard app applies.
+    public var isFromWireGuard: Bool { origin == .wireGuardApp }
+
+    public mutating func answer(_ origin: Origin) { self.origin = origin }
+
+    /// Records tunnels an import held but did not add, while the run is on screen.
+    public mutating func leaveOut(_ names: [String]) {
+        guard phase == .running else { return }
+        for name in names where !leftOut.contains(name) {
+            leftOut.append(name)
+        }
+    }
+
+    /// The tunnels still left out: one added later under the same name no longer is.
+    public func stillLeftOut(knownNames: [String]) -> [String] {
+        leftOut.filter { !knownNames.contains($0) }
     }
 
     /// The step the first-run screen opens at: the saved one for a run that comes back, otherwise the start.
@@ -122,13 +155,14 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
         if !selfTestPassed.contains(id) { selfTestPassed.append(id) }
     }
 
-    /// Whether the one-time suggestion to delete the old WireGuard tunnels is due: the run was finished, brought a tunnel
-    /// in, has not suggested yet, and a tunnel just connected for the first time since.
-    /// `connectedID` is the tunnel that is up on a current report. The suggestion follows a passed self-test, never a failed
-    /// or missing one, and only for a tunnel the run brought in.
+    /// Whether the one-time suggestion to delete the old WireGuard tunnels is due: the run moved tunnels off the WireGuard
+    /// app, was finished, has not suggested yet, and one of its tunnels is connected. `connectedID` is the tunnel that is up
+    /// on a current report. The suggestion waits until every tunnel the run brought in has passed the self-test: an untested
+    /// one may still need its original.
     public func suggestsCleanup(connectedID: UUID?, knownIDs: [UUID]) -> Bool {
-        guard phase == .completed, !suggestionShown, let id = connectedID else { return false }
-        return imported(in: knownIDs).contains(id) && !selfTestDue(for: id)
+        guard phase == .completed, isFromWireGuard, !suggestionShown, let id = connectedID else { return false }
+        let brought = imported(in: knownIDs)
+        return brought.contains(id) && !brought.contains { selfTestDue(for: $0) }
     }
 }
 

@@ -98,6 +98,7 @@
                 #expect(!page().buttonEnabled)
                 #expect(reason() == MacStrings.secureInstallNeedsAttention)
             }
+            model.secureInstall = .verified
             // The service refused this app for its version.
             model.receiveConnection(.disconnected(lastError: "appTooOld"))
             #expect(page().extra == .serviceNeedsAttention(MacStrings.appTooOldConsequence + " " + MacStrings.appTooOldAction))

@@ -60,7 +60,8 @@ internal extension AppModel {
         }
     }
 
-    /// Files picker, Open In and the share sheet all land here. The size is checked before any byte is read.
+    /// The Files picker lands here, and through `openIncomingFile` Open In and the share sheet. The size is checked before any
+    /// byte is read.
     func importFile(at url: URL) {
         defer { IOSImportSources.removeStagedCopy(url) }
         do {
@@ -72,6 +73,17 @@ internal extension AppModel {
         } catch {
             beginImport(); operationMessage = IOSImportMessage.unreadableFile
         }
+    }
+
+    /// Open In, the share sheet and Files. A refused file has no review to open, so its reason is kept for an alert.
+    func openIncomingFile(at url: URL) {
+        importFile(at: url)
+        if review == nil { refusedFile = operationMessage }
+    }
+
+    func dismissRefusedFile() {
+        if operationMessage == refusedFile { operationMessage = nil }
+        refusedFile = nil
     }
 
     /// Injected-bytes entry point for a `.conf` or `.zip`. A ZIP is recognised by its extension or its signature.
@@ -155,6 +167,7 @@ internal extension AppModel {
 
     func cancelImport() {
         cancelSwitch()
+        refusedFile = nil
         importOutcome = nil
         reviewQueue = []
         importSkipped = []
@@ -213,6 +226,7 @@ internal extension AppModel {
 
     private func beginImport() {
         cancelSwitch()
+        refusedFile = nil
         importOutcome = nil
         reviewQueue = []
         importSkipped = []

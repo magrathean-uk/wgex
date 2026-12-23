@@ -117,6 +117,9 @@ private struct IOSEditDeleteImportTests {
         #expect(connection.contains("“Office” was turned off"))
         var active = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
         active.observe(.active(generation))
+        // On says only that the settings are applied; a handshake says that the server answered.
+        #expect(active.start == .connecting && active.awaitsReply)
+        active.answered()
         #expect(active.startLine == "“Home” is active.")
         // A failure that names its cause says it, before what is connected now.
         var failed = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
@@ -126,6 +129,44 @@ private struct IOSEditDeleteImportTests {
         // A settled outcome is not rewritten by later status.
         active.observe(.idle)
         #expect(active.start == .started)
+    }
+
+    @Test
+    func `a tunnel that is on without a handshake is never reported as active`() {
+        let generation = Generation(rawValue: 1)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        // Nothing is said about the server before the tunnel is on.
+        outcome.unanswered(quiet: false)
+        #expect(outcome.start == .connecting && !outcome.awaitsReply)
+        outcome.observe(.active(generation))
+        outcome.unanswered(quiet: false)
+        #expect(outcome.startLine.contains("has not answered") && !outcome.startLine.contains("active"))
+        // A late handshake still counts.
+        #expect(outcome.awaitsReply)
+        outcome.answered()
+        #expect(outcome.start == .started)
+
+        var ended = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        ended.observe(.active(generation))
+        ended.unanswered(quiet: true)
+        #expect(ended.startLine.contains("no reply yet") && !ended.startLine.contains("active"))
+        ended.observe(.idle)
+        guard case .failed = ended.start else { Issue.record("expected a failed start"); return }
+    }
+
+    @Test
+    func `only a split tunnel without a keepalive is expected to stay quiet`() throws {
+        func tunnel(_ routes: [String], keepalive: UInt16? = nil) throws -> TunnelProfile {
+            var tunnel = profile("Home")
+            tunnel.peers = try [PeerConfiguration(
+                publicKey: tunnel.interface.publicKey, allowedIPs: routes.map { try IPAddressRange($0) }, persistentKeepalive: keepalive,
+            )]
+            return tunnel
+        }
+        #expect(try IOSImportOutcome.staysQuiet(tunnel(["10.0.0.0/24"])))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["10.0.0.0/24"], keepalive: 25)))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["0.0.0.0/0"])))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["0.0.0.0/1", "128.0.0.0/1"])))
     }
 
     @Test

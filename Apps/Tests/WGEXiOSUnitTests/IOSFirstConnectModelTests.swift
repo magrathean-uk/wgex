@@ -53,6 +53,7 @@
             await model.runSelfTest(id, connectionStart: .now - 60)
             #expect(fake.calls.contains(.stop(id)))
             #expect(model.selfTestFailure?.disconnected == true && model.selfTestProgress == nil)
+            #expect(model.selfTestFailure?.profileID == id && model.selfTestProfileID == nil, "the notice names its tunnel")
             #expect(model.migration?.selfTestDue(for: id) == true, "a failed tunnel is tested again at its next connection")
             #expect(model.profiles[0].protection.killSwitch == false)
             await TunnelListSupport.finish(model, runner)

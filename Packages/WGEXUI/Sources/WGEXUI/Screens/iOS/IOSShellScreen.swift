@@ -40,19 +40,20 @@
         }
 
         public var body: some View {
-            NavigationSplitView(preferredCompactColumn: $column) {
-                IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
-                    .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
-            } detail: {
-                NavigationStack { page(selection) }
+            Group {
+                window
             }
             .tint(IOSDesign.accent)
             .iosMigrationCleanupSuggestion(model: model)
-            .iosMigrationKillSwitchApplier(model: model)
-            .iosFirstConnectTest(model: model)
+            .iosMigrationKillSwitchApplier(model: model, isEnabled: !showsSetup)
+            .iosFirstConnectTest(model: model, isEnabled: !showsSetup)
             .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
             .iosTakeoverWatcher(model: model)
-            .fullScreenCover(isPresented: Binding(get: { !model.onboardingComplete }, set: { model.onboardingComplete = !$0 })) {
+            .iosRefusedFileAlert(
+                model: model, isBlocked: adding != nil || editing || model.restorationPending || !model.onboardingComplete,
+            )
+            // Setup closes only by its own buttons, which set `onboardingComplete`.
+            .fullScreenCover(isPresented: Binding(get: { showsSetup }, set: { _ in })) {
                 IOSOnboardingScreen(model: model)
             }
             .sheet(item: $adding, onDismiss: dismissedAdd) { request in
@@ -93,6 +94,30 @@
                 chooseFirstPage(ids)
             }
             .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
+        }
+
+        /// Setup covers the window only once the stored state has been read and says that setup is not finished, so a person who
+        /// finished it never sees it come and go at a launch.
+        private var showsSetup: Bool {
+            !model.onboardingComplete && !model.restorationPending && !model.storeLocked && !model.storageUnavailable
+        }
+
+        /// The window: the tunnels, or why they cannot be shown yet.
+        @ViewBuilder private var window: some View {
+            if model.storageUnavailable {
+                IOSStorageUnavailableView()
+            } else if model.storeLocked {
+                IOSLockedView()
+            } else if model.restorationPending {
+                IOSRestoringView()
+            } else {
+                NavigationSplitView(preferredCompactColumn: $column) {
+                    IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
+                        .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
+                } detail: {
+                    NavigationStack { page(selection) }
+                }
+            }
         }
 
         /// The last tunnel shown, else the selection, else the first; read once when Protection opens.
@@ -231,7 +256,7 @@
         var body: some View {
             List(selection: $selection) {
                 IOSTakeoverSection(model: model)
-                IOSSelfTestSection(model: model)
+                IOSFirstConnectListSection(model: model)
                 migrationNoticeSection
                 noticeSection
                 tunnelsSection

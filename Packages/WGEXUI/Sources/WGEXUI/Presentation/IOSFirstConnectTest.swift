@@ -65,11 +65,13 @@ public nonisolated enum IOSSelfTestResult: Sendable, Equatable {
 
 /// What stays on screen after a failed test, until dismissed.
 public nonisolated struct IOSSelfTestFailureNotice: Sendable, Equatable {
+    /// The tunnel that failed; its page shows the notice.
+    public var profileID: UUID
     public var failure: IOSSelfTestFailure
     /// Whether WGEX stopped its tunnel. If stopping failed the notice says to turn it off in Settings.
     public var disconnected: Bool
-    public init(failure: IOSSelfTestFailure, disconnected: Bool) {
-        self.failure = failure; self.disconnected = disconnected
+    public init(profileID: UUID, failure: IOSSelfTestFailure, disconnected: Bool) {
+        self.profileID = profileID; self.failure = failure; self.disconnected = disconnected
     }
 }
 
@@ -93,9 +95,10 @@ public nonisolated enum IOSSelfTestVerdict: Sendable, Equatable {
 public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
     /// The first of the profile's DNS servers inside the routes the tunnel installs; nil when there is none.
     public var dnsServer: String?
-    /// A peer routes all IPv4 traffic: the HTTPS request must pass, keepalive growth is never enough.
+    /// The peers route all IPv4 traffic, as one default or in parts: the HTTPS request must pass, keepalive growth is never
+    /// enough.
     public var fullTunnel: Bool
-    /// Where the idle-tunnel datagram goes when no DNS server can be asked; nil when nothing is routed.
+    /// Where the datagram goes that makes a quiet tunnel handshake and its peer answer; nil when nothing is routed.
     public var nudgeTarget: String?
     /// The IPv4 routes the tunnel installs, less the exclusions; the web request goes only to an address inside them.
     public var routes: [IPAddressRange]
@@ -130,14 +133,29 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
                 (address.isIPv6 ? routes6 : routes).contains { $0.contains(address) }
             }?.address
         }
-        let full = allowed.contains { $0.prefixLength == 0 }
+        // A full tunnel may be written in parts (0.0.0.0/1 and 128.0.0.0/1), so the joined ranges decide.
+        let full = IPAddressRange.merged(allowed).contains(.allIPv4)
         let nudge = ["192.0.2.1", "2001:db8::1"].first { documentation in
             guard let address = try? IPAddressRange(documentation) else { return false }
             return (routes + routes6).contains { $0.contains(address) }
-        }
+        } ?? Self.firstHost(in: routes + routes6, own: Set(addresses.map(\.address)))
         self.init(dnsServer: server, fullTunnel: full, nudgeTarget: nudge, connectionStart: connectionStart, routes: routes)
         // The provider resolves an excluded name to addresses this plan does not know.
         if exclusions.hostNames.contains(host) { fullTunnel = false }
+    }
+
+    /// The first host of the first range that has one besides this device's own addresses, which never leave the device.
+    private static func firstHost(in ranges: [IPAddressRange], own: Set<String>) -> String? {
+        for range in ranges {
+            for offset in [UInt8(1), 2, 0] {
+                var bytes = range.network.bytes
+                bytes[bytes.count - 1] |= offset
+                guard let host = try? IPAddressRange(validatingBytes: bytes, prefixLength: bytes.count * 8),
+                      range.contains(host), !own.contains(host.address) else { continue }
+                return host.address
+            }
+        }
+        return nil
     }
 }
 
@@ -232,6 +250,8 @@ public nonisolated struct IOSSelfTestRunner: Sendable {
         if state.progress.handshake != .passed {
             guard let handshake = sample.lastHandshake, handshake > plan.connectionStart else {
                 state.progress.handshake = .failed(.noHandshake)
+                // The engine starts a handshake only when it has something to send, and a quiet tunnel sends nothing.
+                if let target = plan.nudgeTarget { await probes.nudge(address: target) }
                 return
             }
             state.progress.handshake = .passed

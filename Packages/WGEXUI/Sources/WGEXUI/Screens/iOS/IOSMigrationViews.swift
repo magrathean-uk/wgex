@@ -33,9 +33,11 @@
         }
     }
 
-    /// Bring your WireGuard tunnels: the export instruction and the sources. Nothing here connects.
+    /// Bring your WireGuard tunnels: the export instruction and the sources, then whether the tunnels come from the WireGuard
+    /// app. Nothing here connects.
     internal struct IOSBringTunnelsRows: View {
         internal let importedNames: [String]
+        @Binding internal var origin: IOSMigrationProgress.Origin
         internal let choose: (IOSImportSource) -> Void
 
         internal var body: some View {
@@ -51,10 +53,66 @@
                 } else {
                     Label(PlatformStrings.migrationAddedCount(importedNames.count), systemImage: "checkmark.circle")
                     Text(importedNames.joined(separator: ", ")).foregroundStyle(IOSDesign.textSecondary)
+                    Text(PlatformStrings.migrationOriginQuestion).font(IOSDesign.body.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    answer(.wireGuardApp, PlatformStrings.migrationOriginYes)
+                        .accessibilityIdentifier("wgex.migration.originWireGuard")
+                    answer(.elsewhere, PlatformStrings.migrationOriginNo)
+                        .accessibilityIdentifier("wgex.migration.originElsewhere")
                 }
             }
             .buttonStyle(.bordered)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        private func answer(_ value: IOSMigrationProgress.Origin, _ title: String) -> some View {
+            Button(title, systemImage: origin == value ? "checkmark.circle.fill" : "circle") { origin = value }
+                .accessibilityAddTraits(origin == value ? .isSelected : [])
+        }
+    }
+
+    /// Connect now: a switch for each tunnel that was brought in, then its first-connection test.
+    internal struct IOSConnectNowRows<Model: IOSAppState>: View {
+        internal let model: Model
+        internal let tunnels: [TunnelProfile]
+
+        internal var body: some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.groupGap) {
+                IOSCardRows {
+                    ForEach(tunnels) { tunnel in
+                        Toggle(isOn: Binding(
+                            get: { model.isTunnelOn(tunnel.id) },
+                            set: { on in Task { await model.setTunnel(tunnel.id, on: on) } },
+                        )) {
+                            Text(tunnel.name).lineLimit(1).truncationMode(.middle)
+                            if let note = note(tunnel) {
+                                Text(note)
+                            }
+                        }
+                        .disabled(model.isBusy || model.keyIsMissing(tunnel.id))
+                        .accessibilityIdentifier("wgex.setup.connect.\(tunnel.id.uuidString)")
+                    }
+                }
+                ForEach(tunnels.filter { model.hasFirstConnectNotice(for: $0.id) }) { tunnel in
+                    IOSCardRows { IOSFirstConnectRows(model: model, profileID: tunnel.id) }
+                }
+                if let message = model.operationMessage {
+                    Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                }
+            }
+            .font(IOSDesign.body).foregroundStyle(IOSDesign.text)
+            .toggleStyle(IOSRowToggleStyle())
+            .labeledContentStyle(IOSRowLabeledContentStyle())
+            .buttonStyle(.borderless)
+        }
+
+        /// The state word, as on the list, or why the tunnel cannot be turned on.
+        private func note(_ tunnel: TunnelProfile) -> String? {
+            if model.keyIsMissing(tunnel.id) { return PlatformStrings.keyMissing }
+            return IOSTunnelPagePresentation.listWord(
+                profileID: tunnel.id, status: model.status, activeProfileID: model.activeProfileID,
+                userInitiated: model.userInitiated, report: model.reportState,
+            )
         }
     }
 
@@ -95,8 +153,9 @@
         }
     }
 
-    /// Finish Later and Stop Migration, on every migration step.
+    /// Finish Later on every step that brings tunnels in, and Stop Migration once a migration is under way.
     internal struct IOSMigrationExits: View {
+        internal let offersStop: Bool
         internal let finishLater: () -> Void
         internal let stop: () -> Void
         @State private var confirmingStop = false
@@ -106,8 +165,10 @@
                 Button(PlatformStrings.migrationFinishLater, action: finishLater)
                     .accessibilityIdentifier("wgex.migration.finishLater")
                 Spacer()
-                Button(PlatformStrings.migrationStop, role: .destructive) { confirmingStop = true }
-                    .accessibilityIdentifier("wgex.migration.stop")
+                if offersStop {
+                    Button(PlatformStrings.migrationStop, role: .destructive) { confirmingStop = true }
+                        .accessibilityIdentifier("wgex.migration.stop")
+                }
             }
             .confirmationDialog(PlatformStrings.migrationStopTitle, isPresented: $confirmingStop, titleVisibility: .visible) {
                 Button(PlatformStrings.migrationStop, role: .destructive, action: stop)
@@ -118,7 +179,7 @@
         }
     }
 
-    /// The one-time suggestion after the first successful connection of a finished migration.
+    /// The one-time suggestion once every tunnel of a finished migration has passed its first-connection test.
     private struct IOSMigrationCleanupSuggestion<Model: IOSAppState>: ViewModifier {
         let model: Model
         @State private var showing = false
@@ -132,16 +193,26 @@
         func body(content: Content) -> some View {
             content
                 .onChange(of: due, initial: true) { _, due in
-                    guard due else { return }
-                    showing = true
-                    model.migration?.shownSuggestion()
-                    Task { await model.savePreferences() }
+                    if due { showing = true }
                 }
                 .alert(PlatformStrings.migrationCleanupTitle, isPresented: $showing) {
-                    Button(PlatformStrings.migrationCleanupDismiss, role: .cancel) {}
+                    // Recorded when it is read, so advice that never came up is given at the next connection.
+                    Button(PlatformStrings.migrationCleanupDismiss, role: .cancel) {
+                        model.migration?.shownSuggestion()
+                        Task { await model.savePreferences() }
+                    }
                 } message: {
-                    Text(PlatformStrings.migrationCleanupMessage)
+                    Text(message)
                 }
+        }
+
+        private var message: String {
+            guard let progress = model.migration else { return "" }
+            let brought = Set(progress.imported(in: model.profiles.map(\.id)))
+            return PlatformStrings.migrationCleanupMessage(
+                tested: model.profiles.filter { brought.contains($0.id) }.map(\.name),
+                leftOut: progress.stillLeftOut(knownNames: model.profiles.map(\.name)),
+            )
         }
     }
 
@@ -150,6 +221,7 @@
     /// so a failed save stays marked and is retried at the next launch. Sampling runs only while a save is waiting.
     private struct IOSMigrationKillSwitchApplier<Model: IOSAppState>: ViewModifier {
         let model: Model
+        let isEnabled: Bool
         @State private var start = IOSMigrationConnectionStart()
         @State private var attempted: Set<UUID> = []
 
@@ -157,7 +229,8 @@
             var observation: IOSMigrationKillSwitch.Observation
             var pending: [UUID]
             var untested: Set<UUID>
-            var busy: Bool
+            /// Busy with another change, or the other of the two windows is showing.
+            var held: Bool
             /// The connection's start, so the check runs again when the system's connected date answers.
             var began: Date?
         }
@@ -192,14 +265,14 @@
 
         private var check: Check {
             Check(
-                observation: observation, pending: pending, untested: untested, busy: model.isBusy,
+                observation: observation, pending: pending, untested: untested, held: model.isBusy || !isEnabled,
                 began: start.start(for: observation.profileID),
             )
         }
 
         /// Samples only while the tunnel that is up still waits for its kill switch.
         private var waiting: Bool {
-            guard let id = model.activeProfileID, model.isTunnelOn(id) else { return false }
+            guard isEnabled, let id = model.activeProfileID, model.isTunnelOn(id) else { return false }
             return pending.contains(id)
         }
 
@@ -214,7 +287,7 @@
                     }
                 }
                 .onChange(of: check, initial: true) { _, check in
-                    guard !check.busy else { return }
+                    guard !check.held else { return }
                     Task { await applyIfDue() }
                 }
                 .task(id: waiting) {
@@ -243,12 +316,13 @@
     }
 
     public extension View {
-        /// Saves a migrated tunnel's kill switch once that tunnel has connected; see the applier for the rules.
-        func iosMigrationKillSwitchApplier(model: some IOSAppState) -> some View {
-            modifier(IOSMigrationKillSwitchApplier(model: model))
+        /// Saves a migrated tunnel's kill switch once that tunnel has connected; see the applier for the rules. The window and
+        /// the setup screen over it both carry it, and `isEnabled` leaves it to the one that is showing.
+        func iosMigrationKillSwitchApplier(model: some IOSAppState, isEnabled: Bool = true) -> some View {
+            modifier(IOSMigrationKillSwitchApplier(model: model, isEnabled: isEnabled))
         }
 
-        /// Offers the one-time clean-up suggestion once, after a finished migration's first successful connection.
+        /// Offers the clean-up suggestion once, after every tunnel of a finished migration has passed its test.
         func iosMigrationCleanupSuggestion(model: some IOSAppState) -> some View {
             modifier(IOSMigrationCleanupSuggestion(model: model))
         }

@@ -48,7 +48,7 @@ private struct IOSOnboardingPlanTests {
         #expect(IOSOnboardingStep.explainsBeforeInstall)
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
-        #expect(IOSOnboardingStep.forceAllTraffic.next == nil)
+        #expect(IOSOnboardingStep.connect.next == nil)
         #expect(IOSOnboardingStep.allCases.filter(\.showsMark) == [.welcome])
     }
 
@@ -75,6 +75,17 @@ private struct IOSOnboardingPlanTests {
         #expect(!offer(restoring: true))
         #expect(!offer(sheet: true))
         #expect(!offer(editor: true))
+    }
+
+    @Test func `During setup a queued review is offered on the import step alone`() {
+        for step in IOSOnboardingStep.allCases {
+            #expect(IOSPendingReviewPlan.shouldOfferInSetup(
+                hasReview: true, step: step, addSheetOpen: false, editorOpen: false,
+            ) == (step == .bringTunnels))
+        }
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: false, step: .bringTunnels, addSheetOpen: false, editorOpen: false))
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: true, step: .bringTunnels, addSheetOpen: true, editorOpen: false))
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: true, step: .bringTunnels, addSheetOpen: false, editorOpen: true))
     }
 
     // MARK: Scan states (#40)

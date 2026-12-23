@@ -16,8 +16,8 @@ internal final class ProtectionApplyState {
     /// other than idle is pending for that tunnel until that session ends (it is seen idle) or the app starts a new session
     /// after the write. No clock is compared. Persisted in `ios-shell.json`, in the same step as the change.
     internal var pending: Set<UUID> = []
-    /// True while the kill switch is being turned on by a restart of the tunnel.
-    internal var killSwitchRestarting = false
+    /// The tunnel being restarted to turn its kill switch on; nil otherwise.
+    internal var killSwitchRestartingID: UUID?
     /// The system's saved configurations; tests substitute fixed values.
     @ObservationIgnored internal var access = SavedConfigurationAccess.none
     @ObservationIgnored internal var reconciling = false
@@ -68,7 +68,7 @@ internal extension AppModel {
         return id
     }
 
-    var killSwitchRestarting: Bool { applied.killSwitchRestarting }
+    var killSwitchRestartingID: UUID? { applied.killSwitchRestartingID }
 
     func connectedDate(of id: UUID) async -> Date? { await applied.access.connectedDate(id) }
 
@@ -189,8 +189,8 @@ internal extension AppModel {
     func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
         guard await saveProtection(policy, for: id) else { return false }
         guard protectionRestartID == id else { return true }
-        applied.killSwitchRestarting = true
-        defer { applied.killSwitchRestarting = false }
+        applied.killSwitchRestartingID = id
+        defer { applied.killSwitchRestartingID = nil }
         switch await performRestart(id) {
         case .started:
             let up = await waitUntilUp(id)

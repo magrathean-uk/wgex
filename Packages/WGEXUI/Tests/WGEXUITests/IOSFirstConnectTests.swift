@@ -47,6 +47,17 @@ private final class FakeProbes: IOSSelfTestProbing {
     func nudge(address _: String) async { log.withLock { $0.append("nudge") } }
 }
 
+/// A quiet tunnel as the engine runs it: no handshake until something is sent, then the peer's keepalive answers each datagram.
+private final class QuietTunnel: IOSSelfTestTunnel {
+    private let probes: FakeProbes
+    private let handshake: Date
+    init(probes: FakeProbes, handshake: Date) { self.probes = probes; self.handshake = handshake }
+    func sample() async -> IOSSelfTestReading {
+        let sent = probes.calls.count(where: { $0 == "nudge" })
+        return .reading(IOSSelfTestSample(lastHandshake: sent == 0 ? nil : handshake, rxBytes: sent == 0 ? 0 : 92 + UInt64(sent) * 32))
+    }
+}
+
 private struct IOSFirstConnectTests {
     private let start = Date(timeIntervalSince1970: 10000)
     private let id = UUID(), other = UUID()
@@ -86,7 +97,7 @@ private struct IOSFirstConnectTests {
         let (result, calls) = await run([stale])
         guard case let .failed(cause, progress) = result else { Issue.record("expected a failure, got \(result)"); return }
         #expect(cause == .noHandshake && progress.handshake == .failed(.noHandshake))
-        #expect(calls.isEmpty, "nothing is probed before a handshake")
+        #expect(calls.count > 1 && calls.allSatisfy { $0 == "nudge" }, "only the datagram that makes the engine handshake is sent")
         #expect(progress.elapsedSeconds >= 115 && progress.elapsedSeconds <= 125, "about two minutes")
     }
 
@@ -121,6 +132,18 @@ private struct IOSFirstConnectTests {
         let idle = await run([fresh(rx: 100)], full: false)
         guard case let .failed(cause, progress) = idle.0 else { Issue.record("expected a failure"); return }
         #expect(cause == .noTraffic && progress.traffic == .skipped(.splitTunnel))
+    }
+
+    @Test func `A quiet split tunnel without DNS handshakes on the test's own datagram and passes`() async throws {
+        let plan = try IOSSelfTestPlan(profile: profile(dns: [], routes: ["192.168.1.0/24"]), connectionStart: start)
+        #expect(plan.nudgeTarget == "192.168.1.1" && !plan.fullTunnel)
+        let probes = FakeProbes()
+        let runner = IOSSelfTestRunner(
+            plan: plan, tunnel: QuietTunnel(probes: probes, handshake: start + 5), probes: probes, clock: FakeClock(),
+        )
+        let result = await runner.run { _ in }
+        #expect(result == .passed)
+        #expect(probes.calls == ["nudge", "nudge"])
     }
 
     @Test func `A tunnel that ends mid-test fails under the step it ended in`() async {
@@ -227,6 +250,24 @@ private struct IOSFirstConnectTests {
         #expect(full.host == "captive.apple.com" && full.budget == .seconds(120) && full.retryInterval == .seconds(5))
     }
 
+    @Test func `A full tunnel written as two halves must pass the web request like any other`() async throws {
+        let halves = try profile(dns: ["10.0.0.1"], routes: ["0.0.0.0/1", "128.0.0.0/1"])
+        #expect(IOSSelfTestPlan(profile: halves, connectionStart: start).fullTunnel)
+        #expect(await test(halves, growing, found: ["198.51.100.7"]).1 == ["dns", "head"])
+    }
+
+    @Test func `The datagram goes to a host of the first route, never to this device's own address`() throws {
+        var split = try profile(dns: [], routes: ["10.8.0.0/24"])
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "10.8.0.1")
+        split.interface.addresses = try ["10.8.0.1/24"].map(IPAddressRange.init)
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "10.8.0.2")
+        split.interface.addresses = []
+        split.peers[0].allowedIPs = try [IPAddressRange("203.0.113.4/32")]
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "203.0.113.4")
+        split.peers[0].allowedIPs = []
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == nil)
+    }
+
     private func test(
         _ profile: TunnelProfile, _ readings: [IOSSelfTestReading], found: [String],
     ) async -> (IOSSelfTestResult, [String]) {
@@ -314,13 +355,15 @@ private struct IOSFirstConnectTests {
     // MARK: Copy
 
     @Test func `The failure copy names the cause, says WGEX disconnected, and gives the three steps back`() {
-        let message = PlatformStrings.selfTestFailureMessage(.noHandshake, disconnected: true)
+        let message = PlatformStrings.selfTestFailureMessage(.noHandshake, disconnected: true, fromWireGuard: true)
         #expect(message.contains("no handshake with the server") && message.contains("WGEX disconnected"))
         #expect(message.contains("kill switch stays off"))
         for (index, step) in PlatformStrings.migrationReturnSteps.enumerated() {
             #expect(message.contains("\(index + 1). \(step)"))
         }
-        let stuck = PlatformStrings.selfTestFailureMessage(.timedOut, disconnected: false)
+        let other = PlatformStrings.selfTestFailureMessage(.noHandshake, disconnected: true, fromWireGuard: false)
+        #expect(other.contains("no handshake with the server") && !other.contains("WireGuard"), "no way back to an app never used")
+        let stuck = PlatformStrings.selfTestFailureMessage(.timedOut, disconnected: false, fromWireGuard: true)
         #expect(stuck.contains("could not disconnect") && !stuck.contains("WGEX disconnected."))
         #expect(Set(IOSSelfTestFailure.allCases.map(PlatformStrings.selfTestCause)).count == IOSSelfTestFailure.allCases.count)
     }

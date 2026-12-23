@@ -53,15 +53,16 @@ internal final class FlowApp {
         XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 45), "the list shows after a relaunch")
     }
 
-    /// Steps forward with Continue, or Skip on the optional import step, until Finish setup is offered.
+    /// Steps forward with Continue to the import step; Skip there ends the setup, since nothing was brought in.
     internal func passOnboarding() {
-        let finish = app.buttons["Finish setup"]
-        let step = app.buttons.matching(NSPredicate(format: "label IN {'Continue', 'Skip'}")).firstMatch
-        for _ in 0 ..< 10 where !finish.exists {
-            if step.waitForExistence(timeout: 20) { step.tap() }
+        let skip = app.buttons["Skip"]
+        let next = app.buttons["Continue"]
+        for _ in 0 ..< 5 where !skip.exists {
+            if next.waitForExistence(timeout: 20) { next.tap() }
         }
-        XCTAssertTrue(finish.waitForExistence(timeout: 20))
-        finish.tap()
+        XCTAssertTrue(skip.waitForExistence(timeout: 20))
+        skip.tap()
+        XCTAssertTrue(waitForGone(skip), "Skip closes the setup")
     }
 
     /// iPhone starts on the list and pages push onto it; on iPad the list is the sidebar, shown if it is collapsed.

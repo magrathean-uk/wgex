@@ -99,17 +99,14 @@ The first time you open WGEX, a full-screen setup leads you through these steps:
 
 1. **Your connection. Your server.** It says that WGEX connects to your own WireGuard server, with no accounts, no provided servers and no analytics. Choose **Continue**.
 2. **Allow a VPN connection.** It explains that iOS asks to add a VPN configuration when you save your first tunnel. Nothing is saved yet.
-3. **Bring your WireGuard tunnels.** You can import tunnels you already have. Choose **Skip** if you have none, or want to add one later. Skipping is safe: nothing is saved, and you can add a tunnel at any time.
-4. **Turn off WireGuard** appears only if you imported a tunnel. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
-5. **Block traffic if the tunnel drops** also appears only if you imported a tunnel. The same section explains it.
-6. **Connect on demand** says where to set those rules. There is nothing to choose here.
-7. **Force all traffic is optional.** It is off, and you can leave it off. Choose **Finish setup**.
-
-If you skipped the import, setup has five steps: **Connect on demand** is step 4 and **Force all traffic is optional** is step 5.
+3. **Bring your WireGuard tunnels.** You can import tunnels you already have. A file that you share to WGEX from another app opens here too. Choose **Skip** if you have none, or want to add one later. That ends the setup: nothing is saved, and you can add a tunnel at any time. If you added one, WGEX asks whether any of them came from the WireGuard app on this device.
+4. **Turn off WireGuard** appears only if you answered yes. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
+5. **Block traffic if the tunnel drops** offers the kill switch for the tunnels you added. The same section explains it.
+6. **Connect now** has a switch for each tunnel you added. WGEX [tests the first connection](#the-first-connection-self-test) and shows the result there. Choose **Finish setup** when you are done, or without connecting.
 
 When you save your first tunnel, iOS asks to add a VPN configuration for WGEX. Allow it with Face ID, Touch ID or your passcode. If you add that tunnel after setup, WGEX first shows **iOS will ask to add a VPN**. Choose **Continue**. Choose **Not Now** to stop; nothing is saved.
 
-You can remove the configuration later in Settings > VPN.
+You can remove the configuration later under VPN in the iOS Settings app.
 
 ### Where things are
 
@@ -229,17 +226,17 @@ WGEX keeps watching. If the WireGuard app turns a tunnel on again, or another VP
 
 ### On iPhone and iPad
 
-1. **Bring your WireGuard tunnels.** In the WireGuard app, choose Settings, then **Export Tunnels to Zip**, and save the ZIP to Files. In WGEX choose **Choose Files**. You can also pick `.conf` files, scan a QR code or paste a configuration. Tunnels are only added. Nothing connects yet. Choose **Skip** if you have none.
+1. **Bring your WireGuard tunnels.** In the WireGuard app, choose Settings, then **Export Tunnels to Zip**, and save the ZIP to Files. In WGEX choose **Choose Files**. You can also share the ZIP straight to WGEX, pick `.conf` files, scan a QR code or paste a configuration. Tunnels are only added. Nothing connects yet. Then answer **Yes, from the WireGuard app** to the question below the list. If you answer **No**, WGEX leaves out everything about that app.
 2. **Turn off WireGuard.** iOS keeps one VPN active, and WGEX can't see or control another app's VPN. Connecting WGEX switches the other VPN off. Open the WireGuard app, turn off each tunnel, and turn off On-Demand for each tunnel, or WireGuard may take over again. Then turn on **I turned off every tunnel in the WireGuard app** and **I turned off On-Demand for each tunnel**. If WGEX says a VPN may be on, that is only a hint and it can be wrong. Wait a moment and choose **Check Again**.
-3. **Block traffic if the tunnel drops.** The **Kill switch** switch is off by default. WGEX saves it for each tunnel only after that tunnel has connected once. WGEX then restarts that tunnel once, so the setting is really in force, and shows "Turning on the kill switch…" meanwhile. If the restart fails, the kill switch is on the next time the tunnel connects. If it cannot save it, you see **Kill switch not saved**. You can turn it on in Settings > Protection.
-4. **First connection.** The [self-test](#the-first-connection-self-test) runs.
-5. **Afterwards.** WGEX says you can delete your tunnels in the WireGuard app, or the app itself, and the exported ZIP in Files, because it holds your private keys. WGEX can't do that for you.
+3. **Block traffic if the tunnel drops.** The **Kill switch** switch is off by default. WGEX saves it for each tunnel only after that tunnel has connected once. WGEX then restarts that tunnel once, so the setting is really in force, and shows "Turning on the kill switch…" meanwhile. If the restart fails, the kill switch is on the next time the tunnel connects. If it cannot save it, you see **Kill switch not saved**. You can turn it on under **Protection** in WGEX.
+4. **Connect now.** Turn a tunnel on. The [self-test](#the-first-connection-self-test) runs.
+5. **Afterwards.** Once every tunnel you brought in has passed the test, WGEX names them and says that you can delete them in the WireGuard app. It also names the tunnels that an import left out. Keep the WireGuard app and the exported ZIP until you have added those too: they hold the only copy. If nothing was left out, you can delete the app and the ZIP, which holds your private keys. WGEX can't do that for you.
 
-**Finish Later** and **Stop Migration** leave the setup. Tunnels you already added stay. **Finish setting up** brings you back.
+**Finish Later** and **Stop Migration** leave the setup. Tunnels you already added stay. **Finish setting up** brings you back after **Finish Later**. After **Stop Migration** WGEX asks once whether to use the kill switch for the tunnels you added.
 
 **To go back to WireGuard:**
 
-1. Turn off the WGEX tunnel, in WGEX or in Settings > VPN.
+1. Turn off the WGEX tunnel, in WGEX or under VPN in the iOS Settings app.
 2. Open the WireGuard app and turn on its tunnel. That switches WGEX off.
 3. If you deleted the tunnels or the app, install WireGuard again and add your tunnels from your own backup.
 
@@ -254,6 +251,8 @@ Choose **Activate** on the tunnel's page, or choose the tunnel in the menu bar m
 ### iPhone and iPad
 
 Turn on the switch at the top of the tunnel's page. Turn it off to stop. Activating one tunnel deactivates the one that is running.
+
+After **Add and Activate** WGEX says that the tunnel is active only once the server has answered. If no answer has come after about 15 seconds, it says so and offers **What to Check** and **Turn Off**. The tunnel's page says **No reply from the server yet** in the same case. **What to Check** shows the server address and this device's public key, and lists the usual causes: the server is off, the address, the port or a key is wrong, the network blocks UDP, or another device uses the same key. A tunnel that carries only some addresses can stay quiet until something uses one of them.
 
 ### What the status says
 
@@ -290,7 +289,7 @@ On the Mac the main window shows **Testing your connection** while the test runs
 
 If another VPN, or the official WireGuard app, is connected, the Mac refuses to start the tunnel and the test does not run. The notice says that another VPN seems to be connected and that you should turn it off first. The same message appears wherever you start a tunnel.
 
-On iPhone and iPad it shows three rows:
+On iPhone and iPad the test shows on the tunnel's page and on the **Connect now** step of setup; the list of tunnels only says that a test runs or failed. It has three rows:
 
 1. **Handshake with the server.**
 2. **DNS lookup through the tunnel.**
@@ -300,7 +299,9 @@ The Mac makes the same checks. A step that fails is tried again every five secon
 
 A step can be skipped, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**.
 
-If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app. On a Mac without the WireGuard app, WGEX tells you what to check on the server instead.
+A quiet tunnel starts its handshake only when it has something to send, so the test sends one small packet through it.
+
+If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app if you use it. On a Mac without the WireGuard app, WGEX tells you what to check on the server instead. On iPhone and iPad, **What to Check** lists what usually stops a server from answering, with **Edit** and **Try Again**.
 
 ## Protection
 
@@ -478,7 +479,8 @@ If the background service is not running, for example because you never allowed 
 | No status received yet. Protection cannot be verified. | Open WGEX. Check the background service. |
 | The clipboard does not hold a WireGuard configuration. | Copy the whole configuration text and try again. |
 | This setting is not recognised and cannot be applied. | Remove the line, or fix its spelling, in the editor. |
-| The test failed … | Read the cause. Your traffic is not blocked. If you came from the WireGuard app, turn your tunnel back on there. Check the server. |
+| The test failed … | Read the cause. Your traffic is not blocked. If you came from the WireGuard app, turn your tunnel back on there. Check the server. On iPhone and iPad, choose **What to Check**. |
+| No reply from the server yet (iPhone and iPad) | The tunnel is on but the server has not answered. Choose **What to Check**. |
 | Another VPN took over | Choose **Turn WGEX Back On**. |
 | WireGuard still has a tunnel on / On-Demand is still on | Turn it off in the WireGuard app, then choose **Check Again**. |
 | Camera access is off | In Settings, allow WGEX to use the camera, or add the tunnel from a file. |

@@ -13,6 +13,7 @@
         private let profileID: UUID
         @State private var editing = false
         @State private var deletion: IOSDeletionRequest?
+        @State private var noReply = false
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.dismiss) private var dismiss
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -63,6 +64,7 @@
                 guard scenePhase == .active, model.activeProfileID == profileID else { return }
                 await model.watchStatistics()
             }
+            .iosReplyWatcher(model: model, profileID: profileID, noReply: $noReply)
             .iosEditorSheet(model: model, isPresented: $editing)
         }
 
@@ -89,6 +91,8 @@
             )
             return Form {
                 statusSection(page.status, profile: profile)
+                // Where the person turned the tunnel on, not only on the list, which this page covers on iPhone.
+                IOSTunnelNotices(model: model, profile: profile, noReply: noReply)
                 ForEach(page.groups) { group in
                     Section {
                         ForEach(group.rows) { row in rowView(row, profile: profile, page: page) }
@@ -315,6 +319,8 @@
                     if let ssids = form.ssidSummary {
                         LabeledContent(IOSOnDemandStrings.ssids, value: ssids).textSelection(.enabled)
                     }
+                } footer: {
+                    Text(PlatformStrings.onDemandNote)
                 }
                 Section {
                     Button(MacStrings.editEllipsis, action: edit)

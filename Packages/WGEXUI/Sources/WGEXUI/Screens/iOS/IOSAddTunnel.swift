@@ -188,11 +188,17 @@
                         switch outcome.start {
                         case .starting, .connecting: ProgressView()
                         case .started: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                        case .noReply: Image(systemName: "questionmark.circle").accessibilityHidden(true)
                         case .failed: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                         }
                         Text(outcome.startLine)
                     }
                     .accessibilityElement(children: .combine)
+                    if case .noReply = outcome.start {
+                        IOSServerHelpButton(model: model, profileID: outcome.profileID, offersRetry: false)
+                        Button(PlatformStrings.noReplyTurnOff) { turnOff(outcome.profileID) }
+                            .accessibilityIdentifier("wgex.importOutcome.turnOff")
+                    }
                 }
                 if let message = model.operationMessage {
                     Section { Text(message) }
@@ -207,6 +213,13 @@
                         .disabled(!outcome.isFinished)
                 }
             }
+        }
+
+        /// Ends the report first, so the tunnel going off is not read as a start that failed.
+        private func turnOff(_ id: UUID) {
+            model.dismissImportOutcome()
+            Task { await model.setTunnel(id, on: false) }
+            onDone()
         }
 
         // MARK: Review Tunnels (M07-T09's ticked list)
@@ -269,6 +282,7 @@
         /// Saves the ticked reviews in list order and drops the unticked ones, through the queue's own confirm and skip,
         /// so every save takes the single review's path. A save that fails stops here and leaves its review showing.
         private func add(_ ticked: [ImportReviewModel]) async {
+            model.noteLeftOut(added: ticked)
             while let review = model.review {
                 if ticked.contains(where: { $0 === review }) {
                     let before = model.pendingReviewCount
@@ -283,6 +297,7 @@
         }
 
         private func cancel() {
+            model.noteLeftOut()
             model.cancelImport()
             onDone()
         }

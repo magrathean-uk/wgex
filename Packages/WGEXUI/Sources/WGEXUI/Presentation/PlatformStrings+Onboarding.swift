@@ -8,7 +8,7 @@ public nonisolated extension PlatformStrings {
 
     /// Shown immediately before the first operation that can make iOS ask to add a VPN configuration.
     static let installNoticeTitle = "iOS will ask to add a VPN"
-    static let installNoticeBody = "Saving your first tunnel makes iOS ask to add a VPN configuration for WGEX. This lets WGEX route traffic through your own server. Allow it with Face ID, Touch ID or your passcode. You can remove it later in Settings > VPN."
+    static let installNoticeBody = "Saving your first tunnel makes iOS ask to add a VPN configuration for WGEX. This lets WGEX route traffic through your own server. Allow it with Face ID, Touch ID or your passcode. You can remove it later under VPN in the iOS Settings app."
     static let installNoticeContinue = "Continue"
     static let installNoticeDefer = "Not Now"
     static let installNoticeDeferred = "Nothing was saved and iOS was not asked. Add a tunnel whenever you are ready."
@@ -28,6 +28,12 @@ public nonisolated extension PlatformStrings {
     static let storageUnavailableTitle = "This build cannot store tunnels."
     static let storageUnavailableBody = "WGEX cannot open its shared storage, so it cannot keep tunnels or keys. Install a build signed for this app: from TestFlight or the App Store, or from Xcode with your own team."
 
+    /// The connect on demand page: what the rules do, and their limit.
+    static let onDemandNote = "This tunnel can connect on its own on cellular, on Wi-Fi, or on chosen Wi-Fi networks. A hostile network can imitate a listed Wi-Fi name."
+
+    /// A file opened from another app that WGEX refused; the reason is the alert's text.
+    static let refusedFileTitle = "Nothing was imported"
+
     /// A review queued while the reader was busy elsewhere.
     static let pendingReviewTitle = "A configuration is waiting"
 
@@ -46,7 +52,7 @@ public nonisolated extension PlatformStrings {
     static let onboardingCatalogue: [String] = [
         warningWhatChanges, warningWhatCanGoWrong, warningHowToRecover, installNoticeTitle, installNoticeBody,
         installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
-        storageUnavailableTitle, storageUnavailableBody, keyMissing,
+        storageUnavailableTitle, storageUnavailableBody, keyMissing, onDemandNote, refusedFileTitle,
         pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,

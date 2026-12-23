@@ -102,6 +102,25 @@ private struct IOSImportTests {
     }
 
     @Test
+    func `a refused file from another app keeps its reason until it is read, and the next file clears it`() throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bad = folder.appendingPathComponent("notes.conf"), good = folder.appendingPathComponent("office.conf")
+        try Data("not a configuration".utf8).write(to: bad)
+        try Data(IOSImportFixtures.fixture().text.utf8).write(to: good)
+        model.openIncomingFile(at: bad)
+        #expect(model.review == nil && model.refusedFile == IOSImportMessage.notConfiguration)
+        model.dismissRefusedFile()
+        #expect(model.refusedFile == nil && model.operationMessage == nil)
+        model.openIncomingFile(at: bad)
+        model.openIncomingFile(at: good)
+        #expect(model.review?.name == "office" && model.refusedFile == nil)
+    }
+
+    @Test
     func `an oversized or non configuration file is refused with its own message`() throws {
         let model = makeModel()
         defer { finish(model) }

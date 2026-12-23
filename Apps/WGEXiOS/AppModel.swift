@@ -134,6 +134,8 @@ internal final class AppModel: IOSAppState {
     internal var importDiagnostics: [ConfigDiagnostic] = []
     /// Files of an archive that were not tunnels, named for the review; empty for any other source.
     internal var importSkipped: [ImportSkipped] = []
+    /// Why a file opened from another app was refused, until the person has read it.
+    internal var refusedFile: String?
     internal private(set) var statusHistory: [String] = []
     internal private(set) var settings = SettingsDocument()
     internal let backend: any TunnelBackend?
@@ -268,7 +270,6 @@ internal final class AppModel: IOSAppState {
                 if let scenario {
                     prepareFixture()
                     await confirmImport()
-                    onboardingComplete = true
                     // The fake names no profile in its status; the scenario's tunnel is the imported one.
                     requestedProfileID = selectedProfileID
                     (backend as? FakeTunnelBackend)?.publish(scenario.status)
@@ -355,6 +356,10 @@ internal extension AppModel {
     /// between them: whether the list was empty when it was read, and the saves that were refused until now.
     func finishRestoration() async {
         if restorationPending { watch.listWasEmptyWhenRead = profiles.isEmpty }
+        #if DEBUG || WGEX_LAB_BUILD
+            // A scenario has no setup. Said before the read ends, so the setup screen is never put up for it.
+            if scenario != nil { onboardingComplete = true }
+        #endif
         restorationPending = false
         if watch.saveRefusedBeforeRead {
             watch.saveRefusedBeforeRead = false

@@ -123,7 +123,7 @@ private struct IOSProtectionApplyTests {
         #expect(await rig.model.armKillSwitch(armed(rig), for: rig.home))
         #expect(AppModel.isActive(rig.model.status.phase))
         #expect(await forcesAllTraffic(rig.system.session(rig.home)))
-        #expect(!rig.model.killSwitchRestarting && rig.model.protectionRestartID == nil && rig.model.operationMessage == nil)
+        #expect(rig.model.killSwitchRestartingID == nil && rig.model.protectionRestartID == nil && rig.model.operationMessage == nil)
         await rig.finish()
     }
 
@@ -137,7 +137,7 @@ private struct IOSProtectionApplyTests {
         #expect(await rig.model.armKillSwitch(armed(rig), for: rig.home))
         #expect(ContinuousClock.now - began < .seconds(10))
         #expect(rig.model.operationMessage == PlatformStrings.killSwitchTunnelOff)
-        #expect(!rig.model.killSwitchRestarting)
+        #expect(rig.model.killSwitchRestartingID == nil)
         // The kill switch is saved for the next connection.
         #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
         try await TunnelListSupport.until { rig.model.status.phase == .idle }

@@ -16,6 +16,8 @@ internal final class FirstConnectState {
     @ObservationIgnored internal var saveRefusedBeforeRead = false
     /// The self-test while it runs; nil otherwise.
     internal var selfTestProgress: IOSSelfTestProgress?
+    /// The tunnel under test while `selfTestProgress` is set.
+    internal var selfTestProfileID: UUID?
     /// A failed test, shown until dismissed.
     internal var selfTestFailure: IOSSelfTestFailureNotice?
     /// WGEX's configuration seems replaced by another VPN.
@@ -26,6 +28,11 @@ internal final class FirstConnectState {
     @ObservationIgnored internal var selfTestEpoch = 0
     /// The test's budget and retry interval (two minutes and five seconds); tests shorten them.
     @ObservationIgnored internal var selfTestTiming: (budget: Duration, retry: Duration) = (.seconds(120), .seconds(5))
+    /// How long the result of Add and Activate waits for a handshake before it says that the server has not answered, and how
+    /// often it looks; tests shorten both.
+    @ObservationIgnored internal var replyTiming: (limit: Duration, poll: Duration) = (.seconds(15), .seconds(1))
+    /// Follows the server's answer for the current result; one at a time.
+    @ObservationIgnored internal var replyWatch: Task<Void, Never>?
     /// The shortest time between two reads of the system's configurations by the takeover check; tests shorten it.
     @ObservationIgnored internal var takeoverCoalescing: Duration = .milliseconds(500)
     @ObservationIgnored internal var lastTakeoverRead: ContinuousClock.Instant?
@@ -38,6 +45,7 @@ internal final class FirstConnectState {
 
 internal extension AppModel {
     var selfTestProgress: IOSSelfTestProgress? { watch.selfTestProgress }
+    var selfTestProfileID: UUID? { watch.selfTestProfileID }
     var selfTestFailure: IOSSelfTestFailureNotice? { watch.selfTestFailure }
     var takeoverNotice: IOSVPNTakeover.Notice? { watch.takeoverNotice }
     var selfTestProbes: any IOSSelfTestProbing {

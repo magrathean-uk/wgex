@@ -95,6 +95,16 @@ private struct IOSKeepWatchingTests {
         #expect(due(ids: [home], migration: { var run = IOSMigrationProgress(existing: [home]); run.complete(); return run }()))
     }
 
+    @Test func `Stopping the setup leaves the question to the first-tunnel sheet, for every tunnel it brought in`() {
+        var stopped = IOSMigrationProgress(existing: [])
+        stopped.chooseKillSwitch(true, imported: [home, office])
+        stopped.stop()
+        #expect(due(ids: [home, office], migration: stopped))
+        #expect(IOSFirstTunnelOffer.tunnels(profileIDs: [home, office], migration: stopped) == [home, office])
+        #expect(IOSFirstTunnelOffer.tunnels(profileIDs: [home, office], migration: nil) == [home])
+        #expect(IOSFirstTunnelOffer(killSwitch: true, tunnels: [home, office]).pending == [home, office])
+    }
+
     @Test func `The answer is off by default, waits for the first connection and survives a relaunch`() throws {
         let off = IOSFirstTunnelOffer(killSwitch: false, tunnel: home)
         #expect(!off.killSwitchChosen && off.pending.isEmpty)

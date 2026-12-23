@@ -10,10 +10,10 @@ public final nonisolated class WGEXiOSUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.staticTexts["Your connection. Your server."].waitForExistence(timeout: 45))
-        for _ in 0 ..< 5 {
+        for _ in 0 ..< 2 {
             app.buttons["Continue"].tap()
         }
-        app.buttons["Finish setup"].tap()
+        app.buttons["Skip"].tap()
         showList(in: app)
         let add = app.buttons["wgex.addProfile"]
         XCTAssertTrue(add.waitForExistence(timeout: 20))
