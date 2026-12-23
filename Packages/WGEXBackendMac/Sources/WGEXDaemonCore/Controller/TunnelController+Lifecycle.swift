@@ -340,14 +340,16 @@ package extension TunnelController {
         try check(generation); try entry(.killStates, .didApply, generation: generation)
         try await checkpoint(.commit, generation: generation)
         try entry(.commit, .didApply, generation: generation)
+        // The last call to the engine: once the tunnel is published as active, nothing of its start is left to wait for.
+        rotation.attemptStarted = clock.now
+        await askQuietPeers(created.engine, generation: generation)
+        try check(generation)
         // Always-on lockdown arms only once a server has answered this tunnel (S1): nothing above proves that one does, and a
         // bad key or an unreachable endpoint must not leave the Mac offline behind the app's back.
         lockdownAwaitsHandshake = armsLockdown(policyProfile) ? generation : nil
         health = .init(clock: ControllerHealthClock(clock: clock))
         snapshot.health.level = healthLevel(health.evaluate())
         transition(.active(generation), protection: .protected)
-        rotation.attemptStarted = clock.now
-        await askQuietPeers(created.engine, generation: generation)
     }
 
     /// A supplied bundle is used for this start and published only while its registration is still current (`publishBundle`).

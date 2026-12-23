@@ -5,6 +5,7 @@
     import Foundation
     import Testing
     import WGEXCore
+    import WGEXProfileStore
     import WGEXUI
 
     /// A key file is created inside a folder the person chose, and a folder can carry an inheritable access-control entry (a

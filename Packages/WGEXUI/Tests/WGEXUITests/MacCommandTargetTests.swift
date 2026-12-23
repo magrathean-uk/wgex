@@ -421,7 +421,8 @@
         }
 
         private func until(_ condition: () -> Bool) async -> Bool {
-            for _ in 0 ..< 5000 where !condition() {
+            let clock = ContinuousClock(), deadline = clock.now + .seconds(10)
+            while !condition(), clock.now < deadline {
                 await Task.yield()
             }
             return condition()

@@ -283,7 +283,7 @@ A gate result is the set of `gate-step:` lines (every step of `just check` or
 all exit=0)` or `check-full: passed (N gate steps, all exit=0)` with N equal to
 the number of that recipe's own `gate-step:` lines (check-full's `full/check` step
 runs `just check`, which prints its own 12-step `check: passed` line and its own
-steps; check-full's N counts its 17 `full/` steps), and the command's exit status. Never accept the text
+steps; check-full's N counts its 18 `full/` steps), and the command's exit status. Never accept the text
 `check: passed` alone, and never a run with zero `gate-step:` lines: `JUST_DRY_RUN`
 and similar `just` variables make the outer `just` echo the recipe and run
 nothing. The recipes' first line (`timed-step.py --enter`) refuses to start with
