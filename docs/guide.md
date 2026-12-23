@@ -9,7 +9,7 @@ WGEX is a WireGuard client. It connects your device to a WireGuard server that y
 - **You bring the server and the configuration.** WGEX provides neither.
 - **There are no accounts.** You do not sign up or sign in to anything.
 - **There are no servers to rent.** WGEX is free and open source.
-- **There is no telemetry.** WGEX sends no analytics and no crash reports. The tunnel is its main network use. The Mac download also checks for updates (see [Updates on the Mac](#updates-on-the-mac)), and you can turn that off.
+- **There is no telemetry.** WGEX sends no analytics and no crash reports. The tunnel is its main network use. The first connection of a tunnel you brought in through the setup guide is also [tested](#the-first-connection-self-test), which contacts `captive.apple.com`. A signed Mac release checks for updates (see [Updates on the Mac](#updates-on-the-mac)), and you can turn that off.
 - **It reads standard WireGuard `.conf` files.** Settings that standard WireGuard does not have are reported, not guessed.
 - **It is English only.**
 
@@ -88,7 +88,19 @@ There is no public release yet. You install a build you made yourself; the [buil
 
 ### First launch
 
-The first time you save a tunnel, iOS shows **iOS will ask to add a VPN**. Saving your first tunnel makes iOS ask to add a VPN configuration for WGEX. Allow it with Face ID, Touch ID or your passcode. Choose **Continue**. Choose **Not Now** to stop; nothing is saved.
+The first time you open WGEX, a full-screen setup leads you through these steps:
+
+1. **Your connection. Your server.** It says that WGEX connects to your own WireGuard server, with no accounts, no provided servers and no analytics. Choose **Continue**.
+2. **Allow a VPN connection.** It explains that iOS asks to add a VPN configuration when you save your first tunnel. Nothing is saved yet.
+3. **Bring your WireGuard tunnels.** You can import tunnels you already have. Choose **Skip** if you have none, or want to add one later. Skipping is safe: nothing is saved, and you can add a tunnel at any time.
+4. **Turn off WireGuard** appears only if you imported a tunnel. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
+5. **Block traffic if the tunnel drops** also appears only if you imported a tunnel. The same section explains it.
+6. **Connect on demand** says where to set those rules. There is nothing to choose here.
+7. **Force all traffic is optional.** It is off, and you can leave it off. Choose **Finish setup**.
+
+If you skipped the import, setup has five steps: **Connect on demand** is step 4 and **Force all traffic is optional** is step 5.
+
+When you save your first tunnel, iOS asks to add a VPN configuration for WGEX. Allow it with Face ID, Touch ID or your passcode. If you add that tunnel after setup, WGEX first shows **iOS will ask to add a VPN**. Choose **Continue**. Choose **Not Now** to stop; nothing is saved.
 
 You can remove the configuration later in Settings > VPN.
 
@@ -272,6 +284,8 @@ On iPhone and iPad it shows three rows:
 2. **DNS lookup through the tunnel.**
 3. **Secure web request through the tunnel.** This is a small HTTPS request to `captive.apple.com`, the host your device already uses to detect sign-in pages.
 
+The Mac makes the same checks. A step that fails is tried again every five seconds. If a tunnel that carries all IPv4 traffic has no DNS server that can be reached through it, the Mac looks up `captive.apple.com` outside the tunnel, and the iPhone and iPad leave the lookup to the system. The web request itself goes through the tunnel.
+
 A step can be skipped, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**.
 
 If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app.
@@ -321,6 +335,8 @@ The **Protection** page lists these on the Mac:
 - During a sign-in window, traffic is unprotected.
 - IPv4 outside split routes and a tunnel's exclusions go direct.
 - Before the disk is unlocked at start-up, WGEX is not running.
+
+The page does not list every gap. For example, if you log out with Lockdown off, traffic is no longer protected.
 
 The fuller list is in [protection semantics](protection-semantics.md).
 
@@ -372,7 +388,7 @@ Hook lines are `PreUp`, `PostUp`, `PreDown` and `PostDown`. They are commands. A
 - On iPhone and iPad they are never run. WGEX says "WGEX never runs them."
 - On the Mac the review shows **Hook commands**. You can choose **Convert**, which replaces lines that only set DNS or routes with WGEX's own settings. Other lines stay off. Or you can choose **Run anyway**.
 
-**Run anyway** means WGEX runs the text as root with `/bin/sh` when the tunnel connects and disconnects. WGEX asks for your administrator password when you save. You approve that exact text. If the text changes, hooks turn off and WGEX asks again. WGEX refuses to run a hook that names a file, or a folder holding it, that root does not own or that other users can write to.
+**Run anyway** means WGEX runs the text as root with `/bin/sh` when the tunnel connects and disconnects. WGEX asks for your administrator password when you save. You approve that exact text. If the text changes, hooks turn off and WGEX asks again. WGEX refuses to run a hook when a full path written in its text (one that starts with `/`), or a folder above it, is not owned by root or can be written to by others. It does not check paths built with `~`, variables or wildcards. Approve such a hook only if you know what it runs.
 
 Choose **Keep hooks off** to cancel a request, or **Turn hooks off** to withdraw it later. Only choose **Run anyway** for text you have read and trust.
 
@@ -389,11 +405,11 @@ Anyone who has a file or QR code with keys can use that tunnel. Delete exported 
 
 ## Updates on the Mac
 
-The Mac download can check for updates. In **General**, **Check for updates automatically** is on by default. Turn it off to stop the checks. **Check for Updates…** in the menu checks once when you ask.
+A signed Mac release with an update feed checks for updates. None has been published yet. In **General**, **Check for updates automatically** is on by default. Turn it off to stop the checks. **Check for Updates…** in the menu checks once when you ask.
 
 - WGEX downloads an update in the background. It installs it only while no tunnel is running, or when you choose. While one waits, the menu item reads **Install Update and Restart…**.
 - A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
-- Only the update server is contacted. No profile of your Mac is sent.
+- WGEX asks the update server for the list of releases and downloads them from GitHub. No profile of your Mac is sent.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.
 
 iPhone and iPad update the way you installed them.
@@ -427,9 +443,9 @@ If an uninstall started from the command line did not finish, WGEX offers **Fini
 |---|---|
 | The background service is not approved yet. | Choose **Open Login Items Settings…** and turn on WGEX. |
 | The background service is not installed. / macOS cannot find the background service. Move WGEX to Applications. | Move WGEX to the Applications folder, open it and choose **Register Again**. |
-| Background service is not answering | Choose **Open Background Service**, then **Register Again**. |
+| Background service is not answering | Choose **Open Background Service**, then **Register Again**. If you have no internet, see [My Mac has no internet](#my-mac-has-no-internet). |
 | The background service is older than this app. | Choose **Update Service…** in the menu bar menu or at the top of the window. |
-| Traffic blocked | The tunnel is down with the kill switch on. Choose **Activate** again. On hotel Wi-Fi, use **Sign In to This Network…**. |
+| Traffic blocked | The tunnel is down with the kill switch or Lockdown on. To get the internet back without the tunnel, choose **Deactivate**; with Lockdown on, turn that off too. To try the tunnel again, choose **Activate**. On hotel Wi-Fi, use **Sign In to This Network…**. On a Mac, see [My Mac has no internet](#my-mac-has-no-internet). |
 | Names do not resolve while a tunnel is connecting, reconnecting or failed (Mac) | By design, even with the kill switch off, other apps cannot look up names while a tunnel that should be up is not connected. Wait for it to connect, choose **Deactivate**, or on hotel Wi-Fi choose **Sign In to This Network…**. The Protection page says this too. |
 | Another VPN is active (Mac) | Another VPN, or the official WireGuard app, seems to be connected, so WGEX did not connect. Turn the other VPN off first, then activate again. `wgex up` reports it as `anotherVPNActive`. |
 | Connected, peer not responding | Check that the server is up and your network works. |
@@ -446,6 +462,19 @@ If an uninstall started from the command line did not finish, WGEX offers **Fini
 | Tunnel was not deleted | Another tunnel is active, or traffic is blocked. Deactivate it first. |
 
 If none of these fit, export diagnostics and report the problem.
+
+### My Mac has no internet
+
+The kill switch and Lockdown block traffic on purpose, and the block stays if the background service stops. Closing or quitting WGEX does not lift it. Try these steps in order, and stop when the internet is back. Your traffic is then not protected.
+
+1. **Deactivate the tunnel.** Choose **Deactivate** on the tunnel's page, or choose the ticked tunnel in the menu bar menu. If the button reads **Disable on-demand and deactivate**, choose that. If it reads **Cancel**, choose that.
+2. **Turn Lockdown off.** Open the **Protection** page and turn off **Lockdown**. You are asked for an administrator's approval. Lockdown can be on because a tunnel has **Always-on lockdown**, and deactivating that tunnel does not release it.
+3. **Register the service again.** If the background service is not answering, open **Background Service** and choose **Register Again**. When the service is running, repeat steps 1 and 2.
+4. **Restart the Mac.** Do this if the service still does not answer. The block does not outlast a restart by itself: WGEX's firewall rules are not there until its service has started and loads them again.
+
+After a restart the service can block again if Lockdown is on, or if a tunnel connects **At start-up** or on demand and cannot reach its server. Repeat steps 1 and 2 once the service is running.
+
+You need this section when you are offline, so consider saving a copy of this page.
 
 ## The command line
 

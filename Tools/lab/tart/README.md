@@ -43,8 +43,8 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    `older-than-install`. A daemon that started before the install is the
    previous build (a reused guest keeps it running since boot, with the right
    label and path): it is restarted with `launchctl kickstart -k` and judged
-   again; the plist's `ThrottleInterval` is 60 s, so launchd may take up to a
-   minute to start the new process, and bootstrap waits for it.
+   again; the plist's `ThrottleInterval` is 10 s, so launchd may take about ten
+   seconds to start the new process, and bootstrap waits for it.
    If the new build still does not run, the usual cause on a reused guest is the
    daemon's build floor: it refuses a bundle older than the highest build it
    ever admitted (`FloorError`, `downgradeDetected`, state file `min-build`).
@@ -148,9 +148,9 @@ a blank figure.
   the title back; a title that is still not the requested name is a failed trial
   (`FAIL the selected tunnel is "...", not NAME; no trial was run`), never a
   measurement of another tunnel. Before each restart the trial waits until the
-  daemon is older than 62 s: the plist has `ThrottleInterval 60`, so launchd delays
-  a respawn that follows a start by under a minute, and an earlier restart would
-  measure the throttle, not the product. The app needs the console session logged
+  daemon is older than 62 s. The plist has `ThrottleInterval 10`, so launchd delays
+  a respawn that follows a start by under ten seconds, and an earlier restart would
+  measure the throttle, not the product; the script's longer wait is more than enough. The app needs the console session logged
   in with the TCC rows from `gui seed-tcc`.
 - `just lab check killswitch --profile P --expect on|off --out DIR` reads the saved kill
   switch from the profile document in the guest (no literal) and writes
@@ -290,10 +290,10 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 | Traffic and DNS | `just lab traffic run --profile split\|full\|nodns\|nodns-split\|failstart --out $OUT` (one run per profile; `just lab traffic plan` lists the steps) | every line `name: ok`, `ok: evidence in .../traffic-P.txt`, `note ipv6: UNVERIFIED` | peer, relay, the variant imported as `wgex-lab-<variant>` | 9 |
 | Exclusions life cycle | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m08/m08-rows.py EXCL-REPLACE-SWITCH --report-root $OUT` | `$OUT/EXCL-REPLACE-SWITCH/verdict.json`: `result: passed`, `liveAcceptance: true`, `switch:protected` met | SSH, Grant, peer with the second client, relay, the `full4` profile saved | 11 |
 | Export and restore | `WGEX_LAB_VM=macos26-wgex WGEX_LAB_USER=admin python3 -I -B Tools/lab/m07/m07-rows.py M07-EXPORT-RESTORE --report-root $OUT` | `result: passed`; `archiveEntries archiveKeys archiveNames tunnelsRemoved restoredAll restoredCount restoredConnects peerHandshake keysNotInLogs` met | SSH, Grant, peer, relay, Console | 13 |
-| On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok` (see WORKER-NOTES); `OD-SIGNIN-EXTEND` always fails `cannot be made` (no product seam) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
+| On-demand rows | `just lab ondemand run ROW --out $OUT` for ROW in `OD-SLOW-STOP-START OD-DUP-EVENTS OD-OFFLINE-BOOT OD-SIGNIN-LINKLOSS OD-MANUAL-STOP-CYCLE` | each row's named checks `ok`; `OD-SIGNIN-EXTEND` always fails `cannot be made` (no product seam) | the profile's Ethernet rule saved once (`just lab verdict ONDEMAND-ETH`); `OD-MANUAL-STOP-CYCLE`: a Lab daemon with the power injection; `OD-SIGNIN-LINKLOSS`: relay | 10 |
 | Pending list | `just lab ondemand pending` | every row that cannot run unattended, with its reason | | 10 |
 | Killed save | `just lab lifecycle midsave edit\|create\|draft --out $OUT/mid-KIND` | per relaunch `revisionComplete pendingRepair noKeyMaterialInJournal keysLoad` ok; then `daemonAcceptsTunnel labProfileConnects handshake pskConnects pskHandshake` ok | SSH, Grant, service running, `wgex-lab-default` and `wgex-lab-psk` saved | 2 |
-| Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` (order in WORKER-NOTES) | per phase the checks named in WORKER-NOTES; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall | 6 |
+| Removal and reinstall | `just lab lifecycle removal setup\|import\|remove click\|ax\|purge\|cancel\|interrupt keep\|purge\|reboot\|reinstall keep\|purge [--app APP [--newer]] [--continue] --out $OUT/DIR` | every check of the phase `ok`; exit 3 `NEEDS-OWNER` where only the owner can go on | SSH, Grant (`deny` and the real dialog: no Grant, owner at the dialog), the owner's Login Items approval after a reinstall | 6 |
 | Upgrade matrix | `bash Tools/lab/update/build.sh` once, then `just lab lifecycle upgrade downgrade\|old-app-new-service\|new-app-old-service\|killed-handoff\|pending-approval\|decline-retry --out $OUT/DIR` | `unchanged@end registrations connects handshake` ok plus the scenario's checks (`downgradeRefused` needs the daemon's refusal line) | SSH, Grant (`decline-retry`: none), a second bundle, the owner for `pending-approval` and `decline-retry` | 7 |
 | Update row | `just lab verdict M5.3-07` | `PASS`, including `profilesAndKeysUnchanged oneBackgroundItem handshakeAfterHandoff` | SSH, Grant, a second bundle | 7 |
 | Diagnostics | `just lab diag run --case complete\|restart\|ring-wrap\|section-oversize\|low-space\|readonly\|denied\|cancelled\|save-log --out $OUT` (`just lab diag cases` lists them) | `ok: evidence in ...`; `section-oversize` shows `pf-labelled-too-large` and `section-fixed-note` ok; `redaction-setup` always fails `cannot be made` | Console, the lab profiles imported (`wgex-lab-default`, `wgex-lab-wrong-key`) | 14 |
@@ -663,9 +663,9 @@ shfmt -i 2 -ci -d Tools/lab/tart
 Owner integration note: add `bash Tools/lab/tart/tests/run.sh` as an extra suite
 when wiring central self-tests. No dependency has been added.
 
-## M1-10 runner updates
+## Runner updates
 
-`just lab verdict ROW --dry-run` writes only beneath build_root()/lab-verdict-replay by default; source-tree replay output is refused. Live runs require the M1-09 sidebar identifiers. The full row catalogue and controls are in Tests/Reports/M1/M1-10/README.md.
+`just lab verdict ROW --dry-run` writes only beneath build_root()/lab-verdict-replay by default; source-tree replay output is refused. Live runs require the M1-09 sidebar identifiers. The row catalogue is in `Tools/lab/rows.json`.
 
 The verdict driver restores ready, builds/installs the current Lab app, quits any old app process, performs guarded guest chown/signature verification and daemon kickstart, and reopens the app. `--no-install` skips build/install/refresh only when the orchestrator explicitly asserts that the restored snapshot already has the current secure Lab build. The verdict records that assertion and the individual install steps. `WGEX_LAB_SNAPSHOT` selects a named snapshot instead of ready; it does not imply current binaries.
 

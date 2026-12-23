@@ -193,7 +193,7 @@ public struct PeerStatistics: Codable, Sendable, Hashable {
 
 The engine's `wgex_public_stats_json` filters secrets; the Swift decoder rejects any `private_key`/`preshared_key` key as a second guard.
 
-### Seam protocols (defined in phase 0, P0-16)
+### Seam protocols (defined in phase 0)
 
 ```swift
 public protocol TunnelBackend: Sendable {
@@ -269,9 +269,9 @@ On failure between 2 and 7: undo in reverse order only what this generation inst
 
 **Reconciliation at daemon start**: first action is to replace any persisted `connected` policy with `error` (no tun pass; a utun name may have been reused by another product); then inspect reality (routes with `RTF_PROTO2` and journalled identity, DNS key, pf references via `pfctl -s References`, utun existence by journalled `if_index` plus creation identity), remove only what is ours, close an expired captive window, then apply lockdown and intended-up/start-before-login intents (secrets from the daemon store; if absent, `failed(needsSecrets: true)` blocking and a notification "Open WGEX to reconnect").
 
-**Status publication (as built, 26 October 2026; revision 3 target in M1-03).** The controller publishes `TunnelStatus` on every phase or protection edge and, since 26 October, republishes the current status from the 5 s tick while idle so the client's staleness clock (10 s) is not tripped at rest. Gaps the audit recorded: the heartbeat is skipped while an operation is in flight or while secure install is pending; `TunnelStatus` carries neither a daemon sequence number nor the active profile ID, so the client stamps receipt time as measurement time and guesses the active tunnel from its selection. Revision 3 target: a daemon-side monotonic `sequence`, `activeProfileID` and `measuredAt` on every status; a heartbeat timer in the dispatcher independent of operations; the client treats a missed heartbeat as `unknown(.notReporting(since:))` while XPC is still connected and as `stale` after invalidation.
+**Status publication.** The controller publishes `TunnelStatus` on every phase or protection edge. Every status carries a daemon-side monotonic `sequence` and `measuredAt`, and the `activeProfileID` when there is one. A timer in the dispatcher, independent of operations and of secure install, reports the current status every 5 s to subscribed clients, so the client's staleness clock (10 s) is not tripped at rest. When reports stop, the client shows an unknown status with the time of the last report.
 
-**Startup failure (as built).** `reconcileAtStartup()` runs before the listener exists; any error exits 78 and launchd (`KeepAlive.SuccessfulExit=false`) respawns the daemon, each attempt re-enabling pf. The plist's `ThrottleInterval` is 10 s (launchd's default), so a crash is back within about ten seconds. A refusal on purpose (build floor, unusable state directory, unexpected arguments) cannot be cured by a restart: the daemon logs one line, waits 60 s and then exits with the same status, so it respawns about once a minute and does not flood the log. Revision 3 target (M1-02): bounded retries with a degraded, listener-up "blocked, needs repair" mode so the app can show the reason and the admin can repair; a pf enable reference is journalled as *attempted* before `-E` so a crash between `-E` and the parse can be reconciled from `-s References`.
+**Startup failure.** The daemon starts its listener before it reconciles. While startup is under way or has failed, it answers with `recovering` to requests it cannot serve yet, keeps the traffic blocked if there is something to protect, and tries again after 5, 15 and then every 60 s, or at once when the underlay changes. The plist's `ThrottleInterval` is 10 s (launchd's default), so a crash is back within about ten seconds (`KeepAlive.SuccessfulExit=false`). A refusal on purpose (build floor, unusable state directory, unexpected arguments) cannot be cured by a restart: the daemon logs one line, waits 60 s and then exits with an error status, so it respawns about once a minute and does not flood the log. A pf enable reference is journalled as *attempted* before `pfctl -E` runs, so a crash before its token is stored can be reconciled from `-s References`.
 
 ### 4.3 NE `ProviderController` (extension actor)
 
@@ -287,40 +287,19 @@ Transport: `NSXPCConnection` to Mach service `BuildIdentifiers.daemonService` (=
     func start(_ envelope: Data, secrets: Data, reply: @escaping (Data) -> Void)              // secrets in the wire layout below, never inside the envelope
     func setStartBeforeLogin(_ envelope: Data, secrets: Data, reply: @escaping (Data) -> Void)
     func subscribe(_ envelope: Data, reply: @escaping (Data) -> Void)                        // replies once with an ack; events arrive on the client's exported object
+    func armOnDemand(_ envelope: Data, secrets: Data, reply: @escaping (Data) -> Void)
 }
 @objc public protocol WGEXClientEventsXPC {
-    func event(_ data: Data)                                                                 // daemon → client via remoteObjectProxyWithErrorHandler; subscriber dropped after 32 undelivered events
+    func event(_ data: Data)                                                                 // daemon → client via remoteObjectProxyWithErrorHandler; after 32 undelivered events the subscriber gets `subscriptionLost`
     func provideSecrets(_ request: Data, reply: @escaping (Data) -> Void)                    // daemon → app: used only when the CLI asks to start a profile whose secrets are not in the daemon store
 }
 ```
 
-Envelope encoding: `PropertyListEncoder` (binary), never JSON. `Envelope { protocolVersion: 7, requestID: UUID, authorization: Data? /* AuthorizationExternalForm */, body: Request }`; the version is exact-match (a mismatch is rejected before decoding the body).
+Envelope encoding: `PropertyListEncoder` (binary), never JSON. The version is exact-match: an envelope of another version is refused. The messages are defined in code, and the code is the reference:
 
-```swift
-public enum Request: Codable, Sendable {
-    case hello(clientVersion: String, clientBuild: Int)
-    case installProfile(DaemonProfile)                                  // idempotent by (id, revision); owner uid recorded from the connection
-    case removeProfile(UUID, purgeSecrets: Bool)
-    case startIntent(profileID: UUID, transport: TransportID?, hasSecrets: Bool)   // carried by the `start` method; reply contains the daemon-allocated Generation
-    case stop(profileID: UUID, reason: StopReason)
-    case stopCurrent(reason: StopReason)                                // whatever is intended-up for the caller; no profile ID needed
-    case selectTransport(profileID: UUID, transport: TransportID?)      // nil = automatic
-    case setGlobalSettings(MacGlobalSettings)
-    case openCaptiveWindow(seconds: Int), extendCaptiveWindow(seconds: Int), closeCaptiveWindow
-    case subscribeEvents(includeLogs: Bool)                             // carried by the `subscribe` method
-    case secureInstallStatus                                             // any verified client
-    case performSecureInstall                                            // admin right; see §7.9
-    case setStartBeforeLoginIntent(profileID: UUID, enabled: Bool)      // carried by the `setStartBeforeLogin` method when enabling
-    case status, statistics
-    case logs(since: Date?, limit: Int)
-    case diagnostics(DiagnosticsRequest)
-    case prepareForUpdate                                                // exits after reply; accepted only from a client whose build is newer
-    case uninstall(purgeState: Bool)
-}
-public enum Reply: Codable, Sendable { case hello(HelloReply), ok, started(Generation), status(TunnelStatus), statistics(TunnelStatistics), logs([RedactedLogLine]), diagnostics(DiagnosticsBundle), secureInstall(SecureInstallState), error(DaemonError) }
-public enum Event: Codable, Sendable { case status(TunnelStatus), statistics(TunnelStatistics), log(RedactedLogLine), needsSecrets(profileID: UUID) }
-public struct DaemonProfile: Codable, Sendable { public var profile: TunnelProfile /* secrets refs .daemonStore only */; public var revision: UInt64 }
-```
+- `Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/Envelope.swift`: the envelope, the current protocol version and what each version added.
+- `Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/Request.swift`: every request, with its meaning and limits. Besides starting, stopping and reading, this includes compare-and-swap profile installs, the cutover trial, on-demand arming, hook consent and the quiesce that precedes an unregister.
+- `Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/Reply.swift` and `Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/Event.swift`: replies and pushed events.
 
 **Secrets wire layout** (`Data` argument): `u8 version=1 | 32 B private key | u16 count | count × (32 B peer public key | 32 B PSK) | u16 carrierCount | carrierCount × (16 B transport id | u16 len | bytes)`. The client writes it into an `UnsafeMutableRawBufferPointer`, wipes it with `memset_s` after the call returns; the daemon parses into `SecretBytes` and wipes its copy. The envelope carries only `hasSecrets`.
 
@@ -330,25 +309,24 @@ public struct DaemonProfile: Codable, Sendable { public var profile: TunnelProfi
 - Debug: `anchor apple generic and certificate leaf[subject.OU] = "<team id>" and (identifier …)` with the `.dev` base; Debug and Release use different Mach service names (`.dev.daemon` versus `.daemon`) so they can never talk to each other.
 - A unit test creates every string with `SecRequirementCreateWithString` (a malformed string is an uncatchable exception at runtime) and asserts the Debug constants contain `.dev` and the Release ones do not. The macOS 26 Swift XPC overlay was evaluated and rejected: `XPCReceivedMessage` exposes no peer uid or audit session.
 
-**Authorisation table** (daemon-side; uid and audit session from the connection, never from the body):
+**Authorisation table** (daemon-side; uid and audit session from the connection, never from the body). The table is data in `Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Authorisation/AuthorisationTable.swift`, one rule per kind of request, and a request without a rule is denied. The rules are described in `AuthorisationRule.swift` beside it. Review these with the most care:
 
-| Request | Rule |
-|---|---|
-| `installProfile`, `removeProfile`, `status`, `statistics`, `logs`, `diagnostics` | Owner uid only; cross-uid requests are rejected (no `manage-any` right in v1); logs and diagnostics are filtered to the caller's profiles plus redacted global events |
-| `start`, `selectTransport`, `openCaptiveWindow` | Owner uid **and** console user (`SCDynamicStoreCopyConsoleUser` matches the connection's audit session), or root |
-| `stop` | Owner uid |
-| `setGlobalSettings` (lockdown off, allowLAN on, captive seconds), `prepareForUpdate`, `uninstall` | Admin right `com.magrathean.WGEXApp.manage-protection` (class `rule` delegating to `authenticate-admin-nonshared`: admin, not shared, 30 s; M01-T02) obtained by the client with `AuthorizationCopyRights` and verified in the daemon from the external form; `prepareForUpdate` additionally requires `clientBuild > daemonBuild` |
-| `setGlobalSettings` (lockdown on, allowLAN off) | Owner uid and console user (tightening needs no admin) |
+- **Hook consent** (`setHooksConsent` with a hash) lets hook text run as root. It needs the profile's owner and the admin right. The owner alone can withdraw it.
+- **Loosening the global settings** (Lockdown off, allow LAN on, another sign-in window length), **`performSecureInstall`**, **`prepareForUpdate`** and **`uninstall`** need the admin right; `prepareForUpdate` also needs a client build newer than the daemon's. Tightening needs the owner at the console.
+- **Starting a tunnel**, a cutover trial, on-demand arming, start before login and opening the sign-in window need the owner at the console, or root.
+- A profile and its status, logs and diagnostics are open to their owner only; there is no cross-uid right.
 
-Limits: envelope ≤ 256 KiB (as built; the 1 MiB figure of revision 2 was never needed), one in-flight `start`/`stop` per profile, 16 subscriptions per uid, 64 requests per second per connection, 32 queued events per subscriber (overflow drops the subscription; revision 3 adds a `subscriptionLost` event so the client resubscribes, M1-03). Install revisions: as built the client allocates `max(previous + 1, wall-clock ms)`; revision 3 moves allocation into the daemon (reply carries the accepted revision, compare-and-swap on install) because a clock step or two concurrent clients can wedge a profile behind `staleRevision` (M1-04).
+The admin right is `com.magrathean.WGEXApp.manage-protection` (class `rule` delegating to `authenticate-admin-nonshared`: admin, not shared, 30 s). The client obtains it with `AuthorizationCopyRights`, and the daemon verifies it from the external form.
 
-**Anti-rollback.** The daemon keeps `/Library/Application Support/WGEX/min-build` (root-owned) with the highest build it has run; a daemon whose build is lower exits with a logged reason and the app shows "downgrade detected". `hello` from a client with `clientBuild < minClientBuild` (compiled into the daemon) is rejected. Explicit downgrade: `wgex downgrade --allow` with the admin right lowers the floor.
+Limits: envelope ≤ 256 KiB, one in-flight `start`/`stop` per profile, 16 subscriptions per uid, 64 requests per second per connection, 32 queued events per subscriber (an overflow delivers a `subscriptionLost` event, and the client subscribes again and reads the status). Install revisions belong to the daemon: `installProfileCAS` names the revision the client expects, and the reply carries the accepted revision or a conflict with the current one.
+
+**Anti-rollback.** The daemon keeps `/Library/Application Support/WGEX/min-build` (root-owned) with the highest build it has run; a daemon whose build is lower exits with a logged reason and the app shows "downgrade detected". `hello` from a client with `clientBuild < minClientBuild` (compiled into the daemon) is rejected. No command lowers the floor: to recover, install a build at least as new as the highest one that has run.
 
 ### 5.1 On-demand (ADR-030, protocol 8)
 
-On macOS the daemon evaluates on-demand rules (ADR-030 section 1); nothing in the system does it for a launch daemon (ADR-003), and the app never connects or disconnects for a rule. `OnDemandCompiler` (WGEXPolicy) compiles a profile's policy to ordered rules, a pure `OnDemandEvaluator` maps rules plus network context to connect, disconnect or hold, and `OnDemandCoordinator` (WGEXDaemonCore) runs it on path changes and drives `TunnelController`. The SSID cannot be read by a launch daemon, so the app, which can hold Location authorisation, relays it: the daemon asks with `Event.wifiNetworkRequested` and the app answers with `Request.reportWiFiNetwork` (new policy `consoleUserApp`). Without SSID access an exclude list skips its disconnect rule, so the tunnel connects, and an include list holds the current state (ADR-030 section 4). Protocol 7 moves to 8 with `armOnDemand`, `disarmOnDemand` and `reportWiFiNetwork`; the implementation uses the admission fences, epoch and durable selection described in the ADR-030 structural addendum.
+On macOS the daemon evaluates on-demand rules (ADR-030 section 1); nothing in the system does it for a launch daemon (ADR-003), and the app never connects or disconnects for a rule. `OnDemandCompiler` (WGEXPolicy) compiles a profile's policy to ordered rules, a pure `OnDemandEvaluator` maps rules plus network context to connect, disconnect or hold, and `OnDemandCoordinator` (WGEXDaemonCore) runs it on path changes and drives `TunnelController`. The SSID cannot be read by a launch daemon, so the app, which can hold Location authorisation, relays it: the daemon asks with `Event.wifiNetworkRequested` and the app answers with `Request.reportWiFiNetwork` (new policy `consoleUserApp`). Without SSID access an exclude list skips its disconnect rule, so the tunnel connects, and an include list holds the current state (ADR-030 section 4). Protocol 8 added `armOnDemand`, `disarmOnDemand` and `reportWiFiNetwork`; the implementation uses the admission fences, epoch and durable selection described in the ADR-030 structural addendum.
 
-Protocol 8 moves to 9 with `runSelfTest` (first-connect self-test, docs/design/migration.md section 4): the daemon probes the armed cutover trial's tunnel, bound to the trial id and the started generation, and a failed test ends only that trial through the normal rollback. Pairing stays exact-match.
+Protocol 9 added `runSelfTest` (first-connect self-test, docs/design/migration.md section 4): the daemon probes the armed cutover trial's tunnel, bound to the trial id and the started generation, and a failed test ends only that trial through the normal rollback. Version 10 added hook consent and version 11 the `appTooOld` error; `Envelope.swift` has the current list. The app and the daemon must always speak the same version.
 
 ## 6. Go engine and bridge (`Engine/go`)
 
@@ -356,7 +334,7 @@ Protocol 8 moves to 9 with `runSelfTest` (first-connect self-test, docs/design/m
 
 ```
 Engine/go/
-  go.mod                      module github.com/magrathean-uk/wgex/engine; go 1.27; toolchain go1.27.3; vendored deps committed
+  go.mod                      module github.com/magrathean-uk/wgex/engine; go 1.27; toolchain go1.27.5; vendored deps committed
   bridge/                     package main (required by -buildmode=c-archive); //export wgex_*; wgex.h (module CWGEXEngine)
   engine/                     package engine: Engine (device, tun, SwitchBind, stats, events), memgov
   engine/stats.go             public stats from device.IpcGet, filtered → JSON
@@ -431,7 +409,7 @@ Rules: no function blocks on the network; callbacks run on Go threads (unknown e
 
 ### 6.3 Memory governor
 
-Constrained profile (extensions): `device.QueueOutboundSize = 256`, `QueueInboundSize = 256`, `QueueHandshakeSize = 256`, `PreallocatedBuffersPerPool = 256` (vars under the `ios` tag), `debug.SetMemoryLimit(24 MiB)`, `debug.SetGCPercent(50)`, `FreeOSMemory` on the Swift memory-pressure source. Numbers are tuned by P1-13/P1-15 measurements.
+Constrained profile (extensions): `device.QueueOutboundSize = 256`, `QueueInboundSize = 256`, `QueueHandshakeSize = 256`, `PreallocatedBuffersPerPool = 256` (vars under the `ios` tag), `debug.SetMemoryLimit(24 MiB)`, `debug.SetGCPercent(50)`, `FreeOSMemory` on the Swift memory-pressure source. Numbers are tuned by measurement.
 
 ### 6.4 Swift `EngineActor`
 
@@ -451,7 +429,7 @@ public actor EngineActor: EngineControlling {
 }
 ```
 
-`UAPIDocument` (owned by `WGEXCore`, P2-05) is a `~Copyable` byte buffer produced by `UAPIEncoder` (`replace_peers=true` for full documents, hex keys, literal endpoints) and wiped after the call. The daemon and providers link `WGEXEngine`; everything else talks to `EngineControlling` so `FakeEngine` can stand in.
+`UAPIDocument` (owned by `WGEXCore`) is a `~Copyable` byte buffer produced by `UAPIEncoder` (`replace_peers=true` for full documents, hex keys, literal endpoints) and wiped after the call. The daemon and providers link `WGEXEngine`; everything else talks to `EngineControlling` so `FakeEngine` can stand in.
 
 ## 7. macOS network ownership (`WGEXDaemonCore`)
 
@@ -462,7 +440,7 @@ Created by the engine (`tun_kind = 2`); the daemon reads the name back and the i
 `PF_ROUTE` socket, `RTM_ADD/RTM_DELETE/RTM_GET/RTM_CHANGE` with sequence numbers and reply parsing. Every WGEX route carries `RTF_PROTO2` as an ownership mark in addition to the journal; deletion requires a journal entry, `RTF_PROTO2` present, and the journalled interface identity. Full tunnel uses the `/1` pairs (`0.0.0.0/1`, `128.0.0.0/1`, `::/1`, `8000::/1`); split tunnels use AllowedIPs routes. **There are no endpoint escape routes.** Loop prevention is `IP_BOUND_IF`/`IPV6_BOUND_IF` on every engine, carrier and resolver socket (Tailscale's model); a lab test proves WireGuard UDP never appears on the utun and that sends fail cleanly when the underlay is down. The underlay is read from `State:/Network/Global/IPv4` and `/IPv6` → `PrimaryInterface` (per family, with notifications), with `NWPathMonitor(prohibitedInterfaceTypes: [.other, .loopback])` as a secondary signal. The route monitor consumes `RTM_IFINFO/NEWADDR/DELADDR/ADD/DELETE` (filtered to non-self pid), debounced 300 ms, and re-adds missing `/1` routes, re-selects the underlay and rebinds (`bumpSockets(v4:v6:)`). MTU is recomputed on every underlay change: `min(profile override, underlay MTU − 80, 1420 when a carrier is active, 1500)` and applied live.
 
 ### 7.3 `DNSConfigurator`
-Daemon-owned `SCDynamicStore` session for the daemon's lifetime. Full tunnel: a single key `State:/Network/Service/<WGEX-UUID>/DNS` = `{ServerAddresses, SearchDomains, SupplementalMatchDomains: [""], SearchOrder: <value fixed by P4-04>}` created with `SCDynamicStoreAddTemporaryValue` (an empty supplemental match domain makes the entry a default resolver; this is Tailscale's shipping pattern). Split DNS: `SupplementalMatchDomains: [domains]`. No IPv4 entity, no `OverridePrimary`, no non-schema keys. Updates are `SCDynamicStoreRemoveValue` followed by `AddTemporaryValue` on the same session under the controller actor. Verification parses the resolver list obtained with the read-only external `/usr/sbin/scutil --dns` (the only external process besides `pfctl`): the WGEX servers must appear first for the empty domain. Fallback mode if P4-04 fails: journalled `Setup:/Network/Service/<id>/DNS` writes with conditional restoration (Mullvad's model). Non-tunnel DNS is additionally blocked by pf while protected.
+Daemon-owned `SCDynamicStore` session for the daemon's lifetime. Full tunnel: a single key `State:/Network/Service/<WGEX-UUID>/DNS` = `{ServerAddresses, SearchDomains, SupplementalMatchDomains: [""], SearchOrder: <value fixed by P4-04>}` created with `SCDynamicStoreAddTemporaryValue` (an empty supplemental match domain makes the entry a default resolver; this is Tailscale's shipping pattern). Split DNS: `SupplementalMatchDomains: [domains]`. No IPv4 entity, no `OverridePrimary`, no non-schema keys. Updates are `SCDynamicStoreRemoveValue` followed by `AddTemporaryValue` on the same session under the controller actor. Verification parses the resolver list obtained with the read-only external `/usr/sbin/scutil --dns` (besides `pfctl` and its enable gate in §7.4, the only other external process is `/bin/sh` for hooks with recorded consent, §7.11): the WGEX servers must appear first for the empty domain. Fallback mode if P4-04 fails: journalled `Setup:/Network/Service/<id>/DNS` writes with conditional restoration (Mullvad's model). Non-tunnel DNS is additionally blocked by pf while protected.
 
 ### 7.4 `PacketFilter`
 Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, argv array, cleared environment, 10 s deadline, both pipes drained). Binding rules:
@@ -471,10 +449,10 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Enable with a reference token (`pfctl -E`, token parsed from stderr and **journalled** before any rule load); release with `-X <token>` on `disconnected` without lockdown; reconciliation reads `pfctl -s References` and adopts or releases only journalled tokens; at most one WGEX token at a time.
 - Load with `pfctl -o none -a com.apple/wgex -f -` (rules on stdin; `-o none` because the default optimiser drops rules it considers subsets and reorders `quick` rules, so the read-back never matched); verify with `pfctl -a com.apple/wgex -sr` parsed against the model; dry-run with `-n` first.
 - pfctl output drifts between OS releases (RISK-27): macOS 26 prints `Token : N` for `-E` where 15 printed `Token: N`, and `-s References` is a table (PID, process, TOKEN, TIMESTAMP). Parsers accept both forms and keep a golden transcript per release.
-- Lab builds only (`WGEX_LAB_BUILD`): two stateful `pass` rules for TCP/22 from the vmnet host keep the lab's SSH alive through blocking phases (`PFContext.labEscapeHatch`). A blocking ruleset otherwise strands the guest. Production never sets it; every lab leak verdict records the exception; revision 3 compiles the field out of Release (M1-01).
-- **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (P4-06 verifies in the VM that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect.
+- Lab builds only (`WGEX_LAB_BUILD`): two stateful `pass` rules for TCP/22 from the vmnet host keep the lab's SSH alive through blocking phases (`PFContext.labEscapeHatch`). A blocking ruleset otherwise strands the guest. Production never sets it; every lab leak verdict records the exception.
+- **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (a VM check verifies that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect.
 - Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
-- Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor (P4-23) sends one datagram and checks the counter with `pfctl -a com.apple/wgex -vsr` at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
+- Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor sends one datagram and checks the counter with `pfctl -a com.apple/wgex -vsr` at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
 Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
 
@@ -500,7 +478,7 @@ pass quick on <ulay> from any to {169.254.0.0/16, 224.0.0.0/24, 255.255.255.255,
 block drop quick all
 ```
 
-`connecting` = the same without the `<tun>` passes; `error` = `connecting` without endpoint passes; `lockdown` = `error`; `disconnected` = anchor emptied (unless lockdown). Captive window (§7.7) adds `pass out quick on <ulay> proto tcp from any to any port {80 443} user <console uid>` and `pass out quick on <ulay> proto {udp tcp} to <dhcp-resolvers> port 53` and withdraws routes and DNS. `route-to` for Apple services bypassing routing is a version-gated addition decided by P4-18. Every policy has a golden file and a lab verdict.
+`connecting` = the same without the `<tun>` passes; `error` = `connecting` without endpoint passes; `lockdown` = `error`; `disconnected` = anchor emptied (unless lockdown). Captive window (§7.7) adds `pass out quick on <ulay> proto tcp from any to any port {80 443} user <console uid>` and `pass out quick on <ulay> proto {udp tcp} to <dhcp-resolvers> port 53` and withdraws routes and DNS. `route-to` for Apple services bypassing routing is a version-gated addition, not decided yet. Every policy has a golden file and a lab verdict.
 
 ### 7.5 `UnderlayResolver`
 Go package `resolver` exposed through the bridge (`wgex_resolve(host, ifindex_v4, ifindex_v6, resolvers_json) → json`), used by the daemon for endpoint and carrier bootstrap resolution under blocking policies and for all re-resolution. Queries go from root sockets bound to the underlay to the resolvers configd lists for the primary service; TCP fallback; results cached with TTL and persisted (last-known-good) in the journal. mDNSResponder is never relied upon while blocking.
@@ -512,7 +490,7 @@ IOKit sleep/wake per §4.3 wake rule plus route/DNS/pf re-verification; `SCDynam
 A journalled sub-state (`captiveWindow{expiresAtContinuous, expiresAtWall}`): removes the DNS key, withdraws the `/1`/AllowedIPs routes (engine stays up), loads the narrowed pass rules, starts a `mach_continuous_time` timer. One extension is allowed (`extendCaptiveWindow` never opens a window): the record keeps `wasExtended`, and the status carries it as the optional `captiveWindowExtended` (additive; no protocol version change). Close or expiry restores pf blocking first, then routes, DNS key and `connected`. Reconciliation (daemon restart, wake) closes an expired or undetermined window immediately. Known gap: the pass rules persist in the kernel while the daemon is dead.
 
 ### 7.8 `Journal`
-`/Library/Application Support/WGEX/journal.json`, atomic replace, schema-versioned. As built (`DaemonJournal.swift`): a write-ahead log of `(generation, DaemonStep, willApply | didApply | undo | didUndo)` entries (steps from `validateSecrets` through `commit`, the stop steps, and the reconciliation steps), plus per-generation `GenerationResources` (attempted steps, `TunnelIdentity{name, if_index, creationID}`, addresses, route flags, routes, DNS configuration and key), the pf token and policy, the captive window record (wall and continuous deadlines) and the persisted intents. Entries are capped at 4096 and the whole document is re-encoded on every mutation (about 270 KB with two fsyncs; revision 3 trims entries to the current and previous generation, M1-05). Reconciliation rules are in §4.2.
+`/Library/Application Support/WGEX/journal.json`, atomic replace, schema-versioned. As built (`DaemonJournal.swift`): a write-ahead log of `(generation, DaemonStep, willApply | didApply | undo | didUndo)` entries (steps from `validateSecrets` through `commit`, the stop steps, and the reconciliation steps), plus per-generation `GenerationResources` (attempted steps, `TunnelIdentity{name, if_index, creationID}`, addresses, route flags, routes, DNS configuration and key), the pf token and policy, the captive window record (wall and continuous deadlines) and the persisted intents. Every commit trims the entries to the current and previous generation and removes repeats. Most changes are appended to `journal.log` beside it; a new generation, a cutover change, an uninstall change, a clean shutdown or a log over 64 KiB writes a new `journal.json` checkpoint. Reconciliation rules are in §4.2.
 
 ### 7.9 Secure install and bundle integrity (ADR-025)
 After approval the daemon verifies the bundle's designated requirement, then performs the **secure install**: `chown -R root:wheel` and `chmod -R go-w` on `/Applications/WGEX.app`; it refuses privileged operations while any file in the bundle is writable by a non-root user, and the app shows "Secure install needed" with a one-click action. Sparkle is configured for root-owned installs (authorised installer). Bundle self-validation is an integrity check for accidents, not a security boundary.
@@ -526,6 +504,10 @@ The deployment floor is macOS 26.0 (ADR-002 amendment); iOS and tvOS remain 27.0
 | None identified by compilation | App, daemon, CLI and package targets | Existing API paths; no availability fallback introduced | No protection control weakened; runtime acceptance on 27 is pending (RISK-25) |
 
 The legacy `SecKeychainOpen` call remains isolated in the key-provider method under its deprecation annotation. It is not a 27-only API. macOS 26 runtime testing, including the pf and DNS matrix, runs in the Tahoe guest; the 27 matrix must be rerun before the owner cutover.
+
+### 7.11 Hooks
+
+`HookService` runs `PreUp`, `PostUp`, `PreDown` and `PostDown` text through `/bin/sh -c` as root, only for a profile whose consent record is intact and matches the profile's current hook text. The daemon keeps its own copy of the consented text. `HookPathSafety` refuses a command when a full path written in it, or a folder above it, is not owned by root or can be written by others; paths that the shell builds are not seen. See the [threat model](threat-model.md) for the limits.
 
 ## 8. Transport layer (phase 6, **not shipped**)
 
@@ -582,7 +564,7 @@ Before catch-all routes exist the controller resolves (UnderlayResolver) and ver
 
 - **`ProtocolConfigurationBuilder`** (app side, `WGEXNEClient`) builds the `NETunnelProviderProtocol`: `providerBundleIdentifier = BuildIdentifiers.tunnelExtension`, `passwordReference`, and on **`NEVPNProtocol`** the flags that the 27 SDK exposes only there: iOS `includeAllNetworks`, `excludeLocalNetworks`, `excludeCellularServices`, `excludeAPNs`, `excludeDeviceCommunication` (all set explicitly from `IOSProtection`, never left to defaults), tvOS `enforceRoutes = true`; then `saveToPreferences` and a tunnel restart when a flag changed (Mullvad pattern).
 - **`NESettingsGenerator`** (provider side) emits only `NEIPv4Settings`/`NEIPv6Settings` (addresses, included routes from AllowedIPs, no `/120` clamp), `NEDNSSettings` (`allowFailover = false`, `matchDomains` per policy), MTU (1280 default; 1420 cap with a carrier) and `tunnelRemoteAddress = "127.0.0.1"` (constant; the observed endpoint is shown from statistics, and endpoint changes never re-apply settings). v4-only profiles with `.blockOutside` get `NEIPv6Settings(addresses: ["fdf0:7765:7800::1"], networkPrefixLengths: [128])` with included route `::/0` so IPv6 is swallowed by the tunnel. tvOS `allowLAN` adds `excludedRoutes` for `10/8, 172.16/12, 192.168/16, 169.254/16, 224/4, fe80::/10, fc00::/7, ff00::/8` (hardware verification against `enforceRoutes` in P4-14a; if excluded routes lose, `enforceRoutes` defaults to off with on-demand only and the UI says so).
-- `NEManagerClient`: Firezone-pattern protocols; load before first save; actor-serialised; skip equivalent writes; reload and retry once after a failed save; never trust a mutated manager after failure. Conforms to `TunnelBackend` (P3-02b).
+- `NEManagerClient`: Firezone-pattern protocols; load before first save; actor-serialised; skip equivalent writes; reload and retry once after a failed save; never trust a mutated manager after failure. Conforms to `TunnelBackend`.
 - On-demand compiler (`WGEXPolicy`): exceptions before fallback, sorted SSIDs, `.any` on tvOS, disconnect rules for excluded SSIDs, `.cellular` only on iOS; on-demand is disarmed before a manual stop and re-armed on the next user start.
 - App ↔ provider: `ProviderMessage` (`status`, `statistics`, `subscribeStats(interval)`, `unsubscribeStats`, `reload(profileID)`, `setTransport`, `logs(since)`) and `ProviderReply`, ≤ 256 KiB.
 
@@ -625,7 +607,7 @@ Every message is `version 2 | kind | UInt32 length-prefixed fields` of exact siz
 
 Each invitation serves one HPKE context: an accepted encapsulation spends it and drops its private key, and any later failure rotates to a fresh session ID, key and QR under the same lifetime and attempt budget, so the old QR stops working. One connection runs at a time; a connection without an encapsulation within 15 seconds is closed and the pending QR stays valid. Attempts are counted when the TV reveals its SAS nonce (3 per session); stray, malformed, v1 or wrong-mode connections cost nothing and a third device cannot exhaust the budget without reaching the SAS. After the sealed profile leaves, the sender never resends: a lost or invalid receipt is reported as an unknown outcome, resolved by the TV's profile list or its overwrite prompt on the next attempt. No system URL scheme is registered; `wgex-pair://` text is accepted only from the in-app scanner. Version 1 has no code path; recorded v1 sessions (`Tests/Fixtures/pairing/v1/`) are rejection fixtures for the tests and the fuzz campaign.
 
-No shipping app offers a sender yet (the Mac action is removed; the iPhone sender follows the Apple TV backend work); the TV receiver adapter runs QR mode. The TV's fallback when pairing is impossible (client isolation, LAN blocked by the sender's kill switch, an older WGEX on either side) is **paste import** via the Continuity Keyboard (P5-31) or a confirmed configuration export through the standard import review; the sender checks LAN reachability first and explains blockers ("Allow LAN is off", "Force all traffic is blocking your local network"). Pairing carries each peer's preshared key, or its absence, byte for byte; per-link PSK provisioning is described in ADR-022.
+No shipping app offers a sender yet (the Mac action is removed; the iPhone sender follows the Apple TV backend work); the TV receiver adapter runs QR mode. The TV's fallback when pairing is impossible (client isolation, LAN blocked by the sender's kill switch, an older WGEX on either side) is **paste import** via the Continuity Keyboard or a confirmed configuration export through the standard import review; the sender checks LAN reachability first and explains blockers ("Allow LAN is off", "Force all traffic is blocking your local network"). Pairing carries each peer's preshared key, or its absence, byte for byte; per-link PSK provisioning is described in ADR-022.
 
 ## 12. CLI (`wgex`)
 
@@ -649,4 +631,4 @@ Sparkle 2.9.6 is linked in the Mac app and the install policy exists ([docs/upda
 2. New app `hello` → `protocolMismatch` or `versionMismatch`.
 3. App sends `prepareForUpdate` (admin right; client build newer); daemon exits cleanly, pf rules and token stay in the kernel.
 4. App `try await unregister()` (completion-based; "safe to re-register after the completion handler"), then `register()`, then polls `status` until `.enabled` (10 s timeout → UI state "Needs approval again" with the deep link).
-5. Launchd starts the new daemon on the next connection: reconciliation (§4.2) applies the blocking policy first, restarts the engine from the daemon store (intended-up secrets persist), re-verifies routes/DNS/pf. Target: under 3 s of blocked time and zero leaked markers (P7-04).
+5. Launchd starts the new daemon on the next connection: reconciliation (§4.2) applies the blocking policy first, restarts the engine from the daemon store (intended-up secrets persist), re-verifies routes/DNS/pf. Target: under 3 s of blocked time and zero leaked markers.
