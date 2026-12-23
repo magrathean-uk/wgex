@@ -245,6 +245,21 @@ grep -v '^### Sparkle$' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-sp
 expect_caught notices-missing-sparkle "$OUT/notices-no-sparkle.md" 'Swift package notices stale' \
   python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-sparkle.md"
 expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
+# The Go modules linked into the engine: an allowed licence, and the vendored version of every one of them.
+go_notices="$LINT_ROOT/THIRD_PARTY_NOTICES.md"
+go_modules="$LINT_ROOT/Engine/go/vendor/modules.txt"
+sed -E '/^\| .golang\.org\/x\/net. /s/v[0-9.]+/v0.0.0/' "$go_notices" >"$OUT/go-notices-version.md"
+for licence in GPL-3.0 Unknown; do
+  sed -E '/^\| .golang\.org\/x\/net. /s/BSD-3-Clause/'"$licence/" "$go_notices" >"$OUT/go-notices-$licence.md"
+  expect_caught "go-licence-$licence" "$OUT/go-notices-$licence.md" "golang.org/x/net: licence $licence is not on the allowlist" \
+    "$LG" --go-modules "$OUT/go-notices-$licence.md" "$go_modules"
+done
+expect_caught go-licence-version "$OUT/go-notices-version.md" 'golang.org/x/net v0.0.0 does not match' \
+  "$LG" --go-modules "$OUT/go-notices-version.md" "$go_modules"
+{ cat "$go_modules" && printf '# example.invalid/newdep v1.0.0\n## explicit\n'; } >"$OUT/go-modules-new.txt"
+expect_caught go-licence-unlisted "$OUT/go-modules-new.txt" 'example.invalid/newdep has no distributed notice' \
+  "$LG" --go-modules "$go_notices" "$OUT/go-modules-new.txt"
+expect_clean go-licence-pass "$go_notices" "$LG" --go-modules "$go_notices" "$go_modules"
 # Generator keeps the Wintun section: regeneration must match the committed notices.
 # GOROOT is unset in the caller's environment, as under the gate wrapper: notices.py derives it from the local go.
 env -u GOROOT python3 -I "$LINT_ROOT/Tools/lint/notices.py" --output "$OUT/notices-regen.md" >/dev/null 2>&1 || true

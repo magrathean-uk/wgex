@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Licence policy gate (ADR-001). Scans Vendor/, Packages/, Engine/go (not its
-# vendor/ module tree, which go-licenses covers via Tools/lint/notices.py) and
+# vendor/ module tree, whose linked modules are checked through their entries in
+# THIRD_PARTY_NOTICES.md, written by go-licenses via Tools/lint/notices.py) and
 # Tools/ for SPDX identifiers, licence headers and licence files.
 #   - Allowed: MIT, BSD-2-Clause, BSD-3-Clause, ISC, Apache-2.0, Zlib.
 #   - GPL, LGPL, AGPL, Elastic and SSPL fail anywhere, as does any other
@@ -10,6 +11,7 @@
 # Matched text is never printed; only file, line and rule are reported.
 # The gate and its self-test harness are excluded: they must name the forbidden licences.
 # Usage: check-licences.sh [dir|file ...]   (default: the repo tree)
+#        check-licences.sh --go-modules NOTICES MODULES_TXT   (only the linked Go modules)
 set -euo pipefail
 # shellcheck source=Tools/lint/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -63,6 +65,42 @@ check_file() {
   esac
 }
 
+# check_go_modules <notices file> <vendor/modules.txt>: every Go module linked into the engine is listed in the distributed
+# table at its vendored version, under an allowed licence. go-licenses names a licence it cannot identify "Unknown".
+check_go_modules() {
+  # shellcheck disable=SC2016 # Python program; the backticks are Markdown
+  python3 -I -c '
+import re, sys
+notices, modules, allowed = sys.argv[1], sys.argv[2], sys.argv[3].split()
+# Vendored but never linked into a shipped product; notices.py gives each a section of its own.
+undistributed = {"gvisor.dev/gvisor", "github.com/google/btree", "golang.org/x/time", "golang.zx2c4.com/wintun"}
+with open(notices, encoding="utf-8") as handle:
+    table = handle.read().partition("\n## Go modules (distributed)\n")[2].partition("\n##")[0]
+with open(modules, encoding="utf-8") as handle:
+    vendored = {words[1]: words[2] for words in map(str.split, handle) if len(words) >= 3 and words[0] == "#"}
+problems, listed = [], set()
+for name, version, licence in re.findall(r"^\| `([^`]+)` \| `([^`]+)` \| ([^|]*) \|", table, re.M):
+    if licence not in allowed:
+        problems.append(f"distributed Go module {name}: licence {licence} is not on the allowlist")
+    module = max((m for m in vendored if name == m or name.startswith(m + "/")), key=len, default=None)
+    if module is None or vendored[module] != version:
+        problems.append(f"distributed Go module {name} {version} does not match vendor/modules.txt; regenerate the notices")
+    listed.add(module)
+for module in sorted(set(vendored) - listed - undistributed):
+    problems.append(f"vendored Go module {module} has no distributed notice; regenerate the notices")
+if not listed:
+    problems.append("no distributed Go modules are listed in the notices")
+for problem in problems:
+    print("licence: " + problem, file=sys.stderr)
+sys.exit(1 if problems else 0)' "$1" "$2" "$ALLOWED"
+}
+
+if [[ "${1:-}" == --go-modules ]]; then
+  check_go_modules "${2:?--go-modules needs a notices file}" "${3:?--go-modules needs a modules.txt}" || exit 1
+  echo 'check-licences: ok (Go modules)'
+  exit 0
+fi
+
 if (($#)); then
   for arg in "$@"; do
     if [[ -d "$arg" ]]; then
@@ -100,6 +138,7 @@ if (($# == 0)); then
     fi
   done
   python3 -I "$LINT_ROOT/Tools/lint/notices.py" --check >&2 || found=1
+  check_go_modules "$LINT_ROOT/THIRD_PARTY_NOTICES.md" "$LINT_ROOT/Engine/go/vendor/modules.txt" || found=1
 fi
 
 if ((found)); then

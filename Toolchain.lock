@@ -16,7 +16,7 @@ version = "27.2"
 version = "6.4.2"
 
 [go]
-version = "go1.27.3"
+version = "go1.27.5"
 
 [xcodegen]
 version = "2.46.0"

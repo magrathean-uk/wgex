@@ -61,6 +61,12 @@ if [[ "$platform" == ios-store ]]; then
     echo "build: ios-store needs the owner's Apple developer team ID (ten letters and digits) as the third argument: just build ios-store release <TEAM_ID>. Nothing was built." >&2
     exit 2
   fi
+  # The compiled Keychain group carries WGEX_TEAM: signed for another team, the app could not store a key.
+  configured_team="$(xcconfig_value WGEX_TEAM "$configuration")"
+  if [[ "$store_team" != "$configured_team" ]]; then
+    echo "build: ios-store team $store_team is not the configured WGEX_TEAM; set WGEX_TEAM = $store_team in Config/Local.xcconfig. Nothing was built." >&2
+    exit 2
+  fi
 fi
 
 require_current_engine
@@ -127,9 +133,17 @@ archive_store() {
   echo "build: nothing was exported or uploaded. Validate and distribute the archive from Xcode (Window > Organizer)."
 }
 
-# The archived app and its tunnel must carry the restricted entitlements; an ad hoc archive carries none of them.
+# The archived app and its tunnel must carry the restricted entitlements (an ad hoc archive carries none of them), and their
+# Keychain and app groups must be the ones compiled in from the generated build identifiers.
 verify_store_entitlements() { # verify_store_entitlements <Applications directory>
-  local app="$1/WGEX.app" bundle entitlements key
+  local app="$1/WGEX.app" bundle entitlements key base team
+  local identifiers=Packages/WGEXCore/Sources/WGEXCore/Generated/BuildIdentifiers.generated.swift
+  base="$(sed -nE 's/^ *package static let bundleIDBase = "([^"]+)"$/\1/p' "$identifiers")"
+  team="$(sed -nE 's/^ *package static let team = "([^"]+)"$/\1/p' "$identifiers")"
+  if [[ -z "$base" || -z "$team" ]]; then
+    echo "build: FAIL cannot read the compiled identifiers from $identifiers" >&2
+    return 1
+  fi
   for bundle in "$app" "$app/PlugIns/WGEXTunnel.appex"; do
     entitlements="$(codesign -d --entitlements - --xml "$bundle" 2>/dev/null || true)"
     for key in com.apple.developer.networking.networkextension com.apple.security.application-groups keychain-access-groups; do
@@ -138,6 +152,14 @@ verify_store_entitlements() { # verify_store_entitlements <Applications director
         return 1
       fi
     done
+    if ! python3 -I -c 'import plistlib, sys
+entitlements = plistlib.loads(sys.stdin.buffer.read())
+sys.exit(not (sys.argv[1] in entitlements["keychain-access-groups"] and
+              sys.argv[2] in entitlements["com.apple.security.application-groups"]))' \
+      "$team.$base" "group.$base" <<<"$entitlements" 2>/dev/null; then
+      echo "build: FAIL ${bundle#"$1"/} is not signed for the compiled Keychain group $team.$base and app group group.$base" >&2
+      return 1
+    fi
   done
   echo "build: ok   archive carries the Network Extension, app group and keychain entitlements"
 }

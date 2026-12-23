@@ -47,16 +47,17 @@ fixture_make() {
 # with a green marker for HEAD; DIR.bin holds the stand-in tools; DIR.profiles holds the provisioning profile.
 fixture_build() {
   local dir="$1" bin="$1.bin"
-  mkdir -p "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
+  mkdir -p "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Packages/WGEXEngine/Binary" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
   : >"$dir.profiles/$FIXTURE_PROFILE.provisionprofile"
   printf 'Config/Local.xcconfig\n' >"$dir/.gitignore"
   printf 'import sys\nsys.exit(0)\n' >"$dir/Engine/scripts/source-digest.py"
+  printf '{"source_engine_dirty": false}\n' >"$dir/Packages/WGEXEngine/Binary/provenance.json"
   # Stand-ins for the repository's own build helpers: the real ones need Xcode. The constraint check fails on a marker word.
   printf 'import sys\nsys.exit(0)\n' >"$dir/Config/Scripts/verify-package-resolved.py"
   printf '#!/bin/bash\nexit 0\n' >"$dir/Config/Scripts/generate-build-identifiers.sh"
   printf 'import sys\nsys.exit(1 if b"NO-CONSTRAINT" in open(sys.argv[1], "rb").read() else 0)\n' >"$dir/Config/Scripts/check-launch-constraint.py"
   # shellcheck disable=SC2016
-  printf '#!/bin/bash\n[[ "${STUB_ENTITLEMENTS_FAIL-0}" == 1 ]] && exit 1\nexit 0\n' >"$dir/Tools/lint/check-entitlements.sh"
+  printf '#!/bin/bash\n[[ "${STUB_ENTITLEMENTS_FAIL-0}" == 1 || " $* " != *" --developer-id "* ]] && exit 1\nexit 0\n' >"$dir/Tools/lint/check-entitlements.sh"
   printf "  forbidden='WGEXLab|FakeTunnel|wgex_test_'\n" >"$dir/Engine/scripts/check-link.sh"
   printf 'project: fixture\n' >"$dir/project.yml"
   cat >"$dir/Config/Base.xcconfig" <<'XC'

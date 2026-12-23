@@ -202,18 +202,6 @@ testpeer *args:
 release target *args:
     @exec /usr/bin/env -u ZDOTDIR -u TMPPREFIX -u NULLCMD -u READNULLCMD -u ARGV0 -u CDPATH -u TMOUT -u BASH_ENV -u ENV bash Config/Scripts/release-mac.sh "$@"
 
-# Release archives [P1-06]
-archive *args:
-    @echo "not implemented yet: see plan ticket P1-06" >&2; exit 2
-
-# Notarise a disk image [P7-03]
-notarize *args:
-    @echo "not implemented yet: see plan ticket P7-03" >&2; exit 2
-
-# Generate the Sparkle appcast [P7-04]
-appcast *args:
-    @echo "not implemented yet: see plan ticket P7-04" >&2; exit 2
-
 # Software bill of materials [P7-11]
 sbom *args:
     @echo "not implemented yet: see plan ticket P7-11" >&2; exit 2
