@@ -372,19 +372,33 @@
                 journal.pendingSaves.append(intent)
                 try? writeJournal(journal)
             }
-            do { try await undo(intent, registered: registered, touchDaemon: !intent.leaveDaemon) }
-            catch { return }
-            if var journal = try? readJournal() {
-                journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
-                try? writeJournal(journal)
+            guard let refused = try? await undo(intent, registered: registered, touchDaemon: !intent.leaveDaemon),
+                  var journal = try? readJournal() else { return }
+            completeUndo(intent, removalRefused: refused, in: &journal)
+            try? writeJournal(journal)
+        }
+
+        /// Ends an undo in the caller's one journal write; a registration the daemon would not remove yet is kept for `reconcile`.
+        private func completeUndo(_ intent: PendingSave, removalRefused: Bool, in journal: inout Journal) {
+            journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+            if removalRefused, !journal.unregistering.contains(intent.profileID) {
+                journal.unregistering.append(intent.profileID)
             }
         }
 
-        /// The common undo of a save, in-process or after a termination. It writes the document only when the stored one is
-        /// exactly what this save wrote, so a newer revision is never overwritten. Throws when a part must be retried.
-        private func undo(_ intent: PendingSave, registered: Bool, touchDaemon: Bool) async throws {
-            let wrote = try await Self.publicCopy(storedDocument(intent.profileID)) == Self.publicCopy(intent.saved)
-            if wrote {
+        /// Whether the stored document is the one this save wrote. A failed startup step writes it once more with the earlier
+        /// options (`MacStartupController.save`); only a save that is rolling back takes that one for its own.
+        private static func wrote(_ intent: PendingSave, _ stored: TunnelProfile?) -> Bool {
+            guard let stored = publicCopy(stored), var saved = publicCopy(intent.saved) else { return false }
+            if stored == saved { return true }
+            saved.macOptions = intent.previous?.macOptions ?? MacProfileOptions()
+            return intent.rollingBack && stored == saved && stored != publicCopy(intent.previous)
+        }
+
+        /// The common undo of a save, in-process or after a termination. A document this save did not write is a newer revision
+        /// and is never overwritten. Returns whether the daemon refused the removal; throws when a part must be retried.
+        private func undo(_ intent: PendingSave, registered: Bool, touchDaemon: Bool) async throws -> Bool {
+            if try await Self.wrote(intent, storedDocument(intent.profileID)) {
                 if let previous = intent.previous {
                     try await store.save(previous)
                 } else {
@@ -393,12 +407,13 @@
                 }
             }
             // The daemon goes back before the fresh keys are deleted: a part that fails after this point must never leave the
-            // daemon pointing at keys that no longer exist.
+            // daemon pointing at keys that no longer exist. It gets the document that remains, which may be a newer one.
+            var removalRefused = false
             if touchDaemon {
-                if registered {
-                    await unregister(intent.profileID)
-                } else if let previous = intent.previous, previous.isComplete {
-                    try await installProfile(previous)
+                if let remaining = try await storedDocument(intent.profileID), remaining.isComplete {
+                    try await installProfile(remaining)
+                } else if registered {
+                    removalRefused = await (try? removeRegistration(intent.profileID)) == nil
                 }
             }
             // Keys the surviving document still references are never deleted, whatever the intent says.
@@ -408,24 +423,22 @@
                 do { try await deleteSecretIfPresent(id) } catch { failure = error }
             }
             if let failure { throw failure }
+            return removalRefused
         }
 
         /// Completes or undoes a save found in the journal. The stored document decides: the one this save wrote finishes
         /// forward; anything else (the previous revision, or a newer one) is left as it is and only the orphan keys go.
         fileprivate func resolve(_ intent: PendingSave, in journal: inout Journal) async throws {
-            let wroteIt = try await Self.publicCopy(storedDocument(intent.profileID)) == Self.publicCopy(intent.saved)
-            if wroteIt, !intent.rollingBack {
+            if !intent.rollingBack, try await Self.wrote(intent, storedDocument(intent.profileID)) {
                 if intent.saved.isComplete {
                     try await installProfile(intent.saved)
                 }
                 completeSave(intent, in: &journal)
-            } else if intent.rollingBack {
-                // A rollback that broke part-way may have restored the document already; the daemon is put back regardless.
-                try await undo(intent, registered: intent.registersNew, touchDaemon: !intent.leaveDaemon)
-                journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
             } else {
-                try await undo(intent, registered: intent.registersNew && wroteIt, touchDaemon: wroteIt && !intent.leaveDaemon)
-                journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
+                // A rollback that broke part-way may have restored the document already; the daemon is put back regardless.
+                let touchDaemon = intent.rollingBack && !intent.leaveDaemon
+                let refused = try await undo(intent, registered: intent.registersNew, touchDaemon: touchDaemon)
+                completeUndo(intent, removalRefused: refused, in: &journal)
             }
         }
 
@@ -485,19 +498,6 @@
             guard var profile else { return nil }
             profile.original = nil
             return profile
-        }
-
-        /// Removes a registration a failed save created; when the daemon refuses now (it is unreachable, or a tunnel is up),
-        /// the journal keeps the id and `reconcile` retries.
-        private func unregister(_ id: UUID) async {
-            do { try await removeRegistration(id) }
-            catch {
-                guard var journal = try? readJournal() else { return }
-                if !journal.unregistering.contains(id) {
-                    journal.unregistering.append(id)
-                }
-                try? writeJournal(journal)
-            }
         }
 
         private func removeRegistration(_ id: UUID) async throws {
