@@ -255,6 +255,52 @@ private struct DispatcherTests {
             #expect(reply.daemonBuild == 10)
         }
 
+        private enum Method: CaseIterable { case send, start, login, subscribe, arm }
+
+        /// The method the client uses for `kind`. The four others carry secrets or change what the connection is for.
+        private static func method(for kind: RequestKind) -> Method {
+            switch kind {
+            case .startIntent, .startCutover: .start
+            case .setStartBeforeLoginIntent: .login
+            case .subscribeEvents: .subscribe
+            case .armOnDemand: .arm
+            default: .send
+            }
+        }
+
+        private func call(_ method: Method, _ bytes: Data, secrets: Data, on export: DaemonExport) async throws -> Reply {
+            let reply = await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
+                let answer: @Sendable (Data) -> Void = { continuation.resume(returning: $0) }
+                switch method {
+                case .send: export.send(bytes, reply: answer)
+                case .start: export.start(bytes, secrets: secrets, reply: answer)
+                case .login: export.setStartBeforeLogin(bytes, secrets: secrets, reply: answer)
+                case .subscribe: export.subscribe(bytes, reply: answer)
+                case .arm: export.armOnDemand(bytes, secrets: secrets, reply: answer)
+                }
+            }
+            return try WireCodec.decode(Reply.self, from: reply)
+        }
+
+        /// A request on another method would skip that method's contract, so it must not reach the dispatcher at all.
+        @Test(arguments: RequestSamples.all)
+        func `every request passes only through its own method, with secrets only where the method takes them`(
+            request: Request,
+        ) async throws {
+            let own = Self.method(for: request.kind), secrets = Data([7])
+            for method in Method.allCases {
+                let daemon = ReceivingDaemon()
+                let export = DaemonExport(
+                    daemon: daemon, accepted: Task { try await daemon.accept(peer: testPeer(), callbacks: .init()) },
+                    afterUpdateReply: {}, afterReplies: { _ in },
+                )
+                let reply = try await call(method, Envelope(body: request).encoded(), secrets: secrets, on: export)
+                #expect(reply == (method == own ? .ok : .error(.malformedMessage)), "\(request.kind) on \(method)")
+                let carried: Data? = method == .send || method == .subscribe ? nil : secrets
+                #expect(await daemon.secrets == (method == own ? [carried] : []), "\(request.kind) on \(method)")
+            }
+        }
+
         @Test func `a connection that was not accepted answers disconnected`() async throws {
             #expect(try await send(hello.encoded(), to: export(accepted: false)) == .error(.disconnected))
         }

@@ -53,7 +53,7 @@ private final class LogSink: Sendable {
 @Suite(.timeLimit(.minutes(1)))
 private struct HookServiceTests {
     private func service(
-        _ store: InMemoryHookConsentStore = InMemoryHookConsentStore(), timeout: Duration = .seconds(10), sink: LogSink = LogSink(),
+        _ store: any HookConsentStoring = InMemoryHookConsentStore(), timeout: Duration = .seconds(10), sink: LogSink = LogSink(),
     ) -> HookService {
         // These tests run real commands that name scratch files in a user-owned temp folder; path safety has its own tests.
         HookService(
@@ -62,7 +62,7 @@ private struct HookServiceTests {
         )
     }
 
-    private func consented(_ lines: [HookLine], store: InMemoryHookConsentStore = InMemoryHookConsentStore()) throws
+    private func consented(_ lines: [HookLine], store: any HookConsentStoring = InMemoryHookConsentStore()) throws
         -> (HookService, TunnelProfile)
     {
         let subject = profile(lines)
@@ -80,10 +80,10 @@ private struct HookServiceTests {
         #expect(try store.load(subject.id) == nil)
     }
 
-    @Test
-    func `a profile whose hook text changed after consent runs nothing and drops the consent`() async throws {
+    @Test(arguments: ConsentStoreKind.allCases)
+    func `a profile whose hook text changed after consent runs nothing and drops the consent`(kind: ConsentStoreKind) async throws {
         let scratch = try Scratch(); let marker = scratch.path("ran")
-        let store = InMemoryHookConsentStore()
+        let store = try kind.make(in: scratch.directory)
         let (hooks, original) = try consented([hook(.postUp, "touch \(marker)")], store: store)
         var edited = original
         edited.hooks = [hook(.postUp, "touch \(marker); echo extra")]
@@ -95,10 +95,10 @@ private struct HookServiceTests {
         #expect(await hooks.run(.postUp, profile: edited, interface: "utun1", budget: ample) == .nothingToRun)
     }
 
-    @Test
-    func `a consent record whose text no longer matches its hash is refused`() async throws {
+    @Test(arguments: ConsentStoreKind.allCases)
+    func `a consent record whose text no longer matches its hash is refused`(kind: ConsentStoreKind) async throws {
         let scratch = try Scratch(); let marker = scratch.path("ran")
-        let store = InMemoryHookConsentStore()
+        let store = try kind.make(in: scratch.directory)
         let (hooks, subject) = try consented([hook(.postUp, "true")], store: store)
         var record = try #require(try store.load(subject.id))
         record.hooks = [.init(phase: .postUp, text: "touch \(marker)")] // the file altered, its hash kept

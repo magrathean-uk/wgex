@@ -119,6 +119,10 @@ package actor ModelPolicy: DaemonPolicyManaging {
         await base.verification()
     }
 
+    package func blocksTraffic() async -> Bool {
+        await base.blocksTraffic()
+    }
+
     /// Once an RTM_ADD has failed, the next `count` evaluations fail as above.
     package func failProbesAfterRouteFailure(_ count: Int) {
         failuresAfterRouteFailure = count

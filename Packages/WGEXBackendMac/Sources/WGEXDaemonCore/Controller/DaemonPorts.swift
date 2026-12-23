@@ -152,7 +152,8 @@ public protocol DaemonPolicyManaging: Sendable {
     /// shrink to the clean ledger. After a disconnect whose own shrink failed, the record shrinks here too (M08-T19d).
     func finishTeardown() async throws
     /// Whether the loaded non-connected policy really blocks traffic: false for a kill-switch-off failure state, which
-    /// renders no final `block all` (the fail-safe block-all load always reports true).
+    /// renders no final `block all` (the fail-safe block-all load always reports true). It has no default: the status says
+    /// `blocked` on this answer, so a port or an adapter that forgets it must not compile.
     func blocksTraffic() async -> Bool
 }
 
@@ -165,11 +166,6 @@ public extension DaemonPolicyManaging {
     /// Ports without the translation hold nothing back.
     func ipv6PortTranslationHeld() async -> Bool {
         false
-    }
-
-    /// Ports that cannot tell report that the loaded policy blocks (fail closed).
-    func blocksTraffic() async -> Bool {
-        true
     }
 
     /// Ports without the translation keep no NAT record.

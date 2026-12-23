@@ -437,6 +437,45 @@ private struct OutsideTrafficTests {
     }
 }
 
+/// `blocksTraffic` is what the status word `blocked` rests on, so it has to follow the rules that are really loaded.
+private extension OutsideTrafficTests {
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func `the enforcer says it blocks exactly when the loaded rules end in the final block`(_ flags: (Bool, Bool)) async throws {
+        let (killSwitch, lockdown) = flags, blocks = killSwitch || lockdown
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        try await configure(enforcer, ControllerHarness.makeProfile(killSwitch: killSwitch), lockdown: lockdown)
+        #expect(await enforcer.blocksTraffic() == false, "nothing is loaded yet")
+        let phases: [(policy: PacketFilterPolicy, blocks: Bool)] = [
+            (.connecting(resolvers: [], endpoints: []), blocks),
+            (.connected(interfaceName: "utun7", endpoints: []), blocks),
+            (.error, blocks),
+            (.captiveWindow(expires: Date().addingTimeInterval(60)), blocks),
+            (.lockdown, true),
+            (.disconnecting, blocks),
+            (.disconnected, false),
+        ]
+        for phase in phases {
+            try await enforcer.apply(phase.policy)
+            #expect(await system.loaded.hasSuffix(Self.blockAll) == phase.blocks, "\(phase.policy)")
+            #expect(await enforcer.blocksTraffic() == phase.blocks, "\(phase.policy)")
+        }
+    }
+
+    /// Taking the reference loads the fail-safe text, which blocks everything even for a tunnel without a kill switch.
+    @Test
+    func `the fail-safe load counts as blocking with the kill switch off, and only until the next policy`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        try await configure(enforcer, ControllerHarness.makeProfile(killSwitch: false))
+        _ = try await enforcer.acquireToken(existing: nil)
+        #expect(await system.loaded.hasSuffix(Self.blockAll))
+        #expect(await enforcer.blocksTraffic())
+        try await enforcer.apply(.error)
+        #expect(await !system.loaded.isEmpty)
+        #expect(await !system.loaded.hasSuffix(Self.blockAll))
+        #expect(await enforcer.blocksTraffic() == false)
+    }
+}
+
 private struct PacketFilterLifecycleTests {
     private func make(_ journal: PFMemoryJournal, _ recording: PFScriptedSystem) throws -> PolicyEnforcer {
         try PolicyEnforcer(

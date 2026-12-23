@@ -56,14 +56,30 @@
             let auditToken = Self.auditToken(of: connection)
             #if WGEX_LAB_BUILD
                 // The code behind the audit token must match the installed app or CLI as measured now.
-                guard let requirement = LabClientAdmission(reader: codeIdentity).requirement(auditToken: auditToken) else {
-                    return false
-                }
+                let requirement = LabClientAdmission(reader: codeIdentity).requirement(auditToken: auditToken)
             #else
-                guard let requirement = peerRequirement.withLock({ $0 }) else { return false }
+                let requirement = peerRequirement.withLock { $0 }
             #endif
-            connection.setCodeSigningRequirement(requirement)
-            // Foundation has already enforced the listener requirement before this delegate (Lab: the check above).
+            return Self.admit(
+                requirement: requirement, setRequirement: { connection.setCodeSigningRequirement($0) },
+                configure: { configure(connection, auditToken: auditToken) }, resume: { connection.resume() },
+            )
+        }
+
+        /// The one way a connection is admitted: without a requirement it is refused untouched, and with one the requirement is
+        /// set before anything is exported and before the connection can deliver its first message.
+        package static func admit(
+            requirement: String?, setRequirement: (String) -> Void, configure: () -> Void, resume: () -> Void,
+        ) -> Bool {
+            guard let requirement else { return false }
+            setRequirement(requirement)
+            configure()
+            resume()
+            return true
+        }
+
+        private func configure(_ connection: NSXPCConnection, auditToken: Data?) {
+            // Foundation has already enforced the listener requirement before the delegate (Lab: the delegate's own check).
             let peer = VerifiedPeerIdentity(
                 uid: connection.effectiveUserIdentifier, pid: connection.processIdentifier,
                 auditSessionID: UInt32(bitPattern: connection.auditSessionIdentifier), codeSigningVerdict: .requirementSatisfied,
@@ -88,8 +104,6 @@
                     }
                 }
             }
-            connection.resume()
-            return true
         }
 
         /// The connection's kernel audit token as `audit_token_t` bytes. Foundation exposes it only through key-value coding;

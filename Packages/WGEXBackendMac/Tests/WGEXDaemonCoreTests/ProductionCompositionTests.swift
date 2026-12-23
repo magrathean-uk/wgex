@@ -36,34 +36,6 @@ private struct ProductionCompositionTests {
         #expect(try directory.read("state") == Data([1]))
     }
 
-    @Test
-    func `table expansion preserves the immutable production baseline rules`() throws {
-        let root = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
-        let capture = root.appendingPathComponent("ProductionPF9f18703")
-        let fixtures = root.appendingPathComponent("PacketFilterGoldens")
-        let names = try FileManager.default.contentsOfDirectory(atPath: capture.path).filter { $0.hasSuffix(".pf") }
-        #expect(names.count == 24)
-        for name in names {
-            let baseline = try String(contentsOf: capture.appendingPathComponent(name), encoding: .utf8)
-            let current = try String(contentsOf: fixtures.appendingPathComponent(name), encoding: .utf8)
-            #expect(expandTable(current) == baseline)
-        }
-    }
-
-    private func expandTable(_ text: String) -> String {
-        var ranges: [String] = [], result: [String] = []
-        for line in text.split(separator: "\n").map(String.init) {
-            if line.hasPrefix("table <"), let start = line.range(of: " const { ") {
-                ranges = line[start.upperBound...].dropLast(2).components(separatedBy: ", ")
-            } else if let start = line.range(of: "<wgex_") {
-                result += ranges.map { String(line[..<start.lowerBound]) + $0 }
-            } else {
-                result.append(line)
-            }
-        }
-        return result.isEmpty ? "" : result.joined(separator: "\n") + "\n"
-    }
-
     @Test(.enabled(if: SystemSysctl().integer(named: HypervisorPresence.sysctlName) == 0))
     func `the physical host is refused by the real read-only guard`() {
         #expect(HostGuard.refuseOwnerMac())

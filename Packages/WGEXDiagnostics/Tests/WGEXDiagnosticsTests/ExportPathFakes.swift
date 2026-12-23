@@ -94,6 +94,10 @@ package actor ExportPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonD
         }
     }
 
+    package func blocksTraffic() -> Bool {
+        true
+    }
+
     package func setModifiers(_: PolicyModifiers) {}
     package func configureProfile(_: TunnelProfile) {}
     package func verifyEvaluation() {}

@@ -163,7 +163,9 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     package var routeItems: [Generation: [RouteSpec]] = [:]
     package var dnsItems: [Generation: DNSConfiguration] = [:]
     package var identities: [Generation: TunnelIdentity] = [:]
-    package var foreignRoutes: [RouteSpec] = []
+    /// Other programs' routes. As in the kernel they share the table with the daemon's: `inspect` reports them, without the
+    /// daemon's mark, and a removal that names one takes it away.
+    package private(set) var foreignRoutes: [RouteSpec] = []
     package var interfaceName = "utun-test"
     package func setInterfaceName(_ name: String) {
         interfaceName = name
@@ -277,7 +279,9 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     package func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure) {
-        routeItems[generation]?.removeAll { routes.contains($0) }; try call("routes.removeSome")
+        routeItems[generation]?.removeAll { routes.contains($0) }
+        foreignRoutes.removeAll { routes.contains($0) }
+        try call("routes.removeSome")
     }
 
     package func ownedRoutes() async -> [RouteSpec] {
@@ -354,10 +358,11 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         self.modifiers.append(modifiers)
     }
 
-    /// As the enforcer reports it: Lockdown, or the configured profile's kill switch (no profile fails closed), blocks.
+    /// As the enforcer reports it: Lockdown, or the configured profile's kill switch (no profile fails closed), blocks. The
+    /// fail-safe load is not modelled; `PacketFilterEnforcerTests.swift` holds the tests of the enforcer's own answer.
     package func blocksTraffic() async -> Bool {
         switch policy {
-        case .disconnected, .connected: false
+        case .disconnected: false
         case .lockdown: true
         default: modifiers.last?.lockdown == true || (configuredProfiles.last?.protection.killSwitchInForce ?? true)
         }
@@ -423,7 +428,13 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         try trace.record("reality.inspect")
         try await inspectGate?.adapterCall(.inspectReality, generation: resources.generation)
         let identity = identities[resources.generation]
-        let routes = (routeItems[resources.generation] ?? []).compactMap { route -> ObservedDaemonRoute? in
+        let foreign = foreignRoutes.map {
+            ObservedDaemonRoute(
+                route: $0, identity: TunnelIdentity.held($0.interfaceName, index: 101), generation: resources.generation,
+                hasProtocol2Flag: false,
+            )
+        }
+        let routes = foreign + (routeItems[resources.generation] ?? []).compactMap { route -> ObservedDaemonRoute? in
             guard let identity else { return nil }
             return ObservedDaemonRoute(route: route, identity: identity, generation: resources.generation, hasProtocol2Flag: true)
         }
@@ -436,6 +447,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         if let identity = resources.identity, identities[resources.generation] == identity {
             identities.removeValue(forKey: resources.generation)
         }
+        foreignRoutes.removeAll { resources.routes.contains($0) }
         if let current = routeItems[resources.generation] {
             let remaining = current.filter { !resources.routes.contains($0) }
             if remaining.isEmpty {

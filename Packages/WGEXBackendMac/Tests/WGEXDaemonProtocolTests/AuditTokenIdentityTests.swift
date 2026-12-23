@@ -121,4 +121,62 @@
             #expect(DaemonAuthorisation.isAppProcess(auditToken: captured, requirement: "always"))
         }
     }
+
+    /// The code-signing requirement is what keeps the other programs of this Mac away from the root daemon.
+    @Suite(.timeLimit(.minutes(1)))
+    private struct ListenerAdmissionTests {
+        /// Admits a connection that only notes what is done to it, in order.
+        private func admit(_ requirement: String?) -> (admitted: Bool, steps: [String]) {
+            var steps: [String] = []
+            let admitted = NSXPCDaemonListener.admit(
+                requirement: requirement, setRequirement: { steps.append("requirement " + $0) },
+                configure: { steps.append("configure") }, resume: { steps.append("resume") },
+            )
+            return (admitted, steps)
+        }
+
+        @Test
+        func `a connection without a requirement is refused and left untouched`() {
+            let result = admit(nil)
+            #expect(!result.admitted)
+            #expect(result.steps.isEmpty)
+        }
+
+        @Test
+        func `the exact requirement is set before the connection is configured and resumed`() {
+            let requirement = "identifier \"com.example.client\" and anchor apple generic"
+            let result = admit(requirement)
+            #expect(result.admitted)
+            #expect(result.steps == ["requirement " + requirement, "configure", "resume"])
+        }
+
+        // A Lab listener takes its requirement from the installed app instead; `LabUpdateIdentityTests` covers that.
+        #if !WGEX_LAB_BUILD
+            @Test
+            func `a listener that holds no requirement turns a real connection away`() async throws {
+                let daemon = ReceivingDaemon()
+                let delegate = NSXPCDaemonListener(daemon: daemon)
+                let listener = NSXPCListener.anonymous()
+                listener.delegate = delegate
+                listener.resume()
+                defer { listener.invalidate() }
+                let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+                connection.remoteObjectInterface = NSXPCInterface(with: (any WGEXDaemonXPC).self)
+                connection.resume()
+                defer { connection.invalidate() }
+                let envelope = try Envelope(body: .status).encoded()
+                let answer: Data? = try? await withCheckedThrowingContinuation { continuation in
+                    let once = XPCReplyOnce(continuation)
+                    guard let proxy = connection.remoteObjectProxyWithErrorHandler({ once.finish(.failure($0)) }) as? any WGEXDaemonXPC
+                    else {
+                        once.finish(.failure(DaemonError.disconnected)); return
+                    }
+                    proxy.send(envelope) { once.finish(.success($0)) }
+                }
+                #expect(answer == nil)
+                #expect(await daemon.accepted == 0)
+                withExtendedLifetime(delegate) {} // The listener holds its delegate weakly.
+            }
+        #endif
+    }
 #endif

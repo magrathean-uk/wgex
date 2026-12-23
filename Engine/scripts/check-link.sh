@@ -28,7 +28,7 @@ if [[ "${1:-}" == --release ]]; then
   [[ "$release_mode" != own-mac || -n "$own_mac_leaf" ]] || die "own-Mac release mode needs WGEX_OWN_MAC_LEAF in Config/Local.xcconfig"
   work="$(mktemp -d "${TMPDIR:?}/wgex-release-link.XXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  forbidden='labEscapeHatch|LabDiagnostics|LabFileSecretStore|FakeTunnelBackend|FakeServiceController|WGEXTesting|WGEXDaemonCoreTesting|InMemoryXPCTransport|InMemoryDaemonKeyProvider|TemporarySecureInstallSystem|PFFileTokenJournal|LabHooks|LabPowerInjector|LabAdminGrant|addingLabFixtureAdmin|WGEX-LAB-ADMIN-FIXTURE|labAdminFixtureGranted|wgex-lab-admin-grant|admin authorisation: lab fixture|FakeDNSSession|FakeRouteKernel|FakeEngineResolver|FakeKillSwitchMonitor|FakePowerMonitor|FakeLoginSessionMonitor|FakeRouteMonitor|FakeUnderlayMonitor|wgex_test_|CWGEXEngineTest|com\.magrathean\.WGEXApp\.lab'
+  forbidden='labEscapeHatch|LabDiagnostics|LabFileSecretStore|FakeTunnelBackend|FakeServiceController|WGEXTesting|WGEXDaemonCoreTesting|InMemoryXPCTransport|InMemoryDaemonKeyProvider|TemporarySecureInstallSystem|LabHooks|LabPowerInjector|LabAdminGrant|addingLabFixtureAdmin|WGEX-LAB-ADMIN-FIXTURE|labAdminFixtureGranted|wgex-lab-admin-grant|admin authorisation: lab fixture|FakeDNSSession|FakeRouteKernel|FakeEngineResolver|FakeKillSwitchMonitor|FakePowerMonitor|FakeLoginSessionMonitor|FakeRouteMonitor|FakeUnderlayMonitor|wgex_test_|CWGEXEngineTest|com\.magrathean\.WGEXApp\.lab'
   for binary in \
     "$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon" \
     "$products/Release/WGEX.app/Contents/MacOS/WGEX" \

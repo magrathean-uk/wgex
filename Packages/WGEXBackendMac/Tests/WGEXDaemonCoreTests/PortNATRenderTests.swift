@@ -116,8 +116,11 @@ private struct PortNATRenderTests {
         #expect(!loopback.contains { $0.hasPrefix("nat ") || $0.contains("route-to") || $0.contains("tagged") })
     }
 
+    /// Only the translation half is recorded pfctl output. The filter half is the renderer's own text, rewritten the way pfctl
+    /// was seen to print it, so a rule that pfctl refuses or prints in another form still passes here:
+    /// `Tests/Fixtures/pfctl/macos26/README.md` says how to record a loaded rule set.
     @Test
-    func `the recorded pfctl read-back of the lab anchor matches the render section by section`() throws {
+    func `recorded translation rules and a rewritten filter section match the render section by section`() throws {
         let rendered = try PacketFilterRenderer.render(
             phase: .connected,
             modifiers: Self.modifiers(nat: Self.nat()),

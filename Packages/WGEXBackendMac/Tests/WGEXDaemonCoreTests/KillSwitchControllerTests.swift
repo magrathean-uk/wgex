@@ -122,6 +122,39 @@ private struct KillSwitchControllerTests {
         await rig.controller.cancelBackgroundWork()
     }
 
+    /// The same failed start as the service runs it: the word comes through the liveness adapter from the enforcer and its rules.
+    @Test(arguments: [false, true])
+    func `a failed start behind the real enforcer is called blocked only when its rules block`(killSwitch: Bool) async throws {
+        let system = PFNATSystem()
+        let rig = try ControllerHarness(
+            policyFactory: { journal in
+                let runner = PFCtl(system: system)
+                return try PolicyLivenessAdapter(
+                    policy: PolicyEnforcer(
+                        runner: runner, journal: DaemonPFTokenJournal(journal: journal),
+                        context: PFContext(underlay: PFInterface("en0"), consoleUID: 501),
+                        canaryProbe: { @Sendable in await system.probe() },
+                    ),
+                    runner: runner,
+                )
+            },
+            underlay: PortNATFixture.underlay(), killSwitch: killSwitch,
+        )
+        try await rig.install()
+        rig.trace.fail(at: "engine.create")
+        await #expect(throws: HostTestError.injected) { _ = try await rig.start() }
+        let loaded = await system.loaded, status = await rig.controller.status
+        // Rules are loaded either way (the DNS and IPv6 blocks stay), so "something is loaded" cannot stand for "blocked".
+        #expect(!loaded.isEmpty)
+        #expect(loaded.hasSuffix(PFNATSystem.finalDrop + "\n") == killSwitch)
+        guard case let .failed(_, blockedByPolicy, _) = status.phase else {
+            Issue.record("Expected a failed phase, got \(status.phase)"); return
+        }
+        #expect(blockedByPolicy == killSwitch)
+        #expect(status.protection == (killSwitch ? .blocked : .unprotected))
+        await rig.controller.cancelBackgroundWork()
+    }
+
     /// The sign-in window opens and closes the same way with the kill switch on or off; what differs is only the rules.
     @Test(arguments: [false, true])
     func `the sign-in window opens and closes with the kill switch on or off`(killSwitch: Bool) async throws {

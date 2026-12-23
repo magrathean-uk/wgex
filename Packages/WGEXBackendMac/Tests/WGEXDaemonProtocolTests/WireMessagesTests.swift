@@ -5,10 +5,11 @@ import Testing
 import WGEXCore
 import WGEXDaemonProtocol
 
-private struct WireMessagesTests {
+/// At least one request of every kind.
+package enum RequestSamples {
     private static let profileID = UUID()
 
-    private static let requests: [Request] = [
+    package static let all: [Request] = [
         .hello(clientVersion: "0.1", clientBuild: 1),
         .installProfile(DaemonProfile(profile: TunnelProfile(name: "Lab"), revision: 3)),
         .installProfileCAS(TunnelProfile(name: "CAS"), expectedRevision: nil),
@@ -41,8 +42,10 @@ private struct WireMessagesTests {
         .setHooksConsent(profileID: UUID(), hash: "00"),
         .hooksConsent(profileID: UUID()),
     ]
+}
 
-    @Test(arguments: requests)
+private struct WireMessagesTests {
+    @Test(arguments: RequestSamples.all)
     func `every request round-trips in an envelope`(request: Request) throws {
         let envelope = Envelope(authorization: Data([1, 2, 3]), expectedGeneration: Generation(rawValue: 9), body: request)
         let data = try envelope.encoded()
@@ -94,7 +97,7 @@ private struct WireMessagesTests {
 
     @Test
     func `request kinds cover every row`() {
-        #expect(Set(Self.requests.map(\.kind)) == Set(RequestKind.allCases))
+        #expect(Set(RequestSamples.all.map(\.kind)) == Set(RequestKind.allCases))
     }
 
     @Test
@@ -127,7 +130,7 @@ private struct WireMessagesTests {
             #expect(try WireCodec.decode(Reply.self, from: WireCodec.encode(reply)) == reply)
         }
         let events: [Event] = [
-            .status(.idle), .needsSecrets(profileID: Self.profileID),
+            .status(.idle), .needsSecrets(profileID: UUID()),
             .statistics(TunnelStatistics(
                 generation: 1,
                 sampledAt: Date(timeIntervalSince1970: 0),
