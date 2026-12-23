@@ -11,7 +11,9 @@ public actor DaemonClient: TunnelBackend {
     ]
 
     package let transport: any XPCTransport
-    private let version: String
+    /// The update hand-over is asking an older service to step aside on this transport; nothing else may connect meanwhile.
+    package var preparingOlderService = false
+    package let version: String
     private let build: Int
     /// Build participating in update negotiation.
     public var clientBuild: Int {
@@ -96,6 +98,7 @@ public actor DaemonClient: TunnelBackend {
     /// reconnect) but never inherits its failure: when it failed, and the client was not stopped, the caller connects on its
     /// own, so a failed status read never stops a request the daemon can serve.
     package func connect(observing: Bool) async throws -> HelloReply {
+        guard !preparingOlderService else { throw DaemonError.busy }
         while true {
             if connected, let lastHello {
                 return lastHello
@@ -300,10 +303,7 @@ extension DaemonClient {
                 },
                 invalidated: { [weak self] in await self?.interrupted(epoch: attemptEpoch) },
             ))
-            let reply: Reply
-            do { reply = try await exchange(.hello(clientVersion: version, clientBuild: build)) }
-            catch DaemonError.appTooOld { throw DaemonClientError.appTooOld }
-            guard case let .hello(hello) = reply else { throw DaemonError.malformedMessage }
+            let hello = try await greet()
             try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
             guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
             if daemonInstanceID != hello.instanceID {

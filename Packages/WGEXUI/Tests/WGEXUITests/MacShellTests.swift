@@ -142,9 +142,10 @@
         }
 
         @Test
-        func `setup registers on step 2, holds Continue until running and no longer waits for secure install`() async {
+        func `setup registers on step 2 and holds Continue until the service runs and the app is secured`() async {
             let service = FakeServiceController()
             let model = shell(service: service, operations: MacShellOperations(secureInstall: { .verified }, refreshDaemon: { true }))
+            model.daemonHooks.secureInstallStatus = { .needsAttention(.bundleWritable) }
             await model.advanceOnboarding(); #expect(model.onboardingStep == .backgroundService)
             #expect(service.calls == [.register])
             #expect(model.serviceState == .requiresApproval)
@@ -162,8 +163,9 @@
             #expect(!model.canAdvance)
             await model.refreshService()
             #expect(model.daemonRunning)
+            #expect(!model.canAdvance)
+            await model.verifySecureInstall()
             #expect(model.canAdvance)
-            #expect(model.secureInstall != .verified)
             await model.advanceOnboarding()
             #expect(model.onboardingStep == .bringTunnels)
             #expect(model.preferences.onboardingComplete)
@@ -206,17 +208,18 @@
         }
 
         @Test(arguments: WGEXCore.SecureInstallState.all)
-        func `secure install no longer gates setup and only a verified install completes it`(
+        func `only a verified install opens setup's Continue and completes it from the service page`(
             _ result: WGEXCore.SecureInstallState,
         ) async {
             let model = shell(
                 service: FakeServiceController(initial: .enabled),
                 operations: MacShellOperations(secureInstall: { result }, refreshDaemon: { true }),
             )
+            model.daemonHooks.secureInstallStatus = { result }
             model.revisit(.backgroundService)
             await model.refreshService(); await model.verifySecureInstall()
             #expect(model.secureInstall == result)
-            #expect(model.canAdvance)
+            #expect(model.canAdvance == (result == .verified))
             #expect(model.preferences.onboardingComplete == (result == .verified))
         }
 

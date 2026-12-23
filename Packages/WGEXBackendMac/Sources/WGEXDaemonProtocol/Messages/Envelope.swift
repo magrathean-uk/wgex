@@ -12,6 +12,11 @@ public struct Envelope: Codable, Sendable, Hashable {
     /// ``Request/hooksConsent(profileID:)``) and
     /// ``Reply/hooksConsent(_:)``; version 11 adds ``DaemonError/appTooOld``, so an app older than the daemon is told apart from a
     /// daemon below the trusted floor. App and daemon must agree: an envelope of another version is refused.
+    ///
+    /// The update hand-over crosses versions all the same: a newer app asks an older daemon to step aside in that daemon's own
+    /// version (``ProtocolCompatibility/oldestHandoverProtocolVersion``). So the property names of the envelope, the shapes of
+    /// ``Request/hello(clientVersion:clientBuild:)``, ``Request/prepareForUpdate``, ``HelloReply`` and ``Reply/ok``, and the
+    /// authorisation bytes must keep their encoding for good; a new version may only add to them.
     public static let currentProtocolVersion = 11
 
     /// Wire protocol version.

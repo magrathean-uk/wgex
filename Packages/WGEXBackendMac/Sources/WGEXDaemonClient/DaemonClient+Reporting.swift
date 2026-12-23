@@ -117,7 +117,7 @@ extension DaemonClient {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                if error as? DaemonClientError == .appTooOld { return }
+                if error is DaemonClientError { return }
                 if let error = error as? DaemonError {
                     switch error {
                     case .downgradeDetected, .unsupportedProtocolVersion, .unauthorised: return

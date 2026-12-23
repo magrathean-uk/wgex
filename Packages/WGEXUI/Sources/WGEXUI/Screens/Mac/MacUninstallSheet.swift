@@ -107,6 +107,9 @@
 
         @ViewBuilder private var finished: some View {
             Text(MacStrings.wgexIsUninstalled).font(MacDesign.heading)
+            if uninstall.serviceUnchecked {
+                Text(MacStrings.uninstallServiceUnchecked).fixedSize(horizontal: false, vertical: true)
+            }
             Text(MacStrings.wgexCanBeMovedToTheBin)
             HStack {
                 Spacer()

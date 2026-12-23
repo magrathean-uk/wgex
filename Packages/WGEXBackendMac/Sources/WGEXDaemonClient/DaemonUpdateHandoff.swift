@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import os
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// Registration progress during replacement of a compatible older daemon.
+/// Registration progress during replacement of an older daemon.
 public enum UpdateHandoffState: Sendable, Equatable {
     /// The daemon acknowledged preparation; registration is being replaced.
     case finishing
@@ -17,7 +18,7 @@ public enum UpdateHandoffState: Sendable, Equatable {
 public struct UpdateHandoffLimits: Sendable, Equatable {
     /// How long the unregister step may take before registration goes ahead anyway.
     public var unregister: Duration
-    /// How long register plus the wait for enabled or requires-approval may take.
+    /// How long register plus the wait for enabled or requires-approval may take; approval itself is not waited for.
     public var registration: Duration
     /// Interval between status reads while unregister has not returned or the bootout has not finished.
     public var statusPoll: Duration
@@ -92,26 +93,60 @@ public enum DaemonUpdateHandoff {
         case failed(ServiceError), state(ServiceState), ended, timedOut
     }
 
-    /// Prepares the older daemon before re-registering; approval remains an explicit user action.
-    /// Unregister is bounded because macOS may boot the daemon out without ever calling back.
+    /// Prepares the older daemon, then replaces its registration. Ends with `.ready`, or with `.needsApproval` when the user
+    /// must allow the service first: approval is the user's own step and can take any time, so nothing waits for it here and
+    /// the app connects once its approval watch sees it.
+    @discardableResult
     public static func run(
         client: DaemonClient, service: any ServiceControlling, currentBuild: Int,
         grant: any SecureInstallGrant, limits: UpdateHandoffLimits = .standard,
         changed: @escaping @Sendable (UpdateHandoffState) async -> Void,
-    ) async throws {
+    ) async throws -> UpdateHandoffState {
         defer { withExtendedLifetime(grant) {} }
-        let hello = try await client.connect()
-        guard hello.daemonBuild < currentBuild else { return }
+        guard try await prepare(client, currentBuild: currentBuild, grant: grant, changed: changed) else { return .ready }
+        do {
+            try await clearRegistration(service, limits: limits)
+            return try await register(service, limits: limits, changed: changed)
+        } catch {
+            // The older daemon stopped its tunnel and left for the update, and launchd starts it again only for a connection.
+            // While it is still registered, connect once so that it restores the tunnel.
+            if (service as? any ServiceStatusReporting)?.currentStatus == .enabled {
+                _ = try? await client.connect()
+            }
+            throw error
+        }
+    }
+
+    /// Asks the older daemon to stop its tunnel, keep its blocking rules and exit; false when the running one is not older.
+    private static func prepare(
+        _ client: DaemonClient, currentBuild: Int, grant: any SecureInstallGrant,
+        changed: @Sendable (UpdateHandoffState) async -> Void,
+    ) async throws -> Bool {
+        let hello: HelloReply
+        do { hello = try await client.connect() } catch let DaemonClientError.serviceOutdated(build, version) {
+            await changed(.finishing)
+            logger.log(
+                "update hand-off: preparing daemon build \(build, privacy: .public) in protocol \(version, privacy: .public)",
+            )
+            try await client.prepareOlderService(authorization: grant.externalForm)
+            return true
+        }
+        guard hello.daemonBuild < currentBuild else { return false }
         await changed(.finishing)
         logger.log("update hand-off: preparing daemon build \(hello.daemonBuild, privacy: .public)")
         let reply = try await client.request(.prepareForUpdate, authorization: grant.externalForm)
         guard case .ok = reply else { throw DaemonError.malformedMessage }
         await client.disconnect()
+        return true
+    }
+
+    /// Unregisters and waits, bounded, until the old registration is gone. The unregister step is bounded because macOS may
+    /// boot the daemon out without ever calling back.
+    private static func clearRegistration(_ service: any ServiceControlling, limits: UpdateHandoffLimits) async throws {
         if try await unregister(service, limits: limits) == .returned {
             // Unregister can return before launchd has booted the daemon out; registering then fails (M5.3-07).
             try await awaitBootout(service, limits: limits)
         }
-        try await register(service, limits: limits, changed: changed)
     }
 
     /// Ends when unregister returns, or a status read shows the daemon is gone, or the bound expires.
@@ -214,11 +249,11 @@ public enum DaemonUpdateHandoff {
         }
     }
 
-    /// Registers, then waits a bounded time for enabled or requires-approval; approval itself is unbounded.
+    /// Registers, then waits a bounded time for enabled or requires-approval.
     private static func register(
         _ service: any ServiceControlling, limits: UpdateHandoffLimits,
-        changed: @escaping @Sendable (UpdateHandoffState) async -> Void,
-    ) async throws {
+        changed: @Sendable (UpdateHandoffState) async -> Void,
+    ) async throws -> UpdateHandoffState {
         logger.log("update hand-off: registering")
         let (events, sink) = AsyncStream<RegisterEvent>.makeStream()
         let registration = Task {
@@ -243,20 +278,11 @@ public enum DaemonUpdateHandoff {
             timer.cancel()
             sink.finish()
         }
-        var awaitingApproval = false
         for await event in events {
-            switch try registrationStep(event, awaitingApproval: awaitingApproval) {
-            case .ready:
-                await changed(.ready)
-                return
-            case .needsApproval:
-                awaitingApproval = true
-                timer.cancel()
-                await changed(.needsApproval)
-            case .finishing:
-                await changed(.finishing)
-            case nil:
-                continue
+            let step = try registrationStep(event)
+            await changed(step)
+            if step != .finishing {
+                return step
             }
         }
         try Task.checkCancellation()
@@ -300,7 +326,7 @@ public enum DaemonUpdateHandoff {
     }
 
     /// Maps a registration event to the state to report, or throws when the hand-off failed.
-    private static func registrationStep(_ event: RegisterEvent, awaitingApproval: Bool) throws -> UpdateHandoffState? {
+    private static func registrationStep(_ event: RegisterEvent) throws -> UpdateHandoffState {
         switch event {
         case let .failed(error):
             logger.error("update hand-off: register failed: \(String(describing: error), privacy: .public)")
@@ -316,8 +342,6 @@ public enum DaemonUpdateHandoff {
         case .ended:
             logger.error("update hand-off: registration state stream ended")
             throw DaemonError.disconnected
-        case .timedOut where awaitingApproval:
-            return nil
         case .timedOut:
             logger.error("update hand-off: registration not enabled or awaiting approval in time")
             throw DaemonError.disconnected
@@ -330,5 +354,87 @@ public enum DaemonUpdateHandoff {
             return state
         }
         return nil
+    }
+}
+
+public extension DaemonUpdateHandoff {
+    /// Register Again: the same bounded unregister, wait for the removal and register tries as the update hand-over, for a
+    /// service that cannot be asked first. Returns once macOS accepted the registration, which may still need approval.
+    static func reregister(_ service: any ServiceControlling, limits: UpdateHandoffLimits = .standard) async throws {
+        try await clearRegistration(service, limits: limits)
+        try await registerWithRetry(service, limits: limits)
+    }
+}
+
+/// The hand-over with a daemon of an older protocol version. A daemon answers only envelopes of its own version, so the client
+/// writes that version; `hello` and `prepareForUpdate` are the only requests it sends there.
+extension DaemonClient {
+    /// The handshake. A refusal for the protocol version is asked again in each older version: a daemon that answers one, and
+    /// is older than this app, is reported as ``DaemonClientError/serviceOutdated(daemonBuild:protocolVersion:)``. Any other
+    /// mismatch (a newer daemon, or one older than the oldest hand-over version) keeps the first refusal.
+    package func greet() async throws -> HelloReply {
+        do {
+            guard case let .hello(hello) = try await exchange(.hello(clientVersion: version, clientBuild: clientBuild)) else {
+                throw DaemonError.malformedMessage
+            }
+            return hello
+        } catch DaemonError.appTooOld {
+            throw DaemonClientError.appTooOld
+        } catch let refusal as DaemonError where refusal.isProtocolMismatch {
+            guard let older = try await greetOlderService() else { throw refusal }
+            throw DaemonClientError.serviceOutdated(daemonBuild: older.daemonBuild, protocolVersion: older.protocolVersion)
+        }
+    }
+
+    /// Asks a daemon of an older protocol version, with the administrator's approval, to stop its tunnel, keep its blocking
+    /// rules and exit, as `prepareForUpdate` does in the current version. The client is disconnected afterwards.
+    package func prepareOlderService(authorization: Data) async throws {
+        guard !preparingOlderService else { throw DaemonError.busy }
+        preparingOlderService = true
+        defer { preparingOlderService = false }
+        await disconnect()
+        do {
+            try await transport.connect(callbacks: XPCClientCallbacks())
+            guard let older = try await greetOlderService() else { throw DaemonError.disconnected }
+            let reply = try await exchangeOlder(.prepareForUpdate, protocolVersion: older.protocolVersion, authorization: authorization)
+            guard case .ok = reply else { throw DaemonError.malformedMessage }
+        } catch {
+            await transport.invalidate()
+            publishConnection(.disconnected(lastError: .serviceOutdated))
+            throw error
+        }
+        await transport.invalidate()
+    }
+
+    /// The hello of a daemon that is older than this app, in the newest older protocol version it answers; nil when none does.
+    private func greetOlderService() async throws -> HelloReply? {
+        let hello = Request.hello(clientVersion: version, clientBuild: clientBuild)
+        for candidate in (ProtocolCompatibility.oldestHandoverProtocolVersion ..< Envelope.currentProtocolVersion).reversed() {
+            do {
+                guard case let .hello(older) = try await exchangeOlder(hello, protocolVersion: candidate) else { return nil }
+                return older.protocolVersion == candidate && older.daemonBuild < clientBuild ? older : nil
+            } catch let refusal as DaemonError where refusal.isProtocolMismatch { continue }
+        }
+        return nil
+    }
+
+    private func exchangeOlder(_ request: Request, protocolVersion: Int, authorization: Data? = nil) async throws -> Reply {
+        var envelope = Envelope(authorization: authorization, body: request)
+        envelope.protocolVersion = protocolVersion
+        let reply = try await WireCodec.decode(Reply.self, from: transport.send(envelope.encoded(), secrets: nil))
+        if case let .error(error) = reply {
+            throw error
+        }
+        return reply
+    }
+}
+
+private extension DaemonError {
+    /// How a daemon refuses an envelope of another protocol version. Daemons up to protocol 11 answered `malformedMessage`.
+    var isProtocolMismatch: Bool {
+        switch self {
+        case .unsupportedProtocolVersion, .malformedMessage: true
+        default: false
+        }
     }
 }

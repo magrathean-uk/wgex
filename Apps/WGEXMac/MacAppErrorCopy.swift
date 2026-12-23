@@ -17,6 +17,12 @@
             if let error = error as? DaemonError {
                 return daemon(error)
             }
+            if let error = error as? DaemonClientError {
+                switch error {
+                case .appTooOld: return MacErrorCopy(.appTooOld)
+                case .serviceOutdated: return MacErrorCopy(.serviceOutdated)
+                }
+            }
             if let error = error as? ProfileStoreError {
                 return profileStore(error)
             }

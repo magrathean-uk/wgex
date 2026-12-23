@@ -25,18 +25,29 @@
             removeKeychainItems: @escaping () async throws -> Void,
             removePreferences: @escaping () -> Void,
             quit: @escaping () -> Void,
+            memory: MacUninstallMemory = MacUninstallMemory(),
+            removalWait: MacIdleWait = MacIdleWait(attempts: 20) { try await Task.sleep(for: .milliseconds(250)) },
         ) -> MacUninstallSteps {
             MacUninstallSteps(
                 uninstallDaemon: { purge in
                     guard permitted else { throw ServiceError.hostGuard }
+                    // Asked first: without a service there is nothing to authorise, and the right itself is the daemon's.
+                    do { _ = try await client.connect() } catch DaemonError.disconnected where daemonService.currentStatus != .enabled {
+                        throw MacUninstallProblem.serviceAbsent
+                    }
                     // The grant stays alive until the daemon has verified the external form and replied.
                     let grant = try await authorize()
                     try await MacDaemonBridge.mapDaemonError(preservingCopy: true) {
-                        try await client.uninstall(purgeState: purge, authorization: grant.externalForm)
+                        do { try await client.uninstall(purgeState: purge, authorization: grant.externalForm) }
+                        catch DaemonError.disconnected { throw MacUninstallProblem.resultUnknown }
                     }
                     withExtendedLifetime(grant) {}
                 },
-                unregisterDaemon: { try await daemonService.unregisterIfRegistered() },
+                unregisterDaemon: {
+                    try await daemonService.unregisterIfRegistered()
+                    // macOS's record can differ from what runs, for example after the app was moved or replaced.
+                    guard await serviceIsGone(client, daemonService, wait: removalWait) else { throw MacUninstallProblem.serviceRemains }
+                },
                 unregisterLoginItem: { try await loginItem.unregisterIfRegistered() },
                 removeAppData: {
                     // No preference write may land after the container is gone: refuse new ones, wait out the active one.
@@ -52,6 +63,47 @@
                     )
                 },
                 quit: quit,
+                memory: memory,
+                allowPreferenceWrites: { persistence.resumeWrites() },
+            )
+        }
+
+        /// Waits, bounded, until macOS lists no service and nothing answers any more. The client stays disconnected then.
+        private static func serviceIsGone(_ client: DaemonClient, _ service: ServiceController, wait: MacIdleWait) async -> Bool {
+            for attempt in 0 ..< wait.attempts {
+                await client.disconnect()
+                let registered = service.currentStatus == .enabled || service.currentStatus == .requiresApproval
+                if !registered, await !answers(client) {
+                    await client.disconnect()
+                    return true
+                }
+                if attempt + 1 < wait.attempts {
+                    try? await wait.pause()
+                }
+            }
+            return false
+        }
+
+        /// Any reply counts, a refusal too: only a connection that nobody serves means that the service is gone.
+        private static func answers(_ client: DaemonClient) async -> Bool {
+            do {
+                _ = try await client.connect()
+                return true
+            } catch DaemonError.disconnected { return false } catch { return true }
+        }
+
+        /// The unfinished uninstall in the app's own defaults, which the uninstall's last step deletes with everything else.
+        internal static func defaultsMemory(_ defaults: UserDefaults = .standard) -> MacUninstallMemory {
+            let key = "unfinishedUninstall"
+            return MacUninstallMemory(
+                load: { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MacUninstallRecord.self, from: $0) } },
+                save: { record in
+                    if let record, let data = try? JSONEncoder().encode(record) {
+                        defaults.set(data, forKey: key)
+                    } else {
+                        defaults.removeObject(forKey: key)
+                    }
+                },
             )
         }
 

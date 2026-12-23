@@ -115,7 +115,7 @@ public nonisolated extension MacStrings {
     static let finishUninstallExplanation = "WGEX was uninstalled from the command line. Finishing removes the background service and the login item. Your tunnels and keys stay on this Mac."
     static let finishUninstallResumeExplanation = "An uninstall started from the command line did not finish. Finishing completes it and removes the background service and the login item. You will be asked for an administrator's approval."
     static let finishUninstall = "Finish Uninstall"
-    static let uninstallDaemonFailed = "The background service could not be uninstalled, so nothing was removed. Try again."
+    static let uninstallDaemonFailed = "The background service could not finish uninstalling, so the service and the login item are still here. Try again."
     static let uninstallServiceFailed = "The tunnel and kill switch are off, but the background service or login item could not be removed. Try again."
     static let uninstallAppDataFailed = "The background service is removed, but some tunnels or settings could not be deleted. Try again."
     static let wgexIsUninstalled = "WGEX is uninstalled"

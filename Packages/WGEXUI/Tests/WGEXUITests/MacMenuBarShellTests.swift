@@ -10,6 +10,10 @@
     /// The menu bar app's shell: the service notice in the menu and the window, Help, Quit and the update command.
     @MainActor @Suite(.timeLimit(.minutes(1)))
     private struct MacMenuBarShellTests {
+        @MainActor private final class Looks {
+            var count = 0
+        }
+
         private func shell(
             _ service: FakeServiceController, profiles: [TunnelProfile] = [], hostGuarded: Bool = false,
         ) -> MacShellModel {
@@ -19,32 +23,54 @@
             )
         }
 
-        // MARK: Service not approved or not installed
+        // MARK: Service not approved, not installed or not secured
 
+        /// Only a missing approval is solved in System Settings; nothing there registers a service, so that button opens the
+        /// page that does.
         @Test(arguments: [ServiceState.requiresApproval, .notRegistered, .notFound])
-        func `a service that is not approved or installed is one line and one Login Items button in the menu and the window`(
+        func `a service that is not approved or installed is one line and one button that solves it in the menu and the window`(
             _ state: ServiceState,
         ) throws {
+            let approval = state == .requiresApproval
             let service = FakeServiceController(initial: state)
             let model = shell(service)
             model.receiveService(state)
             // No tunnel exists or is selected: the notice and the button do not depend on one.
             #expect(model.profiles.isEmpty && model.selectedProfileID == nil)
             let notice = try #require(model.serviceNotice)
-            #expect(notice.line == (state == .requiresApproval ? MacStrings.serviceNotApproved : MacStrings.serviceNotInstalled))
-            #expect(notice.button == MacStrings.openLoginItemsSettings)
+            #expect(notice.line == (approval ? MacStrings.serviceNotApproved : MacStrings.serviceNotInstalled))
+            #expect(notice.button == (approval ? MacStrings.openLoginItemsSettings : MacStrings.openBackgroundService))
+            #expect(notice.action == (approval ? .openApproval : .openServicePage))
 
             let rows = MacMenuPresentation(model: model).rows
             let reasons = rows.filter { $0.id == "reason" }
             #expect(reasons.map(\.title) == [notice.line])
             let button = try #require(rows.first { $0.id == "stateAction" })
             #expect(button.title == notice.button)
-            #expect(button.command == .openLoginItems)
+            #expect(button.command == (approval ? .openLoginItems : .openServicePage))
             #expect(button.enabled)
-            #expect(rows.filter { $0.command == .openLoginItems }.count == 1)
+            #expect(rows.filter { $0.command == .openLoginItems || $0.command == .openServicePage }.count == 1)
 
             model.openApproval()
             #expect(service.calls == [.openApproval])
+        }
+
+        /// No tunnel can connect until the app is secured, so the window and the menu say so and lead to the page that does it.
+        @Test func `a running service in an app that is not secured is a notice above the state rows`() throws {
+            let model = shell(FakeServiceController(initial: .enabled))
+            model.receiveService(.enabled)
+            model.secureInstall = .needsAttention(.bundleWritable)
+            let notice = try #require(model.serviceNotice)
+            #expect(notice.line == MacStrings.secureInstallNeededSecureThe && notice.action == .openServicePage)
+            let rows = MacMenuPresentation(model: model).rows
+            #expect(rows.first { $0.id == "updateReason" }?.title == notice.line)
+            #expect(rows.first { $0.id == "updateAction" }?.command == .openServicePage)
+            // An older service is updated first.
+            model.offerUpdate(true)
+            #expect(model.serviceNotice?.action == .updateService)
+            for state in [SecureInstallState.verified, .checking, .notReporting] {
+                #expect(MacServiceNotice(state: .enabled, hostGuarded: false, install: state) == nil)
+            }
         }
 
         @Test func `an enabled service, or the host guard, shows no notice`() {
@@ -63,17 +89,34 @@
             ))
             model.receiveService(.requiresApproval)
             #expect(model.serviceNotice != nil)
-            var sleeps = 0
-            await model.watchServiceApproval(every: .milliseconds(1)) { _ in
-                sleeps += 1
-                // The user switches WGEX on in System Settings after the first look; the second look ends the test.
-                if sleeps == 1 { service.transition(to: .enabled) }
-                if sleeps == 3 { throw CancellationError() }
+            let looks = Looks()
+            let watch = Task {
+                await model.watchServiceApproval(every: .milliseconds(1)) { _ in
+                    looks.count += 1
+                    // The user switches WGEX on in System Settings after the first look.
+                    service.transition(to: .enabled)
+                }
             }
-            #expect(model.serviceState == .enabled)
+            while !model.daemonRunning {
+                await Task.yield()
+            }
+            #expect(looks.count == 1)
             #expect(model.serviceNotice == nil)
             #expect(model.daemonRunning)
             #expect(!MacMenuPresentation(model: model).rows.contains { $0.command == .openLoginItems })
+            // An enabled service is not read again: the watch sleeps until the state changes, and then looks again.
+            for _ in 0 ..< 100 {
+                await Task.yield()
+            }
+            #expect(looks.count == 1)
+            service.transition(to: .requiresApproval)
+            model.receiveService(.requiresApproval)
+            while !model.daemonRunning {
+                await Task.yield()
+            }
+            #expect(looks.count == 2)
+            watch.cancel()
+            await watch.value
         }
 
         // MARK: Help, updates and Quit

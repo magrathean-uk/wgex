@@ -12,7 +12,8 @@
         /// The public profile and settings store.
         public let store: ProfileStore
         private let extraURL: URL
-        /// Set for good once an uninstall removes the app's data: a later save would recreate the deleted container.
+        /// Set once an uninstall removes the app's data: a later save would recreate the deleted container. Only setting WGEX up
+        /// again (`resumeWrites`) clears it.
         public private(set) var writesSuspended = false
         private var activeSaves = 0
         private var drained: [CheckedContinuation<Void, Never>] = []
@@ -53,6 +54,11 @@
             writesSuspended = true
             guard activeSaves > 0 else { return }
             await withCheckedContinuation { drained.append($0) }
+        }
+
+        /// WGEX is set up again after an uninstall that did not finish: preferences are kept from here on.
+        public func resumeWrites() {
+            writesSuspended = false
         }
 
         private func saveEnded() {

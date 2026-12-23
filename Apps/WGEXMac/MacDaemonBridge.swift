@@ -60,12 +60,14 @@
             guard let daemon, !shell.hostGuarded else { return }
             if let service = shell.service as? ServiceController {
                 shell.daemonHooks.refreshServiceApproval = { service.refresh() }
+                shell.daemonHooks.reregister = { try await DaemonUpdateHandoff.reregister(service) }
             }
             shell.daemonHooks.finishUpdate = { [weak shell] in
                 guard let shell else { return }
                 do {
                     try await daemon.finishUpdate(service: shell.service) { state in
-                        await shell.receiveConnection(.connecting)
+                        // Nothing answers until the user has allowed the new service.
+                        await shell.receiveConnection(state == .needsApproval ? .disconnected(lastError: nil) : .connecting)
                         await shell.receiveUpdateHandoff(state == .needsApproval ? .needsApproval : .finishing)
                     }
                 } catch {
@@ -103,7 +105,8 @@
             }
         }
 
-        /// Observes until cancelled; does nothing without a client or while the host guard refuses.
+        /// Observes until cancelled; does nothing without a client or while the host guard refuses. The update is offered for an
+        /// older service that answers, and for one that this app cannot talk to beyond the hand-over (another protocol version).
         public static func observeConnection(_ client: DaemonClient?, shell: MacShellModel) async {
             guard let client, !shell.hostGuarded else { return }
             for await state in await client.connectionStates() {
@@ -116,7 +119,11 @@
                     shell.receiveConnection(.connected(daemonBuild: build))
                     shell.reportSecureInstallRequired()
                 case .connecting: shell.receiveConnection(.connecting)
-                case let .disconnected(error): shell.receiveConnection(.disconnected(lastError: error?.rawValue))
+                case let .disconnected(error):
+                    shell.receiveConnection(.disconnected(lastError: error?.rawValue))
+                    if error == .serviceOutdated {
+                        shell.offerUpdate(true)
+                    }
                 }
             }
         }

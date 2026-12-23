@@ -113,20 +113,23 @@ public struct MacDaemonComposition: Sendable {
         }
     }
 
-    /// Explicit user action: obtain the admin right and hold it through daemon preparation.
+    /// Explicit user action: obtain the admin right and hold it through daemon preparation. Returns once the new service
+    /// answered, or once macOS asks the user to allow it (`changed` reported `.needsApproval`).
     public func finishUpdate(
         service: any ServiceControlling,
         changed: @escaping @Sendable (UpdateHandoffState) async -> Void,
     ) async throws {
         try checkGuard()
         let grant = try await authorizeSecureInstall()
-        try await DaemonUpdateHandoff.run(
+        let outcome = try await DaemonUpdateHandoff.run(
             client: client,
             service: service,
             currentBuild: client.clientBuild,
             grant: grant,
             changed: changed,
         )
+        // The new service starts only once the user has allowed it; the app's approval watch connects to it then.
+        guard outcome == .ready else { return }
         let hello = try await client.connect()
         guard await hello.daemonBuild == client.clientBuild else { throw DaemonError.disconnected }
     }

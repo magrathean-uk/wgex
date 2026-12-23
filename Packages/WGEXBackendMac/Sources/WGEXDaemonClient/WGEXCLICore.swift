@@ -295,7 +295,7 @@ public struct WGEXCLICore: Sendable {
         "The background service gave an answer this tool could not read. If WGEX was updated recently, the service may be older."
 
     private static func protocolMessage(_ error: any Error) -> String? {
-        switch error as? DaemonError {
+        switch error as? DaemonError ?? (error as? DaemonClientError)?.wireError {
         case .unsupportedProtocolVersion: versionMismatchMessage
         case .malformedMessage: unreadableAnswerMessage
         default: nil
@@ -317,7 +317,7 @@ public struct WGEXCLICore: Sendable {
 /// Fixed CLI categories; never formats arbitrary server or system descriptions.
 private enum CLIErrorCategory {
     static func resolve(_ error: any Error) -> (name: String, code: Int32) {
-        let row: DaemonFailurePresentation? = if let daemon = error as? DaemonError {
+        let row: DaemonFailurePresentation? = if let daemon = error as? DaemonError ?? (error as? DaemonClientError)?.wireError {
             daemon.presentation
         } else if let tunnel = error as? TunnelError {
             DaemonError.tunnel(tunnel).presentation

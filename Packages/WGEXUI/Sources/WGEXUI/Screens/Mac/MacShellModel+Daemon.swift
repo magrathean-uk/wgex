@@ -35,6 +35,9 @@
         public var endTrial: ((UUID) async throws -> Void)?
         /// Read-only secure-install measurement; never prompts for authorisation.
         public var secureInstallStatus: (() async throws -> SecureInstallState)?
+        /// Register Again's bounded unregister, wait for the removal and register tries, shared with the update hand-over. Nil
+        /// without the app's service adapter (previews, tests): one plain unregister and register.
+        public var reregister: (() async throws -> Void)?
         /// Refreshes service approval on application activation.
         public var refreshServiceApproval: (() -> Void)?
         /// Propagates the existing surface visibility signal to automatic reconnection.
@@ -57,6 +60,50 @@
         case needsApproval
     }
 
+    /// Registration of the background service, from setup and the Background Service page.
+    public extension MacShellModel {
+        func registerService() async {
+            guard !hostGuarded else { operationMessage = MacShellCopy.hostGuard; return }
+            await perform {
+                // The controller reconciles SMAppService throws with pending approval;
+                // a successful registration leaves the error toast clear.
+                try await self.service.register()
+                self.uninstall.serviceRegistered()
+                await self.refreshService()
+            }
+        }
+
+        func reregisterService() async {
+            guard !hostGuarded else { operationMessage = MacShellCopy.hostGuard; return }
+            // Unregistering stops the running service, and its replacement rolls an armed cutover trial back at startup
+            // (M04-T34 review), so a trial is asked about first; the dialog's default keeps it. M04-T37: the service's
+            // unregister lease closes the window between that check and the unregister; fix round 1: it is confirmed still
+            // held just before the unregister, and asked for again when it lapsed or the service restarted.
+            guard await admitsServiceRestart(), await admitsUnregisterNow() else { return }
+            await perform {
+                if let reregister = self.daemonHooks.reregister {
+                    try await reregister()
+                } else {
+                    try await self.service.unregister()
+                    self.receiveService(.notRegistered)
+                    try await self.service.register()
+                }
+                self.uninstall.serviceRegistered()
+                await self.refreshService()
+            }
+        }
+
+        /// The restart takes an active tunnel down for a moment, so it is asked about by name. An armed trial has its own
+        /// question, which follows.
+        private func admitsServiceRestart() async -> Bool {
+            guard let confirm = confirmServiceRestart, let active = activeProfileID else { return true }
+            if case .armed = status.cutover {
+                return true
+            }
+            return await confirm(profiles.first { $0.id == active }?.name ?? MacStrings.activeTunnel)
+        }
+    }
+
     public extension MacShellModel {
         /// Announces availability without starting an update or displaying an admin prompt.
         func offerUpdate(_ available: Bool) {
@@ -71,7 +118,11 @@
                 do {
                     try await finish()
                     self.updateAvailable = false
-                    self.receiveUpdateHandoff(.idle)
+                    self.uninstall.serviceRegistered()
+                    // Waiting for approval is not the end: its message stays until the new service connects.
+                    if self.updateHandoff != .needsApproval {
+                        self.receiveUpdateHandoff(.idle)
+                    }
                 } catch {
                     self.receiveUpdateHandoff(.idle)
                     throw error
@@ -91,6 +142,15 @@
             }
         }
 
+        /// The new service connected after the approval; a message shown since then stays.
+        package func endUpdateApproval() {
+            guard updateHandoff == .needsApproval else { return }
+            updateHandoff = .idle
+            if operationMessage == MacStrings.needsApprovalAgain {
+                operationMessage = nil
+            }
+        }
+
         /// Reads install evidence without taking the mutation/busy slot.
         func refreshSecureInstall() async {
             guard let read = daemonHooks.secureInstallStatus, daemonRunning, !hostGuarded else { return }
@@ -100,6 +160,7 @@
                 guard revision == connectionRevision, !Task.isCancelled else { return }
                 secureInstall = measured
                 if measured == .verified {
+                    uninstall.serviceVerified()
                     await daemonHooks.daemonReady?()
                 }
             } catch {

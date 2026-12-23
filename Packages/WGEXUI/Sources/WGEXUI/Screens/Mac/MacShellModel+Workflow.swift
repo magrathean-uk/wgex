@@ -8,6 +8,8 @@
         /// Refreshes registration on activation, including the return from System Settings.
         func applicationActivated() async {
             guard !hostGuarded else { return }
+            // A connection now would start the service that the hand-over is replacing; only the approval is read.
+            guard updateHandoff != .finishing else { daemonHooks.refreshServiceApproval?(); return }
             await refreshService()
         }
 
@@ -31,8 +33,12 @@
                     throw error
                 }
                 if self.secureInstall == .verified {
+                    self.uninstall.serviceVerified()
                     await self.daemonHooks.daemonReady?()
-                    await self.completeOnboarding()
+                    // On setup's own service step Continue completes setup, together with the migration it opens.
+                    if !self.showsOnboarding || self.onboardingStep != .backgroundService {
+                        await self.completeOnboarding()
+                    }
                 }
             }
         }
@@ -137,6 +143,11 @@
         var setupOffersRegisterAgain: Bool {
             guard !hostGuarded else { return false }
             return serviceState == .notFound || (serviceState == .notRegistered && setupRegistrationFailed)
+        }
+
+        /// The secure install state setup waits for. Previews have no service that measures it, so nothing holds them.
+        var setupInstall: SecureInstallState {
+            daemonHooks.secureInstallStatus == nil ? .verified : secureInstall
         }
 
         /// Step 2's one plain line under the Background service row, if anything stops the service.
@@ -255,14 +266,15 @@
         }
 
         /// A failed start or stop reaches the shell flattened to `backendUnavailable`, which reads "check approval". When the
-        /// connection itself was refused for its version (the service older than the trusted floor, or the app and service
-        /// not matching), the connection state names which; say that instead, with its own next step.
+        /// connection itself was refused for its version (the service older than the trusted floor or than the app, or the app
+        /// and service not matching), the connection state names which; say that instead, with its own next step.
         private func refusedConnectionCopy(replacing copy: MacErrorCopy) -> MacErrorCopy? {
             guard copy == MacErrorCopy(.service), case let .disconnected(lastError) = daemonConnection else { return nil }
             switch lastError {
             case "downgradeDetected": return MacErrorCopy(.downgrade)
             case "appTooOld": return MacErrorCopy(.appTooOld)
             case "protocolMismatch": return MacErrorCopy(.protocolMismatch)
+            case "serviceOutdated": return MacErrorCopy(.serviceOutdated)
             default: return nil
             }
         }

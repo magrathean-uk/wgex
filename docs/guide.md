@@ -31,7 +31,7 @@ If you build WGEX yourself, the [build guide](build.md) shows how. There is no p
 The first time you open WGEX, a setup window leads you through these steps:
 
 1. **Welcome to WGEX.** It says WGEX connects this Mac to your own WireGuard server, with no accounts, no provided servers and no analytics. Choose **Continue**.
-2. **Allow WGEX in the Background.** WGEX keeps your tunnel running after you close its window. macOS asks you to allow that once. See the next section.
+2. **Allow WGEX in the Background.** WGEX keeps your tunnel running after you close its window. macOS asks you to allow that once. The same step then secures the app, which asks for an administrator's password. See the next section.
 3. **Bring your WireGuard tunnels.** You can import tunnels you already have. Choose **Skip** to leave this step.
 4. If you skipped, **Add a Tunnel** appears instead. Choose a way to add one, or choose **Not Now** to leave with an empty window.
 
@@ -46,9 +46,14 @@ The tunnel runs in a background service, not in the app window. macOS must allow
 1. In the setup step, choose **Open System Settings…**. Later, on the **Background Service** page, the button is **Open Login Items Settings…**.
 2. In System Settings, find **Login Items and Extensions**.
 3. Turn on **WGEX**.
-4. Go back to WGEX. The **Background service** row changes from **Needs approval** to **Starting…** and then **Running**. **Continue** stays disabled until it is running.
+4. Go back to WGEX. The **Background service** row changes from **Needs approval** to **Starting…** and then **Running**.
+5. Choose **Secure install** and enter an administrator's password. WGEX then belongs to the system, so that no other app can change it. No tunnel can connect before this. **Continue** stays disabled until it is done.
 
 If macOS did not register the service, choose **Register Again**. You may be asked for an administrator's approval.
+
+If you left setup before step 5, the window and the menu say "Secure install needed." **Open Background Service** leads to the page with the same button.
+
+**Register Again** also restarts a service that is running. An active tunnel disconnects for a moment, so WGEX asks first.
 
 ### Where WGEX is
 
@@ -444,14 +449,17 @@ The **Log** page also shows **Events**: a time, a category and a plain sentence.
 
 WGEX stops the tunnel, turns the kill switch off, and removes its firewall rules, routes and DNS settings, the background service and the login item. When it says **WGEX is uninstalled**, move WGEX from the Applications folder to the Bin.
 
-If an uninstall started from the command line did not finish, WGEX offers **Finish Uninstall**.
+If an uninstall started from the command line did not finish, WGEX offers **Finish Uninstall**. If one you started in the app did not finish, WGEX offers to go on with it the next time it opens.
+
+If the background service is not running, for example because you never allowed it, WGEX says so and offers **Remove the Rest**. That removes the service's registration, the login item and, if you choose it, your tunnels and settings. What the service itself kept in `/Library/Application Support/WGEX` stays on the Mac.
 
 ## Troubleshooting
 
 | What you see | What to do |
 |---|---|
 | The background service is not approved yet. | Choose **Open Login Items Settings…** and turn on WGEX. |
-| The background service is not installed. / macOS cannot find the background service. Move WGEX to Applications. | Move WGEX to the Applications folder, open it and choose **Register Again**. |
+| The background service is not installed. / macOS cannot find the background service. Move WGEX to Applications. | Move WGEX to the Applications folder, open it, choose **Open Background Service** and then **Register Again**. |
+| Secure install needed. Secure the app before activating a tunnel. | Choose **Open Background Service**, then **Secure install**, and enter an administrator's password. |
 | Background service is not answering | Choose **Open Background Service**, then **Register Again**. If you have no internet, see [My Mac has no internet](#my-mac-has-no-internet). |
 | The background service is older than this app. | Choose **Update Service…** in the menu bar menu or at the top of the window. |
 | Traffic blocked | The tunnel is down with the kill switch or Lockdown on. To get the internet back without the tunnel, choose **Deactivate**; with Lockdown on, turn that off too. To try the tunnel again, choose **Activate**. On hotel Wi-Fi, use **Sign In to This Network…**. On a Mac, see [My Mac has no internet](#my-mac-has-no-internet). |

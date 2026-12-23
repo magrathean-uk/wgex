@@ -9,31 +9,24 @@ import WGEXDaemonProtocol
 @Suite(.timeLimit(.minutes(1)))
 private struct UpdateHandoffTests {
     @Test
-    func `compatible older daemon admits preparation before registration and approval`() async throws {
+    func `compatible older daemon admits preparation before registration, and approval ends the hand-off`() async throws {
         let transport = ScriptedStatusTransport(daemonBuild: 9)
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 1)
         _ = try await client.connect()
         let states = Mutex<[UpdateHandoffState]>([])
         let service = BootoutService(register: .stay(.requiresApproval))
-        let handoff = Task {
-            try await DaemonUpdateHandoff.run(
-                client: client,
-                service: service,
-                currentBuild: 10,
-                grant: Data([1]),
-                changed: { value in states.withLock { $0.append(value) } },
-            )
-        }
-        while !states.withLock({ $0.contains(.needsApproval) }) {
-            await Task.yield()
-        }
+        let outcome = try await DaemonUpdateHandoff.run(
+            client: client,
+            service: service,
+            currentBuild: 10,
+            grant: Data([1]),
+            changed: { value in states.withLock { $0.append(value) } },
+        )
+        #expect(outcome == .needsApproval)
         #expect(await transport.requests.contains(.prepareForUpdate))
         #expect(await transport.preparationHadGrant)
         #expect(service.calls == ["unregister", "register"])
-        #expect(states.withLock { $0.first } == .finishing)
-        service.transition(to: .enabled)
-        try await handoff.value
-        #expect(states.withLock { $0.last } == .ready)
+        #expect(states.withLock { $0 } == [.finishing, .needsApproval])
         await client.disconnect()
     }
 
@@ -187,26 +180,86 @@ private struct UpdateHandoffTests {
         #expect(states == [.finishing, .ready])
     }
 
+    /// The older daemon has stopped its tunnel and left; launchd starts it again only for a connection, so one is made.
     @Test
-    func `approval is awaited past the registration bound`() async throws {
-        let service = BootoutService(register: .stay(.requiresApproval))
+    func `a hand-off that fails with the old service still registered connects to it again`() async {
+        let service = BootoutService(unregister: .fail(.system(code: 3)))
         let transport = ScriptedStatusTransport(daemonBuild: 9)
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 1)
-        let states = Mutex<[UpdateHandoffState]>([])
-        let run = Task {
+        await #expect(throws: ServiceError.system(code: 3)) {
             try await DaemonUpdateHandoff.run(
-                client: client, service: service, currentBuild: 10, grant: Data([1]), limits: Self.fast,
-                changed: { value in states.withLock { $0.append(value) } },
+                client: client, service: service, currentBuild: 10, grant: Data([1]), limits: Self.fast, changed: { _ in },
             )
         }
-        while !states.withLock({ $0.contains(.needsApproval) }) {
+        #expect(await transport.requests.filter { $0.kind == .hello }.count == 2)
+        #expect(await client.currentConnectionState() == .connected(daemonBuild: 9))
+        await client.disconnect()
+    }
+
+    /// Register Again uses the same steps: unregister can return before launchd has removed the daemon.
+    @Test
+    func `register again waits for the removal before it registers`() async throws {
+        let service = BootoutService(unregister: .returnsBeforeBootout)
+        let run = Task { try await DaemonUpdateHandoff.reregister(service, limits: Self.patient) }
+        while service.calls.isEmpty {
             await Task.yield()
         }
-        try await Task.sleep(for: .milliseconds(300))
-        service.transition(to: .enabled)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(service.calls == ["unregister"])
+        service.transition(to: .notRegistered)
         try await run.value
-        #expect(states.withLock { $0 } == [.finishing, .needsApproval, .ready])
+        #expect(service.calls == ["unregister", "register"])
+        #expect(service.registeredFrom == [.notRegistered])
+    }
+
+    @Test
+    func `register again retries a failed register and ends when approval is needed`() async throws {
+        let retried = BootoutService(register: .failFirst(1, .system(code: 1)))
+        try await DaemonUpdateHandoff.reregister(retried, limits: Self.fast)
+        #expect(retried.calls == ["unregister", "register", "register"])
+        let pending = BootoutService(unregister: .hang, register: .stay(.requiresApproval))
+        try await DaemonUpdateHandoff.reregister(pending, limits: Self.fast)
+        #expect(pending.calls == ["unregister", "register"])
+        pending.release()
+    }
+
+    // MARK: A daemon of an older protocol version
+
+    /// The daemon in the field refuses every envelope but its own version's, and says only that it cannot read it.
+    @Test(arguments: [Envelope.currentProtocolVersion - 1, ProtocolCompatibility.oldestHandoverProtocolVersion])
+    func `a daemon of an older protocol version is reported outdated and steps aside in its own version`(_ version: Int) async throws {
+        let transport = OlderProtocolTransport(protocolVersion: version, build: 9)
+        let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 1)
+        await #expect(throws: DaemonClientError.serviceOutdated(daemonBuild: 9, protocolVersion: version)) {
+            try await client.connect()
+        }
+        #expect(await client.currentConnectionState() == .disconnected(lastError: .serviceOutdated))
+        // Nothing but the greeting reaches such a daemon outside the hand-over.
+        #expect(await transport.served.map(\.kind) == [.hello])
+
+        let service = BootoutService()
+        let states = Mutex<[UpdateHandoffState]>([])
+        let outcome = try await DaemonUpdateHandoff.run(
+            client: client, service: service, currentBuild: 10, grant: Data([1]), limits: Self.fast,
+            changed: { value in states.withLock { $0.append(value) } },
+        )
+        #expect(outcome == .ready)
+        #expect(states.withLock { $0 } == [.finishing, .ready])
+        #expect(await transport.served.map(\.kind) == [.hello, .hello, .hello, .prepareForUpdate])
+        #expect(await transport.preparationGrant == Data([1]))
+        #expect(service.calls == ["unregister", "register"])
         await client.disconnect()
+    }
+
+    @Test
+    func `a daemon that is not older keeps the first refusal`() async {
+        for (version, build) in [(Envelope.currentProtocolVersion + 1, 11), (Envelope.currentProtocolVersion - 1, 10)] {
+            let transport = OlderProtocolTransport(protocolVersion: version, build: build)
+            let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, minimumDaemonBuild: 1)
+            await #expect(throws: DaemonError.malformedMessage) { try await client.connect() }
+            #expect(await client.currentConnectionState() == .disconnected(lastError: .protocolMismatch))
+            #expect(await !transport.served.contains(.prepareForUpdate))
+        }
     }
 
     private static let fast = UpdateHandoffLimits(
@@ -231,6 +284,38 @@ private struct UpdateHandoffTests {
         )
         #expect(await transport.requests.contains(.prepareForUpdate))
         return states.withLock { $0 }
+    }
+}
+
+/// Speaks one protocol version, as every daemon does; the envelope is read as a daemon up to protocol 11 reads it.
+private actor OlderProtocolTransport: XPCTransport {
+    private let protocolVersion: Int
+    private let build: Int
+    private(set) var served: [Request] = []
+    private(set) var preparationGrant: Data?
+
+    init(protocolVersion: Int, build: Int) {
+        self.protocolVersion = protocolVersion
+        self.build = build
+    }
+
+    func connect(callbacks _: XPCClientCallbacks) {}
+    func invalidate() {}
+
+    func send(_ envelope: Data, secrets _: Data?) throws -> Data {
+        let received = try WireCodec.decode(Envelope.self, from: envelope)
+        guard received.protocolVersion == protocolVersion else { return try WireCodec.encode(Reply.error(.malformedMessage)) }
+        served.append(received.body)
+        switch received.body {
+        case .hello:
+            return try WireCodec.encode(Reply.hello(HelloReply(
+                daemonVersion: "1", daemonBuild: build, protocolVersion: protocolVersion, minimumClientBuild: 1,
+            )))
+        case .prepareForUpdate:
+            preparationGrant = received.authorization
+            return try WireCodec.encode(Reply.ok)
+        default: return try WireCodec.encode(Reply.error(.malformedMessage))
+        }
     }
 }
 

@@ -106,6 +106,11 @@
         /// be renewed or asked for again, or End Trial did not end the trial a read showed. The app installs a dialog whose
         /// default cancels. Unset (previews, tests): refused, with the warning shown.
         @ObservationIgnored public var confirmRegisterAgainUnreached: (@MainActor () async -> Bool)?
+        /// Asked before Register Again restarts the service under an active tunnel, with that tunnel's name; true goes on. The
+        /// app installs a dialog whose default cancels. Unset (previews, tests): nobody can be asked, and it goes on.
+        @ObservationIgnored public var confirmServiceRestart: (@MainActor (_ tunnel: String) async -> Bool)?
+        /// Wakes `watchServiceApproval` when the service is no longer enabled; set while it runs.
+        @ObservationIgnored package var serviceLapsed: AsyncStream<Void>.Continuation?
 
         public init(
             dependencies: MacShellDependencies,
@@ -206,6 +211,7 @@
                     daemonRunning = false
                 }
                 secureInstall = .notReporting
+                serviceLapsed?.yield()
             }
         }
 
@@ -268,31 +274,6 @@
                 // Cancel may have arrived while installation was awaiting XPC.
                 guard self.requestedProfileID == profile.id else { return }
                 try await self.backend.start(profile.id, transport: nil)
-            }
-        }
-
-        public func registerService() async {
-            guard !hostGuarded else { operationMessage = MacShellCopy.hostGuard; return }
-            await perform {
-                // The controller reconciles SMAppService throws with pending approval;
-                // a successful registration leaves the error toast clear.
-                try await self.service.register()
-                await self.refreshService()
-            }
-        }
-
-        public func reregisterService() async {
-            guard !hostGuarded else { operationMessage = MacShellCopy.hostGuard; return }
-            // Unregistering stops the running service, and its replacement rolls an armed cutover trial back at startup
-            // (M04-T34 review), so a trial is asked about first; the dialog's default keeps it. M04-T37: the service's
-            // unregister lease closes the window between that check and the unregister; fix round 1: it is confirmed still
-            // held just before the unregister, and asked for again when it lapsed or the service restarted.
-            guard await admitsUnregisterNow() else { return }
-            await perform {
-                try await self.service.unregister()
-                self.receiveService(.notRegistered)
-                try await self.service.register()
-                await self.refreshService()
             }
         }
 
@@ -511,6 +492,7 @@
                 daemonRunning = true
                 downgradeDetected = false
                 appTooOld = false
+                endUpdateApproval()
                 secureInstallTask = Task { await self.refreshSecureInstall() }
             } else {
                 daemonRunning = false
@@ -545,11 +527,12 @@
             }
         }
 
-        /// Setup step 2 holds Continue until macOS reports the background service running (SPEC 7); step 3 has no Continue.
+        /// Setup step 2 holds Continue until macOS reports the background service running (SPEC 7) and the app is secured, since
+        /// no tunnel can connect before that; step 3 has no Continue.
         var canAdvance: Bool {
             switch onboardingStep {
             case .welcome: true
-            case .backgroundService: serviceState == .enabled && daemonRunning
+            case .backgroundService: serviceState == .enabled && daemonRunning && setupInstall == .verified
             case .bringTunnels: migration.importedCount > 0
             case .turnOffWireGuard: migration.canContinueFromTurnOff
             case .killSwitch: true

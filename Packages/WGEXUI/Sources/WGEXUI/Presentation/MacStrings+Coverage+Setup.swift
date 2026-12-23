@@ -5,6 +5,6 @@ public nonisolated extension MacStrings {
     /// Static copy added by M07-T06, appended to ``catalogue``.
     static let setupCatalogue: [String] = [
         welcomeToWGEX, wgexConnectsThisMacToYourOwnServer, allowWGEXInTheBackground, wgexKeepsYourTunnelRunning,
-        openSystemSettingsEllipsis, startingEllipsis, backgroundServiceNotRegistered, backgroundServiceNotFound,
+        setupSecureInstall, openSystemSettingsEllipsis, startingEllipsis, backgroundServiceNotRegistered, backgroundServiceNotFound,
     ]
 }

@@ -114,6 +114,12 @@ public nonisolated extension MacStrings {
     static let protocolMismatchConsequence = "The app and background service cannot exchange this request."
     /// Action for the protocolMismatch workflow outcome.
     static let protocolMismatchAction = "Install matching versions of the app and service."
+    /// Title for the serviceOutdated workflow outcome.
+    static let serviceOutdatedTitle = "Service is out of date"
+    /// Consequence for the serviceOutdated workflow outcome.
+    static let serviceOutdatedConsequence = "WGEX was updated, but the background service is still the older version."
+    /// Action for the serviceOutdated workflow outcome.
+    static let serviceOutdatedAction = "Choose Update Service… in the window or the menu."
     /// Title for the appTooOld workflow outcome.
     static let appTooOldTitle = "App is out of date"
     /// Consequence for the appTooOld workflow outcome.

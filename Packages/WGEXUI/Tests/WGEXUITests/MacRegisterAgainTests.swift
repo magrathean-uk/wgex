@@ -83,5 +83,56 @@
             #expect(service.calls.contains(.unregister) == (answer == true))
             #expect(model.operationMessage == (answer == nil ? MacStrings.registerAgainUnreachedWarning : nil))
         }
+
+        /// Register Again restarts the service, so an active tunnel is named in a question first; Cancel changes nothing. With
+        /// no tunnel, and where nobody can be asked, it goes on.
+        @Test(arguments: [nil, false, true] as [Bool?], [false, true])
+        func `register again asks before it takes an active tunnel down`(_ answer: Bool?, _ active: Bool) async {
+            let service = FakeServiceController(initial: .enabled)
+            let home = TunnelProfile(name: "Home")
+            var up = status()
+            up.activeProfileID = active ? home.id : nil
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: service, simulated: true),
+                profiles: [home], status: up, now: date,
+            )
+            var asked: [String] = []
+            if let answer {
+                model.confirmServiceRestart = { asked.append($0); return answer }
+            }
+            await model.reregisterService()
+            #expect(asked == (active && answer != nil ? ["Home"] : []))
+            #expect(service.calls.contains(.unregister) == !(active && answer == false))
+        }
+
+        /// The app's adapter waits for the removal and tries again; the shell then never registers on its own.
+        @Test
+        func `register again leaves the waiting and the tries to the service adapter`() async {
+            let service = FakeServiceController(initial: .enabled)
+            let model = model(service, answer: nil) {}
+            var runs = 0
+            model.daemonHooks.reregister = { runs += 1 }
+            await model.reregisterService()
+            #expect(runs == 1 && service.calls.isEmpty)
+            #expect(model.serviceState == .enabled && model.operationMessage == nil)
+        }
+
+        /// An update that ends waiting for approval gives the shell back; the message stays until the new service connects.
+        @Test
+        func `an update that waits for approval does not hold the shell`() async {
+            let service = FakeServiceController(initial: .enabled)
+            let model = model(service, answer: nil) {}
+            model.offerUpdate(true)
+            model.daemonHooks.finishUpdate = { [weak model] in
+                model?.receiveUpdateHandoff(.finishing)
+                model?.receiveUpdateHandoff(.needsApproval)
+            }
+            await model.finishUpdate()
+            #expect(!model.busy && !model.updateAvailable)
+            #expect(model.serviceState == .requiresApproval)
+            #expect(model.operationMessage == MacStrings.needsApprovalAgain)
+            model.receiveConnection(.connected(daemonBuild: 11))
+            #expect(model.updateHandoff == .idle && model.operationMessage == nil)
+        }
     }
 #endif

@@ -120,15 +120,16 @@ package extension DaemonDispatcher {
     }
 
     /// Before the first publication only the handshake, subscriptions and plain reads pass. A status read waits briefly, then
-    /// answers `recovering`; any other request waits for the publication within its client budget, then answers `recovering`
-    /// unserved, so a client is never left without a reply while startup restores the policy.
+    /// answers `recovering`; any other request waits for the publication within its client budget, at most the stop budget, then
+    /// answers `recovering` unserved, so a client is never left without a reply while startup restores the policy. The longer
+    /// budgets of an uninstall or an update are for their work, not for this wait.
     func holdForFirstPublication(_ request: Request) async throws {
         guard let fence = startupFence, !fence.isOpen else { return }
         let bound: Duration
         switch request {
         case .hello, .subscribeEvents, .secureInstallStatus, .profileRevision: return
         case .status, .statusTelemetry, .protectionReasons: bound = StartupFence.statusHold
-        default: bound = RequestDeadline.duration(for: request) - .seconds(1)
+        default: bound = min(RequestDeadline.duration(for: request), .seconds(30)) - .seconds(1)
         }
         guard await fence.wait(bound: bound, clock: clock) else { throw DaemonError.recovering }
     }

@@ -92,6 +92,7 @@
                 removeKeychainItems: MacUninstallComposition.keychainRemoval(secretStore),
                 removePreferences: MacUninstallComposition.removeDefaults,
                 quit: { MacUninstallComposition.terminateAfterSheets() },
+                memory: permitted ? MacUninstallComposition.defaultsMemory() : MacUninstallMemory(),
             )
             let dependencies = MacShellDependencies(
                 backend: daemon.client, service: service, simulated: false, hostGuarded: !permitted,

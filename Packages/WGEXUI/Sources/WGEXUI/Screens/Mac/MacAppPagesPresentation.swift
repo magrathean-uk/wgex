@@ -114,6 +114,20 @@
             return NextStep(step: step, message: message, primary: primary, alternatives: alternatives)
         }
 
+        /// The same step in setup, where a service that runs is ready only with a verified install: Continue waits for it.
+        package static func setupStep(_ next: NextStep, install: SecureInstallState) -> NextStep {
+            if install == .needsAttention(.bundleWritable), next.step == .installAttention {
+                return NextStep(
+                    step: next.step, message: MacStrings.setupSecureInstall, primary: next.primary, alternatives: next.alternatives,
+                )
+            }
+            guard next.step == .ready, install != .verified else { return next }
+            let verify: ServiceAction? = install.actionTitle.map { .verifyInstall(title: $0) }
+            return NextStep(
+                step: .installAttention, message: install.detail, primary: verify, alternatives: next.alternatives.filter { $0 != verify },
+            )
+        }
+
         /// The one step the service page leads with, in order of what blocks the tunnel first.
         private static func serviceStep(
             state: ServiceState, running: Bool, install: SecureInstallState, updateAvailable: Bool, needsRegistration: Bool,
@@ -124,10 +138,11 @@
                 .approvalPending
             } else if case .needsAttention = install {
                 .installAttention
+            } else if updateAvailable {
+                // Also while nothing is connected: an older service of another protocol version refuses the connection.
+                .updatePending
             } else if state == .enabled, !running {
                 .starting
-            } else if updateAvailable {
-                .updatePending
             } else if state == .enabled {
                 .ready
             } else {

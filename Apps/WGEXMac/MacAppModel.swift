@@ -274,7 +274,8 @@
                 async let service: Void = shell.observeService()
                 async let connection: Void = MacDaemonBridge.observeConnection(daemon?.client, shell: shell)
                 async let relay: Void = onDemandRelay?.run() ?? ()
-                // Approval in System Settings is seen without a relaunch, even if WGEX is never brought to the front.
+                // Approval in System Settings is seen without a relaunch, even if WGEX is never brought to the front. Reads the
+                // registration only while the service is not enabled.
                 async let approval: Void = shell.watchServiceApproval()
                 _ = await (tunnel, service, connection, relay, approval)
             }

@@ -211,3 +211,52 @@ private struct DispatcherTests {
         #expect(try await first.value == .started(Generation(rawValue: 42)))
     }
 }
+
+#if os(macOS)
+    /// The object a real XPC connection calls, which the in-memory transport of the other tests bypasses.
+    @Suite(.timeLimit(.minutes(1)))
+    private struct DaemonExportTests {
+        private func export(accepted: Bool = true) -> DaemonExport {
+            let dispatcher = DaemonDispatcher(service: DispatcherService(), daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1)
+            return DaemonExport(
+                daemon: dispatcher,
+                accepted: Task {
+                    guard accepted else { throw DaemonError.unauthorised }
+                    return try await dispatcher.accept(peer: testPeer(), callbacks: .init())
+                },
+                afterUpdateReply: {},
+                afterReplies: { $0() },
+            )
+        }
+
+        private func send(_ bytes: Data, to export: DaemonExport) async throws -> Reply {
+            let reply = await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
+                export.send(bytes) { continuation.resume(returning: $0) }
+            }
+            return try WireCodec.decode(Reply.self, from: reply)
+        }
+
+        private let hello = Envelope(body: .hello(clientVersion: "1", clientBuild: 10))
+
+        /// The client tells an update to finish from a damaged message by this.
+        @Test func `another protocol version is named and a damaged message is malformed`() async throws {
+            for version in [Envelope.currentProtocolVersion - 1, Envelope.currentProtocolVersion + 1] {
+                var other = hello
+                other.protocolVersion = version
+                #expect(try await send(WireCodec.encode(other), to: export()) == .error(.unsupportedProtocolVersion(version)))
+            }
+            #expect(try await send(Data([1, 2, 3]), to: export()) == .error(.malformedMessage))
+        }
+
+        @Test func `a start on the plain method is refused and a hello is answered`() async throws {
+            let start = Envelope(body: .startIntent(profileID: UUID(), transport: nil, hasSecrets: false))
+            #expect(try await send(start.encoded(), to: export()) == .error(.malformedMessage))
+            guard case let .hello(reply) = try await send(hello.encoded(), to: export()) else { Issue.record("no hello"); return }
+            #expect(reply.daemonBuild == 10)
+        }
+
+        @Test func `a connection that was not accepted answers disconnected`() async throws {
+            #expect(try await send(hello.encoded(), to: export(accepted: false)) == .error(.disconnected))
+        }
+    }
+#endif

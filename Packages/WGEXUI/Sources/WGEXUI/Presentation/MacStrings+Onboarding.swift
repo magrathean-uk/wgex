@@ -24,6 +24,8 @@ public nonisolated extension MacStrings {
     static let allowWGEXInTheBackground = "Allow WGEX in the Background"
     /// Setup step 2 text (SPEC 7).
     static let wgexKeepsYourTunnelRunning = "WGEX keeps your tunnel running after you close this window. macOS asks you to allow that once."
+    /// Setup step 2 text once the service runs and the app still belongs to the person who copied it.
+    static let setupSecureInstall = "One more step before a tunnel can connect: WGEX must belong to the system, so that no other app can change it. Choose Secure install. macOS asks for an administrator's password once."
     /// Setup step 2 button that opens Login Items in System Settings.
     static let openSystemSettingsEllipsis = "Open System Settings…"
     /// Setup step 2 row word while the approved background service has not yet reported in.

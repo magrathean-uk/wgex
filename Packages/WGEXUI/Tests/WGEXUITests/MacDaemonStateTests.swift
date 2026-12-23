@@ -82,7 +82,8 @@
         @Test(arguments: [
             ("downgradeDetected", MacErrorCopy.Kind.downgrade),
             ("appTooOld", .appTooOld),
-            ("protocolMismatch", .protocolMismatch)
+            ("protocolMismatch", .protocolMismatch),
+            ("serviceOutdated", .serviceOutdated),
         ])
         func `a request failed by a version refusal says so instead of service unavailable`(
             lastError: String, kind: MacErrorCopy.Kind,

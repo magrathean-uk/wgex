@@ -63,6 +63,15 @@
             self.name = name; self.log = log; self.state = Mutex(state); self.failures = Countdown(failures)
         }
 
+        /// The service runs and answers: nothing serves its Mach name before approval or after an unregister.
+        internal var registered: Bool {
+            state.withLock { $0 == .enabled }
+        }
+
+        internal func set(_ next: ServiceState) {
+            state.withLock { $0 = next }
+        }
+
         internal var operations: ServiceController.Operations {
             ServiceController.Operations(
                 register: { [self] in log.append("\(name).register"); state.withLock { $0 = .enabled } },
@@ -81,6 +90,53 @@
 
         internal func controller(guarded: Bool = false) -> ServiceController {
             ServiceController(operations: operations, sysctl: VM(present: !guarded), isDebugBuild: true)
+        }
+    }
+
+    /// Stub daemon: answers the handshake while its service is registered, records `uninstall` with its authorisation, and
+    /// reports a held uninstall. `outlives`: it still answers after macOS removed the registration.
+    internal actor UninstallDaemon: XPCTransport {
+        private let log: UninstallLog
+        private var failures: [DaemonError]
+        private let held: UninstallProgress?
+        private let service: ServiceStub
+        private let outlives: Bool
+        internal private(set) var uninstallAuthorisations: [Data?] = []
+        internal private(set) var mutating = 0
+
+        internal init(log: UninstallLog, service: ServiceStub, failures: [DaemonError], held: UninstallProgress?, outlives: Bool) {
+            self.log = log; self.failures = failures; self.held = held; self.service = service; self.outlives = outlives
+        }
+
+        internal func connect(callbacks _: XPCClientCallbacks) throws {
+            guard outlives || service.registered else { throw DaemonError.disconnected }
+        }
+
+        internal func invalidate() {}
+
+        internal func send(_ envelope: Data, secrets _: Data?) async throws -> Data {
+            let decoded = try Envelope.decode(envelope)
+            switch decoded.body {
+            case .hello:
+                return try WireCodec.encode(Reply.hello(.init(
+                    daemonVersion: "1", daemonBuild: 10, protocolVersion: Envelope.currentProtocolVersion, minimumClientBuild: 1,
+                )))
+            case .status: return try WireCodec.encode(Reply.status(.idle))
+            case .statusTelemetry:
+                var telemetry = StatusTelemetry(status: .idle)
+                telemetry.uninstall = held
+                return try WireCodec.encode(Reply.statusTelemetry(telemetry))
+            case let .uninstall(purgeState):
+                log.append("daemon.uninstall(\(purgeState))")
+                uninstallAuthorisations.append(decoded.authorization)
+                if !failures.isEmpty {
+                    return try WireCodec.encode(Reply.error(failures.removeFirst()))
+                }
+                return try WireCodec.encode(Reply.ok)
+            default:
+                mutating += 1
+                return try WireCodec.encode(Reply.ok)
+            }
         }
     }
 #endif

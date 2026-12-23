@@ -39,6 +39,8 @@
 
             let update = step(.enabled, update: true)
             #expect(update.step == .updatePending && update.primary == .finishUpdate)
+            // An older service of another protocol version refuses the connection: that is an update, not a slow start.
+            #expect(step(.enabled, running: false, update: true).step == .updatePending)
 
             let ready = step(.enabled)
             #expect(ready.step == .ready && ready.primary == nil)
@@ -71,6 +73,25 @@
                     }
                 }
             }
+        }
+
+        /// Setup holds Continue until the app is secured, so its step is never "ready" before that and always says what to do.
+        @Test
+        func `setup leads with secure install once the service runs`() {
+            func setup(_ install: SecureInstallState) -> Presentation.NextStep {
+                Presentation.setupStep(step(.enabled, install: install), install: install)
+            }
+            let needed = setup(.needsAttention(.bundleWritable))
+            #expect(needed.message == MacStrings.setupSecureInstall && needed.message.contains("administrator"))
+            #expect(needed.primary == .verifyInstall(title: MacStrings.secureInstall))
+            for install in [SecureInstallState.notReporting, .checking] {
+                let waiting = setup(install)
+                #expect(waiting.step == .installAttention && waiting.message == install.detail)
+                #expect(waiting.primary == install.actionTitle.map { .verifyInstall(title: $0) })
+            }
+            #expect(setup(.verified).step == .ready)
+            let approval = step(.requiresApproval, running: false, install: .notReporting)
+            #expect(Presentation.setupStep(approval, install: .notReporting) == approval)
         }
 
         @Test

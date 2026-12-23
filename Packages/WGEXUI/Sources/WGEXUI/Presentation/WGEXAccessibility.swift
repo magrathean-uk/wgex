@@ -149,6 +149,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .main, id: "wgex.main.onDemandToggle", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.openBackgroundService", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.openLoginItems", requiredAtLaunch: false),
+        Entry(screen: .main, id: "wgex.main.openServicePage", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.serviceNotice", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.updateService", requiredAtLaunch: false),
         Entry(screen: .main, id: "wgex.main.signInWarning", requiredAtLaunch: false),
