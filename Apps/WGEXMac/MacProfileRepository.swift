@@ -202,6 +202,9 @@
             if intent.saved.isComplete {
                 journal.unregistering.removeAll { $0 == intent.profileID }
             }
+            // The person kept this tunnel: a deletion that failed earlier must not be carried out later.
+            journal.deleting.removeAll { $0.id == intent.profileID }
+            journal.failedDeletions.removeAll { $0.id == intent.profileID }
         }
 
         /// The shell must refuse a possibly active profile: daemon removal can stop its tunnel.
@@ -212,13 +215,18 @@
             // A status refusal is an unaccepted deletion, not an intent to replay silently later.
             try await checkDeletion(profile.id)
             var journal = try readJournal()
-            journal.failedDeletions.removeAll { $0.id == profile.id }
-            if !journal.deleting.contains(where: { $0.id == profile.id }) {
-                var publicProfile = profile
-                publicProfile.original = nil
-                journal.deleting.append(publicProfile)
+            var profile = profile
+            // An unfinished save of this tunnel is completed or undone first: left behind, it could register the tunnel again.
+            if let pending = journal.pendingSaves.first(where: { $0.profileID == profile.id }) {
+                try await resolve(pending, in: &journal)
                 try writeJournal(journal)
+                profile = try await storedDocument(profile.id) ?? profile
             }
+            journal.failedDeletions.removeAll { $0.id == profile.id }
+            // An entry of an earlier attempt may hold an older document; a replay compares the entry with the stored one.
+            journal.deleting.removeAll { $0.id == profile.id }
+            journal.deleting.append(Self.publicCopy(profile) ?? profile)
+            try writeJournal(journal)
             try await processDeletion(profile, journal: &journal)
         }
 
@@ -266,11 +274,25 @@
                 try writeJournal(journal)
             }
             for profile in journal.deleting {
+                // A document that cannot be read now proves nothing: its deletion stays recorded for a later pass.
+                guard let unchanged = try? await isStillAsRecorded(profile) else { continue }
+                guard unchanged else {
+                    journal.deleting.removeAll { $0.id == profile.id }
+                    try writeJournal(journal)
+                    continue
+                }
                 try await processDeletion(profile, journal: &journal)
             }
             try await retire(&journal)
             try await finishUnregistering(&journal)
             try writeJournal(journal)
+        }
+
+        /// Whether a recorded deletion may be replayed: the stored document is the one the person deleted, or is already gone.
+        /// One that was changed since is kept with its keys. Throws when the document cannot be read.
+        private func isStillAsRecorded(_ profile: TunnelProfile) async throws -> Bool {
+            guard let stored = try await storedDocument(profile.id) else { return true }
+            return Self.publicCopy(stored) == Self.publicCopy(profile)
         }
 
         private func processDeletion(_ profile: TunnelProfile, journal: inout Journal) async throws {
@@ -333,66 +355,6 @@
         private func writeJournal(_ journal: Journal) throws {
             try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
-        }
-    }
-
-    /// Key identities for a save.
-    fileprivate extension MacProfileRepository {
-        /// The keys to write and the document to save, refused when the document is invalid or would turn a complete tunnel
-        /// back into an incomplete one.
-        func validatedKeys(
-            _ profile: TunnelProfile, parsed: borrowing ParsedSecrets, previous: TunnelProfile?,
-        ) throws -> ([(SecretID, MacKeyBuffer)], TunnelProfile) {
-            var saved = profile
-            let keys = try prepareKeys(profile, parsed: parsed, previous: previous, saved: &saved)
-            let complete = saved.isComplete
-            guard complete || previous?.isComplete != true,
-                  !(complete ? saved.validate() : saved.storageDiagnostics()).contains(where: { $0.severity == .error })
-            else {
-                throw ProfileStoreError.invalidDocument
-            }
-            return (keys, saved)
-        }
-
-        static func accounts(_ profile: TunnelProfile) -> [SecretID] {
-            let entries: [(SecretRef, SecretID.Kind)] = [(profile.secrets.privateKey, .privateKey)]
-                + profile.secrets.presharedKeys.values.map { ($0, .presharedKey) }
-                + profile.secrets.carrierCredentials.values.map { ($0, .carrierCredential) }
-            return entries.compactMap { reference, kind in
-                guard case let .daemonStore(id) = reference else { return nil }
-                return SecretID(profileID: profile.id, kind: kind, id: id)
-            }
-        }
-
-        func prepareKeys(
-            _ profile: TunnelProfile, parsed: borrowing ParsedSecrets, previous: TunnelProfile?, saved: inout TunnelProfile,
-        ) throws -> [(SecretID, MacKeyBuffer)] {
-            let privateID = account(
-                profile.secrets.privateKey,
-                previous: previous?.secrets.privateKey,
-                profile: profile.id,
-                kind: .privateKey,
-            )
-            var keys = try [(privateID, parsed.withKey(profile.secrets.privateKey) { try MacKeyBuffer(SecretBytes(copying: $0)) })]
-            saved.secrets.privateKey = .daemonStore(id: privateID.id)
-            for (peer, reference) in profile.secrets.presharedKeys {
-                let matching = previous?.secrets.presharedKeys.values.first { $0 == reference } ?? previous?.secrets.presharedKeys[peer]
-                let id = account(reference, previous: matching, profile: profile.id, kind: .presharedKey)
-                try keys.append((id, parsed.withKey(reference) { try MacKeyBuffer(SecretBytes(copying: $0)) }))
-                saved.secrets.presharedKeys[peer] = .daemonStore(id: id.id)
-            }
-            return keys
-        }
-
-        func account(_ reference: SecretRef, previous: SecretRef?, profile: UUID, kind: SecretID.Kind) -> SecretID {
-            // Reuse the existing destination identity on import replacement as well as editor saves.
-            if case let .daemonStore(id) = previous {
-                return SecretID(profileID: profile, kind: kind, id: id)
-            }
-            if case let .daemonStore(id) = reference {
-                return SecretID(profileID: profile, kind: kind, id: id)
-            }
-            return SecretID(profileID: profile, kind: kind)
         }
     }
 

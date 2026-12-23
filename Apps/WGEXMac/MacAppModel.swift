@@ -108,6 +108,8 @@
         /// The main window's open action, installed by a SwiftUI view that is live from launch (the app commands).
         /// Until it exists, opens stay queued in `pendingWindowOpens`.
         @ObservationIgnored private var windowOpener: (() -> Void)?
+        /// Whether the main window, which carries the app's sheets, is on screen; its view reports it.
+        @ObservationIgnored internal private(set) var mainWindowVisible = false
         /// Read once per composition, never from Settings.body.
         public let acknowledgements: String = AcknowledgementsText.load() ?? MacStrings.acknowledgementsUnavailable
 
@@ -359,6 +361,12 @@
         /// Applies the Dock policy from "Show WGEX in the Dock".
         func applyDock() {
             applyLaunchDock(hidesDock: launchPresentation.hidesDock(showDockIcon: shell.preferences.showDockIcon))
+        }
+
+        /// The main window appeared, disappeared or became occluded.
+        func mainWindowVisibility(_ visible: Bool) {
+            mainWindowVisible = visible
+            uiWork?.visibility(visible, surface: "main", measures: false)
         }
 
         /// Whether a live view has installed the main window's open action.

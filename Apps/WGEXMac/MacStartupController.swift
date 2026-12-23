@@ -25,6 +25,8 @@
 
         /// Commits an exclusive startup choice, restoring the previous choice if a later step fails.
         public func save(_ profile: TunnelProfile, option: MacStartupOption) async throws {
+            // What a failure goes back to. Inside a save of the tunnel this is the document that save wrote, and the save undoes it.
+            let stored = try await loadProfiles().first { $0.id == profile.id } ?? profile
             var updated = profile
             updated.macOptions = option.profileOptions
             let otherLogin = try await loadProfiles().contains { $0.id != profile.id && $0.macOptions.autoConnectAtLogin }
@@ -36,7 +38,7 @@
                 let previous = MacStartupOption(options: profile.macOptions)
                 try? await saveDaemon(profile, previous)
                 try? await applyLoginItem(otherLogin || previous == .login)
-                try? await saveDocument(profile)
+                try? await saveDocument(stored)
                 throw error
             }
         }

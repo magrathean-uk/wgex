@@ -83,6 +83,7 @@
                     // The daemon takes the edit before startup changes, which roll themselves back if they fail.
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
                     if restarts {
+                        try await self.revokeHooksBeforeRestart(hookEditor, of: saved.id)
                         try await self.shell.installRunningEdit(saved)
                     }
                     if previous?.macOptions != saved.macOptions {
@@ -103,19 +104,27 @@
                     shell.selectByAction(saved.id)
                 }
                 editor = nil
+                await applyHookRequest(of: hookEditor, to: saved, revoked: restarts)
                 if restarts {
                     await shell.restartRunningTunnel(saved, rearming: armed)
                 }
-                await applyHookRequest(of: hookEditor, to: saved)
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
         }
 
+        /// The restart must not run hooks the person has just turned off. When the service cannot withdraw them, the save fails and
+        /// the tunnel keeps running as it was.
+        private func revokeHooksBeforeRestart(_ editor: ProfileEditorModel?, of id: UUID) async throws {
+            guard let editor, editor.profileID == id, editor.hooksRevokeRequested else { return }
+            try await shell.revokeHooksConsent(id)
+        }
+
         /// The hook decision made in the editor, carried out once its tunnel is saved: consent for the saved text needs the
-        /// administrator prompt. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
-        internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile) async {
+        /// administrator prompt. A refused or cancelled prompt leaves hooks off and says so; the save itself stands. `revoked` is
+        /// whether a requested withdrawal was made already, ahead of a restart.
+        internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile, revoked: Bool) async {
             guard let editor, editor.profileID == saved.id else { return }
-            if editor.hooksRevokeRequested {
+            if editor.hooksRevokeRequested, !revoked {
                 do { try await shell.revokeHooksConsent(saved.id) } catch { shell.reportError(error) }
             }
             guard editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
@@ -187,6 +196,7 @@
             guard let previous else { return true }
             return previous.interface != saved.interface || previous.peers != saved.peers || previous.secrets != saved.secrets
                 || previous.transport != saved.transport || previous.protection != saved.protection
+                || previous.exclusions != saved.exclusions
         }
 
         /// Whether the editor's keys differ from the stored ones under the same references; unreadable counts as changed.
@@ -254,7 +264,7 @@
             let running = replacing.map(shell.isRunningTunnel) ?? false
             let armed = running && replacing.map(shell.isOnDemandArmed) == true
             let previous = shell.profiles.first { $0.id == (replacing ?? profile.id) }
-            var saved = try importedProfile(profile, replacing: replacing, keepingRulesOf: running ? previous : nil)
+            var saved = try importedProfile(profile, replacing: replacing, keepingRulesOf: replacing == nil ? nil : previous)
             let packed = try MacImportKeyPack(profile: profile, secrets: secrets)
             importSaving = true
             importErrorMessage = nil
@@ -375,8 +385,8 @@
         }
 
         /// The profile an import saves, under the id of the profile it replaces. On-demand rules are not part of the official
-        /// app's tunnel configuration, so its `modify` keeps them: a file without rules that replaces the running profile keeps
-        /// that profile's rules, and an armed profile stays armed across the restart. A file carries no startup options and an
+        /// app's tunnel configuration, so its `modify` keeps them: a file without rules that replaces a profile keeps that
+        /// profile's rules, running or not, and an armed profile stays armed. A file carries no startup options and an
         /// import never runs the startup transaction, so the replaced profile's options are kept: the saved document then
         /// agrees with the login item and the daemon's boot intent, which the replacement leaves as they were. The reserved id
         /// is refused before anything is saved (M08-T19e). A file has no kill switch or always-on Lockdown either (the official
@@ -384,7 +394,7 @@
         /// profile's two flags over: importing a newer config never silently drops protection the user had turned on.
         // swiftformat:disable:next redundantInternal
         internal func importedProfile(
-            _ profile: TunnelProfile, replacing: UUID?, keepingRulesOf running: TunnelProfile?,
+            _ profile: TunnelProfile, replacing: UUID?, keepingRulesOf previous: TunnelProfile?,
         ) throws -> TunnelProfile {
             let id = replacing ?? profile.id
             guard id != TunnelProfile.reservedID else { throw TunnelError.invalidConfiguration(.invalidProfile) }
@@ -396,8 +406,8 @@
                 saved.protection.killSwitch = replaced.protection.killSwitch
                 saved.protection.alwaysOnLockdown = replaced.protection.alwaysOnLockdown
             }
-            if let running, !shell.isOnDemandConfigured(saved) {
-                saved.onDemand = running.onDemand
+            if let previous, !shell.isOnDemandConfigured(saved) {
+                saved.onDemand = previous.onDemand
             }
             return saved
         }
