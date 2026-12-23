@@ -83,7 +83,7 @@
                 Section("Display") { Toggle("Events on screen", isOn: $settings.eventsOnScreen) }.focusSection()
                 TransportSettingsSection(flags: $flags).disabled(!capability.canUseTunnels).focusSection()
                 if flags.relayTransports {
-                    Section("Transports") { Text("Direct WireGuard"); Text("No relay is configured yet.") }.focusSection()
+                    Section("Transports") { Text(MacStrings.directWireGuard); Text("No relay is configured yet.") }.focusSection()
                 }
                 AboutSettingsSection().focusSection()
             }.navigationTitle("Settings")

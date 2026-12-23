@@ -1,6 +1,6 @@
-# Third-party names and marks that must not appear in the App Store name, subtitle, promotional text or description
-# (docs/store/ios-listing.md). The keywords field is exempt. One term per line, matched case-insensitively as whole
-# words; lines starting with # are comments.
+# Third-party names and marks that must not appear in the App Store name, subtitle, promotional text, description or
+# keywords (docs/store/ios-listing.md). The only exceptions are the exact sentences in ALLOWED_SENTENCES of check.py. One term
+# per line, matched case-insensitively as whole words; lines starting with # are comments.
 WireGuard
 Apple
 iPhone

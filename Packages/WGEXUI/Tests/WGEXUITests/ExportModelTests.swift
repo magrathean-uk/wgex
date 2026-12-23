@@ -39,7 +39,7 @@ private struct ExportModelTests {
         #expect(ExportModel.filename(forTunnelNamed: "Home\u{202E}fnoc.exe") == "Home_fnoc.exe.conf")
         #expect(ExportModel.filename(forTunnelNamed: "line\nbreak\u{2028}x") == "line_break_x.conf")
         for unusable in ["", "   ", "///", ".hidden", String(repeating: "n", count: 201)] {
-            #expect(ExportModel.filename(forTunnelNamed: unusable) == "WireGuard.conf")
+            #expect(ExportModel.filename(forTunnelNamed: unusable) == "tunnel.conf")
         }
     }
 

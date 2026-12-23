@@ -73,7 +73,7 @@ Look for: the app opens (no immediate crash), the icon is the WGEX icon, and `ju
 2. On the next screen, "Allow a VPN connection", read that iOS will ask to add a VPN configuration when you first save a tunnel, and tap Continue.
 3. You are now at "Bring your WireGuard tunnels" (step A3).
 
-Look for: the text says "No accounts. No provided servers. No analytics." and iOS has not yet asked to add a VPN (it only asks when a tunnel is first saved). After the first run finishes, open the Settings group at the bottom of the tunnel list > About and check that "Version … (build)" matches the version and build number printed by `just device build`, and that "WireGuard backend" shows a revision.
+Look for: the text says "No accounts. No provided servers. No analytics." and iOS has not yet asked to add a VPN (it only asks when a tunnel is first saved). After the first run finishes, open the Settings group at the bottom of the tunnel list > About and check that "Version … (build)" matches the version and build number printed by `just device build`, and that "Tunnel engine (wireguard-go)" shows a revision.
 
 #### A3. Migration from the official WireGuard app (guided)
 
@@ -189,7 +189,7 @@ Look for: "The archive is ready…", the zip appears in Files, and the deleted t
 **Needs:** none
 
 1. Open the tunnel's page and find the export section (Share, Save as a file with keys, Show as a QR code with keys). Read the lines under it: if the tunnel was imported from a file, a note says when the saved file cannot repeat the original exactly ("Comments and unsupported lines from the original file are not included.") or keeps lines WGEX does not use.
-2. Tap "Save as .conf file with keys" (the wording on screen may differ slightly), read the warning that the file holds private keys and confirm. Save to Files; the suggested name is `WireGuard.conf`.
+2. Tap "Save as .conf file with keys" (the wording on screen may differ slightly), read the warning that the file holds private keys and confirm. Save to Files; the suggested name is the tunnel's name with `.conf`.
 3. Delete the tunnel in the app (E2 describes it) and import the saved file (B1).
 
 Look for: the notes appear before you confirm, the file saves, and it re-imports with the same addresses, peers and settings (the name comes from the file name). Delete the saved file afterwards: it holds throwaway keys, but treat it as secret anyway. Settings > General > "Export all tunnels with keys…" shows the same notes for the tunnels together.

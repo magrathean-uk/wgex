@@ -1,6 +1,6 @@
 # WGEX for iPhone and iPad: App Store listing
 
-The text to paste into App Store Connect. `just store check` reads the fenced blocks under the headings below and fails when a field is over its limit or a listed third-party mark appears outside the keywords field (`Tools/store/banned-marks.txt`). Keep the headings and the one fenced block under each.
+The text to paste into App Store Connect. `just store check` reads the fenced blocks under the headings below and fails when a field is over its limit or when a listed third-party mark (`Tools/store/banned-marks.txt`) appears in the name, subtitle, promotional text, description or keywords. Two sentences in the description are allowed to name WireGuard, word for word as `Tools/store/check.py` lists them: the statement of what the app works with, and the trademark notice. Keep the headings and the one fenced block under each.
 
 Limits come from Apple's [Platform version information](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information) page (promotional text 170 characters, description 4000 characters, keywords 100 bytes, review notes 4000 bytes) and from App Review Guideline [2.3.7](https://developer.apple.com/app-store/review/guidelines/#accurate-metadata) (name 30 characters; subtitles follow the standard metadata rules and make no unverifiable claims). The 30-character subtitle limit is the one set for this task; Apple's pages above do not state it.
 
@@ -29,6 +29,8 @@ A free, open-source VPN client for the server you run yourself. Import a standar
 ```text
 WGEX connects your phone or tablet to a VPN server that you run or that someone you trust runs for you. It does not provide servers, accounts or subscriptions. You bring the configuration; WGEX keeps it on your device and uses it to make the connection.
 
+Works with standard WireGuard configuration files. Other VPN protocols are not supported.
+
 Import
 - Import a tunnel from a .conf file, a ZIP file of them, the clipboard, or by scanning a QR code.
 - Review every tunnel before it is saved, then edit it as a form or as text.
@@ -41,19 +43,21 @@ Connect
 
 Privacy
 - No account, no analytics, no advertising and no crash reporting.
-- Tunnel configurations and their keys are stored in the device Keychain. Private keys are hidden in the editor until you reveal them.
-- Only your tunnel traffic, sent to your own server, and DNS as your configuration sets it, leave the device because of WGEX.
+- Private keys and preshared keys are stored in the device Keychain. The other tunnel settings are stored in the app's private storage on the device. Private keys are hidden in the editor until you reveal them.
+- What leaves the device because of WGEX: your tunnel traffic, sent to your own server, DNS as your configuration sets it, and a small test the first time a tunnel you added during setup connects.
 - A local event log stays on the device. You can share it yourself; it never contains private keys.
 
 WGEX is free and open source under the MIT licence. The source code, the documentation and the privacy policy are public at https://github.com/magrathean-uk/wgex.
 
 You need a tunnel configuration from a server you control or are allowed to use. WGEX does not make a connection safe by itself: what it protects depends on your server and your settings.
+
+WireGuard is a registered trademark of Jason A. Donenfeld. WGEX is not affiliated with or endorsed by the WireGuard project.
 ```
 
 ## Keywords
 
 ```text
-vpn,wireguard,tunnel,self-hosted,conf,config,qr,kill switch,open source,private,network,server
+vpn,tunnel,self-hosted,conf,config,qr,kill switch,open source,private,network,server
 ```
 
 ## Support URL
@@ -122,14 +126,17 @@ WGEX is a client for a VPN that the user sets up with their own server. It does 
 The tunnel runs in a Network Extension packet tunnel provider (the app's PlugIn "WGEXTunnel"), using the packet-tunnel-provider entitlement. The app manages it through NETunnelProviderManager, a subclass of NEVPNManager. WGEX is submitted by an organisation account. The app collects no user data; the first screen says so before any use, and the privacy policy is linked in the store metadata.
 
 How to review:
-1. Install and open WGEX. Read the welcome screens and continue.
-2. Add a tunnel: tap Add, choose Paste Configuration, and paste the configuration below (or save it as a .conf file and import it, or scan its QR code). Review it on the screen that follows and save.
+1. Install and open WGEX. Read the two welcome screens and tap Continue on each. At "Bring your WireGuard tunnels" tap Skip; this ends setup.
+2. Tap Add Tunnel… and continue past the explanation of the VPN request. Choose Paste Configuration…, paste the configuration below and tap Review Configuration (or save it as a .conf file and import it, or scan its QR code). Then tap Add.
 3. The first save makes iOS ask to add a VPN configuration. Allow it and confirm with the passcode.
-4. Open the tunnel and turn it on. The status shows Connected when the handshake with the demo server completes, and the traffic counts start to move.
-5. Turn it off. The Log page shows the events; private keys are never in it.
+4. WGEX then asks once "Block traffic if the tunnel drops?". Leave the kill switch off and tap Done.
+5. Open the tunnel and turn it on. The status reads Active, and the traffic counts start to move when the demo server answers.
+6. Turn it off. The Log page shows the events; private keys are never in it.
+
+If you add the tunnel during setup instead of tapping Skip, WGEX tests its first connection for up to two minutes: a handshake, an answer from the tunnel's DNS server, and a small HTTPS request to captive.apple.com through the tunnel. If the test fails, WGEX turns the tunnel off and says why.
 
 Demo configuration:
-[[PLACEHOLDER: the owner supplies a demo configuration here before submission: a complete, working .conf for a server that stays online during review, with synthetic or dedicated keys. Delete this line and the brackets.]]
+[[PLACEHOLDER: the owner supplies a demo configuration here before submission: a complete, working .conf for a server that stays online during review, forwards internet traffic and answers DNS, with synthetic or dedicated keys. Delete this line and the brackets.]]
 
 The app is not offered in any territory that requires a VPN licence, so no licence information is given. Standard, published cryptography (the WireGuard protocol) is used for the tunnel; the export-compliance answers are in the app's Info.plist.
 ```

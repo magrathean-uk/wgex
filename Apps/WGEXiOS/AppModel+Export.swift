@@ -55,7 +55,7 @@ internal extension AppModel {
                 attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen],
             )
             return try await TunnelArchive
-                .write(names: snapshot.map(\.name), to: directory.appendingPathComponent("WireGuard.zip")) { index in
+                .write(names: snapshot.map(\.name), to: directory.appendingPathComponent(MacStrings.exportAllFilename)) { index in
                     let packed = try await self.secretComposition.load(snapshot[index])
                     let export = ExportModel(profile: snapshot[index], secrets: packed)
                     export.request(.file)

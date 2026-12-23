@@ -84,7 +84,7 @@ private struct MacFidelityTests {
 
     @MainActor @Test func `direct transport labels are neutral and relay labels are secondary blue`() {
         let presentation = ProtectionPresentation.inactive(activeTunnel: "Home")
-        let direct = ConnectionOrb(presentation: presentation, transportName: "Direct WireGuard") { _ in }
+        let direct = ConnectionOrb(presentation: presentation, transportName: MacStrings.directWireGuard) { _ in }
         let relay = ConnectionOrb(presentation: presentation, transportName: "Relay") { _ in }
         #expect(direct.chips.first?.colour == .unknown)
         #expect(relay.chips.first?.colour == .transport)

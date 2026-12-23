@@ -41,7 +41,7 @@ Import a configuration and connect.
 ## Keywords
 
 ```text
-vpn,wireguard,tunnel
+vpn,tunnel
 ```
 
 ## Support URL
@@ -135,19 +135,34 @@ class StoreCheckTests(unittest.TestCase):
                 self.assertIn(f"'{field}' is", err)
 
     def test_keywords_limit_counts_bytes_not_characters(self):
-        listing = GOOD_LISTING.replace("vpn,wireguard,tunnel", "é" * 51)  # 51 characters, 102 bytes
+        listing = GOOD_LISTING.replace("vpn,tunnel", "é" * 51)  # 51 characters, 102 bytes
         code, _, err = run(make_tree(listing))
         self.assertEqual(code, 1)
         self.assertIn("102 bytes", err)
 
-    def test_banned_mark_fails_outside_keywords_and_passes_inside_them(self):
+    def test_banned_mark_fails_in_the_description_and_in_the_keywords(self):
         listing = GOOD_LISTING.replace("Import a configuration and connect.", "Works like the apple of mullvad.")
         code, _, err = run(make_tree(listing))
         self.assertEqual(code, 1)
         self.assertIn("'Description' contains the third-party mark 'Apple'", err)
         self.assertIn("'Mullvad'", err)
-        # The default listing names WireGuard in the keywords only, and passes.
-        self.assertEqual(run(make_tree())[0], 0)
+        code, _, err = run(make_tree(GOOD_LISTING.replace("vpn,tunnel", "vpn,wireguard,tunnel")))
+        self.assertEqual(code, 1)
+        self.assertIn("'Keywords' contains the third-party mark 'WireGuard'", err)
+
+    def test_only_the_exact_allowed_sentences_may_name_a_mark_and_only_in_the_description(self):
+        works, notice = check.ALLOWED_SENTENCES["Description"]
+        plain = "Import a configuration and connect."
+        self.assertEqual(run(make_tree(GOOD_LISTING.replace(plain, f"{plain}\n\n{works}\n\n{notice}")))[0], 0)
+        for field, old, new in (
+            ("Description", plain, f"{works} The best WireGuard app."),
+            ("Description", plain, "Works with WireGuard configuration files."),
+            ("Promotional text", "A free client for your own server.", works),
+        ):
+            with self.subTest(field=field, new=new):
+                code, _, err = run(make_tree(GOOD_LISTING.replace(old, new)))
+                self.assertEqual(code, 1)
+                self.assertIn(f"'{field}' contains the third-party mark 'WireGuard'", err)
 
     def test_a_mark_inside_a_longer_word_is_not_a_hit(self):
         listing = GOOD_LISTING.replace("Import a configuration and connect.", "Pineapples and appleseed.")

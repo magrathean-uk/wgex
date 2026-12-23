@@ -86,8 +86,8 @@ public nonisolated extension PlatformStrings {
     static let logFooterIOS = "Newest at the bottom."
     /// Log: why an activation failed when the system gives no reason, following "Activation failed: ".
     static let vpnExtensionUnavailable = "VPN extension unavailable"
-    /// About: the bundled WireGuard engine revision.
-    static let wireGuardBackend = "WireGuard backend"
+    /// About: the revision of the bundled engine, named after the upstream project.
+    static let wireGuardBackend = "Tunnel engine (wireguard-go)"
     /// Review Tunnel note for a configuration without an IPv6 address.
     static let ipv6BlockedOutsideTunnel = "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
     /// Tunnel page navigation bar button that opens the editor.

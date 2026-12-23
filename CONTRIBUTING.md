@@ -12,7 +12,7 @@ Product rules a change must keep:
 - Hooks are off by default. On the Mac the choices are to convert them to native settings or to run them anyway. The daemon then runs them as root
   through `/bin/sh`, only after the person and an administrator agreed to the exact text; any change to the text withdraws the consent. Hooks
   never run on iPhone or iPad. Review a change to this path as a change to root code.
-- No telemetry and no accounts. Only a signed Mac release with an update feed checks for updates; Debug and Lab builds and the iPhone and iPad app never do.
+- No telemetry and no accounts. Only a signed Mac release with an update feed checks for updates, and the user can turn that off; Debug and Lab builds and the iPhone and iPad app never do.
 - English only, native platform controls only.
 - A new tunnel has its kill switch off.
 
@@ -172,6 +172,9 @@ Nobody but you runs the rest. By hand, on a Mac, before a change goes in: SwiftL
 One commit per reviewed change, imperative subject of at most 72 characters,
 and a body naming the commands that prove it and where the evidence lives (a test log, or
 a path in the pull request).
+
+Sign off every commit (`git commit -s`); see the
+[legal notice](https://github.com/magrathean-uk/.github/blob/main/LEGAL.md).
 
 ## Linter fixtures
 

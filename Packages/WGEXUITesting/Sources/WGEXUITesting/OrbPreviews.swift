@@ -17,7 +17,7 @@ public struct ConnectionOrbGallery: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: size.diameter + 64), alignment: .top)], spacing: 32) {
             ForEach(PreviewFixtures.presentations) { named in
                 VStack(spacing: 12) {
-                    ConnectionOrb(presentation: named.presentation, size: size, transportName: "Direct WireGuard") { _ in }
+                    ConnectionOrb(presentation: named.presentation, size: size, transportName: MacStrings.directWireGuard) { _ in }
                     StateChip(presentation: named.presentation)
                     Text(named.presentation.primary)
                         .font(Typography.stateTitle)
@@ -47,7 +47,7 @@ public struct AnimatedOrbPreview: View {
     /// The view body.
     public var body: some View {
         VStack(spacing: 16) {
-            ConnectionOrb(presentation: scenario.presentation, size: size, transportName: "Direct WireGuard") { _ in }
+            ConnectionOrb(presentation: scenario.presentation, size: size, transportName: MacStrings.directWireGuard) { _ in }
             Text(scenario.presentation.primary)
                 .font(Typography.stateTitle)
             Text(scenario.presentation.secondary)

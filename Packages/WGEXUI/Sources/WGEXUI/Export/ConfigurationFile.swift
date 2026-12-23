@@ -66,7 +66,7 @@ import WGEXCore
         package func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
             let data = storage.text.bytes.withUnsafeBytes { Data($0) }
             let wrapper = FileWrapper(regularFileWithContents: data)
-            wrapper.preferredFilename = "WireGuard.conf"
+            wrapper.preferredFilename = ExportModel.defaultFilename
             wrapper.fileAttributes = [FileAttributeKey.posixPermissions.rawValue: 0o600]
             return wrapper
         }

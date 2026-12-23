@@ -8,10 +8,11 @@ Reads local files only. It never contacts Apple or any other server, and it sign
     check.py archive APP     the app inside the archive that would be submitted (`just build ios-store`)
     check.py selftest
 
-Fails when: a listing field is over its limit; a banned mark appears outside the keywords field; a privacy manifest is
-missing from the source or from a built iOS bundle (skipped, with a line saying so, when no build is present); the
-iPhone app or a package it links uses user defaults and the app's manifest does not declare them; or the
-export-compliance key is absent from an iOS Info.plist.
+Fails when: a listing field is over its limit; a banned mark appears in the name, subtitle, promotional text,
+description or keywords (two exact sentences in the description excepted); a privacy manifest is missing from the source
+or from a built iOS bundle (skipped, with a line saying so, when no build is present); the iPhone app or a package it
+links uses user defaults and the app's manifest does not declare them; or the export-compliance key is absent from an iOS
+Info.plist.
 """
 
 import plistlib
@@ -32,8 +33,15 @@ LIMITS = {
     "Keywords": (100, "bytes"),
     "App Review notes": (4000, "bytes"),
 }
-# Fields that may not name a third party. Keywords and review notes may.
-MARK_FREE = ("Name", "Subtitle", "Promotional text", "Description")
+# Fields that may not name a third party. Only the review notes, which Apple alone reads, may.
+MARK_FREE = ("Name", "Subtitle", "Promotional text", "Description", "Keywords")
+# The exact sentences that may name a mark: what the app works with, and the trademark notice. In the description only.
+ALLOWED_SENTENCES = {
+    "Description": (
+        "Works with standard WireGuard configuration files.",
+        "WireGuard is a registered trademark of Jason A. Donenfeld. WGEX is not affiliated with or endorsed by the WireGuard project.",
+    ),
+}
 REQUIRED_FIELDS = tuple(LIMITS) + ("Support URL", "Marketing URL", "Privacy policy URL", "Copyright")
 
 # Each source manifest, and the iOS bundle that must hold it: (source path, bundle-relative path under the .app).
@@ -113,8 +121,11 @@ def check_listing(listing_path, banned_path):
     if not banned:
         errors.append(f"listing: {banned_path} lists no marks")
     for name in MARK_FREE:
+        text = fields.get(name, "")
+        for sentence in ALLOWED_SENTENCES.get(name, ()):
+            text = text.replace(sentence, "")
         for term in banned:
-            if mark_pattern(term).search(fields.get(name, "")):
+            if mark_pattern(term).search(text):
                 errors.append(f"listing: '{name}' contains the third-party mark '{term}'")
     return errors, fields
 

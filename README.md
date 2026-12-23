@@ -12,8 +12,7 @@
   <a href="https://github.com/magrathean-uk/wgex/blob/main/CHANGELOG.md">Changelog</a>
 </p>
 
-- A free, open-source **WireGuard** client with native SwiftUI apps for macOS 26 and for iPhone and iPad (iOS 27).
-- A userspace WireGuard engine built from the upstream Go implementation and linked as a static library.
+- A free, open-source **WireGuard** client with native SwiftUI apps for macOS 26 and for iPhone and iPad (iOS 27). Its userspace WireGuard engine is built from the upstream Go implementation and linked as a static library.
 - **Mac**: the tunnel runs in a root launch daemon, with an optional `pf` firewall kill switch (off by default).
 - **iPhone and iPad**: the tunnel runs in a NetworkExtension packet tunnel provider.
 - **Linux** is paused and **Apple TV** is parked; see the [support matrix](docs/support-matrix.md).
@@ -61,7 +60,7 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 
 ## Security
 
-Report vulnerabilities privately through GitHub security advisories; see [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately through GitHub security advisories or by email; see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
