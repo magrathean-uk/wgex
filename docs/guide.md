@@ -386,7 +386,7 @@ Hook lines are `PreUp`, `PostUp`, `PreDown` and `PostDown`. They are commands. A
 
 - WGEX **never runs them by default.** It keeps them with the tunnel and shows the exact text.
 - On iPhone and iPad they are never run. WGEX says "WGEX never runs them."
-- On the Mac the review shows **Hook commands**. You can choose **Convert**, which replaces lines that only set DNS or routes with WGEX's own settings. Other lines stay off. Or you can choose **Run anyway**.
+- On the Mac the review shows **Hook commands**. You can choose **Convert**, which replaces lines that only set DNS or routes with WGEX's own settings. A route goes to the server whose `AllowedIPs` already cover it; with several servers and no such range, the line stays and the review says why. Lines that only clean up at the end are removed, unless a start line that uses the same tool stays. Other lines stay off. Or you can choose **Run anyway**.
 
 **Run anyway** means WGEX runs the text as root with `/bin/sh` when the tunnel connects and disconnects. WGEX asks for your administrator password when you save. You approve that exact text. If the text changes, hooks turn off and WGEX asks again. WGEX refuses to run a hook when a full path written in its text (one that starts with `/`), or a folder above it, is not owned by root or can be written to by others. It does not check paths built with `~`, variables or wildcards. Approve such a hook only if you know what it runs.
 
