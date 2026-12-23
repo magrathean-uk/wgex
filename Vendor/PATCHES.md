@@ -76,7 +76,7 @@ licence here must agree with it.
 
 | Go module | Version | Licence | Reach |
 |---|---|---|---|
-| `github.com/google/btree` | `v1.1.2` | Apache-2.0 | `-tags wgextest` only |
+| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | `-tags wgextest` only |
 | `golang.org/x/time` | `v0.7.0` | BSD-3-Clause | `-tags wgextest` only |
 | `gvisor.dev/gvisor` | `v0.0.0-20250503011706-39ed1f5ac29c` | Apache-2.0 (the licence file also carries an MIT grant, reproduced with it) | `-tags wgextest` only |
 | `golang.zx2c4.com/wintun` | `v0.0.0-20230126152724-0fa3db229ce2` | MIT | Windows builds only, never built by WGEX |
