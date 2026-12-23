@@ -4972,6 +4972,25 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertIn("pipeline=3", result.stderr)
         self.assertEqual(len(self.kept_logs("flood3")[0].read_text().splitlines()), 50000)
 
+    def test_xcodebuild_failure_names_its_errors_and_failed_commands_on_their_own_lines(self):
+        """An error far above the last 80 lines is still printed as the compiler wrote it, once, and so is each failed
+        command; a run that passed prints neither."""
+        error = "/tree/Screen.swift:12:9: error: cannot find 'missing' in scope"
+        transcript = "\n".join([
+            error, "a note about error handling", error, *(f"line {number}" for number in range(200)),
+            "** TEST BUILD FAILED **", "", "The following build commands failed:",
+            "\tSwiftCompile normal arm64 (in target 'Fixture' from project 'Fixture')", "(1 failure)", ""])
+        for status, wanted in ((65, 1), (0, 0)):
+            with self.subTest(status=status):
+                result = self.run_filter(transcript, script=f"xcodebuild_filter named >/dev/null; xcodebuild_finish named {status} 0")
+                self.assertEqual(result.returncode, status, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines.count("xcodebuild errors (named):"), wanted, result.stdout)
+                self.assertEqual(lines.count(error), wanted, result.stdout)
+                self.assertEqual(lines.count("error: build command failed: SwiftCompile normal arm64 "
+                                             "(in target 'Fixture' from project 'Fixture')"), wanted, result.stdout)
+                self.assertNotIn("a note about error handling", lines)
+
     def test_every_xcodebuild_build_or_test_call_pipes_into_the_filter(self):
         """M1-23: no xcodebuild build/test invocation under Config/Scripts, Engine/scripts or Tools bypasses the filter."""
         self.assertEqual(xcodebuild_calls_without_filter("xcodebuild build -scheme A 2>&1 | xcodebuild_filter\n"), [])

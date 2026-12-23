@@ -253,8 +253,10 @@ xcodebuild_filter() {
 }
 
 # xcodebuild_finish <label> <xcodebuild status> [<filter status>]: after the formatter has exited, prints the lines
-# xcbeautify --quiet drops (run totals, failure blocks, banners) from the env-free log, the last 80 lines of that log
-# when xcodebuild failed, and a "formatter failed" line when the filter pipeline did. Returns xcodebuild's own status.
+# xcbeautify --quiet drops (run totals, failure blocks, banners) from the env-free log. When xcodebuild failed it also
+# prints the errors as the tools wrote them and each failed command on a line of its own (the formatter rewrites the first
+# and a reader that filters lines loses the second), then the last 80 lines of that log; a "formatter failed" line when
+# the filter pipeline did. Returns xcodebuild's own status.
 xcodebuild_finish() {
   local label="$1" status="$2" filter_status="${3:-0}" log=""
   log="$(xcodebuild_log_path "$label")" || log=""
@@ -271,6 +273,15 @@ xcodebuild_finish() {
       printf 'xcodebuild summary (%s):\n%s\n' "$label" "$summary"
     fi
     if [[ "$status" != 0 ]]; then
+      local errors
+      errors="$(LC_ALL=C awk '
+        /^The following build commands failed:/ { block = 1; next }
+        block && /^[ \t]/ { sub(/^[ \t]+/, ""); print "error: build command failed: " $0; next }
+        { block = 0 }
+        /(^|[: ])error: / && !seen[$0]++ && ++count <= 40 { print }' "$log")" || errors=""
+      if [[ -n "$errors" ]]; then
+        printf 'xcodebuild errors (%s):\n%s\n' "$label" "$errors"
+      fi
       printf 'xcodebuild failed with status %s; last 80 lines of the env-free log %s:\n' "$status" "$log"
       tail -n 80 "$log" || true
     fi
