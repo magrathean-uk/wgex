@@ -24,6 +24,13 @@ public nonisolated extension PlatformStrings {
     /// A listed tunnel whose private-key item is not in the Keychain.
     static let keyMissing = "Key missing. Import the file again."
 
+    /// A stored tunnel whose document this version cannot read, on the first screen.
+    static let unreadableTunnelTitle = "Unreadable tunnel"
+    static let unreadableTunnelNote = "This version of WGEX cannot read this tunnel, so WGEX cannot start or export it. If a newer version saved it, update WGEX. It is kept until you delete it."
+    static let unreadableTunnelDelete = "Its VPN configuration, its keys and its saved data are deleted from this device. This cannot be undone."
+    /// The app's own settings could not be read at launch and were set aside.
+    static let settingsWereReset = "WGEX could not read its own settings, so they were reset. Your tunnels were not changed."
+
     /// A device build without the app group: nothing can be stored, so nothing is offered.
     static let storageUnavailableTitle = "This build cannot store tunnels."
     static let storageUnavailableBody = "WGEX cannot open its shared storage, so it cannot keep tunnels or keys. Install a build signed for this app: from TestFlight or the App Store, or from Xcode with your own team."
@@ -53,6 +60,7 @@ public nonisolated extension PlatformStrings {
         warningWhatChanges, warningWhatCanGoWrong, warningHowToRecover, installNoticeTitle, installNoticeBody,
         installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
         storageUnavailableTitle, storageUnavailableBody, keyMissing, onDemandNote, refusedFileTitle,
+        unreadableTunnelTitle, unreadableTunnelNote, unreadableTunnelDelete, settingsWereReset,
         pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,

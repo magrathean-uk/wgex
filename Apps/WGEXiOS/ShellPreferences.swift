@@ -45,7 +45,68 @@ internal struct ShellPreferences: Codable, Hashable {
     }
 }
 
+/// What a launch found in the two preferences files.
+internal struct StoredPreferences {
+    internal var settings: SettingsDocument
+    /// Nil when there is no `ios-shell.json`, or when it was set aside.
+    internal var shell: ShellPreferences?
+    internal var shellWasReset = false
+    /// At least one file was set aside because this version cannot use it.
+    internal var wereReset = false
+}
+
 internal extension AppModel {
+    private var shellPreferencesURL: URL { container.appendingPathComponent("ios-shell.json") }
+
+    /// Reads the preferences, apart from the tunnels: a file that was read but does not decode (damaged, or written by a newer
+    /// version) must not hide tunnels that were read, so it is set aside, kept beside the new one, and the defaults are used.
+    /// Only while the device is unlocked. A file that cannot be read at all still throws, and the launch is retried.
+    func readPreferences() async throws -> StoredPreferences {
+        let unlocked = launchMarker.protectedDataAvailable()
+        var result = StoredPreferences(settings: SettingsDocument())
+        if unlocked {
+            let loaded = try await store.loadSettingsOrSetAside()
+            result.settings = loaded.settings
+            result.wereReset = loaded.reset
+        } else {
+            result.settings = try await store.loadSettings()
+        }
+        guard FileManager.default.fileExists(atPath: shellPreferencesURL.path) else { return result }
+        let data = try Data(contentsOf: shellPreferencesURL)
+        do { result.shell = try JSONDecoder().decode(ShellPreferences.self, from: data) }
+        catch {
+            guard unlocked else { throw error }
+            try ProfileStore.setAside(shellPreferencesURL)
+            result.shellWasReset = true
+            result.wereReset = true
+        }
+        return result
+    }
+
+    /// Takes over what the shell file held; the tunnels are already listed.
+    func adoptPreferences(_ stored: StoredPreferences) {
+        if stored.shellWasReset {
+            // A person who has tunnels has been through setup. Whether a running session took the saved protection is no longer
+            // known, so a restart is offered until the system says that the tunnel is idle.
+            onboardingComplete = !profiles.isEmpty || !unreadableTunnels.isEmpty
+            applied.pending = Set(profiles.map(\.id))
+            // The file is written again when the restoration ends.
+            watch.saveRefusedBeforeRead = true
+        }
+        guard let preferences = stored.shell else { return }
+        onboardingComplete = preferences.onboardingComplete
+        migration = preferences.migration
+        watch.firstTunnelOffer = preferences.firstTunnelOffer
+        applied.pending = Set(preferences.protectionPending ?? [])
+        // A run that was left for later, or interrupted, comes back at the step it was on.
+        if migration?.resumesOnLaunch == true { onboardingComplete = false }
+        protection = preferences.protection
+        pendingOnDemandActivation = Set(preferences.onDemandActivation ?? [])
+        automaticFailover = preferences.automaticFailover
+        let order = preferences.profileOrder
+        profiles.sort { (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max) }
+    }
+
     /// Moves the app-wide on-demand policy of an earlier `ios-shell.json` onto the profile it was applied to (`target`,
     /// the one the old app saved it into). It stays pending in the preferences until that profile is stored with it and
     /// installed, so a failed save or install is reported and retried on the next launch; a profile that is gone ends it.
@@ -79,7 +140,7 @@ internal extension AppModel {
 
     func writeShellPreferences() throws {
         let shellData = try JSONEncoder().encode(preferenceSnapshot)
-        try shellData.write(to: container.appendingPathComponent("ios-shell.json"), options: .atomic)
+        try shellData.write(to: shellPreferencesURL, options: .atomic)
     }
 
     /// The message for a save that threw, naming the tunnel and whether the edit was saved.

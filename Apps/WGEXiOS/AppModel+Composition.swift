@@ -69,6 +69,8 @@ internal struct IOSAppComposition {
     internal let savedConfiguration: SavedConfigurationAccess
     /// Deletes every WGEX Keychain item, for the first launch after an install; nil without a real Keychain.
     internal let wipeKeychain: (@Sendable () async throws -> Void)?
+    /// Deletes every Keychain item stored for one tunnel, for a document that cannot be read; nil without a real Keychain.
+    internal let purgeKeychain: (@Sendable (UUID) async throws -> Void)?
     internal let logFile: SharedLogFile
     #if DEBUG || WGEX_LAB_BUILD
         internal let scenario: FakeScenario?
@@ -110,6 +112,7 @@ internal struct IOSAppComposition {
                 persistentKeychain = nil
                 savedConfiguration = .none
                 wipeKeychain = nil
+                purgeKeychain = nil
                 scenario = FakeScenario.parse(arguments: arguments)
                 return
             }
@@ -119,6 +122,7 @@ internal struct IOSAppComposition {
         #endif
         let keychain = KeychainSecretStore()
         wipeKeychain = { try await keychain.deleteAll() }
+        purgeKeychain = { try await keychain.deleteAll(of: $0) }
         let bridge = ProfileComposition(strategy: .persistentReferences(keychain))
         secrets = keychain
         secretComposition = bridge
@@ -141,9 +145,11 @@ internal struct IOSAppComposition {
     internal init(
         container: URL, keychain: any PersistentReferenceSecretStore, backend: any TunnelBackend?, simulator: Bool = false,
         savedConfiguration: SavedConfigurationAccess = .none, wipeKeychain: (@Sendable () async throws -> Void)? = nil,
+        purgeKeychain: (@Sendable (UUID) async throws -> Void)? = nil,
     ) {
         storageUnavailable = false
         self.wipeKeychain = wipeKeychain
+        self.purgeKeychain = purgeKeychain
         self.savedConfiguration = savedConfiguration
         usesFakeBackend = false
         vpnUnavailableOnSimulator = simulator

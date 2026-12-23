@@ -96,6 +96,35 @@ public struct KeychainSecretStore: PersistentReferenceSecretStore {
         return query
     }
 
+    /// Deletes every item of one profile, for a stored tunnel whose document cannot be read and so cannot name its items. The
+    /// profile's identity is the first part of each item's account (`SecretID.account`). Absence is success.
+    public func deleteAll(of profileID: UUID) async throws(SecretStoreError) {
+        try Self.deleteAll(of: profileID, delete: { SecItemDelete($0 as CFDictionary) }, accounts: { query throws(SecretStoreError) in
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound { return [] }
+            try Self.check(status)
+            guard let items = result as? [[String: Any]] else { throw .system(errSecDecode) }
+            return items.compactMap { $0[kSecAttrAccount as String] as? String }
+        })
+    }
+
+    /// Tests supply fakes; `accounts` answers with the account names of the items a metadata query finds, never key bytes.
+    package static func deleteAll(
+        of profileID: UUID, delete: ([CFString: Any]) -> OSStatus,
+        accounts: ([CFString: Any]) throws(SecretStoreError) -> [String],
+    ) throws(SecretStoreError) {
+        var listing = Self.deleteAllQuery()
+        listing[kSecReturnAttributes] = true
+        listing[kSecMatchLimit] = kSecMatchLimitAll
+        for account in try accounts(listing) where account.hasPrefix(profileID.uuidString + "/") {
+            var item = Self.deleteAllQuery()
+            item[kSecAttrAccount] = account
+            let status = delete(item)
+            if status != errSecItemNotFound { try Self.check(status) }
+        }
+    }
+
     public func delete(_ id: SecretID) async throws(SecretStoreError) {
         try Self.check(SecItemDelete(Self.query(id) as CFDictionary))
     }

@@ -174,7 +174,7 @@
                     }
                 }
                 .disabled(model.isBusy)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+                .toolbar { cancelItem }
         }
 
         // MARK: Add and Activate result
@@ -242,6 +242,10 @@
                                     .unavailable,
                             )
                             .lineLimit(2)
+                            // Never shortened: an exclusion is traffic that leaves outside the tunnel.
+                            if review.errors.isEmpty {
+                                ForEach(review.listNotes, id: \.self) { Text(verbatim: $0) }
+                            }
                         }
                         .toggleStyle(IOSTickStyle())
                         .disabled(!review.canImport)
@@ -275,24 +279,21 @@
                 }
             }
             .disabled(model.isBusy)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+            .toolbar { cancelItem }
             .onChange(of: reviews.map(ObjectIdentifier.init)) { selection.prune(to: model.pendingReviews) }
         }
 
-        /// Saves the ticked reviews in list order and drops the unticked ones, through the queue's own confirm and skip,
-        /// so every save takes the single review's path. A save that fails stops here and leaves its review showing.
+        /// Cancel on a review page. A save that has begun cannot be cancelled, so the button waits for its end.
+        private var cancelItem: some ToolbarContent {
+            ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel).disabled(model.isBusy) }
+        }
+
+        /// Closes the sheet once the whole list is dealt with. The change of the tunnel count does not do it when the last review
+        /// was left out: that review is still waiting when the last save raises the count.
         private func add(_ ticked: [ImportReviewModel]) async {
             model.noteLeftOut(added: ticked)
-            while let review = model.review {
-                if ticked.contains(where: { $0 === review }) {
-                    let before = model.pendingReviewCount
-                    await model.confirmImport()
-                    if model.pendingReviewCount == before {
-                        return
-                    }
-                } else {
-                    model.skipReview()
-                }
+            if await model.addReviews(ticked), model.review == nil, model.importOutcome == nil {
+                onDone()
             }
         }
 
@@ -300,6 +301,27 @@
             model.noteLeftOut()
             model.cancelImport()
             onDone()
+        }
+    }
+
+    public extension IOSAppState {
+        /// Saves the ticked reviews in list order and drops the unticked ones, through the queue's own confirm and skip, so every
+        /// save takes the single review's path. A save that fails stops here and leaves its review showing. True when the list
+        /// was dealt with to its end and at least one tunnel was saved. A review that was not listed is left alone.
+        func addReviews(_ ticked: [ImportReviewModel]) async -> Bool {
+            let listed = pendingReviews
+            var added = false
+            while let current = review, listed.contains(where: { $0 === current }) {
+                let isTicked = ticked.contains { $0 === current }
+                if isTicked {
+                    await confirmImport()
+                } else {
+                    skipReview()
+                }
+                if pendingReviews.contains(where: { $0 === current }) { return false }
+                added = added || isTicked
+            }
+            return added
         }
     }
 

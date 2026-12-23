@@ -9,6 +9,12 @@ public enum ProfileStoreError: Error, Sendable, Equatable {
     case system(Int32)
 }
 
+/// The one field read from a document that does not decode as a whole.
+private struct NamedDocument: Decodable {
+    struct Profile: Decodable { let name: String }
+    let profile: Profile
+}
+
 /// Serialises writers within this store instance. Use one instance per container.
 /// The operation journal's cross-backend transaction and reconciliation belong to P2-09.
 public actor ProfileStore {
@@ -75,6 +81,17 @@ public actor ProfileStore {
     public func takeQuarantinedProfiles() -> [UUID] {
         defer { pendingQuarantine = [] }
         return pendingQuarantine
+    }
+
+    /// The name in a document that `load` refuses, when its text still holds one: the only thing shown of such a tunnel. Cleaned as
+    /// every name from outside is, because nothing in the document was validated.
+    public func nameOfUnreadable(_ id: UUID) -> String? {
+        let file = try? FileHandle(forReadingFrom: profileURL(id))
+        defer { try? file?.close() }
+        guard let data = try? file?.read(upToCount: Self.maximumProfileBytes + 1), data.count <= Self.maximumProfileBytes,
+              let named = try? JSONDecoder().decode(NamedDocument.self, from: data) else { return nil }
+        let name = ZipArchiveReader.displayText(named.profile.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
     }
 
     /// Loads and validates a bounded document, migrating only recognised envelope versions.
@@ -153,6 +170,24 @@ public actor ProfileStore {
             throw ProfileStoreError.unsupportedVersion(document.schemaVersion)
         }
         return document
+    }
+
+    /// `loadSettings` for an owner that must open without its settings. A file that was read but cannot be used (damaged, or written
+    /// by a newer version) is set aside and the defaults are returned, with `reset` true. A file that cannot be read still throws.
+    public func loadSettingsOrSetAside() throws -> (settings: SettingsDocument, reset: Bool) {
+        let url = container.appendingPathComponent("settings.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return (SettingsDocument(), false) }
+        let data = try Data(contentsOf: url)
+        if let document = try? JSONDecoder().decode(SettingsDocument.self, from: data),
+           document.schemaVersion == SettingsDocument.currentSchemaVersion { return (document, false) }
+        try Self.setAside(url)
+        return (SettingsDocument(), true)
+    }
+
+    /// Renames a preferences file this version cannot use to `<name>.unreadable`, over an earlier one: it is kept for recovery and
+    /// no longer read.
+    public static func setAside(_ url: URL) throws {
+        guard rename(url.path, url.appendingPathExtension("unreadable").path) == 0 else { throw ProfileStoreError.system(errno) }
     }
 
     public func saveSettings(_ settings: SettingsDocument) throws {

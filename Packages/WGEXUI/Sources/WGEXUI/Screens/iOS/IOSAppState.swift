@@ -75,7 +75,11 @@
         func dismissRefusedFile()
         func createFromScratch()
         func skipReview()
+        /// Drops every review. Does nothing while one is being saved.
         func cancelImport()
+        /// Opens the next file that arrived while an import was being saved, if any. The shell calls it once no sheet or editor
+        /// is open, so the file is reviewed after that import instead of replacing it.
+        func openHeldImport()
         func confirmImport() async
         func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws
         func deleteProfiles(at offsets: IndexSet) async
@@ -116,6 +120,10 @@
         /// True while the stored tunnels cannot be read (device locked, store denied). The list is then unknown, not empty,
         /// so the shell shows a locked state and never first-run setup.
         var storeLocked: Bool { get }
+        /// Stored tunnels this version cannot read. They are not in `profiles`: they are listed apart, and only deleted from here.
+        var unreadableTunnels: [IOSUnreadableTunnel] { get }
+        /// Stops the tunnel if it runs and deletes everything stored for it.
+        func deleteUnreadable(_ id: UUID) async
         /// True when the list held no tunnel at the moment the stored state was read. The model records it with the read, so
         /// the first-tunnel offer never depends on a screen having drawn the empty list in between.
         var listWasEmptyWhenRead: Bool { get }
@@ -152,6 +160,9 @@
         func connectedDate(of _: UUID) async -> Date? { nil }
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }
+        var unreadableTunnels: [IOSUnreadableTunnel] { [] }
+        func deleteUnreadable(_: UUID) async {}
+        func openHeldImport() {}
         var listWasEmptyWhenRead: Bool { false }
         var acknowledgements: String? { nil }
         var firstTunnelOffer: IOSFirstTunnelOffer? {

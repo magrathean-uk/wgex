@@ -47,6 +47,40 @@ package struct ProfileQuarantineTests {
         #expect(await store.takeQuarantinedProfiles() == [profile.id])
     }
 
+    @Test package func `an unreadable document still gives its name when its text holds one`() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-name-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(container: root)
+        let profile = try Self.fixture(name: "Home")
+        try await store.save(profile)
+        let url = root.appendingPathComponent("profiles/\(profile.id.uuidString).json")
+        try ProfileDocument(profile: profile, schemaVersion: 99).encoded().write(to: url)
+        #expect(await store.nameOfUnreadable(profile.id) == "Home")
+        try Data(#"{"schemaVersion":99,"profile":{"name":"a\nb"}}"#.utf8).write(to: url)
+        #expect(await store.nameOfUnreadable(profile.id) == "a?b")
+        try Data("{broken".utf8).write(to: url)
+        #expect(await store.nameOfUnreadable(profile.id) == nil)
+        #expect(await store.nameOfUnreadable(UUID()) == nil)
+    }
+
+    @Test(arguments: ["{broken", #"{"schemaVersion":99}"#])
+    package func `settings that cannot be used are set aside once and defaults take their place`(_ text: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-settings-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ProfileStore(container: root)
+        var settings = SettingsDocument()
+        settings.app.selectedProfileID = UUID()
+        try await store.saveSettings(settings)
+        let kept = try await store.loadSettingsOrSetAside()
+        #expect(kept.settings == settings && !kept.reset)
+        try Data(text.utf8).write(to: root.appendingPathComponent("settings.json"))
+        let reset = try await store.loadSettingsOrSetAside()
+        #expect(reset.settings == SettingsDocument() && reset.reset)
+        #expect(try String(contentsOf: root.appendingPathComponent("settings.json.unreadable"), encoding: .utf8) == text)
+        let again = try await store.loadSettingsOrSetAside()
+        #expect(!again.reset)
+    }
+
     package static func fixture(id: UUID? = nil, name: String = "Stored") throws -> TunnelProfile {
         let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

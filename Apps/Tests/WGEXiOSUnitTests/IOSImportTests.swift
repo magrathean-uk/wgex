@@ -309,6 +309,96 @@ private struct IOSImportTests {
 }
 
 private extension IOSImportTests {
+    // MARK: The queue around a save
+
+    @Test
+    func `a ticked list whose last entry is refused is finished once the others are saved`() async throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let archive = try IOSImportFixtures.zip([
+            ("work.conf", Array(IOSImportFixtures.fixture().text.utf8)), ("broken.conf", Array("[Interface]\nPrivateKey = nope\n".utf8)),
+        ])
+        model.importFile(archive, name: "tunnels", isArchive: true)
+        let ticked = model.pendingReviews.filter(\.canImport)
+        #expect(ticked.count == 1 && model.pendingReviewCount == 2)
+        let finished = await model.addReviews(ticked)
+        #expect(finished, "the sheet closes")
+        #expect(model.review == nil && model.importOutcome == nil)
+        #expect(model.profiles.map(\.name) == ["work"])
+    }
+
+    @Test
+    func `a file that arrives during a save waits, and Cancel does not touch the save`() async throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let second = try Data(IOSImportFixtures.fixture().text.utf8)
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "First", isArchive: false)
+        let first = try #require(model.review)
+        model.installProfile = { _ in
+            await MainActor.run {
+                model.importFile(second, name: "Second", isArchive: false)
+                model.importFile(at: URL(fileURLWithPath: "/nonexistent/missing.conf"))
+                model.cancelImport()
+            }
+        }
+        await model.confirmImport()
+        #expect(first.saveState == .saved)
+        #expect(model.profiles.map(\.name) == ["First"])
+        #expect(model.review == nil && model.operationMessage == nil)
+        model.installProfile = { _ in }
+        model.openHeldImport()
+        #expect(model.review?.name == "Second" && model.pendingReviewCount == 1)
+        // The next one waits for this review.
+        model.openHeldImport()
+        #expect(model.review?.name == "Second")
+        await model.confirmImport()
+        #expect(model.profiles.map(\.name) == ["First", "Second"])
+        model.openHeldImport()
+        #expect(model.review == nil && model.operationMessage == IOSImportMessage.unreadableFile)
+    }
+
+    @Test
+    func `a file that opened the app is compared with the tunnels once they are read`() async throws {
+        let first = makeModel()
+        defer { finish(first) }
+        let data = try Data(IOSImportFixtures.fixture().text.utf8)
+        first.importFile(data, name: "Office", isArchive: false)
+        await first.confirmImport()
+
+        let launched = AppModel(arguments: ["-WGEXFakeBackend"], simulator: true, container: first.container)
+        launched.importFile(data, name: "Office", isArchive: false)
+        #expect(launched.review?.duplicates.isEmpty == true, "nothing has been read yet")
+        await launched.loadStoredState()
+        #expect(launched.review?.duplicates.contains { $0.sameName && $0.samePublicKey } == true)
+    }
+
+    @Test
+    func `the first tunnel after the last one was deleted starts from the defaults`() async throws {
+        let model = makeModel()
+        defer { finish(model) }
+        await model.loadStoredState()
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "Home", isArchive: false)
+        await model.confirmImport()
+        let home = try #require(model.profiles.first)
+        var policy = home.protection
+        policy.dnsPolicy = .split(["office.example"])
+        policy.killSwitch = true
+        policy.ios.includeAllNetworks = true
+        #expect(await model.saveProtection(policy, for: home.id))
+        #expect(model.protection.dnsPolicy == policy.dnsPolicy)
+        await model.deleteProfile(home.id)
+        #expect(model.profiles.isEmpty && model.protection == AppModel.defaultProtection)
+
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "New", isArchive: false)
+        let imported = try #require(model.review).profile.protection
+        model.createFromScratch()
+        let scratch = try #require(model.editor).draft.protection
+        for fresh in [imported, scratch] {
+            #expect(!fresh.killSwitch && !fresh.ios.includeAllNetworks)
+            #expect(fresh.dnsPolicy == AppModel.defaultProtection.dnsPolicy)
+        }
+    }
+
     @Test
     func `create from scratch has a generated key pair and saves once the peer is filled`() async throws {
         let model = makeModel()

@@ -151,6 +151,31 @@
             await TunnelListSupport.finish(model, runner)
         }
 
+        @Test
+        func `a selection that moves while the preferences are saved writes no protection onto another tunnel`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            var policy = model.profiles[1].protection
+            policy.dnsPolicy = .split(["office.example"])
+            #expect(await model.saveProtection(policy, for: office))
+            model.selectedProfileID = home
+            let before = try await model.store.load(home).protection
+            let saving = Task { await model.savePreferences() }
+            await Task.yield()
+            model.selectedProfileID = office
+            await saving.value
+            #expect(try await model.store.load(home).protection == before)
+            #expect(try await model.store.load(office).protection == policy)
+            #expect(model.protection == policy)
+            // A list that got shorter during the wait is not an error either.
+            let again = Task { await model.savePreferences() }
+            await Task.yield()
+            model.profiles.removeAll()
+            await again.value
+            #expect(model.operationMessage == nil)
+            await TunnelListSupport.finish(model, runner)
+        }
+
         // MARK: #38
 
         @Test

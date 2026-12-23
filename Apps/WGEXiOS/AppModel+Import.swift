@@ -69,16 +69,17 @@ internal extension AppModel {
             defer { data.resetBytes(in: 0 ..< data.count) }
             importFile(data, name: url.deletingPathExtension().lastPathComponent, isArchive: url.pathExtension.lowercased() == "zip")
         } catch IOSImportSources.Failure.tooLarge {
-            beginImport(); operationMessage = IOSImportMessage.tooLarge
+            refuseFile(IOSImportMessage.tooLarge)
         } catch {
-            beginImport(); operationMessage = IOSImportMessage.unreadableFile
+            refuseFile(IOSImportMessage.unreadableFile)
         }
     }
 
-    /// Open In, the share sheet and Files. A refused file has no review to open, so its reason is kept for an alert.
+    /// Open In, the share sheet and Files. A refused file has no review to open, so its reason is kept for an alert. During a
+    /// save the file only waits: `openHeldImport` then says what became of it.
     func openIncomingFile(at url: URL) {
         importFile(at: url)
-        if review == nil { refusedFile = operationMessage }
+        if review == nil, !heldImports.saving { refusedFile = operationMessage }
     }
 
     func dismissRefusedFile() {
@@ -87,7 +88,11 @@ internal extension AppModel {
     }
 
     /// Injected-bytes entry point for a `.conf` or `.zip`. A ZIP is recognised by its extension or its signature.
+    /// While an import is being saved the file waits for `openHeldImport`.
     func importFile(_ data: Data, name: String, isArchive: Bool) {
+        guard !heldImports.saving else {
+            heldImports.items.append(.file(data, name: name, isArchive: isArchive)); return
+        }
         beginImport()
         guard data.count <= IOSImportSources.maximumBytes else { operationMessage = IOSImportMessage.tooLarge; return }
         if isArchive || IOSImportSources.isArchive(data) {
@@ -105,6 +110,26 @@ internal extension AppModel {
         reviewPublished()
     }
 
+    /// A file that could not be taken. During a save its message waits as the file would have.
+    private func refuseFile(_ message: String) {
+        guard !heldImports.saving else { heldImports.items.append(.refused(message)); return }
+        beginImport()
+        operationMessage = message
+    }
+
+    /// Opens the next file that arrived during a save, once nothing else is under way.
+    func openHeldImport() {
+        guard !isBusy, reviewQueue.isEmpty, !heldImports.items.isEmpty else { return }
+        switch heldImports.items.removeFirst() {
+        case .file(var data, name: let name, isArchive: let isArchive):
+            defer { data.resetBytes(in: 0 ..< data.count) }
+            importFile(data, name: name, isArchive: isArchive)
+        case let .refused(message):
+            refuseFile(message)
+        }
+        if review == nil { refusedFile = operationMessage }
+    }
+
     /// Every configuration in the archive gets its own review; the archive is refused whole when it cannot be read.
     private func importArchive(_ data: Data) {
         var staged: [ImportReviewModel] = []
@@ -120,11 +145,14 @@ internal extension AppModel {
         } catch { operationMessage = IOSImportMessage.badArchive }
     }
 
-    /// What a new tunnel starts with: the onboarding choice before any tunnel exists, otherwise the default. The shared
-    /// `protection` mirrors the selected tunnel, so copying it would hand that tunnel's policy to the new one.
+    /// What a new tunnel starts with: a choice made before any tunnel is stored, otherwise the default. The shared `protection`
+    /// mirrors the selected tunnel, so copying it would hand that tunnel's policy to the new one. Deleting the last tunnel
+    /// sets it back to the default (`deleteProfiles`).
     private var newTunnelProtection: ProtectionPolicy {
-        profiles.isEmpty ? protection : ProtectionPolicy(ipv6Policy: .tunnel)
+        profiles.isEmpty && unreadableTunnels.isEmpty ? protection : Self.defaultProtection
     }
+
+    static let defaultProtection = ProtectionPolicy(ipv6Policy: .tunnel)
 
     /// An empty editor with a generated key pair; the first save adds the profile.
     func createFromScratch() {
@@ -160,12 +188,14 @@ internal extension AppModel {
 
     /// Drops the current review (a refused entry, or one the user does not want) and moves on to the next.
     func skipReview() {
-        guard !reviewQueue.isEmpty, !isBusy else { return }
-        advanceReview()
+        guard let review, !isBusy else { return }
+        finishReview(review)
         operationMessage = nil
     }
 
+    /// Drops every review. A save that has begun runs to its end and still reports on its own review, so nothing changes under it.
     func cancelImport() {
+        guard !heldImports.saving else { return }
         cancelSwitch()
         refusedFile = nil
         importOutcome = nil
@@ -199,14 +229,17 @@ internal extension AppModel {
         Task { await commitImport(prepared, connect: connect, source: source) }
     }
 
-    /// Removes the finished review; later reviews see the profiles saved so far, so name and key clashes follow the review rules.
-    func advanceReview() {
-        if !reviewQueue.isEmpty {
-            reviewQueue.removeFirst()
-        }
+    /// Every waiting review compares with the tunnels listed now, so name and key clashes follow the review rules.
+    func refreshPendingReviews() {
         for pending in reviewQueue {
             pending.existingProfiles = profiles
         }
+    }
+
+    /// Removes the finished review, whatever its place in the queue; later reviews see the profiles saved so far.
+    func finishReview(_ finished: ImportReviewModel?) {
+        reviewQueue.removeAll { $0 === finished }
+        refreshPendingReviews()
         if reviewQueue.isEmpty {
             importSkipped = []
         }

@@ -114,6 +114,8 @@ The first screen lists **Tunnels**, then **Settings** with **General**, **Protec
 
 On a tunnel's page, the switch at the top turns the tunnel on or off. Its label is the current status. The groups below match the Mac: **Traffic**, **Addresses**, **Server**, **Protection** and **Advanced**. **Edit** is at the top right. **Export** and **Delete Tunnel…** are at the bottom.
 
+A saved tunnel that this version of WGEX cannot read, for example because a newer version saved it, is listed under the others with a note. WGEX cannot start or export it, and keeps it until you choose **Delete Tunnel…** there. The other tunnels work as usual, and you can add new ones.
+
 Closing WGEX does not deactivate the tunnel.
 
 ## Adding a tunnel
@@ -132,7 +134,7 @@ You can also drop a `.conf` file, a ZIP or a folder anywhere on the window. The 
 
 A folder is read as the `.conf` and ZIP files directly inside it. WGEX does not look in subfolders and skips hidden files. It follows nothing: a link, a subfolder, a bundle or a device inside the folder is listed as not read and never opened, and so is a file that was swapped for one of those while WGEX was reading. Any other file is also listed as not read. The folder's files are read one after another with a progress bar, and **Cancel** stops the rest. A folder is refused whole, and the **Not read** list says which limit it went over: more than 16,384 items to look through (hidden ones count), more than 1,024 `.conf` and ZIP files, a `.conf` file larger than 256 KiB, a ZIP larger than a ZIP may be (a ZIP inside a folder has the ZIP limits), or more than a ZIP's total in all. A folder with nothing to read is named in the **Not read** list: "Nothing to import: it holds no .conf or .zip files directly inside it."
 
-WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, which is what a PowerShell redirect on Windows writes. It does the same inside a ZIP. Keys and values must be UTF-8 text. A comment (everything after a `#` on a line) may hold any bytes, such as an accented name saved in an old Windows code page: the file is still imported, and the review says so (see the warnings table).
+WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, which is what a PowerShell redirect on Windows writes. It does the same inside a ZIP. Keys and values must be UTF-8 text. A comment (everything after a `#` on a line) may hold any bytes, such as an accented name saved in an old Windows code page: the file is still imported, and the review says so (see the warnings table). A file name inside a ZIP may be in an old code page too. It only gives the tunnel its name, which you can change.
 
 ### On iPhone and iPad
 
@@ -143,11 +145,11 @@ Choose **Add Tunnel…**. The **Add a Tunnel** screen offers:
 - **Paste Configuration…**, then **Review Configuration**.
 - **Create Empty Tunnel**.
 
-You can also open a `.conf` or ZIP file with WGEX from Files or another app.
+You can also open a `.conf` or ZIP file with WGEX from Files or another app. If WGEX is saving another tunnel at that moment, the file is shown for review afterwards.
 
 ### The review before saving
 
-Nothing is saved until you review it. The sheet is **Review Tunnel**, or **Review Tunnels** for several. It shows the name, which you can change, the server, the tunnel address and the routes. Then choose **Cancel**, **Add** or **Add and Activate**. With several tunnels the buttons are **Add All** or **Add** with a number.
+Nothing is saved until you review it. The sheet is **Review Tunnel**, or **Review Tunnels** for several. It shows the name, which you can change, the server, the tunnel address and the routes. Then choose **Cancel**, **Add** or **Add and Activate**. With several tunnels the buttons are **Add All** or **Add** with a number. On iPhone and iPad each tunnel of that list shows its exclusions and warnings under its name.
 
 A valid file may still be unfinished, which means it cannot run: it has no `Address`, no `[Peer]`, or no peer with an `AllowedIPs` range. On the Mac the review lists what it needs, as a warning, and you can add it. It becomes a tunnel you finish in the editor. The review offers only **Add** for it, never **Add and Activate**. Until it is finished the tunnel cannot be connected from the list, the menu or `wgex up`, cannot be set to connect on demand or at start-up, and is not offered as a QR code. An unfinished file never replaces a saved tunnel that can run, and never one that is running: the review says "Finish it in the editor first, or add it as a new tunnel." and offers only **Add**. If at least one peer has a range, the tunnel is complete, and a peer of it with an empty `AllowedIPs` only gets the warning "This peer routes nothing." A file with no private key, or one that is not a configuration, is refused. On iPhone and iPad a file that cannot run is refused.
 
@@ -423,7 +425,7 @@ On the Mac, choose **Export…** on the tunnel's page. On iPhone and iPad, use t
 - **Share without keys.** Shares the tunnel's settings with the keys left out. It cannot connect on its own. WGEX does not learn whether a share was completed.
 - **Save this tunnel as a .conf file with keys…** Writes one tunnel, with its private key and any preshared keys, to a file you choose. Confirm with **Save with Keys**. Save it only where you trust.
 - **Show this tunnel as a QR code with keys.** Draws the tunnel on screen. Confirm with **Show QR Code**. Show it only where nobody else can see it. It disappears when you close the window. A configuration that is too large for a QR code is refused. Export a file instead.
-- **Export All Tunnels…** on the Mac (File menu), or **Export all tunnels with keys…** on the iPhone and iPad **General** page. This writes a ZIP with every tunnel and every key. WGEX can open it again as an import.
+- **Export All Tunnels…** on the Mac (File menu), or **Export all tunnels with keys…** on the iPhone and iPad **General** page. This writes a ZIP with every tunnel and every key. WGEX can open it again as an import. On iPhone and iPad WGEX makes the ZIP in its own temporary folder and deletes it when you close the share sheet. If the app is ended before that, the next start of WGEX deletes it.
 
 Anyone who has a file or QR code with keys can use that tunnel. Delete exported files when you no longer need them.
 
@@ -495,6 +497,8 @@ If the background service is not running, for example because you never allowed 
 | That code could not be read | Hold the camera steady with the whole code in the frame. |
 | Keys unavailable | Unlock the device so the keys can be read. |
 | Allow Location for WGEX in System Settings, Privacy and Security | On-demand rules that list Wi-Fi names need the network name. Allow Location for WGEX. |
+| This version of WGEX cannot read this tunnel … (iPhone and iPad) | A newer version of WGEX probably saved it, or its file is damaged. Update WGEX, or delete the tunnel and import its file again. |
+| WGEX could not read its own settings, so they were reset. (iPhone and iPad) | The tunnels and their keys are as they were. The order of the list and which tunnel is selected start again. |
 | Tunnel was not deleted | Another tunnel is active, or traffic is blocked. Deactivate it first. |
 
 If none of these fit, export diagnostics and report the problem.

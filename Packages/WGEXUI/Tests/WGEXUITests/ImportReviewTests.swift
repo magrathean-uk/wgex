@@ -65,8 +65,12 @@ private struct ImportReviewTests {
         let model = try ImportReviewModel(parsed: parseWgQuick(Array(text.utf8), name: "Home"))
         #expect(model.summary.exclusions == "192.0.2.0/24, files.example, 8080/tcp")
         #expect(model.summary.routes == "All traffic except exclusions")
-        #expect(model.warnings.contains { $0.code == .exclusionsInComment && $0.line != nil })
+        let warning = try #require(model.warnings.first { $0.code == .exclusionsInComment && $0.line != nil })
         #expect(model.canImport)
+        // The row of a list of several tunnels names both as well.
+        #expect(model.listNotes.first == "Exclusions: 192.0.2.0/24, files.example, 8080/tcp")
+        #expect(model.listNotes.contains { $0.hasSuffix(warning.message) })
+        #expect(Set(model.listNotes).count == model.listNotes.count)
     }
 
     @Test

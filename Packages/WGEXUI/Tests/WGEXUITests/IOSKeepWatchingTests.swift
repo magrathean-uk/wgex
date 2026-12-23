@@ -47,6 +47,15 @@ private struct IOSKeepWatchingTests {
         #expect(notice([reading(home, enabled: false)], wanted: home, busy: true) == nil)
     }
 
+    @Test func `Switching to another WGEX tunnel is not a takeover, whichever of them connects on demand`() {
+        let disabled = reading(home, enabled: false, onDemand: true)
+        for status in [IOSVPNTakeover.Status.connected, .connecting, .reasserting] {
+            #expect(notice([disabled, reading(office, status)], wanted: office, other: true) == nil)
+        }
+        #expect(notice([disabled, reading(office)], wanted: office)?.profileID == home, "neither is up")
+        #expect(notice([disabled, reading(UUID(), .connected)])?.profileID == home, "a tunnel WGEX does not list")
+    }
+
     @Test func `A tunnel that no longer exists is not warned about, and the one the person connected comes first`() {
         #expect(notice([reading(UUID(), enabled: false, onDemand: true)]) == nil)
         let both = [reading(office, enabled: false, onDemand: true), reading(home, enabled: false)]

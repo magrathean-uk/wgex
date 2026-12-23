@@ -38,4 +38,16 @@ public extension ImportReviewModel {
             warnings: diagnostics.filter { $0.severity == .warning },
         )
     }
+
+    /// What a row of the iPhone and iPad list says under the tunnel before it can be added: what the file sends outside the
+    /// tunnel, every entry named, then each distinct warning with its line.
+    var listNotes: [String] {
+        let summary = summary
+        let exclusions = summary.exclusions.map { ["\(MacStrings.exclusions): \($0)"] } ?? []
+        let warnings = summary.warnings.filter { $0.code != .ignoredHook }.map { issue in
+            issue.line.map { "\(EditorStrings.line($0)): \(issue.message)" } ?? issue.message
+        }
+        var seen = Set<String>()
+        return (exclusions + warnings + ImportReviewScreen.hookLines(for: summary.warnings)).filter { seen.insert($0).inserted }
+    }
 }

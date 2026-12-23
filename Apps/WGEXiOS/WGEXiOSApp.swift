@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import SwiftUI
 import UIKit
 import WGEXCore
@@ -9,7 +10,11 @@ import WGEXUI
 public struct WGEXiOSApp: App {
     @State private var model = AppModel()
 
-    public init() {}
+    /// Runs once for each process, before any window: no share sheet can hold an archive yet, so an export folder that is there
+    /// was left by a run that was ended, whatever its age.
+    public init() {
+        IOSTunnelArchive.reclaimStaleExports(in: FileManager.default.temporaryDirectory, olderThan: -.infinity)
+    }
 
     public var body: some Scene {
         WindowGroup {

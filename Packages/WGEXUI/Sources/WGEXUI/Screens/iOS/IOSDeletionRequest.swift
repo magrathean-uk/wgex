@@ -43,6 +43,22 @@ public struct IOSDeletionRequest: Equatable, Sendable, Identifiable {
     }
 }
 
+/// A stored tunnel whose document this version cannot read: named on the first screen so that it is not lost from sight, never
+/// started from here, and kept until the person deletes it.
+public struct IOSUnreadableTunnel: Equatable, Sendable, Identifiable {
+    public let id: UUID
+    /// The name, when the document's text still holds one.
+    public let name: String?
+
+    public init(id: UUID, name: String?) {
+        self.id = id; self.name = name
+    }
+
+    public var title: String {
+        name ?? PlatformStrings.unreadableTunnelTitle
+    }
+}
+
 /// The row that takes over when the selected tunnel is deleted.
 public enum IOSSelectionRecovery {
     /// The profile now at the removed one's position (or the last one), nil when the list is empty or the selection survived.

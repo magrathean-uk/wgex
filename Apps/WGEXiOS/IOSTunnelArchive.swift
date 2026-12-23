@@ -25,7 +25,7 @@ internal nonisolated enum IOSTunnelArchive {
 
     /// Removes export folders an earlier run never discarded (the app was ended while the archive was being prepared or
     /// shared). Each holds every tunnel's keys, so none is left to wait for the system's own clean-up. A folder younger than
-    /// `age` is left alone: another window's share sheet may still be using it.
+    /// `age` is left alone: another window's share sheet may still be using it. The launch passes an age that spares none.
     internal static func reclaimStaleExports(in temporary: URL, olderThan age: TimeInterval = 3600) {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
         guard let entries = try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: keys) else { return }

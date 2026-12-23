@@ -66,6 +66,7 @@
             .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
             .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
             .onChange(of: editing) { _, _ in offerPendingReview() }
+            .onChange(of: model.isBusy) { _, _ in offerPendingReview() }
             .alert(
                 "Discard Protection Changes?",
                 isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
@@ -197,12 +198,17 @@
         }
 
         private func offerPendingReview() {
-            if IOSPendingReviewPlan.shouldOffer(
-                hasReview: model.review != nil, onboardingComplete: model.onboardingComplete,
+            guard mayOffer(hasReview: true) else { return }
+            // Nothing is open: a file that arrived while an import was being saved has its turn.
+            if model.review == nil { model.openHeldImport() }
+            if mayOffer(hasReview: model.review != nil) { add(.review) }
+        }
+
+        private func mayOffer(hasReview: Bool) -> Bool {
+            IOSPendingReviewPlan.shouldOffer(
+                hasReview: hasReview, onboardingComplete: model.onboardingComplete,
                 restorationPending: model.restorationPending, addSheetOpen: adding != nil, editorOpen: editing,
-            ) {
-                add(.review)
-            }
+            )
         }
 
         private func add(_ source: IOSImportSource) {
@@ -213,6 +219,7 @@
             // Leaving the sheet by a swipe drops any review it was showing; Create Empty Tunnel opens the editor next.
             if model.editor == nil {
                 model.cancelImport()
+                offerPendingReview()
             } else {
                 editing = true
             }
@@ -239,6 +246,7 @@
         let marksSelection: Bool
         let add: () -> Void
         @State private var deletion: IOSDeletionRequest?
+        @State private var unreadableDeletion: IOSUnreadableTunnel?
         @Environment(\.dynamicTypeSize) private var typeSize
 
         private let settingsPages: [(page: IOSPage, title: String)] = [
@@ -260,6 +268,7 @@
                 migrationNoticeSection
                 noticeSection
                 tunnelsSection
+                unreadableSection
                 settingsSection
                 addSection
             }
@@ -277,6 +286,16 @@
             }
             // Swipe and list editing present the same named decision as the detail page's Delete Tunnel.
             .iosDeleteDecision(model: model, request: $deletion)
+            .alert(
+                unreadableDeletion.map { MacStrings.deleteTunnelTitle($0.title) } ?? "",
+                isPresented: Binding(get: { unreadableDeletion != nil }, set: { if !$0 { unreadableDeletion = nil } }),
+                presenting: unreadableDeletion,
+            ) { tunnel in
+                Button(MacStrings.deleteAction, role: .destructive) { Task { await model.deleteUnreadable(tunnel.id) } }
+                Button(MacStrings.cancel, role: .cancel) {}
+            } message: { _ in
+                Text(PlatformStrings.unreadableTunnelDelete)
+            }
         }
 
         private func requestDelete(at offsets: IndexSet) {
@@ -340,7 +359,7 @@
 
         private var tunnelsSection: some View {
             Section {
-                if model.profiles.isEmpty {
+                if model.profiles.isEmpty, model.unreadableTunnels.isEmpty {
                     Text(PlatformStrings.addAConfigurationMadeForThisDevice).foregroundStyle(IOSDesign.textSecondary)
                         .iosCardRow(.only)
                 }
@@ -356,6 +375,25 @@
                 .onMove { model.moveProfiles(from: $0, to: $1) }
             } header: {
                 IOSFirstScreenHeading(MacStrings.tunnels).iosListHeader()
+            }
+        }
+
+        /// Stored tunnels this version cannot read: named, never opened or started, and kept until the person deletes them.
+        @ViewBuilder private var unreadableSection: some View {
+            if !model.unreadableTunnels.isEmpty {
+                Section {
+                    ForEach(model.unreadableTunnels) { tunnel in
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(verbatim: tunnel.title).font(IOSDesign.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                            Text(PlatformStrings.unreadableTunnelNote).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("wgex.tunnel.unreadable.\(tunnel.id.uuidString)")
+                        Button(MacStrings.deleteTunnel, role: .destructive) { unreadableDeletion = tunnel }
+                            .disabled(model.isBusy)
+                            .accessibilityIdentifier("wgex.tunnel.unreadable.delete.\(tunnel.id.uuidString)")
+                    }
+                }
             }
         }
 

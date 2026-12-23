@@ -14,6 +14,20 @@ import WGEXUI
     import WGEXTesting
 #endif
 
+/// Files opened from another app while an import is being saved. They wait in order: the save's own review must stay in the queue
+/// until it is finished, and a file taken in its place would be lost, because its staged copy is already deleted.
+internal struct HeldImports {
+    internal enum Item {
+        case file(Data, name: String, isArchive: Bool)
+        /// The file could not be read; its message is shown when its turn comes.
+        case refused(String)
+    }
+
+    /// True from the start of an import's save to its end.
+    internal var saving = false
+    internal var items: [Item] = []
+}
+
 /// Committing an imported tunnel, and the switch and outcome rows that follow it.
 internal extension AppModel {
     /// Saves the reviewed profile, then (when asked) starts that profile. Saving and starting are separate outcomes: a failed
@@ -23,7 +37,8 @@ internal extension AppModel {
     func commitImport(_ prepared: ProfileEditorModel, connect: Bool, source: ImportReviewModel? = nil) async {
         guard !isBusy else { return }
         isBusy = true
-        defer { isBusy = false }
+        heldImports.saving = true
+        defer { heldImports.saving = false; isBusy = false }
         importOutcome = nil
         let source = source ?? review
         source?.markSaving()
@@ -46,7 +61,7 @@ internal extension AppModel {
         }
         profiles.append(saved)
         selectedProfileID = saved.id
-        advanceReview()
+        finishReview(source)
         operationMessage = nil
         await savePreferences()
         guard connect else { return }
