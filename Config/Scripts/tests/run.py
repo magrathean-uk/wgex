@@ -4973,13 +4973,17 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertEqual(len(self.kept_logs("flood3")[0].read_text().splitlines()), 50000)
 
     def test_xcodebuild_failure_names_its_errors_and_failed_commands_on_their_own_lines(self):
-        """An error far above the last 80 lines is still printed as the compiler wrote it, once, and so is each failed
-        command; a run that passed prints neither."""
-        error = "/tree/Screen.swift:12:9: error: cannot find 'missing' in scope"
+        """An error far above the last 80 lines is still printed as the compiler wrote it, once and with its path relative
+        to the tree, and so is each failed command; a run that passed prints neither."""
+        library = self.filter_library()
+        root = subprocess.run(["bash", "-c", f'source "{library}"; printf %s "$WGEX_ROOT"'], check=True, capture_output=True,
+                              text=True, env=os.environ | {"PATH": "/usr/bin:/bin"}).stdout
+        error = "Screen.swift:12:9: error: cannot find 'missing' in scope"
         transcript = "\n".join([
-            error, "a note about error handling", error, *(f"line {number}" for number in range(200)),
+            f"{root}/{error}", "a note about error handling", f"{root}/{error}", *(f"line {number}" for number in range(200)),
             "** TEST BUILD FAILED **", "", "The following build commands failed:",
-            "\tSwiftCompile normal arm64 (in target 'Fixture' from project 'Fixture')", "(1 failure)", ""])
+            f"\tSwiftCompile normal arm64 {root}/A.swift {root}/B.swift (in target 'Fixture' from project 'Fixture')",
+            "(1 failure)", ""])
         for status, wanted in ((65, 1), (0, 0)):
             with self.subTest(status=status):
                 result = self.run_filter(transcript, script=f"xcodebuild_filter named >/dev/null; xcodebuild_finish named {status} 0")
@@ -4987,7 +4991,7 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
                 lines = result.stdout.splitlines()
                 self.assertEqual(lines.count("xcodebuild errors (named):"), wanted, result.stdout)
                 self.assertEqual(lines.count(error), wanted, result.stdout)
-                self.assertEqual(lines.count("error: build command failed: SwiftCompile normal arm64 "
+                self.assertEqual(lines.count("error: build command failed: SwiftCompile normal arm64 A.swift B.swift "
                                              "(in target 'Fixture' from project 'Fixture')"), wanted, result.stdout)
                 self.assertNotIn("a note about error handling", lines)
 

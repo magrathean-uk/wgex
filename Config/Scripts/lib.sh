@@ -274,11 +274,18 @@ xcodebuild_finish() {
     fi
     if [[ "$status" != 0 ]]; then
       local errors
-      errors="$(LC_ALL=C awk '
+      # Paths of this tree are printed relative to it: these lines are the ones that get pasted into a report.
+      errors="$(LC_ALL=C TREE="$WGEX_ROOT/" awk '
+        function relative(text,   at) {
+          while ((at = index(text, ENVIRON["TREE"])) > 0) {
+            text = substr(text, 1, at - 1) substr(text, at + length(ENVIRON["TREE"]))
+          }
+          return text
+        }
         /^The following build commands failed:/ { block = 1; next }
-        block && /^[ \t]/ { sub(/^[ \t]+/, ""); print "error: build command failed: " $0; next }
+        block && /^[ \t]/ { sub(/^[ \t]+/, ""); print "error: build command failed: " relative($0); next }
         { block = 0 }
-        /(^|[: ])error: / && !seen[$0]++ && ++count <= 40 { print }' "$log")" || errors=""
+        /(^|[: ])error: / && !seen[$0]++ && ++count <= 40 { print relative($0) }' "$log")" || errors=""
       if [[ -n "$errors" ]]; then
         printf 'xcodebuild errors (%s):\n%s\n' "$label" "$errors"
       fi
