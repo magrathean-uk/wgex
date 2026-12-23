@@ -23,9 +23,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The exact version: "go 1.27" in go.mod lets the runner take an older patch release from its cache.
+      - name: Read the Go version in Toolchain.lock
+        id: pins
+        run: echo "go=$(sed -n 's/^version = "go\([0-9.]*\)"$/\1/p' Toolchain.lock)" >>"$GITHUB_OUTPUT"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: Engine/go/go.mod
+          go-version: ${{ steps.pins.outputs.go }}
           cache-dependency-path: |
             Engine/go/go.sum
             Tools/testpeer/go.sum
