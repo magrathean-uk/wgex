@@ -154,6 +154,21 @@ private struct IOSEditDeleteImportTests {
     }
 
     @Test
+    func `the tunnel that ran before going down is no failure of the new one`() {
+        let before = Generation(rawValue: 1), after = Generation(rawValue: 2)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting, previousName: "Home")
+        outcome.observe(.stopping(before, reason: .userRequested))
+        outcome.observe(.idle)
+        #expect(outcome.start == .connecting && !outcome.sawProgress)
+        outcome.observe(.preparing(after))
+        outcome.observe(.active(after))
+        #expect(outcome.awaitsReply)
+        outcome.observe(.stopping(after, reason: .userRequested))
+        outcome.observe(.idle)
+        guard case .failed = outcome.start else { Issue.record("its own end counts"); return }
+    }
+
+    @Test
     func `a tunnel that is on without a handshake is never reported as active`() {
         let generation = Generation(rawValue: 1)
         var outcome = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)

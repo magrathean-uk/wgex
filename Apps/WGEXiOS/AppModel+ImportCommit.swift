@@ -74,11 +74,15 @@ internal extension AppModel {
             operationMessage = backendMessage
             return
         }
+        let before = status
         switch await startTunnel(saved.id, using: backend) {
         case .started:
-            // Only the request was accepted; live status decides whether the tunnel came up.
+            // Only the request was accepted; live status decides whether the tunnel came up. The status of the tunnel that ran
+            // before is not about this one, although it may still be the latest.
             importOutcome?.start = .connecting
-            observeImportOutcome(status)
+            if status.phase != before.phase || status.activeProfileID == saved.id {
+                observeImportOutcome(status)
+            }
         case let .failed(stoppedPrevious, stopFailed, reason):
             let note = IOSImportOutcome.connectionNote(previous: previous, stoppedPrevious: stoppedPrevious, stopFailed: stopFailed)
             importOutcome?.start = .failed(connection: IOSImportOutcome.explained(stopFailed ? nil : reason, note))

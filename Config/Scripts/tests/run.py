@@ -7879,10 +7879,10 @@ if args[0] == "build":
 if args[0] == "archive":
     # An archive holds the app and its tunnel under Products/Applications, with the same expanded engine revision.
     app = pathlib.Path(args[args.index("-archivePath") + 1]) / "Products/Applications/WGEX.app"
-    # It also carries what App Review needs: the export key and one privacy manifest for each of the three bundles.
+    # It also carries what App Review needs: the export key and one privacy manifest for each of the two bundles.
     missing = json.loads((pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "control.json").read_text()).get("manifest_missing")
     manifest = {"NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}
-    for bundle in (app, app / "PlugIns/WGEXTunnel.appex", app / "PlugIns/WGEXLiveActivity.appex"):
+    for bundle in (app, app / "PlugIns/WGEXTunnel.appex"):
         bundle.mkdir(parents=True, exist_ok=True)
         if bundle.name != missing:
             (bundle / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(manifest))
@@ -8067,10 +8067,10 @@ if args[0] == "archive":
         self.assertNotIn("nothing was exported", result.stdout)
 
     def test_store_archive_without_a_privacy_manifest_fails(self):
-        self.control({"manifest_missing": "WGEXLiveActivity.appex"})
+        self.control({"manifest_missing": "WGEXTunnel.appex"})
         result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("has no PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy", result.stderr)
+        self.assertIn("has no PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", result.stderr)
         self.assertNotIn("nothing was exported", result.stdout)
 
     def test_store_archive_without_the_restricted_entitlements_fails(self):

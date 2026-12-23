@@ -43,6 +43,9 @@ public struct IOSImportOutcome: Equatable, Sendable {
             fail(reason)
         case .idle:
             if sawProgress { fail(nil) }
+        case .stopping:
+            // The tunnel that ran before, on its way down: no step of this one.
+            break
         default:
             sawProgress = true
         }
