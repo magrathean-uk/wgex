@@ -398,7 +398,7 @@ These vendored modules are reached only with `-tags wgextest`. They are linked i
 
 ### github.com/google/btree
 
-- Version: `v1.1.2`
+- Version: `v1.1.3`
 - Licence: Apache-2.0
 - Source: `Engine/go/vendor/github.com/google/btree/LICENSE`
 
@@ -1241,7 +1241,7 @@ Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a d
 
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|
-| `github.com/google/btree` | `v1.1.2` | Apache-2.0 | https://github.com/google/btree/blob/v1.1.2/LICENSE |
+| `github.com/google/btree` | `v1.1.3` | Apache-2.0 | https://github.com/google/btree/blob/v1.1.3/LICENSE |
 | `github.com/skip2/go-qrcode` | `v0.0.0-20200617195104-da1b6568686e` | MIT | https://github.com/skip2/go-qrcode/blob/da1b6568686e/LICENSE |
 | `golang.org/x/crypto` | `v0.58.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.58.0:LICENSE |
 | `golang.org/x/net` | `v0.61.0` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/v0.61.0:LICENSE |
