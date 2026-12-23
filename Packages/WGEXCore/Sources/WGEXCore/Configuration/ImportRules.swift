@@ -80,7 +80,14 @@ public enum ImportRules {
         _ name: String, among profiles: [TunnelProfile],
         suffixed: (String, String) -> String = { "\($0) \($1)" },
     ) -> String {
-        let names = Set(profiles.map { $0.name.lowercased() })
+        uniqueName(name, taken: Set(profiles.map { $0.name.lowercased() }), suffixed: suffixed)
+    }
+
+    /// The same for a caller that names many tunnels at once: `names` are the lowercased names already taken.
+    public static func uniqueName(
+        _ name: String, taken names: Set<String>,
+        suffixed: (String, String) -> String = { "\($0) \($1)" },
+    ) -> String {
         var candidate = name
         var suffix = 2
         while names.contains(candidate.lowercased()) {

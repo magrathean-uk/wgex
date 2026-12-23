@@ -25,10 +25,10 @@ private struct ExportClarityTests {
         let outcomes: [ExportOutcome] = [
             .qrShown, .fileSaved(name: "Home.conf"), .archiveSaved(tunnels: 2, name: "all.zip"), .cancelled,
             .failed(.generic), .failed(.qrTooLarge), .failed(.qrGeneration), .failed(.qrNoRoom),
-            .failed(.archiveTooManyTunnels), .failed(.archiveTooLarge),
+            .failed(.archiveTooManyTunnels), .failed(.archiveTooLarge), .failed(.archiveTunnelUnreadable(name: "Home")),
         ]
         #expect(Set(outcomes.map(\.message)).count == outcomes.count)
-        #expect(outcomes.filter(\.isFailure).count == 6)
+        #expect(outcomes.filter(\.isFailure).count == 7)
         #expect(ExportOutcome.fileSaved(name: "Home.conf").message.contains("Home.conf"))
         #expect(ExportOutcome.archiveSaved(tunnels: 1, name: "a.zip").message.contains("1 tunnel to"))
         for outcome in outcomes {

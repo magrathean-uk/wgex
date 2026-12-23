@@ -136,4 +136,89 @@
             return try String(contentsOf: root.appending(path: path), encoding: .utf8)
         }
     }
+
+    // MARK: Several tunnels against the saved ones and each other
+
+    private extension MacImportSelectionTests {
+        @Test func `a tunnel whose key is already saved starts unticked and Replace or a tick adds it`() throws {
+            let review = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            review.existingProfiles = [review.profile.importedCopy(id: UUID(), macOptions: MacProfileOptions())]
+            var selection = MacImportSelection(leavesOutSavedKeys: true)
+            #expect(MacImportSelection().isTicked(review), "only the Mac's list leaves it out")
+            #expect(!selection.isTicked(review))
+            #expect(selection.buttonTitle(in: [review]) == "Add 0")
+            review.setReplacing(true)
+            #expect(selection.isTicked(review))
+            review.setReplacing(false)
+            #expect(!selection.isTicked(review))
+            selection.set(review, ticked: true)
+            #expect(selection.isTicked(review), "Keep both is still a choice")
+            selection.set(review, ticked: false)
+            #expect(!selection.isTicked(review))
+        }
+
+        @Test func `two files with one name and key show the number and the shared key, and are saved so`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let first = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            let second = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            let both = ImportBatchPlan([first, second], existing: []) { _ in true }
+            #expect(both[first]?.name == "Home" && both[first]?.sharesKeyWith == nil)
+            #expect(both[second]?.name == "Home 2" && both[second]?.sharesKeyWith == "Home")
+            let secondOnly = ImportBatchPlan([first, second], existing: []) { $0 === second }
+            #expect(secondOnly[second]?.name == "Home" && secondOnly[second]?.sharesKeyWith == nil)
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
+            app.importReviews = [first, second]
+            await app.confirmAllImports()?.value
+            #expect(app.shell.profiles.map(\.name) == ["Home", "Home 2"])
+        }
+
+        @Test func `only the first of two replacements of one tunnel replaces it`() throws {
+            let saved = TunnelProfile(name: "Home")
+            let reviews = try [
+                ImportReviewModel(parsed: EditorFixtures.parsed(), existingProfiles: [saved]),
+                ImportReviewModel(parsed: EditorFixtures.parsed("multi-peer-split"), existingProfiles: [saved]),
+            ]
+            for review in reviews { review.setReplacing(true) }
+            let plan = ImportBatchPlan(reviews, existing: [saved]) { _ in true }
+            #expect(plan[reviews[0]]?.replacing == saved.id && plan[reviews[0]]?.name == "Home")
+            #expect(plan[reviews[1]]?.replacing == nil && plan[reviews[1]]?.name == "Home 2")
+        }
+
+        @Test func `Replace chosen before another file joins the review is what Add All does`() async throws {
+            let rig = try MacRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            try rig.importFiles([("Home.conf", RoundTripKit.config(seed: 1))])
+            await rig.addAll()
+            rig.app.keepImportSources()
+            let home = try #require(rig.app.shell.profiles.first)
+            try rig.importFiles([("Home.conf", RoundTripKit.config(seed: 1, peers: 2))], folder: "changed")
+            try #require(rig.app.importReviews.first).setReplacing(true)
+            try rig.importFiles([("Office.conf", RoundTripKit.config(seed: 2))], folder: "changed")
+            #expect(rig.app.importReviews.count == 2)
+            await rig.addAll()
+            #expect(rig.app.shell.profiles.map(\.name) == ["Home", "Office"])
+            let stored = try await rig.app.profileStore.load(home.id)
+            #expect(stored.name == "Home" && stored.peers.count == 2)
+        }
+
+        @Test func `one bad file does not tell the person to cancel the others`() throws {
+            let bad = ImportReviewModel(parseError: ConfigParseError.invalidUTF8, name: "Bad")
+            let good = try ImportReviewModel(parsed: EditorFixtures.parsed())
+            #expect(MacImportGuidance.listStep([good]) == nil)
+            let step = try #require(MacImportGuidance.listStep([good, bad]))
+            #expect(step.hasPrefix("1 tunnel cannot be added.") && !step.contains("Cancel"))
+            #expect(MacImportGuidance.listStep([bad, bad])?.contains("Cancel") == true)
+        }
+
+        @Test func `the single review and a row of the list show the same hook review and duplicate choice`() throws {
+            let sheet = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet.swift")
+            let rows = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacImportSheet+Rows.swift")
+            for layout in [sheet, rows] {
+                #expect(layout.contains("hookReview(review)"))
+                #expect(layout.contains("duplicateChoice("))
+                #expect(layout.contains("ImportIPv6PolicyPicker(model: review)"))
+            }
+        }
+    }
 #endif

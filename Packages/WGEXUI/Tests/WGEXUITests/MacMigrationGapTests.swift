@@ -338,6 +338,18 @@
             #expect(one.importedCount == 1 && one.notImportedNames == ["dup"])
         }
 
+        /// "home 2" is a tunnel of its own in WireGuard as well as the name a second "home" would get.
+        @Test func `a tunnel whose own name ends in a number is never taken for a renumbered one`() throws {
+            let result = scan(official: [official("home", .disconnected), official("home 2", .disconnected)])
+            guard case let .scanned(found) = result else { throw ReconciliationError.noScan }
+            let one = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2"]))
+            #expect(one.notImportedNames == ["home"])
+            let both = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2", "home"]))
+            #expect(both.isComplete)
+            let renumbered = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2", "home 3"]))
+            #expect(renumbered.isComplete, "home was imported as home 3")
+        }
+
         @Test func `no reconciliation without a readable look or without official tunnels`() async {
             let model = MacMigrationModel()
             #expect(model.reconciliation == nil)

@@ -215,6 +215,7 @@
         private func refusedWhileSaving() -> Bool {
             guard importSaving else { return false }
             importErrorMessage = ImportCopy.busySaving
+            if !importing { shell.reportImportWhileSaving() }
             return true
         }
 

@@ -50,8 +50,7 @@ public struct WGEXMacApp: App {
                 MacAppCommands(model: model, kind: .setup)
             }
             CommandGroup(replacing: .newItem) {
-                Button(MacStrings.createEmptyTunnel, action: model.openNewProfile)
-                    .keyboardShortcut("n")
+                MacAppCommands(model: model, kind: .createEmpty)
                 MacAppCommands(model: model, kind: .importTunnel)
                 MacAppCommands(model: model, kind: .exportAll)
             }
@@ -245,12 +244,14 @@ private struct MacEditorScene: View {
                 errorCopy: { MacAppErrorCopy.resolve($0).message },
                 connectedNetwork: { await model.connectedNetwork() },
             )
+            // The sheet's own state (the text of Edit as Text, keys included) belongs to one editor and never passes to another.
+            .id(ObjectIdentifier(editor))
         }
     }
 }
 
 private struct MacAppCommands: View {
-    enum Kind { case about, settings, setup, importTunnel, exportAll, updates, help }
+    enum Kind { case about, settings, setup, createEmpty, importTunnel, exportAll, updates, help }
     let model: MacAppModel
     let kind: Kind
     @Environment(\.openWindow) private var openWindow
@@ -271,6 +272,10 @@ private struct MacAppCommands: View {
         case .setup:
             Button(MacStrings.setupCommand) { show(.setup) }
                 .wgexControl(.main, "setup", label: MacStrings.setupCommand)
+        case .createEmpty:
+            // The New Tunnel sheet belongs to the main window, so the window comes first.
+            Button(MacStrings.createEmptyTunnel) { show(.manageTunnels); model.openNewProfile() }
+                .keyboardShortcut("n").disabled(!model.canCreateEmptyTunnel)
         case .importTunnel:
             // SPEC 6.1: the menu goes straight to the file picker; what it returns opens Review Tunnel in the window.
             Button(MacStrings.importTunnelsFromFile) {

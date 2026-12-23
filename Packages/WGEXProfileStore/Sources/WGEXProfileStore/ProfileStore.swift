@@ -214,6 +214,15 @@ public actor ProfileStore {
     }
 
     private func atomicWrite(_ data: Data, to destination: URL, validate: ((URL) throws -> Void)? = nil) throws {
+        try Self.writeDurably(data, to: destination) { candidate in
+            try hook?(.temporaryFileSynced, candidate)
+            try validate?(candidate)
+        }
+    }
+
+    /// Replaces `destination` in one step with bytes that are already on disk: a temporary file beside it is flushed, then
+    /// renamed. The write of every document here, and of the Mac app's transaction file. `check` runs before the rename.
+    public static func writeDurably(_ data: Data, to destination: URL, check: (URL) throws -> Void = { _ in }) throws {
         let directory = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let candidate = directory.appendingPathComponent(".\(UUID().uuidString).tmp")
@@ -235,8 +244,7 @@ public actor ProfileStore {
             guard fsync(descriptor) == 0 else { throw ProfileStoreError.system(errno) }
         } catch { close(descriptor); throw error }
         guard close(descriptor) == 0 else { throw ProfileStoreError.system(errno) }
-        try hook?(.temporaryFileSynced, candidate)
-        try validate?(candidate)
+        try check(candidate)
         guard rename(candidate.path, destination.path) == 0 else { throw ProfileStoreError.system(errno) }
     }
 }

@@ -21,10 +21,20 @@
         public init?(scan: MigrationVPNScan, importedNames: [String]) {
             guard !scan.officialTunnels.isEmpty else { return nil }
             var remaining = importedNames.map(Self.key)
-            tunnels = scan.officialTunnels.map { service in
-                let hit = remaining.firstIndex { Self.sameTunnel(imported: $0, official: service.name) }
-                if let hit { remaining.remove(at: hit) }
-                return Tunnel(name: service.name, stateWord: Self.stateWord(service), imported: hit != nil)
+            let names = scan.officialTunnels.map { Self.key($0.name) }
+            // Every exact name first: "home" must not claim the import of a tunnel that is itself called "home 2".
+            var imported = names.map { name -> Bool in
+                guard let hit = remaining.firstIndex(of: name) else { return false }
+                remaining.remove(at: hit)
+                return true
+            }
+            for index in names.indices where !imported[index] {
+                guard let hit = remaining.firstIndex(where: { Self.isRenumbered($0, of: names[index]) }) else { continue }
+                remaining.remove(at: hit)
+                imported[index] = true
+            }
+            tunnels = zip(scan.officialTunnels, imported).map { service, wasImported in
+                Tunnel(name: service.name, stateWord: Self.stateWord(service), imported: wasImported)
             }
         }
 

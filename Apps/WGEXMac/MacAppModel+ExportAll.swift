@@ -7,6 +7,11 @@
     import WGEXCore
     import WGEXUI
 
+    /// The tunnel that stopped an export of every tunnel: its keys could not be read, or its file could not be made.
+    private struct UnreadableTunnel: Error {
+        fileprivate let name: String
+    }
+
     /// Export of every tunnel into one official-layout .zip. Keys never leave `SecretText` buffers.
     public extension MacAppModel {
         /// Opens the key warning. Nothing is read or written until `confirmExportAll()`.
@@ -45,11 +50,15 @@
             defer { exportAllRunning = false }
             do {
                 try await MacTunnelArchive.write(names: profiles.map(\.name), to: url) { index in
-                    // The single-profile export path, so keys are serialised exactly as that flow does.
-                    let secrets = try await self.storedSecrets(profiles[index])
-                    let model = ExportModel(profile: profiles[index], secrets: secrets)
-                    model.request(.file); model.confirm()
-                    return try model.confirmedFileText()
+                    do {
+                        // The single-profile export path, so keys are serialised exactly as that flow does.
+                        let secrets = try await self.storedSecrets(profiles[index])
+                        let model = ExportModel(profile: profiles[index], secrets: secrets)
+                        model.request(.file); model.confirm()
+                        return try model.confirmedFileText()
+                    } catch where !(error is CancellationError) {
+                        throw UnreadableTunnel(name: profiles[index].name)
+                    }
                 }
                 // The archive writer appends .zip when the chosen name lacks it.
                 let written = url.pathExtension.lowercased() == "zip" ? url : url.appendingPathExtension("zip")
@@ -63,7 +72,8 @@
         }
 
         private static func exportAllFailure(_ error: any Error) -> ExportOutcome.Failure {
-            switch error as? MacTunnelArchive.Failure {
+            if let tunnel = error as? UnreadableTunnel { return .archiveTunnelUnreadable(name: tunnel.name) }
+            return switch error as? MacTunnelArchive.Failure {
             case .tooManyTunnels: .archiveTooManyTunnels
             case .tooLarge: .archiveTooLarge
             default: .generic

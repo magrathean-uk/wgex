@@ -225,4 +225,33 @@
             return try String(contentsOf: root.appending(path: path), encoding: .utf8)
         }
     }
+
+    private extension MacTunnelSheetsTests {
+        // MARK: Create Empty Tunnel (Command-N)
+
+        @Test func `Create Empty Tunnel never takes the place of an open editor`() throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
+            #expect(app.canCreateEmptyTunnel)
+            app.openNewProfile()
+            let editor = try #require(app.editor)
+            editor.draft.name = "Typed"
+            #expect(!app.canCreateEmptyTunnel)
+            app.openNewProfile()
+            #expect(app.editor === editor && editor.draft.name == "Typed")
+            app.closeEditor()
+            app.importing = true
+            #expect(!app.canCreateEmptyTunnel, "nor does it open behind the import sheet")
+        }
+
+        @Test func `the command brings the window first and the Edit sheet keeps its text to one editor`() throws {
+            let app = try source("Apps/WGEXMac/WGEXMacApp.swift")
+            let command = try #require(app.components(separatedBy: "case .createEmpty:").last)
+                .components(separatedBy: "case .importTunnel:")[0]
+            #expect(command.contains("show(.manageTunnels); model.openNewProfile()"))
+            #expect(command.contains(".disabled(!model.canCreateEmptyTunnel)"))
+            #expect(app.contains(".id(ObjectIdentifier(editor))"))
+        }
+    }
 #endif

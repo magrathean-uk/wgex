@@ -7,54 +7,8 @@
     import WGEXProfileStore
     import WGEXUI
 
-    fileprivate struct Journal: Codable {
-        fileprivate var deleting: [TunnelProfile] = []
-        fileprivate var retiring: [SecretID] = []
-        fileprivate var failedDeletions: [TunnelProfile] = []
-        /// Daemon registrations a failed save had created and could not remove at once; `reconcile` removes them.
-        fileprivate var unregistering: [UUID] = []
-        /// Saves that began and have not yet committed or been rolled back; `reconcile` resolves them after a termination.
-        fileprivate var pendingSaves: [PendingSave] = []
-        /// Saved tunnels whose current document the daemon has not acknowledged; the next verified connection sends them.
-        fileprivate var unacknowledged: [UUID] = []
-
-        fileprivate init() {}
-
-        fileprivate init(from decoder: any Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            deleting = try values.decodeIfPresent([TunnelProfile].self, forKey: .deleting) ?? []
-            retiring = try values.decodeIfPresent([SecretID].self, forKey: .retiring) ?? []
-            failedDeletions = try values.decodeIfPresent([TunnelProfile].self, forKey: .failedDeletions) ?? []
-            unregistering = try values.decodeIfPresent([UUID].self, forKey: .unregistering) ?? []
-            pendingSaves = try values.decodeIfPresent([PendingSave].self, forKey: .pendingSaves) ?? []
-            unacknowledged = try values.decodeIfPresent([UUID].self, forKey: .unacknowledged) ?? []
-        }
-
-        fileprivate mutating func mark(_ id: UUID, unacknowledged behind: Bool) {
-            unacknowledged = unacknowledged.filter { $0 != id } + (behind ? [id] : [])
-        }
-    }
-
-    /// Intent of one save, journalled before its first durable step. It holds public documents and secret identities
-    /// only, never key material. Keys are copy-on-write: a save never overwrites a key the saved document references, so
-    /// the document in the store always points at keys it was written with.
-    fileprivate struct PendingSave: Codable {
-        fileprivate var profileID: UUID
-        /// Keys this save writes under fresh identities; unreferenced until the document commits.
-        fileprivate var newSecrets: [SecretID]
-        /// Keys the committed document no longer references; retired after the commit.
-        fileprivate var retiredSecrets: [SecretID]
-        /// The document before the save (nil for a new tunnel), whole so that a rollback restores its kept original, and the
-        /// one this save writes, without it: the revision markers (compared with `publicCopy` on both sides).
-        fileprivate var previous: TunnelProfile?
-        fileprivate var saved: TunnelProfile
-        /// Whether this save creates the daemon registration.
-        fileprivate var registersNew: Bool
-        /// Set once a failed save has begun undoing itself, so a later launch rolls back instead of forward.
-        fileprivate var rollingBack = false
-        /// The daemon holds a revision this save did not write; rollback leaves it alone.
-        fileprivate var leaveDaemon = false
-    }
+    fileprivate typealias Journal = MacProfileJournal
+    fileprivate typealias PendingSave = MacPendingSave
 
     /// Serial app-side profile transactions. The journal contains public references only.
     @MainActor
@@ -89,6 +43,9 @@
         private var deferredPass: (@MainActor () async -> Void)?
         /// Called when a save or a delete has ended, however it ended, so the window re-reads what is still pending.
         public var operationEnded: (@MainActor () -> Void)?
+        /// Called when the transaction file was damaged and has been set aside, so the window can say that unfinished changes
+        /// may need a check.
+        public var journalSetAside: (@MainActor () -> Void)?
         /// An in-flight transaction owns the store until its commit or rollback finishes.
         public var isBusy: Bool {
             working
@@ -350,14 +307,23 @@
             catch SecretStoreError.notFound { /* Secret retirement is idempotent. */ }
         }
 
+        /// A file that holds no journal, or one with an entry that cannot be read, is set aside and work goes on with what is
+        /// left of it: one damaged file must not refuse every later save. A file that cannot be read at all right now still throws.
         private func readJournal() throws -> Journal {
             guard FileManager.default.fileExists(atPath: journalURL.path) else { return Journal() }
-            return try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL))
+            let data = try Data(contentsOf: journalURL)
+            let found = (try? JSONDecoder().decode(Journal.self, from: data)) ?? Journal(damaged: true)
+            guard found.damaged else { return found }
+            let journal = found.withoutDeletions()
+            let aside = journalURL.deletingPathExtension().appendingPathExtension("damaged.json")
+            try ProfileStore.writeDurably(data, to: aside)
+            try writeJournal(journal)
+            journalSetAside?()
+            return journal
         }
 
         private func writeJournal(_ journal: Journal) throws {
-            try FileManager.default.createDirectory(at: journalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try JSONEncoder().encode(journal).write(to: journalURL, options: .atomic)
+            try ProfileStore.writeDurably(JSONEncoder().encode(journal), to: journalURL)
         }
     }
 

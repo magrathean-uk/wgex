@@ -172,6 +172,8 @@ public nonisolated extension MacStrings {
     static let deleteProfileAction = "Delete Tunnel…"
     /// Copy used by the Mac profile and service workflow.
     static let quarantinedProfiles = "Some saved tunnels could not be read. They have been skipped; other tunnels remain available. Import valid configurations to restore them."
+    /// The record of unfinished saves and deletions was damaged; it was set aside and nothing was deleted because of it.
+    static let transactionsSetAside = "WGEX\u{2019}s record of unfinished changes was damaged and has been set aside. No tunnel or key was deleted. Check the tunnel you last added, edited or deleted."
     /// Name used for an interrupted save whose tunnel has no saved document.
     static let repairUnnamedTunnel = "A tunnel that was being saved"
     /// Row text for a save that was interrupted and could not be finished or undone yet.

@@ -174,7 +174,33 @@
             }.macCard(padding: 0)
         }
 
-        func duplicateChoice(_ review: ImportReviewModel) -> some View {
+        /// Whether there is a command to show, or a word to say about the ones that Convert replaced.
+        func showsHooks(_ review: ImportReviewModel) -> Bool {
+            review.hooks.contains(where: \.retained) || review.didConvertHooks
+        }
+
+        /// The commands the file holds, with Convert and Run anyway: the same for one tunnel and for a row of the list.
+        func hookReview(_ review: ImportReviewModel) -> some View {
+            HookReviewSection(
+                hooks: review.hooks, canRun: true, choice: review.hookChoice, didConvert: review.didConvertHooks,
+                onConvert: { review.convertHooks() }, onChoose: { review.hookChoice = $0 },
+            )
+        }
+
+        /// What to do about a name or a file that stops the import.
+        @ViewBuilder func nextSteps(_ review: ImportReviewModel) -> some View {
+            if review.nameHasError {
+                Text(MacImportGuidance.nameStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if MacImportGuidance.needsNextStep(review) {
+                Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        /// `item` numbers the row of the several-tunnels list; `alreadyReplaced` there says that an earlier row replaces the tunnel.
+        func duplicateChoice(_ review: ImportReviewModel, item: String? = nil, alreadyReplaced: Bool = false) -> some View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(MacStrings.matchingTunnelExists).font(.body.weight(.semibold))
                 if review.replacementRefusedUnfinished {
@@ -189,11 +215,11 @@
                     get: { review.isReplacing }, set: { review.setReplacing($0) },
                 )) {
                     Text(MacStrings.keepBoth).tag(false); Text(MacStrings.replace).tag(true)
-                }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate).pickerStyle(.segmented).labelsHidden() }
-                if let summary = MacImportAction.summary(for: review) {
+                }.wgexControl(.importReview, "duplicate", label: MacStrings.duplicate, item: item).pickerStyle(.segmented).labelsHidden() }
+                if let summary = alreadyReplaced ? ImportCopy.alreadyReplaced : MacImportAction.summary(for: review) {
                     Text(summary).font(MacDesign.note).fixedSize(horizontal: false, vertical: true)
                 }
-                if review.isReplacing {
+                if review.isReplacing, !alreadyReplaced {
                     ForEach(review.replacementPSKChanges.removed, id: \.self) { key in
                         Text(MacStrings.removedPeerPSK(key.base64)).font(MacDesign.note).textSelection(.enabled)
                     }

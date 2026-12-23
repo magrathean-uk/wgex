@@ -297,9 +297,19 @@
             operationMessage = MacStrings.clipboardHoldsNoConfiguration
         }
 
+        /// A file or a paste arrived while tunnels are being saved and no Add sheet is open to say that it was not read.
+        func reportImportWhileSaving() {
+            operationMessage = ImportCopy.busySaving
+        }
+
         /// Reports quarantined documents once per store instance without disclosing file contents.
         func reportQuarantinedProfiles() {
             operationMessage = MacStrings.quarantinedProfiles
+        }
+
+        /// The record of unfinished saves and deletions was damaged and has been set aside.
+        func reportTransactionsSetAside() {
+            operationMessage = MacStrings.transactionsSetAside
         }
     }
 
