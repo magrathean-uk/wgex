@@ -208,6 +208,10 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var onDemand: OnDemandStatus?
     /// Excluded host names the last resolution could not look up; their traffic stays in the tunnel (DEC-087 warning).
     public var unresolvedExclusions: [String] = []
+    /// Tunnel routes left out because the Mac's own local network uses the same range (canonical text): with the tunnel up
+    /// those addresses reach neither the tunnel nor the local network. Empty elsewhere and from a service older than the
+    /// field. Additive optional field; the protocol version does not change.
+    public var localNetworkOverlaps: [String] = []
     /// Port exclusions this backend ignores (NetworkExtension devices, DEC-126), canonical text; shown with
     /// `UserStrings.exclusionPortsUnsupported`. Empty on the Mac, which applies them.
     public var unsupportedExclusionPorts: [String] = []
@@ -259,6 +263,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         cutoverRollbackFailures = try container.decodeIfPresent([String].self, forKey: .cutoverRollbackFailures) ?? []
         onDemand = try container.decodeIfPresent(OnDemandStatus.self, forKey: .onDemand)
         unresolvedExclusions = try container.decodeIfPresent([String].self, forKey: .unresolvedExclusions) ?? []
+        localNetworkOverlaps = try container.decodeIfPresent([String].self, forKey: .localNetworkOverlaps) ?? []
         unsupportedExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedExclusionPorts) ?? []
         unsupportedIPv6ExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedIPv6ExclusionPorts) ?? []
         forceAllIgnoredExclusions = try container.decodeIfPresent([String].self, forKey: .forceAllIgnoredExclusions) ?? []
@@ -330,6 +335,7 @@ public extension TunnelStatus {
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&
             cutoverRollbackFailures == other.cutoverRollbackFailures && onDemand == other.onDemand &&
+            localNetworkOverlaps == other.localNetworkOverlaps &&
             unresolvedExclusions == other.unresolvedExclusions && unsupportedExclusionPorts == other.unsupportedExclusionPorts &&
             unsupportedIPv6ExclusionPorts == other.unsupportedIPv6ExclusionPorts &&
             forceAllIgnoredExclusions == other.forceAllIgnoredExclusions && systemDNSRoute == other.systemDNSRoute

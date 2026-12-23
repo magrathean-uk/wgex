@@ -85,6 +85,17 @@
             #expect(try protection(shell(profile, active: true, protection: .blocked, unresolved: ["example.com"])).note == nil)
         }
 
+        @Test func `a route left out for the local network is named while the tunnel is up`() throws {
+            var status = TunnelStatus.idle
+            #expect(TunnelPageRows.exclusionNotes(status).isEmpty)
+            status.localNetworkOverlaps = ["192.168.1.0/24"]
+            #expect(TunnelPageRows.exclusionNotes(status) == [
+                "The network this Mac is on also uses 192.168.1.0/24. WGEX left that route out: "
+                    + "while the tunnel is up those addresses cannot be reached, neither through the tunnel nor on this network. "
+                    + "To reach them on this network, add the range to the exclusions.",
+            ])
+        }
+
         // MARK: Editor
 
         private func editor(exclusions: [String] = []) throws -> ProfileEditorModel {

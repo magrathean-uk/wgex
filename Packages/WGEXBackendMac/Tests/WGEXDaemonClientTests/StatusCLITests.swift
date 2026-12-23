@@ -124,15 +124,19 @@ private struct StatusExclusionCLITests {
         status.forceAllIgnoredExclusions = ["192.0.2.0/24"]
         status.unsupportedIPv6ExclusionPorts = ["udp/53"]
         status.unresolvedExclusions = ["host.example"]
+        status.localNetworkOverlaps = ["192.168.1.0/24"]
         await transport.override(.statusTelemetry(StatusTelemetry(status: status)), for: .status)
         let cli = WGEXCLICore(client: client, service: StatusCLIService())
-        let exclusions = try #require(await jsonFields(cli.run(["status", "--json"]))["exclusions"] as? [String: [String]])
+        let fields = await cli.run(["status", "--json"])
+        #expect(try jsonFields(fields)["localNetworkOverlaps"] as? [String] == ["192.168.1.0/24"])
+        let exclusions = try #require(jsonFields(fields)["exclusions"] as? [String: [String]])
         #expect(Set(exclusions["notApplied"] ?? []) == ["192.0.2.0/24", "tcp/8080"])
         #expect(exclusions["heldToIPv4"] == ["udp/53"])
         #expect(exclusions["unresolved"] == ["host.example"])
         let text = await cli.run(["status"]).output
         #expect(text.contains("exclusions held to IPv4: udp/53\n"))
         #expect(text.contains("exclusions not resolved, stays in the tunnel: host.example\n"))
+        #expect(text.contains("left out, also used by this network: 192.168.1.0/24\n"))
         await client.disconnect()
     }
 

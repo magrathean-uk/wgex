@@ -395,6 +395,10 @@ Hook lines are `PreUp`, `PostUp`, `PreDown` and `PostDown`. They are commands. A
 
 **Run anyway** means WGEX runs the text as root with `/bin/sh` when the tunnel connects and disconnects. WGEX asks for your administrator password when you save. You approve that exact text. If the text changes, hooks turn off and WGEX asks again. WGEX refuses to run a hook when a full path written in its text (one that starts with `/`), or a folder above it, is not owned by root or can be written to by others. It does not check paths built with `~`, variables or wildcards. Approve such a hook only if you know what it runs.
 
+`PreDown` and `PostDown` run once each time the tunnel goes down, also when WGEX restarts a running tunnel after an edit. If the edit changed the hook text, the old text no longer has your approval, so its `PreDown` and `PostDown` do not run and the log says so.
+
+What a hook prints is kept in the tunnel's log on the **Log** page, so do not let a hook print a password. **Export Diagnostics…** leaves this output out and keeps only the lines that say a hook started, finished or failed. **Save Log…** saves what the page shows.
+
 Choose **Keep hooks off** to cancel a request, or **Turn hooks off** to withdraw it later. Only choose **Run anyway** for text you have read and trust.
 
 ## Export, QR codes and sharing
@@ -421,7 +425,7 @@ iPhone and iPad update the way you installed them.
 
 ## Diagnostics and reporting a problem
 
-**Export Diagnostics…** is in the menu, the Help menu and the **Log** page. The sheet lists what goes in: tunnel and service log lines (only with **Include logs**), firewall rules the service holds, routes and DNS settings, and a manifest. Keys, preshared keys and configuration text are removed from everything. Choose **Export…**, then **Reveal in Finder**.
+**Export Diagnostics…** is in the menu, the Help menu and the **Log** page. The sheet lists what goes in: tunnel and service log lines, without the output of hook commands (only with **Include logs**), firewall rules the service holds, routes and DNS settings, and a manifest. Keys, preshared keys and configuration text are removed from everything. Choose **Export…**, then **Reveal in Finder**.
 
 WGEX does not upload the file. If you report a problem, attach it yourself.
 
@@ -453,6 +457,7 @@ If an uninstall started from the command line did not finish, WGEX offers **Fini
 | Traffic blocked | The tunnel is down with the kill switch or Lockdown on. To get the internet back without the tunnel, choose **Deactivate**; with Lockdown on, turn that off too. To try the tunnel again, choose **Activate**. On hotel Wi-Fi, use **Sign In to This Network…**. On a Mac, see [My Mac has no internet](#my-mac-has-no-internet). |
 | Names do not resolve while a tunnel is connecting, reconnecting or failed (Mac) | By design, even with the kill switch off, other apps cannot look up names while a tunnel that should be up is not connected. Wait for it to connect, choose **Deactivate**, or on hotel Wi-Fi choose **Sign In to This Network…**. The Protection page says this too. |
 | Another VPN is active (Mac) | Another VPN, or the official WireGuard app, seems to be connected, so WGEX did not connect. Turn the other VPN off first, then activate again. `wgex up` reports it as `anotherVPNActive`. |
+| The network this Mac is on also uses … | One of the tunnel's ranges is also the range of the network you are on, often `192.168.1.0/24`. WGEX connects without that route. While the tunnel is up those addresses reach neither the tunnel nor the local network; the rest of the tunnel works. Use a network with another range, or add the range to the tunnel's exclusions to reach the local devices. |
 | Connected, peer not responding | Check that the server is up and your network works. |
 | No status received yet. Protection cannot be verified. | Open WGEX. Check the background service. |
 | The clipboard does not hold a WireGuard configuration. | Copy the whole configuration text and try again. |

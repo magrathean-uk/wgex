@@ -74,6 +74,22 @@ private struct DNSProtectionReasonTests {
         await harness.controller.cancelBackgroundWork()
     }
 
+    /// System DNS installs no tunnel DNS by design, so a server the configuration lists is neither missing nor unverified.
+    @Test
+    func `active profile with a DNS line and System DNS stays protected and reports the system resolver's route`() async throws {
+        let harness = try ControllerHarness()
+        await harness.ports.setSelectedInterface("underlay-test", for: "192.0.2.53")
+        var profile = harness.profile; profile.protection.dnsPolicy = .systemDefault
+        _ = try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
+        _ = try await harness.start()
+        #expect(await harness.ports.dnsItems.isEmpty)
+        let qualified = await harness.controller.qualifyStatus(harness.controller.status, profileID: profile.id)
+        #expect(qualified.status.protection == .protected && qualified.status.protectionNote == nil)
+        #expect(qualified.status.systemDNSRoute == .outsideTunnel)
+        #expect(qualified.reasons.isEmpty)
+        await harness.controller.cancelBackgroundWork()
+    }
+
     @Test
     func `a DNS-free profile claims the tunnel only when the kernel selects the tunnel for its resolver`() async throws {
         let harness = try ControllerHarness()

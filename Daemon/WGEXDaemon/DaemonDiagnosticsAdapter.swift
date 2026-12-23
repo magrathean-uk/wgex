@@ -163,6 +163,15 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     /// before storage so one line cannot evict the ring; the cut also drops the trailing run of key-alphabet characters, so
     /// a key split by the cut leaves no fragment too short for the redactor to recognise.
     public func recordEngine(_ message: String, date: Date, profileID: UUID?) {
+        append(message, category: .engine, date: date, profileID: profileID)
+    }
+
+    /// Hook output has its own category, so the Log page shows it and `bundle` leaves it out: a script can print anything.
+    public func recordHookOutput(_ message: String, date: Date, profileID: UUID?) {
+        append(message, category: .hook, date: date, profileID: profileID)
+    }
+
+    private func append(_ message: String, category: LogCategory, date: Date, profileID: UUID?) {
         let ring: LogRing = rings.withLock { state in
             guard let id = profileID else { return state.global }
             if let ring = state.profiles[id] {
@@ -177,7 +186,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
                 text.unicodeScalars.removeLast()
             }
         }
-        ring.append(text, category: .engine, date: date)
+        ring.append(text, category: category, date: date)
     }
 
     /// Longest engine line kept; wireguard-go lines are far shorter.
@@ -215,10 +224,15 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         collectLogs(since: since, limit: limit, visibleProfileIDs: visibleProfileIDs).kept
     }
 
-    /// The bounded reply, and how many matching lines the bounds left out, so an export can say it is partial.
-    private func collectLogs(since: Date?, limit: Int, visibleProfileIDs: Set<UUID>) -> (kept: [RedactedLogLine], omitted: Int) {
+    /// The bounded reply, and how many matching lines the bounds left out, so an export can say it is partial. An export takes
+    /// no hook output.
+    private func collectLogs(
+        since: Date?, limit: Int, visibleProfileIDs: Set<UUID>, exporting: Bool = false,
+    ) -> (kept: [RedactedLogLine], omitted: Int) {
         let all = scoped(visibleProfileIDs).flatMap { id, ring in
-            ring.redactedLines(using: redactor).filter { line in since.map { line.date >= $0 } ?? true }.map { line in
+            ring.redactedLines(using: redactor).filter { line in
+                (since.map { line.date >= $0 } ?? true) && !(exporting && line.category == LogCategory.hook.rawValue)
+            }.map { line in
                 RedactedLogLine(
                     date: line.date,
                     category: line.category,
@@ -256,7 +270,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         let filtered = LogRing()
         var omitted = 0
         if request.includeLogs {
-            let collected = collectLogs(since: request.since, limit: 512, visibleProfileIDs: visible)
+            let collected = collectLogs(since: request.since, limit: 512, visibleProfileIDs: visible, exporting: true)
             omitted = collected.omitted
             for line in collected.kept {
                 // The producer's own category survives, so engine and daemon lines stay distinguishable in the archive.

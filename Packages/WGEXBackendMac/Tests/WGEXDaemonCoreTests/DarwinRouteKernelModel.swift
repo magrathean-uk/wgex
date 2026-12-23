@@ -144,13 +144,26 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         state.withLock { $0.interfaces[name]?.linkAddress = address }
     }
 
-    /// SIOCAIFADDR as SystemTunnelDevice applies it.
+    /// SIOCAIFADDR as SystemTunnelDevice applies it. An IPv6 address with a prefix shorter than /128 on a utun also makes the
+    /// kernel add its own, unmarked route for that network (an IPv4 one does not: it is point to point with itself).
     package func assign(_ addresses: [IPAddressRange], to name: String) {
         state.withLock { state in
             for address in addresses where state.interfaces[name]?.addresses.contains(address) == false {
                 state.interfaces[name]?.addresses.append(address)
+                guard name.hasPrefix("utun"), address.isIPv6, address.prefixLength < 128, let index = state.interfaces[name]?.index
+                else { continue }
+                state.entries.append(Entry(
+                    destination: address.network.bytes, prefix: address.prefixLength, scope: 0, index: UInt16(index), flags: 0x101,
+                    gateway: Self.sockaddr(address.bytes),
+                ))
             }
         }
+    }
+
+    /// The kernel drops an entry it holds for this destination, for example the on-link route of a network the Mac left.
+    package func drop(_ destination: String) throws {
+        let bytes = try IPAddressRange(destination).bytes
+        state.withLock { $0.entries.removeAll { $0.destination == bytes } }
     }
 
     /// An assigned address disappears from the interface.
@@ -388,6 +401,11 @@ package extension DarwinRouteKernelModel {
         }
         guard entry.flags & 0x1000002 == 0x1000002, let gateway = RouteMessageCodec.address(entry.gateway) else { return nil }
         let interface = state.interfaces.values.first { $0.index == UInt32(entry.scope) }
+        if ipv6 {
+            // A link-local router is on link wherever IPv6 is up; its address carries the interface, as XNU stores it.
+            let carried = UInt16(gateway.bytes[2]) << 8 | UInt16(gateway.bytes[3])
+            return interface?.addresses.contains(where: \.isIPv6) == true && carried == entry.scope ? nil : ENETUNREACH
+        }
         return interface?.addresses.contains { !$0.isIPv6 && $0.contains(gateway) } == true ? nil : ENETUNREACH
     }
 }

@@ -90,19 +90,19 @@ private struct ControllerVerifierNotesTests {
         #expect(await !engine.calls.contains(.up))
     }
 
-    @Test
-    func `direct device closure has the same wire error and status category`() async throws {
+    @Test(arguments: [(EngineError.deviceClosed, Int32(-9)), (.bind, -5)])
+    func `a direct engine failure has the same wire error and status category`(error: EngineError, code: Int32) async throws {
         let harness = try ControllerHarness()
         let fixture = CompositionFixture(harness: harness); try await fixture.connect()
-        let faults = FaultInjector(); faults.arm("setConfiguration", error: EngineError.deviceClosed)
+        let faults = FaultInjector(); faults.arm("setConfiguration", error: error)
         let engine = FakeEngine(configuration: EngineConfiguration(tun: .createUTun(mtu: 1280)), faults: faults)
         await harness.ports.useEngine(engine)
         #expect(try await fixture.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
         var wire = try ControllerHarness.bundle().wireBytes().withUnsafeBytes { Data($0) }
         defer { wire.resetBytes(in: 0 ..< wire.count) }
         let reply = try await fixture.call(.startIntent(profileID: harness.profile.id, transport: nil, hasSecrets: true), secrets: wire)
-        #expect(reply == .error(.tunnel(.engine(code: -9))))
-        #expect(await harness.controller.status.phase == .failed(.engine(code: -9), blockedByPolicy: true, needsSecrets: false))
+        #expect(reply == .error(.tunnel(.engine(code: code))))
+        #expect(await harness.controller.status.phase == .failed(.engine(code: code), blockedByPolicy: true, needsSecrets: false))
     }
 }
 

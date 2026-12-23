@@ -42,6 +42,12 @@ private struct AncestorACLTests {
             #expect(ancestor.aclAdminOnly == (gid == 80))
             let bundle = try descriptor.rootEntry()
             #expect(bundle.hasACL && bundle.aclWritable && !bundle.aclAdminOnly)
+            // The hook path check reads the same list by path; a folder without one is not writable through a list.
+            let inspected = try #require(HookPathSafety.systemInspect(root.path))
+            #expect(inspected.aclWritable)
+            let plain = root.appendingPathComponent("plain")
+            try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: false)
+            #expect(HookPathSafety.systemInspect(plain.path)?.aclWritable == false)
         #endif
     }
 }

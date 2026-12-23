@@ -51,6 +51,14 @@ public nonisolated extension MacStrings {
         "Port exclusions \(ports.joined(separator: ", ")) apply to IPv4 only. Their IPv6 traffic stays in the tunnel."
     }
 
+    /// Warning line for tunnel routes the Mac leaves out because the network it is on uses the same range.
+    static func localNetworkOverlap(_ ranges: [String]) -> String {
+        "The network this Mac is on also uses \(ranges.joined(separator: ", ")). "
+            + "WGEX left \(ranges.count == 1 ? "that route" : "those routes") out: "
+            + "while the tunnel is up those addresses cannot be reached, neither through the tunnel nor on this network. "
+            + "To reach them on this network, add the range to the exclusions."
+    }
+
     /// Suffixes on an exclusion the running tunnel does not apply as listed, from the daemon's report.
     static let exclusionNotApplied = "not applied"
     static let exclusionIPv4Only = "IPv4 only"

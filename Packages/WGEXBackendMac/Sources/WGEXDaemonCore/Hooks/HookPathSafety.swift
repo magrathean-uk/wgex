@@ -4,27 +4,30 @@ import Darwin
 import Foundation
 import WGEXCore
 
-/// Owner and mode of one filesystem object, as the safety check needs them.
+/// Owner, mode and access control list of one filesystem object, as the safety check needs them.
 public struct HookPathMetadata: Sendable, Equatable {
     public var owner: UInt32
     public var mode: UInt16
     public var isCharacterDevice: Bool
+    /// An access control entry lets someone write, add, delete or change permissions, or the list could not be read.
+    public var aclWritable: Bool
 
-    public init(owner: UInt32, mode: UInt16, isCharacterDevice: Bool = false) {
-        self.owner = owner; self.mode = mode; self.isCharacterDevice = isCharacterDevice
+    public init(owner: UInt32, mode: UInt16, isCharacterDevice: Bool = false, aclWritable: Bool = false) {
+        self.owner = owner; self.mode = mode; self.isCharacterDevice = isCharacterDevice; self.aclWritable = aclWritable
     }
 
-    /// Root-owned and not writable by group or others.
+    /// Root-owned and not writable by group or others, by mode or by access control list.
     internal var isTrusted: Bool {
-        owner == 0 && mode & 0o022 == 0
+        owner == 0 && mode & 0o022 == 0 && !aclWritable
     }
 }
 
 /// Consent pins the hook's text, not what the text runs. A root hook that names `/Users/me/bin/tool`, or a file in a folder
 /// the user can write to, runs whatever the user (or malware running as them) puts there. So a hook is refused, at consent
 /// and again just before it runs, when an absolute path in it names a file, or any folder above one, that is not
-/// root-owned or is writable by group or others. A file that does not exist yet is judged by the folders above it, starting at
-/// the real path of the deepest folder that exists (so `/tmp/x.sh` is judged as `/private/tmp`, which is mode 1777).
+/// root-owned or is writable by group or others, or that has an access control entry which allows a change to anyone. A
+/// file that does not exist yet is judged by the folders above it, starting at the real path of the deepest folder that
+/// exists (so `/tmp/x.sh` is judged as `/private/tmp`, which is mode 1777).
 ///
 /// Limits, on purpose: only absolute paths in the text are inspected. Relative commands resolve through the fixed
 /// `PATH=/usr/bin:/bin:/usr/sbin:/sbin`; a path built by the shell (`$HOME`, `~`, command substitution, globs) is not
@@ -79,7 +82,11 @@ public struct HookPathSafety: Sendable {
     public static let systemInspect: Inspect = { path in
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
-        return HookPathMetadata(owner: info.st_uid, mode: info.st_mode, isCharacterDevice: info.st_mode & S_IFMT == S_IFCHR)
+        // An unreadable list counts as writable.
+        let aclWritable = (try? SecureBundleDescriptor.aclAllowsMutation(atPath: path)) ?? true
+        return HookPathMetadata(
+            owner: info.st_uid, mode: info.st_mode, isCharacterDevice: info.st_mode & S_IFMT == S_IFCHR, aclWritable: aclWritable,
+        )
     }
 
     public static let systemResolve: Resolve = { path in

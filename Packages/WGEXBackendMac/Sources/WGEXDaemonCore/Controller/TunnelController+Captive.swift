@@ -104,14 +104,16 @@ public extension TunnelController {
         try await checkpoint(.closeCaptive, generation: generation)
         try await applyPolicy(.error, generation: generation)
         try await requireSecureInstall()
-        let resources = resource(generation)
-        guard let engine = engines[generation], let identity = resources.identity else {
+        guard let engine = engines[generation], let identity = resource(generation).identity else {
             guard intended != nil else { throw DaemonFailure(code: .captiveUnavailable) }
             try journal.mutate(generation: generation) { $0.captiveWindow = nil }
             try entry(.closeCaptive, .didApply, generation: generation)
             transition(.reasserting(generation, reason: .pathChanged), protection: .blocked)
             return
         }
+        // The sign-in network may hold one of the tunnel's ranges itself.
+        try await settleLocalNetworkRoutes(generation: generation)
+        let resources = resource(generation)
         try await ports.routes.install(resources.routes, generation: generation)
         try check(generation)
         if let dns = resources.dns {

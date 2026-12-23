@@ -23,12 +23,12 @@ package extension TunnelController {
         // no resource and no bundle, and fails; its retry writes the mark again before it tears anything down. The engine
         // still goes down, so none is left live under the blocking text.
         let marked = markTeardownPending(profileID)
+        transition(.stopping(generation, reason: reason), protection: .unknown)
         // PreDown runs while the tunnel is still up, before any teardown step.
-        let downHooks = takeDownHooks(for: profileID)
-        await runDownHooks(.preDown, downHooks)
+        let hookBudget = makeHookBudget(); noteMissingHookSession(profileID)
+        await runDownHooks(.preDown, budget: hookBudget)
         var failed = !marked || failedBefore
         do { try withdrawCaptiveException() } catch { failed = true }
-        transition(.stopping(generation, reason: reason), protection: .unknown)
         var blockingLoaded = false
         failed = await stopStep(.stopBlocking, generation: generation) {
             try await self.acquireToken(generation)
@@ -46,8 +46,9 @@ package extension TunnelController {
             update: reason == .update,
         )
         failed = finished || failed
-        await runDownHooks(.postDown, downHooks)
+        // A stop that was replaced leaves PostDown to the operation that finishes the teardown.
         try check(generation)
+        await runDownHooks(.postDown, budget: hookBudget); try check(generation)
         maintenanceState.retryAt = nil
         if !failed {
             failed = try await clearFinishedTeardown(generation)

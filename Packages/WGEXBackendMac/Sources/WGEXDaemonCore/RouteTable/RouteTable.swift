@@ -38,16 +38,25 @@ public protocol DaemonRouteProgramming: Sendable {
     func removeRoutes(of generation: Generation) async throws(DaemonFailure)
     /// Removes only the journalled underlay canary route, preserving tunnel routes.
     func removeCanaryRoute(of generation: Generation) async throws(DaemonFailure)
-    /// Removes only the listed journalled routes of the generation (an exclusion re-carve, DEC-087), keeping the rest.
+    /// Removes only the listed journalled routes of the generation, keeping the rest: tunnel routes (an exclusion re-carve,
+    /// DEC-087) and the scoped IPv6 halves. The canary and its IPv4 halves go only together (`removeCanaryRoute`).
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure)
     /// Reports currently observed owned routes.
     func ownedRoutes() async -> [RouteSpec]
+    /// Those of `routes` whose place in the routing table the Mac's own local network holds: an unmarked entry with the same
+    /// destination and prefix on the physical interface and without a gateway, which no VPN's route looks like. Empty when
+    /// the port cannot ask the kernel.
+    func localNetworkRoutes(_ routes: [RouteSpec], identity: TunnelIdentity, underlay: UnderlaySnapshot) async -> [RouteSpec]
     /// The interface the kernel selects for an unscoped packet to `address` (an RTM_GET host lookup); nil when the
     /// lookup fails or the port cannot ask the kernel. The evidence for the system DNS route claim (dnsfree review).
     func selectedInterface(for address: String) async -> String?
 }
 
 public extension DaemonRouteProgramming {
+    func localNetworkRoutes(_: [RouteSpec], identity _: TunnelIdentity, underlay _: UnderlaySnapshot) async -> [RouteSpec] {
+        []
+    }
+
     func selectedInterface(for _: String) async -> String? {
         nil
     }
@@ -77,6 +86,8 @@ public actor RouteTable: OwnedRouteInspecting {
     private static let clonedFlag: UInt32 = 0x20000
     /// Darwin net/route.h RTF_IFSCOPE.
     private static let scopedFlag: UInt32 = 0x1000000
+    /// Darwin net/route.h RTF_GATEWAY.
+    private static let gatewayFlag: UInt32 = 0x2
     private let journal: any DaemonJournalling
     private let kernel: any RouteMessageExchanging
     private let identities: any InterfaceIdentityReading
@@ -164,9 +175,9 @@ public actor RouteTable: OwnedRouteInspecting {
         try await slot.acquirePort(); defer { slot.release() }
         do {
             guard let resource = journal.snapshot().resources.first(where: { $0.generation == generation }) else { return }
-            let underlay = resource.canaryRoute?.routes ?? []
+            let underlay = resource.canaryRoute?.routes ?? [], ipv6Halves = resource.canaryRoute?.ipv6Halves ?? []
             for route in Self.removalOrder(resource) where (!canaryOnly || underlay.contains(route)) &&
-                only.map({ $0.contains(route) && !underlay.contains(route) }) ?? true
+                only.map({ $0.contains(route) && (!underlay.contains(route) || ipv6Halves.contains(route)) }) ?? true
             {
                 let canary = underlay.contains(route)
                 guard let identity = identity(for: route, resource: resource),
@@ -264,18 +275,18 @@ public actor RouteTable: OwnedRouteInspecting {
     private func matchesCanary(_ message: RouteMessage, route: RouteSpec, canary: OwnedCanaryRoute?) -> Bool {
         guard let canary, canary.routes.contains(route) else { return true }
         return message.flags & 0x1000000 != 0 && message.flags & 2 != 0
-            && message.addresses[1].flatMap(RouteMessageCodec.address)?.address == canary.router
+            && RouteMessageCodec.router(message)?.address == canary.router(for: route)
     }
 
-    /// A route shaped like our canary (PROTO2 mark, IFSCOPE, GATEWAY, HOST, IPv4 router, not a clone) on the canary's own
-    /// scope is ours whatever its router: a leak from an earlier generation or crash. The scoped /1 halves have the same
-    /// shape without HOST. Unmarked routes and marked routes of another shape remain foreign (M1-17 N7).
+    /// A route shaped like our canary (PROTO2 mark, IFSCOPE, GATEWAY, HOST, a router of its own family, not a clone) on the
+    /// canary's own scope is ours whatever its router: a leak from an earlier generation or crash. The scoped /1 halves have
+    /// the same shape without HOST. Unmarked routes and marked routes of another shape remain foreign (M1-17 N7).
     private func leakedCanary(_ message: RouteMessage, route: RouteSpec, resource: GenerationResources) -> Bool {
         guard let canary = resource.canaryRoute, canary.routes.contains(route) else { return false }
         let shape: UInt32 = 0x1000000 | 0x4000 | (route == canary.route ? 4 : 0) | 2
         return message.flags & shape == shape && message.flags & Self.clonedFlag == 0
             && message.matches(route, index: canary.identity.interfaceIndex)
-            && message.addresses[1].flatMap(RouteMessageCodec.address)?.isIPv6 == false
+            && RouteMessageCodec.router(message)?.isIPv6 == route.destination.contains(":")
     }
 
     /// Deletes the leaked canary once, by its own gateway, before the caller adds the journalled one.
@@ -283,7 +294,7 @@ public actor RouteTable: OwnedRouteInspecting {
         _ message: RouteMessage, route: RouteSpec, identity: TunnelIdentity, resource: GenerationResources,
     ) async throws {
         try await checkIdentity(identity, fence: .underlay)
-        let gateway = message.addresses[1].flatMap(RouteMessageCodec.address)?.address
+        let gateway = RouteMessageCodec.router(message)?.address
         let reply = try await send(.delete, route: route, identity: identity, canary: resource.canaryRoute, gateway: gateway)
         guard reply.error == 0 || reply.error == ESRCH else { throw DaemonFailure.portSystem(code: reply.error) }
         #if WGEX_LAB_BUILD
@@ -345,7 +356,7 @@ public actor RouteTable: OwnedRouteInspecting {
             index: identity.interfaceIndex,
             sequence: sequence,
             pid: pid,
-            gateway: gateway ?? (canary?.routes.contains(route) == true ? canary?.router : nil),
+            gateway: gateway ?? canary?.router(for: route),
         )
         let reply = try await kernel.exchange(request)
         guard RouteMessageCodec.isReply(reply, operation: operation, sequence: sequence, pid: pid)
@@ -363,6 +374,21 @@ public extension RouteTable {
               RouteMessageCodec.isReply(reply, operation: .get, sequence: sequence, pid: pid), reply.error == 0
         else { return nil }
         return RouteMessageCodec.interfaceName(reply)
+    }
+
+    func localNetworkRoutes(_ routes: [RouteSpec], identity: TunnelIdentity, underlay: UnderlaySnapshot) async -> [RouteSpec] {
+        do { try await slot.acquire() } catch { return [] }
+        defer { slot.release() }
+        var held: [RouteSpec] = []
+        for route in routes {
+            // A lookup that fails makes no claim: the install meets the entry itself and reports it.
+            guard let entry = try? await lookup(route, identity: identity, canary: nil) else { continue }
+            let physical = route.destination.contains(":") ? underlay.v6 : underlay.v4
+            if !entry.hasOwnershipMark, entry.flags & Self.gatewayFlag == 0, physical == UInt32(entry.index) {
+                held.append(route)
+            }
+        }
+        return held
     }
 
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure) {

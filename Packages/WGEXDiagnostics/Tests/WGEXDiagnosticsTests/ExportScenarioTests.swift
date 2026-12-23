@@ -98,6 +98,23 @@ private struct ExportScenarioTests {
         Self.assertClean(result.archive)
     }
 
+    // MARK: Hook output
+
+    @Test
+    func `what a hook printed is on the Log page and never in an export`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        adapter.recordEngine("PostUp hook 1 of 1 started", date: Self.base, profileID: nil)
+        adapter.recordHookOutput("PostUp: password marker-hook-output", date: Self.base + 1, profileID: nil)
+        adapter.recordEngine("PostUp hook 1 finished", date: Self.base + 2, profileID: nil)
+        let shown = try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: [])
+        #expect(shown.map(\.category) == ["engine", "hook", "engine"])
+        #expect(shown[1].message.contains("marker-hook-output"))
+        let result = try await Self.export(adapter)
+        #expect(result.lines.map(\.message) == ["PostUp hook 1 of 1 started", "PostUp hook 1 finished"])
+        #expect(!String(decoding: result.archive, as: UTF8.self).contains("marker-hook-output"))
+        #expect(!result.manifest.partial)
+    }
+
     // MARK: Daemon outage
 
     @Test

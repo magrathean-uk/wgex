@@ -73,7 +73,9 @@ package extension TunnelController {
         guard !profile.exclusions.hostNames.isEmpty, journal.snapshot().captiveWindow == nil,
               let identity = resource(generation).identity else { return }
         try await resolveExclusions(profile, generation: generation)
-        let next = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
+        let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)
+        let next = await withoutLocalNetwork(planned, identity: identity)
+        try check(generation)
         try await replaceTunnelRoutes(next, generation: generation)
         publish()
     }

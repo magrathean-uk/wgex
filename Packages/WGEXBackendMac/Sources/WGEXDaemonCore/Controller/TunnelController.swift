@@ -142,8 +142,10 @@ public actor TunnelController {
     internal let interfaces: any NetworkInterfaceClassifying
     /// Consent and execution of wg-quick hooks (Mac only); nil runs none. See `TunnelController+Hooks`.
     internal let hooks: HookService?
-    /// The connected tunnel whose consented hooks must run again on the way down; set once PostUp has run.
+    /// The connected tunnel whose consented hooks must run again on the way down; set before PostUp runs.
     internal var hookSession: HookSession?
+    /// The PreDown or PostDown run under way, which only the daemon's shutdown cuts short.
+    internal var downHookRun: Task<HookPhaseOutcome, Never>?
 
     /// Creates the mutation owner. The watchdog uses an awake-time clock; tests may inject that clock independently.
     public init(

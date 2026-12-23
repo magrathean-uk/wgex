@@ -357,6 +357,8 @@ package extension TunnelController {
         var incomplete = false
         snapshot.phase = .stopping(generation, reason: .userRequested); snapshot.protection = .unknown
         refreshCutoverStatus(); publish()
+        let hookBudget = makeHookBudget()
+        await runDownHooks(.preDown, budget: hookBudget)
         incomplete = await cutoverStep(.cutoverIntent, failures: &failures) {
             // M08-T19d: the abort the rollback's first write lost (its record, the secret deletion and the mark) goes in
             // with this one, before any destructive step.
@@ -403,6 +405,7 @@ package extension TunnelController {
                 trial, holdBlocking: resourcesFailed, failures: &failures, policyFailed: &policyFailed,
             ) || incomplete
         }
+        await runDownHooks(.postDown, budget: hookBudget)
         await finishCutoverRollback(reason: reason, failures: failures, incomplete: incomplete, retrying: !forUninstall)
     }
 

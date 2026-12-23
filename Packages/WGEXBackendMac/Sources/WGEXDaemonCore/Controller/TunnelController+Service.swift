@@ -499,8 +499,8 @@ extension TunnelController: DaemonService {
         if let failure = error as? DaemonFailure {
             return failure.wireError(profileID: profileID, protectionFailureReason: protectionFailureReason)
         }
-        if (error as? EngineError) == .deviceClosed {
-            return .tunnel(.engine(code: -9))
+        if let engine = Self.engineFailure(error) {
+            return .tunnel(engine)
         }
         if let protectionFailureReason {
             return .protectionUnknown(reason: protectionFailureReason)

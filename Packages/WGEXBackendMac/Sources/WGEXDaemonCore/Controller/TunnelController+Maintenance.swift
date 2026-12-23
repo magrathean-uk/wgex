@@ -193,6 +193,7 @@ extension TunnelController {
     private func followEndpointRoutes(_ profile: TunnelProfile, generation: Generation) async throws {
         guard let identity = resource(generation).identity else { return }
         try await reconcileUnderlayRoutes(profile, identity: identity, underlayChanged: false, epoch: generation)
+        try await reconcileIPv6Halves(profile, identity: identity, generation: generation)
     }
 
     public func pathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {

@@ -11,12 +11,14 @@ private struct EngineErrorTests {
     ])
     func `C codes map to errors`(code: Int32, expected: EngineError) {
         #expect(EngineError(code: code) == expected)
+        #expect(expected.code == code)
     }
 
     @Test
     func `success codes map to nil`() {
         #expect(EngineError(code: 0) == nil)
         #expect(EngineError(code: 7) == nil)
+        #expect(EngineError.abiMismatch.code == -8)
     }
 
     @Test

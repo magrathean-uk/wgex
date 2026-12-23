@@ -17,6 +17,7 @@ package extension WGEXCLICore {
         return [
             "standing": assessment.standing.rawValue, "stateWord": assessment.stateWord, "headline": assessment.headline,
             "nextAction": assessment.nextAction.rawValue, "exclusions": exclusionFields(status),
+            "localNetworkOverlaps": status.localNetworkOverlaps,
         ]
     }
 
@@ -40,10 +41,16 @@ package extension WGEXCLICore {
         return groups.filter { !$0.1.isEmpty }.map { "exclusions \($0.0): \($0.1.joined(separator: ", "))\n" }.joined()
     }
 
+    /// The tunnel's ranges the daemon left out because the network this Mac is on uses them too; nothing without one.
+    static func localNetworkText(_ status: TunnelStatus) -> String {
+        guard !status.localNetworkOverlaps.isEmpty else { return "" }
+        return "left out, also used by this network: \(status.localNetworkOverlaps.joined(separator: ", "))\n"
+    }
+
     static func assessmentText(_ status: TunnelStatus) -> String {
         let assessment = assessment(status)
         return "status: \(assessment.stateWord)\nnext: \(assessment.nextAction.title) (\(command(for: assessment.nextAction)))\n"
-            + exclusionText(status)
+            + exclusionText(status) + localNetworkText(status)
     }
 
     /// Where the app's action lives on the command line.

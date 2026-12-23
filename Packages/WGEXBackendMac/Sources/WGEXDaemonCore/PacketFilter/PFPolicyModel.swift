@@ -138,11 +138,6 @@ package enum PFPolicyModel {
 }
 
 package extension TunnelProfile {
-    /// macOS asks this tunnel's DNS servers while it is connected; System DNS leaves the network's own resolvers in place.
-    var installsTunnelDNS: Bool {
-        !interface.dns.isEmpty && protection.dnsPolicy != .systemDefault
-    }
-
     /// The network's own resolvers answer all names (no DNS server, or System DNS) or those outside a Split DNS list.
     var asksSystemResolvers: Bool {
         interface.dns.isEmpty || protection.dnsPolicy != .tunnelAll

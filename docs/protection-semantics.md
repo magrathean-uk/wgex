@@ -35,6 +35,10 @@ This holds with the kill switch or Lockdown on too: without it such a tunnel cou
 - **The status word follows the rules.** `blocked` is claimed only when the loaded packet filter really ends in `block all` (or is the fail-safe block-all load); a kill-switch-off failure state is `unprotected`, and "blocked by policy" (which decides Disconnect versus Reconnect and whether a profile can be deleted) comes from the same source.
 - **Known open points:** the ICMPv6 and MLD passes and their pfctl read-back names (including type 143) are checked in the test suite only, not on hardware; IPv6 blocks still use `block drop`, so apps without fast fallback wait for a timeout; with the kill switch off, app DNS in the connecting and failed states is blocked by the DNS block (only the daemon's own resolver passes), by design.
 
+## A local network with the tunnel's range
+
+When the network the Mac is on uses exactly one of the tunnel's own ranges (often `192.168.1.0/24`), macOS already has a route for it. WGEX connects without that one route and names the range on the tunnel's page and in `wgex status`. The packet filter blocks the tunnel's ranges on the physical interface with the kill switch on or off, so traffic to those addresses is not sent in the clear: it reaches neither the tunnel nor the local network until the Mac changes network or the tunnel goes down. An exclusion for the range opens it to the local network.
+
 ## When "Protected" stops (dead peer detection)
 
 "Protected" means the tunnel is up and the peer has been answering. The engine counts a send as outbound intent whether or not the operating system accepted it, so a firewall, pf rule or dead interface that makes sends fail is noticed as well as a peer that stops replying. Failing sends never shorten the wait: a wake, a roam, a pf reload or a few seconds of "host unreachable" must not flip the status. When no reply has come for 15 s the daemon forces a handshake, and if none completes within 7 s (the handshake retry interval of 5 s plus 2 s) the tunnel stops being "Protected". The check runs at that moment, not on the next 5 s tick.

@@ -14,6 +14,7 @@ package extension TunnelController {
         if case .idle = phase {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
+            snapshot.localNetworkOverlaps = []
             snapshot.unsupportedExclusionPorts = []
             snapshot.unsupportedIPv6ExclusionPorts = []
             snapshot.systemDNSRoute = nil

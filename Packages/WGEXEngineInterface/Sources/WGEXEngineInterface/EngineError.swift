@@ -37,4 +37,14 @@ public enum EngineError: Error, Codable, Sendable, Hashable {
         guard code < 0 else { return nil }
         self = Self.codes[code] ?? .unknown(code: code)
     }
+
+    /// The code a status or a reply carries for this failure (`TunnelError.engine(code:)`): the C code, and the state code for
+    /// a version mismatch, which has none of its own.
+    public var code: Int32 {
+        switch self {
+        case let .unknown(code): code
+        case .abiMismatch: -8
+        default: Self.codes.first { $0.value == self }?.key ?? -99
+        }
+    }
 }

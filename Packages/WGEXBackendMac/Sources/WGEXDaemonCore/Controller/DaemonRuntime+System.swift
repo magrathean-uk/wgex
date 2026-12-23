@@ -167,6 +167,7 @@
         let hooks = try HookService(
             store: DirectoryHookConsentStore(directory: storage.directory),
             log: { profileID, line in diagnostics.recordEngine(line, date: Date(), profileID: profileID) },
+            output: { profileID, line in diagnostics.recordHookOutput(line, date: Date(), profileID: profileID) },
         )
         let controller = TunnelController(
             registry: registry, secureInstall: secureInstall, journal: storage.journal, secrets: store,

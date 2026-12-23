@@ -3,6 +3,14 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
+package extension TunnelProfile {
+    /// Whether the service installs this profile's DNS servers while it is connected. Under System DNS it installs none, even
+    /// when the configuration lists servers. The one answer for the start, the registry and the status.
+    var installsTunnelDNS: Bool {
+        protection.dnsPolicy != .systemDefault && !interface.dns.isEmpty
+    }
+}
+
 public extension TunnelController {
     /// Profiles without DNS servers or with System DNS leave DNS unchanged; configured tunnel DNS still needs applied evidence.
     /// Applying this at the XPC boundary covers status replies and every pushed heartbeat without

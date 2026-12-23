@@ -23,7 +23,7 @@ A command that takes a `<tunnel>` accepts the tunnel's **exact name** or its **U
 | Command | What it does |
 | --- | --- |
 | `wgex list` | Name, UUID, state, kill switch and on-demand for every saved tunnel. State is `connected`, `idle`, another phase while the tunnel is changing, or `unknown` when the background service does not answer. |
-| `wgex status` | Phase and protection of the active tunnel, with the next step. |
+| `wgex status` | Phase and protection of the active tunnel, with the next step. A line `left out, also used by this network:` (in `--json` the list `localNetworkOverlaps`) names ranges of the tunnel that the network this Mac is on uses too. |
 | `wgex doctor` | Versions, background service state and secure install. |
 | `wgex up <tunnel>` / `wgex down [tunnel]` | Ask for a start or a stop. A start is a request, not proof of protection; `wgex status` shows that. |
 | `wgex on-demand <tunnel> on\|off` | Arm or disarm connect on demand. |
@@ -77,6 +77,7 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 | 3 | WGEX is not running (`import`, `export --with-keys`, `export --all`, `killswitch`), or `up` found no app to hand over the secrets. |
 | 4 | Authorisation refused. |
 | 8 | The app did not answer a secrets request in time. |
+| 9 | The tunnel engine failed, for example because another program already uses the tunnel's fixed listen port (`engine`). The background service itself is running; the **Log** page has the cause. |
 | 10 | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`); or `signin extend` found no window open (`noSignInWindow`) or the extension already used (`alreadyExtended`). |
 | 12 | Protection or stop result unknown. Run `wgex status`. |
 | 17 | The tool and the background service do not understand each other (`protocol`), usually because the service is from another version of WGEX: open the app to finish the update. Also `signin extend` when the service is too old to say whether the window was extended (`serviceTooOld`). |

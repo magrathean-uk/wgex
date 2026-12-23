@@ -337,7 +337,7 @@ public extension TunnelController {
     func shutdownCleanly() async throws {
         startup.controlID = UUID()
         acceptingRequests = false
-        operation?.cancel(); cancelBackgroundWork()
+        operation?.cancel(); downHookRun?.cancel(); cancelBackgroundWork()
         if let operation {
             _ = await operation.result
         }
