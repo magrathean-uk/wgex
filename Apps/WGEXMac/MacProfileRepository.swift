@@ -15,6 +15,8 @@
         fileprivate var unregistering: [UUID] = []
         /// Saves that began and have not yet committed or been rolled back; `reconcile` resolves them after a termination.
         fileprivate var pendingSaves: [PendingSave] = []
+        /// Saved tunnels whose current document the daemon has not acknowledged; the next verified connection sends them.
+        fileprivate var unacknowledged: [UUID] = []
 
         fileprivate init() {}
 
@@ -25,6 +27,11 @@
             failedDeletions = try values.decodeIfPresent([TunnelProfile].self, forKey: .failedDeletions) ?? []
             unregistering = try values.decodeIfPresent([UUID].self, forKey: .unregistering) ?? []
             pendingSaves = try values.decodeIfPresent([PendingSave].self, forKey: .pendingSaves) ?? []
+            unacknowledged = try values.decodeIfPresent([UUID].self, forKey: .unacknowledged) ?? []
+        }
+
+        fileprivate mutating func mark(_ id: UUID, unacknowledged behind: Bool) {
+            unacknowledged = unacknowledged.filter { $0 != id } + (behind ? [id] : [])
         }
     }
 
@@ -67,6 +74,7 @@
         private let installProfile: (TunnelProfile) async throws -> Void
         private let removeProfile: (UUID, Bool) async throws -> Void
         private let checkDeletion: (UUID) async throws -> Void
+        private let isAcknowledged: (UUID) -> Bool
         private let journalURL: URL
         private let crashPoint: ((SavePoint) throws -> Void)?
         private var working = false {
@@ -92,6 +100,7 @@
             installProfile: @escaping (TunnelProfile) async throws -> Void = { _ in },
             removeProfile: @escaping (UUID, Bool) async throws -> Void = { _, _ in },
             checkDeletion: @escaping (UUID) async throws -> Void = { _ in },
+            isAcknowledged: @escaping (UUID) -> Bool = { _ in true },
             crashPoint: ((SavePoint) throws -> Void)? = nil,
         ) {
             self.crashPoint = crashPoint
@@ -102,7 +111,7 @@
                 wire.original = nil
                 try await installProfile(wire)
             }
-            self.removeProfile = removeProfile; self.checkDeletion = checkDeletion
+            self.removeProfile = removeProfile; self.checkDeletion = checkDeletion; self.isAcknowledged = isAcknowledged
             journalURL = container.appendingPathComponent("mac-profile-transactions.json")
         }
 
@@ -202,6 +211,7 @@
             if intent.saved.isComplete {
                 journal.unregistering.removeAll { $0 == intent.profileID }
             }
+            journal.mark(intent.profileID, unacknowledged: !isAcknowledged(intent.profileID))
             // The person kept this tunnel: a deletion that failed earlier must not be carried out later.
             journal.deleting.removeAll { $0.id == intent.profileID }
             journal.failedDeletions.removeAll { $0.id == intent.profileID }
@@ -312,19 +322,8 @@
                 throw error
             }
             journal.deleting.removeAll { $0.id == profile.id }
+            journal.mark(profile.id, unacknowledged: false)
             try writeJournal(journal)
-        }
-
-        private static func requiresExplicitRetry(_ error: any Error) -> Bool {
-            if let error = error as? MacWorkflowError, case .deletionBlocked = error {
-                return true
-            }
-            // Flattened permission errors cannot prove a permanent denial; secure install may be repairable.
-            guard let error = error as? DaemonError else { return false }
-            switch error {
-            case .notAuthorised(.notOwner), .notAuthorised(.noRule), .unauthorised: return true
-            default: return false
-            }
         }
 
         private func finishDeletion(_ profile: TunnelProfile) async throws {
@@ -365,6 +364,18 @@
     /// Rollback of a failed save, including a daemon registration the save created (DEC-088: the first complete save of an
     /// empty tunnel, or a new tunnel), with a journalled retry when the daemon refuses the removal.
     extension MacProfileRepository {
+        fileprivate static func requiresExplicitRetry(_ error: any Error) -> Bool {
+            if let error = error as? MacWorkflowError, case .deletionBlocked = error {
+                return true
+            }
+            // Flattened permission errors cannot prove a permanent denial; secure install may be repairable.
+            guard let error = error as? DaemonError else { return false }
+            switch error {
+            case .notAuthorised(.notOwner), .notAuthorised(.noRule), .unauthorised: return true
+            default: return false
+            }
+        }
+
         /// Undoes a failed save: the fresh keys are deleted, the document is restored only if it is still the one this save
         /// wrote, and the daemon is put back. The old keys were never touched. When a part fails the intent stays journalled
         /// as `rollingBack`, so `reconcile` finishes the undo and never rolls the failed save forward.
@@ -388,6 +399,7 @@
             if removalRefused, !journal.unregistering.contains(intent.profileID) {
                 journal.unregistering.append(intent.profileID)
             }
+            journal.mark(intent.profileID, unacknowledged: !isAcknowledged(intent.profileID))
         }
 
         /// Whether the stored document is the one this save wrote. A failed startup step puts it back, or, when it could not read
@@ -416,7 +428,8 @@
             var removalRefused = false
             if touchDaemon {
                 if let remaining = try await storedDocument(intent.profileID), remaining.isComplete {
-                    try await installProfile(remaining)
+                    do { try await installProfile(remaining) }
+                    catch TunnelError.revisionConflict { /* Another copy of WGEX changed it: that stands until it is reviewed. */ }
                 } else if registered {
                     removalRefused = await (try? removeRegistration(intent.profileID)) == nil
                 }
@@ -556,9 +569,24 @@
                     if try await install(profile) {
                         sent.append(profile.id)
                     }
+                    try setUnacknowledged(profile.id, false)
                 } catch { /* Left for the next connection; a save installs it as before. */ }
             }
             return sent
+        }
+
+        /// Whether the daemon still has to take the tunnel's current document, by the durable record. One that cannot be read
+        /// marks none: the pass then sends only what the daemon does not have at all.
+        func isUnacknowledged(_ id: UUID) -> Bool {
+            (try? readJournal())?.unacknowledged.contains(id) ?? false
+        }
+
+        /// Sets or clears that record; used by a pass between its install and what has to follow it.
+        func setUnacknowledged(_ id: UUID, _ behind: Bool) throws {
+            var journal = try readJournal()
+            guard journal.unacknowledged.contains(id) != behind else { return }
+            journal.mark(id, unacknowledged: behind)
+            try writeJournal(journal)
         }
 
         /// Runs `pass` now, or when the transaction in flight ends: a pass asked for during one is deferred, never dropped

@@ -68,6 +68,23 @@ internal extension TunnelController {
         }
     }
 
+    /// Start-before-login was turned off for the profile: its bundle goes unless another claim holds, as after a disarm. Queued
+    /// as one of the profile's ordered secret writes, so the command never waits for a publication in flight.
+    func scheduleUnclaimedBundleRemoval(_ profileID: UUID) {
+        let id = UUID()
+        onDemand.scheduled[id] = Task { [weak self] in
+            await self?.removeUnclaimedBundle(profileID)
+            await self?.finishScheduled(id)
+        }
+    }
+
+    private func removeUnclaimedBundle(_ profileID: UUID) async {
+        _ = try? await secretWrite(profileID) { controller in
+            guard await controller.bundleClaim(profileID) == .unclaimed else { return }
+            try await controller.secrets.deleteBundle(profileID: profileID)
+        }
+    }
+
     /// The bundle's claim, read from current state: memory first, then the durable on-demand record and the registration.
     /// An unregistered profile has no start-before-login and is armed only if the record names it.
     func bundleClaim(_ id: UUID) async -> BundleClaim {

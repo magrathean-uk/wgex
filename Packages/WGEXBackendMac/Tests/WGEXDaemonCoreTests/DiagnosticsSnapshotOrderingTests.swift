@@ -48,10 +48,20 @@
         }
 
         @Test
-        func `a failed redaction setup still produces no archive even when sections are unavailable`() async {
-            let adapter = DaemonDiagnosticsAdapter.system(snapshot: { throw ToolError() })
+        func `a failed redaction setup collects nothing and exports only a manifest that names it`() async throws {
+            let trace = HostTrace()
+            let adapter = DaemonDiagnosticsAdapter.system(snapshot: { try trace.record("snapshot"); throw ToolError() })
+            adapter.recordEngine("engine-line-detail", date: Date(), profileID: nil)
             adapter.disableExports()
-            await #expect(throws: DiagnosticsError.sectionUnavailable) { try await adapter.bundle(Self.request, visibleProfileIDs: []) }
+            let request = DiagnosticsRequest(includeLogs: true, since: nil, profileIDs: [])
+            let bundle = try await adapter.bundle(request, visibleProfileIDs: [])
+            let text = String(decoding: bundle.archive, as: UTF8.self)
+            #expect(trace.calls.isEmpty)
+            #expect(text.contains("\"partial\":true"))
+            for note in ["logs", "pf", "routes", "dns"] {
+                #expect(text.contains("\(note): unavailable (stored-tunnel-or-key-unreadable)"))
+            }
+            #expect(!text.contains("engine-line-detail") && !text.contains("tool-error-detail"))
         }
 
         @Test

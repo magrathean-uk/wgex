@@ -3,11 +3,30 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
+/// A registration whose record cannot be read or decoded, with what else is known of it.
+public struct DamagedRegistration: Sendable, Hashable {
+    public let profileID: UUID
+    /// The owner, from the accepted repair copy or from what is left of the record; nil when neither names one.
+    public let ownerUID: UInt32?
+    /// It is known to be the tunnel that starts before login.
+    public let startsBeforeLogin: Bool
+    /// The accepted repair copy can be read, so the registration still counts.
+    public let hasRepairCopy: Bool
+    public init(profileID: UUID, ownerUID: UInt32?, startsBeforeLogin: Bool, hasRepairCopy: Bool) {
+        self.profileID = profileID; self.ownerUID = ownerUID
+        self.startsBeforeLogin = startsBeforeLogin; self.hasRepairCopy = hasRepairCopy
+    }
+}
+
 public protocol ProfileRepository: Sendable {
     func load(_ id: UUID) throws -> RegisteredProfile?
     func save(_ profile: RegisteredProfile) throws
     func remove(_ id: UUID) throws
+    /// Every registration that can be read, from its accepted repair copy when the record itself cannot. One without either is
+    /// left out, and `damagedRegistrations()` lists it.
     func all() throws -> [RegisteredProfile]
+    /// The registrations whose record cannot be read, so that one damaged file is reported and never stops the others.
+    func damagedRegistrations() throws -> [DamagedRegistration]
     /// Reads accepted repair metadata without losing the recorded owner.
     func recordForRepair(_ id: UUID) throws -> RegisteredProfile?
     /// Optional legacy metadata; unsupported repositories rethrow the original read failure.
@@ -18,7 +37,8 @@ public protocol ProfileRepository: Sendable {
     func stagePurge(_ record: RegisteredProfile) throws
     /// Removes a completed purge tombstone.
     func finishPurge(_ id: UUID) throws
-    /// Lists durable tombstones awaiting cleanup.
+    /// Lists durable tombstones awaiting cleanup. One that cannot be read is left out and stays on disk: it no longer says what
+    /// to delete, and it must not stop the others.
     func pendingPurges() throws -> [RegisteredProfile]
     /// The durable on-demand record (ADR-030); nil when none was ever written. A record that cannot be decoded throws.
     func loadOnDemandRecord() throws -> OnDemandRecord?
@@ -30,6 +50,11 @@ public protocol ProfileRepository: Sendable {
 }
 
 public extension ProfileRepository {
+    /// A repository without files has no damaged record.
+    func damagedRegistrations() throws -> [DamagedRegistration] {
+        []
+    }
+
     /// In-memory repositories use their ordinary record.
     func recordForRepair(_ id: UUID) throws -> RegisteredProfile? {
         try load(id)

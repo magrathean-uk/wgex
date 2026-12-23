@@ -121,6 +121,12 @@ package actor ClientService: DaemonService {
         }
     }
 
+    /// A removal by another client.
+    package func handleRemoval(of id: UUID) -> Reply {
+        registrations.removeValue(forKey: id)
+        return .ok
+    }
+
     private func matches(_ key: consuming SecretBytes) -> Bool {
         if let expectedPublicKey {
             return (try? PrivateKey(bytes: key).publicKey()) == expectedPublicKey
@@ -136,6 +142,7 @@ package actor ClientService: DaemonService {
     private func captiveReply(_ request: Request) -> Reply {
         switch request {
         case let .extendCaptiveWindow(seconds): return extendWindow(seconds)
+        case let .removeProfile(id, _): return handleRemoval(of: id)
         case .closeCaptiveWindow:
             status.protection = .blocked; status.captiveWindowExtended = nil
             return .ok

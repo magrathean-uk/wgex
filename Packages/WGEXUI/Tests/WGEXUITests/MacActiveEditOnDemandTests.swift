@@ -66,6 +66,24 @@
             #expect(try await rig.app.profileStore.load(original.id).onDemand == .off)
         }
 
+        /// The service starts an armed tunnel, or one that starts before login, with the keys it holds.
+        @Test(arguments: [true, false])
+        func `replacing the keys of an idle tunnel sends them to a service that starts it by itself`(armed: Bool) async throws {
+            let rig = MacActiveEditRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let original = try await rig.saved(armed: armed, options: armed ? .init() : MacStartupOption.boot.profileOptions)
+            var idle = TunnelStatus.idle
+            idle.onDemand = OnDemandStatus(armedProfileID: armed ? original.id : nil, network: .wifi, decision: .disconnect)
+            rig.app.shell.receive(idle, at: Date())
+            rig.app.shell.receiveConnection(.connected(daemonBuild: 1))
+            try await rig.importReplacing(original, connect: false)?.value
+            let stored = try await rig.app.profileStore.load(original.id)
+            #expect(stored.secrets != original.secrets)
+            #expect(rig.startups.arms.map(\.0) == (armed ? [original.id] : []))
+            #expect(rig.startups.saved.map(\.1) == (armed ? [] : [.boot]))
+            #expect(!rig.backend.calls.contains(.start(original.id, transport: nil)))
+        }
+
         // MARK: Retirement after the commit
 
         @Test func `a key that cannot be retired after the save commits still applies the edit`() async throws {

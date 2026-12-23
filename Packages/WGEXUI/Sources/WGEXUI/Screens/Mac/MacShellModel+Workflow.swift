@@ -284,6 +284,14 @@
             }
         }
 
+        /// The app turned off a saved start-before-login choice that the service cannot take, because another tunnel has it.
+        func reportStartBeforeLoginTurnedOff(_ profile: TunnelProfile) {
+            if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+                profiles[index].macOptions = MacStartupOption.off.profileOptions
+            }
+            operationMessage = MacStrings.startBeforeLoginTurnedOff(profile.name)
+        }
+
         /// Paste from Clipboard found no WireGuard configuration and no Add sheet is open to say so (SPEC 6.1).
         func reportClipboardWithoutConfiguration() {
             operationMessage = MacStrings.clipboardHoldsNoConfiguration

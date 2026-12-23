@@ -29,6 +29,12 @@
                 do {
                     // A protection save may land while the keys load: the editor opens on what is stored when it is ready.
                     await waitForProtectionSaves()
+                    // Another copy of WGEX changed the tunnel: opening it here is the review that lifts the conflict.
+                    if let reloaded = await shell.daemonHooks.reloadConflicted?(selected.id),
+                       let index = shell.profiles.firstIndex(where: { $0.id == reloaded.id })
+                    {
+                        shell.profiles[index] = reloaded
+                    }
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     let opened = try ProfileEditorModel(
@@ -109,9 +115,18 @@
                 await applyHookRequest(of: hookEditor, to: saved)
                 if restarts {
                     await shell.restartRunningTunnel(saved, rearming: armed)
+                } else {
+                    await resendReplacedKeys(saved, previous: previous)
                 }
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
+        }
+
+        /// A replaced key has a fresh reference (keys are copy-on-write), so the documents tell whether the service still holds
+        /// old ones for a tunnel it starts without the app.
+        private func resendReplacedKeys(_ saved: TunnelProfile, previous: TunnelProfile?) async {
+            guard let previous, previous.secrets != saved.secrets else { return }
+            await shell.resendKeys(of: saved)
         }
 
         /// Hooks the person has just turned off must not run again, least of all in the restart of an edit. When the service cannot
@@ -292,7 +307,10 @@
                     }
                     if running {
                         await shell.restartRunningTunnel(saved, rearming: armed)
-                    } else if connect {
+                    } else {
+                        await resendReplacedKeys(saved, previous: previous)
+                    }
+                    if !running, connect {
                         await connectUnlessSetupOpen()
                     }
                 } catch {

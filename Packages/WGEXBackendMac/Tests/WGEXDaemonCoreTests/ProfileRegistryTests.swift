@@ -120,4 +120,43 @@ private struct ProfileRegistryTests {
         #expect(try repository.pendingPurges().isEmpty)
         await #expect(throws: (any Error).self) { _ = try await harness.store.loadBundle(profileID: harness.profile.id) }
     }
+
+    @Test(arguments: [true, false])
+    func `one damaged registration never stops another user's tunnel`(repairCopy: Bool) async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        let other = try ControllerHarness.makeProfile()
+        let otherUID = ControllerHarness.uid + 1
+        try await harness.registry.installProfile(other, expectedRevision: nil, connectionUID: otherUID)
+        let files = try harness.directory.directory("profiles")
+        for suffix in repairCopy ? [".json"] : [".json", ".repair"] {
+            try files.replace(other.id.uuidString + suffix, with: Data("invalid".utf8))
+        }
+        try files.replace(UUID().uuidString + ".purge", with: Data("invalid".utf8))
+        let controller = try harness.replacementController()
+        try await controller.reconcileAtStartup()
+        #expect(await controller.status.recoveryFailureReason == nil)
+        #expect(try await controller.registry.profileIDs(ownedBy: ControllerHarness.uid) == [harness.profile.id])
+        #expect(try await controller.registry.profileIDs(ownedBy: otherUID) == (repairCopy ? [other.id] : []))
+        _ = try await controller.start(
+            profileID: harness.profile.id, connectionUID: ControllerHarness.uid, secrets: ControllerHarness.bundle(),
+        )
+        #expect(await controller.status.protection == .protected)
+    }
+
+    @Test
+    func `a damaged registration that still says it starts before login is reported and never skipped`() async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        let id = harness.profile.id.uuidString
+        let left = #"{"ownerUID":501,"startBeforeLoginOverride":true,"registration":{"profile":{"id":"\#(id)"}}}"#
+        let files = try harness.directory.directory("profiles")
+        for suffix in [".json", ".repair"] {
+            try files.replace(id + suffix, with: Data(left.utf8))
+        }
+        await #expect(throws: DaemonFailure.stateInvalidDocument) { _ = try await harness.registry.bootIntent() }
+        let other = try ControllerHarness.makeProfile()
+        try await harness.registry.installProfile(other, expectedRevision: nil, connectionUID: ControllerHarness.uid)
+        await #expect(throws: DaemonFailure.registryMultipleBootProfiles) {
+            try await harness.registry.setStartBeforeLogin(other.id, enabled: true, connectionUID: ControllerHarness.uid)
+        }
+    }
 }

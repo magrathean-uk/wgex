@@ -559,9 +559,11 @@
         }
 
         /// Connects the explicitly configured login profile after service registration has been confirmed.
-        func connectAtLogin() async {
+        func connectAtLogin(wait: MacIdleWait = .standard) async {
             guard !hostGuarded, !busy, pendingAction == nil, serviceState == .enabled, daemonRunning, activeProfileID == nil,
                   let profile = profiles.first(where: { $0.macOptions.autoConnectAtLogin && canActivate($0) }) else { return }
+            // While a tunnel is armed its rules decide (as at boot, ADR-030 section 7): a start here would disarm it for good.
+            guard await loginStartIsFree(wait: wait), !busy, pendingAction == nil, activeProfileID == nil else { return }
             selectByAction(profile.id)
             await start(profile)
         }

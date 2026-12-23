@@ -221,6 +221,21 @@
             }
         }
 
+        /// The keys of a tunnel that is down were replaced in a save. The service starts it without the app while it is armed or set
+        /// to start before login, so it gets the new keys now; otherwise it would keep asking for them until the next connect.
+        func resendKeys(of profile: TunnelProfile) async {
+            guard !hostGuarded, daemonRunning, !isRunningTunnel(profile.id) else { return }
+            do {
+                if isOnDemandArmed(profile.id) {
+                    // The keys belong to the saved document, so the service has to hold that one first.
+                    try await backend.install(profile)
+                    try await operations.armOnDemand(profile)
+                } else if profile.macOptions.startBeforeLogin {
+                    try await operations.saveStartup(profile, .boot)
+                }
+            } catch { reportError(error) }
+        }
+
         private var isStopping: Bool {
             guard case .stopping = status.phase else { return false }
             return true

@@ -217,13 +217,8 @@ public actor DaemonClient: TunnelBackend {
     }
 
     public func remove(_ id: UUID, purgeSecrets: Bool) async throws(TunnelError) {
-        do {
-            _ = try await request(.removeProfile(id, purgeSecrets: purgeSecrets))
-            secretReferences.removeValue(forKey: id)
-            revisions.removeValue(forKey: id)
-            conflictedProfiles.remove(id)
-            daemonDocuments.removeValue(forKey: id)
-        } catch { throw Self.map(error) }
+        do { try await removeRegistration(id, purgeSecrets: purgeSecrets) }
+        catch { throw Self.map(error) }
     }
 
     public func start(_ id: UUID, transport selection: TransportID?) async throws(TunnelError) {
@@ -291,6 +286,30 @@ public actor DaemonClient: TunnelBackend {
 }
 
 extension DaemonClient {
+    /// `remove` with the daemon's own refusal, which tells the app a permanent one from one to retry. What the client
+    /// remembered of the registration goes with it, also when the daemon had none: a revision kept past the removal would
+    /// refuse the next install of the same tunnel as a conflict.
+    public func removeRegistration(_ id: UUID, purgeSecrets: Bool) async throws {
+        do {
+            guard case .ok = try await request(.removeProfile(id, purgeSecrets: purgeSecrets)) else { throw DaemonError.malformedMessage }
+        } catch let error as DaemonError {
+            if case .profileNotFound = error {
+                forgetRegistration(id)
+            } else {
+                revisions[id] = nil // A lost reply leaves the outcome open: the next install reads the revision again.
+            }
+            throw error
+        }
+        forgetRegistration(id)
+    }
+
+    private func forgetRegistration(_ id: UUID) {
+        secretReferences.removeValue(forKey: id)
+        revisions.removeValue(forKey: id)
+        conflictedProfiles.remove(id)
+        daemonDocuments.removeValue(forKey: id)
+    }
+
     private func establish(epoch attemptEpoch: Int, observing: Bool) async throws -> HelloReply {
         do {
             let pump = OrderedEventPump { [weak self] bytes in await self?.receive(bytes, epoch: attemptEpoch) }

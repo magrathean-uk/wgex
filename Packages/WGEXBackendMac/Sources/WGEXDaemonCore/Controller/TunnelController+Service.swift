@@ -131,10 +131,14 @@ extension TunnelController: DaemonService {
                         id, enabled: false, connectionUID: context.peer.uid, admission: controller.readmit(lineage),
                     )
                 }
+                scheduleUnclaimedBundleRemoval(id)
                 return .ok
             }
             try await setBootIntent(id, enabled: enabled, uid: context.peer.uid, payload: payload, admission: admission)
             await onDemandProfileChanged(id, admission: admission)
+            if !enabled {
+                scheduleUnclaimedBundleRemoval(id)
+            }
             return .ok
         }
     }
@@ -440,11 +444,14 @@ extension TunnelController: DaemonService {
             _ = try Self.pack(SecretsWireLayout.decode(payload.copy()), profile: record.registration.profile)
             guard try await publishBundle(payload, for: record.registration) else { throw DaemonFailure.registryRevisionConflict }
         } else {
-            // No payload (the CLI holds no Keychain): the daemon's stored key is the key, and none is a refusal the caller can name.
+            // No payload (the CLI holds no Keychain): the daemon's stored key is the key, and none, or one of replaced keys, is
+            // a refusal the caller can name.
+            let profile = record.registration.profile
             let stored: SecretBytes
-            do { stored = try await secrets.loadBundle(profileID: id) }
+            do { stored = try await secrets.loadBundle(profileID: id, binding: SecretBundleBinding(profile)) }
             catch SecretStoreError.notFound { throw DaemonError.secretsUnavailable }
-            _ = try Self.pack(SecretsWireLayout.decode(stored), profile: record.registration.profile)
+            do { _ = try Self.pack(SecretsWireLayout.decode(stored), profile: profile) }
+            catch { throw DaemonError.secretsUnavailable }
         }
         guard !cutoverIsArmed else { return false }
         try admission.requireLive()

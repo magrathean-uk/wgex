@@ -80,7 +80,7 @@ internal extension TunnelController {
             _ = try Self.pack(SecretsWireLayout.decode(payload.copy()), profile: record.registration.profile)
             guard try await publishBundle(payload, for: record.registration) else { throw DaemonFailure.registryRevisionConflict }
         } else {
-            _ = try await Self.pack(storedBundle(id), profile: record.registration.profile)
+            _ = try await storedBundle(for: record.registration.profile)
         }
         await pauseOnDemand(.armValidated(id))
         try requireArmAdmission()
@@ -117,14 +117,23 @@ internal extension TunnelController {
             guard await controller.registry.isCurrentRegistration(registration) else { return false }
             await controller.pauseOnDemand(.publishing(id))
             let bundle = try SecretsWireLayout.decode(payload.copy())
-            try await controller.secrets.saveBundle(bundle.wireBytes(), profileID: id)
+            try await controller.secrets.saveBundle(
+                bundle.wireBytes(), profileID: id, binding: SecretBundleBinding(registration.profile),
+            )
             return true
         }
     }
 
-    private func storedBundle(_ id: UUID) async throws -> SecretBundle {
-        do { return try await SecretsWireLayout.decode(secrets.loadBundle(profileID: id)) }
-        catch { throw DaemonFailure.controllerSecretsUnavailable }
+    /// The stored bundle, only while it holds the keys `profile` refers to. One of replaced keys counts as missing, as one
+    /// that cannot be opened does, so the app is asked for the current keys instead of the old ones being used.
+    func storedBundle(for profile: TunnelProfile) async throws -> SecretBundle {
+        do {
+            let bundle = try await SecretsWireLayout.decode(
+                secrets.loadBundle(profileID: profile.id, binding: SecretBundleBinding(profile)),
+            )
+            _ = try Self.pack(bundle, profile: profile)
+            return bundle
+        } catch { throw DaemonFailure.controllerSecretsUnavailable }
     }
 
     /// `disarmOnDemand`: clears the selection and stops the profile if it is intended, whatever started it (section 6 rule
@@ -301,6 +310,13 @@ internal extension TunnelController {
         guard !retainedInMemory(id) else { return true }
         let boot = await bootIntentRetains(id)
         return boot || retainedInMemory(id)
+    }
+
+    /// Whether the durable record names the profile as armed, which retains its secrets. A record that cannot be read retains
+    /// them too: the startup sweep decides once it can be.
+    func armedRetains(_ id: UUID) async -> Bool {
+        guard let record = try? await registry.onDemandRecordUnlocked() else { return true }
+        return record.armed == id
     }
 
     func retainedInMemory(_ id: UUID) -> Bool {

@@ -41,7 +41,7 @@ private extension TunnelController {
         try refuseArmingWhileHeld()
         // Missing secrets are requested from the running app before any trial effects are armed.
         if payload == nil {
-            do { _ = try await secrets.loadBundle(profileID: profileID) }
+            do { _ = try await storedBundle(for: record.registration.profile) }
             catch { throw DaemonError.secretsUnavailable }
         }
         guard try await registry.bootIntent() == nil,
@@ -435,7 +435,10 @@ package extension TunnelController {
         // The empty anchor or the release is unproven: the enforcer kept (b) or its last load under the reference.
         policyFailed = incomplete
         incomplete = await cutoverStep(.deleteSecrets, failures: &failures) {
-            try await self.secrets.deleteBundle(profileID: trial.profileID)
+            // The trial leaves an armed profile armed, so its keys stay for the next automatic start (ADR-030 section 7).
+            if await !self.armedRetains(trial.profileID) {
+                try await self.secrets.deleteBundle(profileID: trial.profileID)
+            }
             try self.journal.mutate(generation: nil) { $0.pendingSecretDeletions.remove(trial.profileID) }
         } || incomplete
         return incomplete
@@ -558,6 +561,9 @@ package extension TunnelController {
         }
         operationLog("cutover rollback end reason=\(reason.rawValue) \(incomplete ? "incomplete" : "complete")")
         publish()
+        if !incomplete, retrying {
+            scheduleOnDemand(.intentEnded) // The trial paused the armed rules; they decide again.
+        }
     }
 
     /// Checkpoint and journal failures are recorded independently and never skip the effect. Each effect has one bounded retry.

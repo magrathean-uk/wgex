@@ -108,7 +108,7 @@
             let shell = MacShellModel(dependencies: dependencies)
             shell.daemonHooks.outsideApplications = permitted && Bundle.main.bundleURL.path != "/Applications/WGEX.app"
             configureProfileAccess(access, shell: shell)
-            reregisterOnConnection(shell: shell, repository: repository, daemon: daemon)
+            reregisterOnConnection(shell: shell, repository: repository, daemon: daemon, store: persistence.store)
             relay.armedWithSSIDList = { [weak shell] in
                 guard let shell, let armed = shell.armedProfile else { return false }
                 return armed.onDemand.requiresSSID
@@ -147,6 +147,7 @@
             MacProfileRepository(
                 container: root, store: persistence.store, secrets: secretStore,
                 installProfile: access.install, removeProfile: access.remove, checkDeletion: access.checkRemoval,
+                isAcknowledged: access.isAcknowledged,
             )
         }
 
@@ -178,11 +179,8 @@
                 try await daemon()?.client.install(profile)
             }, remove: { id, purge in
                 guard permitted else { throw ServiceError.hostGuard }
-                if let daemon = daemon() {
-                    guard case .ok = try await daemon.client.request(.removeProfile(id, purgeSecrets: purge)) else {
-                        throw DaemonError.malformedMessage
-                    }
-                }
+                // The client forgets the registration too, so the same tunnel can be installed again (a save rolled back).
+                try await daemon()?.client.removeRegistration(id, purgeSecrets: purge)
             }, status: {
                 guard permitted else { throw ServiceError.hostGuard }
                 guard let daemon = daemon() else { return nil }
@@ -362,30 +360,71 @@
         }
 
         /// M04-T34 (bug A): saved tunnels the service lost (an uninstall that kept them, then a reinstall) are installed again
-        /// each time the service is connected and verified. A profile transaction in flight defers the pass to its end. The
-        /// pass is tied to the connection whose install it verified: a reconnect ends it, and the next verified one runs it.
+        /// each time the service is connected and verified, and so are tunnels whose last save it has not taken. A profile
+        /// transaction in flight defers the pass to its end. The pass is tied to the connection whose install it verified: a
+        /// reconnect ends it, and the next verified one runs it.
         static func reregisterOnConnection(
-            shell: MacShellModel, repository: MacProfileRepository, daemon: MacDaemonComposition,
+            shell: MacShellModel, repository: MacProfileRepository, daemon: MacDaemonComposition, store: ProfileStore,
         ) {
-            shell.daemonHooks.daemonReady = { await registerMissing(repository: repository, daemon: daemon) }
-            // Read by Register Again when the service cannot grant its unregister lease (M04-T34, M04-T37).
+            shell.daemonHooks.daemonReady = { [weak shell] in
+                await registerMissing(shell: shell, repository: repository, daemon: daemon, store: store)
+            }
+            // Read by Register Again when the service cannot grant its unregister lease (M04-T34, M04-T37), and at a login launch.
             shell.daemonHooks.currentStatus = {
                 guard case let .status(status) = try await daemon.client.request(.status) else { throw DaemonError.malformedMessage }
                 return status
+            }
+            shell.daemonHooks.reloadConflicted = { id in
+                guard await daemon.client.isConflicted(id), let saved = try? await store.load(id),
+                      (try? await daemon.client.refreshRevision(id)) != nil else { return nil }
+                return saved
             }
         }
 
         /// One pass, run while no profile transaction is in flight. A transaction that begins while the pass verifies its
         /// connection defers the pass to its end again; it is never dropped.
-        static func registerMissing(repository: MacProfileRepository, daemon: MacDaemonComposition) async {
-            await repository.whenIdle {
+        static func registerMissing(
+            shell: MacShellModel?, repository: MacProfileRepository, daemon: MacDaemonComposition, store: ProfileStore,
+        ) async {
+            await repository.whenIdle { [weak shell] in
                 guard let connection = try? await daemon.verifiedConnection() else { return }
+                var loginItemLost = false
                 do {
-                    try await repository.registerMissing { try await daemon.installMissing($0, onConnection: connection) }
+                    try await repository.registerMissing { profile in
+                        let behind = repository.isUnacknowledged(profile.id)
+                        let sent: Bool
+                        do { sent = try await daemon.installMissing(profile, onConnection: connection, replacing: behind) }
+                        catch DaemonError.tunnel(.revisionConflict) {
+                            // Another copy of WGEX changed it: that version stands until the person has reviewed the tunnel.
+                            shell?.reportError(TunnelError.revisionConflict)
+                            return false
+                        }
+                        guard sent else { return false }
+                        // Recorded until the rest has followed: the next pass repeats what fails here.
+                        try repository.setUnacknowledged(profile.id, true)
+                        loginItemLost = loginItemLost || (!behind && profile.macOptions.autoConnectAtLogin)
+                        do { try await daemon.restoreAutomaticStart(profile) }
+                        catch DaemonError.multipleBootProfiles { try await turnOffStartup(of: profile, shell: shell, store: store) }
+                        return true
+                    }
                 } catch MacWorkflowError.operationInProgress {
-                    await registerMissing(repository: repository, daemon: daemon)
+                    await registerMissing(shell: shell, repository: repository, daemon: daemon, store: store)
                 } catch { /* The next verified connection tries again. */ }
+                // An uninstall removed the login item with the service; a tunnel it kept still says that it connects at login.
+                if loginItemLost {
+                    do { try await MacLoginItemController.setEnabled(true) }
+                    catch { shell?.reportError(MacWorkflowError.loginItem) }
+                }
             }
+        }
+
+        /// Another tunnel on this Mac starts before login now, so this one's saved choice cannot be restored: it goes back to off,
+        /// where the page shows it, and the person is told why.
+        private static func turnOffStartup(of profile: TunnelProfile, shell: MacShellModel?, store: ProfileStore) async throws {
+            var updated = profile
+            updated.macOptions = MacStartupOption.off.profileOptions
+            try await store.save(updated)
+            shell?.reportStartBeforeLoginTurnedOff(profile)
         }
     }
 #endif

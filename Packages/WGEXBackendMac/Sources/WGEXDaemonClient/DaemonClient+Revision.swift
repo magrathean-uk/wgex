@@ -22,6 +22,11 @@ extension DaemonClient {
         revisions[document.id] = revision
     }
 
+    /// Whether an install of the tunnel is refused until ``refreshRevision(_:)``, because another client changed it.
+    public func isConflicted(_ id: UUID) -> Bool {
+        conflictedProfiles.contains(id)
+    }
+
     /// Explicit reload clears a conflict only after reading the revision; review the profile before saving.
     @discardableResult public func refreshRevision(_ id: UUID) async throws -> UInt64? {
         guard case let .profileRevision(current) = try await request(.profileRevision(id)) else { throw DaemonError.malformedMessage }

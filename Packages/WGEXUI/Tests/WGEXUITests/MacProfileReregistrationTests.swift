@@ -52,6 +52,79 @@
             #expect(again == [lost.id])
         }
 
+        /// A save while the service is away reports success, and starts without the app use the service's copy: the mark outlives
+        /// the app, and only a pass that sent the tunnel, or a save the service took, clears it.
+        @Test
+        func `an edit the service did not take is marked and sent on the next connection`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            let secrets = InMemorySecretStore()
+            var ready = false
+            var failure: TunnelError?
+            var installed: [String] = []
+            let access = MacProfileDaemonAccess(permitted: true, prepare: { _ in }, install: { profile in
+                if let failure { throw failure }
+                installed.append(profile.name)
+            }, remove: { _, _ in })
+            access.isReady = { ready }
+            let repository = MacProfileRepository(
+                container: root, store: store, secrets: secrets, installProfile: access.install, isAcknowledged: access.isAcknowledged,
+            )
+            let parsed = try EditorFixtures.parsed()
+            let saved = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            #expect(installed.isEmpty)
+
+            let relaunched = MacProfileRepository(container: root, store: store, secrets: secrets)
+            #expect(relaunched.isUnacknowledged(saved.id))
+            try await relaunched.registerMissing { _ in throw TunnelError.busy }
+            #expect(relaunched.isUnacknowledged(saved.id))
+            let sent = try await relaunched.registerMissing { _ in true }
+            #expect(sent == [saved.id])
+            #expect(!relaunched.isUnacknowledged(saved.id))
+
+            ready = true
+            failure = .timedOut
+            var edited = parsed.profile
+            edited.name = "Edited"
+            let unanswered = try await repository.save(edited, secrets: parsed.secrets, previous: saved)
+            #expect(repository.isUnacknowledged(saved.id))
+            failure = nil
+            edited.name = "Edited again"
+            _ = try await repository.save(edited, secrets: parsed.secrets, previous: unanswered)
+            #expect(installed == ["Edited again"])
+            #expect(!repository.isUnacknowledged(saved.id))
+        }
+
+        /// Another copy of WGEX changed the tunnel: the save says so instead of passing for complete, and nothing sends this
+        /// copy's version later, before the person has reviewed the tunnel.
+        @Test
+        func `a revision conflict fails the save and leaves nothing to send`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            var conflicts = false
+            let access = MacProfileDaemonAccess(permitted: true, prepare: { _ in }, install: { _ in
+                if conflicts { throw TunnelError.revisionConflict }
+            }, remove: { _, _ in })
+            access.isReady = { true }
+            let repository = MacProfileRepository(
+                container: root, store: store, secrets: InMemorySecretStore(),
+                installProfile: access.install, isAcknowledged: access.isAcknowledged,
+            )
+            let parsed = try EditorFixtures.parsed()
+            let saved = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            conflicts = true
+            var edited = parsed.profile
+            edited.name = "Stale edit"
+            await #expect(throws: TunnelError.revisionConflict) {
+                try await repository.save(edited, secrets: parsed.secrets, previous: saved)
+            }
+            #expect(try await store.load(saved.id) == saved)
+            #expect(try repository.pendingRepairs().isEmpty)
+            #expect(!repository.isUnacknowledged(saved.id))
+        }
+
         /// A tunnel an earlier version registered, and that no longer counts as complete, would fail the service's check for
         /// ever and hold up its start-up recovery. The pass removes its registration and nothing else: the saved tunnel and
         /// its keys stay (no purge), and complete tunnels are left alone.

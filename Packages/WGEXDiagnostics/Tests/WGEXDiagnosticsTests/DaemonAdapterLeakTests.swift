@@ -30,15 +30,17 @@ private struct DaemonAdapterLeakTests {
     }
 
     @Test
-    func `swallowed fingerprint observer failures still disable diagnostic export`() async {
-        let adapter = DaemonDiagnosticsAdapter()
+    func `swallowed fingerprint observer failures still keep logs and sections out of the export`() async throws {
+        let adapter = DaemonDiagnosticsAdapter(sections: { [.init(kind: .pf, text: "section-detail")] })
+        adapter.recordEngine("engine-line-detail", date: Date(), profileID: nil)
         adapter.setPreparation {
             let malformed = try SecretBytes(zeroedCount: 1)
             try? adapter.registerSecretWire(malformed)
         }
-        await #expect(throws: DiagnosticsError.sectionUnavailable) {
-            try await adapter.bundle(.init(includeLogs: false, since: nil, profileIDs: []), visibleProfileIDs: [])
-        }
+        let bundle = try await adapter.bundle(.init(includeLogs: true, since: nil, profileIDs: []), visibleProfileIDs: [])
+        let text = String(decoding: bundle.archive, as: UTF8.self)
+        #expect(text.contains("pf: unavailable (stored-tunnel-or-key-unreadable)"))
+        #expect(!text.contains("section-detail") && !text.contains("engine-line-detail"))
     }
 
     @Test(arguments: [false, true])

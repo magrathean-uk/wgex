@@ -49,6 +49,10 @@
         /// the app installs the saved tunnels the service does not have (M04-T34).
         public var daemonReady: (() async -> Void)?
 
+        /// Another copy of WGEX changed this tunnel, so the service refuses this copy's version of it. Reads the service's revision
+        /// and the saved tunnel again, for the person to review; nil without such a conflict, or when either cannot be read.
+        public var reloadConflicted: ((UUID) async -> TunnelProfile?)?
+
         /// An empty set supports previews without constructing system services.
         public init() {}
     }

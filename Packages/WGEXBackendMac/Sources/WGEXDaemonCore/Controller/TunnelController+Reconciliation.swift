@@ -53,6 +53,7 @@ extension TunnelController {
         do { registeredBoot = try await registry.bootIntent() }
         catch DaemonFailure.registryMultipleBootProfiles { throw DaemonFailure.startup(.multipleBootProfiles) }
         catch { throw DaemonFailure.startup(.profileUnavailable) }
+        await noteDamagedRegistrations()
         // ADR-030 section 7: an armed boot profile gets no boot reservation; the on-demand coordinator decides. Only a current
         // stage publishes what it read, and only if no newer commit was published meanwhile (a disarm during recovery).
         // A record that cannot be read is reported through recovery status, never taken as nothing armed; a disarm replaces it.
@@ -91,6 +92,13 @@ extension TunnelController {
         // A reserved boot start completes this entry itself, once it has ended.
         if startup.bootStart == nil {
             try entry(.applyIntents, .didApply, generation: generation)
+        }
+    }
+
+    /// A tunnel left out because its registration is damaged is named in its owner's tunnel log only.
+    private func noteDamagedRegistrations() async {
+        for damaged in await (try? registry.damagedRegistrations()) ?? [] {
+            tunnelLog(damaged.profileID, "The service cannot read its copy of this tunnel; save it again, or delete and import it")
         }
     }
 

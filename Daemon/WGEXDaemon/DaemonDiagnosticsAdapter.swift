@@ -81,7 +81,8 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
         }
     #endif
 
-    /// A failed startup registration must not produce an incompletely registered archive.
+    /// After a failed startup registration the redactor does not know every private value, so an archive holds none of the text
+    /// it would have to clean.
     public func disableExports() {
         exportState.withLock { $0.available = false; $0.failures &+= 1 }
     }
@@ -255,18 +256,7 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
     }
 
     public func bundle(_ request: DiagnosticsRequest, visibleProfileIDs: Set<UUID>) async throws -> DiagnosticsBundle {
-        if let prepare = preparation.withLock({ $0 }) {
-            let before = exportState.withLock { $0.failures }
-            do {
-                try await prepare()
-                exportState.withLock {
-                    if $0.failures == before {
-                        $0.available = true
-                    }
-                }
-            } catch { throw DiagnosticsError.sectionUnavailable }
-        }
-        guard exportState.withLock({ $0.available }) else { throw DiagnosticsError.sectionUnavailable }
+        guard try await redactorIsComplete() else { return try withheldBundle(logsWithheld: request.includeLogs) }
         // An empty list means every profile the caller owns (DiagnosticsRequest.profileIDs), never none.
         let visible = request.profileIDs.isEmpty ? visibleProfileIDs : visibleProfileIDs.intersection(request.profileIDs)
         try Task.checkCancellation()
@@ -292,6 +282,37 @@ public final class DaemonDiagnosticsAdapter: DaemonDiagnosticsProviding {
             rings: request.includeLogs ? [filtered] : [],
             sources: [source],
             context: DiagnosticsBundleContext(collectorStartedAt: startedAt, omittedLogLines: omitted),
+        )
+        return DiagnosticsBundle(createdAt: archive.createdAt, archive: archive.archive)
+    }
+}
+
+private extension DaemonDiagnosticsAdapter {
+    /// Retries the registration of every installed tunnel and its keys. False when a stored tunnel or key could not be read:
+    /// text could then carry a private value the redactor does not know.
+    func redactorIsComplete() async throws -> Bool {
+        guard let prepare = preparation.withLock({ $0 }) else { return exportState.withLock { $0.available } }
+        let before = exportState.withLock { $0.failures }
+        do { try await prepare() } catch {
+            try Task.checkCancellation()
+            if error is CancellationError { throw error }
+            return false
+        }
+        return exportState.withLock {
+            if $0.failures == before {
+                $0.available = true
+            }
+            return $0.available
+        }
+    }
+
+    /// The archive of a daemon whose redactor is incomplete: no log line and no system section, none of which is even
+    /// collected, and a manifest that names the step that failed. It is what shows that the key storage is the fault.
+    func withheldBundle(logsWithheld: Bool) throws -> DiagnosticsBundle {
+        let withheld = CollectedDaemonSections(sections: [.pf, .routes, .dns].map { .unavailable($0, reason: .keysUnreadable) })
+        let archive = try DiagnosticsBundleBuilder(redactor: redactor).build(
+            rings: [], sources: [withheld],
+            context: DiagnosticsBundleContext(collectorStartedAt: startedAt, logsWithheld: logsWithheld),
         )
         return DiagnosticsBundle(createdAt: archive.createdAt, archive: archive.archive)
     }

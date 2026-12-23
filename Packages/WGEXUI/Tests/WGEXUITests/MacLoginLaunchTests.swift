@@ -35,6 +35,34 @@
             #expect(backend.calls.contains(.start(profile.id, transport: nil)))
         }
 
+        /// The start would be a manual connect, which switches Connect on demand off for good. The service's own status decides:
+        /// one from its start-up may not name the armed tunnel yet.
+        @Test(arguments: [true, false])
+        func `a login launch leaves the decision to an armed tunnel's rules`(armed: Bool) async throws {
+            let backend = FakeTunnelBackend(clock: FakeClock())
+            var profile = try EditorFixtures.profile()
+            profile.macOptions = MacStartupOption.login.profileOptions
+            let model = MacShellModel(dependencies: .init(
+                backend: backend, service: FakeServiceController(initial: .enabled), simulated: true,
+                operations: .init(refreshDaemon: { true }),
+            ), profiles: [profile])
+            var reads = 0
+            model.daemonHooks.currentStatus = {
+                reads += 1
+                var status = TunnelStatus.idle
+                if reads == 1 {
+                    status.recoveryFailureReason = .noPrimaryInterface
+                } else if armed {
+                    status.onDemand = OnDemandStatus(armedProfileID: UUID(), network: .wifi, decision: .disconnect)
+                }
+                return status
+            }
+            await model.refreshService()
+            await model.connectAtLogin(wait: MacIdleWait(attempts: 3) {})
+            #expect(reads == 2)
+            #expect(backend.calls.contains(.start(profile.id, transport: nil)) == !armed)
+        }
+
         @Test func `login Apple event detection rejects ordinary launches`() {
             let event = NSAppleEventDescriptor.appleEvent(
                 withEventClass: kCoreEventClass,

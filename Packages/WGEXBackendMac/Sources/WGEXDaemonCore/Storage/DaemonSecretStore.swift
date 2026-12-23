@@ -14,11 +14,53 @@ public protocol DaemonKeyRemoving: DaemonKeyProvider {
     func removeWrappingKey() throws
 }
 
+/// The keys a stored bundle was published for: a digest of the registration's public key and secret references, never of key
+/// material. A changed key always has a fresh reference, so a bundle left over from replaced keys no longer matches the
+/// registration, even when only a preshared key changed.
+public struct SecretBundleBinding: Sendable, Hashable {
+    /// The first byte differs from every wire layout version, so a bundle stored before bindings existed is recognised.
+    private static let marker: [UInt8] = Array("WGXB".utf8) + [1]
+    /// The marker and a SHA-256 digest.
+    fileprivate static let headerLength = marker.count + 32
+    private let digest: [UInt8]
+
+    public init(_ profile: TunnelProfile) {
+        var lines = ["interface \(profile.interface.publicKey.base64)", "private \(Self.name(profile.secrets.privateKey))"]
+        lines += profile.secrets.presharedKeys.map { "preshared \($0.key.base64) \(Self.name($0.value))" }.sorted()
+        lines += profile.secrets.carrierCredentials.map { "carrier \($0.key.rawValue.uuidString) \(Self.name($0.value))" }.sorted()
+        digest = Array(SHA256.hash(data: Data(lines.joined(separator: "\n").utf8)))
+    }
+
+    /// Reads the binding in front of a stored bundle; nil for one stored without it.
+    fileprivate init?(headerOf stored: borrowing SecretBytes) {
+        guard stored.count > Self.headerLength else { return nil }
+        let header = stored.withUnsafeBytes { Array($0.prefix(Self.headerLength)) }
+        guard header.starts(with: Self.marker) else { return nil }
+        digest = Array(header.dropFirst(Self.marker.count))
+    }
+
+    fileprivate var header: [UInt8] {
+        Self.marker + digest
+    }
+
+    private static func name(_ reference: SecretRef) -> String {
+        switch reference {
+        case let .daemonStore(id): "store \(id.uuidString)"
+        case let .keychain(persistentRef): "keychain \(persistentRef.base64EncodedString())"
+        }
+    }
+}
+
 // Owns one wiped key. Used by host tests; no Keychain access.
 
 public protocol TunnelSecretStoring: Sendable {
     func saveBundle(_ bytes: consuming SecretBytes, profileID: UUID) async throws
     func loadBundle(profileID: UUID) async throws -> SecretBytes
+    /// Stores the bundle for the keys `binding` names; `loadBundle(profileID:binding:)` then refuses it for any others.
+    func saveBundle(_ bytes: consuming SecretBytes, profileID: UUID, binding: SecretBundleBinding) async throws
+    /// The bundle for the keys `binding` names. One stored for other keys is `SecretStoreError.notFound`, so the caller asks
+    /// for the current keys; one stored before bindings existed is returned as it is.
+    func loadBundle(profileID: UUID, binding: SecretBundleBinding) async throws -> SecretBytes
     func deleteBundle(profileID: UUID) async throws
     /// The profile ids of every bundle on disk, for the startup sweep of unclaimed bundles (M05-T02).
     func storedBundleProfileIDs() async throws -> [UUID]
@@ -31,6 +73,16 @@ public protocol TunnelSecretStoring: Sendable {
 }
 
 public extension TunnelSecretStoring {
+    /// A store that keeps no binding stores the bundle alone.
+    func saveBundle(_ bytes: consuming SecretBytes, profileID: UUID, binding _: SecretBundleBinding) async throws {
+        try await saveBundle(bytes, profileID: profileID)
+    }
+
+    /// A store that keeps no binding cannot tell whose keys it holds.
+    func loadBundle(profileID: UUID, binding _: SecretBundleBinding) async throws -> SecretBytes {
+        try await loadBundle(profileID: profileID)
+    }
+
     /// A store that cannot list its bundles offers none to the startup sweep, which then removes nothing.
     func storedBundleProfileIDs() async throws -> [UUID] {
         []
@@ -100,9 +152,33 @@ public actor DaemonSecretStore: SecretStore, TunnelSecretStoring {
         try seal(bytes, id: Self.bundleID(profileID), target: bundles)
     }
 
-    public func loadBundle(profileID: UUID) async throws -> SecretBytes {
-        let bytes = try open(Self.bundleID(profileID), directory: bundles)
+    public func saveBundle(_ bytes: consuming SecretBytes, profileID: UUID, binding: SecretBundleBinding) async throws {
         try? observeBundle(bytes)
+        let header = binding.header
+        var bound = try SecretBytes(zeroedCount: header.count + bytes.count)
+        bound.withUnsafeMutableBytes { $0.copyBytes(from: header) }
+        try bytes.copyBytes(into: &bound, at: header.count)
+        try seal(bound, id: Self.bundleID(profileID), target: bundles)
+    }
+
+    public func loadBundle(profileID: UUID) async throws -> SecretBytes {
+        try openBundle(profileID, expecting: nil)
+    }
+
+    public func loadBundle(profileID: UUID, binding: SecretBundleBinding) async throws -> SecretBytes {
+        try openBundle(profileID, expecting: binding)
+    }
+
+    /// The redactor learns the keys of every bundle opened, one stored for replaced keys included.
+    private func openBundle(_ profileID: UUID, expecting binding: SecretBundleBinding?) throws -> SecretBytes {
+        let stored = try open(Self.bundleID(profileID), directory: bundles)
+        guard let bound = SecretBundleBinding(headerOf: stored) else {
+            try? observeBundle(stored)
+            return stored
+        }
+        let bytes = try SecretBytes(copying: stored, range: SecretBundleBinding.headerLength ..< stored.count)
+        try? observeBundle(bytes)
+        guard binding == nil || binding == bound else { throw SecretStoreError.notFound }
         return bytes
     }
 

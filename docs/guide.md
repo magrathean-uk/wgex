@@ -390,7 +390,7 @@ Connect on demand starts and stops a tunnel by network, without you.
 
 **Mac.** Edit the tunnel and use **On-demand activation**. Turn on **Ethernet**, **Wi-Fi** or both. For Wi-Fi, choose **Any network**, **Only these networks** or **Except these networks**, and add **Network name** entries. **Add connected network** adds the one you are on. Names need Location access for WGEX, and WGEX must be open to read the name. The background service applies the rules, also while WGEX is closed.
 
-The tunnel's page has a **Connect on demand** row that shows the rule, and **Connect automatically** with **Never**, **When I log in** or **At start-up**. "At start-up" connects before anyone logs in. It needs secure install and the Mac must be unlocked before the encrypted startup disk is available.
+The tunnel's page has a **Connect on demand** row that shows the rule, and **Connect automatically** with **Never**, **When I log in** or **At start-up**. "At start-up" connects before anyone logs in. It needs secure install and the Mac must be unlocked before the encrypted startup disk is available. While a tunnel is enabled for on-demand its rules decide, also at login: **When I log in** then connects nothing by itself.
 
 The **Tunnel** menu's one command can also read **Enable on-demand for “name”** or **Disable on-demand for “name”**. **Disable on-demand and deactivate “name”** stops the tunnel and keeps the rule from starting it again. A plain **Deactivate** does not change the rule. Starting such a tunnel by hand, with **Activate** or from the menu bar menu, turns its rule off until you enable it again.
 
@@ -440,7 +440,7 @@ iPhone and iPad update the way you installed them.
 
 ## Diagnostics and reporting a problem
 
-**Export Diagnostics…** is in the menu, the Help menu and the **Log** page. The sheet lists what goes in: tunnel and service log lines, without the output of hook commands (only with **Include logs**), firewall rules the service holds, routes and DNS settings, and a manifest. Keys, preshared keys and configuration text are removed from everything. Choose **Export…**, then **Reveal in Finder**.
+**Export Diagnostics…** is in the menu, the Help menu and the **Log** page. The sheet lists what goes in: tunnel and service log lines, without the output of hook commands (only with **Include logs**), firewall rules the service holds, routes and DNS settings, and a manifest. Keys, preshared keys and configuration text are removed from everything. If the service cannot read one of its stored tunnels or keys, it could not remove all of them, so the archive then holds only the manifest and notes that say so. Choose **Export…**, then **Reveal in Finder**.
 
 WGEX does not upload the file. If you report a problem, attach it yourself.
 
@@ -458,6 +458,8 @@ The **Log** page also shows **Events**: a time, a category and a plain sentence.
 4. Choose **Uninstall…**. You are asked for an administrator's approval.
 
 WGEX stops the tunnel, turns the kill switch off, and removes its firewall rules, routes and DNS settings, the background service and the login item. When it says **WGEX is uninstalled**, move WGEX from the Applications folder to the Bin.
+
+If you kept your tunnels and install WGEX again, it gives them back to the new service with their **Connect automatically** choice. On-demand has to be enabled again.
 
 If an uninstall started from the command line did not finish, WGEX offers **Finish Uninstall**. If one you started in the app did not finish, WGEX offers to go on with it the next time it opens.
 

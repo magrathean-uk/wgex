@@ -358,8 +358,7 @@ extension TunnelController {
             _ = try await publishBundle(payload, for: registration)
             return bundle
         }
-        do { return try await SecretsWireLayout.decode(secrets.loadBundle(profileID: profile.id)) }
-        catch { throw DaemonFailure.controllerSecretsUnavailable }
+        return try await storedBundle(for: profile)
     }
 
     package static func pack(_ bundle: borrowing SecretBundle, profile: TunnelProfile) throws -> ParsedSecrets {

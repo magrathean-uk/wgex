@@ -6,7 +6,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 
 | Asset | Where it lives | Impact if lost |
 |---|---|---|
-| WireGuard private keys, preshared keys, carrier UUIDs, WS paths | Keychain (apps); daemon root store while intended-up or start-before-login | Impersonation of the user's peer; relay abuse |
+| WireGuard private keys, preshared keys, carrier UUIDs, WS paths | Keychain (apps); daemon root store while intended-up, enabled for on-demand or start-before-login | Impersonation of the user's peer; relay abuse |
 | Traffic confidentiality and routing integrity | Kernel routes, pf anchor, NE settings | Clear-text leak; DNS leak; MITM via wrong path |
 | Root privilege on the Mac | Daemon, bundle | Full machine compromise |
 | Device networking integrity | NE settings, pf | Device without connectivity |

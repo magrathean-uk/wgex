@@ -146,6 +146,11 @@ public nonisolated extension MacStrings {
         return reason.map { lead + " " + $0 } ?? lead
     }
 
+    /// A saved start-before-login choice could not be restored after a reinstall and was turned off.
+    static func startBeforeLoginTurnedOff(_ name: String) -> String {
+        "\(name) no longer starts before login, because another tunnel on this Mac already does."
+    }
+
     /// Review list button when some tunnels are unticked: "Add 2".
     static func addCount(_ count: Int) -> String {
         "Add \(count)"
