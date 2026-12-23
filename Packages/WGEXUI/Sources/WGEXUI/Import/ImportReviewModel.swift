@@ -94,6 +94,12 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         return profile
     }
 
+    /// Whether Convert replaced or removed any line; false when every line it looked at stayed.
+    public var didConvertHooks: Bool {
+        guard convertsHooks, let parsed else { return false }
+        return parsed.value.profile.convertingHooks().converted > 0
+    }
+
     /// Why Convert left a line that adds a route.
     private var hookNotes: [ConfigDiagnostic] {
         guard convertsHooks, let parsed else { return [] }

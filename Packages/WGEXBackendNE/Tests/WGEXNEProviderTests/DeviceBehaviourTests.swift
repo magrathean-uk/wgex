@@ -106,10 +106,9 @@ private struct DeviceBehaviourTests {
         for _ in 0 ..< 300 {
             await h.engine.emit(log: EngineLogLine(level: .error, message: message, date: h.clock.wallNow))
         }
-        await eventually { h.sink.lines.contains("Engine error: \(message)") }
-        for _ in 0 ..< 500 {
-            await Task.yield()
-        }
+        // Lines arrive in order: once this one is written, every line before it has been taken, all in the first window.
+        await h.engine.emit(log: EngineLogLine(level: .error, message: "end of the flood", date: h.clock.wallNow))
+        await eventually { h.sink.lines.contains("Engine error: end of the flood") }
         #expect(h.sink.lines.count { $0.contains(message) } == 1)
         h.clock.advance(10)
         await h.engine.emit(log: EngineLogLine(level: .error, message: message, date: h.clock.wallNow))

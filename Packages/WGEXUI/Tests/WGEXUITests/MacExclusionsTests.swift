@@ -179,7 +179,7 @@
             var edited = Array(text.replacingOccurrences(
                 of: "# WGEX-Exclude = 198.51.100.0/24", with: "# wgex-exclude = 203.0.113.9, Example.NET",
             ).utf8)
-            try model.applyConfigurationText(&edited)
+            #expect(try model.applyConfigurationText(&edited).map(\.code) == [.exclusionsInComment])
             #expect(model.draft.exclusions == ["203.0.113.9", "example.net"])
             #expect(try model.configurationTextForEditing().contains("# WGEX-Exclude = 203.0.113.9, example.net\n"))
             var removed = try Array(

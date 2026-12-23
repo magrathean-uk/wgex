@@ -100,6 +100,7 @@ public enum NESettingsGenerator {
         case let .split(domains): domains
         case .systemDefault: nil
         }
+        let mtu = carrier ? min(profile.interface.mtu ?? 1280, 1420) : profile.interface.mtu ?? 1280
         return NESettings(
             tunnelRemoteAddress: "127.0.0.1",
             ipv4: v4.isEmpty ? nil : NESettings.IP(
@@ -110,7 +111,8 @@ public enum NESettingsGenerator {
                 servers: profile.interface.dns.map(\.stringRepresentation), searchDomains: profile.interface.searchDomains,
                 matchDomains: domains, allowFailover: false,
             ) },
-            mtu: carrier ? min(profile.interface.mtu ?? 1280, 1420) : profile.interface.mtu ?? 1280,
+            // A placeholder IPv6 address needs the IPv6 minimum too; the import checked only the profile's own addresses.
+            mtu: max(mtu, TunnelMTU.floor(hasIPv6Address: !v6.isEmpty)),
         )
     }
 }

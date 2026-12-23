@@ -248,11 +248,7 @@ public struct ProfileEditorForm: View {
                 validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
             )
             EditorFieldBadge(model: model, field: .endpoint(id))
-            AllowedIPsEditor(
-                model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns),
-                ipv6Blocked: model.candidateProfile.effectiveIPv6Policy == .blockOutside,
-                installsNoRoutes: model.candidateProfile.interface.installsNoRoutes,
-            )
+            AllowedIPsEditor(peer.allowedIPs, in: model)
             EditorFieldBadge(model: model, field: .allowedIPs(id))
             EditorMessage(EditorStrings.privateRanges, tone: .note)
             field(EditorStrings.keepalive, text: peer.keepalive, target: .keepalive(id))
@@ -557,11 +553,7 @@ extension ProfileEditorForm {
                     validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
                 )
                 EditorFieldBadge(model: model, field: .endpoint(id)).iosRowKind(.caption)
-                AllowedIPsEditor(
-                    model: peer.allowedIPs, dnsServers: ProfileEditorModel.parts(model.draft.dns),
-                    ipv6Blocked: model.candidateProfile.effectiveIPv6Policy == .blockOutside,
-                    installsNoRoutes: model.candidateProfile.interface.installsNoRoutes,
-                )
+                AllowedIPsEditor(peer.allowedIPs, in: model)
                 EditorFieldBadge(model: model, field: .allowedIPs(id)).iosRowKind(.caption)
                 EditorMessage(EditorStrings.privateRanges, tone: .note)
                 field(
@@ -588,3 +580,14 @@ extension ProfileEditorForm {
         }
     }
 #endif
+
+private extension AllowedIPsEditor {
+    /// The editor of one server's ranges; the summary line follows the tunnel as the form holds it.
+    init(_ ranges: Binding<AllowedIPsModel>, in model: ProfileEditorModel) {
+        let profile = model.candidateProfile
+        self.init(
+            model: ranges, dnsServers: ProfileEditorModel.parts(model.draft.dns), ipv6Blocked: profile.effectiveIPv6Policy == .blockOutside,
+            installsNoRoutes: profile.interface.installsNoRoutes, hasExclusions: !profile.exclusions.isEmpty,
+        )
+    }
+}

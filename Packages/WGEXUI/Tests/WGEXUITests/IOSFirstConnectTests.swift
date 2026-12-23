@@ -275,6 +275,18 @@ private struct IOSFirstConnectTests {
         #expect(result == .passed && calls == ["dns"])
     }
 
+    @Test func `An IPv6-only tunnel that also routes IPv4 is judged over IPv6, not by a request nothing answers`() async throws {
+        var profile = try profile(dns: ["10.0.0.1", "fd00::1"], routes: ["0.0.0.0/0", "::/0"])
+        profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)
+        let plan = IOSSelfTestPlan(profile: profile, connectionStart: start)
+        #expect(plan.dnsServer == "fd00::1" && !plan.fullTunnel && plan.nudgeTarget == "2001:db8::1")
+        let asked = await test(profile, growing, found: ["198.51.100.7"])
+        #expect(asked.0 == .passed && asked.1 == ["dns"])
+        profile.interface.dns = []
+        let nudged = await test(profile, [fresh(), fresh(rx: 200)], found: ["198.51.100.7"])
+        #expect(nudged.0 == .passed && nudged.1 == ["nudge"])
+    }
+
     @Test func `An IPv6 DNS server that is excluded, not routed or behind a placeholder address is not asked`() throws {
         var profile = try profile(dns: ["fd00::1"], routes: ["0.0.0.0/0", "::/0"])
         profile.interface.addresses = try ["10.8.0.2/32"].map(IPAddressRange.init)

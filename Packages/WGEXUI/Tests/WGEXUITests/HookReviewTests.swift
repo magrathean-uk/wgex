@@ -33,7 +33,7 @@ private struct HookReviewTests {
         #expect(review.hooks.map(\.text) == ["iptables -A FORWARD -i %i -j ACCEPT", "/usr/local/bin/notify --down"])
         #expect(review.profile.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
         #expect(review.profile.peers[0].allowedIPs.map(\.stringRepresentation).contains("10.88.0.0/16"))
-        #expect(review.hookChoice == .off)
+        #expect(review.hookChoice == .off && review.didConvertHooks)
     }
 
     @Test func `Run anyway is only a request; the profile keeps its hooks and nothing is consented`() throws {
@@ -65,6 +65,7 @@ private struct HookReviewTests {
         #expect(!review.warnings.contains { $0.code == .unsupportedSetting })
         review.convertHooks()
         #expect(review.profile.peers == servers && review.hooks.map(\.text) == [line])
+        #expect(!review.didConvertHooks, "the review must not say that lines were converted")
         #expect(review.warnings.contains { $0.code == .unsupportedSetting && $0.line != nil })
 
         let source = try parseWgQuick(Array(text.utf8), name: "Home")

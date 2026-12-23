@@ -101,7 +101,7 @@ public struct ImportReviewScreen: View {
             let canRun = false
         #endif
         return HookReviewSection(
-            hooks: model.hooks, canRun: canRun, choice: model.hookChoice, didConvert: model.convertsHooks,
+            hooks: model.hooks, canRun: canRun, choice: model.hookChoice, didConvert: model.didConvertHooks,
             onConvert: { model.convertHooks() }, onChoose: { model.hookChoice = $0 },
         )
     }

@@ -19,6 +19,8 @@ public final class ArchiveExportFlow {
     public private(set) var phase: Phase = .idle
     @ObservationIgnored private let prepare: @MainActor () async throws -> URL
     @ObservationIgnored private let discard: @MainActor (URL) -> Void
+    /// The share sheet for the current archive is on screen.
+    @ObservationIgnored private var handedOver = false
     /// Bumped by every start and close, so an archive finished for a closed or replaced request is thrown away.
     @ObservationIgnored private var generation = 0
 
@@ -70,13 +72,19 @@ public final class ArchiveExportFlow {
     public func close() {
         generation += 1
         if case let .ready(url) = phase { discard(url) }
+        handedOver = false
         phase = .idle
     }
 
-    /// The page went away: an archive still being prepared is thrown away when it is done. One already handed to the share
-    /// sheet stays until the sheet closes.
+    /// The share sheet appeared with the archive.
+    public func sheetAppeared() {
+        if case .ready = phase { handedOver = true }
+    }
+
+    /// The page went away: an archive still being prepared is thrown away when it is done, and one that finished before the
+    /// share sheet appeared is thrown away now. One in the share sheet stays until the sheet closes.
     public func leavePage() {
-        if case .ready = phase { return }
+        if handedOver { return }
         close()
     }
 }

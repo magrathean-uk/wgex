@@ -156,19 +156,26 @@ public struct AllowedIPsEditor: View {
     private let dnsServers: [String]
     private let ipv6Blocked: Bool
     private let installsNoRoutes: Bool
+    private let hasExclusions: Bool
 
     /// Creates an editor. `dnsServers` are the profile's DNS servers: the "Exclude private
-    /// networks" control keeps each one routed through the tunnel and ignores their host routes. `ipv6Blocked` and
-    /// `installsNoRoutes` come from the profile and only change the summary line.
-    public init(model: Binding<AllowedIPsModel>, dnsServers: [String] = [], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false) {
+    /// networks" control keeps each one routed through the tunnel and ignores their host routes. `ipv6Blocked`,
+    /// `installsNoRoutes` and `hasExclusions` come from the profile and only change the summary line.
+    public init(
+        model: Binding<AllowedIPsModel>, dnsServers: [String] = [], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false,
+        hasExclusions: Bool = false,
+    ) {
         _model = model
         self.dnsServers = dnsServers
         self.ipv6Blocked = ipv6Blocked
         self.installsNoRoutes = installsNoRoutes
+        self.hasExclusions = hasExclusions
     }
 
     private var summary: String {
-        model.summaryText(dnsServers: dnsServers, ipv6Blocked: ipv6Blocked, installsNoRoutes: installsNoRoutes)
+        model.summaryText(
+            dnsServers: dnsServers, ipv6Blocked: ipv6Blocked, installsNoRoutes: installsNoRoutes, hasExclusions: hasExclusions,
+        )
     }
 
     /// The view body.

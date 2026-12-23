@@ -97,14 +97,18 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// so the DNS host routes for `dnsServers` do not change it.
     ///
     /// `ipv6Blocked` is the profile's effective IPv6 policy (IPv6 outside the tunnel is blocked), which lets a full IPv4 list say
-    /// "All traffic"; `installsNoRoutes` is Table = off. Both come from the profile; the default is the claim-nothing-more reading.
-    public func summaryText(dnsServers: [String], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false) -> String {
+    /// "All traffic"; `installsNoRoutes` is Table = off; with `hasExclusions` the list never reads as carrying everything. All
+    /// three come from the profile; the default is the claim-nothing-more reading.
+    public func summaryText(
+        dnsServers: [String], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false, hasExclusions: Bool = false,
+    ) -> String {
         if installsNoRoutes { return MacStrings.noRoutesInstalled }
         switch privateNetworkExclusion(dnsServers: dnsServers) {
         case .off where coversAllIPv6 || ipv6Blocked:
-            return MacStrings.allTraffic
+            return hasExclusions ? MacStrings.exceptExclusions(MacStrings.allTraffic) : MacStrings.allTraffic
         case .on:
-            return coversAllIPv6 ? MacStrings.allTrafficExceptPrivateNetworks : MacStrings.allIPv4TrafficExceptPrivate
+            let traffic = coversAllIPv6 ? MacStrings.allTrafficExceptPrivateNetworks : MacStrings.allIPv4TrafficExceptPrivate
+            return hasExclusions ? MacStrings.andExclusions(traffic) : traffic
         default:
             let networks = Set(blocks.map(\.network))
             return networks.count == 1 ? MacStrings.singleRange : MacStrings.ranges(String(networks.count))

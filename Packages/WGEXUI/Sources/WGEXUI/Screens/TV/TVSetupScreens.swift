@@ -104,7 +104,7 @@
             Group {
                 if let review = model.review {
                     VStack {
-                        if !review.profile.interface.addresses.contains(where: \.isIPv6) {
+                        if review.profile.effectiveIPv6Policy == .blockOutside {
                             Text("IPv6 outside the tunnel will be blocked for this IPv4-only configuration.").font(.footnote)
                         }
                         ImportReviewScreen(

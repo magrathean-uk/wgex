@@ -184,12 +184,16 @@ package actor FakeResolver: ProviderEndpointResolving {
 }
 
 package func eventually(_ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-    for _ in 0 ..< 10000 {
+    // Bounded by time, not by a number of turns: on a busy machine the turns can run out before the awaited work was scheduled.
+    let deadline = ContinuousClock.now + .seconds(20)
+    var turns = 0
+    repeat {
         if await condition() {
             return
         }
-        await Task.yield()
-    }
+        turns += 1
+        if turns < 1000 { await Task.yield() } else { try? await Task.sleep(for: .milliseconds(1)) }
+    } while ContinuousClock.now < deadline && !Task.isCancelled
     Issue.record("Condition did not become true", sourceLocation: sourceLocation)
 }
 

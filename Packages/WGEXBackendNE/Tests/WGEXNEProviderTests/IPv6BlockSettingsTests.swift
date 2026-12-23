@@ -55,6 +55,16 @@ private struct IPv6BlockSettingsTests {
     }
 
     @Test
+    func `an MTU too small for IPv6 is raised when a placeholder carries IPv6, and only then`() throws {
+        var profile = try v4Only(["0.0.0.0/0", "::/0"])
+        profile.interface.mtu = 1000
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).mtu == 1280)
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS, carrier: true).mtu == 1280)
+        profile.peers[0].allowedIPs = try ["10.0.0.0/8"].map(IPAddressRange.init)
+        #expect(try NESettingsGenerator.generate(profile, platform: .iOS).mtu == 1000)
+    }
+
+    @Test
     func `IPv4 routes of a tunnel with only an IPv6 address stay in the tunnel`() throws {
         var profile = try v4Only(["0.0.0.0/0", "::/0"])
         profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)

@@ -339,6 +339,7 @@ public extension ProfileEditorModel {
     func applyConfigurationText(_ bytes: inout [UInt8]) throws(ConfigParseError) -> [ConfigDiagnostic] {
         // The file carries no name; the form's name is kept, so the parser gets a fixed valid one.
         let parsed = try parseWgQuick(&bytes, name: "Tunnel")
+        let earlierExclusions = draft.exclusions
         do {
             let profile = parsed.profile
             let key = try parsed.secrets.withKey(profile.secrets.privateKey) { try EditorSecret(SecretBytes(copying: $0)) }
@@ -377,7 +378,9 @@ public extension ProfileEditorModel {
             sourceProfile.original = profile.original?.retargeted(from: profile.secrets, to: candidateProfile.secrets)
             keyErrors = []; secretRevision += 1; keyResetRevision += 1
         } catch { throw ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .invalidKey)]) }
-        let parserOnly: Set<ConfigDiagnostic.Code> = [.ignoredHook, .unsupportedSetting, .unknownKey, .amneziaField]
+        var parserOnly: Set<ConfigDiagnostic.Code> = [.ignoredHook, .unsupportedSetting, .unknownKey, .amneziaField]
+        // The exclusions the form already had are no news; ones the text brought or changed are.
+        if draft.exclusions != earlierExclusions { parserOnly.insert(.exclusionsInComment) }
         return parsed.diagnostics.filter { $0.severity == .warning && parserOnly.contains($0.code) }
     }
 }

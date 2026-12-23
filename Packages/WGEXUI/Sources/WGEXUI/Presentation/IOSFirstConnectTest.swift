@@ -115,24 +115,25 @@ public nonisolated struct IOSSelfTestPlan: Sendable, Equatable {
     /// Reads the plan off a profile. A DNS server counts only when the profile's DNS policy uses the tunnel's servers and the
     /// server lies inside a peer's routes; when in doubt the DNS step is skipped, never failed.
     public init(profile: TunnelProfile, connectionStart: Date) {
-        let allowed = profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 }
+        // A family counts only when the interface has an address of its own in it: nothing answers a placeholder address.
+        let addresses = profile.interface.addresses
+        let allowed = addresses.isEmpty || addresses.contains { !$0.isIPv6 }
+            ? profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 } : []
+        let allowed6 = addresses.contains(where: \.isIPv6) ? profile.peers.flatMap(\.allowedIPs).filter(\.isIPv6) : []
         // Force all traffic makes the system ignore exclusions.
         let exclusions = profile.protection.effectiveIOS.includeAllNetworks ? TunnelExclusions.empty : profile.exclusions
         let routes = TunnelExclusions.carve(allowed, excluding: exclusions.ranges)
-        // An IPv6 server counts only when the interface has its own IPv6 address: nothing answers a placeholder address.
-        let allowed6 = profile.interface.addresses.contains { $0.isIPv6 }
-            ? profile.peers.flatMap(\.allowedIPs).filter(\.isIPv6) : []
+        let routes6 = TunnelExclusions.carve(allowed6, excluding: exclusions.ranges)
         var server: String?
         if profile.protection.dnsPolicy != .systemDefault {
             server = profile.interface.dns.map(\.address).first { address in
-                guard address.isIPv6 else { return routes.contains { $0.contains(address) } }
-                return allowed6.contains { $0.contains(address) } && !exclusions.ranges.contains { $0.contains(address) }
+                (address.isIPv6 ? routes6 : routes).contains { $0.contains(address) }
             }?.address
         }
         let full = allowed.contains { $0.prefixLength == 0 }
-        var nudge: String?
-        if let documentation = try? IPAddressRange("192.0.2.1"), routes.contains(where: { $0.contains(documentation) }) {
-            nudge = "192.0.2.1"
+        let nudge = ["192.0.2.1", "2001:db8::1"].first { documentation in
+            guard let address = try? IPAddressRange(documentation) else { return false }
+            return (routes + routes6).contains { $0.contains(address) }
         }
         self.init(dnsServer: server, fullTunnel: full, nudgeTarget: nudge, connectionStart: connectionStart, routes: routes)
         // The provider resolves an excluded name to addresses this plan does not know.

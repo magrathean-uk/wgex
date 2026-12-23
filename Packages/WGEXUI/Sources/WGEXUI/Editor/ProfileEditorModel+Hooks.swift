@@ -21,7 +21,7 @@ public extension ProfileEditorModel {
         hookConversionNotes = plan.notes
         draft.dns = dns.joined(separator: ", "); draft.searchDomains = domains.joined(separator: ", ")
         for route in plan.routes {
-            draft.peers[0].allowedIPs.add(route.stringRepresentation)
+            draft.peers[route.server].allowedIPs.add(route.range.stringRepresentation)
         }
         hookChoice = .off
     }

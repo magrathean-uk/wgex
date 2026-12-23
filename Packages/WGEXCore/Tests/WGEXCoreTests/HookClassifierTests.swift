@@ -190,10 +190,24 @@ private struct HookConversionTests {
         let peer = try "[Peer]\nPublicKey = \(CodecFixtures.key("client2.pub"))\nAllowedIPs = 10.99.0.0/16"
         let original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface, peer: peer).utf8)).profile
         let (converted, count, notes) = original.convertingHooks()
-        #expect(converted.peers == original.peers)
+        // The covered one belongs to the server that covers it, and needs a route of its own there.
+        #expect(converted.peers[0] == original.peers[0])
+        #expect(converted.peers[1].allowedIPs.map(\.stringRepresentation) == ["10.99.0.0/16", "10.99.1.0/24"])
         #expect(count == 1 && converted.hooks.map(\.text) == ["ip route add 10.88.0.0/16 dev %i"])
         #expect(notes.map(\.line) == [original.hooks[0].line])
         #expect(notes.allSatisfy { $0.severity == .warning && $0.message.contains("which server") })
+    }
+
+    @Test
+    func `with several servers a route goes to the one with the narrowest range around it`() throws {
+        let peer = try "[Peer]\nPublicKey = \(CodecFixtures.key("client2.pub"))\nAllowedIPs = 10.99.0.0/16, 10.99.7.0/24"
+        let interface = "PostUp = ip route add 10.99.7.128/25 dev %i\nPostUp = ip route add 10.99.7.0/24 dev %i"
+        var original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface, peer: peer).utf8)).profile
+        original.peers[0].allowedIPs = try ["10.0.0.0/8"].map(IPAddressRange.init)
+        let (converted, count, notes) = original.convertingHooks()
+        #expect(converted.peers[0] == original.peers[0])
+        #expect(converted.peers[1].allowedIPs.map(\.stringRepresentation) == ["10.99.0.0/16", "10.99.7.0/24", "10.99.7.128/25"])
+        #expect(count == 2 && notes.isEmpty && converted.hooks.isEmpty)
     }
 
     @Test

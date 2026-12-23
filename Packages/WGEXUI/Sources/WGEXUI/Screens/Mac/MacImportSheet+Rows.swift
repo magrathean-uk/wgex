@@ -63,9 +63,9 @@
                     Text(verbatim: "\(MacStrings.routes): \(summary.routes)").lineLimit(2).truncationMode(.middle)
                     Text(verbatim: "\(MacStrings.dns): \(summary.dns)").lineLimit(2).truncationMode(.middle)
                     ForEach(lines, id: \.self) { Text($0) }
-                    if !review.hooks.isEmpty || review.convertsHooks {
+                    if !review.hooks.isEmpty || review.didConvertHooks {
                         HookReviewSection(
-                            hooks: review.hooks, canRun: true, choice: review.hookChoice, didConvert: review.convertsHooks,
+                            hooks: review.hooks, canRun: true, choice: review.hookChoice, didConvert: review.didConvertHooks,
                             onConvert: { review.convertHooks() }, onChoose: { review.hookChoice = $0 },
                         ).padding(.top, 6)
                     }

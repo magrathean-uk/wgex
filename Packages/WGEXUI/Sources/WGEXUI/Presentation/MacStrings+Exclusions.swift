@@ -30,6 +30,11 @@ public nonisolated extension MacStrings {
         "\(traffic) except exclusions"
     }
 
+    /// The same for a list that names an exception already: "All traffic except private networks and exclusions".
+    static func andExclusions(_ traffic: String) -> String {
+        "\(traffic) and exclusions"
+    }
+
     /// Accessibility label of one exclusion's Remove button.
     static func removeExclusionNamed(_ entry: String) -> String {
         "Remove \(entry)"

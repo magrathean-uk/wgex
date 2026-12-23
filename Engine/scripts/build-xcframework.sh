@@ -66,10 +66,11 @@ SCRIPT_SHA="$(source_digest)"
 configure_caches
 BUILD="$(build_root)"
 OUT="$BUILD/engine/out"
-[[ -z "${WGEX_ENGINE_OUT:-}" ]] || OUT="$(engine_out_override WGEX_ENGINE_OUT)"
 if ((single)); then
   BIN_DIR="$BUILD/engine/slices/$slices"
   OUT="$BIN_DIR/out"
+elif [[ -n "${WGEX_ENGINE_OUT:-}" ]]; then
+  OUT="$(engine_out_override WGEX_ENGINE_OUT)"
 fi
 XCF="$BIN_DIR/WGEXEngine.xcframework"
 # One build per tree at a time: take the lock before the up-to-date check, so a waiting writer sees the winner's build.

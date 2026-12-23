@@ -119,9 +119,14 @@ private struct ExportClarityTests {
         flow.request()
         await flow.confirm()?.value
         flow.leavePage()
-        #expect(flow.phase == .ready(URL(filePath: "/tmp/wgex-test/WireGuard.zip")) && recorder.discarded.count == 1)
+        #expect(flow.phase == .idle && recorder.discarded.count == 2, "finished, but the share sheet never appeared")
+        flow.request()
+        await flow.confirm()?.value
+        flow.sheetAppeared()
+        flow.leavePage()
+        #expect(flow.phase == .ready(URL(filePath: "/tmp/wgex-test/WireGuard.zip")) && recorder.discarded.count == 2)
         flow.close()
-        #expect(recorder.discarded.count == 2)
+        #expect(flow.phase == .idle && recorder.discarded.count == 3)
     }
 
     @Test func `the Mac sheet no longer has a second Done in the hosting scene`() throws {
