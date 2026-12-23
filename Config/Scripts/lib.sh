@@ -429,8 +429,8 @@ simulator_name() {
 # name, UDID, reason.
 simulator_tool() {
   WGEX_SIMCTL_LIST_DEADLINE="$(simctl_limit WGEX_SIMCTL_LIST_DEADLINE 60 1 600)" \
-    WGEX_SIMCTL_CREATE_DEADLINE="$(simctl_limit WGEX_SIMCTL_CREATE_DEADLINE 180 1 900)" \
-    WGEX_SIMCTL_RETRY_SECONDS="$(simctl_limit WGEX_SIMCTL_RETRY_SECONDS 5 0 30)" \
+  WGEX_SIMCTL_CREATE_DEADLINE="$(simctl_limit WGEX_SIMCTL_CREATE_DEADLINE 180 1 900)" \
+  WGEX_SIMCTL_RETRY_SECONDS="$(simctl_limit WGEX_SIMCTL_RETRY_SECONDS 5 0 30)" \
     python3 -I - "$@" <<'PY'
 import datetime
 import json
