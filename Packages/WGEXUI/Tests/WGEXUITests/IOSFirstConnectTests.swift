@@ -269,7 +269,7 @@ private struct IOSFirstConnectTests {
 
     @Test func `An IPv6 DNS server the tunnel routes is asked, so an idle IPv6-only tunnel can pass`() async throws {
         var profile = try profile(dns: ["fd00::1"], routes: ["fd00::/64"])
-        profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)
+        profile.interface.addresses = try ["fd00::2/128"].map { try IPAddressRange($0) }
         #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == "fd00::1")
         let (result, calls) = await test(profile, growing, found: [])
         #expect(result == .passed && calls == ["dns"])
@@ -277,7 +277,7 @@ private struct IOSFirstConnectTests {
 
     @Test func `An IPv6-only tunnel that also routes IPv4 is judged over IPv6, not by a request nothing answers`() async throws {
         var profile = try profile(dns: ["10.0.0.1", "fd00::1"], routes: ["0.0.0.0/0", "::/0"])
-        profile.interface.addresses = try ["fd00::2/128"].map(IPAddressRange.init)
+        profile.interface.addresses = try ["fd00::2/128"].map { try IPAddressRange($0) }
         let plan = IOSSelfTestPlan(profile: profile, connectionStart: start)
         #expect(plan.dnsServer == "fd00::1" && !plan.fullTunnel && plan.nudgeTarget == "2001:db8::1")
         let asked = await test(profile, growing, found: ["198.51.100.7"])
@@ -289,14 +289,14 @@ private struct IOSFirstConnectTests {
 
     @Test func `An IPv6 DNS server that is excluded, not routed or behind a placeholder address is not asked`() throws {
         var profile = try profile(dns: ["fd00::1"], routes: ["0.0.0.0/0", "::/0"])
-        profile.interface.addresses = try ["10.8.0.2/32"].map(IPAddressRange.init)
+        profile.interface.addresses = try ["10.8.0.2/32"].map { try IPAddressRange($0) }
         #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "only a placeholder IPv6 address")
-        profile.interface.addresses = try ["10.8.0.2/32", "fd00::2/128"].map(IPAddressRange.init)
+        profile.interface.addresses = try ["10.8.0.2/32", "fd00::2/128"].map { try IPAddressRange($0) }
         #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == "fd00::1")
         profile.exclusions = try TunnelExclusions(entries: ["fd00::1/128"])
         #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "excluded")
         profile.exclusions = .empty
-        profile.peers[0].allowedIPs = try ["0.0.0.0/0", "fd01::/64"].map(IPAddressRange.init)
+        profile.peers[0].allowedIPs = try ["0.0.0.0/0", "fd01::/64"].map { try IPAddressRange($0) }
         #expect(IOSSelfTestPlan(profile: profile, connectionStart: start).dnsServer == nil, "outside the routes")
     }
 
