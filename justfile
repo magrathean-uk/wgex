@@ -64,6 +64,7 @@ check-full $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py full/lab-scripts just lab-scripts-test
     python3 -I Config/Scripts/timed-step.py full/docs-tests just docs-test
     python3 -I Config/Scripts/timed-step.py full/device-scripts just device-test
+    python3 -I Config/Scripts/timed-step.py full/store-selftest just store selftest
     python3 -I Config/Scripts/timed-step.py full/lab-compile just lab-compile
     python3 -I Config/Scripts/timed-step.py full/backend-mac-lab env WGEX_LAB_BUILD=1 just test WGEXBackendMac
     python3 -I Config/Scripts/timed-step.py full/profile-store-lab env WGEX_LAB_BUILD=1 just test WGEXProfileStore
@@ -219,7 +220,7 @@ check-release-link platform="all" mode="ordinary":
     bash Engine/scripts/check-link.sh --release {{platform}} {{mode}}
 
 # App Store readiness of the iPhone and iPad app, local files only: `just store check` (listing limits, banned marks,
-# privacy manifests, export-compliance key) or `just store selftest`. Sends nothing to Apple.
+# privacy manifests, export-compliance key; lint runs its source part) or `just store selftest`. Sends nothing to Apple.
 store action="check":
     python3 -I -B Tools/store/check.py {{action}}
 

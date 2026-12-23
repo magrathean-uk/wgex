@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: MIT
+# The checks that need no Mac, on every pull request and on main. They read the repository and nothing else: no secret, no
+# write access. Swift, the builds and the tests of the apps still run by hand on a Mac (CONTRIBUTING.md, "Hosted checks").
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: Engine/go/go.mod
+          cache-dependency-path: |
+            Engine/go/go.sum
+            Tools/testpeer/go.sum
+      - name: Install the tools at the versions in Toolchain.lock
+        run: |
+          python3 -I - >"$RUNNER_TEMP/go-tools" <<'PY'
+          import tomllib
+          with open("Toolchain.lock", "rb") as handle:
+              lock = tomllib.load(handle)
+          print(lock["go_tools"]["staticcheck"], lock["go_tools"]["govulncheck"],
+                "mvdan.cc/sh/v3/cmd/shfmt@v" + lock["homebrew"]["shfmt"],
+                "github.com/zricethezav/gitleaks/v8@v" + lock["homebrew"]["gitleaks"], sep="\n")
+          PY
+          while read -r tool; do go install "$tool"; done <"$RUNNER_TEMP/go-tools"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          typos="$(sed -n 's/^typos = "\(.*\)"$/\1/p' Toolchain.lock)"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --no-deps --only-binary :all: "typos==$typos" shellcheck-py==0.12.0.1
+          echo "$RUNNER_TEMP/venv/bin" >>"$GITHUB_PATH"
+          echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+      - name: Secrets and private text, in the tree and in the new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          bash Tools/lint/check-gitleaks.sh
+          # A first push or a rewritten branch has no usable base: then the last commit is read.
+          range="$BASE..HEAD"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || range="-1 HEAD"
+          gitleaks git --redact --no-banner --no-color --config .gitleaks.toml --log-opts="$range" .
+          python3 -I -B Tools/lint/check-fixture-keys.py
+          bash Tools/lint/check-no-secrets-in-strings.sh
+          bash Tools/lint/check-public-prose.sh
+      - name: Shell, spelling, licences and documents
+        if: ${{ !cancelled() }}
+        run: |
+          source Tools/lint/lib.sh
+          load_repo_files '*.sh' '.githooks/*' "${NOT_FIRST_PARTY[@]}"
+          shellcheck "${REPO_FILES[@]}"
+          shfmt -i 2 -ci -d "${REPO_FILES[@]}"
+          load_repo_files "${TYPOS_PATHSPEC[@]}"
+          typos --force-exclude --exclude 'Design/mac-v2/*.dc.html' "${REPO_FILES[@]}"
+          bash Tools/lint/check-licences.sh
+          bash Tools/lint/check-notices-sync.sh
+          bash Tools/lint/check-launchd-plists.sh
+          python3 -I Tools/lint/check-daemon-print.py
+          python3 -I Tools/docs/check.py
+          python3 -I -B Tools/store/check.py sources
+          python3 -I -B Tools/store/check.py selftest
+          bash Tools/device/tests/run.sh
+      - name: Go, including the Linux code that no Mac runs
+        if: ${{ !cancelled() }}
+        run: |
+          (cd Engine/go && go vet ./... && staticcheck ./... && go test ./...)
+          (cd Tools/testpeer && go vet ./... && staticcheck ./...)
+          bash Tools/lint/check-go-vulnerabilities.sh

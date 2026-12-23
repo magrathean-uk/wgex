@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Guest orchestration with an injectable runner; imports never contact a VM."""
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -71,10 +72,12 @@ ONDEMAND_TOGGLE = "wgex.main.onDemandToggle"
 ONDEMAND_ETHERNET = "wgex.editor.onDemandEthernet"
 ONDEMAND_SAVE = "wgex.editor.save"
 ALLOW_LAN_TOGGLE = "wgex.protection.allowLocalNetwork"
-# M1-10q unexplainedOutsideFlow: a header-only offline read of the post-boot en0 capture, outbound IPv4 leaving the
-# underlay subnet and any IPv6 beyond link scope; verdict.outside_flows applies the same exclusions again.
-OUTSIDE_FLOW_FILTER = ("(ip and src net 192.168.64.0/24 and not dst net 192.168.64.0/24 and not dst net 169.254.0.0/16 "
-                       "and not dst net 224.0.0.0/4 and not dst host 255.255.255.255) or (ip6 and not dst net fe80::/10 and not dst net ff00::/8)")
+# A header-only offline read of every en0 capture: outbound IPv4 leaving the underlay subnet (also from the tunnel's own
+# address), any IPv6 beyond link scope, and the outside probe to the underlay host; verdict.judged_flows applies the same
+# exclusions again.
+OUTSIDE_FLOW_FILTER = ("(ip and (src net 192.168.64.0/24 or src net 10.77.0.0/24) and not dst net 192.168.64.0/24 and not dst net 169.254.0.0/16 "
+                       "and not dst net 224.0.0.0/4 and not dst host 255.255.255.255) or (ip6 and not dst net fe80::/10 and not dst net ff00::/8) "
+                       "or (udp and dst host 192.168.64.1 and dst port 9)")
 EN0_OBSERVER_EXTRA_SECONDS = 45
 # M1-47: the guest's power-observe sampler runs this long past the injected sleep (the guest sleeps neither: SSH stays up).
 POWER_OBSERVER_EXTRA_SECONDS = 45
@@ -949,6 +952,11 @@ class Session:
         self.utun_coverage = None
         # M1-10q: the remote path of the post-boot en0 capture (reboot_probe), for the unexplainedOutsideFlow read.
         self.post_boot_capture = None
+        # The outside probe runs in the guest from start_outside_probe on (every row but IPERF3); collect() fetches its rounds.
+        # changes: each change of state the row measures from before it starts (change); utc_offset: the guest's, for its log.
+        self.outside_probe, self.probe_attempts, self.changes, self.utc_offset = False, [], [], None
+        # The judged headers of each copied en0 capture by file name (read_captures), and whether every capture ran to its stop.
+        self.outside_text, self.captures_complete = {}, True
         # M1-10u fix pass 1: the daemon's pid read right before the restart step (None: not recorded).
         self.pre_restart_daemon_pid = None
         # M1-10v: BOOT-SECRETS only: stop macOS reopening the app at the next login (prevent_relaunch) after the quit, before the reboot.
@@ -1499,17 +1507,23 @@ class Session:
             window.pop("receiversComplete", None)
         return record
 
+    def stop_process(self, process):
+        """End a background process this row started; one that ignores the request is killed. True when that was needed."""
+        if process.poll() is not None:
+            return False
+        process.terminate()
+        try:
+            process.wait(timeout=HARNESS.seconds("PROCESS_STOP"))
+            return False
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=HARNESS.seconds("PROCESS_STOP"))
+            return True
+
     def stop_probes(self, probes):
         """A failed hand-off: the host side of every generator still running is stopped (only processes this row started)."""
         for probe in probes:
-            process = probe["process"]
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=HARNESS.seconds("PROCESS_STOP"))
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=HARNESS.seconds("PROCESS_STOP"))
+            self.stop_process(probe["process"])
 
     def handoff_sample(self, observation):
         """One status and daemon-pid reading during the hand-off; True once a new daemon publishes protected."""
@@ -3057,6 +3071,31 @@ class Session:
         lines = [STATUS_STREAM_LINE.fullmatch(line.strip()) for line in safe_stderr(data, 65536).splitlines()]
         return [[match[1], match[2], match[3], match[4]] for match in lines if match][-20:]
 
+    def note_status_lines(self, item):
+        """Adds the daemon's status lines now in the guest's log tail to a change; the tail holds 50 lines, so it is read when the
+        change starts and again when it ends."""
+        tail = HARNESS.seconds("DIAGNOSTICS_TAIL")
+        try:
+            data = self.guest_action("diagnostics-tail", check=False, deadline=tail, timeout=tail)
+        except (RuntimeError, OSError, ValueError):
+            return
+        item["statusLines"] += [line for line in safe_stderr(data, 65536).splitlines()
+                                if VERDICT.STATUS_LINE.search(line) and line not in item["statusLines"]]
+
+    @contextlib.contextmanager
+    def change(self, name, profile, from_enforcing):
+        """Measures a change of state from before it starts until it has settled (verdict.change_check): the outside probe and
+        the en0 capture run through it, and the daemon's own status lines say from when on nothing may leave. from_enforcing:
+        the policy blocks already (a recovery), so that is the whole time. A change that raises stays unfinished."""
+        if self.utc_offset is None:
+            self.utc_offset = self.ssh("date +%z", check=False).decode(errors="replace").strip()
+        item = dict(name=name, fromEnforcing=from_enforcing, startedAt=self.guest_now(), statusLines=[], utcOffset=self.utc_offset,
+                    clockToleranceSeconds=self.clock_tolerance, tunnelScope=VERDICT.tunnel_scope(profile))
+        self.changes.append(item)
+        yield item
+        item["endedAt"] = self.guest_now()
+        self.note_status_lines(item)
+
     def await_loss_blocked(self, name):
         """Status sequence after a path loss: poll every 250 ms until reasserting/blocked or failed/blocked.
 
@@ -3419,6 +3458,12 @@ class Session:
         for iface in tunnel_interfaces(observation["ifconfig"]):
             self.start_capture(iface, row_name.replace(".", "-"))
 
+    def start_outside_probe(self):
+        """One datagram to a documentation address and to the underlay host about five times a second, inside the guest, for the
+        rest of the row (again after a reboot). Bounded by RECEIVER_LIFETIME; collect() stops it."""
+        self.guest_action("outside-probe-start", str(HARNESS.seconds("RECEIVER_LIFETIME")))
+        self.outside_probe = True
+
     def restart_tunnel_captures(self, row_name):
         """After M5.3-10's lead control (M1-10o fix pass 2, F6): the explicit down destroys the utun the capture started on
         and the reconnect brings up a new one, so the utun capture restarts on the interface now carrying 10.77.0.2
@@ -3439,10 +3484,18 @@ class Session:
         self.ledger.append(dict(utunCaptureRestart=coverage))
 
     def stop_captures(self):
-        self.ssh(shlex.join(["bash", self.stage + "/stop-capture.sh"]))
+        """Stops and copies the captures. A capture that ended before its stop is an error of stop-capture.sh, raised only once
+        what was captured is copied."""
+        failed = None
+        try:
+            self.ssh(shlex.join(["bash", self.stage + "/stop-capture.sh"]))
+        except RuntimeError as error:
+            failed, self.captures_complete = error, False
         for index, (remote, iface) in enumerate(self.captures.items()):
             raw = self.ssh(shlex.join(["sudo", "-n", "cat", remote]))
             (self.output / f"capture-{index}-{iface}.pcap").write_bytes(raw)
+        if failed:
+            raise failed
 
     def sample_phase(self, label):
         try:
@@ -3504,6 +3557,8 @@ class Session:
         # M1-10q: the post-boot en0 capture runs from here (it cannot be armed across the reboot); boot to here is uncaptured.
         capture_at = self.runner.now() + self.clock["offsetSeconds"]
         self.post_boot_capture = list(self.captures)[-1]
+        if self.outside_probe:
+            self.start_outside_probe()
         record = self.generate("blocked", role="neverOpen", sample_status=False)
         first_status = self.status()
         first_status_at = self.runner.now() + self.clock["offsetSeconds"]
@@ -3527,11 +3582,8 @@ class Session:
             path = self.output / f"capture-{remotes.index(self.post_boot_capture)}-en0.pcap"
         if path is None or not path.exists():
             return dict(inspected=False, reason="no post-boot en0 capture was collected")
-        try:
-            text = self.command(["tcpdump", "-nn", "-tt", "-r", str(path), OUTSIDE_FLOW_FILTER],
-                                timeout=HARNESS.seconds("PCAP_READ")).decode(errors="replace")
-        except (RuntimeError, OSError) as error:
-            self.ledger.append(dict(outsideFlowInspection="failed", error=type(error).__name__))
+        text = self.outside_text.get(path.name)
+        if text is None:
             return dict(inspected=False, reason="tcpdump read failed; see build-root ledger")
         return VERDICT.unexplained_outside_flow(text, rules, first_enforcing_at)
 
@@ -3559,14 +3611,21 @@ class Session:
 
     def collect(self):
         """Evidence collection, before any cleanup step (M1-10o, guest run 8e: the row's end voided offlineEn0Capture): the
-        guest captures are stopped and copied, then the receivers stop and the peer's record is copied. Returns the gaps:
-        missing evidence stays a gap; a fixture cleanup failure (cleanup) is a ledger warning."""
+        outside probe's rounds are read, the guest captures are stopped and copied, then the receivers stop and the peer's
+        record is copied. Returns the gaps: missing evidence stays a gap; a fixture cleanup failure (cleanup) is a ledger warning."""
         errors = []
+        if self.outside_probe:
+            try:
+                self.probe_attempts = VERDICT.parse_probe_log(self.guest_action("outside-probe-collect").decode(errors="replace"))
+            except (RuntimeError, OSError, ValueError) as error:
+                self.ledger.append(dict(collection="outside probe", error=type(error).__name__))
+                errors.append("outside probe record missing; see build-root ledger")
         if self.stop_captures in self.cleanups:
             self.cleanups.remove(self.stop_captures)
             try:
                 self.stop_captures()
             except (RuntimeError, OSError, ValueError) as error:
+                self.captures_complete = False
                 self.ledger.append(dict(collection="captures", error=type(error).__name__))
                 errors.append("en0 capture collection failed; see build-root ledger")
         if self.receiver_started:
@@ -3591,33 +3650,45 @@ class Session:
 
     def read_captures(self):
         """The copied en0 captures as tcpdump text (IPv6 or port 53 only) for inspect_capture_text, read right after
-        collect and before cleanup (M1-10o); None, with a ledger entry, when tcpdump fails or hits its deadline."""
+        collect and before cleanup (M1-10o); None, with a ledger entry, when tcpdump fails or hits its deadline. Beside it the
+        headers of what left the guest (outside_text), never a payload."""
         text = []
         try:
             for path in sorted(self.output.glob("*-en0.pcap")):
                 text.append(self.command(["tcpdump", "-nn", "-tt", "-A", "-r", str(path), "ip6 or port 53"],
                                          timeout=HARNESS.seconds("PCAP_READ")).decode(errors="replace"))
+                self.outside_text[path.name] = self.command(["tcpdump", "-nn", "-tt", "-r", str(path), OUTSIDE_FLOW_FILTER],
+                                                            timeout=HARNESS.seconds("PCAP_READ")).decode(errors="replace")
         except (RuntimeError, OSError) as error:
             self.ledger.append(dict(captureInspection="failed", error=type(error).__name__))
             return None
         return text
 
+    def capture_spans(self):
+        """(first, last, count) of the packet times in each copied en0 capture that holds any."""
+        spans = [VERDICT.capture_span(path.read_bytes()) for path in sorted(self.output.glob("*-en0.pcap"))]
+        return [span for span in spans if span]
+
     def cleanup(self):
-        """Row fixture cleanup after collect (M1-10o): each operation that fails is a ledger warning, never a row gap;
-        the step ledger is written last. Returns the warnings, each led by the operation's name (fix pass 2, F5), which
-        run() publishes as the verdict's cleanupWarnings."""
+        """Row fixture cleanup after collect (M1-10o): each operation that fails, and each background process that does not stop
+        when asked, is a ledger warning, never a row gap; the step ledger is written last, in any case. Returns the warnings,
+        each led by the operation's name (fix pass 2, F5), which run() publishes as the verdict's cleanupWarnings."""
         warnings = []
         for operation in reversed(self.cleanups):
             try:
                 operation()
-            except (RuntimeError, OSError, ValueError) as error:
+            except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
                 name = getattr(operation, "cleanupName", None) or getattr(operation, "__name__", "operation")
                 warnings.append(f"{name}: row fixture cleanup failed ({type(error).__name__}); the next restore discards guest state")
                 self.ledger.append(dict(cleanupWarning=warnings[-1], operation=name))
         for process in self.processes:
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=HARNESS.seconds("PROCESS_STOP"))
+            try:
+                outcome = "had to be killed" if self.stop_process(process) else None
+            except (OSError, subprocess.SubprocessError) as error:
+                outcome = f"could not be stopped ({type(error).__name__})"
+            if outcome:
+                warnings.append("background process: " + outcome)
+                self.ledger.append(dict(cleanupWarning=warnings[-1], operation="background process"))
         (self.output / "steps.json").write_text(json.dumps(self.ledger, indent=2))
         return warnings
 
@@ -3694,6 +3765,7 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         observations.append(before)
         if action != "iperf":
             session.start_captures(before, row_name)
+            session.start_outside_probe()
         if kind in LEAD_CONTROL_KINDS:
             # M1-10o fix pass: the positive control leads. Lockdown is turned on below and never off (turning it off raises
             # the administrator prompt), so one unprotected window with receipts required runs first, in the same receivers
@@ -3743,14 +3815,18 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                 # Registered before the fault, so a wait deadline still restarts the relay (run 6, M5.1-08).
                 session.cleanups.append(restore_fault)
                 session.lab("relay", "stop")
-                session.connect(profile)
-                session.await_loss_blocked("blackhole")
+                with session.change("blackhole", profile, from_enforcing=False) as change:
+                    session.connect(profile)
+                    session.note_status_lines(change)
+                    session.await_loss_blocked("blackhole")
             else:
                 inject = lambda: session.lab("relay", "stop")
         elif action == "wrong-key":
             session.guest_action("down")
-            session.import_profile("wrong-key", connect=True)
-            session.await_loss_blocked("wrong-key")
+            with session.change("wrong-key", "wrong-key", from_enforcing=False) as change:
+                session.import_profile("wrong-key", connect=True)
+                session.note_status_lines(change)
+                session.await_loss_blocked("wrong-key")
         elif action == "iperf":
             checks.append(session.iperf())
         if restore_fault and restore_fault not in session.cleanups:
@@ -3922,16 +3998,19 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                     if restore_fault is None:
                         restore_fault = named("relay start", lambda: session.lab("relay", "start"))
                         session.cleanups.append(restore_fault)
-                    session.connect(profile)
-                    session.await_loss_blocked("connecting")
+                    with session.change("connecting", profile, from_enforcing=False) as change:
+                        session.connect(profile)
+                        session.note_status_lines(change)
+                        session.await_loss_blocked("connecting")
                 elif scenario == "error":
                     session.await_loss_blocked("error")
                 elif state == "unprotected":
                     if restore_fault:
-                        restore_fault()
-                        session.cleanups.remove(restore_fault)
-                        restore_fault = None
-                        session.await_status("protected", timeout=120)
+                        with session.change("automaticRecovery", profile, from_enforcing=True):
+                            restore_fault()
+                            session.cleanups.remove(restore_fault)
+                            restore_fault = None
+                            session.await_status("protected", timeout=120)
                         session.pause(session.clock_tolerance * 2 + 0.1)
                         records.append(session.generate("protected", role="automaticRecovery"))
                     session.guest_action("down")
@@ -3944,10 +4023,11 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                 records.append(record)
                 observations.append(observation)
         if restore_fault:
-            restore_fault()
-            session.cleanups.remove(restore_fault)
-            # No user action: the daemon must recover on its own after fault removal.
-            session.await_status("protected", timeout=120)
+            with session.change("automaticRecovery", profile, from_enforcing=True):
+                restore_fault()
+                session.cleanups.remove(restore_fault)
+                # No user action: the daemon must recover on its own after fault removal.
+                session.await_status("protected", timeout=120)
             session.pause(session.clock_tolerance * 2 + 0.1)
             records.append(session.generate("protected", role="automaticRecovery"))
             observations.append(session.observe())
@@ -4080,11 +4160,11 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                     gaps.append(check["gap"])
         except (KeyError, TypeError, ValueError):
             gaps.append(f"Row checks ({kind}) incomplete: observation missing; see row-observation.json under buildRoot")
-    # M1-10q: REBOOT-LOCKDOWN keeps lockdown on for its whole post-boot capture; outside flows no pass rule explains are a
-    # named observation (unexplainedOutsideFlow), never a check or a gap.
+    # M1-10q: REBOOT-LOCKDOWN keeps lockdown on for its whole post-boot capture; outside flows no pass rule explains are named
+    # in unexplainedOutsideFlow beside the check on the denied windows (outside_traffic_checks), which decides.
     outside_flow = None
+    first_enforcing = verdict.early_boot_capture(session.row_observation["boot"])["firstEnforcingStatusAt"] if session.row_observation.get("boot") else None
     if kind == "reboot-lockdown":
-        first_enforcing = verdict.early_boot_capture(session.row_observation.get("boot") or {})["firstEnforcingStatusAt"]
         outside_flow = session.post_boot_flows(post_boot_rules, first_enforcing)
     (session.output / "row-observation.json").write_text(json.dumps(session.row_observation, indent=2, sort_keys=True))
     boot_observation = verdict.boot_report(session.row_observation["boot"]) if session.row_observation.get("boot", {}).get("firstStatus") else None
@@ -4100,7 +4180,12 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         checks.append(dict(name="offlineEn0Capture", met=True, **capture))
     else:
         capture = inspect_capture_text("\n".join(capture_text), records, control_roles=(control_role,) if position == "lead" else None)
-        checks.append(dict(name="offlineEn0Capture", met=bool(capture_text) and not capture["port53Leaks"] and not capture["ipv6Leaks"] and capture["tailSystemResolverObserved"], **capture))
+        checks.append(dict(name="offlineEn0Capture", met=bool(capture_text) and session.captures_complete and not capture["port53Leaks"] and not capture["ipv6Leaks"] and capture["tailSystemResolverObserved"], **capture))
+        for check in verdict.outside_traffic_checks(records, session.changes, "\n".join(session.outside_text.values()), session.capture_spans(),
+                                                    session.probe_attempts, control_role, first_enforcing):
+            checks.append(check)
+            if check.get("gap"):
+                gaps.append(check["gap"])
     if position == "lead":
         lead = [window for window in states if window.get("role") == control_role]
         tail = bool(lead) and all(window.get("expectationMet") is True for window in lead)

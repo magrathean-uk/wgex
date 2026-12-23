@@ -129,6 +129,7 @@ archive_store() {
   python3 -I -B Config/Scripts/verify-package-resolved.py --generated || return
   assert_engine_revision "$archive/Products/Applications/WGEX.app" || return
   verify_store_entitlements "$archive/Products/Applications" || return
+  python3 -I -B Tools/store/check.py archive "$archive/Products/Applications/WGEX.app" || return
   echo "build: archive -> $archive"
   echo "build: nothing was exported or uploaded. Validate and distribute the archive from Xcode (Window > Organizer)."
 }

@@ -353,7 +353,7 @@ Engine/go/
   cmd/wgex-engine-test/       Go-side integration binary
 ```
 
-Portability (P01, 2 Dec 2026): every package except `Engine/go/bridge`, `Engine/go/cabi` and `Engine/go/testsupport` (the C ABI, which needs cgo) builds and passes `go test` on darwin, Linux and Windows with no C compiler; on Linux with a C compiler the C ABI packages build and pass too. The rootless end-to-end proof is `Engine/go/engine/e2e_test.go`: two engines on gVisor netstack TUNs over real loopback UDP, handshake plus ICMP and UDP echo both ways.
+Portability (observed once, on 2 December 2026): every package except `Engine/go/bridge`, `Engine/go/cabi` and `Engine/go/testsupport` (the C ABI, which needs cgo) builds and passes `go test` on darwin, Linux and Windows with no C compiler; on Linux with a C compiler the C ABI packages build and pass too. The hosted checks repeat the Linux part on every pull request (`.github/workflows/checks.yml`), and `just lint` vets the Linux code from a Mac; nothing repeats the Windows part. The rootless end-to-end proof is `Engine/go/engine/e2e_test.go`: two engines on gVisor netstack TUNs over real loopback UDP, handshake plus ICMP and UDP echo both ways.
 
 Build flags in `build-xcframework.sh`: `GOTOOLCHAIN=local GOFLAGS=-mod=vendor GOPROXY=off`, `-trimpath`, `-ldflags "-w -X main.appVersion=… -X main.build=… -X main.scriptSHA=…"` plus `-macos=26.0 -macsdk=27.0` on the macOS slice (ADR-002 amendment); `verify-slices.sh` checks every archive member including `go.o`. Production archives must contain no `_wgex_test_` symbols and no `gvisor.dev` module (`go version -m`).
 

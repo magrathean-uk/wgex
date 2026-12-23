@@ -7755,7 +7755,8 @@ class IOSDeviceBuildTests(unittest.TestCase):
     IDENTIFIER = "4C1E7A52-0B9D-4F35-9C1A-2D6B8E0F1A3C"
     SOURCES = ("Config/Scripts/build.sh", "Config/Scripts/lib.sh", "Config/Scripts/build_root.py",
                "Config/Scripts/install-ios-device.sh", "Config/Base.xcconfig", "Tools/lint/check-entitlements.sh",
-               "Tools/lint/lib.sh", "Apps/WGEXiOS/WGEXiOS.entitlements", "Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements")
+               "Tools/lint/lib.sh", "Apps/WGEXiOS/WGEXiOS.entitlements", "Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements",
+               "Tools/store/check.py")
     CODESIGN = '''#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys
 work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
@@ -7861,8 +7862,15 @@ if args[0] == "build":
 if args[0] == "archive":
     # An archive holds the app and its tunnel under Products/Applications, with the same expanded engine revision.
     app = pathlib.Path(args[args.index("-archivePath") + 1]) / "Products/Applications/WGEX.app"
-    (app / "PlugIns/WGEXTunnel.appex").mkdir(parents=True, exist_ok=True)
-    (app / "Info.plist").write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
+    # It also carries what App Review needs: the export key and one privacy manifest for each of the three bundles.
+    missing = json.loads((pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "control.json").read_text()).get("manifest_missing")
+    manifest = {"NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}
+    for bundle in (app, app / "PlugIns/WGEXTunnel.appex", app / "PlugIns/WGEXLiveActivity.appex"):
+        bundle.mkdir(parents=True, exist_ok=True)
+        if bundle.name != missing:
+            (bundle / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(manifest))
+    (app / "PlugIns/WGEXTunnel.appex/Info.plist").write_bytes(plistlib.dumps({"ITSAppUsesNonExemptEncryption": True}))
+    (app / "Info.plist").write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab", "ITSAppUsesNonExemptEncryption": True}))
 ''')
         (self.bin / "python3").symlink_to(sys.executable)  # the pin verifier needs tomllib; /usr/bin/python3 may predate it
         self.stub("codesign", self.CODESIGN)
@@ -8041,6 +8049,13 @@ if args[0] == "archive":
         result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("WGEXTunnel.appex is not signed for the compiled Keychain group", result.stderr)
+        self.assertNotIn("nothing was exported", result.stdout)
+
+    def test_store_archive_without_a_privacy_manifest_fails(self):
+        self.control({"manifest_missing": "WGEXLiveActivity.appex"})
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("has no PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy", result.stderr)
         self.assertNotIn("nothing was exported", result.stdout)
 
     def test_store_archive_without_the_restricted_entitlements_fails(self):

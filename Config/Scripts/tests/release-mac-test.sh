@@ -109,7 +109,8 @@ preflight_fails() {
   fresh || return 1
   (cd "$fx" && eval "$mutate") >/dev/null 2>&1
   if output="$(fixture_run "$fx" mac preflight 2>&1)"; then
-    fail_now "$name: preflight passed but must fail"; return 1
+    fail_now "$name: preflight passed but must fail"
+    return 1
   fi
   assert_has "$output" "FAIL  $expected" || return 1
   assert_has "$output" "nothing was built"
@@ -202,7 +203,8 @@ t_a_failed_preflight_stops_the_pipeline() {
   (cd "$fx" && sed -i '' '/WGEX_SPARKLE_PUBLIC_ED_KEY/d' Config/Local.xcconfig)
   local output
   if output="$(fixture_run "$fx" mac 2>&1)"; then
-    fail_now "must fail"; return 1
+    fail_now "must fail"
+    return 1
   fi
   assert_has "$output" "== preflight" || return 1
   assert_lacks "$output" "== build" || return 1
@@ -219,7 +221,8 @@ make_template() {
   fixture_make "$scratch/$name/repo" || return 1
   export STUB_LOG=/dev/null
   fixture_run "$scratch/$name/repo" "$@" >/dev/null 2>&1 || {
-    fail_now "preparing the $name fixture failed"; return 1
+    fail_now "preparing the $name fixture failed"
+    return 1
   }
   export STUB_LOG="$saved_log"
 }
@@ -357,7 +360,8 @@ t_notarise_refuses_files_changed_since_packaging() {
   echo tampered >>"$fx.out/$V/WGEX-$V.dmg"
   local output
   if output="$(WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise 2>&1)"; then
-    fail_now "must fail"; return 1
+    fail_now "must fail"
+    return 1
   fi
   assert_has "$output" "changed after the package stage" || return 1
   assert_lacks "$(calls)" "notarytool"
@@ -368,12 +372,14 @@ t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigne
   stage_dir
   local output v="$fx.out/$V"
   if output="$(fixture_run "$fx" mac appcast 2>&1)"; then
-    fail_now "appcast before notarisation must fail"; return 1
+    fail_now "appcast before notarisation must fail"
+    return 1
   fi
   assert_has "$output" "run the notarise stage first" || return 1
   mark_notarised
   if STUB_APPCAST_UNSIGNED=1 fixture_run "$fx" mac appcast >/dev/null 2>&1; then
-    fail_now "an unsigned feed must fail"; return 1
+    fail_now "an unsigned feed must fail"
+    return 1
   fi
   [[ ! -e "$v/APPCAST-OK" ]] || fail_now "marker written for an unsigned feed" || return 1
   fixture_run "$fx" mac appcast >/dev/null 2>&1 || fail_now "a signed appcast must pass" || return 1
@@ -389,7 +395,8 @@ t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigne
   # A zip rebuilt after notarisation is not the notarised zip: no new appcast is signed for it, and the old one is withdrawn.
   echo rebuilt >>"$v/WGEX-$V.zip"
   if output="$(fixture_run "$fx" mac appcast 2>&1)"; then
-    fail_now "a zip that changed since notarisation must be refused"; return 1
+    fail_now "a zip that changed since notarisation must be refused"
+    return 1
   fi
   assert_has "$output" "changed since NOTARISED was written" || return 1
   [[ ! -e "$v/APPCAST-OK" ]] || fail_now "the old appcast marker survived"
@@ -442,7 +449,8 @@ t_build_refuses_a_forbidden_environment_and_an_unchecked_commit() {
   fresh || return 1
   local name output
   if output="$(fixture_run "$fx" mac build 2>&1)"; then
-    fail_now "build without a passed preflight must fail"; return 1
+    fail_now "build without a passed preflight must fail"
+    return 1
   fi
   assert_has "$output" "preflight has not passed" || return 1
   for name in WGEX_ENGINE_TEST_SUPPORT WGEX_OWN_MAC_BUILD WGEX_OWN_MAC_SIGNING SWIFTPM_MIRROR_CONFIG XCODE_XCCONFIG_FILE; do
@@ -450,7 +458,8 @@ t_build_refuses_a_forbidden_environment_and_an_unchecked_commit() {
       export "$name=0"
       fixture_run "$fx" mac build 2>&1
     )"; then
-      fail_now "$name must refuse the build"; return 1
+      fail_now "$name must refuse the build"
+      return 1
     fi
     assert_has "$output" "$name is set" || return 1
   done
@@ -458,12 +467,14 @@ t_build_refuses_a_forbidden_environment_and_an_unchecked_commit() {
   fixture_run "$fx" mac preflight >/dev/null 2>&1 || fail_now "preflight failed" || return 1
   (cd "$fx" && echo x >>Config/Base.xcconfig)
   if output="$(fixture_run "$fx" mac build 2>&1)"; then
-    fail_now "a tree edited after preflight must fail"; return 1
+    fail_now "a tree edited after preflight must fail"
+    return 1
   fi
   assert_has "$output" "tree is not clean" || return 1
   (cd "$fx" && git checkout -q Config/Base.xcconfig && git commit -q --allow-empty -m later)
   if output="$(fixture_run "$fx" mac build 2>&1)"; then
-    fail_now "a commit made after preflight must fail"; return 1
+    fail_now "a commit made after preflight must fail"
+    return 1
   fi
   assert_has "$output" "preflight checked" || return 1
   assert_eq "$(acting_calls)" ""
@@ -499,7 +510,8 @@ t_a_failed_product_check_stops_the_build() {
       export "${assign?}"
       fixture_run "$fx" mac build 2>&1
     )"; then
-      fail_now "[$assign] must stop the build"; return 1
+      fail_now "[$assign] must stop the build"
+      return 1
     fi
     assert_has "$output" "$expected" "[$assign]" || return 1
     [[ ! -e "$fx.out/$V/BUILD-COMMIT" ]] || fail_now "[$assign] build recorded as finished" || return 1
@@ -512,7 +524,8 @@ t_package_refuses_a_bundle_other_accounts_cannot_read() {
   chmod 600 "$fx.out/$V/WGEX.app/Contents/Info.plist"
   local output
   if output="$(fixture_run "$fx" mac package 2>&1)"; then
-    fail_now "a private bundle must not be packaged"; return 1
+    fail_now "a private bundle must not be packaged"
+    return 1
   fi
   assert_has "$output" "cannot read" || return 1
   assert_lacks "$(calls)" "hdiutil"
@@ -567,7 +580,8 @@ publish_refused() {
   remote="$fx.remote/fixture-org/fixture-repo"
   (cd "$fx" && eval "$mutate") >/dev/null 2>&1
   if output="$(WGEX_RELEASE_PUBLISH=$V fixture_run "$fx" mac publish --publish 2>&1)"; then
-    fail_now "$name: publish must refuse"; return 1
+    fail_now "$name: publish must refuse"
+    return 1
   fi
   assert_has "$output" "$expected" "$name" || return 1
   assert_lacks "$(calls)" "gh release" "$name"

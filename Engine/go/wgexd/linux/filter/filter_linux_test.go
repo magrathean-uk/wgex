@@ -56,10 +56,7 @@ func (f *fake) run(_ context.Context, args []string, input string) ([]byte, erro
 		return []byte(f.state), nil
 	case "-f -":
 		f.batches = append(f.batches, input)
-		if strings.HasPrefix(input, "delete table inet wgex_filter\n") {
-			input = strings.TrimPrefix(input, "delete table inet wgex_filter\n")
-		}
-		f.state = input
+		f.state = strings.TrimPrefix(input, "delete table inet wgex_filter\n")
 		return nil, nil
 	}
 	panic(key)

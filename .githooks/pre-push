@@ -1,8 +1,27 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Opt-in repo hook (see CONTRIBUTING.md): blocks the push unless `just check` passes.
+# Opt-in repo hook (see CONTRIBUTING.md): blocks the push unless `just check` passes. The gate tests the files in this
+# checkout, so the push is refused first when they are not exactly the commit that would be pushed.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+head="$(git rev-parse HEAD)"
+pushes=0
+# Git gives one line per ref: <local ref> <local object> <remote ref> <remote object>; an all-zero local object deletes.
+while read -r local_ref local_object remote_ref _; do
+  [[ -n "$local_object" ]] || continue
+  if [[ "$local_object" =~ ^0+$ ]]; then continue; fi
+  commit="$(git rev-parse --verify --quiet "$local_object^{commit}" || true)"
+  if [[ "$commit" != "$head" ]]; then
+    echo "pre-push: $local_ref (for $remote_ref) is not the commit that is checked out, so just check would test other files; check it out and push again" >&2
+    exit 1
+  fi
+  pushes=$((pushes + 1))
+done
+if ((pushes == 0)); then exit 0; fi
+if [[ -n "$(git status --porcelain --untracked-files=normal)" ]]; then
+  echo "pre-push: the checkout has changes or new files that are not in the commit, so just check would test other files; commit, stash or ignore them and push again" >&2
+  exit 1
+fi
 if ! command -v just >/dev/null 2>&1; then
   echo "pre-push: just not found; run Tools/doctor/doctor.sh" >&2
   exit 1

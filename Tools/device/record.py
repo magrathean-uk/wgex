@@ -3,7 +3,9 @@
 """`just device record`: create or resume the acceptance record of one device (docs/acceptance/iphone-ipad.md).
 
 Writes record-<device>.json and record-<device>.md into --out and saves after every answer, so a sitting can stop at any
-prompt (q, end of input or Ctrl-C) and continue by running the same command again. The record holds results and one-line
+prompt (q, end of input or Ctrl-C) and continue by running the same command again. The revision, the state of its tree and the
+version come from the build file that `just device build` left beside the app (stamp.py), not from what is checked out now.
+With --sha they are stated by hand, and the record says that the tree was not checked. The record holds results and one-line
 notes only: synthetic data, never tunnel keys, endpoints or addresses, and a note that looks like one is refused.
 Exit status: 0 complete, 3 saved but steps still open, 1 refused, 2 usage.
 """
@@ -21,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import check  # noqa: E402  (xcconfig_value, shared with `just device check`)
+import stamp  # noqa: E402  (the build file beside the app)
 
 LABELS = {"pass": "pass", "fail": "FAIL", "not-available": "not available", None: "open"}
 ANSWERS = {"p": "pass", "f": "fail", "n": "not-available"}
@@ -114,18 +117,38 @@ def attached_device(family, udid, json_file, use_devicectl):
         return None
 
 
+def build_file(args):
+    if args.app is None:
+        raise Refused("nothing says which build is on the device; run this through `just device record`, or state it with --sha")
+    try:
+        return stamp.verified(args.app)
+    except (stamp.Mismatch, OSError) as error:
+        raise Refused(f"{error}; or state the revision on the device with --sha")
+
+
+def same_build(args, record, path):
+    """A resumed record keeps to one build: answers about another one would stand under the wrong revision."""
+    if args.sha:
+        if not record["candidate_sha"].startswith(args.sha) and not args.sha.startswith(record["candidate_sha"]):
+            raise Refused(f"{path} belongs to revision {record['candidate_sha']}, not {args.sha}; use another --out")
+        return
+    built = build_file(args)
+    digest = record.get("app_digest")
+    if not built["revision"].startswith(record["candidate_sha"]) or (digest and digest != built["app_digest"]):
+        raise Refused(f"{path} belongs to another build (revision {record['candidate_sha'][:12]}) than the one made now (revision "
+                      f"{built['revision'][:12]}); use another --out, or pass --sha {record['candidate_sha']} if the device still holds "
+                      "the recorded build")
+
+
 def new_record(args, template):
     family = {"iphone": "iPhone", "ipad": "iPad"}[args.device]
     facts = {"sha": args.sha, "version": args.version, "build": args.build}
-    tree = None
+    tree = digest = None
     if not facts["sha"]:
-        try:
-            facts["sha"] = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], check=True, capture_output=True,
-                                          text=True).stdout.strip()
-            tree = not subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain"], check=True, capture_output=True,
-                                      text=True).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            raise Refused("cannot read the candidate revision from git; pass --sha")
+        built = build_file(args)
+        facts["sha"], tree, digest = built["revision"], built["tree_clean"], built["app_digest"]
+        facts["version"] = facts["version"] or built.get("version")
+        facts["build"] = facts["build"] or built.get("build")
     facts["version"] = facts["version"] or check.xcconfig_value(ROOT, "MARKETING_VERSION") or ""
     facts["build"] = facts["build"] or check.xcconfig_value(ROOT, "CURRENT_PROJECT_VERSION") or ""
     for key, value in facts.items():
@@ -145,7 +168,7 @@ def new_record(args, template):
     os_version = os_version or ask_field("os", 'OS and version (for example "iOS 27.0"): ')
     return {
         "format": template["format"], "notice": template["notice"], "device": args.device, "candidate_sha": facts["sha"],
-        "version": facts["version"], "build": facts["build"], "tree_clean": tree, "model": model, "os": os_version,
+        "version": facts["version"], "build": facts["build"], "tree_clean": tree, "app_digest": digest, "model": model, "os": os_version,
         "date": args.date or datetime.date.today().isoformat(), "steps": [],
     }
 
@@ -173,6 +196,7 @@ def render(record, template):
         "| | |", "|---|---|",
         f"| Candidate revision | `{record['candidate_sha']}` (working tree {tree}) |",
         f"| Version and build | {record['version']} ({record['build']}) |",
+        f"| App digest | {'`' + record['app_digest'][:12] + '`' if record.get('app_digest') else 'not checked'} |",
         f"| Device | {record['model']} |", f"| OS | {record['os']} |", f"| Date | {record['date']} |",
         f"| Progress | {answered} of {len(record['steps'])} answered: {counts['pass']} pass, {counts['fail']} fail, "
         f"{counts['not-available']} not available |", "",
@@ -228,7 +252,8 @@ def main(argv):
     parser = argparse.ArgumentParser(prog="just device record", description=__doc__.split("\n\n")[0])
     parser.add_argument("--device", choices=("iphone", "ipad"), required=True)
     parser.add_argument("--out", required=True, type=Path, help="directory for the record files (created if needed)")
-    parser.add_argument("--sha", help="candidate revision (default: git HEAD)")
+    parser.add_argument("--app", type=Path, help="the device build; `just device record` passes it")
+    parser.add_argument("--sha", help="state the revision on the device by hand (default: the build file beside the app)")
     parser.add_argument("--version")
     parser.add_argument("--build")
     parser.add_argument("--model", help="skip the model prompt")
@@ -251,8 +276,7 @@ def main(argv):
                 raise Refused(f"{path} is not valid JSON; move it away to start again")
             if record.get("device") != args.device or record.get("format") != template["format"]:
                 raise Refused(f"{path} is not a format-{template['format']} record for {args.device}")
-            if args.sha and not record["candidate_sha"].startswith(args.sha) and not args.sha.startswith(record["candidate_sha"]):
-                raise Refused(f"{path} belongs to revision {record['candidate_sha']}, not {args.sha}; use another --out")
+            same_build(args, record, path)
             print(f"Resuming {path} (revision {record['candidate_sha'][:12]}).")
         else:
             record = new_record(args, template)

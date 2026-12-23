@@ -11,6 +11,7 @@ import shlex
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -146,6 +147,44 @@ class RecordedRunner:
         self.secure_install = "verified"
         self.wrapping_key_line = b"wrapping key re-trusted for com.magrathean.WGEXApp.dev.daemon; decrypt ACL trusts installed daemon cdhash " + b"d" * 40 + b"\n"
 
+        # The guest's en0 view: each capture's start on the host clock, the outside probe's starts, and the daemon's status lines
+        # of each start of the tunnel. The guest clock runs GUEST_AHEAD seconds ahead, as the --clock reply says.
+        self.capture_starts, self.probe_starts, self.connect_lines = [], [], []
+        self.capture_dies_after, self.probe_dies_after, self.late_rules, self.wire = None, None, 0.0, ""
+
+    GUEST_AHEAD = 0.1
+
+    def guest_stamp(self, seconds):
+        at = self.clock + self.GUEST_AHEAD + seconds
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(at)) + f"{at % 1:.3f}"[1:]
+
+    def connect_logged(self):
+        """The daemon's log of a start: preparing/unknown, then blocked once its rules are loaded (late_rules seconds later)."""
+        self.connect_lines += [f"{self.guest_stamp(0)} status: phase=preparing protection=unknown reason=none",
+                               f"{self.guest_stamp(self.late_rules)} status: phase=configuring protection=blocked reason=none"]
+
+    def pcap(self, remote):
+        """A pcap whose first packet is the capture's start and whose last one is now, or when the capture died."""
+        start = self.capture_starts[[path for path, _, _ in self.capture_starts].index(remote)][2]
+        end = self.clock if self.capture_dies_after is None else min(self.clock, start + self.capture_dies_after)
+        data = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, 256, 1)
+        for at in (start + self.GUEST_AHEAD, end + self.GUEST_AHEAD):
+            data += struct.pack("<IIII", int(at), int(at % 1 * 1e6), 4, 4) + b"\0" * 4
+        return data
+
+    def outside_headers(self, path):
+        """What the outside-flow filter shows of one copied en0 capture: the outside probe, in the unprotected windows only."""
+        index = int(re.search(r"capture-(\d+)-en0", path)[1])
+        starts = [at for _, iface, at in self.capture_starts if iface == "en0"]
+        begin = self.capture_starts[index][2]
+        end = next((at for at in starts if at > begin), float("inf"))
+        lines = []
+        for record in self.records:
+            window = record["windows"][0]
+            if window["state"] == "unprotected" and begin <= window["start"] < end:
+                lines += [f"{window['start'] + 3:.6f} IP 192.168.64.98.50000 > {address}.9: UDP, length 22\n" for address in ("203.0.113.9", "192.168.64.1")]
+        return "".join(lines) + self.wire
+
     def row_order(self):
         rows = [(y, x) for _, identifier, x, y in self.fixture["controls"] if identifier.startswith("wgex.main.tunnel.")]
         return [(x + 10, y + 10) for y, x in sorted(rows)]
@@ -266,6 +305,8 @@ class RecordedRunner:
             return self.reply(argv, json.dumps(PROVENANCE).encode())
         if argv[:3] == ["just", "lab", "ssh"] and "sw_vers -productVersion; sw_vers -buildVersion" in argv[-1]:
             return self.reply(argv, ("26.1\n25B12\n" + "\n".join("CDHash=" + value for value in PROVENANCE["artefacts"].values()) + "\n").encode())
+        if argv[0] == "tcpdump" and LIVE.OUTSIDE_FLOW_FILTER in argv:
+            return self.reply(argv, self.outside_headers(argv[argv.index("-r") + 1]).encode())
         if argv[0] == "tcpdump":
             lines = []
             for record in self.records:
@@ -341,6 +382,7 @@ class RecordedRunner:
                 self.imported()
                 self.connected, self.blocked, self.status_calls = True, not self.relay, 0
                 self.connect_at = self.clock
+                self.connect_logged()
             if xy == (30, 20):
                 # Import without connecting also selects the fresh profile.
                 self.imported()
@@ -349,6 +391,7 @@ class RecordedRunner:
                     raise AssertionError("Connect before explicit profile selection")
                 self.connected, self.blocked, self.status_calls = True, not self.relay, 0
                 self.connect_at = self.clock
+                self.connect_logged()
             if xy in [(110,110),(140,110),(170,110),(200,110)]:
                 raise AssertionError("sidebar row clicks do not select in SwiftUI (L14)")
             return self.reply(argv, b"path=element\n" if args[1] == "press" else b"")
@@ -389,7 +432,18 @@ class RecordedRunner:
             return self.reply(argv, V.canonical(self.status_reply()))
         words = shlex.split(command)
         if words[-1] == "diagnostics-tail":
-            return self.reply(argv, self.diagnostics_tail)
+            return self.reply(argv, self.diagnostics_tail + "".join(line + "\n" for line in self.connect_lines[-20:]).encode())
+        if command == "date +%z":
+            return self.reply(argv, b"+0000\n")
+        if "outside-probe-start" in words:
+            self.probe_starts.append(self.clock)
+            return self.reply(argv)
+        if words[-1] == "outside-probe-collect":
+            times = []
+            for start, end in zip(self.probe_starts, self.probe_starts[1:] + [self.clock]):
+                stop = end if self.probe_dies_after is None else min(end, start + self.probe_dies_after)
+                times += [start + self.GUEST_AHEAD + step for step in range(int(stop - start) + 1)]
+            return self.reply(argv, "".join(f"{at:.2f}\n" for at in times).encode())
         if words[-1] == "prevent-relaunch" and "verdict-actions.sh" in command:
             replies = {"ok": b"mechanism=loginwindow-reopen-state\nusermatch=yes\nrelaunchlistbefore=1\nrelaunchlistwgex=yes\nsavesstate=false\nrelaunchapps=false\nrelaunchlist=0\napp=none\n",
                        "failed": b"mechanism=loginwindow-reopen-state\nusermatch=yes\nrelaunchlistbefore=0\nrelaunchlistwgex=no\nsavesstate=unconfirmed\nrelaunchapps=false\nrelaunchlist=0\napp=none\n",
@@ -414,10 +468,12 @@ class RecordedRunner:
             value = self.generator if path.endswith("generator.json") else self.files[path]
             return self.reply(argv, V.canonical(value))
         if words[:3] == ["sudo", "-n", "cat"]:
-            return self.reply(argv, b"recorded-pcap-placeholder")
+            return self.reply(argv, self.pcap(words[3]))
         if "start-capture.sh" in command:
             iface = words[-2]
-            return self.reply(argv, f'captureFile=/Users/lab/pcap/{len(self.commands)}-{iface}.pcap\n'.encode())
+            remote = f"/Users/lab/pcap/{len(self.commands)}-{iface}.pcap"
+            self.capture_starts.append((remote, iface, self.clock))
+            return self.reply(argv, f"captureFile={remote}\n".encode())
         if "interface-index" in command:
             return self.reply(argv, b'{"index":12}')
         if words[-1] == "secure-install-status" and "verdict-actions.sh" in command:

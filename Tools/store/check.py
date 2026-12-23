@@ -3,6 +3,11 @@
 
 Reads local files only. It never contacts Apple or any other server, and it signs, uploads and notarises nothing.
 
+    check.py check           the source tree and any iOS build that is present
+    check.py sources         the source tree alone (`just lint`; a build may be half written while lint runs)
+    check.py archive APP     the app inside the archive that would be submitted (`just build ios-store`)
+    check.py selftest
+
 Fails when: a listing field is over its limit; a banned mark appears outside the keywords field; a privacy manifest is
 missing from the source or from a built iOS bundle (skipped, with a line saying so, when no build is present); the
 iPhone app or a package it links uses user defaults and the app's manifest does not declare them; or the
@@ -196,6 +201,23 @@ def built_apps(products_root):
     return sorted(path for path in base.glob("*-iphone*/WGEX.app") if path.is_dir())
 
 
+def check_archived(app):
+    """The archived app must hold every privacy manifest, each valid, and the export key: this is what Apple receives."""
+    errors = check_built([app])
+    for _, relative in MANIFESTS:
+        if (app / relative).is_file():
+            errors += check_manifest_content(app / relative)
+    for relative in ("Info.plist", "PlugIns/WGEXTunnel.appex/Info.plist"):
+        try:
+            value = read_plist(app / relative).get(EXPORT_KEY)
+        except (OSError, plistlib.InvalidFileException, ValueError) as error:
+            errors.append(f"export: cannot read {app / relative}: {error}")
+            continue
+        if not isinstance(value, bool):
+            errors.append(f"export: {app / relative} has no boolean {EXPORT_KEY}")
+    return errors
+
+
 def check_built(apps):
     errors = []
     for app in apps:
@@ -215,20 +237,7 @@ def products_directory(root):
     return Path(result.stdout.strip()) / "derived-data" / "Build" / "Products"
 
 
-def run_check(root=ROOT, products=None):
-    root = Path(root)
-    errors, fields = check_listing(root / "docs/store/ios-listing.md", root / "Tools/store/banned-marks.txt")
-    errors += check_sources(root)
-    if products is None:
-        products = products_directory(root)
-    apps = built_apps(products) if products else []
-    if apps:
-        errors += check_built(apps)
-        print(f"store: checked {len(apps)} built iOS app(s) for privacy manifests")
-    else:
-        print("store: no iOS build present (run `just build ios`); built-bundle manifest check skipped")
-    if "[[PLACEHOLDER" in fields.get("App Review notes", ""):
-        print("store: note: the review notes still hold the demo-configuration placeholder (owner action before submission)")
+def finish(errors):
     for error in errors:
         print(f"store: FAIL {error}", file=sys.stderr)
     if errors:
@@ -238,10 +247,41 @@ def run_check(root=ROOT, products=None):
     return 0
 
 
+def run_archive(app):
+    app = Path(app)
+    if not app.is_dir():
+        return finish([f"bundle: no app at {app}"])
+    print("store: checking the archived app for privacy manifests and the export key")
+    return finish(check_archived(app))
+
+
+def run_check(root=ROOT, products=None, built=True):
+    root = Path(root)
+    errors, fields = check_listing(root / "docs/store/ios-listing.md", root / "Tools/store/banned-marks.txt")
+    errors += check_sources(root)
+    if built and products is None:
+        products = products_directory(root)
+    apps = built_apps(products) if built and products else []
+    if apps:
+        errors += check_built(apps)
+        print(f"store: checked {len(apps)} built iOS app(s) for privacy manifests")
+    elif not built:
+        print("store: source tree only; `just store check` also reads a build that is present")
+    else:
+        print("store: no iOS build present (run `just build ios`); built-bundle manifest check skipped")
+    if "[[PLACEHOLDER" in fields.get("App Review notes", ""):
+        print("store: note: the review notes still hold the demo-configuration placeholder (owner action before submission)")
+    return finish(errors)
+
+
 def main(argv):
     command = argv[1] if len(argv) > 1 else "check"
     if command == "check":
         return run_check()
+    if command == "sources":
+        return run_check(built=False)
+    if command == "archive" and len(argv) == 3:
+        return run_archive(argv[2])
     if command == "selftest":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import unittest
@@ -250,7 +290,7 @@ def main(argv):
 
         suite = unittest.defaultTestLoader.loadTestsFromModule(test_check)
         return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
-    print("usage: just store [check|selftest]", file=sys.stderr)
+    print("usage: just store [check|sources|selftest]; check.py archive APP", file=sys.stderr)
     return 2
 
 

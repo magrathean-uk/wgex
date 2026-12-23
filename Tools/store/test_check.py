@@ -208,6 +208,41 @@ class StoreCheckTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", err)
 
+    def test_the_source_check_never_reads_a_build(self):
+        tree = make_tree()
+        products = tree / "Products"
+        make_app(products, with_manifests=False)
+        self.assertEqual(run(tree, products)[0], 1)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(check.run_check(tree, products=products, built=False), 0)
+        self.assertIn("source tree only", out.getvalue())
+
+    def archive(self, app):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = check.main(["check.py", "archive", str(app)])
+        return code, err.getvalue()
+
+    def test_an_archived_app_needs_every_manifest_valid_and_the_export_key(self):
+        app = make_app(make_tree() / "Products")
+        plists = [app / "Info.plist", app / "PlugIns/WGEXTunnel.appex/Info.plist"]
+        for path in plists:
+            write_plist(path, {check.EXPORT_KEY: True})
+        self.assertEqual(self.archive(app), (0, ""))
+        write_plist(plists[1], {})
+        code, err = self.archive(app)
+        self.assertEqual(code, 1)
+        self.assertIn(f"WGEXTunnel.appex/Info.plist has no boolean {check.EXPORT_KEY}", err)
+        write_plist(plists[1], {check.EXPORT_KEY: True})
+        write_plist(app / check.MANIFESTS[2][1], dict(GOOD_MANIFEST, NSPrivacyTracking=True))
+        self.assertIn("NSPrivacyTracking", self.archive(app)[1])
+        (app / check.MANIFESTS[2][1]).unlink()
+        code, err = self.archive(app)
+        self.assertEqual(code, 1)
+        self.assertIn("has no PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy", err)
+        self.assertEqual(self.archive(app / "missing")[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

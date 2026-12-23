@@ -21,6 +21,16 @@ none of this code ships.
 of string under `Sources/` must be reported. The self-test also builds the real
 `Tests/Fixtures/keys/` values into a temporary Swift file to prove the scanner
 flags those exact keys anywhere outside the allowed paths.
+The `fixture-keys-*` cases prove the other half: `Tools/lint/check-fixture-keys.py`
+accepts the listed keys under `Tests/Fixtures/` and refuses an unlisted one, in a
+`.conf` and inside a ZIP, without printing it. They build their key at run time.
+
+## Prose fixtures
+
+`prose/denylisted.md` holds a listed term, `home-folder.md` a home folder path and
+`private-host.md` private host names; each must be refused. `clean-shapes.md` holds
+text that only looks close and must pass. The git-ignored list of private names is
+tested in `scope/run.sh`.
 
 ## Typos selection fixtures
 

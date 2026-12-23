@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# One fixed-string grep pass over each file set; never emit matched text.
+# One fixed-string grep pass over each file set, then the shapes no fixed string can describe (home folder paths, private
+# host names) and the terms of an optional git-ignored list; never emit matched text.
 # POSIX mode (POSIXLY_CORRECT, SHELLOPTS=posix, bash --posix) has no process substitution in bash 3.2, and a syntax error
 # there let this check end with status 0 and no verdict. Leave it before anything else is parsed: re-exec this same
 # interpreter ("$BASH", not whatever `bash` PATH finds) without the variables and startup files that switch it on. A
@@ -59,6 +60,11 @@ if ((${#files[@]})); then
   fi
   if [[ -s "$work/matches" ]]; then
     python3 -I "$LINT_ROOT/Tools/lint/prose-report.py" "$work/patterns" "$work/matches" "$LINT_ROOT"
+    echo 'check-public-prose: FAIL' >&2
+    exit 1
+  fi
+  if ! printf '%s\0' "${files[@]}" | python3 -I "$LINT_ROOT/Tools/lint/prose-report.py" --shapes "$LINT_ROOT" \
+    "$LINT_ROOT/Tools/lint/private-prose-terms.local.txt"; then
     echo 'check-public-prose: FAIL' >&2
     exit 1
   fi

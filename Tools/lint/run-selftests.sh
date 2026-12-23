@@ -72,6 +72,10 @@ expect_caught secrets-hex64 "$T/secrets/hex64.go" 'secret-shaped string' \
   "$L/check-no-secrets-in-strings.sh" "$T/secrets/hex64.go"
 expect_caught public-prose "$T/prose/denylisted.md" 'denylisted term #' \
   "$L/check-public-prose.sh" "$T/prose/denylisted.md"
+expect_caught public-prose-home "$T/prose/home-folder.md" '^home folder path: .* line 3$' \
+  "$L/check-public-prose.sh" "$T/prose/home-folder.md"
+expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: .* line 4$' \
+  "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
 expect_caught package-deps "$T/package-deps/Packages/WGEXFixture/Package.swift" 'P0-04' \
@@ -101,6 +105,7 @@ expect_clean() {
   fi
 }
 
+expect_clean public-prose-shapes "$T/prose/clean-shapes.md" "$L/check-public-prose.sh" "$T/prose/clean-shapes.md"
 expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
 
@@ -167,6 +172,35 @@ real_keys() {
   fi
 }
 real_keys
+
+# The fixture folder itself, which every other secret check skips: a listed made-up key passes, an unlisted one fails and is
+# never printed, in a .conf and inside a ZIP. The unlisted keys are built at run time.
+fixture_keys() {
+  local root="$OUT/fixturekeys" name
+  for name in listed unlisted zipped; do mkdir -p "$root/$name/Tests/Fixtures/conf"; done
+  cp "$LINT_ROOT/Tests/Fixtures/conf/single-peer-full-tunnel.conf" "$root/listed/Tests/Fixtures/conf/"
+  python3 -I - "$root" <<'PY'
+import base64, hashlib, sys, zipfile
+from pathlib import Path
+root = Path(sys.argv[1])
+key = base64.b64encode(hashlib.sha256(b"wgex-lint-selftest-fixture-key").digest()).decode()
+text = f"[Interface]\nPrivateKey={key}\n"
+(root / "unlisted/Tests/Fixtures/conf/import.conf").write_text(text)
+with zipfile.ZipFile(root / "zipped/Tests/Fixtures/conf/import.zip", "w") as archive:
+    archive.writestr("sub/import.conf", text)
+(root / "value").write_text(key)
+PY
+  expect_clean fixture-keys-listed "$root/listed" python3 -I -B "$L/check-fixture-keys.py" "$root/listed"
+  expect_caught fixture-keys-unlisted "$root/unlisted" 'conf/import.conf line 2: unreviewed key-shaped value' \
+    python3 -I -B "$L/check-fixture-keys.py" "$root/unlisted"
+  expect_caught fixture-keys-zip "$root/zipped" 'conf/import.zip:sub/import.conf line 2: unreviewed key-shaped value' \
+    python3 -I -B "$L/check-fixture-keys.py" "$root/zipped"
+  if grep -qF -f "$root/value" "$OUT"/fixture-keys-*.log; then
+    printf 'FAIL  %-22s the value itself was printed\n' fixture-keys-output
+    fail=$((fail + 1))
+  fi
+}
+fixture_keys
 
 if bash "$T/govulncheck/run.sh" >"$OUT/govulncheck.log" 2>&1; then
   printf 'ok    %-22s seven offline fallback and failure-propagation cases\n' govulncheck

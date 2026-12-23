@@ -73,6 +73,10 @@ fi
 if [[ -f Engine/go/go.mod ]]; then
   # shellcheck disable=SC2016 # expanded by the inner bash, where lib.sh exported WGEX_JOBS
   step "go vet" bash -c 'cd Engine/go && go vet -p "$WGEX_JOBS" ./...'
+  # The Mac's build leaves the Linux files out without a word. This compiles and type-checks them, minus the C ABI
+  # packages, which need cgo; their tests run in .github/workflows/checks.yml.
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  step "go vet (linux)" bash -c 'cd Engine/go && GOOS=linux CGO_ENABLED=0 go vet -p "$WGEX_JOBS" ./...'
   step staticcheck bash -c 'cd Engine/go && staticcheck ./...'
   step govulncheck bash Tools/lint/check-go-vulnerabilities.sh
 else
@@ -80,6 +84,7 @@ else
 fi
 
 step check-no-secrets-in-strings Tools/lint/check-no-secrets-in-strings.sh
+step check-fixture-keys python3 -I -B Tools/lint/check-fixture-keys.py
 step gitleaks bash Tools/lint/check-gitleaks.sh
 step check-public-prose Tools/lint/check-public-prose.sh
 step check-launchd-plists Tools/lint/check-launchd-plists.sh
@@ -87,6 +92,7 @@ step check-package-deps Tools/lint/check-package-deps.sh
 step check-licences Tools/lint/check-licences.sh
 step daemon-print python3 -I Tools/lint/check-daemon-print.py
 step notices-sync bash Tools/lint/check-notices-sync.sh
+step store-sources python3 -I -B Tools/store/check.py sources
 step docs-check just docs-check
 
 if ((${#failed[@]} > 0)); then

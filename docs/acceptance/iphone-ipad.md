@@ -18,7 +18,9 @@ just device install <device>
 just device record --device iphone --out ~/wgex-acceptance
 ```
 
-Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`; a record made from a dirty tree says so.
+Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`. It leaves a small build file beside the app with the revision, the state of the tree and a digest of the app. `just device install` refuses an app that this file does not describe, and `just device record` reads the revision from it, so the record names the build and not what you have checked out by then. A record made from a dirty tree says so.
+
+A record belongs to one build. If you build again before the sitting is complete, resuming is refused: start a new record in another folder, or pass `--sha` with the recorded revision if the device still holds the old build. A new record whose revision you state by hand with `--sha` says that the tree was not checked, and the decision record does not accept it.
 
 On the device: turn on Developer Mode (Settings > Privacy & Security > Developer Mode, then restart), unlock it and trust the Mac when asked.
 

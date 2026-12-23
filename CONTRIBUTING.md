@@ -138,7 +138,8 @@ pre-commit run --all-files
 
 The repository also ships opt-in hooks in [`.githooks/`](.githooks):
 `pre-commit` (calls the global `pre-commit` hook first, then the
-pre-commit framework on staged files) and `pre-push` (runs `just check`).
+pre-commit framework on staged files) and `pre-push` (runs `just check`; it refuses first when a pushed commit is not the
+one checked out or when the checkout has uncommitted or new files, because the gate would then test something else).
 They are not enabled automatically. To enable them for this clone only:
 
 ```sh
@@ -149,6 +150,22 @@ This repository-level setting replaces the global hooks path for this clone,
 which is why `.githooks/pre-commit` calls the global hook itself. Undo with
 `git config --unset core.hooksPath`. Never change the global setting for this
 repository.
+
+## Hosted checks
+
+`.github/workflows/checks.yml` runs on every pull request and on `main`, on a Linux runner with a read-only token and no secret:
+
+- gitleaks over the tree and over the new commits, the fixture-key, secret-shape and public-prose checks;
+- ShellCheck, shfmt, typos, the licence, notices, launchd and daemon-print checks, `just docs-check`, the source part of
+  `just store check`, and the `just device` tests;
+- vet, staticcheck, govulncheck and the tests of `Engine/go`, with the Linux adapters that no Mac runs, and vet and staticcheck of
+  `Tools/testpeer`.
+
+A secret is public as soon as it is pushed, so the hosted scan only shows that it must be revoked. Run `just lint-new` first.
+
+Nobody but you runs the rest. By hand, on a Mac, before a change goes in: SwiftLint, SwiftFormat and the package dependency check
+(`just lint-new`), every Swift build and test, the C ABI and Go tests under the race detector and the test peer's tests
+(`just check`), the lab-script and tooling suites, and whatever `just check-full` adds. State the results in the pull request.
 
 ## Commits
 
@@ -162,7 +179,9 @@ a path in the pull request).
 excluded from `just lint` and pre-commit. The code linters also skip the
 vendored Go module tree (`Engine/go/vendor/`) and the design tool's scratch
 directories (`Design/.work/`, `Design/.taste-skill/`); the public-prose check
-still checks every indexed file. Add a fixture and a case in
+still checks every indexed file. That check knows home folder paths and private host names by their shape; your own names,
+servers and key profiles go one a line into the git-ignored list that it names when it runs without one. A made-up key under
+`Tests/Fixtures/` needs a line in `Tools/lint/fixture-keys.tsv`. Add a fixture and a case in
 `Tools/lint/run-selftests.sh` whenever a linter or rule is added.
 
 ## Build output and caches
@@ -261,7 +280,7 @@ A gate result is the set of `gate-step:` lines (every step of `just check` or
 all exit=0)` or `check-full: passed (N gate steps, all exit=0)` with N equal to
 the number of that recipe's own `gate-step:` lines (check-full's `full/check` step
 runs `just check`, which prints its own 12-step `check: passed` line and its own
-steps; check-full's N counts its 16 `full/` steps), and the command's exit status. Never accept the text
+steps; check-full's N counts its 17 `full/` steps), and the command's exit status. Never accept the text
 `check: passed` alone, and never a run with zero `gate-step:` lines: `JUST_DRY_RUN`
 and similar `just` variables make the outer `just` echo the recipe and run
 nothing. The recipes' first line (`timed-step.py --enter`) refuses to start with

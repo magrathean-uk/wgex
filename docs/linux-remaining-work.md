@@ -6,7 +6,7 @@ The product rules hold on Linux too: standard WireGuard `.conf` only, English on
 
 ## 1. Current state
 
-The portable packages under `Engine/go` have tests that run on a Mac or on Linux. All `wgexd/linux/*` packages and `Engine/go/cmd/wgexctl/dial_linux.go` carry `//go:build linux`, so a test run on a Mac does not execute them; `GOOS=linux go vet` there only shows that they compile and type-check. Their tests need a Linux host, and some of them skip unless run as root or with `WGEX_TEST_TUN=1` (see section 4). There is no recorded result of such a run in this repository.
+The portable packages under `Engine/go` have tests that run on a Mac or on Linux. All `wgexd/linux/*` packages and `Engine/go/cmd/wgexctl/dial_linux.go` carry `//go:build linux`, so a test run on a Mac does not execute them; `GOOS=linux go vet`, a step of `just lint`, only shows that they compile and type-check. Their tests need a Linux host: the hosted checks run them on every pull request (`.github/workflows/checks.yml`), as an ordinary user, so the ones that need root or `WGEX_TEST_TUN=1` skip there (see section 4). There is no recorded result of a run with root in this repository.
 
 ## 2. What exists
 

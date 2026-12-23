@@ -20,7 +20,9 @@ Every input must name the commit. A Mac ledger carries it as `candidate`; a scop
 
 The scope file lists the 37 rows of `Tools/lab/scope-v2.txt`, each with one status:
 
-- `passed`: the row ran and met its expectation.
+- `passed`: the row ran and met its expectation. `evidence` must hold the path of the `verdict.json` that `just lab verdict` wrote
+  (absolute, or from the folder of the scope file). The tool opens it and requires the same row, this commit as `sourceCommit`, the
+  same guest OS, a Lab build that is the one installed, and an accepted live run.
 - `failed`: the row ran and did not.
 - `waived`: the owner decided not to require it for this commit. A `reason` is required.
 - `unavailable`: the row could not be run (no guest, no hardware, a kept gap). Evidence is missing, so the track is withheld.
@@ -30,12 +32,13 @@ A failed step cannot be waived.
 
 ## Rules
 
-- A track is **withheld** when a ledger step failed, was omitted, or the binaries changed during the gate; when a row or step failed
-  or is unavailable; or when a required ledger (macOS 26 and 27), scope file (26) or record is missing.
+- A track is **withheld** when a ledger step failed, was omitted, or the binaries changed during the gate; when a ledger lists no
+  executed tests; when a row or step failed or is unavailable, or a passed row names no evidence; or when a required ledger (macOS 26 and 27), scope file (26) or record is missing.
 - **pass-with-waivers**: nothing failed or is unavailable and at least one waiver is in force. Waivers are listed with their reasons.
 - **pass**: everything stated passed.
 - **invalid**: the track's input is faulty. The command then exits 1. Faults are: an input that names a different commit, a row or
-  step with no status (or an unknown one), a waiver with no reason or with nothing to waive, a Linux result without its commit.
+  step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
+  class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.
@@ -43,7 +46,7 @@ A failed step cannot be waived.
 ## Use
 
 ```sh
-python3 -I -B Tools/lab/decision.py scope-template --commit SHA --guest-os 26 > scope-26.json   # fill in every status
+python3 -I -B Tools/lab/decision.py scope-template --commit SHA --guest-os 26 > scope-26.json   # fill in every status, and the evidence of every passed row
 python3 -I -B Tools/lab/decision.py record --commit SHA \
   --mac-ledger 26=ledger-26.json --mac-ledger 27=ledger-27.json --scope 26=scope-26.json \
   --device iphone=record-iphone.json --device ipad=record-ipad.json \

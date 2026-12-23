@@ -509,7 +509,8 @@ They run guest tcpdump with `-w`; pcaps stay below the guest home in `lab/pcap`.
 Root-owned PID records scope stop signals to recorded tcpdump processes.
 `lab pcaps` stops and flushes guest captures, then uses scp into
 `$(build_root)/lab-captures/manual`. Build output must be outside this repository;
-symlink destinations are rejected. Fetch before a suite resets the guest, or
+symlink destinations are rejected. It fails after the copy when an en0 capture had
+ended before it was stopped. Fetch before a suite resets the guest, or
 use `test smoke --keep`. The host never captures traffic.
 
 `just lab peer up` makes and drives the Linux peer with `limactl` directly; no

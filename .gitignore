@@ -24,6 +24,7 @@ Engine/build/
 Config/Local.xcconfig
 Config/Generated/
 Config/host-uuid.local
+/Tools/lint/private-prose-terms.local.txt
 
 # Python bytecode
 __pycache__/

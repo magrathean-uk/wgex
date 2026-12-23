@@ -122,6 +122,42 @@ case "$action" in
     [[ "$summary" =~ ^events=[0-9]+\;\ rawMessagesOmitted=1$ ]] || exit 1
     printf '%s\n' "$summary"
     ;;
+  outside-probe-start)
+    # The outside probe (verdict.py OUTSIDE_PROBE): datagrams to a documentation address and to the lab host's discard port, TTL 1,
+    # until the row collects it or SECONDS pass. Its log holds the time of each round and nothing else; a refused send is a round too.
+    seconds="${2:?seconds required}"
+    [[ "$seconds" =~ ^[1-9][0-9]{0,5}$ ]] || exit 1
+    if [[ -f "$stage/outside-probe.pid" ]]; then
+      read -r pid <"$stage/outside-probe.pid"
+      [[ "$pid" =~ ^[0-9]+$ ]] || exit 1
+      if kill -0 "$pid" 2>/dev/null && [[ "$(ps -ww -p "$pid" -o args=)" == *wgex-lab-outside-probe* ]]; then exit 1; fi
+    fi
+    # shellcheck disable=SC2016 # perl's own variables
+    nohup perl -MSocket -MTime::HiRes=time,sleep -e '
+      $| = 1;
+      my ($seconds, @hosts) = @ARGV;
+      socket(my $s, PF_INET, SOCK_DGRAM, 0) or die "socket\n";
+      setsockopt($s, 0, 4, pack("i", 1)) or die "ttl\n";   # IPPROTO_IP 0, IP_TTL 4 (Darwin)
+      my @to = map { pack_sockaddr_in(9, inet_aton($_)) } @hosts;
+      my $end = time + $seconds;
+      while (time < $end) { send($s, "wgex-lab-outside-probe", 0, $_) for @to; printf "%.2f\n", time; sleep 0.2 }' \
+      "$seconds" 203.0.113.9 192.168.64.1 >>"$stage/outside-probe.log" 2>/dev/null </dev/null &
+    pid=$!
+    printf '%s\n' "$pid" >"$stage/outside-probe.pid"
+    sleep 0.5
+    kill -0 "$pid"
+    ;;
+  outside-probe-collect)
+    read -r pid <"$stage/outside-probe.pid"
+    [[ "$pid" =~ ^[0-9]+$ ]] || exit 1
+    if kill -0 "$pid" 2>/dev/null; then
+      [[ "$(ps -ww -p "$pid" -o args=)" == *wgex-lab-outside-probe* ]] || exit 1
+      kill -TERM "$pid"
+    fi
+    rm -f "$stage/outside-probe.pid"
+    [[ -f "$stage/outside-probe.log" && ! -L "$stage/outside-probe.log" ]] || exit 1
+    cat "$stage/outside-probe.log"
+    ;;
   down) "$cli" down --json ;;
   kill-app | kill-no-app | term)
     pids="$(pgrep -x WGEXDaemon)"

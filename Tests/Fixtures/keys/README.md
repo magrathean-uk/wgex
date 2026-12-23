@@ -27,8 +27,12 @@ Rules:
   key-shaped strings only under `Tests/Fixtures/`, `Vendor/` and
   `Engine/go/vendor/`; the same values anywhere else in Swift, Go or YAML
   sources fail the lint (proved by `Tools/lint/run-selftests.sh`).
+- `Tools/lint/check-fixture-keys.py` refuses every key-shaped value under `Tests/Fixtures/` (also inside a ZIP) whose SHA-256
+  is not in `Tools/lint/fixture-keys.tsv`. Add a line there for a key that you made up; a file from a real setup needs its
+  keys replaced first.
 - `gitleaks` reports the committed `.conf` vectors (the `PrivateKey` lines); the
   repository-root `.gitleaks.toml` allows the path `Tests/Fixtures/` only, and
   the same strings anywhere else are still reported.
 - To rotate, delete the files and regenerate all of them together; the conf
-  vectors in `../conf/` embed these keys and must be regenerated with them.
+  vectors in `../conf/` embed these keys and must be regenerated with them, and
+  `Tools/lint/fixture-keys.tsv` needs the new digests.

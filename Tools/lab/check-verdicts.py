@@ -324,7 +324,14 @@ def update_errors(record, root=ROOT, product_unchanged=False):
     return errors
 
 
-def provenance_errors(record, guest_os, root=ROOT, since=None, after_tasks=(), product_unchanged=False):
+def acceptance_errors(record, row):
+    """What a live row's verdict must say about itself: the row it is for, and that it ran to its end and was accepted."""
+    errors = [] if record.get("row") == row else ["row differs from directory"]
+    return errors + [key + " must be true" for key in ("expectationsMet", "liveAcceptance", "rowCompleted") if record.get(key) is not True]
+
+
+def recorded_errors(record, guest_os, root=ROOT, product_unchanged=False):
+    """The provenance a verdict carries in itself: build, guest, hashes and source commit. Asks Git nothing."""
     errors = []
     if record.get("row") == UPDATE_ROW:
         errors.extend(update_errors(record, root, product_unchanged))
@@ -351,6 +358,13 @@ def provenance_errors(record, guest_os, root=ROOT, since=None, after_tasks=(), p
     source = record.get("sourceCommit")
     if not isinstance(source, str) or not COMMIT.fullmatch(source):
         errors.append("sourceCommit missing or invalid")
+    return errors
+
+
+def provenance_errors(record, guest_os, root=ROOT, since=None, after_tasks=(), product_unchanged=False):
+    errors = recorded_errors(record, guest_os, root, product_unchanged)
+    source = record.get("sourceCommit")
+    if not isinstance(source, str) or not COMMIT.fullmatch(source):
         return errors
     try:
         if not ancestor(source, "HEAD", root):
@@ -509,9 +523,9 @@ def main(argv=None):
                 record = json.loads((args.root / row / "verdict.json").read_text())
                 if not isinstance(record, dict):
                     raise ValueError("record must be an object")
-                if record.get("row") != row:
-                    errors.append("row differs from directory")
                 if args.rehearsal:
+                    if record.get("row") != row:
+                        errors.append("row differs from directory")
                     errors.extend(rehearsal_errors(record, input_hashes()))
                     try:
                         attempt = json.loads((args.root / row / ATTEMPT_FILE).read_text())
@@ -519,9 +533,7 @@ def main(argv=None):
                         attempt = None
                     errors.extend(attempt_errors(record, attempt, args.run_id))
                 else:
-                    for key in ("expectationsMet", "liveAcceptance", "rowCompleted"):
-                        if record.get(key) is not True:
-                            errors.append(key + " must be true")
+                    errors.extend(acceptance_errors(record, row))
                 if args.install and (not isinstance(record.get("installation"), dict) or record["installation"].get("installCompleted") is not True):
                     errors.append("installation.installCompleted must be true")
                 errors.extend(provenance_errors(record, args.guest_os, since=args.since,

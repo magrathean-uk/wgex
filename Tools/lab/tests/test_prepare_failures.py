@@ -47,6 +47,10 @@ class PrepareTests(unittest.TestCase):
                 if command[-1].endswith("verdict-actions.sh guest-load"):
                     self.assertLessEqual(int(env["WGEX_LAB_SSH_DEADLINE"]), LIVE.HARNESS.seconds("GUEST_SETTLE"))
                     continue
+                # A measured change of state reads the daemon's log tail under that tail's own short bound.
+                if command[-1].endswith("verdict-actions.sh diagnostics-tail"):
+                    self.assertEqual(int(env["WGEX_LAB_SSH_DEADLINE"]), LIVE.HARNESS.seconds("DIAGNOSTICS_TAIL"))
+                    continue
                 expected = str(600 if "verdict-actions.sh observe" in command[-1] else LIVE.HARNESS.seconds("READINESS_ATTEMPT")
                                if command[-1] == "true" else LIVE.HARNESS.seconds("SSH_COMMAND"))
                 self.assertEqual(env["WGEX_LAB_SSH_DEADLINE"], expected)

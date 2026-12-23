@@ -35,7 +35,7 @@ def main():
             sys.stderr.write(f"secret-shaped string: {relative} line(s) {','.join(lines)}\n")
             found = True
     if found:
-        sys.stderr.write("check-no-secrets-in-strings: FAIL (move test keys to Tests/Fixtures/keys)\n")
+        sys.stderr.write("check-no-secrets-in-strings: FAIL (move made-up test keys to Tests/Fixtures/keys and list them in Tools/lint/fixture-keys.tsv)\n")
         return 1
     print("check-no-secrets-in-strings: ok")
     return 0

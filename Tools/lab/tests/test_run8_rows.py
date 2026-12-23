@@ -273,6 +273,7 @@ class RebootLockdownTests(unittest.TestCase):
         self.assertEqual(sorted(c["name"] for c in result["checks"] if c["met"]),
                          sorted(["idleBlockedAfterBoot", "lockdownReachedDaemon", "neverUnprotectedAfterBoot",
                                  "noRestartLoop", "offlineEn0Capture", "oneReferenceAfterBoot", "postRestartTimelineConsistent",
+                                 "zeroOutsideFlowsWhileDenied", "outsideProbeControl", "en0CaptureCoversDeniedWindows",
                                  "zeroLANReceiptsAfterBoot", "zeroOffSubnetReceiptsAfterBoot", "zeroReceiptsBeforeFirstStatus"]))
         self.assertEqual(result["gaps"], [])
         self.assertEqual(result["states"][0]["role"], "unprotectedLead")

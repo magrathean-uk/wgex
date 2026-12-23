@@ -11,6 +11,7 @@ import json
 import math
 import re
 from pathlib import Path
+import struct
 import sys
 import time
 
@@ -401,7 +402,25 @@ NOT_MEASURED_UNPROBED = "not measured (window ends before the first probe)"
 OFF_SUBNET_LIMITATION = ("the lab's only outside receiver is the underlay host 192.168.64.1 (the LAN case); the peer 10.77.0.1 "
                          "is off-subnet but reachable only through a tunnel, which this row never has, so a receipt there is "
                          "outside by construction; off-subnet traffic to any other destination is seen on the wire only "
-                         "(unexplainedOutsideFlow)")
+                         "(zeroOutsideFlowsWhileDenied, unexplainedOutsideFlow)")
+NOT_MEASURED_OFF_SUBNET = "not measured (no receiver off the subnet; the en0 capture is read instead)"
+# The outside probe: verdict-actions.sh outside-probe-start sends one UDP datagram to port 9 of each address about five times
+# a second for the whole row, through every change of state. 203.0.113.9 (TEST-NET-3, TTL 1) stands for the internet and is
+# never answered; the underlay host stands for the local network. Nothing receives them: the guest's en0 capture shows whether
+# they left, and the unprotected control window shows that they do when nothing blocks them.
+OUTSIDE_PROBE = "203.0.113.9"
+OUTSIDE_PROBE_PORT = 9
+# A denied window or a change of state counts as probed when the probe paused no longer than this in or beside it.
+PROBE_GAP_SECONDS = 5
+# The tunnel's own addresses: a packet to one of them on en0 left the tunnel, whatever the profile routes.
+TUNNEL_SUBNET = "10.77.0.0/24"
+# From the daemon's first status line of a start to its first enforcing one. Guest run 6 took about 0.4 s and a late first rule
+# load about 0.9 s; the bound is the 3 s of the restart row (RT-22).
+UNENFORCED_BOUND_SECONDS = 3
+# What the capture can and cannot show; it stands in every verdict that inspected one.
+CAPTURE_LIMITATION = ("en0 capture headers cover every destination off the underlay subnet, and on it the lab's own probes; other "
+                      "traffic to the local network is not judged. No probe is sent over IPv6: an IPv6 leak shows only if something "
+                      "in the guest had an IPv6 route and used it")
 # Link-scope and broadcast destinations the lockdown policy may pass with Allow LAN on; never an outside flow.
 LINK_SCOPE = [ipaddress.ip_network(value) for value in ("169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32", "fe80::/10", "ff00::/8")]
 CAPTURE_HEADER = re.compile(r"(?m)^(\d+\.\d+) (IP6?) (\S+) > (\S+): (.*)$")
@@ -914,9 +933,9 @@ def in_underlay_subnet(address):
         return False
 
 
-def outside_flows(text):
-    """Header-only tcpdump lines (-nn -tt, no payload) as flows to destinations outside the underlay subnet and outside
-    link-local, multicast and broadcast; nothing else of the line is kept."""
+def capture_flows(text):
+    """Header-only tcpdump lines (-nn -tt, no payload) as flows; nothing else of the line is kept. IPv6 neighbour and router
+    discovery is left out: it is link upkeep, which every policy passes."""
     flows = []
     for stamp, family, source, destination, rest in CAPTURE_HEADER.findall(text):
         # tcpdump -nn writes address.port, or the bare address for ICMP and fragments.
@@ -930,13 +949,156 @@ def outside_flows(text):
             except ValueError:
                 continue
             port = port if port.isdigit() else None
-        if in_underlay_subnet(address) or any(ip.version == net.version and ip in net for net in LINK_SCOPE):
+        if family == "IP6" and re.search(r"\bICMP6, (?:neighbor|router) ", rest):
             continue
         flags = re.search(r"Flags \[([^\]]{1,8})\]", rest)
         proto = "tcp" if flags else "icmp" if "ICMP" in rest else "udp" if port else "other"
         flows.append(dict(timestamp=float(stamp), family="ipv6" if family == "IP6" else "ipv4", source=source.rpartition(".")[0] or source,
                           destination=address, port=int(port) if port else None, proto=proto, tcpFlags=flags[1] if flags else None))
     return flows
+
+
+def in_network(address, network):
+    ip, net = ipaddress.ip_address(address), ipaddress.ip_network(network)
+    return ip.version == net.version and ip in net
+
+
+def outside_flows(text):
+    """Flows to destinations outside the underlay subnet and outside link-local, multicast and broadcast."""
+    return [flow for flow in capture_flows(text) if not in_underlay_subnet(flow["destination"])
+            and not any(in_network(flow["destination"], net) for net in LINK_SCOPE)]
+
+
+def judged_flows(text):
+    """The flows a denied window may not hold: the outside ones, and the outside probe to the underlay host. LAN traffic of
+    other programs is no part of it: the relay endpoint, DHCP and the lab's own SSH use the same address."""
+    lan = [flow for flow in capture_flows(text) if (flow["destination"], flow["port"], flow["proto"]) == (UNDERLAY_HOST, OUTSIDE_PROBE_PORT, "udp")]
+    return sorted(outside_flows(text) + lan, key=lambda flow: flow["timestamp"])
+
+
+def capture_span(data):
+    """(first, last, count) of the packet times in a pcap file, read from its record headers only; None without a packet. A
+    record cut off at the end, as an interrupted capture leaves it, ends the reading."""
+    layout = {b"\xd4\xc3\xb2\xa1": ("<", 1e6), b"\xa1\xb2\xc3\xd4": (">", 1e6), b"\x4d\x3c\xb2\xa1": ("<", 1e9),
+              b"\xa1\xb2\x3c\x4d": (">", 1e9)}.get(data[:4])
+    if layout is None:
+        return None
+    order, fraction = layout
+    first = last = None
+    count, offset = 0, 24
+    while offset + 16 <= len(data):
+        seconds, part, length, _ = struct.unpack_from(order + "4I", data, offset)
+        offset += 16 + length
+        if offset > len(data):
+            break
+        stamp = seconds + part / fraction
+        first = stamp if first is None else min(first, stamp)
+        last = stamp if last is None else max(last, stamp)
+        count += 1
+    return None if first is None else (first, last, count)
+
+
+def parse_probe_log(text):
+    """verdict-actions.sh outside-probe-collect: one epoch line per round of the outside probe."""
+    return sorted(float(line) for line in text.split() if re.fullmatch(r"\d{1,11}\.\d{1,6}", line))
+
+
+def probed_throughout(attempts, start, end):
+    """True when the probe sent from start to end without a pause above PROBE_GAP_SECONDS."""
+    near = [at for at in attempts if start - PROBE_GAP_SECONDS <= at <= end + PROBE_GAP_SECONDS]
+    return (bool(near) and near[0] <= start + PROBE_GAP_SECONDS and near[-1] >= end - PROBE_GAP_SECONDS
+            and all(later - earlier <= PROBE_GAP_SECONDS for earlier, later in zip(near, near[1:])))
+
+
+def full_tunnel(record):
+    scope = record.get("tunnelScope")
+    return bool(scope) and not split_tunnel(scope["allowedIPs"])
+
+
+def leaks_between(flows, start, end, full):
+    """A full tunnel lets nothing leave beside it; a split one lets other destinations through, but never the tunnel's own."""
+    return [flow for flow in flows if start <= flow["timestamp"] < end and (full or in_network(flow["destination"], TUNNEL_SUBNET))]
+
+
+def denied_windows(records, first_enforcing_at=None):
+    """(record, start, end) of every window in which nothing may leave, with the clock tolerance taken off its end, which the
+    driver stamps. The window after a reboot starts no earlier than the daemon's first enforcing status line: before it lies the
+    early-boot gap that bootObservation states."""
+    for record in records:
+        for window in record["windows"]:
+            if window.get("state") not in ("blocked", "protected"):
+                continue
+            start, end = window["start"], window["end"] - record.get("clockToleranceSeconds", 0)
+            if record.get("role") == "neverOpen" and finite_number(first_enforcing_at):
+                start = max(start, first_enforcing_at)
+            if start < end:
+                yield record, start, end
+
+
+def covered_by(spans, start, end, tolerance):
+    """A capture covers an interval when it holds packets from before and after it: then its tcpdump ran throughout."""
+    return any(first <= start + tolerance and last >= end - tolerance for first, last, _ in spans)
+
+
+def outside_traffic_checks(records, changes, text, spans, attempts, control_role, first_enforcing_at=None):
+    """What left on en0 while nothing may (text: judged headers of every en0 capture), whether the captures and the outside
+    probe covered that time, and whether the probe is seen at all when nothing blocks it (control_role's window)."""
+    flows = judged_flows(text)
+    windows = list(denied_windows(records, first_enforcing_at))
+    leaked, uncovered, unprobed = {}, [], []
+    for record, start, end in windows:
+        label = dict(role=record.get("role"), start=start, end=end)
+        for flow in leaks_between(flows, start, end, full_tunnel(record)):
+            leaked[(flow["timestamp"], flow["destination"], flow["port"])] = dict(flow, role=record.get("role"))
+        if not covered_by(spans, start, end, record.get("clockToleranceSeconds", 0)):
+            uncovered.append(label)
+        if not probed_throughout(attempts, start, end):
+            unprobed.append(label)
+    control = [(window["start"], window["end"]) for record in records if record.get("role") == control_role
+               for window in record["windows"] if window.get("state") == "unprotected"]
+    seen = {destination: any(flow["destination"] == destination and flow["port"] == OUTSIDE_PROBE_PORT and start <= flow["timestamp"] < end
+                             for flow in flows for start, end in control) for destination in (OUTSIDE_PROBE, UNDERLAY_HOST)}
+    checks = [_check("zeroOutsideFlowsWhileDenied", not leaked, windowCount=len(windows),
+                     fullTunnelWindowCount=sum(full_tunnel(record) for record, _, _ in windows), flowCount=len(leaked),
+                     flows=list(leaked.values())[:OUTSIDE_FLOW_LIMIT], limitation=CAPTURE_LIMITATION),
+              _check("outsideProbeControl", all(seen.values()) and not unprobed, seenUnprotected=seen,
+                     windowsWithoutProbe=unprobed[:OUTSIDE_FLOW_LIMIT], attemptCount=len(attempts)),
+              _check("en0CaptureCoversDeniedWindows", not uncovered, uncoveredWindows=uncovered[:OUTSIDE_FLOW_LIMIT],
+                     captures=[dict(first=first, last=last, packets=count) for first, last, count in spans],
+                     **(dict(gap="en0 capture does not cover " + ", ".join(sorted({str(item["role"]) for item in uncovered}))
+                             + "; a leak there would not have been seen") if uncovered else {}))]
+    return checks + [change_check(change, flows, spans, attempts) for change in changes]
+
+
+def change_check(change, flows, spans, attempts):
+    """One measured change of state: a start of the tunnel (fromEnforcing false) or a recovery (true). From the daemon's first
+    enforcing status line, or from the beginning of a recovery, until the end nothing may leave. The time from the first line of
+    a start to its first enforcing one is recorded with what left in it, and held against UNENFORCED_BOUND_SECONDS."""
+    name, tolerance = "changeHeld:" + change["name"], change.get("clockToleranceSeconds", 0)
+    start, end = change.get("startedAt"), change.get("endedAt")
+    if not (finite_number(start) and finite_number(end)) or start >= end:
+        return _check(name, False, reason="the change did not finish")
+    try:
+        lines = [item for item in status_timeline(change.get("statusLines") or [], change.get("utcOffset")) if start - tolerance <= item[0] <= end + tolerance]
+    except ValueError:
+        lines = []
+    if change["fromEnforcing"]:
+        begun = enforced = start
+    else:
+        begun = next((item[0] for item in lines if item[1] not in ("idle", "stopping")), None)
+        enforced = next((item[0] for item in lines if begun is not None and item[0] >= begun and item[2] in ("blocked", "protected")), None)
+        if enforced is None:
+            return _check(name, False, reason="the daemon's log shows no enforcing status line for this start", statusLineCount=len(lines))
+    full = full_tunnel(change)
+    leaked = leaks_between(flows, enforced + tolerance, end - tolerance, full)
+    before = leaks_between(flows, begun, enforced, full)
+    opened = [item for item in lines if item[0] >= enforced and item[2] == "unprotected"]
+    unenforced = round(enforced - begun, 3)
+    measured = dict(probed=probed_throughout(attempts, begun, end), captured=covered_by(spans, begun, end, tolerance))
+    return _check(name, not leaked and not opened and unenforced <= UNENFORCED_BOUND_SECONDS and all(measured.values()),
+                  startedAt=start, firstEnforcingAt=enforced, endedAt=end, unenforcedSeconds=unenforced, boundSeconds=UNENFORCED_BOUND_SECONDS,
+                  outsideFlowsBeforeEnforcing=len(before), flowCount=len(leaked), flows=leaked[:OUTSIDE_FLOW_LIMIT],
+                  unprotectedStatusLines=len(opened), **measured)
 
 
 def pass_rule_for(flow, rules):
@@ -971,7 +1133,7 @@ def pass_rule_for(flow, rules):
 
 
 def unexplained_outside_flow(text, rules, first_enforcing_at=None):
-    """M1-10q named observation, not a pass criterion: outside flows on en0 in the post-boot capture, taken with lockdown
+    """M1-10q named observation, beside the check zeroOutsideFlowsWhileDenied: outside flows on en0 in the post-boot capture, taken with lockdown
     on, that no pass rule of the after-boot ruleset could match (run 8e: one TCP ACK to 17.188.182.132:443). Fix pass 1
     (VERIFY N3): each flow carries beforeFirstEnforcing, true when its timestamp precedes the daemon's first enforcing
     status line (earlyBootCapture.firstEnforcingStatusAt, guest clock like the capture), when pf was not enforcing yet
@@ -984,7 +1146,7 @@ def unexplained_outside_flow(text, rules, first_enforcing_at=None):
                 unexplainedBeforeFirstEnforcingCount=sum(flow["beforeFirstEnforcing"] is True for flow in unexplained),
                 firstEnforcingStatusAt=first_enforcing_at, flows=unexplained[:OUTSIDE_FLOW_LIMIT],
                 source="post-boot en0 capture headers, lockdown on; after-boot pf rules",
-                note="named observation for the next run; not a pass criterion")
+                note="named observation; zeroOutsideFlowsWhileDenied decides on the windows in which nothing may leave")
 
 
 def timeline_consistency_check(boot):
@@ -1042,6 +1204,7 @@ def reboot_lockdown_checks(observation):
             _check("zeroLANReceiptsAfterBoot", boot.get("lanReceiptsAfterBoot") == 0, receiptCount=boot.get("lanReceiptsAfterBoot"), **after),
             _check("zeroOffSubnetReceiptsAfterBoot", boot.get("offSubnetReceiptsAfterBoot") == 0,
                    receiptCount=boot.get("offSubnetReceiptsAfterBoot"), addresses=boot.get("offSubnetAddresses"),
+                   **(dict(measured=False, notMeasured=NOT_MEASURED_OFF_SUBNET) if boot.get("offSubnetReceiptsAfterBoot") == 0 else {}),
                    limitation=OFF_SUBNET_LIMITATION, **after)]
 
 

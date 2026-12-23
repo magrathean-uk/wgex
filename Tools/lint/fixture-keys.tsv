@@ -1,0 +1,38 @@
+# SHA-256 of every key-shaped value allowed under Tests/Fixtures, a tab, and where it comes from (check-fixture-keys.py).
+# Each one was made up for a test and protects nothing. Add a line only for a value that you generated yourself.
+b7b776d264418ef80bc6181e3a081667a2ef16c83b8b0db4d3f2b552cd3d6f7a	Tests/Fixtures/keys/client1.key
+652d7828045b130ee42a6cd2254091dc24e89eb41542cdb7ad4234da42beb0a8	Tests/Fixtures/keys/client1.pub
+dbaa8b69ae08220942fbbf0f01adb331f38a848881bfcacbe5c01c17573b36fd	Tests/Fixtures/keys/client2.key
+3a370ca0eedfa7b508c1970b10cf256da4022a2b43cc229dfb4915f0bc8f5b5e	Tests/Fixtures/keys/client2.pub
+709216877b89358cf1391524baad8cb2b61ff5f8f7e0ff2813503a8d04025181	Tests/Fixtures/keys/psk1.key
+ae98240c65b300895538dbd2834803fdc9f8bd0f658143d657c53e1963771ed4	Tests/Fixtures/keys/server.key
+1be8d8cc5885d5ff6dcfeff06fe47fa2921de172a0e12f47bc0a093e92f5c494	Tests/Fixtures/keys/server.pub
+19c52c8d5047d72d4636bd314bc114f87cc77e19630205bb6fe976bcc78d0530	Tests/Fixtures/roundtrip/make-corpus.py, private value of label commented
+63d2ce6826f138d423ce7eaed8dbf8ca8c2335e1a0e4e9d761bbd1d8c802ba61	Tests/Fixtures/roundtrip/make-corpus.py, private value of label legacy
+e1bb1b5d64fcbfd5d19614705984e3a24205f531665d2fd66b510eabc6270e95	Tests/Fixtures/roundtrip/make-corpus.py, private value of label long-accent
+e507ef9e479d2b7ee4a3873a33f25430f192da0e027eb603f2274262c1044a00	Tests/Fixtures/roundtrip/make-corpus.py, private value of label long-exact
+3b2a024512886c1e4e2e75022e7daf9342e01c23aa984ee0dbf882a104bbb01e	Tests/Fixtures/roundtrip/make-corpus.py, private value of label long-over
+40fa745e8591a1335dcae6df991dcbf78da6ba523baf9322f688674295d7859e	Tests/Fixtures/roundtrip/make-corpus.py, private value of label multi
+4c456fe12a25493c3365bedc10b941998c55bb1035a4a5e4171d790a24c31686	Tests/Fixtures/roundtrip/make-corpus.py, private value of label nopeer
+4778b3827b66bb786189eee51242bdf8aa6aa403a12c277195ed3eafffa9b735	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-commented
+f6b4801a8c7191243a495d149a318c74171265e632c17258061b089a842b839c	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-legacy
+d869d8fd5725be4ca6672e7ae76040653e7fd6f7a893fba3f0acdba8fb9f4df1	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-long-accent
+d8d79dfd2ac7e5cdf2e0cd470863dbe91cb5c722c61d69e4279eb7f0f0501061	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-long-exact
+a07e290dbe986e7cf813a10d781371630e72e46b4de6292679d047f2e828de65	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-long-over
+6d41961023abf061334470fb4fd4f6f4053a9c35c7d3de64b8c300167efdcaed	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-multi
+1bcc8a3f17d0ac46380571e273ab27a967eb11e657adaf37df5eee4565329b6e	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-shared
+a54c873635f1f591c7b0c18b0c449bba859278164de8ed0c3759e9faded524ef	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-zip-home
+70ed9a6ad0a28525ceebbd90c16d3a86bc84ec4cd537f45c12db13ac784e1710	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-zip-home2
+a61c5f6f51ebaf6a40fb1b1cffe0bb770fabcd6e9ac959e02b6e3537fc6866ae	Tests/Fixtures/roundtrip/make-corpus.py, private value of label psk-zip-office
+cbe3e9fad69e29c838f583048d8294465b0a5b7d15b95998a7fe0d9b16261686	Tests/Fixtures/roundtrip/make-corpus.py, private value of label retired
+41423f404fc199816115ba56151c70d3c0f6f43d09efc5078f0bf70e6b5550dc	Tests/Fixtures/roundtrip/make-corpus.py, private value of label shared
+93fa5c4f3e98f137eac47f40fef3bbb3354b0a393c1637033cdd8463cd65819f	Tests/Fixtures/roundtrip/make-corpus.py, private value of label zip-home
+885aff51fe77335fc36ad268d8b90a1ed5244eae2809eb46afde2bb96365b30b	Tests/Fixtures/roundtrip/make-corpus.py, private value of label zip-home2
+8a74cc99fad47d8574c5f449a9576cd97a37890b107dd33e2a7eed802fa34652	Tests/Fixtures/roundtrip/make-corpus.py, private value of label zip-office
+7082f75c89ef9d1ea971164f816f34cbe66ffeee7374400797545ed937a448dc	Tests/Fixtures/roundtrip/make-corpus.py, public key of label legacy
+d3183f1904e97ee5a241cf8e1b963683fedc3121e69735a5b027b6f348e785dd	Tests/Fixtures/roundtrip/make-corpus.py, public key of label peer-a
+94c910b5114ddc4ac9a847aae5b296600b724b271866115ed65e3e06ab98ed3a	Tests/Fixtures/roundtrip/make-corpus.py, public key of label peer-b
+ad34731162085c0e580d3bb23f57d18317bdeca65b7a97362c0c002e813d7c0f	Tests/Fixtures/roundtrip/make-corpus.py, public key of label peer-c
+bbefe387423e9cd305148068570b9d96cd16d6923a49e02939008805c0002a95	Tests/Fixtures/roundtrip/make-corpus.py, public key of label peer-d
+d37ed56aaa15ca29775b61435ecc50ec7372b5664c5eaf4b67ccad5ec52c9e15	Tests/Fixtures/roundtrip/make-corpus.py, public key of label peer-old
+eb2f37b627813b47db03f2801e5d0530910f58bd45c809c056869ba802ba4f37	Tests/Fixtures/pairing/v1/README.md, ephemeral value of the recorded v1 QR session, discarded
