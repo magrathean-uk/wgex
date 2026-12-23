@@ -62,7 +62,7 @@ public final nonisolated class WGEXiOSSmokeTests: XCTestCase {
 
         flow.showList()
         XCTAssertEqual(flow.rows.count, 1, "the pasted tunnel is listed")
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         flow.setOpenTunnel(on: true)
         XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 20), "the page shows the tunnel as active")
         flow.setOpenTunnel(on: false)
