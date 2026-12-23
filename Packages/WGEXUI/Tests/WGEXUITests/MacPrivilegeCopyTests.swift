@@ -8,7 +8,7 @@ import WGEXUI
 
     private struct MacPrivilegeCopyTests {
         @Test(arguments: [
-            (TunnelError.revisionConflict, "Another copy of WGEX changed this tunnel; reload and try again"),
+            (TunnelError.revisionConflict, "Another copy of WGEX changed this tunnel."),
             (.busy, "The service is busy; try again in a moment"),
         ])
         func `conflict and busy retain actionable copy across error adapters`(_ error: TunnelError, expected: String) {

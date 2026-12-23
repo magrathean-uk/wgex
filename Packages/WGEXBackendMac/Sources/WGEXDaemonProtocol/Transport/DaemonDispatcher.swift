@@ -147,7 +147,7 @@ public actor DaemonDispatcher: XPCDaemonTransport {
         }
         guard let build = connection.clientBuild else { throw DaemonError.handshakeRequired }
         try validateSecretMethod(envelope.body, secrets: secrets)
-        try await gateRecovery(envelope.body, uid: connection.peer.uid)
+        try await gateRecovery(envelope.body, uid: connection.peer.uid, namesTrial: envelope.onlyCutoverTrial != nil)
         try await holdForFirstPublication(envelope.body)
         let sent = envelope.body.kind
         guard try await routeStopCurrent(&envelope, callerUID: connection.peer.uid) else { return .ok }

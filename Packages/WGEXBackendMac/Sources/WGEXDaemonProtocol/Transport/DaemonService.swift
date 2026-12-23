@@ -23,8 +23,8 @@ public struct DaemonRequestContext: Sendable {
     /// the service refuses the request with ``DaemonError/cutoverArmed(deadline:trial:)`` while a trial is armed. False (the
     /// CLI, older clients) is unconditional.
     public var unlessCutoverArmed = false
-    /// M04-T37 fix round 1: the trial an `abortCutover` names (``Envelope/onlyCutoverTrial``), attached by the dispatcher;
-    /// nil aborts whatever trial there is.
+    /// M04-T37 fix round 1: the trial an `abortCutover`, `confirmCutover` or self-test names (``Envelope/onlyCutoverTrial``),
+    /// attached by the dispatcher; nil means whatever trial there is.
     public var onlyCutoverTrial: UUID?
 
     public init(

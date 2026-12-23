@@ -26,6 +26,9 @@ public enum FirstConnectOutcome: Sendable, Equatable {
     case confirmed(SelfTestResult)
     /// A step failed. The daemon rolled the trial back (`SelfTestResult.disconnected`), removing the trial's own blocks.
     case failed(SelfTestResult)
+    /// The daemon armed no trial (Lockdown is on, a tunnel of this Mac starts before login, or something else holds trials
+    /// off), so nothing was tested. The tunnel was started the ordinary way instead.
+    case notArmed
 }
 
 public extension DaemonClient {
@@ -39,9 +42,17 @@ public extension DaemonClient {
     /// ended by id. An error before the verdict ends the trial by id and is rethrown. A pass is only reported once the confirm
     /// succeeds: a confirm refused as busy (a reassert at that moment) is retried for a short, bounded time while this trial is
     /// still armed; any other outcome ends the trial by id and throws, which the app shows as "could not run".
+    ///
+    /// A daemon that arms no trial answers busy before it starts anything. The caller has stopped the tunnel for the trial by
+    /// then, so it is started the ordinary way: a test that cannot run never costs the person the connection.
     func firstConnectWithSelfTest(_ profileID: UUID, deadlineSeconds: Int = 120) async throws -> FirstConnectOutcome {
         let budget = min(max(deadlineSeconds, 10), 300)
-        let generation = try await startCutover(profileID, confirmWithin: budget + 60)
+        let generation: Generation
+        do { generation = try await startCutover(profileID, confirmWithin: budget + 60) }
+        catch DaemonError.busy {
+            try await start(profileID, transport: nil)
+            return .notArmed
+        }
         // Another client's trial (or none) can be armed instead: only a status showing this start's tunnel names ours.
         guard case let .status(status) = try await request(.status), case .armed = status.cutover,
               status.phase.generation == generation, let trial = status.cutoverTrialID
@@ -49,11 +60,11 @@ public extension DaemonClient {
         let result: SelfTestResult
         do { result = try await runSelfTest(trial: trial, generation: generation, deadlineSeconds: budget) }
         catch {
-            try? await endCutoverTrial(trial)
+            await endTestedTrial(trial)
             throw error
         }
         guard result.passed else {
-            if !result.disconnected { try? await endCutoverTrial(trial) }
+            if !result.disconnected { await endTestedTrial(trial) }
             return .failed(result)
         }
         try await confirmPassedTrial(trial)
@@ -65,19 +76,38 @@ public extension DaemonClient {
         let clock = ContinuousClock()
         let giveUp = clock.now.advanced(by: confirmRetryWindow)
         while true {
-            do { return try await confirmCutover() }
+            do { return try await confirmCutover(only: trial) }
             catch {
                 guard (error as? DaemonError) == .busy, clock.now < giveUp, await trialIsArmed(trial) else {
-                    try? await endCutoverTrial(trial)
+                    await endTestedTrial(trial)
                     throw error
                 }
             }
             do { try await Task.sleep(for: confirmRetryPause) }
             catch {
-                try? await endCutoverTrial(trial)
+                await endTestedTrial(trial)
                 throw error
             }
         }
+    }
+
+    /// Ends `trial` by id in a task of its own: Cancel Test cancels the task the flow runs in, and a request from a cancelled
+    /// task is dropped before it is sent.
+    private func endTestedTrial(_ trial: UUID) async {
+        _ = await Task { try? await self.endCutoverTrial(trial) }.value
+    }
+
+    /// Cancel Test: ends what the first-connection test of `profileID` has going, bound to it. The armed trial goes by its id
+    /// (the daemon rolls it back and disconnects). When no trial is armed, or the one just read was confirmed meanwhile and
+    /// the abort is refused, the tunnel itself is stopped by name, which also withdraws a start the daemon has received and
+    /// not carried out yet. Another tunnel's trial is left alone. Call it from a task that is not cancelled.
+    func endFirstConnect(_ profileID: UUID) async {
+        if case let .status(status)? = try? await request(.status), case .armed = status.cutover, let trial = status.cutoverTrialID,
+           status.activeProfileID == nil || status.activeProfileID == profileID
+        {
+            do { return try await endCutoverTrial(trial) } catch { labLog("cancelled trial not ended by id") }
+        }
+        _ = try? await request(.stop(profileID: profileID, reason: .userRequested))
     }
 
     /// Shortens the retry of a busy confirm; tests only.

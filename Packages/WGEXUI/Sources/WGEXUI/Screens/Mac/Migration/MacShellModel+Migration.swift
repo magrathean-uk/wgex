@@ -228,6 +228,8 @@
             preferences.migration.killSwitchNotApplied = false
             preferences.migration.killSwitchOffered = true
             migration.selfTestFailure = nil
+            migration.selfTestEndedAt = nil
+            migration.testRefused = []
             migration.applyAttempted = []
             let reminded = preferences.migration.onDemandReminder
             preferences.migration.onDemandReminder += preferences.migration.setupOnDemandNames.filter { !reminded.contains($0) }
@@ -248,14 +250,15 @@
         /// What the migration owes next. Only while nothing else is changing the tunnel (a connect in flight, a restart), so a
         /// kill-switch save never restarts a tunnel that is still starting. `editorOpenOn` is the tunnel an open editor is on.
         ///
-        /// - A first connection is a migrated tunnel that is active and still in `firstConnectIDs`.
+        /// - A first connection is a migrated tunnel that is active and still in `firstConnectIDs`, on a connection that began
+        ///   after the last test that did not pass.
         /// - The kill switch goes only to a migrated tunnel whose own first connection has been handled and passed; never to a
         ///   tunnel that has not connected, and never to one the migration did not import.
         func migrationWork(editorOpenOn: UUID? = nil) -> MigrationWork? {
             let record = preferences.migration
             guard !migration.workInProgress, !busy, pendingAction == nil, !connectionRequestInFlight else { return nil }
-            if migration.selfTestFailure == nil, case .active = status.phase, let id = activeProfileID,
-               record.firstConnectIDs.contains(id), firstConnectProven(id) { return .firstConnect(id) }
+            if case .active = status.phase, let id = activeProfileID, record.firstConnectIDs.contains(id), connectedSinceTest,
+               firstConnectProven(id) { return .firstConnect(id) }
             let next = record.killSwitchPending.first { id in
                 !record.firstConnectIDs.contains(id) && id != editorOpenOn && !migration.applyAttempted.contains(id)
             }
@@ -278,9 +281,24 @@
             return handshake > start
         }
 
-        /// While no real self-test exists (`.notRun`), the tunnel's own handshake stands in for it.
+        /// The connection that is up began after the last test that did not pass (or none has failed).
+        private var connectedSinceTest: Bool {
+            guard let ended = migration.selfTestEndedAt else { return true }
+            return connectionStartedAt.map { $0 > ended } ?? false
+        }
+
+        /// Whether the real self-test runs on `id`'s first connection. Not for a tunnel that did not come from the migration: it
+        /// has no WireGuard to go back to. Not when the service would refuse the trial either: it arms none while Lockdown is
+        /// on or while a tunnel starts before login, and finding that out by asking would cost the running connection.
+        private func testsFirstConnect(_ id: UUID) -> Bool {
+            guard migration.selfTest.performsTest, !preferences.migration.plainFirstConnectIDs.contains(id) else { return false }
+            return !migration.testRefused.contains(id) && !preferences.global.lockdown
+                && !profiles.contains { $0.macOptions.startBeforeLogin }
+        }
+
+        /// Where no real self-test runs, the tunnel's own handshake stands in for it.
         private func firstConnectProven(_ id: UUID) -> Bool {
-            (migration.selfTest.performsTest && !preferences.migration.plainFirstConnectIDs.contains(id)) || handshakeSinceStart(id)
+            testsFirstConnect(id) || handshakeSinceStart(id)
         }
 
         /// The tunnel that just came up, while its first connection after migration is still to be handled.
@@ -308,25 +326,25 @@
             guard preferences.migration.firstConnectIDs.contains(id), !migration.workInProgress else { return }
             migration.workInProgress = true
             defer { migration.workInProgress = false }
-            // A tunnel that did not come from the migration has no WireGuard to go back to: no self-test, just its own handshake.
+            // What an earlier test said is about a connection that is gone.
+            migration.selfTestFailure = nil
             let plain = preferences.migration.plainFirstConnectIDs.contains(id)
-            if !plain, migration.selfTest.performsTest {
+            var outcome = FirstConnectSelfTestOutcome.notRun
+            if testsFirstConnect(id) {
                 migration.firstConnect = FirstConnectProgress(profileID: id, startedAt: Date())
-            }
-            let outcome: FirstConnectSelfTestOutcome
-            if plain {
-                outcome = .notRun
-            } else {
                 // A task of its own, so Cancel Test can cancel exactly this run.
                 let test = migration.selfTest
                 let task = Task { await test.run(profileID: id) }
                 migration.firstConnectTask = task
                 outcome = await task.value
                 migration.firstConnectTask = nil
+                migration.firstConnect = nil
+                // The service armed no trial for it: not asked again in this run, its handshake counts instead.
+                if outcome == .notRun { migration.testRefused.insert(id) }
             }
-            migration.firstConnect = nil
             if let notice = Self.verdictNotice(outcome, fromWireGuard: !migration.wireGuardAbsent) {
                 migration.selfTestFailure = notice
+                migration.selfTestEndedAt = Date()
                 return
             }
             // The test can take minutes: the connection must still be this one, settled and (without a real test) proven.

@@ -104,6 +104,8 @@ private struct SelfTestClientTests {
         #expect(test.onlyCutoverTrial == trial && test.expectedGeneration == started && test.body == .runSelfTest(deadlineSeconds: 90))
         // The trial's window covers the test plus a minute to confirm.
         #expect(envelopes.contains { if case .startCutover(_, 150, _) = $0.body { true } else { false } })
+        // The confirm names the trial that was tested, so another one armed meanwhile is never confirmed.
+        #expect(envelopes.last { $0.body.kind == .confirmCutover }?.onlyCutoverTrial == trial)
         #expect(!envelopes.contains { $0.body.kind == .abortCutover })
         await client.disconnect()
     }
@@ -214,5 +216,94 @@ private struct SelfTestClientTests {
         #expect(abort.onlyCutoverTrial == trial)
         #expect(!envelopes.contains { $0.body.kind == .confirmCutover })
         await client.disconnect()
+    }
+
+    // MARK: - A trial the daemon does not arm
+
+    @Test
+    func `a trial the daemon refuses to arm tests nothing and starts the tunnel the ordinary way`() async throws {
+        let (transport, client) = await flow(result)
+        await transport.override(.error(.busy), for: .startCutover)
+        await transport.override(.started(started), for: .startIntent)
+        let id = UUID()
+        #expect(try await client.firstConnectWithSelfTest(id) == .notArmed)
+        let envelopes = try await sent(transport)
+        #expect(envelopes.last?.body == .startIntent(profileID: id, transport: nil, hasSecrets: false))
+        let kinds = envelopes.map(\.body.kind)
+        #expect(!kinds.contains(.runSelfTest) && !kinds.contains(.confirmCutover) && !kinds.contains(.abortCutover))
+        await client.disconnect()
+    }
+
+    // MARK: - Cancel Test
+
+    @Test
+    func `a cancelled flow still ends its own trial, though a cancelled task sends nothing`() async throws {
+        let (recording, _) = await flow(result)
+        let transport = CancellableTransport(recording)
+        let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
+        let running = Task { try await client.firstConnectWithSelfTest(UUID()) }
+        while await !transport.testing { await Task.yield() }
+        running.cancel()
+        await #expect(throws: CancellationError.self) { try await running.value }
+        let abort = try #require(try await sent(recording).last { $0.body.kind == .abortCutover })
+        #expect(abort.onlyCutoverTrial == trial)
+        await client.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func `ending a cancelled test stops the tunnel when its trial was confirmed meanwhile or is not armed yet`(_ armed: Bool) async throws {
+        let (transport, client) = await flow(result)
+        await transport.override(.ok, for: .stop)
+        await transport.override(.error(.cutoverTrialChanged), for: .abortCutover)
+        if !armed { await transport.override(.status(.idle), for: .status) }
+        let id = UUID()
+        await client.endFirstConnect(id)
+        let envelopes = try await sent(transport)
+        #expect(envelopes.last?.body == .stop(profileID: id, reason: .userRequested))
+        #expect(envelopes.filter { $0.body.kind == .abortCutover }.map(\.onlyCutoverTrial) == (armed ? [trial] : []))
+        await client.disconnect()
+    }
+
+    @Test
+    func `ending a cancelled test ends its armed trial by id and leaves another tunnel's trial alone`() async throws {
+        let (transport, client) = await flow(result)
+        await transport.override(.ok, for: .stop)
+        await client.endFirstConnect(UUID())
+        #expect(try await sent(transport).last?.onlyCutoverTrial == trial)
+        #expect(try await !sent(transport).contains { $0.body.kind == .stop })
+        var other = armedStatus()
+        other.activeProfileID = UUID()
+        await transport.override(.status(other), for: .status)
+        await client.endFirstConnect(UUID())
+        #expect(try await sent(transport).filter { $0.body.kind == .abortCutover }.count == 1)
+        await client.disconnect()
+    }
+}
+
+/// Sends nothing for a cancelled task, as the XPC transport does, and holds the self-test until its task is cancelled.
+private actor CancellableTransport: XPCTransport {
+    private let base: RecordingClientTransport
+    private(set) var testing = false
+
+    init(_ base: RecordingClientTransport) {
+        self.base = base
+    }
+
+    func connect(callbacks: XPCClientCallbacks) async throws {
+        try await base.connect(callbacks: callbacks)
+    }
+
+    func send(_ envelope: Data, secrets: Data?) async throws -> Data {
+        try Task.checkCancellation()
+        let reply = try await base.send(envelope, secrets: secrets)
+        if try Envelope.decode(envelope).body.kind == .runSelfTest {
+            testing = true
+            try await Task.sleep(for: .seconds(50))
+        }
+        return reply
+    }
+
+    func invalidate() async {
+        await base.invalidate()
     }
 }

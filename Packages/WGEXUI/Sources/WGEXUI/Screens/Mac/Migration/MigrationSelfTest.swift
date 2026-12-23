@@ -19,7 +19,8 @@
         /// The service refused to start the tunnel because another VPN (or the official WireGuard app) is connected: routes that
         /// are not WGEX's are in the way. Nothing was changed, and the test never ran.
         case anotherVPNActive
-        /// No test is available in this build. The flow carries on as if it passed.
+        /// No test ran: none is available in this build, or the service would not arm the trial it needs and the tunnel was
+        /// connected the ordinary way. The tunnel's own handshake stands in for the test.
         case notRun
     }
 

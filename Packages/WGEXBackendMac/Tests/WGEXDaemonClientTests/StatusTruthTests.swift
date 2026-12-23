@@ -138,6 +138,34 @@ private struct StatusTruthTests {
         #expect(clock.delays == [.seconds(1)])
         await client.disconnect()
     }
+
+    @Test(arguments: [true, false])
+    func `with nothing on screen only an armed rule that needs the Wi-Fi name brings the app back`(_ needsName: Bool) async throws {
+        let clock = AdvancingClock()
+        let transport = ScriptedStatusTransport(measuredAtContinuous: 0)
+        let client = DaemonClient(
+            transport: transport, clientVersion: "1", clientBuild: 10, clock: clock.clock, jitter: { 1 }, surfaceVisible: false,
+        )
+        _ = try await client.connect()
+        var status = TunnelStatus.idle
+        status.sequence = 2; status.measuredAt = Date(); status.measuredAtContinuous = 0
+        status.onDemand = OnDemandStatus(armedProfileID: UUID(), network: .wifi, ssid: needsName ? .settling : .notRequired)
+        await transport.emit(.status(status))
+        while await client.sequenceFloor < 2 {
+            await Task.yield()
+        }
+        await transport.dropNextStatus()
+        await #expect(throws: DaemonError.disconnected) { try await client.refreshStatus() }
+        for _ in 0 ..< 1000 {
+            if await transport.requests.filter({ $0.kind == .hello }).count == 2 {
+                break
+            }
+            await Task.yield()
+        }
+        #expect(await transport.requests.filter { $0.kind == .hello }.count == (needsName ? 2 : 1))
+        #expect(clock.delays == (needsName ? [.seconds(1)] : []))
+        await client.disconnect()
+    }
 }
 
 /// Scriptable in-memory transport; never opens a Mach service or accesses secrets.

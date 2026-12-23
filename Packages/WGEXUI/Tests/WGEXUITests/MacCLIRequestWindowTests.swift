@@ -25,7 +25,7 @@
             rig.app.importing = false
             let spool = CLIAppSpool(directory: rig.root.appendingPathComponent("spool"))
             let server = MacCLIRequestServer(model: rig.app, spool: spool)
-            server.confirm = { _ in true }
+            server.confirm = { _, _ in .approved }
             server.present = {}
             server.pollInterval = .milliseconds(10)
             server.windowWait = .milliseconds(200)

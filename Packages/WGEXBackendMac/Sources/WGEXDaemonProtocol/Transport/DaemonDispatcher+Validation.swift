@@ -39,10 +39,13 @@ package extension DaemonDispatcher {
         TimeInterval(duration.components.seconds) + TimeInterval(duration.components.attoseconds) / 1e18
     }
 
-    /// Requests that end the user's intent to be connected. A start held while one arrives must not run after it.
-    static func endsIntent(_ request: Request) -> Bool {
+    /// Requests that end the user's intent to be connected. A start held while one arrives must not run after it. An abort
+    /// that names no trial (`wgex cutover abort`) is one: the trial it means can be the start still held here. An abort that
+    /// names a trial is only about that one, which is already armed.
+    static func endsIntent(_ request: Request, namesTrial: Bool = false) -> Bool {
         switch request {
         case .stop, .stopCurrent, .disarmOnDemand, .uninstall: true
+        case .abortCutover: !namesTrial
         default: false
         }
     }
@@ -50,10 +53,10 @@ package extension DaemonDispatcher {
     /// While recovering (or before the first publication) a start holds, then every request is checked as before. One deadline
     /// is fixed when the request arrives: the client's budget minus `startMargin`. The fence wait and the recovery wait (at
     /// most `recoveryWait`) share it, so the start still has its margin when it runs and the client gets a reply in time. A
-    /// start that wakes to a stop, cancel, disarm or uninstall that arrived after it is refused with `recovering` and never
+    /// start that wakes to a stop, cancel, abort, disarm or uninstall that arrived after it is refused with `recovering` and never
     /// reaches the service: it would otherwise run after the user's later intent, because its admission is taken then.
-    func gateRecovery(_ request: Request, uid: uid_t) async throws {
-        if Self.endsIntent(request) { hold.stopEpochs[uid, default: 0] += 1 }
+    func gateRecovery(_ request: Request, uid: uid_t, namesTrial: Bool = false) async throws {
+        if Self.endsIntent(request, namesTrial: namesTrial) { hold.stopEpochs[uid, default: 0] += 1 }
         if Self.waitsForRecovery(request) {
             let epoch = hold.stopEpochs[uid, default: 0]
             let deadline = clock.now() + Self.seconds(RequestDeadline.duration(for: request) - Self.startMargin)

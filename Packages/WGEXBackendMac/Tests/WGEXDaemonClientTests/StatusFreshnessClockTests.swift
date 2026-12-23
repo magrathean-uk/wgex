@@ -9,36 +9,53 @@ import WGEXDaemonProtocol
 /// Issue #12: an expired protection claim is only renewed by a new verification, never by a heartbeat, a late reply or a
 /// disconnect. Every check runs on injected time; nothing here sleeps.
 private final class ManualTime: Sendable {
-    private let state = Mutex<(now: TimeInterval, waiters: [CheckedContinuation<Void, any Error>])>((100, []))
+    private struct Waiter {
+        let continuation: CheckedContinuation<Void, any Error>
+        let wait: Duration
+    }
+
+    private struct State {
+        var now: TimeInterval = 100
+        var waiters: [UUID: Waiter] = [:]
+    }
+
+    private let state = Mutex(State())
     var now: TimeInterval { state.withLock { $0.now } }
     func set(_ value: TimeInterval) { state.withLock { $0.now = value } }
     var clock: XPCClock {
         XPCClock(now: { self.now }, sleep: { _ in })
     }
 
-    /// The staleness pacing: parks until `tick()`.
+    /// The staleness pacing: parks until `tick()`. A cancelled wait releases itself and no other.
     var park: @Sendable (Duration) async throws -> Void {
-        { _ in
+        { duration in
+            let id = UUID()
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    if Task.isCancelled { continuation.resume(throwing: CancellationError()); return }
-                    self.state.withLock { $0.waiters.append(continuation) }
+                    self.state.withLock { $0.waiters[id] = Waiter(continuation: continuation, wait: duration) }
+                    if Task.isCancelled { self.cancel(id) }
                 }
-            } onCancel: {
-                // Release every parked waiter with a cancellation so a cancelled staleness task does not stay parked.
-                let released = self.state.withLock { state in defer { state.waiters = [] }; return state.waiters }
-                for waiter in released { waiter.resume(throwing: CancellationError()) }
-            }
+            } onCancel: { self.cancel(id) }
         }
     }
 
-    /// Releases every parked one-second staleness sleep once.
+    private func cancel(_ id: UUID) {
+        state.withLock { $0.waiters.removeValue(forKey: id) }?.continuation.resume(throwing: CancellationError())
+    }
+
+    /// Releases every parked staleness wait once.
     func tick() {
-        let released = state.withLock { state in defer { state.waiters = [] }; return state.waiters }
-        for waiter in released { waiter.resume() }
+        let released = state.withLock { state in defer { state.waiters = [:] }; return Array(state.waiters.values) }
+        for waiter in released { waiter.continuation.resume() }
     }
 
     var sleeping: Int { state.withLock { $0.waiters.count } }
+
+    /// Exactly one wait is parked, and it is `seconds` long but for the client's own small margin.
+    func waits(_ seconds: Double) -> Bool {
+        let waits = state.withLock { $0.waiters.values.map(\.wait) }
+        return waits.count == 1 && waits.allSatisfy { $0 > .seconds(seconds - 0.05) && $0 < .seconds(seconds + 0.05) }
+    }
 }
 
 private func claim(sequence: UInt64, measured: TimeInterval, verified: TimeInterval) -> TunnelStatus {
@@ -70,8 +87,8 @@ private struct StatusFreshnessClockTests {
         #expect(try #require(await next(client) { $0.protection == .protected }).protection == .protected)
 
         // 25 s later: no event arrived, only the clock moved. The tick must age the claim out.
+        while !time.waits(15) { await Task.yield() }
         time.set(125)
-        while time.sleeping == 0 { await Task.yield() }
         time.tick()
         let expired = try #require(await next(client) { $0.protection == .unknown })
         #expect(expired.phase == .active(.init(rawValue: 33)))
@@ -90,6 +107,31 @@ private struct StatusFreshnessClockTests {
         await transport.emit(.status(claim(sequence: 4, measured: 127, verified: 127)))
         let renewed = try #require(await next(client) { $0.protection == .protected })
         #expect(!renewed.verificationExpired)
+        await client.disconnect()
+    }
+
+    /// The app must not wake while a status is good: it waits once, until the moment that status expires, and again for each
+    /// new one. Nothing is left to wait for once it has expired.
+    @Test
+    func `the client waits until the last status expires instead of looking every second`() async throws {
+        let time = ManualTime()
+        let transport = ScriptedStatusTransport(measuredAtContinuous: 100)
+        let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, clock: time.clock)
+        await client.useStalenessSleep(time.park)
+        _ = try await client.connect()
+        while !time.waits(15) { await Task.yield() } // a report counts for 15 s
+
+        // The verification of this claim is 10 s old, so it runs out after 10 s more, before the report does.
+        time.set(110)
+        await transport.emit(.status(claim(sequence: 2, measured: 110, verified: 100)))
+        while !time.waits(10) { await Task.yield() }
+
+        // After the last limit has passed the task ends; nothing waits until a status arrives.
+        time.set(140)
+        time.tick()
+        _ = try #require(await next(client) { $0.protection == .unknown })
+        for _ in 0 ..< 200 { await Task.yield() }
+        #expect(time.sleeping == 0)
         await client.disconnect()
     }
 

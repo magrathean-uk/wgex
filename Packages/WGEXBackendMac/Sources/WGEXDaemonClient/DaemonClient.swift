@@ -15,6 +15,11 @@ public actor DaemonClient: TunnelBackend {
     package var preparingOlderService = false
     package let version: String
     private let build: Int
+    /// Version sent in the handshake; `wgex doctor` prints it.
+    public nonisolated var clientVersion: String {
+        version
+    }
+
     /// Build participating in update negotiation.
     public var clientBuild: Int {
         build
@@ -46,7 +51,7 @@ public actor DaemonClient: TunnelBackend {
     package var unregisterLease: UnregisterLease?
     package var surfaceVisible = true
     package var stalenessTask: Task<Void, Never>?
-    /// One-second pacing of the staleness evaluation; tests replace it so the evaluation runs on injected time.
+    /// The wait until the last status expires; tests replace it so the evaluation runs on injected time.
     package var stalenessSleep: @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }
     /// How long, and how often, `firstConnectWithSelfTest` retries a confirm the daemon refused as busy (a reassert at the
     /// moment of the pass); tests shorten both.

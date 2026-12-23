@@ -197,7 +197,7 @@ private struct StatusTelemetryCLITests {
         let name = refusal == .secureInstallRequired ? "secureInstallRequired" : "secretsUnavailable"
         let code: Int32 = refusal == .secureInstallRequired ? 4 : 3
         #expect(await cli.run(["boot-intent", id.uuidString, "on"]) == CLIResult(
-            exitCode: code, output: "\(name): \(Self.appRefusal)\n",
+            exitCode: code, output: "\(name): \(Self.appRefusal)\n", isError: true,
         ))
         let json = await cli.run(["boot-intent", id.uuidString, "on", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])

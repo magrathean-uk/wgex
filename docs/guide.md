@@ -301,6 +301,8 @@ A step can be skipped, for example **Skipped: this tunnel has no DNS server** or
 
 A quiet tunnel starts its handshake only when it has something to send, so the test sends one small packet through it.
 
+On the Mac the test does not run while Lockdown is on or while a tunnel starts before login. The tunnel then simply stays connected, and its first handshake counts instead.
+
 If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app if you use it. On a Mac without the WireGuard app, WGEX tells you what to check on the server instead. On iPhone and iPad, **What to Check** lists what usually stops a server from answering, with **Edit** and **Try Again**.
 
 ## Protection

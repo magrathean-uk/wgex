@@ -231,7 +231,7 @@ extension TunnelController: DaemonService {
                 profileID: id, connectionUID: context.peer.uid, confirmWithin: seconds,
                 secrets: bundle, expectedGeneration: context.expectedGeneration, appSecrets: context.appSecrets,
             ))
-        case .confirmCutover: try await confirmCutover(connectionUID: context.peer.uid)
+        case .confirmCutover: try await confirmCutover(connectionUID: context.peer.uid, onlyTrial: context.onlyCutoverTrial)
         case .abortCutover: try await abortCutover(connectionUID: context.peer.uid, onlyTrial: context.onlyCutoverTrial)
         default: throw DaemonError.malformedMessage
         }

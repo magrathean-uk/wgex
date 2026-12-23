@@ -67,11 +67,12 @@ private struct CLITests {
         let ids = BuildIdentifiers(base: "com.example.fixture.dev", team: "TESTTEAM00")
         let cli = WGEXCLICore(client: client, service: CLIServiceState(), identifiers: ids, plistExists: { true })
         let expected = "app: com.example.fixture.dev\ncli: com.example.fixture.dev.cli\ndaemon: com.example.fixture.dev.daemon\n"
+            + "version: 1.0 (build 10)\nserviceVersion: 1.0 (build 10)\n"
             + "daemonReachable: true\nserviceState: requiresApproval\nsecureInstall: verified\n"
         #expect(await cli.run(["doctor"]) == CLIResult(exitCode: 0, output: expected))
-        let json = "{\"app\":\"com.example.fixture.dev\",\"cli\":\"com.example.fixture.dev.cli\","
-            + "\"daemon\":\"com.example.fixture.dev.daemon\",\"daemonReachable\":true,"
-            + "\"secureInstall\":\"verified\",\"serviceState\":\"requiresApproval\"}\n"
+        let json = "{\"app\":\"com.example.fixture.dev\",\"build\":10,\"cli\":\"com.example.fixture.dev.cli\","
+            + "\"daemon\":\"com.example.fixture.dev.daemon\",\"daemonBuild\":10,\"daemonReachable\":true,\"daemonVersion\":\"1.0\","
+            + "\"secureInstall\":\"verified\",\"serviceState\":\"requiresApproval\",\"version\":\"1.0\"}\n"
         #expect(await cli.run(["doctor", "--json"]) == CLIResult(exitCode: 0, output: json))
         await client.disconnect()
     }
@@ -83,6 +84,7 @@ private struct CLITests {
         #expect(await cli.run(["up", service.id.uuidString]) == CLIResult(
             exitCode: 3,
             output: "secretsUnavailable: open WGEX to connect\n",
+            isError: true,
         ))
         #expect(await cli.run(["up", service.id.uuidString, "--json"]) == CLIResult(
             exitCode: 3,
@@ -134,10 +136,54 @@ private struct CLITests {
         await transport.override(.error(.downgradeDetected))
         let cli = WGEXCLICore(client: client, service: CLIServiceState())
         let text = await cli.run(["doctor"])
-        #expect(text.exitCode == 1)
-        #expect(text.output.hasPrefix("downgradeDetected: \(UserStrings.downgradeDetected)\n"))
-        #expect(text.output.contains("daemonReachable: false\n"))
+        #expect(text.exitCode == 4)
+        #expect(text.output.hasPrefix(
+            "downgradeDetected: A newer version of WGEX has already run on this Mac. Install that version or a newer one.\n",
+        ))
         #expect(await cli.run(["doctor", "--json"]).output.contains("\"error\":\"downgradeDetected\""))
+        await client.disconnect()
+    }
+
+    /// The service runs, but speaks another protocol version or is newer than this tool: doctor says which, not "unavailable".
+    @Test(arguments: [false, true])
+    func `doctor names a service of another version instead of calling it unavailable`(_ toolIsOlder: Bool) async throws {
+        let (_, _, transport, _) = clientFixture()
+        await transport.override(.hello(.init(
+            daemonVersion: "2", daemonBuild: toolIsOlder ? 11 : 10,
+            protocolVersion: toolIsOlder ? Envelope.currentProtocolVersion : Envelope.currentProtocolVersion - 1, minimumClientBuild: 1,
+        )))
+        let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10)
+        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let text = await cli.run(["doctor"])
+        #expect(text.exitCode == (toolIsOlder ? 4 : 17))
+        #expect(!text.isError)
+        #expect(text.output.hasPrefix(toolIsOlder
+                ? "appTooOld: The background service is newer than this command. Update WGEX, then try again.\n"
+                : "protocol: The background service is from a different version of WGEX. Open the WGEX app to finish the update.\n"))
+        #expect(text.output.contains("version: 1.0 (build 10)\nserviceVersion: unknown\ndaemonReachable: true\n"))
+        let json = await cli.run(["doctor", "--json"])
+        let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+        #expect(fields["error"] as? String == (toolIsOlder ? "appTooOld" : "protocol"))
+        #expect(fields["daemonReachable"] as? Bool == true && fields["daemonBuild"] is NSNull)
+        #expect(fields["nextStep"] is String)
+        // The other commands name it too.
+        #expect(await cli.run(["status"]).exitCode == (toolIsOlder ? 4 : 17))
+        await client.disconnect()
+    }
+
+    @Test
+    func `an error goes to standard error, a report and all JSON to standard output`() async {
+        let (service, _, transport, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        #expect(await cli.run([]).isError)
+        #expect(await !cli.run(["--json"]).isError)
+        #expect(await cli.run(["up", service.id.uuidString]).isError)
+        #expect(await !cli.run(["up", service.id.uuidString, "--json"]).isError)
+        #expect(await !cli.run(["status"]).isError)
+        await client.disconnect()
+        await transport.failConnections(100)
+        let doctor = await cli.run(["doctor"])
+        #expect(doctor.exitCode == 1 && !doctor.isError)
         await client.disconnect()
     }
 
@@ -237,6 +283,7 @@ private struct CLIFailureCategoriesTests {
         ))
         let json = await cli.run(["down", service.id.uuidString, "--json"])
         #expect(json.exitCode == 12)
+        #expect(!text.isError)
         #expect(json.output.contains("\"error\":\"protectionUnknown\""))
         #expect(json.output.contains(failed ? "\"phase\":\"failed\"" : "\"phase\":\"idle\""))
         #expect(json.output.contains("\"recoveryFailureReason\":6") == failed)

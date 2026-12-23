@@ -33,10 +33,11 @@ public struct Envelope: Codable, Sendable, Hashable {
     /// Additive optional field: the protocol stays at version 8, an older envelope decodes with nil and an older daemon
     /// ignores it.
     public var unlessCutoverArmed: Bool?
-    /// M04-T37 fix round 1: the trial an `abortCutover` is for. The app's End Trial names the trial its prompt showed; the
-    /// daemon aborts only that trial while it is armed, and refuses with ``DaemonError/cutoverTrialChanged`` when it was
-    /// confirmed, replaced or is gone. Nil (the CLI, older clients) aborts whatever trial there is. Additive optional field,
-    /// as above.
+    /// M04-T37 fix round 1: the trial an `abortCutover`, a `confirmCutover` or a self-test is for. The app's End Trial names
+    /// the trial its prompt showed; the daemon aborts only that trial while it is armed, and refuses with
+    /// ``DaemonError/cutoverTrialChanged`` when it was confirmed, replaced or is gone. The first-connection test names the
+    /// trial it tested when it confirms, and any other trial is refused the same way. Nil (the CLI, older clients) means
+    /// whatever trial there is. Additive optional field, as above.
     public var onlyCutoverTrial: UUID?
     /// The request.
     public var body: Request

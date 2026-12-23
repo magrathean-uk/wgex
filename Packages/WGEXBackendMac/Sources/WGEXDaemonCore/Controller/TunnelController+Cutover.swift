@@ -81,10 +81,18 @@ private extension TunnelController {
 }
 
 public extension TunnelController {
-    /// Commits only a completed active trial strictly before its awake-time deadline.
-    func confirmCutover(connectionUID: UInt32) async throws {
-        guard let trial = journal.snapshot().cutover else { throw DaemonFailure(code: .slotRefused) }
+    /// Commits only a completed active trial strictly before its awake-time deadline. `onlyTrial` (the first-connection
+    /// test): only that trial; when another one took its place, or it is gone, the confirm is refused with
+    /// `cutoverTrialChanged`, so a trial nobody tested never loses its automatic return.
+    func confirmCutover(connectionUID: UInt32, onlyTrial: UUID? = nil) async throws {
+        guard let trial = journal.snapshot().cutover else {
+            throw onlyTrial == nil ? DaemonFailure(code: .slotRefused) : DaemonFailure(code: .cutoverTrialChanged)
+        }
         try authoriseCutover(trial, uid: connectionUID)
+        guard onlyTrial == nil || trial.id == onlyTrial else {
+            operationLog("cutover kept: confirmCutover named another trial")
+            throw DaemonError.cutoverTrialChanged
+        }
         if trial.state == .rolledBack(reason: .timeout) {
             throw DaemonError.tunnel(.timedOut)
         }

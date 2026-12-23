@@ -23,7 +23,7 @@ private struct CutoverCLIService: ServiceControlling {
 
 private struct CutoverCLITests {
     @Test
-    func `cutover start parses minutes and prints deadline and offline recovery commands`() async throws {
+    func `cutover start parses minutes and prints the deadline and how the trial ends`() async throws {
         let (service, _, transport, client) = clientFixture()
         var status = TunnelStatus.idle
         status.cutover = .armed(deadline: Date(timeIntervalSince1970: 1_700_000_600))
@@ -37,11 +37,7 @@ private struct CutoverCLITests {
         #expect(result.output.contains("2023-11-14T22:23:20Z"))
         #expect(result.output.contains("cutover confirm"))
         #expect(result.output.contains("cutover abort"))
-        #expect(result.output.contains("/Library/Application Support/WGEX/journal.json"))
-        #expect(result.output.contains("sudo /sbin/pfctl -a com.apple/wgex -F all"))
-        let bootout = try #require(result.output.range(of: "sudo /bin/launchctl bootout"))
-        let token = try #require(result.output.range(of: "plutil -extract pfToken"))
-        #expect(bootout.lowerBound < token.lowerBound)
+        #expect(!result.output.contains("sudo"), "recovery steps are for a service that does not answer")
         await client.disconnect()
     }
 
@@ -65,6 +61,8 @@ private struct CutoverCLITests {
         let cli = WGEXCLICore(client: client, service: CutoverCLIService())
         for command in ["confirm", "abort", "status"] {
             #expect(await cli.run(["cutover", command, "--json"]).exitCode == 0)
+            let text = await cli.run(["cutover", command])
+            #expect(text.output.hasSuffix("cutover: rolledBack; timeout\n"), "the result, and nothing about recovery")
         }
         #expect(await transport.requests.contains(.confirmCutover))
         #expect(await transport.requests.contains(.abortCutover))
@@ -87,8 +85,9 @@ private struct CutoverCLITests {
             let fields = try #require(JSONSerialization.jsonObject(with: Data(result.output.utf8)) as? [String: Any])
             #expect((fields["recovery"] as? String)?.contains("cutover abort") == true)
         } else {
-            #expect(result.output.contains("cutover abort"))
-            #expect(result.output.contains("pfctl -a com.apple/wgex -F all"))
+            #expect(result.output.contains("wgex cutover abort"))
+            #expect(result.output.contains("sudo /bin/launchctl kickstart -k system/"))
+            #expect(result.output.contains("docs/command-line.md#if-the-service-does-not-answer-during-a-trial"))
         }
         await client.disconnect()
     }

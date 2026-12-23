@@ -58,8 +58,14 @@
         /// The last look for the watcher. Nil until the first one.
         public private(set) var lastScan: MigrationScanResult?
         public private(set) var dismissedWarning: ReturnWarning?
-        /// The self-test failed; the cause in words.
+        /// The self-test failed; the cause in words. Dismissed by the person, or gone once a tunnel that waits for its first
+        /// connection has connected again.
         public internal(set) var selfTestFailure: String?
+        /// When the last test ended without a pass. Only a connection that began after it is tested: the test never runs twice on
+        /// one connection, and a later connection of any waiting tunnel is not held back by the notice.
+        public internal(set) var selfTestEndedAt: Date?
+        /// Tunnels for which the service armed no trial in this app run: their own handshake stands in for the test.
+        public internal(set) var testRefused: Set<UUID> = []
         /// The first-connection test is running: what the window shows, with Cancel Test. Nil while none runs.
         public internal(set) var firstConnect: FirstConnectProgress?
         /// The task the running test is in; Cancel Test cancels it.

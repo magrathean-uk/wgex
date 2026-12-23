@@ -27,6 +27,12 @@
             internal let action: String
         }
 
+        /// What came of the question. `expired`: nobody answered while the command was still waiting, so the question went away
+        /// by itself and nothing changed; it is not a refusal and starts no quiet period.
+        internal enum Answer: Equatable {
+            case approved, declined, expired
+        }
+
         private let spool: CLIAppSpool
         private unowned let model: MacAppModel
         private var source: any DispatchSourceFileSystemObject?
@@ -38,9 +44,9 @@
         private var killSwitchOffRefusedAt: Date?
         private var exportClosedAt: Date?
         private var watchingExport: Task<Void, Never>?
-        /// Test seam: the question to the person, answered without a window. It runs while the main loop would be spinning, so
-        /// a test may call `answerWhilePrompting()` from it.
-        internal var confirm: @MainActor (Prompt) -> Bool = { MacCLIRequestServer.askPerson($0) }
+        /// Test seam: the question to the person, answered without a window. The app goes on working while it is open: further
+        /// requests are answered busy and the status keeps moving. The date is when the command stops waiting.
+        internal var confirm: @MainActor (Prompt, Date) async -> Answer = { await MacCLIRequestServer.askPerson($0, until: $1) }
         /// Test seam: brings the app forward when its own sheet opens.
         internal var present: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
         /// After a refusal, requests of the same kind are ignored for this long. Tests shorten it.
@@ -132,18 +138,17 @@
             if let refused = killSwitchOffRefusedAt, Date() < refused.addingTimeInterval(quietPeriod) { return .declinedRecently }
             let restarts = model.shell.isRunningTunnel(id) ? " The running tunnel restarts." : ""
             let name = CLIText.shortName(profile.name)
-            promptShowing = true
-            let approved = confirm(Prompt(
+            let answer = await ask(Prompt(
                 title: "Turn off the kill switch?",
                 message: "A program on this Mac asked to turn off the kill switch for “\(name)”.\(restarts)\n\n"
                     + "If you did not expect this, choose Cancel.",
                 action: "Turn Off",
-            ))
-            promptShowing = false
-            guard approved else { killSwitchOffRefusedAt = Date(); return .declined }
-            // A yes that comes long after the app picked the request up changes nothing: the command line has stopped
-            // waiting by then.
-            guard Date() < received.addingTimeInterval(CLIAppSpool.defaultWait) else { return .failed }
+            ), received: received)
+            switch answer {
+            case .declined: killSwitchOffRefusedAt = Date(); return .declined
+            case .expired: return .failed
+            case .approved: break
+            }
             return await applyKillSwitch(id: id, enabled: false, shownName: profile.name)
         }
 
@@ -177,13 +182,12 @@
         /// Asks before a request may open one of the app's export flows. The request chose what is exported, so the question
         /// names it and says a program asked; Cancel is the default, so keys typed at a terminal cannot walk through the
         /// flow. A Cancel starts the same quiet period as closing the flow without exporting. Returns the refusal, or nil.
-        private func refusesToOpen(_ prompt: Prompt, received: Date) -> CLIAppResponse.Status? {
-            promptShowing = true
-            let approved = confirm(prompt)
-            promptShowing = false
-            guard approved else { exportClosedAt = Date(); return .declined }
-            guard Date() < received.addingTimeInterval(CLIAppSpool.defaultWait) else { return .failed }
-            return nil
+        private func refusesToOpen(_ prompt: Prompt, received: Date) async -> CLIAppResponse.Status? {
+            switch await ask(prompt, received: received) {
+            case .declined: exportClosedAt = Date(); return .declined
+            case .expired: return .failed
+            case .approved: return nil
+            }
         }
 
         private var exportRefusedRecently: Bool {
@@ -214,7 +218,7 @@
                     + "this tunnel; nothing is saved until you confirm there.\n\nIf you did not expect this, choose Cancel.",
                 action: "Open Export",
             )
-            if let refusal = refusesToOpen(question, received: received) { return refusal }
+            if let refusal = await refusesToOpen(question, received: received) { return refusal }
             guard await openMainWindow() else { return .failed }
             do {
                 let secrets = try await model.storedSecrets(profile)
@@ -241,7 +245,7 @@
                     + "to save.\n\nIf you did not expect this, choose Cancel.",
                 action: "Continue",
             )
-            if let refusal = refusesToOpen(question, received: received) { return refusal }
+            if let refusal = await refusesToOpen(question, received: received) { return refusal }
             guard await openMainWindow() else { return .failed }
             guard windowFree, !model.shell.profiles.isEmpty else { return .busy }
             model.requestExportAll()
@@ -278,8 +282,26 @@
 
         // MARK: Alert
 
+        /// Asks, and answers `expired` for a yes that comes after the command line has stopped waiting: nothing changes then.
+        private func ask(_ prompt: Prompt, received: Date) async -> Answer {
+            let expiry = received.addingTimeInterval(CLIAppSpool.defaultWait)
+            promptShowing = true
+            let answer = await confirm(prompt, expiry)
+            promptShowing = false
+            return answer == .approved && Date() >= expiry ? .expired : answer
+        }
+
         /// A modal question with Cancel as the default button: a stray Return typed at the terminal must not approve it.
-        private static func askPerson(_ prompt: Prompt) -> Bool {
+        ///
+        /// The alert is started by the run loop, not by this task: a task on the main actor runs inside the main queue, and an
+        /// alert started there would hold up everything else on that queue (further requests, status updates) until it closes.
+        private static func askPerson(_ prompt: Prompt, until expiry: Date) async -> Answer {
+            await withCheckedContinuation { continuation in
+                MacUninstallComposition.onMainRunLoop { continuation.resume(returning: showAlert(prompt, until: expiry)) }
+            }
+        }
+
+        private static func showAlert(_ prompt: Prompt, until expiry: Date) -> Answer {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = prompt.title
@@ -287,7 +309,28 @@
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: prompt.action)
             NSApp.activate(ignoringOtherApps: true)
-            return alert.runModal() == .alertSecondButtonReturn
+            let expiring = Task { await end(alert, at: expiry) }
+            defer { expiring.cancel() }
+            return switch alert.runModal() {
+            case .alertSecondButtonReturn: .approved
+            case .abort: .expired
+            default: .declined
+            }
+        }
+
+        /// Ends the question when the command has stopped waiting, so a person who comes back later never answers a request that
+        /// is over. Waits while another alert is in front: only this one is ended.
+        private static func end(_ alert: NSAlert, at expiry: Date) async {
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow)))
+                while NSApp.modalWindow !== alert.window { try await Task.sleep(for: .milliseconds(200)) }
+            } catch { return }
+            NSApp.stopModal(withCode: .abort)
+            // The modal loop looks at its stop code only after an event, and this did not come from one.
+            if let wake = NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                subtype: 0, data1: 0, data2: 0,
+            ) { NSApp.postEvent(wake, atStart: true) }
         }
     }
 

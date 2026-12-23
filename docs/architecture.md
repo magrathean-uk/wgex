@@ -44,7 +44,7 @@ Sections below that describe designs which do not ship are marked **Not shipped*
    utun + routes + pf anchor      utun descriptor from NE             utun descriptor
 ```
 
-Networking ownership is always in the privileged or extension process. UI processes hold no tunnel sockets, never poll on timers while invisible (one exception: while the background service is not allowed yet, the Mac app reads its registration every two seconds, and stops once it is), and can be killed at any time without affecting the tunnel. The Go engine (`libwgex.a`) is linked only into `WGEXDaemon`, `WGEXTunnel-iOS` and `WGEXTunnel-tvOS`; `just check` asserts with `nm` that no app or CLI binary contains `_wgex_` or `_cgo_` symbols.
+Networking ownership is always in the privileged or extension process. UI processes hold no tunnel sockets, never poll on timers while invisible, and can be killed at any time without affecting the tunnel. Three waits are allowed: once, for the moment the last status expires; every two seconds for the registration while the background service is not allowed yet; and at most once a minute for a service that went away, while an armed on-demand rule needs the Wi-Fi name. The Go engine (`libwgex.a`) is linked only into `WGEXDaemon`, `WGEXTunnel-iOS` and `WGEXTunnel-tvOS`; `just check` asserts with `nm` that no app or CLI binary contains `_wgex_` or `_cgo_` symbols.
 
 ## 2. Packages, products and dependency rules
 
