@@ -118,7 +118,22 @@ public extension IPAddressRange {
         octets = bytes
         isIPv6 = bytes.count == 16
         networkPrefixLength = UInt8(min(max(prefixLength, 0), bytes.count * 8))
-        address = (isIPv6 ? IPv6Address(Data(bytes))?.debugDescription : IPv4Address(Data(bytes))?.debugDescription) ?? ""
+        address = isIPv6 ? Self.ipv6Literal(bytes) : (IPv4Address(Data(bytes))?.debugDescription ?? "")
+    }
+
+    /// Network.framework treats bytes 2 and 3 of a link-local address as a scope identifier and prints `%ifname`.
+    /// Darwin routing messages embed the interface index there (KAME), so the literal keeps that index: `fe80:4::1`.
+    private static func ipv6Literal(_ bytes: [UInt8]) -> String {
+        if bytes.count == 16, bytes[0] == 0xFE, bytes[1] & 0xC0 == 0x80, bytes[2] != 0 || bytes[3] != 0 {
+            let scope = (UInt16(bytes[2]) << 8) | UInt16(bytes[3])
+            var unscoped = bytes
+            unscoped[2] = 0
+            unscoped[3] = 0
+            if let base = IPv6Address(Data(unscoped))?.debugDescription, base.hasPrefix("fe80::") {
+                return "fe80:\(String(scope, radix: 16))::\(base.dropFirst(6))"
+            }
+        }
+        return IPv6Address(Data(bytes))?.debugDescription ?? ""
     }
 
     /// Address bytes, including any host bits.

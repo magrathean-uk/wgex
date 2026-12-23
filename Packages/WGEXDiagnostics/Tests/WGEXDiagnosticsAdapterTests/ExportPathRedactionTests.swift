@@ -4,7 +4,6 @@ import Testing
 import WGEXCore
 import WGEXDaemonCore
 import WGEXDaemonCoreTesting
-import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
 import WGEXDiagnostics
 import WGEXEngineInterface

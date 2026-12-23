@@ -295,7 +295,7 @@ private struct WGEXiOSKeychainBridgeTests {
 
     /// Real `KeychainSecretStore` in the WGEX-owned simulator's own Keychain (never the host login keychain). It proves the
     /// Keychain bridge only; Network Extension does not run on the simulator, so nothing here says anything about a real tunnel.
-    @Test(.enabled(if: HostedKeychain.isSimulator, "Uses the simulator's Keychain only."))
+    @Test(.enabled(if: HostedKeychain.systemKeychainAvailable, "Uses the simulator's Keychain only."))
     func `hosted simulator Keychain round trip through the bridge`() async throws {
         try HostedKeychain.requireQuietHost()
         let root = container()

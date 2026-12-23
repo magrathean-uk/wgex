@@ -8,6 +8,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 products="$(build_root)/derived-data/Build/Products"
+# The Mac-run script still writes derived data under WGEX_BUILD_ROOT/<checkout name>.
+if [[ ! -f "$products/Debug/WGEXDaemon" && ! -f "$products/Release/WGEXDaemon" && -n "${WGEX_BUILD_ROOT:-}" ]]; then
+  legacy="$WGEX_BUILD_ROOT/$(basename "$ROOT")/derived-data/Build/Products"
+  if [[ -f "$legacy/Debug/WGEXDaemon" || -f "$legacy/Release/WGEXDaemon" ]]; then
+    products="$legacy"
+  fi
+fi
 # Release checks inspect the Mac gate or every platform when requested.
 if [[ "${1:-}" == --release ]]; then
   release_platform="${2:-all}"

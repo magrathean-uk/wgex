@@ -1,0 +1,1 @@
+../../../WGEXBackendMac/Sources/WGEXDaemonDiagnostics/DaemonDiagnosticsAdapter.swift

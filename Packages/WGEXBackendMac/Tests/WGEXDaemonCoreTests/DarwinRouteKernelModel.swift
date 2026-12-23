@@ -340,7 +340,7 @@ private extension DarwinRouteKernelModel {
         mask.reduce(0) { $0 + $1.nonzeroBitCount }
     }
 
-    static func identity(_ name: String, _ interface: Interface) -> TunnelIdentity {
+    private static func identity(_ name: String, _ interface: Interface) -> TunnelIdentity {
         TunnelIdentity(
             name: name, interfaceIndex: interface.index, descriptor: interface.descriptor, linkAddress: interface.linkAddress,
         )

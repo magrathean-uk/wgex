@@ -2,6 +2,7 @@
 
 // swiftformat:disable redundantInternal
 import Foundation
+import Security
 import Testing
 import WGEXCore
 import WGEXProfileStore
@@ -21,10 +22,23 @@ internal enum HostedKeychain {
     internal static func requireQuietHost() throws {
         try #require(ProcessInfo.processInfo.environment["WGEX_HOSTED_TESTS"] == "1", "run with the WGEX-iOS test plan")
     }
+
+    /// Unsigned simulator hosts have no application identifier, so the Keychain answers -34018.
+    internal static var systemKeychainAvailable: Bool {
+        guard isSimulator else { return false }
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: "wgex-keychain-probe",
+            kSecAttrAccount: "probe",
+            kSecReturnData: false,
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, nil)
+        return status != errSecMissingEntitlement
+    }
 }
 
 /// The store against the system: the stand-ins of the other tests accept any access group, protection class and reference.
-@Suite(.enabled(if: HostedKeychain.isSimulator, "Uses the simulator's Keychain only."))
+@Suite(.enabled(if: HostedKeychain.systemKeychainAvailable, "Uses the simulator's Keychain only."))
 private struct IOSKeychainStoreTests {
     private func key() throws -> SecretBytes {
         var bytes = try SecretBytes(zeroedCount: 32)
