@@ -57,13 +57,15 @@
                 ),
                 profiles: [a, b],
             )
-            model.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
+            // The clock stands still, so a slow machine never makes the status stale.
+            let now = XPCClock.continuousSeconds
+            model.daemonHooks.continuousNow = { now }
             model.daemonHooks.stopCurrent = { log.stops += 1 }
             model.receiveConnection(.connected(daemonBuild: 10))
             model.selectedProfileID = b.id
             var status = TunnelStatus.idle
             status.measuredAt = Date()
-            status.measuredAtContinuous = XPCClock.continuousSeconds
+            status.measuredAtContinuous = now
             if situation == .armedUp || situation == .upNotArmed || situation == .preparing {
                 status.phase = situation == .preparing ? .preparing(Generation(rawValue: 1)) : .active(Generation(rawValue: 1))
                 status.protection = situation == .preparing ? .unprotected : .protected
@@ -453,7 +455,7 @@
                 ),
                 profiles: [rig.a, rig.b],
             )
-            model.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
+            model.daemonHooks.continuousNow = rig.model.daemonHooks.continuousNow
             model.daemonHooks.stopCurrent = { await stop.hold() }
             model.receiveConnection(.connected(daemonBuild: 10))
             model.receive(rig.model.status, at: Date())

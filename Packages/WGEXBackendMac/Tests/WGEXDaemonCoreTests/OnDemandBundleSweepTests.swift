@@ -18,11 +18,16 @@ private final class SweepFaultRepository: ProfileRepository {
         self.base = base
     }
 
-    func load(_ id: UUID) throws -> RegisteredProfile? {
+    /// Neither the record nor its accepted repair copy can be read.
+    private func read(_ id: UUID, _ body: () throws -> RegisteredProfile?) throws -> RegisteredProfile? {
         if id == unreadable.withLock({ $0 }) {
             throw HostTestError.injected
         }
-        return try base.load(id)
+        return try body()
+    }
+
+    func load(_ id: UUID) throws -> RegisteredProfile? {
+        try read(id) { try base.load(id) }
     }
 
     func save(_ profile: RegisteredProfile) throws {
@@ -41,7 +46,7 @@ private final class SweepFaultRepository: ProfileRepository {
     }
 
     func recordForRepair(_ id: UUID) throws -> RegisteredProfile? {
-        try base.recordForRepair(id)
+        try read(id) { try base.recordForRepair(id) }
     }
 
     func otherRecords(excluding id: UUID) throws -> [RegisteredProfile] {

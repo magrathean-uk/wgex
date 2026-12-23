@@ -205,9 +205,10 @@ private struct DaemonCompositionTests {
         try await fixture.harness.controller.tick()
         #expect(fixture.harness.journal.snapshot().captiveWindow != nil)
         fixture.harness.clock.advance(.seconds(3))
+        // The window's own timer and the tick both close it; the one that comes second leaves it to the other.
         try await fixture.harness.controller.tick()
+        try await waitForCondition { await fixture.harness.controller.status.protection == .protected }
         #expect(fixture.harness.journal.snapshot().captiveWindow == nil)
-        #expect(await fixture.harness.controller.status.protection == .protected)
         #expect(try await fixture.call(.prepareForUpdate) == .ok)
         #expect(fixture.harness.journal.snapshot().intent?.profileID == fixture.harness.profile.id)
         #expect(fixture.harness.journal.snapshot().resources.isEmpty)
