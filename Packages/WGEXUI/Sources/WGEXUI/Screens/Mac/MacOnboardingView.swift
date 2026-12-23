@@ -75,7 +75,10 @@
 
         @ViewBuilder private func welcomeStep(_ step: MacOnboardingStep) -> some View {
             message(step)
-            footer { continueButton }
+            footer {
+                notNowButton
+                continueButton
+            }
         }
 
         /// Next step for the service, then the footer: Continue is the default once the service runs and the app is secured,
@@ -83,7 +86,10 @@
         @ViewBuilder private func serviceStep(_ step: MacOnboardingStep) -> some View {
             message(step)
             serviceGroup
-            footer { continueButton }
+            footer {
+                notNowButton
+                continueButton
+            }
         }
 
         private func addTunnelStep() -> some View {
@@ -119,7 +125,7 @@
 
         /// Display only: the filled dot is the current step.
         package var progressDots: some View {
-            let path = MacOnboardingStep.path(imported: model.migration.importedCount > 0)
+            let path = model.onboardingPath
             return HStack(spacing: 6) {
                 ForEach(path) { step in
                     Circle().fill(step == model.onboardingStep ? MacDesign.label : MacDesign.label3).frame(width: 7, height: 7)
@@ -127,6 +133,18 @@
             }
             .accessibilityElement(children: .ignore)
             .wgexAX(.onboarding, "step", label: model.onboardingStep.progressLabel(in: path))
+        }
+
+        /// The way out of the first two steps, also with Esc. Setup counts as done, so it does not open again by itself; the
+        /// notice in the main window goes on saying what the background service still needs.
+        private var notNowButton: some View {
+            Button(MacStrings.notNow) {
+                Task { await model.completeOnboarding() }
+                finished()
+            }
+            .wgexControl(.onboarding, "notNow", label: MacStrings.notNow)
+            .keyboardShortcut(.cancelAction)
+            .lineLimit(1).fixedSize()
         }
 
         private var continueButton: some View {

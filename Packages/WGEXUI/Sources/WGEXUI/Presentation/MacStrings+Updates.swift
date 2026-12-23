@@ -6,8 +6,10 @@ import Foundation
 public nonisolated extension MacStrings {
     static let checkForUpdates = "Check for Updates…"
     static let checkForUpdatesAutomatically = "Check for updates automatically"
-    static let automaticUpdatesNote = "WGEX downloads an update in the background and installs it only while no tunnel is running, or when you choose to. Only the update server is contacted."
+    static let automaticUpdatesNote = "WGEX downloads an update in the background. After secure install it is installed only when you choose to and an administrator approves. Without secure install WGEX may also install it by itself while no tunnel is running. Only the update server is contacted."
     static let installUpdateAndRestartEllipsis = "Install Update and Restart…"
+    /// An update whose installation needs an administrator: the command opens the update window, which asks.
+    static let installUpdateEllipsis = "Install Update…"
     static let installAndRestart = "Install and Restart"
     static let later = "Later"
     static let updateInstallExplanation = "WGEX restarts to install it. A running tunnel stays connected; afterwards the background service asks for your approval to update."

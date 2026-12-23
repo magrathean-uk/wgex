@@ -10,7 +10,9 @@
     /// then replaces the app. An uninstall removes both so that the quit that ends it cannot install anything.
     internal enum MacSparkleRemnants {
         /// Stops a waiting Sparkle installer of this app (SIGTERM; same user only) and removes the update cache.
-        /// Best effort: whatever cannot be stopped or removed is left, and the uninstall goes on.
+        /// Best effort: whatever cannot be stopped or removed is left, and the uninstall goes on. After secure install the
+        /// installer runs as root, where this signal cannot reach it. It runs only between an administrator's approval in
+        /// Sparkle's window and the restart that follows, never while an update merely waits.
         internal static func discard(
             bundleIdentifier: String?,
             caches: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,

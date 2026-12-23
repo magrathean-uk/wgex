@@ -22,8 +22,7 @@
             guard !scan.officialTunnels.isEmpty else { return nil }
             var remaining = importedNames.map(Self.key)
             tunnels = scan.officialTunnels.map { service in
-                let own = Self.key(service.name)
-                let hit = remaining.firstIndex { $0 == own || Self.isRenumbered($0, of: own) }
+                let hit = remaining.firstIndex { Self.sameTunnel(imported: $0, official: service.name) }
                 if let hit { remaining.remove(at: hit) }
                 return Tunnel(name: service.name, stateWord: Self.stateWord(service), imported: hit != nil)
             }
@@ -45,6 +44,13 @@
 
         public var notImportedLine: String? {
             isComplete ? nil : MigrationCopy.notImported(MigrationNames.list(notImportedNames))
+        }
+
+        /// The WGEX name is the official tunnel's name, or that name with the number an import gave it. Names are all there is
+        /// to compare: a tunnel renamed on import does not match.
+        package static func sameTunnel(imported: String, official: String) -> Bool {
+            let own = key(official), name = key(imported)
+            return name == own || isRenumbered(name, of: own)
         }
 
         private static func key(_ name: String) -> String {

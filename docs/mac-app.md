@@ -21,7 +21,7 @@ WGEX is a menu bar app. It has no Dock icon unless **Show WGEX in the Dock** on 
 - Your tunnels, in the same order as the window's sidebar. The active tunnel is ticked; choosing an unticked tunnel activates it and choosing the ticked one deactivates it. A tunnel with no address or server says "Needs editing: add an address and a server".
 - While a tunnel is up, detail lines under it: **Kill Switch**, **Endpoint**, **Handshake**, **Download** and **Upload**. While it connects, the kill switch, the endpoint and "Waiting for the server to answer". A line with no value is left out.
 - **Manage Tunnels…**, **Import Tunnels from File…** and **About WGEX**.
-- **Check for Updates…** (or **Install Update and Restart…**) when this build has an updater.
+- **Check for Updates…** (or **Install Update…** or **Install Update and Restart…**) when this build has an updater.
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**, which reads **Quit WGEX (Tunnel Stays Up)** while a tunnel is active.
 
@@ -56,12 +56,12 @@ In the same situations (blocked, or a tunnel meant to be up that is connecting, 
 
 ## First-run setup
 
-Sheets on the main window, with progress dots:
+Sheets on the main window, with progress dots. **Not Now** on the first two leaves setup, which then does not open again by itself; the notice about the background service stays at the top of the window:
 
 1. **Welcome to WGEX**: what the app is and is not (no accounts, no provided servers, no analytics).
 2. **Allow WGEX in the Background**: macOS asks once to allow the Background service. Once it runs, **Secure install** asks for an administrator's password and hands the app to the system. Continue stays disabled until the service is running and the app is secured.
 3. **Bring your WireGuard tunnels**: **Choose Files…** imports `.conf` files or the ZIP the official app exports (or drag them onto the window). Once tunnels are imported the step lists them and says "On-Demand rules are not in the export. Set them again on each tunnel's page." **Skip** leaves the step.
-4. With tunnels imported, **Turn off WireGuard** (WGEX checks, you turn the other app's tunnels and On-Demand off yourself, and **Check Again** re-reads them) and then **Choose your protection** (**Block internet if the tunnel drops**, off by default). After a skip, **Add a Tunnel** instead, or **Not Now** to leave with the empty window.
+4. With tunnels imported, **Turn off WireGuard** (WGEX checks, you turn the other app's tunnels and On-Demand off yourself with **Open WireGuard**, and WGEX looks again when you come back or choose **Check Again**) and then **Choose your protection** (**Block internet if the tunnel drops**, off by default). A Mac without the WireGuard app and its tunnels passes over **Turn off WireGuard**. Done does not connect: choose **Activate** on a tunnel's page. After a skip, **Add a Tunnel** instead, or **Not Now** to leave with the empty window.
 
 The first connection of an imported tunnel runs a self-test of up to two minutes. While it runs, the main window shows **Testing your connection** with its steps (**Handshake with the server**, **DNS lookup through the tunnel**, **Secure web request through the tunnel**) and **Cancel Test**. The handshake row follows the tunnel's own status; the other two read **Checking…** together until the test answers, because the service reports one verdict at the end. **Cancel Test** disconnects, leaves the tunnel saved and tested again on its next connection, applies nothing (the kill switch choice stays waiting) and does not touch the WireGuard app. A pass or a failure replaces the steps with the verdict notice. If another VPN or the official WireGuard app is connected, the start is refused and the notice says so: turn the other VPN off first. **Finish Later** and **Stop Migration** leave the guided steps; **Finish setting up** returns to them. Anything else you might change later lives on an app page. The [user guide](guide.md) walks through each step.
 

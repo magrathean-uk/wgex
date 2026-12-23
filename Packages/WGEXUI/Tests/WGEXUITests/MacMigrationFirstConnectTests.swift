@@ -65,12 +65,13 @@
             #expect(applied == [ids[0]], "the second tunnel has not connected: nothing is saved on it")
             #expect(shell.preferences.migration.killSwitchPending == [ids[1]])
             #expect(shell.preferences.migration.firstConnectIDs == [ids[1]])
-            #expect(shell.preferences.migration.suggestionPending)
+            #expect(!shell.showsOldSetupSuggestion, "one tested tunnel says nothing about the other")
             #expect(shell.migrationWork() == nil, "and nothing offers to save it before it connects")
             receiveActive(shell, ids[1])
             await shell.firstConnectReached(ids[1], applyKillSwitch: save)
             #expect(applied == ids)
             #expect(shell.preferences.migration.killSwitchPending.isEmpty && shell.preferences.migration.firstConnectIDs.isEmpty)
+            #expect(shell.showsOldSetupSuggestion)
             #expect(!shell.killSwitchNotApplied)
         }
 
@@ -279,8 +280,8 @@
             receiveActive(shell, ids[0])
             await shell.firstConnectReached(ids[0]) { _ in .saved }
             #expect(shell.preferences.migration.suggestionPending)
-            #expect(MigrationCopy.removeOldSetup.contains("1. Open the WireGuard app and choose Manage Tunnels."))
-            #expect(MigrationCopy.removeOldSetup.contains("2. Open the WireGuard app and turn your tunnel on"))
+            #expect(MigrationCopy.removeOldSetup(keep: []).contains("1. Open the WireGuard app and choose Manage Tunnels."))
+            #expect(MigrationCopy.removeOldSetup(keep: []).contains("2. Open the WireGuard app and turn your tunnel on"))
             shell.dismissOldSetupSuggestion()
             #expect(!shell.preferences.migration.suggestionPending)
             shell.finishMigrationSetup()

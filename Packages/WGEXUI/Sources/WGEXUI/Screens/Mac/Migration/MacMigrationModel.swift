@@ -98,6 +98,19 @@
             return MigrationReconciliation(scan: scan, importedNames: importedNames)
         }
 
+        /// The official app is not installed and the last look read this Mac's VPN services and found none of its tunnels. No
+        /// look yet, or one that could not see everything, is not "absent".
+        public var wireGuardAbsent: Bool {
+            guard case let .scanned(scan)? = lastScan, scan.verdict == .clear, scan.officialTunnels.isEmpty else { return false }
+            return !wireGuardInstalled()
+        }
+
+        /// The official tunnels the last look saw with On-Demand on.
+        package var onDemandNames: [String] {
+            guard case let .scanned(scan)? = lastScan else { return [] }
+            return scan.officialTunnels.filter { $0.onDemand == .armed }.map(\.name)
+        }
+
         public func recordImported(id: UUID, name: String) {
             guard !importedIDs.contains(id) else { return }
             importedIDs.append(id); importedNames.append(name)
@@ -106,6 +119,12 @@
         /// Brings back what an unfinished run had saved (the shell reads it from the preferences record).
         package func restore(ids: [UUID], names: [String], killSwitch: Bool) {
             importedIDs = ids; importedNames = names; killSwitchChoice = killSwitch
+        }
+
+        /// Imported tunnels that WGEX no longer has: they are not counted as imported any more.
+        package func forgetImported(_ gone: Set<UUID>) {
+            let kept = zip(importedIDs, importedNames).filter { !gone.contains($0.0) }
+            importedIDs = kept.map(\.0); importedNames = kept.map(\.1)
         }
 
         /// Forgets any earlier look at WireGuard: the step must scan again before Continue is on.

@@ -35,7 +35,9 @@ The first time you open WGEX, a setup window leads you through these steps:
 3. **Bring your WireGuard tunnels.** You can import tunnels you already have. Choose **Skip** to leave this step.
 4. If you skipped, **Add a Tunnel** appears instead. Choose a way to add one, or choose **Not Now** to leave with an empty window.
 
-If you imported tunnels, the setup goes on with **Turn off WireGuard** and **Choose your protection**. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
+**Not Now** on the first two steps leaves the setup, and it does not open again by itself. The window then says at the top what the background service still needs. Before you activate a tunnel, choose **Set Up WGEX…** or open the **Background Service** page.
+
+If you imported tunnels, the setup goes on with **Turn off WireGuard** and **Choose your protection**. On a Mac without the WireGuard app and its tunnels, **Turn off WireGuard** is left out. See [Moving from the official WireGuard app](#moving-from-the-official-wireguard-app).
 
 You can run setup again later with **Set Up WGEX…**. It is in the WGEX menu while WGEX is the front app.
 
@@ -205,22 +207,23 @@ WGEX can help you move your tunnels over. It never turns off, edits or removes a
 
 ### On the Mac
 
-1. **Bring your WireGuard tunnels.** In the WireGuard app, use **Manage Tunnels**, then the menu, then **Export Tunnels to Zip**. In WGEX choose **Choose Files…**, or drag the files or the ZIP onto the window. WGEX only adds tunnels. It shows how many it found in WireGuard and how many it imported. It also says: "On-Demand rules are not in the export. Set them again on each tunnel's page." The export from the WireGuard app has no On-Demand settings, so set them up again in each tunnel's **On-demand activation** section.
-2. **Turn off WireGuard.** WGEX never switches off another app's VPN, so you do it. In the WireGuard app, disconnect every tunnel that is on. Then turn off On-Demand for each one. You can leave the app open. In WGEX, choose **Check Again**. WGEX says one of these:
+1. **Bring your WireGuard tunnels.** In the WireGuard app, use **Manage Tunnels**, then the menu, then **Export Tunnels to Zip**. In WGEX choose **Choose Files…**, or drag the files or the ZIP onto the window. WGEX only adds tunnels. It shows how many it found in WireGuard and how many it imported. It also says: "On-Demand rules are not in the export. Set them again on each tunnel's page." The export from the WireGuard app has no On-Demand settings, so set them up again in each tunnel's **On-demand activation** section. Before you turn On-Demand off in the WireGuard app, note its Wi-Fi rules.
+2. **Turn off WireGuard.** WGEX never switches off another app's VPN, so you do it. In the WireGuard app, disconnect every tunnel that is on. Then turn off On-Demand for each one. You can leave the app open. **Open WireGuard** opens it for you. WGEX looks again when you come back, or when you choose **Check Again**. It says one of these:
    - "WireGuard still has a tunnel on". Disconnect it, then choose **Check Again**.
    - "On-Demand is still on". Turn it off in the WireGuard app, then choose **Check Again**.
    - "WGEX can't tell whether WireGuard's On-Demand is off." Check each tunnel yourself, then turn on **I turned off every WireGuard tunnel and its On-Demand**.
    - "WireGuard is off, and nothing there will turn it back on."
    **Continue** is available when WireGuard is clear. **Continue Anyway…** asks you to confirm, because WireGuard may take traffic back.
 3. **Choose your protection.** One switch, **Block internet if the tunnel drops**. It is off by default. It applies after your first successful connection.
-4. **First connection.** WGEX connects and runs the [self-test](#the-first-connection-self-test).
-5. **Afterwards.** WGEX says "Your tunnels work in WGEX." You can then delete the tunnels in the WireGuard app, or move the app to the Trash. WGEX does not do it for you.
+4. **First connection.** Setup ends with **Done**, and WGEX is not connected yet. Choose **Activate** on a tunnel's page. WGEX connects that tunnel and runs the [self-test](#the-first-connection-self-test). Do this for each tunnel you brought in.
+5. **Set on-demand up again.** If WGEX saw tunnels with On-Demand on in WireGuard, it names them after setup, with buttons that open their pages in WGEX.
+6. **Afterwards.** When every tunnel you brought in has connected, WGEX says so and explains how to delete the old ones in the WireGuard app. WGEX does not do it for you. It also names the tunnels that WireGuard has and WGEX does not have, or cannot start yet. Keep those. It compares by name, so a tunnel you renamed is named too. WireGuard deletes a tunnel's private key with the tunnel, so export your tunnels there first if you may want to go back.
 
 **Finish Later** and **Stop Migration** leave the setup. The tunnels you imported stay. A **Finish Setting Up…** item brings you back.
 
 WGEX keeps watching. If the WireGuard app turns a tunnel on again, or another VPN comes on, the menu warns you. It tells you to turn it off in that app.
 
-**To go back to WireGuard:** disconnect in WGEX. Open the WireGuard app and turn your tunnel on, and On-Demand if you used it.
+**To go back to WireGuard:** disconnect in WGEX. Open the WireGuard app and turn your tunnel on, and On-Demand if you used it. If you deleted it there, import it from your export first.
 
 ### On iPhone and iPad
 
@@ -294,7 +297,7 @@ The Mac makes the same checks. A step that fails is tried again every five secon
 
 A step can be skipped, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**.
 
-If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app.
+If the test passes, WGEX saves your kill switch choice. If it fails, WGEX says "The test failed" and gives the cause, such as "no handshake with the server", "the tunnel's DNS didn't answer", "no traffic came back through the tunnel" or "the test ran out of time". WGEX then disconnects and removes its own changes. The kill switch stays off, so your traffic is not blocked. WGEX never starts or stops WireGuard for you. To get back online, turn your tunnel back on in the WireGuard app. On a Mac without the WireGuard app, WGEX tells you what to check on the server instead.
 
 ## Protection
 
@@ -421,7 +424,8 @@ Anyone who has a file or QR code with keys can use that tunnel. Delete exported 
 
 A signed Mac release with an update feed checks for updates. None has been published yet. In **General**, **Check for updates automatically** is on by default. Turn it off to stop the checks. **Check for Updates…** in the menu checks once when you ask.
 
-- WGEX downloads an update in the background. It installs it only while no tunnel is running, or when you choose. While one waits, the menu item reads **Install Update and Restart…**.
+- WGEX downloads an update in the background. After **Secure install**, which WGEX needs for normal use, it is installed only when you choose: the menu item reads **Install Update…** and opens the update window. After **Install** there, macOS asks for an administrator's password.
+- Without secure install WGEX may install an update by itself while no tunnel is running and nothing is open in WGEX. While one waits, the menu item reads **Install Update and Restart…**.
 - A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
 - WGEX asks the update server for the list of releases and downloads them from GitHub. No profile of your Mac is sent.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.
@@ -470,7 +474,7 @@ If the background service is not running, for example because you never allowed 
 | No status received yet. Protection cannot be verified. | Open WGEX. Check the background service. |
 | The clipboard does not hold a WireGuard configuration. | Copy the whole configuration text and try again. |
 | This setting is not recognised and cannot be applied. | Remove the line, or fix its spelling, in the editor. |
-| The test failed … | Read the cause. Your traffic is not blocked. Turn your tunnel back on in the WireGuard app and check the server. |
+| The test failed … | Read the cause. Your traffic is not blocked. If you came from the WireGuard app, turn your tunnel back on there. Check the server. |
 | Another VPN took over | Choose **Turn WGEX Back On**. |
 | WireGuard still has a tunnel on / On-Demand is still on | Turn it off in the WireGuard app, then choose **Check Again**. |
 | Camera access is off | In Settings, allow WGEX to use the camera, or add the tunnel from a file. |

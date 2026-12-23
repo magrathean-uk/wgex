@@ -4,6 +4,7 @@
     import Foundation
     import Testing
     import WGEXCore
+    import WGEXUI
 
     /// A downloaded update installs only on the policy's say or the user's OK; the controller holds Sparkle's install block.
     @MainActor
@@ -14,6 +15,7 @@
             var explanations = 0
             var relaunches = 0
             var discards = 0
+            var sheetOpen = false
             /// Idle timers the controller asked for; `fire` plays them in order, as the clock would.
             var timers: [@MainActor () -> Void] = []
 
@@ -37,6 +39,7 @@
                 after: { _, work in calls.timers.append(work) },
                 confirm: { _ in calls.confirms += 1; return approve },
                 explain: { _ in calls.explanations += 1 },
+                sheetIsOpen: { calls.sheetOpen },
                 discardRemnants: { calls.discards += 1 },
             )
             controller.updateReady(version: "2026.12.1") { calls.installs += 1 }
@@ -59,7 +62,63 @@
             controller.receive(status: Self.status(.idle), userIsBusy: false)
             calls.fire()
             #expect(calls.installs == 1, "the install block runs once")
-            #expect(controller.readyVersion == nil)
+            #expect(controller.readyVersion == "2026.12.1", "WGEX is still open, so the update still waits")
+            controller.receive(status: Self.status(.active(.initial)), userIsBusy: false)
+            controller.receive(status: Self.status(.idle), userIsBusy: false)
+            calls.fire()
+            #expect(calls.installs == 2, "the next idle time tries again")
+        }
+
+        @Test
+        func `a sheet on a window holds the idle install back and does not lose it`() {
+            let calls = Calls()
+            let controller = Self.controller(calls)
+            calls.sheetOpen = true
+            controller.receive(status: Self.status(.idle), userIsBusy: false)
+            calls.fire()
+            #expect(calls.installs == 0 && calls.timers.count == 1, "it waits once more")
+            calls.sheetOpen = false
+            calls.fire()
+            #expect(calls.installs == 1)
+        }
+
+        @Test
+        func `every export counts as open work, also Export All and the diagnostics sheet`() {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
+            #expect(!app.hasOpenWork)
+            app.exportAllConfirming = true
+            #expect(app.hasOpenWork)
+            app.exportAllConfirming = false
+            app.exportAllChoosingFile = true
+            #expect(app.hasOpenWork)
+            app.exportAllChoosingFile = false
+            app.exportAllRunning = true
+            #expect(app.hasOpenWork)
+            app.exportAllRunning = false
+            app.shell.presentsDiagnosticsExport = true
+            #expect(app.hasOpenWork)
+            app.shell.presentsDiagnosticsExport = false
+            #expect(!app.hasOpenWork)
+        }
+
+        @Test
+        func `an update that needs an administrator is offered until Sparkle's window is done with it`() {
+            let calls = Calls()
+            let controller = MacUpdateController(
+                after: { _, work in calls.timers.append(work) }, sheetIsOpen: { false }, discardRemnants: { calls.discards += 1 },
+            )
+            #expect(controller.command == nil, "a build without an updater has no command")
+            controller.updateOffered(version: "2026.12.1")
+            controller.receive(status: Self.status(.idle), userIsBusy: false)
+            #expect(controller.offeredVersion == "2026.12.1" && controller.readyVersion == nil)
+            #expect(calls.timers.isEmpty, "nothing installs by itself")
+            controller.updateOfferEnded()
+            #expect(controller.offeredVersion == nil)
+            controller.updateOffered(version: "2026.12.1")
+            controller.discardForUninstall()
+            #expect(controller.offeredVersion == nil && calls.discards == 1)
         }
 
         @Test

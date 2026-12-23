@@ -104,6 +104,8 @@
             preferences.migration.firstConnectIDs = [UUID()]
             preferences.migration.killSwitchPending = [UUID()]
             preferences.migration.killSwitchNotApplied = true
+            preferences.migration.setupOnDemandNames = ["home"]
+            preferences.migration.onDemandReminder = ["office"]
             let decoded = try JSONDecoder().decode(MacPreferences.self, from: JSONEncoder().encode(preferences))
             #expect(decoded == preferences)
             let old = try JSONDecoder().decode(MacPreferences.self, from: Data(#"{"onboardingComplete":true}"#.utf8))

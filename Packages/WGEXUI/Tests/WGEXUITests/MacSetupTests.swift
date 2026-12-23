@@ -44,6 +44,9 @@
                 "Step 4 of 5",
                 "Step 5 of 5",
             ])
+            #expect(MacOnboardingStep.path(imported: true, turnsOffWireGuard: false) == [
+                .welcome, .backgroundService, .bringTunnels, .killSwitch,
+            ])
             let skipped = MacOnboardingStep.path(imported: false)
             #expect(skipped == [.welcome, .backgroundService, .bringTunnels, .addTunnel])
             #expect(skipped.map { $0.progressLabel(in: skipped) } == ["Step 1 of 4", "Step 2 of 4", "Step 3 of 4", "Step 4 of 4"])
@@ -218,6 +221,8 @@
             #expect(view.contains("MacAddTunnelView("))
             #expect(view.contains("dismissTitle: MacStrings.notNow, dismiss: finished"))
             #expect(!view.contains("Button(MacStrings.back"))
+            // The first two steps have a way out too, which Esc answers.
+            #expect(view.components(separatedBy: "                notNowButton\n                continueButton").count - 1 == 2)
             for retired in ["back", "connectionAtStartup", "lockdown", "refreshServiceState"] {
                 #expect(!WGEXAccessibility.catalogue.contains { $0.id == "wgex.onboarding.\(retired)" })
             }

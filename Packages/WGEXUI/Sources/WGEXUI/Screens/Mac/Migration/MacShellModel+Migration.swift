@@ -63,6 +63,7 @@
         func persistSetupProgress() {
             guard migrationRunActive else { return }
             if let name = onboardingStep.storedName { preferences.migration.setupStep = name }
+            rememberOnDemandSeen()
             preferences.migration.setupImportedIDs = migration.importedIDs
             preferences.migration.setupImportedNames = migration.importedNames
             preferences.migration.setupKillSwitchChoice = migration.killSwitchChoice
@@ -85,12 +86,64 @@
             preferences.migration.setupImportedIDs = []
             preferences.migration.setupImportedNames = []
             preferences.migration.setupKillSwitchChoice = false
+            preferences.migration.setupOnDemandNames = []
+        }
+
+        /// Adds the official tunnels the last look saw with On-Demand on to what the open run remembers.
+        private func rememberOnDemandSeen() {
+            guard migrationRunActive else { return }
+            let known = preferences.migration.setupOnDemandNames
+            let new = migration.onDemandNames.filter { !known.contains($0) }
+            if !new.isEmpty { preferences.migration.setupOnDemandNames += new }
+        }
+
+        /// The steps setup shows. Without WireGuard on this Mac there is nothing to turn off.
+        var onboardingPath: [MacOnboardingStep] {
+            MacOnboardingStep.path(
+                imported: migration.importedCount > 0,
+                turnsOffWireGuard: onboardingStep == .turnOffWireGuard || !migration.wireGuardAbsent,
+            )
+        }
+
+        /// Continue on "Bring your WireGuard tunnels". "Turn off WireGuard" is passed over only when a look made now still finds
+        /// neither the official app nor one of its tunnels.
+        func continueFromBringTunnels() async {
+            if migration.wireGuardAbsent {
+                await migration.refreshWatch()
+                guard onboardingStep == .bringTunnels, migration.importedCount > 0 else { return }
+            }
+            moveSetup(to: migration.wireGuardAbsent ? .killSwitch : .turnOffWireGuard)
+        }
+
+        /// Tunnels that are gone from WGEX leave the open run and everything the migration still owes them. Otherwise setup
+        /// would go on counting them as imported, and their originals in WireGuard would look safe to delete. A run with no
+        /// import left has nothing to resume and ends.
+        func forgetMigratedTunnels(_ gone: Set<UUID>) {
+            guard !gone.isEmpty else { return }
+            if let offered = migration.killSwitchOfferID, gone.contains(offered) { migration.killSwitchOfferID = nil }
+            migration.forgetImported(gone)
+            var record = preferences.migration
+            let kept = zip(record.setupImportedIDs, record.setupImportedNames).filter { !gone.contains($0.0) }
+            let emptied = kept.isEmpty && !record.setupImportedIDs.isEmpty
+            record.setupImportedIDs = kept.map(\.0); record.setupImportedNames = kept.map(\.1)
+            record.firstConnectIDs.removeAll { gone.contains($0) }
+            record.plainFirstConnectIDs.removeAll { gone.contains($0) }
+            record.killSwitchPending.removeAll { gone.contains($0) }
+            if record != preferences.migration { preferences.migration = record }
+            guard emptied, migrationRunActive else { return }
+            closeMigrationRun()
+            migration.resetForSetup()
         }
 
         /// Shows setup again on the saved step when a run is unfinished (after a relaunch, or when the window was sent
         /// elsewhere). False when there is nothing to resume.
         @discardableResult
         func resumeMigrationSetup() -> Bool {
+            // An empty list also means that the tunnels are not loaded, so it drops nothing; deleting a tunnel drops it by itself.
+            if migrationSetupUnfinished, !profiles.isEmpty {
+                let present = Set(profiles.map(\.id))
+                forgetMigratedTunnels(Set(preferences.migration.setupImportedIDs).subtracting(present))
+            }
             guard migrationSetupUnfinished, let step = MacOnboardingStep(storedName: preferences.migration.setupStep) else { return false }
             if migration.importedIDs.isEmpty {
                 migration.restore(
@@ -99,8 +152,10 @@
                 )
             }
             // The protection step is only reached through a clear look at WireGuard, and a look is never reused: a resumed
-            // run lands on "Turn off WireGuard" and scans again.
-            moveSetup(to: step == .killSwitch ? .turnOffWireGuard : step)
+            // run lands on "Turn off WireGuard" and scans again. Without WireGuard on this Mac it lands on the import step, whose
+            // Continue looks again.
+            let resumed: MacOnboardingStep = migration.wireGuardAbsent ? .bringTunnels : .turnOffWireGuard
+            moveSetup(to: step == .killSwitch ? resumed : step)
             showsOnboarding = true
             return true
         }
@@ -161,7 +216,8 @@
             guard !migration.importedIDs.isEmpty else { return }
             // A tunnel that cannot run yet (`canActivate`) has no first connection to wait for and nothing to arm the kill
             // switch for: it is left out, and is finished in the editor like any other tunnel.
-            let ids = migration.importedIDs.filter { id in profiles.first { $0.id == id }.map(canActivate) ?? true }
+            // One that is no longer in WGEX is left out as well.
+            let ids = migration.importedIDs.filter { id in profiles.first { $0.id == id }.map(canActivate) ?? false }
             let known = preferences.migration.firstConnectIDs
             preferences.migration.firstConnectIDs += ids.filter { !known.contains($0) }
             if migration.killSwitchChoice {
@@ -173,6 +229,8 @@
             preferences.migration.killSwitchOffered = true
             migration.selfTestFailure = nil
             migration.applyAttempted = []
+            let reminded = preferences.migration.onDemandReminder
+            preferences.migration.onDemandReminder += preferences.migration.setupOnDemandNames.filter { !reminded.contains($0) }
             closeMigrationRun()
         }
 
@@ -242,8 +300,8 @@
             }
         }
 
-        /// A migrated tunnel is up: runs the self-test seam, then queues the "remove the old setup" suggestion and saves the
-        /// kill-switch choice on this tunnel. A failed test applies nothing and says why; the tunnel stays waiting.
+        /// A migrated tunnel is up: runs the self-test seam, then saves the kill-switch choice on this tunnel and queues the
+        /// "remove the old setup" suggestion. A failed test applies nothing and says why; the tunnel stays waiting.
         /// `applyKillSwitch` saves the choice on one tunnel.
         func firstConnectReached(_ id: UUID, applyKillSwitch: (UUID) async -> MigrationKillSwitchSave) async {
             // Claimed before the first await, so a second report of the same connection does nothing.
@@ -267,7 +325,7 @@
                 migration.firstConnectTask = nil
             }
             migration.firstConnect = nil
-            if let notice = Self.verdictNotice(outcome) {
+            if let notice = Self.verdictNotice(outcome, fromWireGuard: !migration.wireGuardAbsent) {
                 migration.selfTestFailure = notice
                 return
             }
@@ -276,12 +334,13 @@
             guard connectionSettled(id), outcome == .passed || handshakeSinceStart(id) else { return }
             preferences.migration.firstConnectIDs.removeAll { $0 == id }
             preferences.migration.plainFirstConnectIDs.removeAll { $0 == id }
-            if !plain, !preferences.migration.suggestionDismissed {
-                preferences.migration.suggestionPending = true
-            }
             if preferences.migration.killSwitchPending.contains(id) {
                 await applyPending(id, applyKillSwitch)
             }
+            guard !plain, !preferences.migration.suggestionDismissed else { return }
+            // The suggestion names what WireGuard has and WGEX has not, so it needs a look made now.
+            if untestedMigratedIDs.isEmpty { await migration.refreshWatch() }
+            preferences.migration.suggestionPending = true
         }
 
         /// One tunnel leaves the pending list only once its own save worked. A failure keeps it pending, is said, and is not
@@ -299,12 +358,13 @@
         }
 
         /// What the notice says when the test did not pass; nil for a pass and for no test (the flow goes on).
-        private static func verdictNotice(_ outcome: FirstConnectSelfTestOutcome) -> String? {
+        /// `fromWireGuard` is false on a Mac without the official app and its tunnels: nothing there can be turned back on.
+        private static func verdictNotice(_ outcome: FirstConnectSelfTestOutcome, fromWireGuard: Bool) -> String? {
             switch outcome {
-            case .cancelled: MigrationCopy.selfTestCancelled
+            case .cancelled: fromWireGuard ? MigrationCopy.selfTestCancelled : MigrationCopy.selfTestCancelledPlain
             case .anotherVPNActive: MigrationCopy.selfTestAnotherVPN
-            case let .failed(reason): MigrationCopy.selfTestFailed(reason)
-            case let .interrupted(reason): MigrationCopy.selfTestInterrupted(reason)
+            case let .failed(reason): MigrationCopy.selfTestFailed(reason, fromWireGuard: fromWireGuard)
+            case let .interrupted(reason): MigrationCopy.selfTestInterrupted(reason, fromWireGuard: fromWireGuard)
             case .passed, .notRun: nil
             }
         }
@@ -323,6 +383,48 @@
             migration.firstConnect?.rows(lastHandshake: status.health.lastHandshake)
         }
 
+        // MARK: The old setup
+
+        /// Migrated tunnels that have not passed a first connection yet.
+        var untestedMigratedIDs: [UUID] {
+            let record = preferences.migration
+            return record.firstConnectIDs.filter { !record.plainFirstConnectIDs.contains($0) }
+        }
+
+        /// The suggestion to remove the old setup shows once every migrated tunnel has passed its own first connection, and only
+        /// while there is an old setup to remove.
+        var showsOldSetupSuggestion: Bool {
+            preferences.migration.suggestionPending && untestedMigratedIDs.isEmpty && !migration.wireGuardAbsent
+        }
+
+        /// The tunnels the last look saw in WireGuard that have no tunnel of that name in WGEX, or only one that cannot start
+        /// yet: deleting them there could lose their keys. Nil when the look cannot vouch for a complete list.
+        var tunnelsToKeepInWireGuard: [String]? {
+            guard case let .scanned(scan)? = migration.lastScan else { return nil }
+            let names = profiles.filter { canActivate($0) }.map(\.name)
+            let missing = MigrationReconciliation(scan: scan, importedNames: names)?.notImportedNames ?? []
+            return missing.isEmpty && scan.verdict == .unverified ? nil : missing
+        }
+
+        /// A tunnel that connected by itself in WireGuard, and the WGEX tunnel of that name.
+        nonisolated struct OnDemandReminder: Equatable, Sendable {
+            package var name: String
+            package var profileID: UUID?
+        }
+
+        /// What is left of the reminder: a tunnel leaves it once on-demand activation is set up in WGEX.
+        var onDemandReminders: [OnDemandReminder] {
+            preferences.migration.onDemandReminder.compactMap { name in
+                let matches = profiles.filter { MigrationReconciliation.sameTunnel(imported: $0.name, official: name) }
+                let unset = matches.last { !isOnDemandConfigured($0) }
+                return matches.isEmpty || unset != nil ? OnDemandReminder(name: name, profileID: unset?.id) : nil
+            }
+        }
+
+        func dismissOnDemandReminder() {
+            preferences.migration.onDemandReminder = []
+        }
+
         /// "Dismiss" on the suggestion: it does not come back.
         func dismissOldSetupSuggestion() {
             preferences.migration.suggestionPending = false
@@ -335,7 +437,19 @@
             switch step {
             case .turnOffWireGuard: await migration.checkWireGuard()
             case .bringTunnels: await migration.refreshWatch()
-            case .welcome, .backgroundService, .killSwitch, .addTunnel: break
+            case .welcome, .backgroundService, .killSwitch, .addTunnel: return
+            }
+            rememberOnDemandSeen()
+        }
+
+        /// WGEX is in front again, perhaps after work in the WireGuard app: the step on screen, or the suggestion to delete
+        /// tunnels there, looks again. Not while a look is running or "Continue Anyway…" is asking.
+        func returnedToApp() async {
+            if showsOnboarding {
+                guard migration.turnOffState != .checking, !migration.confirmingContinueAnyway else { return }
+                await enteredOnboardingStep(onboardingStep)
+            } else if showsOldSetupSuggestion {
+                await migration.refreshWatch()
             }
         }
 

@@ -22,6 +22,7 @@ public struct WGEXMacApp: App {
                 if loginLaunch {
                     await model.shell.connectAtLogin()
                 }
+                await model.shell.returnedToApp()
             },
         )
         applicationDelegate.launch = { model.willFinishLaunching(event: $0) }
@@ -280,14 +281,10 @@ private struct MacAppCommands: View {
             .wgexControl(.main, "importCommand", label: MacStrings.importTunnelsFromFile)
         case .updates:
             // Absent in Debug and Lab builds and without a configured feed. A downloaded update waiting for a safe moment
-            // turns the command into the install the user may approve now.
-            if model.updates.isAvailable {
-                if model.updates.readyVersion != nil {
-                    Button(MacStrings.installUpdateAndRestartEllipsis) { model.updates.installReadyUpdate() }
-                } else {
-                    Button(MacStrings.checkForUpdates) { model.updates.checkForUpdates() }
-                        .disabled(!model.updates.canCheckForUpdates)
-                }
+            // or for an administrator turns the command into the install the user may approve now.
+            if let command = model.updates.command {
+                Button(command.title) { model.updates.runCommand() }
+                    .disabled(!command.enabled)
             }
         case .help:
             // Report a Problem opens the GitHub issues page; Export Diagnostics writes a file the user attaches themselves.

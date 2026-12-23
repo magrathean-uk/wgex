@@ -30,8 +30,9 @@ import WGEXUI
             let copy = MacAppErrorCopy.resolve(reason)
             #expect(copy == MacErrorCopy(.secureRequired))
             #expect(copy.title == "Secure install needed")
-            #expect(copy.action.contains("Secure Install"))
-            #expect(copy.action.contains("Settings"))
+            // The names on the button and the page, not names of their own.
+            #expect(copy.action.contains(MacStrings.secureInstall))
+            #expect(copy.action.contains(MacSettingsTab.service.title))
         }
     }
 #endif

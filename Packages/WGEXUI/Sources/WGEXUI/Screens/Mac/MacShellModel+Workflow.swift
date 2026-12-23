@@ -91,7 +91,8 @@
             }
         }
 
-        /// Completes setup durably: on step 2 Continue, and when secure install verifies from Background Service.
+        /// Completes setup durably: on step 2 Continue, on Not Now before that (setup does not open again by itself; the notice
+        /// about the background service stays in the window), and when secure install verifies from Background Service.
         func completeOnboarding() async {
             preferences.onboardingComplete = true
             if let flushPreferences {
@@ -113,7 +114,7 @@
                 // The run opens before the write, so the one immediate write carries it (no second, debounced one follows).
                 beginMigrationRun()
                 await completeOnboarding()
-            case .bringTunnels: moveSetup(to: .turnOffWireGuard)
+            case .bringTunnels: await continueFromBringTunnels()
             case .turnOffWireGuard: moveSetup(to: .killSwitch)
             case .killSwitch, .addTunnel: break
             }
@@ -184,6 +185,7 @@
             await perform {
                 try await self.operations.deleteProfile(profile)
                 self.profiles.removeAll { $0.id == profile.id }
+                self.forgetMigratedTunnels([profile.id])
                 if self.selectedProfileID == profile.id {
                     self.selectedProfileID = self.profiles.first?.id
                 }

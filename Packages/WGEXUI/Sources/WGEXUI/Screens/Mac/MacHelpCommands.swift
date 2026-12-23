@@ -3,7 +3,8 @@
 #if os(macOS)
     import Foundation
 
-    /// What the update command offers right now: "Check for Updates…", or "Install Update and Restart…" once a download waits.
+    /// What the update command offers right now: "Check for Updates…", "Install Update and Restart…" once a download waits, or
+    /// "Install Update…" when installing it needs an administrator.
     public struct MacUpdateCommand: Equatable, Sendable {
         public var title: String
         public var enabled: Bool

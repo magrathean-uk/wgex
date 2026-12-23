@@ -143,7 +143,7 @@ public nonisolated extension MacStrings {
 
     private static let updatesCatalogue: [String] = [
         checkForUpdates, checkForUpdatesAutomatically, automaticUpdatesNote, installUpdateAndRestartEllipsis, installAndRestart,
-        later, updateInstallExplanation, updateWaitsForTrial,
+        installUpdateEllipsis, later, updateInstallExplanation, updateWaitsForTrial,
     ]
 
     private static let shellCatalogue: [String] = [

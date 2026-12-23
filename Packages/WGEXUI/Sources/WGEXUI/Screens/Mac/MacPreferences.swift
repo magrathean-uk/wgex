@@ -91,10 +91,10 @@
         }
 
         /// The steps the progress dots show: the migration path once tunnels were imported, otherwise the path that ends on
-        /// Add a Tunnel.
-        public static func path(imported: Bool) -> [Self] {
-            imported ? [.welcome, .backgroundService, .bringTunnels, .turnOffWireGuard, .killSwitch]
-                : [.welcome, .backgroundService, .bringTunnels, .addTunnel]
+        /// Add a Tunnel. A Mac without WireGuard has nothing to turn off.
+        public static func path(imported: Bool, turnsOffWireGuard: Bool = true) -> [Self] {
+            guard imported else { return [.welcome, .backgroundService, .bringTunnels, .addTunnel] }
+            return [.welcome, .backgroundService, .bringTunnels] + (turnsOffWireGuard ? [.turnOffWireGuard, .killSwitch] : [.killSwitch])
         }
 
         public var title: String {
