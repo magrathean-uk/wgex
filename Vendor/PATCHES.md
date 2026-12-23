@@ -97,6 +97,7 @@ licence here must agree with it.
 | 2026-10-25 | Initial vendoring (P0-06): 20 source files and 3 licence texts, no modifications. |
 | 2026-12-23 | Ledger compared with the code: 8 source files are adapted, 12 are kept for reference only. A comparison of the 12 with every Swift file in `Apps/`, `Daemon/`, `Extensions/` and `Packages/` found no copied passage. Three files split out of `NEManagerClient.swift` got their own rows. |
 | 2026-12-23 | Go module `golang.org/x/sys` moved to `v0.51.0` in `Engine/go` (with its vendored copy) and `Tools/testpeer`. The `golang.zx2c4.com/wireguard` pin is unchanged. |
+| 2026-12-23 | Go module `golang.org/x/net` moved to `v0.65.0` in `Engine/go` (with its vendored copy) and `Tools/testpeer`; it raises `golang.org/x/crypto` to `v0.61.0`. The `golang.zx2c4.com/wireguard` pin is unchanged. |
 
 ## Adaptations
 
