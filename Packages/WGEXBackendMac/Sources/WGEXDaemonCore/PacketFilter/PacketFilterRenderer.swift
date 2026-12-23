@@ -382,6 +382,13 @@ private struct PFRuleBuilder {
                 : (context.tunnelRanges.allSatisfy(\.isIPv6) ? .ipv6 : nil)
             add(.block, .outbound, on: blockInterface, family: family, to: .literal("<\(PacketFilterRenderer.tunnelTable(context))>"))
         }
+        // A range the tunnel has no route for follows the route of the local network that holds its place, on whatever
+        // interface that is.
+        if !modifiers.captiveWindow {
+            for range in modifiers.unroutedRanges {
+                add(.block, .outbound, to: .literal(range.stringRepresentation))
+            }
+        }
     }
 }
 
@@ -442,11 +449,15 @@ private extension PFRuleBuilder {
 
     /// A profile's ListenPort admits its peers: UDP to the interface's own address on that port, while connecting or
     /// connected. Without it a kill switch drops the first handshake of a peer that has no Endpoint, and of one whose address
-    /// has changed. The state, bound to the interface, carries the replies.
+    /// has changed. The state, bound to the interface, carries the replies. Only for a socket of root, which the engine's is:
+    /// another user's program that holds the port gets nothing through a kill switch.
     mutating func listenPort() {
         guard modifiers.canary != .loopback, let port = context.listenPort else { return }
         for family in [PFRule.Family.ipv4, .ipv6] {
-            add(.pass, .inbound, on: underlay, family: family, proto: .udp, to: .interfaceAddress(underlay), port: port, state: true)
+            add(
+                .pass, .inbound, on: underlay, family: family, proto: .udp, to: .interfaceAddress(underlay), port: port, uid: 0,
+                state: true,
+            )
             rules[rules.count - 1].ifBound = true
         }
     }

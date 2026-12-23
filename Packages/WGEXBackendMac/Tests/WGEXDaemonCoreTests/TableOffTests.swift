@@ -66,6 +66,34 @@ private struct TableOffTests {
         }
     }
 
+    /// The local network that holds a range of the tunnel can be on another interface than the primary one, so the range is
+    /// blocked wherever its route leads, after the tunnel's own pass.
+    @Test
+    func `a range without a route is blocked on every interface but the tunnel`() throws {
+        let profile = try ControllerHarness.makeProfile(killSwitch: false)
+        let input = try PolicyModifiers(
+            allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: ControllerHarness.underlay,
+            unroutedRanges: [IPAddressRange("192.168.1.0/24")],
+        )
+        let (context, modifiers) = try PFPolicyModel.configuredProfile(
+            profile, input, underlayName: "en0", consoleUID: 501, portNAT6: nil,
+        )
+        func lines(_ policy: PacketFilterPolicy) throws -> [String] {
+            let (phase, effective, effectiveContext) = try PFPolicyModel.effective(
+                policy, context: context, modifiers: modifiers, natAnchorMissing: false,
+            )
+            return try PacketFilterRenderer.render(phase: phase, modifiers: effective, context: effectiveContext)
+                .split(separator: "\n").map(String.init)
+        }
+        let block = "block drop out quick inet from any to 192.168.1.0/24"
+        let connected = try lines(.connected(interfaceName: "utun7", endpoints: []))
+        let blocked = try #require(connected.firstIndex(of: block))
+        let tunnelPass = try #require(connected.firstIndex { $0.hasPrefix("pass out quick on utun7") })
+        #expect(tunnelPass < blocked)
+        // The page to sign in on may be at any address.
+        #expect(try !lines(.captiveWindow(expires: Date(timeIntervalSinceNow: 60))).contains(block))
+    }
+
     /// With no route installed and the kill switch off, part of the protection cannot be enforced, so the status never
     /// claims it. A kill switch, or routes the daemon manages, keep the protected status.
     @Test(arguments: [(true, false, false), (true, true, true), (false, false, true)])

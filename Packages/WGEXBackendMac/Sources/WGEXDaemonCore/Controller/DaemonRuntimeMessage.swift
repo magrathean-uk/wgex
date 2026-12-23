@@ -8,6 +8,8 @@ public enum DaemonRuntimeMessage: String, Sendable {
     case wrappingKeyUnavailable = "Wrapping key is unavailable; secure install is required before storing secrets"
     /// The journal was damaged: what it said about Lockdown is unknown, so Lockdown is on.
     case journalReplaced = "The service's journal was damaged and has been replaced; Lockdown is on until an administrator turns it off"
+    /// The journal was damaged during a trial, or after an uninstall: Lockdown is known to be off.
+    case journalRestored = "The service's journal was damaged and is back at its last copy; Lockdown is off, and any trial is undone"
     /// Owned PF references are reacquired without releasing a foreign reference.
     case externalReferenceReleased = "Owned pf enable reference was externally released; reacquiring"
     /// The monitor cannot currently verify protection.

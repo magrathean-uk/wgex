@@ -173,6 +173,26 @@ private struct HealthEvaluatorTests {
         #expect(evaluator.evaluate().level == .unresponsive)
     }
 
+    /// The session of an idle server ends after three minutes: its old handshake must not hide that the server in use is dead.
+    @Test
+    func `an expired handshake of an idle peer is asked again and vouches for nothing meanwhile`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let idle = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let used = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: idle, at: Date()))
+        clock.advance(.seconds(170))
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).level == .healthy)
+        clock.advance(.seconds(15))
+        // The same episode of the silent peer: only the idle one is asked.
+        let expired = evaluator.consume(.txWithoutRx(peer: used, since: clock.now))
+        #expect(expired.requests == [.forceHandshakeWith(idle)])
+        #expect(expired.level != .healthy)
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).requests.isEmpty)
+        #expect(evaluator.consume(.handshakeCompleted(peer: idle, at: Date())).level == .healthy)
+        clock.advance(.seconds(180))
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).requests.isEmpty)
+    }
+
     @Test
     func `custom thresholds preserve the legacy initializer and control judgement`() {
         let clock = TestHealthClock()

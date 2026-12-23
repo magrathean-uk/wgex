@@ -116,11 +116,14 @@ public struct PolicyModifiers: Sendable, Hashable {
     /// The global Lockdown is on (ADR-009). It forces every blocking phase to end in `block all`, whatever the configured
     /// tunnel's own kill switch says.
     public let lockdown: Bool
+    /// The intended tunnel's ranges without a route, because a local network of this Mac holds their place.
+    public let unroutedRanges: [IPAddressRange]
     public init(
         allowLAN: Bool, captiveWindow: CaptiveWindowRecord?, consoleUID: UInt32?, underlay: UnderlaySnapshot,
         exclusions: [IPAddressRange] = [], exclusionPorts: [PortExclusion] = [], lockdown: Bool = false,
+        unroutedRanges: [IPAddressRange] = [],
     ) {
-        self.lockdown = lockdown
+        self.lockdown = lockdown; self.unroutedRanges = unroutedRanges
         self.allowLAN = allowLAN; self.captiveWindow = captiveWindow; self.consoleUID = consoleUID; self.underlay = underlay
         self.exclusions = exclusions; self.exclusionPorts = exclusionPorts
     }

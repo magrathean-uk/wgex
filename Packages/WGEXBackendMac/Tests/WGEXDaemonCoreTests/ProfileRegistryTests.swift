@@ -144,6 +144,22 @@ private struct ProfileRegistryTests {
     }
 
     @Test
+    func `a damaged record of the boot tunnel starts from its repair copy`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let id = harness.profile.id
+        try await harness.registry.setStartBeforeLogin(id, enabled: true, connectionUID: ControllerHarness.uid)
+        try await harness.journal.mutate(generation: harness.controller.currentGeneration) { $0.intent = nil }
+        await harness.controller.cancelBackgroundWork()
+        try harness.directory.directory("profiles").replace(id.uuidString + ".json", with: Data("invalid".utf8))
+        let replacement = try harness.replacementController()
+        try await replacement.reconcileAtStartup()
+        #expect(await replacement.status.recoveryFailureReason == nil)
+        #expect(await replacement.status.protection == .protected)
+        #expect(await replacement.activeProfileID() == id)
+        await replacement.cancelBackgroundWork()
+    }
+
+    @Test
     func `a damaged registration that still says it starts before login is reported and never skipped`() async throws {
         let harness = try ControllerHarness(); try await harness.install()
         let id = harness.profile.id.uuidString

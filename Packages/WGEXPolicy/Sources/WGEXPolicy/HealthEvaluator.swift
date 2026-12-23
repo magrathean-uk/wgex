@@ -27,7 +27,7 @@ public struct HealthEvaluation: Sendable, Hashable {
     public enum Request: Sendable, Hashable {
         /// A new handshake with every peer; the failure named none.
         case forceHandshake
-        /// A new handshake with this silent peer alone.
+        /// A new handshake with this peer alone: it is silent, or its last handshake is too old to vouch for the tunnel.
         case forceHandshakeWith(PublicKey)
     }
 
@@ -46,7 +46,8 @@ public struct HealthEvaluation: Sendable, Hashable {
 ///
 /// Each peer has its own episode: only its own handshake ends it, so the answers of one
 /// server never ask again for another that stays silent. The level is the tunnel's: a silent
-/// peer lowers it only while no other peer is known to answer.
+/// peer lowers it only while no other peer is known to answer. When a peer is silent, a handshake
+/// of another one counts only as long as its session lasts; after that this peer is asked too.
 public struct HealthEvaluator<Time: HealthClock>: Sendable {
     private struct Failure {
         let observed: Duration
@@ -61,8 +62,10 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
     private var lastActivity: Duration
     /// Open failure episodes; the nil key is an episode the engine named no peer for.
     private var failures: [PublicKey?: Failure] = [:]
-    /// Peers whose last sign is a handshake.
-    private var answering: Set<PublicKey> = []
+    /// Peers whose last sign is a handshake, and when it was.
+    private var answering: [PublicKey: Duration] = [:]
+    /// Idle peers with an expired handshake that have not been asked for a new one yet.
+    private var expired: Set<PublicKey> = []
     private var recoveringAt: Duration?
     private var lastHandshake: Date?
 
@@ -80,9 +83,12 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         switch input {
         case let .txWithoutRx(peer, since):
             if let peer {
-                answering.remove(peer)
+                answering.removeValue(forKey: peer)
+                for (other, answeredAt) in answering where now - answeredAt > thresholds.handshakeLifetime {
+                    answering.removeValue(forKey: other); expired.insert(other)
+                }
             } else {
-                answering = []
+                answering = [:]
             }
             if failures[peer] == nil {
                 failures[peer] = Failure(observed: now, since: min(since, now))
@@ -91,7 +97,8 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         case let .handshakeCompleted(peer, at):
             lastHandshake = at; recoveringAt = nil
             if let peer {
-                answering.insert(peer); failures.removeValue(forKey: peer); failures.removeValue(forKey: nil)
+                answering[peer] = now; expired.remove(peer)
+                failures.removeValue(forKey: peer); failures.removeValue(forKey: nil)
             } else {
                 failures = [:]
             }
@@ -147,13 +154,17 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         return result(now - lastActivity >= thresholds.idleAfter ? .idle : .healthy, requests: requests)
     }
 
-    /// Asks each silent peer for a handshake once per episode.
+    /// Asks each silent peer for a handshake once per episode, and each peer whose handshake has expired once.
     private mutating func probe(at now: Duration) -> [HealthEvaluation.Request] {
         let unasked = failures.filter { $0.value.probeAt == nil }.map(\.key)
         for peer in unasked {
             failures[peer]?.probeAt = now
         }
-        return unasked.map { $0.map(HealthEvaluation.Request.forceHandshakeWith) ?? .forceHandshake }
+        let requests: [HealthEvaluation.Request] = unasked.map { $0.map(HealthEvaluation.Request.forceHandshakeWith) ?? .forceHandshake }
+        // One that has its own open episode is asked there.
+        let idle = expired.filter { failures[$0] == nil }
+        expired = []
+        return requests + idle.map(HealthEvaluation.Request.forceHandshakeWith)
     }
 
     private func result(_ level: TunnelHealth.Level, requests: [HealthEvaluation.Request] = []) -> HealthEvaluation {

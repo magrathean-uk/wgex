@@ -82,7 +82,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: Self.isCaptive(policy) ? document.captiveWindow : nil,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown, unroutedRanges: policyUnroutedRanges,
             ))
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
             // Record the target first; a crash must never restore a former tun pass.
@@ -438,7 +438,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: journal.snapshot().captiveWindow,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown, unroutedRanges: policyUnroutedRanges,
             ))
             let token = try await ports.policy.acquireToken(existing: journal.snapshot().pfToken)
             // Retain returned token even if superseded while the adapter was suspended.

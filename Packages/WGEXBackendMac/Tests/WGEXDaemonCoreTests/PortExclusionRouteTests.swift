@@ -306,6 +306,42 @@ private struct PortExclusionRouteTests {
         await stack.controller.cancelBackgroundWork()
     }
 
+    /// Wi-Fi with one of the tunnel's ranges stays connected while Ethernet is the primary interface: its own route is no other
+    /// VPN there either. When Wi-Fi goes, only the route table changes, and the tunnel takes its route back.
+    @Test(arguments: [false, true])
+    func `a second network with one of the tunnel's ranges leaves out that route too`(pluggedInLater: Bool) async throws {
+        let stack = try await ModelStack()
+        stack.model.attach("en5", index: 5)
+        try stack.model.assign([IPAddressRange("203.0.113.10/24")], to: "en5")
+        try stack.model.seed("192.168.1.0", prefix: 24, scope: 0, index: 4, flags: 0x101, gateway: "192.168.1.10")
+        try await Self.split(stack)
+        let ethernet = try UnderlaySnapshot(
+            v4: 5, v6: nil, resolvers: ["203.0.113.53"], interfaceNames: ["en5"], interfaceV4Name: "en5",
+            lanSubnets: [IPAddressRange("203.0.113.0/24")], ipv4Router: "203.0.113.1",
+        )
+        if pluggedInLater {
+            try await Self.moved(stack, lan: ["192.168.1.0/24"])
+        } else {
+            try await stack.controller.pathChanged(ethernet, satisfied: true)
+        }
+        let generation = try await stack.start()
+        await stack.host.handshake(generation, on: stack.controller)
+        if pluggedInLater {
+            try await stack.controller.pathChanged(ethernet, satisfied: true)
+        }
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(await stack.controller.status.localNetworkOverlaps == ["192.168.1.0/24"])
+        #expect(await stack.controller.policyUnroutedRanges.map(\.stringRepresentation) == ["192.168.1.0/24"])
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@5", "10.77.0.0/24@0"])
+
+        try stack.model.drop("192.168.1.0")
+        try await stack.controller.networkChanged(trigger: .route)
+        #expect(await stack.controller.status.localNetworkOverlaps.isEmpty)
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@5", "10.77.0.0/24@0", "192.168.1.0/24@0"])
+        #expect(await stack.controller.status.phase == .active(generation))
+        await stack.controller.cancelBackgroundWork()
+    }
+
     @Test
     func `another VPN's route for a range the local network also uses is still refused`() async throws {
         let stack = try await ModelStack()

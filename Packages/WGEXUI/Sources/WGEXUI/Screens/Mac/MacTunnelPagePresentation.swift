@@ -87,7 +87,7 @@
                 let rows = TunnelPageRows.server(peer, index: index, up: up, sample: sample)
                 groups.append(Group(id: "server.\(index)", title: title, rows: rows))
             }
-            let notes = up ? TunnelPageRows.routeNotes(profile) + TunnelPageRows.exclusionNotes(model.status) : []
+            let notes = up ? TunnelPageRows.routeNotes(profile) + TunnelPageRows.exclusionNotes(model.status, profile: profile) : []
             groups.append(Group(id: "protection", title: MacStrings.protection, rows: [
                 Row("killSwitch", MacStrings.killSwitch, model.killSwitchWord(for: profile), link: .protectionPage),
                 Row(

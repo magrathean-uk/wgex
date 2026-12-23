@@ -144,6 +144,35 @@ private struct SeveralServersTests {
         try await rig.stop()
     }
 
+    /// Nothing was sent to the first server for so long that its session is over. Its old handshake proves nothing when the
+    /// second one, which carries the traffic, stops answering.
+    @Test(arguments: [false, true])
+    func `an idle server's old handshake does not keep a dead tunnel connected`(idleAnswers: Bool) async throws {
+        let rig = try await rig(answers: ["192.0.2.1"])
+        await rig.answer(rig.first)
+        rig.harness.clock.advance(.seconds(7200))
+        await rig.answer(rig.second)
+        await rig.silence(rig.second)
+        #expect(await rig.handshakes(with: rig.first) == 1)
+        #expect(await rig.handshakes(with: rig.second) == 1)
+        if idleAnswers {
+            await rig.answer(rig.first)
+            try await rig.tick(after: 8)
+            #expect(await rig.harness.controller.status.phase == .active(rig.epoch))
+            #expect(await rig.harness.controller.status.protection == .protected)
+        } else {
+            try await waitForCondition { rig.harness.clock.pendingSleeps.contains(TunnelController.peerLossGrace) }
+            rig.harness.clock.advance(TunnelController.peerLossGrace)
+            try await waitForCondition {
+                let lost = await rig.harness.controller.status.phase == .reasserting(rig.epoch, reason: .endpointRotation)
+                let idle = await rig.harness.controller.operation == nil
+                return lost && idle
+            }
+            #expect(await rig.harness.controller.status.protection == .blocked)
+        }
+        try await rig.stop()
+    }
+
     /// The first server has one address and is down; the second one works, but only at its second address.
     @Test
     func `a server's second address is tried while another server has none left`() async throws {

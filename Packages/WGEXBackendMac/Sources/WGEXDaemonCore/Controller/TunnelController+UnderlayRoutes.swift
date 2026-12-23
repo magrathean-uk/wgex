@@ -8,19 +8,27 @@ import WGEXDaemonProtocol
 package extension TunnelController {
     // MARK: A local network with one of the tunnel's own ranges
 
-    /// `routes` without those whose exact place the Mac's own local network holds. Both cannot stand in the routing table,
-    /// and refusing the whole start would name another VPN that does not exist. The rest is installed; the packet filter
-    /// blocks the tunnel's ranges on the physical interface, so what is left out reaches nothing, not even in the clear, and
-    /// the status names it.
+    /// `routes` without those whose exact place a local network of this Mac holds, on the primary interface or on another one
+    /// (Wi-Fi beside Ethernet). Both cannot stand in the routing table, and refusing the whole start would name another VPN
+    /// that does not exist. The rest is installed; the packet filter blocks what is left out on every interface but the
+    /// tunnel (`policyUnroutedRanges`), so it reaches nothing, not even in the clear, and the status names it.
     func withoutLocalNetwork(_ routes: [RouteSpec], identity: TunnelIdentity) async -> [RouteSpec] {
-        let local = Set(underlay.lanSubnets.map {
-            RouteSpec(destination: $0.network.address, prefixLength: $0.networkPrefixLength, interfaceName: identity.name)
-        })
-        let candidates = routes.filter(local.contains)
-        let held = candidates.isEmpty
-            ? [] : await ports.routes.localNetworkRoutes(candidates, identity: identity, underlay: underlay)
-        snapshot.localNetworkOverlaps = held.map { "\($0.destination)/\($0.prefixLength)" }.sorted()
+        let held = routes.isEmpty ? [] : await ports.routes.localNetworkRoutes(routes, identity: identity, underlay: underlay)
+        let overlaps = held.map { "\($0.destination)/\($0.prefixLength)" }.sorted()
+        if overlaps != snapshot.localNetworkOverlaps {
+            snapshot.localNetworkOverlaps = overlaps
+            noteLostDNS()
+        }
         return held.isEmpty ? routes : routes.filter { !held.contains($0) }
+    }
+
+    /// Port 53 stays shut on the physical interface, where the same address is another machine's, so with every DNS server in a
+    /// left-out range no lookup gets through. The status names the range; this says what it costs.
+    private func noteLostDNS() {
+        let ranges = snapshot.localNetworkOverlaps.compactMap { try? IPAddressRange($0) }
+        guard let profile = policyProfile, profile.installsTunnelDNS,
+              profile.interface.dns.allSatisfy({ server in ranges.contains { $0.contains(server.address) } }) else { return }
+        tunnelLog(profile.id, "The tunnel's DNS server is in a range this network uses too, so it cannot look up names here")
     }
 
     /// Before the journalled routes are installed again on a network that may have changed: a route the new local network
@@ -38,6 +46,22 @@ package extension TunnelController {
         var resources = resource(generation)
         resources.routes = canary + next
         try updateResource(resources, generation: generation)
+    }
+
+    /// The left-out ranges for the packet filter, bound to the intended tunnel's profile as `policyExclusions`.
+    var policyUnroutedRanges: [IPAddressRange] {
+        guard let profileID = intended?.profileID, policyProfileID == profileID else { return [] }
+        return snapshot.localNetworkOverlaps.compactMap { try? IPAddressRange($0) }
+    }
+
+    /// A network on another interface than the primary one can end without a path change; a route change is its only sign.
+    /// The routes it held then join the record again, which the caller installs.
+    func revisitLocalNetworkRoutes(generation: Generation) async throws {
+        let before = snapshot.localNetworkOverlaps
+        guard !before.isEmpty else { return }
+        try await settleLocalNetworkRoutes(generation: generation)
+        guard snapshot.localNetworkOverlaps != before else { return }
+        try await applyPolicy(journal.snapshot().pfPolicy, generation: generation)
     }
 
     // MARK: Scoped IPv6 halves

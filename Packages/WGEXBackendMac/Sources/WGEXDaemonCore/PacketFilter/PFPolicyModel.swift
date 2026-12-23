@@ -47,7 +47,7 @@ package enum PFPolicyModel {
             canary: PFCanaryFamily.choose(modifiers.underlay), exclusions: modifiers.exclusions,
             exclusionPorts: modifiers.exclusionPorts, portNAT: portNAT, portNAT6: portNAT6,
             allowOutsideIPv4: allowOutsideIPv4, killSwitch: killSwitch,
-            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true,
+            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true, unroutedRanges: modifiers.unroutedRanges,
         ))
     }
 
@@ -132,7 +132,7 @@ package enum PFPolicyModel {
             exclusionPorts: modifiers.exclusionPorts, portNAT: natAnchorMissing ? nil : modifiers.portNAT,
             portNAT6: natAnchorMissing ? nil : modifiers.portNAT6,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
-            routesUnmanaged: modifiers.routesUnmanaged,
+            routesUnmanaged: modifiers.routesUnmanaged, unroutedRanges: modifiers.unroutedRanges,
         ), preserveLabContext(effective, original: context))
     }
 }

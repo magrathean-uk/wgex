@@ -188,7 +188,10 @@ private struct KillSwitchPolicyTests {
         var listening = try profile(killSwitch: true)
         listening.interface.listenPort = 51821
         listening.peers[0].endpoint = nil
-        let passes = ["inet", "inet6"].map { "pass in quick on en0 \($0) proto udp from any to (en0) port 51821 keep state (if-bound)" }
+        // Only for a socket of root, the engine's: another user's program on that port must not get through a kill switch.
+        let passes = ["inet", "inet6"].map {
+            "pass in quick on en0 \($0) proto udp from any to (en0) port 51821 user 0 keep state (if-bound)"
+        }
         let rules = try lines(phase, listening), open = phase == .connecting || phase == .connected
         #expect(rules.filter { $0.contains("port 51821") } == (open ? passes : []))
         #expect(rules.last == Self.blockAll)

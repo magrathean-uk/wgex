@@ -12,6 +12,8 @@ public protocol InterfaceIdentityReading: Sendable {
     func identity(named name: String) async throws -> TunnelIdentity?
     /// Addresses currently assigned to the interface; only the host address is compared.
     func addresses(named name: String) async throws -> [IPAddressRange]
+    /// The name of the interface a route message carries as an index; nil when none has it, or the port cannot say.
+    func nameOfInterface(at index: UInt32) async -> String?
 }
 
 /// Route requests and optional bulk observation share one kernel port.
@@ -44,8 +46,8 @@ public protocol DaemonRouteProgramming: Sendable {
     /// Reports currently observed owned routes.
     func ownedRoutes() async -> [RouteSpec]
     /// Those of `routes` whose place in the routing table the Mac's own local network holds: an unmarked entry with the same
-    /// destination and prefix on the physical interface and without a gateway, which no VPN's route looks like. Empty when
-    /// the port cannot ask the kernel.
+    /// destination and prefix on a physical interface, the primary one or another, and without a gateway, which no VPN's
+    /// route looks like. Empty when the port cannot ask the kernel.
     func localNetworkRoutes(_ routes: [RouteSpec], identity: TunnelIdentity, underlay: UnderlaySnapshot) async -> [RouteSpec]
     /// The interface the kernel selects for an unscoped packet to `address` (an RTM_GET host lookup); nil when the
     /// lookup fails or the port cannot ask the kernel. The evidence for the system DNS route claim (dnsfree review).
@@ -383,12 +385,22 @@ public extension RouteTable {
         for route in routes {
             // A lookup that fails makes no claim: the install meets the entry itself and reports it.
             guard let entry = try? await lookup(route, identity: identity, canary: nil) else { continue }
-            let physical = route.destination.contains(":") ? underlay.v6 : underlay.v4
-            if !entry.hasOwnershipMark, entry.flags & Self.gatewayFlag == 0, physical == UInt32(entry.index) {
+            guard !entry.hasOwnershipMark, entry.flags & Self.gatewayFlag == 0 else { continue }
+            let primary = route.destination.contains(":") ? underlay.v6 : underlay.v4, index = UInt32(entry.index)
+            let physical = if primary == index { true } else { await isPhysical(index) }
+            if physical {
                 held.append(route)
             }
         }
         return held
+    }
+
+    /// Whether an interface leads to a local network: it has a link-layer address, which utun, ipsec, ppp and loopback have
+    /// not, and is not one of the virtual Ethernet interfaces a VPN creates.
+    private func isPhysical(_ index: UInt32) async -> Bool {
+        guard let name = await identities.nameOfInterface(at: index), !name.hasPrefix("tap"), !name.hasPrefix("feth"),
+              let identity = try? await identities.identity(named: name) else { return false }
+        return identity.interfaceIndex == index && identity.linkAddress != nil
     }
 
     func removeRoutes(_ routes: [RouteSpec], of generation: Generation) async throws(DaemonFailure) {

@@ -99,7 +99,8 @@ extension TunnelController {
         } catch {
             try check(generation)
             guard allowLastGoodOnFailure, !cached.isEmpty else { throw error }
-            answer = UnderlayAnswer(addresses: cached)
+            // What worked before says nothing about the addresses this lookup would have found.
+            answer = UnderlayAnswer(addresses: cached, complete: false)
         }
         guard !answer.addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
         return answer
@@ -131,7 +132,9 @@ extension TunnelController {
     private func performPathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {
         self.underlay = underlay
         appliedPathSatisfied = satisfied
-        snapshot.health.level = healthLevel(health.updatePath(satisfied ? .satisfied : .unsatisfied))
+        let evaluation = health.updatePath(satisfied ? .satisfied : .unsatisfied)
+        snapshot.health.level = healthLevel(evaluation)
+        forgetSilentPeers(evaluation.requests)
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .pathChanged, generation: generation)); publish()
         guard satisfied else {
             if intended != nil {

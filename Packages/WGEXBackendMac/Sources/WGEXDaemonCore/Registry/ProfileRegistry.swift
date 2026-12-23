@@ -160,7 +160,7 @@ public actor ProfileRegistry {
     }
 
     public func profile(_ id: UUID, connectionUID: UInt32) async throws -> DaemonProfile {
-        guard let record = try repository.load(id) else { throw DaemonFailure.registryNotFound }
+        guard let record = try recordForRepair(id) else { throw DaemonFailure.registryNotFound }
         guard record.ownerUID == connectionUID else { throw DaemonFailure.registryNotOwner }
         try Self.validate(record.registration)
         observeProfile(record.registration.profile)
@@ -180,7 +180,7 @@ public actor ProfileRegistry {
     }
 
     internal func registrationForStartUnlocked(_ id: UUID, connectionUID: UInt32) throws -> RegisteredProfile {
-        guard let record = try repository.load(id) else { throw DaemonFailure.registryNotFound }
+        guard let record = try recordForRepair(id) else { throw DaemonFailure.registryNotFound }
         guard connectionUID == 0 || record.ownerUID == connectionUID else { throw DaemonFailure.registryNotOwner }
         try Self.validate(record.registration)
         observeProfile(record.registration.profile)
@@ -291,11 +291,12 @@ public actor ProfileRegistry {
     }
 
     /// The tunnel to start before login. A damaged record of another tunnel is left out; one of the tunnel that starts before
-    /// login is reported, never taken as no choice.
+    /// login answers from its repair copy, and without one it is reported, never taken as no choice.
     public func bootIntent() throws -> TunnelIntent? {
         let profiles = try repository.all().filter { $0.startBeforeLoginOverride == true }
         guard profiles.count <= 1 else { throw DaemonFailure.registryMultipleBootProfiles }
-        guard try !repository.damagedRegistrations().contains(where: \.startsBeforeLogin) else { throw DaemonFailure.stateInvalidDocument }
+        guard try !repository.damagedRegistrations().contains(where: { $0.startsBeforeLogin && !$0.hasRepairCopy })
+        else { throw DaemonFailure.stateInvalidDocument }
         guard let record = profiles.first else { return nil }
         try Self.validate(record.registration)
         return TunnelIntent(profileID: record.registration.profile.id, ownerUID: record.ownerUID)
@@ -487,7 +488,7 @@ public extension ProfileRegistry {
     /// Whether `expected` is still the profile's registration: the same revision and interface key. Read in one actor turn,
     /// so it never observes an install half done.
     func isCurrentRegistration(_ expected: DaemonProfile) async -> Bool {
-        guard let current = try? repository.load(expected.profile.id) else { return false }
+        guard let current = try? recordForRepair(expected.profile.id) else { return false }
         return current.registration.revision == expected.revision
             && current.registration.profile.interface.publicKey == expected.profile.interface.publicKey
     }

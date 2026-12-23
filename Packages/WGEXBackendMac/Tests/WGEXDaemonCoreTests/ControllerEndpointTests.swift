@@ -72,6 +72,7 @@ private struct ControllerEndpointTests {
     @Test
     func `health uses engine events and bounds recent events at thirty two`() async throws {
         let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         await harness.controller.consume(.txWithoutRx(since: harness.clock.wallNow.addingTimeInterval(-15)), generation: epoch)
         #expect(await harness.controller.status.health.level == .degraded(reason: "txWithoutRx"))
         #expect(harness.trace.calls.contains("engine.handshake"))
@@ -103,6 +104,28 @@ private struct ControllerEndpointTests {
         #expect(harness.trace.calls.contains("engine.bump"))
         #expect(!harness.trace.calls.contains("engine.handshake"))
         #expect(!harness.trace.calls.contains("engine.endpoints"))
+    }
+
+    /// The keepalives that failed while the network was away found the server silent, and nobody could ask it then.
+    @Test
+    func `a server that fell silent while the network was away is asked when it returns`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        let peer = try #require(harness.profile.peers.first?.publicKey)
+        await harness.handshake(epoch)
+        await #expect(throws: DaemonFailure.controllerOperationFailed) {
+            try await harness.controller.pathChanged(ControllerHarness.underlay, satisfied: false)
+        }
+        harness.clock.advance(.seconds(15))
+        let since = harness.clock.wallNow.addingTimeInterval(-15)
+        await harness.controller.consume(.txWithoutRx(peer: peer, since: since), generation: epoch)
+        #expect(!harness.trace.calls.contains("engine.handshake"))
+        try await harness.controller.pathChanged(ControllerHarness.underlay, satisfied: true)
+        #expect(await harness.controller.status.phase == .reasserting(epoch, reason: .endpointRotation))
+        #expect(await harness.controller.status.protection == .blocked)
+        #expect(harness.trace.calls.filter { $0 == "engine.handshake" }.count == 1)
+        await harness.handshake(epoch)
+        #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(await harness.controller.status.health.level == .healthy)
     }
 
     @Test
@@ -149,6 +172,18 @@ private struct ControllerEndpointTests {
         #expect(await harness.controller.status.phase == .active(second))
         #expect(await harness.controller.status.health.lastHandshake == nil)
         #expect(await harness.controller.status.awaitsFirstHandshake)
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+    }
+
+    @Test
+    func `silence before the first handshake is still waiting for the server`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        let peer = try #require(harness.profile.peers.first?.publicKey)
+        let since = harness.clock.wallNow.addingTimeInterval(-15)
+        await harness.controller.consume(.txWithoutRx(peer: peer, since: since), generation: epoch)
+        let status = await harness.controller.status
+        #expect(status.phase == .active(epoch) && status.awaitsFirstHandshake)
+        #expect(StatusAssessment(status: status, platform: .mac).standing == .connecting)
         _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
     }
 

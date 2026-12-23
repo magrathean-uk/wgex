@@ -261,6 +261,19 @@ extension TunnelController {
         }
     }
 
+    /// A network that came back: the peers that fell silent while it was away have to answer on it before they count again. The
+    /// endpoint refresh that follows finds them silent and not asked lately, and asks them.
+    package func forgetSilentPeers(_ requests: [HealthEvaluation.Request]) {
+        for request in requests {
+            switch request {
+            case .forceHandshake:
+                rotation.handshakePeers = []; rotation.askedAt = [:]
+            case let .forceHandshakeWith(peer):
+                rotation.handshakePeers.remove(peer); rotation.askedAt.removeValue(forKey: peer)
+            }
+        }
+    }
+
     /// Ends a pending back-off, so that the peers it was for are tried again with the rest.
     package func stopLookingForPeers() {
         rotation.retryTask?.cancel(); rotation.retryTask = nil

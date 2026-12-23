@@ -94,6 +94,22 @@
                     + "while the tunnel is up those addresses cannot be reached, neither through the tunnel nor on this network. "
                     + "To reach them on this network, add the range to the exclusions.",
             ])
+            #expect(try TunnelPageRows.exclusionNotes(status, profile: home()) == TunnelPageRows.exclusionNotes(status))
+        }
+
+        /// The service refuses an exclusion that holds the tunnel's DNS server, and no lookup gets through while it is left out.
+        @Test func `a left-out route with the tunnel's DNS server says that names cannot be looked up`() throws {
+            var status = TunnelStatus.idle
+            status.localNetworkOverlaps = ["192.168.1.0/24"]
+            var profile = try home()
+            profile.interface.dns = try [DNSServer("192.168.1.1")]
+            let note = try #require(TunnelPageRows.exclusionNotes(status, profile: profile).first)
+            #expect(note.contains("The tunnel's DNS server is one of them, so names cannot be looked up through it."))
+            #expect(!note.contains("exclusions"))
+            // Another server outside the range still answers; the range cannot be excluded all the same.
+            profile.interface.dns = try [DNSServer("192.168.1.1"), DNSServer("10.8.0.1")]
+            let partly = try #require(TunnelPageRows.exclusionNotes(status, profile: profile).first)
+            #expect(!partly.contains("looked up") && !partly.contains("exclusions"))
         }
 
         // MARK: Editor

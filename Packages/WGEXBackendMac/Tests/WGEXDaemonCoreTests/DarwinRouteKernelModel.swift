@@ -91,6 +91,10 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         state.withLock { state in state.interfaces[name].map { Self.identity(name, $0) } }
     }
 
+    package func nameOfInterface(at index: UInt32) -> String? {
+        state.withLock { $0.interfaces.first { $0.value.index == index }?.key }
+    }
+
     package func addresses(named name: String) -> [IPAddressRange] {
         state.withLock { $0.interfaces[name]?.addresses ?? [] }
     }

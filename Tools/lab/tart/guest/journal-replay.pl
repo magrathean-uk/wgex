@@ -81,7 +81,7 @@ my $checkpoint = slurp("$directory/journal.json", 0);
 my $document = object(eval { $json->decode($checkpoint) } // die "journal invalid\n");
 my $sequence = delete $document->{journalSequence} // 0;
 die "journal checkpoint invalid\n" unless uint64($sequence);
-die "journal invalid version\n" unless defined $document->{schemaVersion} && $document->{schemaVersion} =~ /\A[12]\z/;
+die "journal invalid version\n" unless defined $document->{schemaVersion} && $document->{schemaVersion} =~ /\A[123]\z/;
 
 # Generations are UInt64 in the daemon. Anything else is refused before a numeric comparison, whose warning would quote
 # the journal value. $message names the file at fault: the checkpoint or the log.
@@ -173,6 +173,7 @@ while ($offset + 4 <= length $log) {
     }
     $offset += $size + 36;
 }
-$document->{schemaVersion} = 2;
+# As the daemon writes it: 3 while a resource holds an IPv6 router, otherwise 2.
+$document->{schemaVersion} = ($document->{schemaVersion} // 2) eq '3' ? 3 : 2;
 $document->{journalSequence} = $sequence;
 print $json->encode($document), "\n";

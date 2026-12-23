@@ -90,6 +90,8 @@
         let directory: StateDirectory
         let floor: MinimumBuildFloor
         let journal: DaemonJournal
+        /// What to say about a damaged journal this launch replaced; nil when it was in order.
+        let journalNotice: DaemonRuntimeMessage?
         let keyProvider: any DaemonKeyProvisioning
 
         init(build: Int, log: @Sendable (DaemonRuntimeMessage) -> Void) throws {
@@ -98,8 +100,10 @@
             floor = MinimumBuildFloor(directory: directory)
             try floor.admit(build: UInt64(build))
             journal = try DaemonJournal(directory: directory, repairingDamage: true)
-            if journal.replacedDamagedFiles {
-                log(.journalReplaced)
+            journalNotice = journal.replacedDamagedFiles
+                ? (journal.snapshot().settings.lockdown ? .journalReplaced : .journalRestored) : nil
+            if let journalNotice {
+                log(journalNotice)
             }
             keyProvider = SystemDaemonKeyProvider()
             do { _ = try keyProvider.wrappingKey() }
@@ -163,9 +167,9 @@
         makeDiagnostics: DaemonRuntime.DiagnosticsFactory,
     ) throws -> SystemRuntimeBackend {
         let diagnostics = makeDiagnostics { try await network.snapshot() }
-        if storage.journal.replacedDamagedFiles {
+        if let notice = storage.journalNotice {
             // Also in the daemon-wide ring, which the app's Log page and the diagnostics export show.
-            diagnostics.recordEngine(DaemonRuntimeMessage.journalReplaced.rawValue, date: Date(), profileID: nil)
+            diagnostics.recordEngine(notice.rawValue, date: Date(), profileID: nil)
         }
         let store = try DaemonSecretStore(
             directory: storage.directory, keyProvider: storage.keyProvider,

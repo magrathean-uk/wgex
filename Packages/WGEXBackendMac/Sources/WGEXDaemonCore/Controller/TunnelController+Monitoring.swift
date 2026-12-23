@@ -36,6 +36,7 @@ public extension TunnelController {
             try await controller.verifyPolicy(refresh: true)
             guard controller.journal.snapshot().captiveWindow == nil,
                   let engine = controller.engines[epoch], controller.resource(epoch).identity != nil else { return }
+            try await controller.revisitLocalNetworkRoutes(generation: epoch)
             let resources = controller.resource(epoch)
             // Install is ownership-checked and idempotent; foreign replacement is a failure, never a takeover.
             try await controller.ports.routes.install(resources.routes, generation: epoch)
@@ -309,13 +310,13 @@ extension TunnelController {
         }
     }
 
-    /// Until a server has answered, a tunnel that asked one is neither healthy nor idle: it waits, and the status says so. A
-    /// tunnel whose peers all dial in has asked nobody.
+    /// Until a server has answered, a tunnel that asked one is neither healthy nor idle, and silence is nothing new: it waits,
+    /// and the status says so. A tunnel whose peers all dial in has asked nobody.
     package func healthLevel(_ evaluation: HealthEvaluation) -> TunnelHealth.Level {
         guard evaluation.lastHandshake == nil, !rotation.candidates.isEmpty else { return evaluation.level }
         switch evaluation.level {
-        case .healthy, .idle: return .degraded(reason: TunnelHealth.awaitingFirstHandshake)
-        case .degraded, .unresponsive, .offline: return evaluation.level
+        case .healthy, .idle, .degraded, .unresponsive: return .degraded(reason: TunnelHealth.awaitingFirstHandshake)
+        case .offline: return .offline
         }
     }
 

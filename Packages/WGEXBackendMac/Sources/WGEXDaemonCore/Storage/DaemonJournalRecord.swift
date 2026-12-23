@@ -179,15 +179,18 @@ extension DaemonJournal {
     /// Lockdown would not be applied after a restart. The files are kept as `*.damaged` and a safe document takes their
     /// place: the last checkpoint if it can still be read, otherwise an empty one. What the lost records said about Lockdown
     /// is unknown, so it is on, and only an administrator can turn it off; after an uninstall the marker keeps the service
-    /// inert instead. The checkpoint is replaced before the log is emptied, so a crash in between repairs again and never
-    /// leaves a journal without the block. A newer version, unsafe metadata and a read error are not damage and still refuse.
+    /// inert instead. In a cutover trial it is known: a trial is armed only while Lockdown is off, every change of it writes a
+    /// checkpoint, and the next start undoes it, so Lockdown stays off. The checkpoint is replaced before the log is emptied,
+    /// so a crash in between repairs again and never leaves a journal without the block. A newer version, unsafe metadata and
+    /// a read error are not damage and still refuse.
     package static func repairIfDamaged(_ directory: StateDirectory) throws -> Bool {
         do { _ = try load(directory); return false }
         catch where isDamage(error) { /* Replaced below. */ }
         let kept = try? directory.read("journal.json").map { try JSONDecoder().decode(JournalCheckpoint.self, from: $0) }
         var document = kept?.document ?? DaemonJournalDocument()
         document.cleanShutdownAt = nil
-        if document.uninstall == nil {
+        let trialOpen = document.cutover.map { $0.isArmed || $0.rollbackPending } ?? false
+        if document.uninstall == nil, !trialOpen {
             document.settings.lockdown = true
         }
         for name in ["journal.json", "journal.log"] {

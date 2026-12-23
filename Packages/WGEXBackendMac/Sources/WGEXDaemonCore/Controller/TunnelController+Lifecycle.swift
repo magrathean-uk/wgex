@@ -131,6 +131,7 @@ extension TunnelController {
             hookSession = nil
             clearPolicyFailure()
             snapshot.health = .idle // The last session's handshake says nothing about this one's server.
+            snapshot.localNetworkOverlaps = []
             transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
             try await checkpoint(.validateSecrets, generation: generation)
             try ProfileRegistry.validate(registration)

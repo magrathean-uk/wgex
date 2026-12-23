@@ -117,4 +117,18 @@ private struct UnderlayResolverTests {
         _ = try await harness.start()
         #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["192.0.2.9"])
     }
+
+    /// Only IPv6 was used so far, and nothing answers now: what is known says nothing about an IPv4 address.
+    @Test
+    func `a failed lookup never blames missing IPv6 on the last good addresses`() async throws {
+        let ipv4Only = UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["underlay-test"], ipv6DefaultRouteAvailable: false,
+        )
+        let harness = try ControllerHarness(underlay: ipv4Only); try await harness.install()
+        try harness.journal.mutate(generation: nil) { $0.lastGoodAddresses["peer.example.test"] = ["2001:db8::1"] }
+        harness.trace.fail(at: "resolver.resolve")
+        await #expect(throws: DaemonFailure.startup(.resolverUnavailable)) { _ = try await harness.start() }
+        #expect(await harness.controller.status.protectionNote != .ipv6Unavailable)
+        await harness.controller.cancelBackgroundWork()
+    }
 }

@@ -135,7 +135,8 @@ extension DaemonClient {
                 if error is DaemonClientError { return }
                 if let error = error as? DaemonError {
                     switch error {
-                    case .downgradeDetected, .unsupportedProtocolVersion, .unauthorised: return
+                    // Not `downgradeDetected`: a service below the floor ends by itself, and the installed one answers next.
+                    case .unsupportedProtocolVersion, .unauthorised: return
                     default: break
                     }
                 }

@@ -150,6 +150,9 @@ public struct PFModifiers: Sendable, Equatable {
     /// blocks cannot rely on a route (the `::/0` blackhole is gone) or on the primary underlay alone. They render without an
     /// interface binding, so they hold on every interface; the tunnel's own pass precedes them.
     public let routesUnmanaged: Bool
+    /// Ranges of the tunnel that have no route, because a local network of this Mac holds their place. That network may be on
+    /// another interface than the primary one, so they are blocked on every interface but the tunnel.
+    public let unroutedRanges: [IPAddressRange]
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
@@ -157,8 +160,10 @@ public struct PFModifiers: Sendable, Equatable {
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
         exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
         allowOutsideIPv4: Bool = false, killSwitch: Bool = true, routesUnmanaged: Bool = false,
+        unroutedRanges: [IPAddressRange] = [],
     ) {
         self.killSwitch = killSwitch
+        self.unroutedRanges = Array(Set(unroutedRanges.map(\.network))).sorted()
         self.routesUnmanaged = routesUnmanaged
         self.canary = canary
         self.portNAT = portNAT; self.portNAT6 = portNAT6

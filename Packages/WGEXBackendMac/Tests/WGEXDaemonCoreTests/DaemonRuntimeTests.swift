@@ -132,7 +132,11 @@ private struct DaemonRuntimeTests {
         #expect(await harness.controller.activeProfileID() == nil)
         #expect(await harness.controller.status.protection == .unprotected)
         try repository.remove(second.id)
-        try harness.directory.directory("profiles").replace(first.id.uuidString + ".json", with: Data("invalid".utf8))
+        // Neither the record nor its repair copy can be used; what is left says that it starts before login.
+        let left = #"{"ownerUID":501,"startBeforeLoginOverride":true,"registration":{"profile":{"id":"\#(first.id.uuidString)"}}}"#
+        for suffix in [".json", ".repair"] {
+            try harness.directory.directory("profiles").replace(first.id.uuidString + suffix, with: Data(left.utf8))
+        }
         await #expect(throws: DaemonFailure.startup(.profileUnavailable)) { try await harness.controller.reconcileAtStartup() }
         #expect(await harness.controller.status.protection == .unprotected)
     }

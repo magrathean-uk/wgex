@@ -41,6 +41,11 @@ public enum InterfaceFence: Sendable, Hashable {
 }
 
 public extension InterfaceIdentityReading {
+    /// A port that cannot ask the kernel names no interface.
+    func nameOfInterface(at _: UInt32) async -> String? {
+        nil
+    }
+
     /// Reads the interface once and applies `fence`; returns the refusing check and the observed identity, or nil.
     func breach(of recorded: TunnelIdentity, fence: InterfaceFence) async throws -> (InterfaceFence.Breach, TunnelIdentity?)? {
         let current = try await identity(named: recorded.name)

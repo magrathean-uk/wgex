@@ -22,6 +22,9 @@ public struct HealthThresholds: Sendable, Hashable {
     public var probeGrace: Duration = .seconds(10)
     /// One good window restores health after reception resumes.
     public var recoveryWindow: Duration = .seconds(15)
+    /// How long a handshake vouches for its peer (`RejectAfterTime`): after that the session is gone, and only a new handshake
+    /// shows that the server still answers.
+    public var handshakeLifetime: Duration = .seconds(180)
 
     /// Creates a threshold set.
     public init(txWithoutRxWindow: Duration, idleAfter: Duration, unresponsiveWindows: Int) {
