@@ -35,6 +35,21 @@ public enum IOSEditFeedback {
     /// Why a cancelled or timed-out install means the edit was rolled back.
     public static let rolledBack = "it could not be applied, so the previous settings were restored."
 
+    /// Connect on demand was saved for a tunnel while another one is in use; arming it now would turn that one off.
+    public static func onDemandWaits(_ name: String) -> String {
+        "“\(name)” was saved. Its connect on demand starts when you next turn it on, because another tunnel is in use."
+    }
+
+    /// The tunnel was asked to stop, but its saved rules could not be turned off.
+    public static func mayComeBack(_ name: String) -> String {
+        "“\(name)” was turned off, but connect on demand could not be. It may connect again by itself. If it does, turn it off again."
+    }
+
+    /// The stop was not confirmed and the saved rules could not be armed again.
+    public static func restartFailedOnDemandOff(_ name: String) -> String {
+        "“\(name)” could not be restarted, and its connect on demand is off until you next turn it on. Check the tunnel status."
+    }
+
     public static func restartFailed(_ name: String) -> String {
         "“\(name)” could not be restarted. Check the tunnel status."
     }

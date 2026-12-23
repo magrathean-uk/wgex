@@ -19,6 +19,18 @@ package nonisolated enum HistoryCopy {
         raw ? rawNote : eventsNote
     }
 
+    /// The Events note on iPhone and iPad, where the app records what it sees and the VPN extension keeps the handshakes.
+    package static let deviceEventsNote =
+        "Events: the last \(TunnelStatus.recentEventLimit) that WGEX saw since it started, with the running tunnel's handshakes, oldest first. Times show in your time zone; a saved or shared file uses UTC."
+
+    /// The Raw note on iPhone and iPad, which have no background service.
+    package static let deviceRawNote =
+        "Raw: the log WGEX and its VPN extension keep on this device, oldest first. Times are UTC, in the screen and in a saved or shared file."
+
+    package static func deviceNote(raw: Bool) -> String {
+        raw ? deviceRawNote : deviceEventsNote
+    }
+
     /// Message in the save panel, naming exactly what is written.
     package static func saveNote(raw: Bool) -> String {
         raw

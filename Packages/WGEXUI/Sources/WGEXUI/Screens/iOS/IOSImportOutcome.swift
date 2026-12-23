@@ -9,7 +9,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
         /// The start was requested; live status decides whether it became active or failed.
         case connecting
         case started
-        /// The start did not happen; `connection` says what is connected now.
+        /// The start did not happen; `connection` says why, when that is known, and what is connected now.
         case failed(connection: String)
     }
 
@@ -32,18 +32,23 @@ public struct IOSImportOutcome: Equatable, Sendable {
         switch phase {
         case .active:
             start = .started
-        case .failed:
-            fail()
+        case let .failed(reason, _, _):
+            fail(reason)
         case .idle:
-            if sawProgress { fail() }
+            if sawProgress { fail(nil) }
         default:
             sawProgress = true
         }
     }
 
-    private mutating func fail() {
+    private mutating func fail(_ reason: TunnelError?) {
         let note = Self.connectionNote(previous: previousName, stoppedPrevious: previousName != nil, stopFailed: false)
-        start = .failed(connection: note)
+        start = .failed(connection: Self.explained(reason, note))
+    }
+
+    /// The cause of a failed start, when one is known, before the note on what is connected now.
+    public static func explained(_ reason: TunnelError?, _ note: String) -> String {
+        [reason.flatMap(IOSFailureCopy.cause), note].compactMap(\.self).joined(separator: " ")
     }
 
     public var savedLine: String {

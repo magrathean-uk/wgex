@@ -45,6 +45,19 @@ private struct StatusAssessmentTests {
     }
 
     @Test
+    func `a tunnel on its way up reads as that on iPhone and iPad without a claim, and stays unverified on the Mac`() {
+        let connecting = status(.preparing(generation), .unknown, responding: false)
+        let reconnecting = status(.reasserting(generation, reason: .pathChanged), .unknown, responding: false)
+        #expect(StatusAssessment(status: connecting, platform: .iOS).standing == .connecting)
+        #expect(StatusAssessment(status: connecting, platform: .iOS).nextAction == .cancel)
+        #expect(StatusAssessment(status: reconnecting, platform: .iOS).stateWord == StatusWords.reconnectingState)
+        #expect(StatusAssessment(status: status(.active(generation), .unknown), platform: .iOS).standing == .unverified)
+        #expect(StatusAssessment(status: connecting, platform: .mac).standing == .unverified)
+        #expect(StatusAssessment(status: reconnecting, platform: .mac).standing == .unverified)
+        #expect(StatusAssessment(status: connecting, platform: .iOS, freshness: .stale).standing == .stale)
+    }
+
+    @Test
     func `a stopping tunnel offers disconnect and says it is deactivating`() {
         let stopping = status(.stopping(generation, reason: .userRequested), .unprotected)
         let assessment = StatusAssessment(status: stopping, platform: .mac)

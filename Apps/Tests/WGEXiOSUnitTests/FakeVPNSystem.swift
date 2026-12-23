@@ -14,6 +14,12 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     private var dates: [UUID: Date] = [:]
     private var holdConnecting = false
     private var startFailure: TunnelError?
+    private var stopFailure: TunnelError?
+    private var saveFailure: TunnelError?
+    private var loadFailures = 0
+    /// Reads of the system's configurations so far.
+    internal private(set) var loads = 0
+    private var providerStatus: TunnelStatus?
     private var sequence: UInt64 = 0
     private let events = AsyncStream<VPNStatusEvent>.makeStream()
 
@@ -21,15 +27,23 @@ internal actor FakeVPNSystem: VPNManagerSystem {
 
     // MARK: VPNManagerSystem
 
-    internal func loadAll() -> [VPNManagerRecord] {
-        stored.map { record in
+    internal func loadAll() throws -> [VPNManagerRecord] {
+        loads += 1
+        if loadFailures > 0 {
+            loadFailures -= 1
+            throw TunnelError.backendUnavailable
+        }
+        return stored.map { record in
             var copy = record
             copy.status = statuses[record.id] ?? .disconnected
             return copy
         }
     }
 
-    internal func save(_ record: VPNManagerRecord) {
+    internal func save(_ record: VPNManagerRecord) throws {
+        if let saveFailure {
+            throw saveFailure
+        }
         let id = record.configuration.profileID
         stored.removeAll { $0.configuration.profileID == id }
         stored.append(record)
@@ -46,7 +60,10 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         begin(id)
     }
 
-    internal func stop(_ id: UUID) {
+    internal func stop(_ id: UUID) throws {
+        if let stopFailure {
+            throw stopFailure
+        }
         end(id)
     }
 
@@ -59,8 +76,11 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         events.stream
     }
 
-    internal func sendProviderMessage(_: UUID, data _: Data) throws -> Data {
-        throw TunnelError.backendUnavailable
+    internal func sendProviderMessage(_: UUID, data: Data) throws -> Data {
+        guard let providerStatus, try ProviderCodec.decode(ProviderMessage.self, from: data) == .status else {
+            throw TunnelError.backendUnavailable
+        }
+        return try ProviderCodec.encode(ProviderReply.status(providerStatus))
     }
 
     internal func connectedDate(_ id: UUID) -> Date? {
@@ -102,6 +122,29 @@ internal actor FakeVPNSystem: VPNManagerSystem {
 
     internal func failStart(_ error: TunnelError?) {
         startFailure = error
+    }
+
+    internal func failStop(_ error: TunnelError?) {
+        stopFailure = error
+    }
+
+    internal func failSave(_ error: TunnelError?) {
+        saveFailure = error
+    }
+
+    /// The next `count` reads of the configurations throw.
+    internal func failLoads(_ count: Int) {
+        loadFailures = count
+    }
+
+    /// What the tunnel's own process answers when the app asks for its status; nil answers nothing.
+    internal func answer(providerStatus status: TunnelStatus?) {
+        providerStatus = status
+    }
+
+    /// The person removes the VPN configuration in Settings > VPN.
+    internal func removeBehind(_ id: UUID) {
+        stored.removeAll { $0.id == id }
     }
 
     /// Something other than the app changed the saved configuration.

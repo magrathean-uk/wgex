@@ -184,7 +184,15 @@ internal final class AppModel: IOSAppState {
         secretComposition = composition.secretComposition
         appearanceOverride = composition.appearanceOverride
         backend = composition.backend
-        if let backend = composition.backend {
+        if let client = composition.backend as? NEManagerClient {
+            let sessions = applied
+            readStatistics = { try await client.statistics() }
+            // The client says when it left a session running that lacks the saved flags; the save that asked marks it as waiting.
+            installProfile = { profile in
+                let older = try await client.installProfile(profile)
+                await sessions.noteInstall(profile.id, leftOlderSession: older)
+            }
+        } else if let backend = composition.backend {
             readStatistics = { try await backend.statistics() }
             installProfile = { try await backend.install($0) }
         } else {
@@ -451,35 +459,35 @@ internal extension AppModel {
         isBusy = true
         defer { isBusy = false }
         if on {
-            if case .failed = await startTunnel(id, using: backend) {
-                operationMessage = "The connection request failed. Protection cannot be assumed."
-            } else {
-                operationMessage = nil
+            switch await startTunnel(id, using: backend) {
+            case .started: operationMessage = nil
+            case let .failed(_, stopFailed, reason):
+                // A tunnel that could not be turned off for this one says nothing about why this one would not start.
+                operationMessage = stopFailed ? Self.connectionRequestFailed : IOSFailureCopy.startFailure(reason)
             }
             return
         }
         do {
             manualStopRequested = true
-            try await backend.stop(id)
-            operationMessage = nil
-        } catch { operationMessage = "The connection request failed. Protection cannot be assumed." }
+            operationMessage = try await stopTunnel(id, using: backend)
+        } catch { operationMessage = Self.connectionRequestFailed }
     }
 
-    /// What `startTunnel` did; a failure says whether the running tunnel was already turned off or could not be.
+    /// What `startTunnel` did; a failure says whether the running tunnel was already turned off or could not be, and why.
     enum StartResult {
         case started
-        case failed(stoppedPrevious: Bool, stopFailed: Bool)
+        case failed(stoppedPrevious: Bool, stopFailed: Bool, reason: TunnelError)
     }
 
     /// Stops a different running tunnel, then starts `id` and nothing else. The caller owns `isBusy`.
     func startTunnel(_ id: UUID, using backend: any TunnelBackend) async -> StartResult {
         // A tunnel whose key item is gone cannot start; nothing is stopped for it.
-        if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false) }
+        if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false, reason: .secretsUnavailable) }
         var stopped = false
         if let running = activeProfileID, running != id {
             manualStopRequested = true
             do { try await backend.stop(running) }
-            catch { return .failed(stoppedPrevious: false, stopFailed: true) }
+            catch { return .failed(stoppedPrevious: false, stopFailed: true, reason: Self.reason(error)) }
             stopped = true
         }
         if selectedProfileID != id {
@@ -490,11 +498,11 @@ internal extension AppModel {
         do {
             // The saved configuration is always already in the system (saveProtection and the launch check write it), so a
             // start from here reads the same settings as one from Settings or connect on demand.
-            try await backend.start(id, transport: nil)
+            try await requestStart(id, using: backend)
             // A session the app starts after every write has completed reads all of them.
             applied.pending.remove(id)
             return .started
-        } catch { return .failed(stoppedPrevious: stopped, stopFailed: false) }
+        } catch { return .failed(stoppedPrevious: stopped, stopFailed: false, reason: Self.reason(error)) }
     }
 
     func savePreferences() async {

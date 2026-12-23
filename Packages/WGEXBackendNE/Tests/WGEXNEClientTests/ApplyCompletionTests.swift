@@ -316,6 +316,23 @@ private struct ApplyCompletionTests {
     }
 
     @Test
+    func `the stop observation sees the end of a session even when on-demand has already begun the next one`() {
+        func ended(_ statuses: [VPNStatus]) -> Bool {
+            var observation = StopObservation()
+            return statuses.contains { observation.observe($0) }
+        }
+        #expect(ended([.connected, .disconnecting, .disconnected]))
+        #expect(ended([.connected, .invalid]))
+        // The disconnected state was never read.
+        #expect(ended([.connected, .disconnecting, .connecting]))
+        #expect(ended([.connected, .connecting]))
+        #expect(ended([.connecting, .disconnecting, .connected]))
+        // Still the session that was asked to stop.
+        #expect(!ended([.connected, .connected, .disconnecting]))
+        #expect(!ended([.connecting, .connected, .reasserting, .connected]))
+    }
+
+    @Test
     func `the start observation confirms only a connection and fails only a manager seen leaving the stopped state`() {
         func outcome(_ statuses: [VPNStatus]) -> StartObservation.Outcome? {
             var observation = StartObservation()

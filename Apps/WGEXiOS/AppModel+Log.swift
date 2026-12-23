@@ -5,6 +5,14 @@ import Foundation
 import Observation
 import WGEXCore
 import WGEXDiagnostics
+import WGEXNEClient
+
+/// A backend whose tunnel keeps a report of its own that is read only on request.
+internal nonisolated protocol ProviderReportSource: Sendable {
+    func refreshProviderReport() async
+}
+
+extension NEManagerClient: ProviderReportSource {}
 
 @MainActor @Observable
 internal final class IOSLogState {
@@ -49,6 +57,23 @@ internal extension AppModel {
 
     /// The view owns this task. Closing it cancels polling; reopening reads the persisted log immediately.
     func watchLog() async {
+        async let events: Void = watchEvents()
+        await watchLines()
+        await events
+    }
+
+    /// The running tunnel keeps its handshakes itself, so it is asked for them while the page is open; they arrive with the
+    /// status as events.
+    private func watchEvents() async {
+        guard let source = backend as? any ProviderReportSource else { return }
+        while !Task.isCancelled {
+            await source.refreshProviderReport()
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { break }
+        }
+    }
+
+    private func watchLines() async {
         while !Task.isCancelled {
             // Reading is cheap; formatting happens only if the Raw view asks for `logText`, and nothing is published when
             // the file has not changed, so an idle log does not wake the screen.

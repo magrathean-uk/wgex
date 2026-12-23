@@ -24,10 +24,26 @@ internal final class ProtectionApplyState {
     /// How long a restart for the kill switch waits for the tunnel to be up again. Tests shorten it.
     @ObservationIgnored internal var settleTimeout: Duration = .seconds(45)
 
+    /// The tunnels whose last install left a session running that lacks the saved flags, until the save that made it asks.
+    @ObservationIgnored private var olderSessions: Set<UUID> = []
+
     internal init() {}
 
     internal func forget(_ id: UUID) {
         pending.remove(id)
+        olderSessions.remove(id)
+    }
+
+    internal func noteInstall(_ id: UUID, leftOlderSession: Bool) {
+        guard leftOlderSession else {
+            olderSessions.remove(id)
+            return
+        }
+        olderSessions.insert(id)
+    }
+
+    internal func takeOlderSession(_ id: UUID) -> Bool {
+        olderSessions.remove(id) != nil
     }
 }
 
@@ -35,7 +51,8 @@ internal final class ProtectionApplyState {
 internal enum RestartResult: Equatable {
     /// The tunnel was stopped and a start was requested.
     case started
-    /// The tunnel could not be stopped, or the request was refused before anything was done: it runs as it did.
+    /// The request was refused before anything was done, or the stop was not confirmed in time: the tunnel may still run with
+    /// the settings it had, or go down later.
     case unchanged
     /// The tunnel was stopped and the start was refused or failed: it is off.
     case off
@@ -113,16 +130,17 @@ internal extension AppModel {
     /// them, so a restart is offered. A mark kept from an earlier launch ends when the system says the tunnel is idle. Skipped
     /// while another change is under way, which saves its own result; the next launch or disconnect checks again.
     func reconcileInstalledConfigurations() async {
-        guard backend != nil, profilesUnavailable == nil, !restorationPending, !isBusy, !applied.reconciling else { return }
+        guard backend != nil, profilesUnavailable == nil, !restorationPending, !isBusy, !applied.reconciling,
+              !profiles.isEmpty || !applied.pending.isEmpty else { return }
         applied.reconciling = true
         isBusy = true
         defer { isBusy = false; applied.reconciling = false }
-        var marks = applied.pending
-        for id in marks where await applied.access.idle(id) == true {
-            marks.remove(id)
-        }
+        // One read of the system for every tunnel: the connection switch is off for as long as this takes.
+        guard let tunnels = await applied.access.tunnels() else { return }
+        let installed = Dictionary(tunnels.map { ($0.profileID, $0) }, uniquingKeysWith: { first, _ in first })
+        var marks = applied.pending.filter { installed[$0]?.isIdle == false }
         for profile in profiles {
-            guard let saved = await applied.access.installed(profile.id) else { continue }
+            guard let saved = installed[profile.id]?.configuration else { continue }
             let wanted = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
             guard saved != wanted, let predates = try? await applied.access.write(profile) else { continue }
             if predates, saved.ios != wanted.ios {
@@ -210,6 +228,12 @@ internal extension AppModel {
         do { try await backend.stop(id) }
         catch {
             operationMessage = IOSEditFeedback.restartFailed(name)
+            // The stop turned connect on demand off before it asked the tunnel to go down, which can still happen. The saved
+            // rules, always-on lockdown among them, are armed again so that they bring it back; a newer start or stop decides
+            // for itself.
+            if Self.reason(error) != .cancelled, await followOnDemandRules(id) == nil {
+                operationMessage = IOSEditFeedback.restartFailedOnDemandOff(name)
+            }
             return .unchanged
         }
         if case .failed = await startTunnel(id, using: backend) {

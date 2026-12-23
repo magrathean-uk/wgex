@@ -44,7 +44,8 @@ public nonisolated enum EventDescription {
         case .revisionConflict: MacStrings.revisionConflictConsequence
         case .busy: MacStrings.busyConsequence
         case .secretsUnavailable: MacStrings.keysAreUnavailable
-        case .backendUnavailable: MacStrings.backgroundServiceUnavailable
+        case .backendUnavailable:
+            ProtectionContext.Platform.current == .mac ? MacStrings.backgroundServiceUnavailable : PlatformStrings.vpnExtensionUnavailable
         case .permissionDenied: MacStrings.permissionDenied
         case .timedOut: MacStrings.timedOut
         case let .engine(code): MacStrings.engineError(String(code))

@@ -80,24 +80,26 @@ public struct StatusAssessment: Sendable, Hashable {
             return operation
         }
         switch status.protection {
-        case .unknown: return .unverified
+        // On iPhone and iPad the system itself reports the phase, so a tunnel on its way up reads as that and claims nothing
+        // about traffic meanwhile. Elsewhere a report without protection proves no phase either.
+        case .unknown: return platform == .iOS ? comingUp(status.phase) ?? .unverified : .unverified
         case .captiveWindow: return platform == .mac ? .signInWindow : .unverified
         case .protected, .blocked, .unprotected, .unsupported: break
         }
-        switch status.phase {
-        case .preparing, .configuring: return .connecting
-        case .reasserting: return .reconnecting
-        case .idle, .active, .captiveWindow, .stopping, .failed: return settled(status.protection, platform: platform)
-        }
+        return comingUp(status.phase) ?? settled(status.protection, platform: platform)
     }
 
     /// A start or reconnect the service is still working on is shown as such whatever the last protection was.
     private static func inFlight(_ status: TunnelStatus) -> Standing? {
         guard status.serviceResponding, status.operationInFlight else { return nil }
-        switch status.phase {
-        case .preparing, .configuring: return .connecting
-        case .reasserting: return .reconnecting
-        default: return nil
+        return comingUp(status.phase)
+    }
+
+    private static func comingUp(_ phase: TunnelPhase) -> Standing? {
+        switch phase {
+        case .preparing, .configuring: .connecting
+        case .reasserting: .reconnecting
+        case .idle, .active, .captiveWindow, .stopping, .failed: nil
         }
     }
 

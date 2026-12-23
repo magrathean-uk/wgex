@@ -97,8 +97,11 @@ internal extension NEManagerClient {
 
     /// A reply that misses the deadline fails with `.timedOut`; the abandoned send is cancelled and its late result dropped.
     /// The race is unstructured on purpose: a system that ignores cancellation must not hold the caller past the deadline.
-    func awaitReply(_ exchange: ProviderExchange) async throws -> ProviderReply {
-        let gate = exchange.gate, sleep = sleep, timeout = providerMessageTimeout
+    /// `timer` replaces the client's own sleep for the deadline.
+    func awaitReply(
+        _ exchange: ProviderExchange, sleep timer: (@Sendable (Duration) async throws -> Void)? = nil,
+    ) async throws -> ProviderReply {
+        let gate = exchange.gate, sleep = timer ?? sleep, timeout = providerMessageTimeout
         let data = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, any Error>) in
                 gate.install(continuation)

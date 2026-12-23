@@ -64,9 +64,9 @@ internal extension AppModel {
             // Only the request was accepted; live status decides whether the tunnel came up.
             importOutcome?.start = .connecting
             observeImportOutcome(status)
-        case let .failed(stoppedPrevious, stopFailed):
+        case let .failed(stoppedPrevious, stopFailed, reason):
             let note = IOSImportOutcome.connectionNote(previous: previous, stoppedPrevious: stoppedPrevious, stopFailed: stopFailed)
-            importOutcome?.start = .failed(connection: note)
+            importOutcome?.start = .failed(connection: IOSImportOutcome.explained(stopFailed ? nil : reason, note))
         }
     }
 

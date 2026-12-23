@@ -93,7 +93,7 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         let saved = (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?[Self.revisionKey] as? String
         guard saved == revision else { throw TunnelError.cancelled }
         guard let session = manager.connection as? NETunnelProviderSession else { throw NEVPNError(.configurationInvalid) }
-        let watch = StartWatch(connection: manager.connection)
+        let watch = ConnectionWatch(connection: manager.connection, goal: .up(StartObservation()))
         defer { watch.end() }
         let gate = watch.gate
         try await withTaskCancellationHandler {
@@ -104,11 +104,14 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
                     return
                 }
                 watch.arm()
-                do {
-                    try session.startTunnel(options: Self.startOptions(record, transport: nil))
-                } catch {
-                    gate.finish(.failure(error))
-                    return
+                // On-demand may have begun the next session between the stop and this start; it read the saved configuration.
+                if !VPNManagerRecord.isLive(Self.map(manager.connection.status)) {
+                    do {
+                        try session.startTunnel(options: Self.startOptions(record, transport: nil))
+                    } catch {
+                        gate.finish(.failure(error))
+                        return
+                    }
                 }
                 watch.inspect()
             }
@@ -125,12 +128,26 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
 
     @MainActor public func stop(_ id: UUID) async throws {
         guard let manager = managers[id] else { throw NEVPNError(.configurationInvalid) }
-        manager.connection.stopVPNTunnel()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        while manager.connection.status != .disconnected, manager.connection.status != .invalid {
-            guard ContinuousClock.now < deadline else { throw TunnelError.timedOut }
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        let watch = ConnectionWatch(connection: manager.connection, goal: .down(StopObservation()))
+        defer { watch.end() }
+        let gate = watch.gate
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                gate.install(continuation)
+                gate.attach(Task.detached {
+                    do {
+                        try await Task.sleep(for: .seconds(10))
+                        gate.finish(.failure(TunnelError.timedOut))
+                    } catch {}
+                })
+                // Read before the request too, so the watch knows whether a session was up; each later change is read as its
+                // notification arrives. A poll could miss a tunnel that on-demand brings back between two reads.
+                watch.arm()
+                watch.inspect()
+                manager.connection.stopVPNTunnel()
+                watch.inspect()
+            }
+        } onCancel: { gate.finish(.failure(CancellationError())) }
     }
 
     @MainActor public func lastDisconnectReason(_ id: UUID) async -> TunnelError? {
@@ -251,17 +268,21 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
     }
 }
 
-/// One restart's confirmation: every status change re-reads the restarted manager's own connection until
-/// `StartObservation` decides, and the gate takes that first decision only.
+/// One start's or stop's confirmation: every status change re-reads the manager's own connection until `StartObservation` or
+/// `StopObservation` decides, and the gate takes that first decision only.
 @MainActor
-private final class StartWatch {
+private final class ConnectionWatch {
+    enum Goal {
+        case up(StartObservation), down(StopObservation)
+    }
+
     let gate = SingleResume<Void>()
     private let connection: NEVPNConnection
-    private var observation = StartObservation()
+    private var goal: Goal
     private var observer: any NSObjectProtocol?
 
-    init(connection: NEVPNConnection) {
-        self.connection = connection
+    init(connection: NEVPNConnection, goal: Goal) {
+        self.connection = connection; self.goal = goal
     }
 
     /// Any status notification triggers a read, so a change is never lost to which connection object NE names in it.
@@ -272,10 +293,22 @@ private final class StartWatch {
     }
 
     func inspect() {
-        switch observation.observe(NetworkExtensionManagerSystem.map(connection.status)) {
-        case .connected?: gate.finish(.success(()))
-        case .failed?: gate.finish(.failure(NEVPNError(.connectionFailed)))
-        case nil: break
+        let status = NetworkExtensionManagerSystem.map(connection.status)
+        switch goal {
+        case var .up(observation):
+            let outcome = observation.observe(status)
+            goal = .up(observation)
+            switch outcome {
+            case .connected?: gate.finish(.success(()))
+            case .failed?: gate.finish(.failure(NEVPNError(.connectionFailed)))
+            case nil: break
+            }
+        case var .down(observation):
+            let ended = observation.observe(status)
+            goal = .down(observation)
+            if ended {
+                gate.finish(.success(()))
+            }
         }
     }
 

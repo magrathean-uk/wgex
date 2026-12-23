@@ -77,6 +77,8 @@ public nonisolated extension PlatformStrings {
     static let limitRouteExclusions = "Routes the tunnel does not cover leave outside the tunnel."
     /// Log footer on iPhone and iPad, which have no diagnostics export.
     static let logFooterIOS = "Newest at the bottom."
+    /// Log: why an activation failed when the system gives no reason, following "Activation failed: ".
+    static let vpnExtensionUnavailable = "VPN extension unavailable"
     /// About: the bundled WireGuard engine revision.
     static let wireGuardBackend = "WireGuard backend"
     /// Review Tunnel note for a configuration without an IPv6 address.
@@ -109,6 +111,7 @@ public nonisolated extension PlatformStrings {
         excludedServicesCanSendTraffic, thisIPhonesPublicKey, thisIPadsPublicKey, settingsGroup, addATunnelMessageIOS, scanQRCode,
         pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice, exportZipArchive, exportZipArchiveNote,
         archiveCouldNotBeExported, closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
+        vpnExtensionUnavailable,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
         forceAllOnAfterRestart, forceAllOffAfterRestart, killSwitchTurningOn, killSwitchNextConnect,
         localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,

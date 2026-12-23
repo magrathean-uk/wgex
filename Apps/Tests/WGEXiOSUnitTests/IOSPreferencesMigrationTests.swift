@@ -464,8 +464,11 @@
             events
         }
 
-        func sendProviderMessage(_: UUID, data _: Data) throws -> Data {
-            calls.append("message")
+        func sendProviderMessage(_: UUID, data: Data) throws -> Data {
+            // The client asks a connected tunnel for its status by itself; only what an edit sends is counted.
+            if try ProviderCodec.decode(ProviderMessage.self, from: data) != .status {
+                calls.append("message")
+            }
             throw TunnelError.backendUnavailable
         }
     }

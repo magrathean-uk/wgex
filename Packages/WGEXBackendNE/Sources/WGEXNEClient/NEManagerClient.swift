@@ -19,24 +19,32 @@ public actor NEManagerClient: TunnelBackend {
     internal let providerMessageTimeout: Duration
     private let restartConfirmationTimeout: Duration
     internal let sleep: @Sendable (Duration) async throws -> Void
-    private nonisolated let hub = StatusHub()
+    internal nonisolated let hub = StatusHub()
     private var records: [VPNManagerRecord]?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var intent: UInt64 = 0
-    private var generation = Generation.initial
+    internal var generation = Generation.initial
     /// The manager whose status is reported.
     internal var focus: UUID?
     /// Latest status per manager from the system's events.
-    private var statuses: [UUID: VPNStatus] = [:]
+    internal var statuses: [UUID: VPNStatus] = [:]
     /// Profile id per manager, kept across reloads so a status always names its profile.
-    private var profileIDs: [UUID: UUID] = [:]
-    private var published: (manager: UUID, status: VPNStatus)?
-    private var sequences: [UUID: UInt64] = [:]
+    internal var profileIDs: [UUID: UUID] = [:]
+    internal var published: (manager: UUID, status: VPNStatus)?
+    /// What the running session's provider has said of its exclusions; nil until it has answered (NEManagerClient+Report.swift).
+    internal var providerReport: ProviderReport?
+    /// Advanced by every reload, so an answer the provider gave before it is not taken for the new settings.
+    internal var reloads: UInt64 = 0
+    /// What happened since this client was made, with the handshakes the provider has told of, oldest first.
+    internal var events: [TunnelEvent] = []
+    internal var sequences: [UUID: UInt64] = [:]
     private var observer: Task<Void, Never>?
     /// What each running tunnel last took, kept from the moment a changed profile is saved over it until the change is
     /// applied or the tunnel goes down, so a retried install re-applies a change that failed instead of skipping it.
     private var unapplied: [UUID: VPNManagerRecord] = [:]
+    /// Tunnels that were coming up when a change a reload can bring was saved: it is applied as soon as they are connected.
+    private var awaitingConnection: Set<UUID> = []
     /// The manager whose statistics subscription may be active: set once the request is handed to the system, cleared only
     /// once an unsubscribe has followed it, so no subscription the provider took or may still take is ever left untracked.
     internal var statisticsSubscription: UUID?
@@ -87,7 +95,8 @@ public actor NEManagerClient: TunnelBackend {
     /// here. Names and on-demand rules apply with the save alone.
     ///
     /// Returning means the edit has finished applying, never merely that it was requested:
-    /// - a profile whose tunnel is not running, or a name or on-demand change, once it is saved;
+    /// - a profile whose tunnel is not running, or a name or on-demand change, once it is saved; a tunnel that is only coming up
+    ///   takes a changed server, key, address or exclusion by a reload as soon as it is connected;
     /// - an in-place reload once the provider answers `.ok`, which it sends only after the running tunnel has taken the new settings;
     /// - a restart (protection flags, or a reload that could not be delivered or read) only once the system reports the edited manager
     ///   connected after this install's own start, which it requests only after the stop is confirmed and only while the manager holds this
@@ -131,9 +140,15 @@ public actor NEManagerClient: TunnelBackend {
             // The saved record says what the tunnel should run, not what it runs: a change saved by an install whose
             // apply failed is compared against what the tunnel took last, so the retry applies it again.
             let running = unapplied[old.id] ?? old
-            unapplied[old.id] = running
-            guard Self.isRunning(old.status) else {
-                return Self.needsNewSession(running, desired)
+            // The save has read the system again, so a tunnel that finished connecting meanwhile takes the change now.
+            let status = find(profile.id)?.status ?? old.status
+            unapplied[old.id] = Self.isUp(status) ? running : nil
+            guard Self.isRunning(status) else {
+                let older = Self.isUp(status) && Self.needsNewSession(running, desired)
+                if Self.isUp(status), !older, running.profileRevision != desired.profileRevision {
+                    awaitingConnection.insert(old.id)
+                }
+                return older
             }
             try await apply(desired, over: running, operation: arrival)
             unapplied[old.id] = nil
@@ -169,22 +184,6 @@ public actor NEManagerClient: TunnelBackend {
         } catch { throw Self.map(error) }
     }
 
-    /// The configuration the system holds for a tunnel, read fresh; nil when it has none or cannot be read.
-    public func savedConfiguration(_ id: UUID) async -> ProtocolConfiguration? {
-        await acquire()
-        defer { release() }
-        guard await (try? loadIfNeeded(reloading: true)) != nil else { return nil }
-        return find(id)?.configuration
-    }
-
-    /// True when the system has no live connection for the tunnel (or no manager for it); nil when that cannot be read.
-    public func isIdle(_ id: UUID) async -> Bool? {
-        await acquire()
-        defer { release() }
-        guard await (try? loadIfNeeded(reloading: true)) != nil else { return nil }
-        return find(id).map { !Self.isUp($0.status) } ?? true
-    }
-
     /// What the app's reconcile needs, from ONE gated load: every saved tunnel configuration with whether its tunnel is idle
     /// (no live connection). nil when the system cannot be read.
     public func savedTunnels() async -> [SavedTunnel]? {
@@ -201,16 +200,23 @@ public actor NEManagerClient: TunnelBackend {
         await system.connectedDate(id)
     }
 
-    /// Arms the manager when its saved on-demand rules hold any rule and disarms it otherwise; never starts or stops a tunnel.
-    public func followOnDemandRules(_ id: UUID) async throws(TunnelError) {
+    /// Arms the manager when its saved on-demand rules hold any rule and disarms it otherwise; never starts or stops a tunnel,
+    /// this one or another: a manager that is not the enabled one stays so while another WGEX tunnel is up or armed.
+    @discardableResult
+    public func followOnDemandRules(_ id: UUID) async throws(TunnelError) -> OnDemandOutcome {
         await acquire(); defer { release() }
         do {
             try await loadIfNeeded(reloading: true)
             guard var record = find(id) else { throw TunnelError.profileNotFound(id) }
             record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
-            // On-demand only fires for the enabled configuration, so arming it enables this one.
-            record.isEnabled = record.isEnabled || record.isOnDemandEnabled
+            // On-demand only fires for the enabled configuration, so arming it enables this one, unless that takes another
+            // tunnel (and its kill switch) down or stops its rules.
+            let waits = record.isOnDemandEnabled && !record.isEnabled && records?.contains {
+                $0.id != record.id && (Self.isUp($0.status) || ($0.isEnabled && $0.isOnDemandEnabled))
+            } == true
+            record.isEnabled = record.isEnabled || (record.isOnDemandEnabled && !waits)
             try await write(record)
+            return waits ? .waitsForStart : .followed
         } catch { throw Self.map(error) }
     }
 
@@ -224,8 +230,9 @@ public actor NEManagerClient: TunnelBackend {
             guard let record = find(id) else { throw TunnelError.profileNotFound(id) }
             try await system.remove(record.id)
             records = nil; statuses[record.id] = nil; profileIDs[record.id] = nil; unapplied[record.id] = nil
+            awaitingConnection.remove(record.id)
             if focus == record.id {
-                focus = nil; published = nil; hub.publish(.idle)
+                focus = nil; published = nil; providerReport = nil; hub.publish(composed(.disconnected))
             }
             if purgeSecrets {
                 try await purge(id)
@@ -252,6 +259,7 @@ public actor NEManagerClient: TunnelBackend {
             catch {
                 // A refused start brings no status change with it: the report must not stay at "connecting" for a tunnel
                 // that is not coming up.
+                note(.failed(Self.map(error)))
                 if !VPNManagerRecord.isLive(statuses[record.id] ?? .disconnected) {
                     publish(.disconnected, for: record.id)
                 }
@@ -266,7 +274,8 @@ public actor NEManagerClient: TunnelBackend {
 
     /// `stop`, also saying whether on-demand could be turned off first. When the settings cannot be read, the on-demand write
     /// is skipped and the system is still asked to stop the tunnel (the adapter keeps the last loaded manager); the result is
-    /// then `.onDemandMayRestart`: the saved rules may bring the tunnel back, and the caller should say so.
+    /// then `.onDemandMayRestart`: the saved rules may bring the tunnel back, and the caller should say so. Before the first
+    /// successful read the system has no manager to stop, and the stop throws `.backendUnavailable`.
     @discardableResult
     public func stopTunnel(_ id: UUID) async throws(TunnelError) -> StopOutcome {
         intent &+= 1
@@ -294,10 +303,11 @@ public actor NEManagerClient: TunnelBackend {
                 guard revision == intent else { throw TunnelError.cancelled }
             }
             // Stopping a profile that is not up never takes the report from the tunnel that is.
-            if focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected) {
+            if profileIDs[id] != nil,
+               focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected) {
                 focus = id; publish(.disconnecting, for: id)
             }
-            try await system.stop(known?.id ?? id)
+            try await stopReported(id, last: known?.status)
             return outcome
         } catch { throw Self.map(error) }
     }
@@ -309,6 +319,17 @@ public actor NEManagerClient: TunnelBackend {
 }
 
 private extension NEManagerClient {
+    /// A stop that was refused or not confirmed leaves the tunnel as the system has it, not at "disconnecting".
+    func stopReported(_ id: UUID, last: VPNStatus?) async throws {
+        do { try await system.stop(id) }
+        catch {
+            if published?.manager == id, published?.status == .disconnecting, let status = statuses[id] ?? last {
+                publish(status, for: id)
+            }
+            throw error
+        }
+    }
+
     func apply(_ desired: VPNManagerRecord, over old: VPNManagerRecord, operation: UInt64) async throws {
         if Self.needsNewSession(old, desired) {
             try await restart(desired, operation: operation)
@@ -329,13 +350,15 @@ private extension NEManagerClient {
             return
         }
         switch reply {
-        case .ok: return
+        case .ok: providerReloaded(record.id)
         case let .error(failure): throw failure
         default: try await restart(record, operation: operation)
         }
     }
 
-    /// Stop, confirmed down by the system, then a start that counts only once the edited manager is seen connected.
+    /// Stop, confirmed down by the system, then a start that counts only once the edited manager is seen connected. On-demand
+    /// stays armed: a rule that brings the tunnel back at once starts it with the saved profile, and turning it off here would
+    /// leave the device without its tunnel for longer, also with always-on lockdown.
     func restart(_ record: VPNManagerRecord, operation: UInt64) async throws {
         try await system.stop(record.id)
         // Down now: whatever runs next reads the saved profile, whether or not this start completes.
@@ -388,14 +411,25 @@ private extension NEManagerClient {
         }
     }
 
-    /// Replaces the idle report of a tunnel that failed to start by one that says why. Dropped when anything newer
-    /// has happened to that manager meanwhile, so a later start or stop is never overwritten.
-    func reportStartFailure(_ id: UUID, reason: TunnelError, after sequence: UInt64) {
-        guard sequences[id] == sequence, statuses[id] == .disconnected, focus == id,
-              published?.manager == id, published?.status == .disconnected else { return }
-        var snapshot = Self.status(.disconnected, generation: generation)
-        snapshot.phase = .failed(reason, blockedByPolicy: false, needsSecrets: reason == .secretsUnavailable)
-        hub.publish(snapshot)
+    /// Applies a change that was saved while the tunnel was coming up, now that it is connected. The session may have read it
+    /// already; a second reload changes nothing then. A change of the flags waits for the person's restart instead.
+    func applyAwaited(_ id: UUID) async {
+        let arrival = operation
+        await acquire()
+        defer { release() }
+        guard let running = unapplied[id], await (try? loadIfNeeded(reloading: true)) != nil,
+              let saved = records?.first(where: { $0.id == id }), Self.isRunning(saved.status),
+              !Self.needsNewSession(running, saved) else { return }
+        do {
+            try await apply(saved, over: running, operation: arrival)
+            unapplied[id] = nil
+        } catch {
+            // Nobody waits for this result, so the Log says it. The change stays noted as not applied: the next save retries.
+            if !Self.isCancellation(error) {
+                note(.failed(Self.map(error)))
+                republish()
+            }
+        }
     }
 
     func prime() async {
@@ -403,14 +437,6 @@ private extension NEManagerClient {
         await acquire()
         defer { release() }
         try? await loadIfNeeded()
-    }
-
-    func publish(_ status: VPNStatus, for manager: UUID) {
-        var snapshot = Self.status(status, generation: generation)
-        // An idle snapshot names no tunnel, as the daemon's does.
-        snapshot.activeProfileID = status == .disconnected ? nil : profileIDs[manager] ?? manager
-        published = (manager, status)
-        hub.publish(snapshot)
     }
 
     /// A manager coming up takes the report whoever started it; one going down is reported only while it holds the report,
@@ -429,7 +455,9 @@ private extension NEManagerClient {
         }
         // A tunnel that has gone down reads the saved profile when it next connects.
         if event.status == .disconnected || event.status == .invalid {
-            unapplied[id] = nil
+            unapplied[id] = nil; awaitingConnection.remove(id)
+        } else if Self.isRunning(event.status), awaitingConnection.remove(id) != nil {
+            Task { [weak self] in await self?.applyAwaited(id) }
         }
         // A tunnel that never came up leaves its reason with the system, not in the status.
         if previous == .connecting, event.status == .disconnected {

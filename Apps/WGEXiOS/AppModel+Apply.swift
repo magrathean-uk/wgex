@@ -14,6 +14,36 @@ import WGEXUI
     import WGEXTesting
 #endif
 
+/// Asking the backend to start and stop, with what the person is told when it goes wrong.
+internal extension AppModel {
+    static let connectionRequestFailed = "The connection request failed. Protection cannot be assumed."
+
+    static func reason(_ error: any Error) -> TunnelError {
+        (error as? TunnelError) ?? .backendUnavailable
+    }
+
+    /// Starts a tunnel. When the system has no VPN configuration for it (the person removed it in Settings > VPN), it is
+    /// written again from the saved tunnel first, for which iOS asks for permission again.
+    func requestStart(_ id: UUID, using backend: any TunnelBackend) async throws {
+        do { try await backend.start(id, transport: nil) }
+        catch TunnelError.profileNotFound {
+            guard let profile = try await storedProfile(id) else { throw TunnelError.profileNotFound(id) }
+            try await installProfile(profile)
+            try await backend.start(id, transport: nil)
+        }
+    }
+
+    /// Stops a tunnel. Returns what the person must know although it was asked to stop: connect on demand could not be turned
+    /// off, so it may bring the tunnel back. Nil after an ordinary stop.
+    func stopTunnel(_ id: UUID, using backend: any TunnelBackend) async throws -> String? {
+        guard let client = backend as? NEManagerClient else {
+            try await backend.stop(id)
+            return nil
+        }
+        return try await client.stopTunnel(id) == .onDemandMayRestart ? IOSEditFeedback.mayComeBack(profileName(id)) : nil
+    }
+}
+
 /// Tracking a tunnel apply (a restart after an edit) so its progress reads once.
 internal extension AppModel {
     /// A tunnel switch interrupts an edit; restarting the edited tunnel waits for its own install result.

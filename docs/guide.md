@@ -275,6 +275,7 @@ These lines can follow **Active**:
 - **Connected, transferring**: data is moving.
 - **Connected, last handshake 40 seconds ago**: the peer answered recently.
 - **Connected, idle**: nothing is moving. This is normal.
+- **Connected** (iPhone and iPad): the tunnel is up. WGEX does not check there whether the server answers. Look at **Last handshake** on the tunnel's page.
 - **Connected, waiting for the peer**: the peer has been slow to answer.
 - **Connected, peer not responding**: the peer has stopped answering. Check the server and your network.
 - **Connected, no network available**: your device has no network.
@@ -373,6 +374,7 @@ Open the **Exclusions** row on the tunnel's page to see the state of each one:
 | State on the Mac | State on iPhone and iPad | Meaning |
 |---|---|---|
 | applies when connected | Applies when connected | The tunnel is not up, so nothing is applied yet. |
+| | Not known yet: the VPN extension has not reported on it. | The tunnel has just connected, or its extension did not answer. |
 | applied | Applied | Traffic to it skips the tunnel. |
 | applied to IPv4 only, IPv6 traffic stays in the tunnel | Applied to IPv4 only. Its IPv6 traffic stays in the tunnel. | A port exclusion holds for IPv4 only. |
 | not applied: Force all traffic is on | Not applied: Force all traffic is on. | iPhone and iPad do not apply exclusions while Force all traffic is on. |
@@ -391,7 +393,7 @@ The tunnel's page has a **Connect on demand** row that shows the rule, and **Con
 
 The **Tunnel** menu's one command can also read **Enable on-demand for “name”** or **Disable on-demand for “name”**. **Disable on-demand and deactivate “name”** stops the tunnel and keeps the rule from starting it again. A plain **Deactivate** does not change the rule. Starting such a tunnel by hand, with **Activate** or from the menu bar menu, turns its rule off until you enable it again.
 
-**iPhone and iPad.** Edit the tunnel and use **On-demand activation**. Turn on **Cellular**, **Wi-Fi** or both. For Wi-Fi, choose **Any SSID**, **Only these SSIDs** or **Except these SSIDs**.
+**iPhone and iPad.** Edit the tunnel and use **On-demand activation**. Turn on **Cellular**, **Wi-Fi** or both. For Wi-Fi, choose **Any SSID**, **Only these SSIDs** or **Except these SSIDs**. If another WGEX tunnel is in use, WGEX leaves it alone: the new rule starts to work when you next turn this tunnel on.
 
 With Lockdown on, networks where on-demand keeps the tunnel off have no connectivity.
 
@@ -442,7 +444,7 @@ WGEX does not upload the file. If you report a problem, attach it yourself.
 
 **Report a Problem…** opens the WGEX issues page on GitHub in your browser. WGEX sends nothing itself.
 
-On iPhone and iPad, the **Log** page has **Save Log…**.
+On iPhone and iPad, the **Log** page has **Save Log…**. **Events** lists what WGEX saw since it started, with the running tunnel's handshakes.
 
 The **Log** page also shows **Events**: a time, a category and a plain sentence. **Raw** shows the log text. Newest entries are at the bottom.
 

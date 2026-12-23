@@ -93,8 +93,10 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         handshakeAt = MacLiveTunnelValues.handshake(sample)
         routes = TunnelPageRows.uniqueRoutes(profile)
         let plainExclusions = profile.exclusions.entries.map(\.text)
-        exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: up ? status : nil)
-        exclusionLines = ExclusionLine.lines(plainExclusions, report: up ? status : nil)
+        // `measuredAt` is set once the VPN extension has answered for this session; before that nothing is said of exclusions.
+        let exclusionReport = up && status.measuredAt != nil ? status : nil
+        exclusions = TunnelPageRows.exclusionEntries(plainExclusions, report: exclusionReport)
+        exclusionLines = ExclusionLine.lines(plainExclusions, report: exclusionReport, up: up)
         var groups: [TunnelPageGroup] = []
         if up {
             groups.append(TunnelPageGroup(id: "traffic", title: MacStrings.trafficGroup, rows: [

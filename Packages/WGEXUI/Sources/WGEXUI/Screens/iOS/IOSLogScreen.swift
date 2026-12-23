@@ -41,7 +41,7 @@
                     Section {} footer: {
                         VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
                             Text(PlatformStrings.logFooterIOS)
-                            Text(HistoryCopy.note(raw: showsRaw))
+                            Text(HistoryCopy.deviceNote(raw: showsRaw))
                         }
                         .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                         .iosListHeader()

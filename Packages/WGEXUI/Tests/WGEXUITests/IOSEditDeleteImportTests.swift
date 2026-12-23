@@ -118,6 +118,11 @@ private struct IOSEditDeleteImportTests {
         var active = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
         active.observe(.active(generation))
         #expect(active.startLine == "“Home” is active.")
+        // A failure that names its cause says it, before what is connected now.
+        var failed = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        failed.observe(.failed(.timedOut, blockedByPolicy: false, needsSecrets: false))
+        #expect(failed.startLine.contains("The network did not answer in time."))
+        #expect(failed.startLine.hasSuffix("Nothing is connected."))
         // A settled outcome is not rewritten by later status.
         active.observe(.idle)
         #expect(active.start == .started)

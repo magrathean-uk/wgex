@@ -119,13 +119,13 @@ private struct SettingsStatusTests {
 
 /// Edits grouped by how a running tunnel takes them.
 private enum Edit: String, CaseIterable, Sendable {
-    case dns, mtu, peerEndpoint, keyReference, ipv6Policy, iosFlags, name, onDemand
+    case dns, mtu, peerEndpoint, keyReference, ipv6Policy, exclusions, iosFlags, name, onDemand
 
     enum Effect { case reload, restart, saveOnly }
 
     var effect: Effect {
         switch self {
-        case .dns, .mtu, .peerEndpoint, .keyReference, .ipv6Policy: .reload
+        case .dns, .mtu, .peerEndpoint, .keyReference, .ipv6Policy, .exclusions: .reload
         case .iosFlags: .restart
         case .name, .onDemand: .saveOnly
         }
@@ -138,6 +138,7 @@ private enum Edit: String, CaseIterable, Sendable {
         case .peerEndpoint: profile.peers[0].endpoint = try Endpoint("192.0.2.9:51820")
         case .keyReference: profile.secrets.privateKey = .keychain(persistentRef: Data([9, 9, 9]))
         case .ipv6Policy: profile.protection.ipv6Policy = .blockOutside
+        case .exclusions: profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24"])
         case .iosFlags: profile.protection.ios.includeAllNetworks.toggle()
         case .name: profile.name = "Renamed"
         case .onDemand: profile.onDemand = .wifiOnly(exceptSSIDs: ["Home"])

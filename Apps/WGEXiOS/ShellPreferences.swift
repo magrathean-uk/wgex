@@ -11,7 +11,7 @@ import WGEXUI
 
 /// A backend whose manager arms on-demand from a profile's saved rules without starting or stopping its tunnel (M06-T06).
 internal nonisolated protocol OnDemandActivation: Sendable {
-    func followOnDemandRules(_ id: UUID) async throws(TunnelError)
+    func followOnDemandRules(_ id: UUID) async throws(TunnelError) -> OnDemandOutcome
 }
 
 extension NEManagerClient: OnDemandActivation {}
@@ -143,21 +143,23 @@ internal extension AppModel {
 
     /// Records activation before asking the manager, so a failure or interrupted launch is retried. The user's own choice
     /// replaces any app-wide policy still waiting to move onto this tunnel. Only confirmed activation clears the intent.
-    func settleOnDemandEdit(_ id: UUID) async -> Bool {
+    /// Returns what the person must be told: the activation failed, or the rules wait because another tunnel is in use (the
+    /// next start of this one arms them, so nothing is left to retry). Nil when the rules are in force.
+    func settleOnDemandEdit(_ id: UUID) async -> String? {
         pendingOnDemandActivation.insert(id)
         if pendingLegacyProfileID == id {
             clearLegacyOnDemand()
         }
         do { try writeShellPreferences() }
-        catch { return false }
-        guard await followOnDemandRules(id) else { return false }
+        catch { return Self.onDemandFailedMessage }
+        guard let outcome = await followOnDemandRules(id) else { return Self.onDemandFailedMessage }
         pendingOnDemandActivation.remove(id)
         do { try writeShellPreferences() }
         catch {
             pendingOnDemandActivation.insert(id)
-            return false
+            return Self.onDemandFailedMessage
         }
-        return true
+        return outcome == .waitsForStart ? IOSEditFeedback.onDemandWaits(profileName(id)) : nil
     }
 
     /// Only unfinished activation is retried at launch; a manager the user switched off remains off otherwise.
@@ -171,21 +173,18 @@ internal extension AppModel {
             }
             do {
                 try await installProfile(profile)
-                if await !settleOnDemandEdit(id) {
-                    operationMessage = Self.onDemandFailedMessage
+                if let message = await settleOnDemandEdit(id) {
+                    operationMessage = message
                 }
             } catch { operationMessage = Self.onDemandFailedMessage }
         }
     }
 
     /// Arms the tunnel's manager when its saved on-demand options hold any rule and disarms it otherwise, never starting
-    /// or stopping the tunnel. False when the backend could not update it; a backend without managers has nothing to do.
-    func followOnDemandRules(_ id: UUID) async -> Bool {
-        guard let activation = backend as? any OnDemandActivation else { return true }
-        do {
-            try await activation.followOnDemandRules(id)
-            return true
-        } catch { return false }
+    /// or stopping any tunnel. Nil when the backend could not update it; a backend without managers has nothing to do.
+    func followOnDemandRules(_ id: UUID) async -> OnDemandOutcome? {
+        guard let activation = backend as? any OnDemandActivation else { return .followed }
+        return try? await activation.followOnDemandRules(id)
     }
 
     /// Reads the current SSID for "Add current network". iOS answers an app whose VPN configuration is installed, with no
