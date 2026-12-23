@@ -56,6 +56,25 @@ private struct HookReviewTests {
         #expect(saved.hooks.count == 2 && saved.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
     }
 
+    @Test func `with several servers Convert gives the route to none of them, in the review and in the editor`() throws {
+        let line = "ip route add 10.99.0.0/16 dev %i"
+        let text = try String(decoding: EditorFixtures.bytes("multi-peer-split"), as: UTF8.self)
+            .replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nPostUp = \(line)\n")
+        let review = try ImportReviewModel(parsed: parseWgQuick(Array(text.utf8), name: "Home"))
+        let servers = review.profile.peers
+        #expect(!review.warnings.contains { $0.code == .unsupportedSetting })
+        review.convertHooks()
+        #expect(review.profile.peers == servers && review.hooks.map(\.text) == [line])
+        #expect(review.warnings.contains { $0.code == .unsupportedSetting && $0.line != nil })
+
+        let source = try parseWgQuick(Array(text.utf8), name: "Home")
+        let model = try ProfileEditorModel(profile: source.profile, secrets: source.secrets)
+        let ranges = model.draft.peers.map(\.allowedIPs.texts)
+        model.convertHooks()
+        #expect(model.draft.peers.map(\.allowedIPs.texts) == ranges && model.draft.hooks.map(\.text) == [line])
+        #expect(model.canSave && model.diagnostics(for: .summary).contains { $0.code == .unsupportedSetting })
+    }
+
     @Test func `a changed hook text no longer matches the approved hash`() throws {
         let profile = try parsed().profile
         let approved = try #require(profile.hooksConsentHash)

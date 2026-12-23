@@ -25,6 +25,11 @@ public nonisolated extension MacStrings {
         count == 1 ? "1 exclusion" : "\(count) exclusions"
     }
 
+    /// Routes of a tunnel with exclusions: "All traffic except exclusions".
+    static func exceptExclusions(_ traffic: String) -> String {
+        "\(traffic) except exclusions"
+    }
+
     /// Accessibility label of one exclusion's Remove button.
     static func removeExclusionNamed(_ entry: String) -> String {
         "Remove \(entry)"

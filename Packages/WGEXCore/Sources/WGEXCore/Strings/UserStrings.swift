@@ -136,6 +136,7 @@ public enum UserStrings {
         .adjustedMTU: "WGEX cannot apply this MTU and will use a different one. The original line is kept.",
         .ipv6BlockedIPv4Only: ipv6BlockedIPv4Only,
         .unreadableComment: unreadableComment,
+        .exclusionsInComment: "A comment line in this file sets exclusions. Traffic to them leaves outside the tunnel, and on a Mac the kill switch does not stop it.",
         .notUTF8Text: "This line is not UTF-8 text. Keys and values must be UTF-8; only a comment (after #) may hold other characters. Save the configuration as UTF-8 text in the tool that made it, then import it again.",
         .limitExceeded: "This configuration exceeds a supported limit. Reduce its size before importing.",
         .controlCharacter: "Control characters are not allowed in configuration fields. Remove them before importing.",

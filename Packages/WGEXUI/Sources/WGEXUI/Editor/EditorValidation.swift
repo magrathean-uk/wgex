@@ -14,6 +14,7 @@ public extension ProfileEditorModel {
         result += candidate.validate(publicKeysInUse: publicKeysInUse).map { issue in
             EditorDiagnostic(incompleteAllowed ? Self.allowingIncomplete(issue) : issue, fields: fields(for: issue))
         }
+        result += hookConversionNotes.map { EditorDiagnostic($0, fields: [.summary]) }
         // A written MTU the tunnel cannot apply is replaced in the candidate; say so, and never block Save for it.
         if let resolution = TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: candidate.interface.addresses.contains(where: \.isIPv6)),
            resolution.isAdjusted, let note = TunnelMTU.warning(resolution)
@@ -40,7 +41,7 @@ public extension ProfileEditorModel {
         allowsIncomplete && !sourceProfile.isComplete
     }
 
-    /// Whether any field holds text that does not parse (or a key is missing), so the draft cannot be written as a file.
+    /// Whether any field holds text the parser refuses (or a key is missing), so the draft cannot be written as a file.
     var hasFieldErrors: Bool {
         !fieldDiagnostics.isEmpty
     }
@@ -68,7 +69,8 @@ public extension ProfileEditorModel {
         .carrierRequiresSinglePeer: [.peers], .invalidKey: [.privateKey], .keyInUseElsewhere: [.privateKey],
         .invalidPort: [.listenPort], .invalidMTU: [.mtu], .dnsOutsideAllowedIPs: [.dns, .dnsPolicy],
         .ipv6PolicyRequired: [.ipv6Policy], .ipv6BlockedIPv4Only: [.ipv6Policy], .unusualMTU: [.mtu], .adjustedMTU: [.mtu],
-        .unreadableComment: [.summary], .notUTF8Text: [.summary], .limitExceeded: [.name, .addresses, .dns, .peers],
+        .unreadableComment: [.summary], .notUTF8Text: [.summary], .exclusionsInComment: [.exclusions],
+        .limitExceeded: [.name, .addresses, .dns, .peers],
         .controlCharacter: [.name, .searchDomains, .dnsPolicy], .invalidEndpoint: [.peers, .transport],
         .keepaliveClampedByCarrier: [.peers, .transport], .exclusionPortEphemeral: [.exclusions],
         .missingDNS: [.dns], .noAllowedIPs: [.peers],
@@ -90,8 +92,7 @@ extension ProfileEditorModel {
             listenPort: UInt16(draft.listenPort), mtu: candidateMTU,
             dns: Self.parts(draft.dns).compactMap { try? DNSServer($0) },
             searchDomains: Self.parts(draft.searchDomains), publicKey: publicKey,
-            // The editor has no control for Table = off; saving must not drop it.
-            installsNoRoutes: sourceProfile.interface.installsNoRoutes,
+            installsNoRoutes: draft.installsNoRoutes,
         )
         result.peers = draft.peers.compactMap { peer in
             guard let key = try? PublicKey(base64: peer.publicKey) else { return nil }
@@ -146,6 +147,10 @@ extension ProfileEditorModel {
         }
         for part in Self.parts(draft.addresses) where (try? IPAddressRange(part)) == nil {
             issue(.invalidCIDR, .addresses)
+        }
+        // The parser refuses a file with more, so the draft could not come back from Edit as Text or an export.
+        if Self.parts(draft.addresses).count > ParseLimits.default.maximumAddresses {
+            issue(.limitExceeded, .addresses)
         }
         for part in Self.parts(draft.dns) where (try? DNSServer(part)) == nil {
             issue(.invalidDNS, .dns)

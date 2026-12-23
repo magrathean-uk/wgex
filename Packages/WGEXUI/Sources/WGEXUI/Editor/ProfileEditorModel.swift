@@ -115,6 +115,10 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// True when the daemon could not say whether hooks are approved (the read failed).
     public var hookConsentUnknown = false
     public var hooksRevokeRequested = false
+    /// Why the last Convert left a line that adds a route; shown with the other warnings.
+    package var hookConversionNotes: [ConfigDiagnostic] = [] {
+        didSet { validationRevision += 1 }
+    }
 
     public var canSave: Bool {
         !diagnostics.contains { $0.diagnostic.severity == .error } && !(iosOnDemandEdited && !iosOnDemand.issues.isEmpty)
@@ -346,6 +350,7 @@ public extension ProfileEditorModel {
             next.mtu = profile.interface.mtu.map(String.init) ?? ""
             next.searchDomains = profile.interface.searchDomains.joined(separator: ", ")
             next.exclusions = profile.exclusions.entries.map(\.text)
+            next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
             next.peers = try profile.peers.map { peer in
                 let existing = draft.peers.first { $0.publicKey == peer.publicKey.base64 }
@@ -361,7 +366,9 @@ public extension ProfileEditorModel {
                 }
                 return item
             }
+            next.settleDNS()
             draft = next
+            hookConversionNotes = []
             sourceProfile.hooks = profile.hooks // hooks are kept with the text; they run only after consent (see `hookChoice`)
             draft.hooks = profile.hooks
             publicKey = profile.interface.publicKey; privateKey = key; presharedKeys = keys

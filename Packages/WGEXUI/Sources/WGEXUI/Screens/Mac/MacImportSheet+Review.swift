@@ -157,6 +157,17 @@
                 Divider().padding(.leading, 12)
                 valueRow(MacStrings.routes, value: summary.routes)
                     .wgexAX(.importReview, "routes", label: MacStrings.routes)
+                if let exclusions = summary.exclusions {
+                    Divider().padding(.leading, 12)
+                    // Never shortened: every entry is traffic that leaves outside the tunnel.
+                    MacSheetRow(MacStrings.exclusions) {
+                        Text(verbatim: exclusions).multilineTextAlignment(.trailing).foregroundStyle(MacDesign.label2)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(exclusions)
+                    .wgexAX(.importReview, "exclusions", label: MacStrings.exclusions)
+                }
                 Divider().padding(.leading, 12)
                 valueRow(MacStrings.dns, value: summary.dns)
                     .wgexAX(.importReview, "dnsServers", label: MacStrings.dns)

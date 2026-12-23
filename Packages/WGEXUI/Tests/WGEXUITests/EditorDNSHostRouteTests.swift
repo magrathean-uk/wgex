@@ -97,6 +97,19 @@ private struct EditorDNSHostRouteTests {
         #expect(texts(model) == publicSet + ["::/0"])
     }
 
+    @Test(arguments: [false, true])
+    func `typing a resolver keeps an entry of the person's own that it passes through`(excluded: Bool) throws {
+        let model = try editor(dns: "")
+        let id = try #require(model.draft.peers.first?.id)
+        model.setPrivateNetworksExcluded(excluded, peerID: id)
+        model.draft.peers[0].allowedIPs.add("10.77.0.5/32")
+        let typed = "10.77.0.53"
+        for count in 1 ... typed.count {
+            model.draft.dns = String(typed.prefix(count))
+        }
+        #expect(hostRoutes(model) == (excluded ? ["10.77.0.5/32", "10.77.0.53/32"] : ["10.77.0.5/32"]))
+    }
+
     @Test
     func `split halves exclude and follow DNS writes exactly like 0_0_0_0 slash 0`() throws {
         let whole = try editor()

@@ -287,12 +287,16 @@ private struct WgQuickParser {
             let setting = text(value).lowercased()
             if setting == "off" { tableOff = true }
             else if setting == "auto" { tableOff = false }
-            else { diagnostics.append(ConfigDiagnostic(
-                severity: .warning,
-                code: .unsupportedSetting,
-                line: line,
-                message: ImportMessages.tableValue,
-            )) }
+            else {
+                // The last Table line counts, as in wg-quick.
+                tableOff = false
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning,
+                    code: .unsupportedSetting,
+                    line: line,
+                    message: ImportMessages.tableValue,
+                ))
+            }
         case "fwmark":
             diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.fwMark))
         default:
@@ -328,7 +332,7 @@ private extension WgQuickParser {
                 continue
             }
             let value = text(field.range)
-            let classification = HookClassifier.classify(value)
+            let classification = HookClassifier.classify(value, phase: phase)
             profile.hooks.append(HookLine(phase: phase, text: value, line: field.line, classification: classification))
             diagnostics.append(ConfigDiagnostic(
                 severity: .warning, code: .ignoredHook, line: field.line, message: ImportMessages.hook(classification),
@@ -379,10 +383,17 @@ private extension WgQuickParser {
         }
     }
 
-    private mutating func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
+    private func readAddresses(_ section: Section, into profile: inout TunnelProfile) throws {
         for field in section.lists["address"] ?? [] {
+            let count = raw[field.range].reduce(1) { $1 == 44 ? $0 + 1 : $0 }
+            guard field.range.isEmpty || count <= limits.maximumAddresses - profile.interface.addresses.count
+            else { throw failure(.limitExceeded, line: field.line) }
             profile.interface.addresses += try ranges(field)
         }
+    }
+
+    private mutating func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
+        try readAddresses(section, into: &profile)
         if let field = section.fields["listenport"] {
             profile.interface.listenPort = try number(field, code: .invalidPort)
         }
@@ -464,8 +475,9 @@ private extension WgQuickParser {
         exclusionFields.append(Field(range: valueRange, line: line))
     }
 
-    private func readExclusions(into profile: inout TunnelProfile) throws {
+    private mutating func readExclusions(into profile: inout TunnelProfile) throws {
         for field in exclusionFields {
+            var added: [String] = []
             for item in items(field) where !item.isEmpty {
                 let entry: TunnelExclusions.Entry
                 do throws(ConfigurationError) { entry = try TunnelExclusions.entry(item) }
@@ -473,10 +485,18 @@ private extension WgQuickParser {
                 if case let .port(port) = entry, port.touchesEphemeralRange {
                     throw failure(.exclusionPortEphemeral, line: field.line)
                 }
+                let before = profile.exclusions.count + profile.exclusions.ports.count
                 profile.exclusions.append(entry)
+                if profile.exclusions.count + profile.exclusions.ports.count > before { added.append(entry.text) }
                 guard profile.exclusions.count <= TunnelExclusions.maximumEntries,
                       profile.exclusions.ports.count <= TunnelExclusions.maximumPortEntries
                 else { throw failure(.limitExceeded, line: field.line) }
+            }
+            if !added.isEmpty {
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning, code: .exclusionsInComment, line: field.line,
+                    message: ImportMessages.exclusionsInComment(added),
+                ))
             }
         }
     }

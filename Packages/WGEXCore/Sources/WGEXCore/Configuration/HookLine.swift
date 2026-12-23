@@ -142,12 +142,22 @@ public enum HookClassifier {
     ]
     private static let wgLinuxSubcommands: Set<String> = ["set", "setconf", "addconf", "syncconf"]
 
-    public static func classify(_ text: String) -> HookClassification {
+    /// A longer line is no DNS or route command; it is kept and shown, and only its start is read, for a Linux-only tool.
+    private static let maximumClassifiedBytes = 4096
+
+    /// `phase` decides what a line means: when the tunnel stops, a DNS or route line only cleans up; when it starts, a deletion
+    /// changes what the tunnel carries.
+    public static func classify(_ text: String, phase: HookPhase = .postUp) -> HookClassification {
+        guard text.utf8.count <= maximumClassifiedBytes else {
+            let start = String(decoding: text.utf8.prefix(maximumClassifiedBytes), as: UTF8.self)
+            let tool = linuxTool(in: start, isCut: true)
+            return HookClassification(category: tool == nil ? .notConvertible : .linuxOnly, tool: tool)
+        }
         if let groups = parse(text) {
             var proposals: [NativeSettingProposal] = []
             var all = true
             for group in groups {
-                if let found = convert(group) { proposals += found } else { all = false; break }
+                if let found = convert(group, phase: phase) { proposals += found } else { all = false; break }
             }
             if all, !groups.isEmpty { return HookClassification(category: .convertible, proposals: proposals) }
         }
@@ -219,7 +229,8 @@ public enum HookClassifier {
         open == "\"" && (c == "$" || c == "`" || c == "\\" && next != "n")
     }
 
-    private static func words(_ piece: String) -> [String]? {
+    /// `isCut`: the piece ends where a long line was cut, perhaps inside quotes, so only the words before the last are whole.
+    private static func words(_ piece: String, isCut: Bool = false) -> [String]? {
         var result: [String] = []
         var current = ""
         var started = false
@@ -236,19 +247,27 @@ public enum HookClassifier {
                 current.append(c)
             }
         }
-        if quote != nil { return nil }
-        if started || !current.isEmpty { result.append(current) }
+        if quote != nil { return isCut ? result : nil }
+        if !isCut, started || !current.isEmpty { result.append(current) }
         return result
     }
 
     private static func command(_ piece: String) -> (tool: String, args: [String])? {
-        guard var parts = words(piece) else { return nil }
-        while parts.first == "sudo" || parts.first == "env" { parts.removeFirst() }
-        guard let first = parts.first else { return nil }
+        guard let parts = words(piece)?.drop(while: { $0 == "sudo" || $0 == "env" }), let first = parts.first else { return nil }
         return (String(first.split(separator: "/").last ?? Substring(first)), Array(parts.dropFirst()))
     }
 
     // MARK: Conversion
+
+    /// Proposals for one pipeline in its phase, or nil when it is not convertible. WGEX removes its own settings when the tunnel
+    /// stops, so there a line proposes nothing; a deletion when it starts has no native setting.
+    private static func convert(_ pipeline: [String], phase: HookPhase) -> [NativeSettingProposal]? {
+        guard let found = convert(pipeline) else { return nil }
+        switch phase {
+        case .preDown, .postDown: return []
+        case .preUp, .postUp: return found.isEmpty ? nil : found
+        }
+    }
 
     /// Proposals for one pipeline, or nil when it is not convertible. Empty proposals mean pure clean-up.
     private static func convert(_ pipeline: [String]) -> [NativeSettingProposal]? {
@@ -368,13 +387,14 @@ public enum HookClassifier {
 
     // MARK: Linux-only detection
 
-    /// Looks at the first word of every command-like chunk, however the line is built.
-    private static func linuxTool(in text: String) -> String? {
+    /// Looks at the first word of every command-like chunk, however the line is built. `isCut`: `text` is only the start of a line.
+    private static func linuxTool(in text: String, isCut: Bool = false) -> String? {
         let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
         for chunk in text.split(whereSeparator: { separators.contains($0) }) {
-            guard var parts = words(String(chunk).replacingOccurrences(of: "$(", with: " ")) else { continue }
-            while ["sudo", "env", "exec", "nohup"].contains(parts.first ?? "") { parts.removeFirst() }
-            guard let first = parts.first else { continue }
+            let piece = String(chunk).replacingOccurrences(of: "$(", with: " ")
+            guard let parts = words(piece, isCut: isCut && chunk.endIndex == text.endIndex)?
+                .drop(while: { ["sudo", "env", "exec", "nohup"].contains($0) }),
+                let first = parts.first else { continue }
             let tool = String(first.split(separator: "/").last ?? Substring(first))
             if linuxTools.contains(tool) { return tool }
             if tool == "wg", let sub = parts.dropFirst().first, wgLinuxSubcommands.contains(sub) { return "wg set" }

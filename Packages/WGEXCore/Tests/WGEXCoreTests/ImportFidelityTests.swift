@@ -84,7 +84,10 @@ private struct ImportFidelityTests {
         #expect(stored.contains("$WGEX_SECRET:"))
     }
 
-    @Test(arguments: ["\u{1B}[2K\u{1B}[1A", "\u{202E}", "\rEndpoint = 203.0.113.9:51820", "\u{0}\u{7F}\u{85}"])
+    @Test(arguments: [
+        "\u{1B}[2K\u{1B}[1A", "\u{202E}", "\rEndpoint = 203.0.113.9:51820", "\u{0}\u{7F}\u{85}",
+        "\u{2028}AllowedIPs = ::/0", "\u{2029}",
+    ])
     func `control and format characters in a comment never reach the stored copy`(hostile: String) throws {
         let source = try Self.text().replacingOccurrences(of: "\n", with: "\r\n")
         let parsed = try parseWgQuick(Array(("# note \(hostile) end\r\n" + source + "# last \(hostile)").utf8))
@@ -96,7 +99,8 @@ private struct ImportFidelityTests {
         for (index, scalar) in scalars.enumerated() where scalar != "\n" && scalar != "\t" {
             let category = scalar.properties.generalCategory
             let endsLine = scalar == "\r" && index + 1 < scalars.count && scalars[index + 1] == "\n"
-            #expect(endsLine || (category != .control && category != .format), "U+\(String(scalar.value, radix: 16)) at \(index)")
+            let forbidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+            #expect(endsLine || !forbidden.contains(category), "U+\(String(scalar.value, radix: 16)) at \(index)")
         }
         #expect(stored.components(separatedBy: "\r\n").count == source.components(separatedBy: "\r\n").count + 1)
     }

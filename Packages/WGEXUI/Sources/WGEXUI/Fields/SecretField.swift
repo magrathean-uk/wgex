@@ -235,15 +235,10 @@ public struct SecretField: View {
 
     private func commit(_ action: (borrowing SecretBytes) throws -> Void) {
         defer { editText = "" }
-        do {
-            try editText.withUTF8 { source in
-                let bytes = try SecretBytes(copying: UnsafeRawBufferPointer(source))
-                try action(bytes)
-            }
-            revealedText = nil
-            reveal.hide()
-            editFailed = false
-        } catch { editFailed = true }
+        editFailed = !ProfileEditorModel.commitKeyText(editText, using: action)
+        guard !editFailed else { return }
+        revealedText = nil
+        reveal.hide()
     }
 
     private var revealButton: some View {

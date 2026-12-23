@@ -17,6 +17,8 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Entries in order.
     public var entries: [Entry]
     private var nextID: Int
+    /// Host routes the DNS helper added itself, by entry.
+    private var helperIDs: Set<Int> = []
 
     /// Creates a model from texts.
     public init(_ texts: [String] = []) {
@@ -169,12 +171,19 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// no stale route; only while on does it append the missing host route of every current server.
     /// Removal cannot change the state, which ignores those routes. With no control nothing changes.
     /// Surviving entries keep their identity.
-    public mutating func reconcileDNSHostRoutes(from old: [String], to new: [String]) {
+    ///
+    /// `settled` narrows the removal while a server is being typed: an entry goes only when it is the host route of one of those
+    /// servers or the helper added it. Nil takes every server of `old` as settled.
+    public mutating func reconcileDNSHostRoutes(from old: [String], to new: [String], settled: [String]? = nil) {
         let state = privateNetworkExclusion(dnsServers: old)
         guard state != .unavailable else { return }
         let current = Self.dnsHostRoutes(new)
         let departed = Set(Self.dnsHostRoutes(old)).subtracting(current)
-        entries.removeAll { entry in (try? CIDRBlock(parsing: entry.text)).map(departed.contains) ?? false }
+        let owned = Set(Self.dnsHostRoutes(settled ?? old)), added = helperIDs
+        entries.removeAll { entry in
+            guard let block = try? CIDRBlock(parsing: entry.text), departed.contains(block) else { return false }
+            return owned.contains(block) || added.contains(entry.id)
+        }
         if state == .on {
             appendMissing(current)
         }
@@ -201,6 +210,7 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Appends each route that is not already an exact entry.
     private mutating func appendMissing(_ routes: [CIDRBlock]) {
         for route in routes where !blocks.contains(route) {
+            helperIDs.insert(nextID)
             add(route.description)
         }
     }
