@@ -93,11 +93,11 @@
                     if parts.count == 2, ["privatekey", "presharedkey"].contains(parts[0].lowercased()) { keys.append(parts[1]) }
                 }
             }
-            #expect(keys.count >= 8)
+            #expect(keys.count >= 8 && keys.contains { $0.contains("/") })
             var needles: [Data] = []
             for key in keys {
                 let raw = try #require(Data(base64Encoded: key))
-                needles.append(Data(key.utf8))
+                needles += EditorFixtures.storedForms(key)
                 needles.append(Data(raw.map { String(format: "%02x", $0) }.joined().utf8))
                 needles.append(Data(
                     key.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
@@ -180,7 +180,10 @@
             for path in try FileManager.default.subpathsOfDirectory(atPath: first.root.path) {
                 let url = first.root.appendingPathComponent(path)
                 guard let data = try? Data(contentsOf: url) else { continue }
-                for token in tokens { #expect(data.range(of: Data(token.utf8)) == nil, "\(token.prefix(4))… in \(url.lastPathComponent)") }
+                for token in tokens {
+                    let found = EditorFixtures.storedForms(token).contains { data.range(of: $0) != nil }
+                    #expect(!found, "\(token.prefix(4))… in \(url.lastPathComponent)")
+                }
             }
             let second = try MacRig(root: first.root, secrets: first.secrets)
             await second.app.start()

@@ -164,10 +164,11 @@ public struct KeychainSecretStore: PersistentReferenceSecretStore {
             kSecAttrAccount: id.account,
             kSecAttrSynchronizable: false,
         ]
-        #if WGEX_LAB_BUILD
+        #if WGEX_LAB_BUILD || targetEnvironment(simulator)
         // Ad hoc Lab builds carry no keychain-access-groups entitlement, so the data protection
         // keychain refuses them (errSecMissingEntitlement). The lab guest uses the login keychain
         // with the same item shape; production keeps the access group and data protection.
+        // Simulator builds are ad hoc too: there the items stay in the app's own default group.
         #else
             query[kSecAttrAccessGroup] = BuildIdentifiers.current.keychainAccessGroup
             #if os(macOS)

@@ -377,6 +377,63 @@ private extension IOSProtectionApplyTests {
         await rig.finish()
     }
 
+    /// The live sample of a tunnel whose server has just answered; ends with the returned task.
+    private func watchHandshake(_ rig: Rig) async throws -> Task<Void, Never> {
+        rig.model.readStatistics = {
+            try TunnelStatistics(
+                generation: 1, sampledAt: .now, interfaceName: "utun1", listenPort: nil,
+                peers: [PeerStatistics(
+                    publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now,
+                    rxBytes: 1, txBytes: 1, persistentKeepalive: nil,
+                )],
+            )
+        }
+        let watcher = Task { await rig.model.watchStatistics() }
+        try await TunnelListSupport.until { rig.model.statistics != nil }
+        return watcher
+    }
+
+    /// What the app does with the answer to the first tunnel's question, without the views that ask it and time it.
+    @Test(arguments: [true, false])
+    func `the answer to the kill switch offer is what the system holds after the first connection`(on: Bool) async throws {
+        let rig = try await rig()
+        let model = rig.model
+        await model.answerFirstTunnelOffer(killSwitch: on, for: [rig.home])
+        // On disk at once, so the answer is kept when the app ends before the tunnel first connects.
+        let file = rig.root.appendingPathComponent("ios-shell.json")
+        let stored = try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: file))
+        #expect(stored.firstTunnelOffer == IOSFirstTunnelOffer(killSwitch: on, tunnel: rig.home))
+        // Nothing is blocked before the tunnel has proved itself.
+        #expect(model.killSwitchDue(connectionStart: .now - 60, attempted: []) == nil)
+        try await connectFromApp(rig)
+        #expect(await !forcesAllTraffic(rig.system.session(rig.home)))
+        let watcher = try await watchHandshake(rig)
+        let due = model.killSwitchDue(connectionStart: .now - 60, attempted: [])
+        #expect(due == (on ? rig.home : nil))
+        if let due { await model.applyPendingKillSwitch(to: due) }
+        watcher.cancel()
+        await watcher.value
+        #expect(await forcesAllTraffic(rig.system.saved(rig.home)?.configuration) == on)
+        #expect(await forcesAllTraffic(rig.system.session(rig.home)) == on)
+        #expect(model.profiles.first?.protection.killSwitch == on)
+        #expect(model.firstTunnelOffer?.killSwitchChosen == on && model.firstTunnelOffer?.pending.isEmpty == true)
+        await rig.finish()
+    }
+
+    @Test
+    func `a chosen kill switch that cannot be saved stays waiting and is marked`() async throws {
+        let rig = try await rig()
+        await rig.model.answerFirstTunnelOffer(killSwitch: true, for: [rig.home])
+        try await connectFromApp(rig)
+        await rig.system.failSave(.permissionDenied)
+        await rig.model.applyPendingKillSwitch(to: rig.home)
+        #expect(rig.model.firstTunnelOffer?.pending == [rig.home] && rig.model.firstTunnelOffer?.failed == [rig.home])
+        #expect(rig.model.profiles.first?.protection.killSwitch == false)
+        #expect(await !forcesAllTraffic(rig.system.saved(rig.home)?.configuration))
+        await rig.system.failSave(nil)
+        await rig.finish()
+    }
+
     @Test
     func `the open Log asks the tunnel for its handshakes and lists them with what the app saw`() async throws {
         let rig = try await rig()

@@ -38,14 +38,14 @@ package nonisolated enum EditorFixtures {
         }
     }
 
-    /// Whether the text holds a fixture key, or one of `others`, as written or as JSONEncoder writes it: with `\/` for a slash.
+    /// The bytes to search a file for: the text as written and as JSONEncoder writes it, with `\/` for a slash.
+    package static func storedForms(_ text: String) -> [Data] {
+        [text, text.replacingOccurrences(of: "/", with: "\\/")].map { Data($0.utf8) }
+    }
+
+    /// Whether the text holds a fixture key, or one of `others`, in one of its stored forms.
     package static func containsSecret(_ text: String, others: [String] = []) throws -> Bool {
         let data = Data(text.utf8)
-        for key in try keys() + others {
-            for form in [key, key.replacingOccurrences(of: "/", with: "\\/")] where data.range(of: Data(form.utf8)) != nil {
-                return true
-            }
-        }
-        return false
+        return try (keys() + others).flatMap(storedForms).contains { data.range(of: $0) != nil }
     }
 }

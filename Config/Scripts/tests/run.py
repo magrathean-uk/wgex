@@ -1284,7 +1284,7 @@ class ToolingTests(unittest.TestCase):
         self.assertEqual(ensure(), 3, "removed file: regenerate")
         (root / "project.yml").write_text("name: WGEX2\n")
         self.assertEqual(ensure(), 4, "project.yml content changed: regenerate")
-        # Some test sources are links to app sources (Apps/Tests/WGEXMacUnitTests/LaunchSources).
+        # Some test sources are links to app sources (WGEXUITests/AppComposition).
         linked = root / "Apps/Linked.swift"
         linked.symlink_to("WGEXMac/App.swift")
         self.assertEqual(ensure(), 5, "added link: regenerate")
@@ -6819,6 +6819,7 @@ echo "$status $out"'''
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = result.stdout + result.stderr
         self.assertIn("just test ios", commands)
+        self.assertIn("just smoke ios", commands)
         self.assertIn("WGEX_GO_RACE_COUNT=1", commands)
         packages = re.findall(r"WGEX_LAB_BUILD=1 just test (\w+)", commands)
         self.assertEqual(set(packages), {"WGEXBackendMac", "WGEXProfileStore", "WGEXUI"})

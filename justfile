@@ -48,13 +48,14 @@ check $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py --enter bash Config/Scripts/check.sh
     python3 -I Config/Scripts/timed-step.py --done check
 
-# Full milestone gate: iOS hosted units may launch WGEX.app inside iOS Simulator
+# Full milestone gate: iOS hosted units and the UI smoke may launch WGEX.app inside iOS Simulator
 # only, without NE or host networking; host app/daemon/CLI launches remain forbidden [M1-13]
 check-full $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py --enter
     python3 -I Config/Scripts/timed-step.py full/check env WGEX_GO_RACE_COUNT=1 just check
     python3 -I Config/Scripts/timed-step.py full/packages-simulators just packages-matrix --simulators
     python3 -I Config/Scripts/timed-step.py full/ios-hosted just test ios
+    python3 -I Config/Scripts/timed-step.py full/ios-smoke just smoke ios
     python3 -I Config/Scripts/timed-step.py full/build-release just build mac release
     python3 -I Config/Scripts/timed-step.py full/entitlements-release bash Tools/lint/check-entitlements.sh --configuration Release --require mac
     python3 -I Config/Scripts/timed-step.py full/release-link just check-release-link mac
@@ -130,7 +131,7 @@ test target="all":
     bash Config/Scripts/test.sh {{target}}
     @if [ "{{target}}" = mac ]; then bash -c 'source Config/Scripts/lib.sh && cd "$WGEX_ROOT" && configure_caches && echo "test: compiling the Mac previews (WGEXUITesting)" && swift build -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path Packages/WGEXUITesting --scratch-path "$(build_root)/spm/shared" --cache-path "$(dependency_cache)/swiftpm"'; fi
 
-# UI smoke test in the WGEX simulator: launch, onboarding, import, tunnel pages, relaunch. Only ios for now.
+# UI smoke and flow tests in the WGEX simulator: launch, onboarding, import, tunnel pages, relaunch. Part of check-full. Only ios for now.
 smoke platform="ios":
     @if [ "{{platform}}" != ios ]; then echo "smoke: only ios; the Mac smoke runs in the guest (Tools/lab/tart/guest/smoke-launch.sh)" >&2; exit 2; fi
     bash Config/Scripts/test.sh smoke

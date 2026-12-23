@@ -5,7 +5,7 @@ import Testing
 import WGEXCore
 import WGEXProfileStore
 
-/// Lab-only. Never executed by swift test or by the host build verification.
+/// For a lab guest only, and no recipe runs it yet: `just test ios` runs the same store against the simulator's Keychain.
 @Suite(.enabled(if: HostedTestGate.enabled))
 private struct HostedSecretStoreTests {
     @Test

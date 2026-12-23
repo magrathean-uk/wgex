@@ -1,1 +1,0 @@
-../../../WGEXMac/MacLaunchPresentation.swift

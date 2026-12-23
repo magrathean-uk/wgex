@@ -3,9 +3,10 @@
 import XCTest
 
 /// Launch and navigation smoke: a fresh launch, onboarding, one generated tunnel, its page, the editor, the archive export
-/// prompt, the About links, and a relaunch that must still list the tunnel. It asserts that nothing crashes and the
-/// expected elements exist. The flows live in `WGEXiOSFlowTests`. Run with `just smoke ios`. The fake backend and the
-/// generated fixture are used; no Network Extension or network is touched.
+/// prompt, the About links, and a relaunch that must still list the tunnel; and a pasted configuration that is added and
+/// switched on and off. It asserts that nothing crashes and the expected elements exist. The flows live in
+/// `WGEXiOSFlowTests`. Run with `just smoke ios`. The fake backend and synthetic configurations are used; no Network
+/// Extension or network is touched.
 public final nonisolated class WGEXiOSSmokeTests: XCTestCase {
     @MainActor
     public func testLaunchImportNavigateAndRelaunch() {
@@ -25,6 +26,54 @@ public final nonisolated class WGEXiOSSmokeTests: XCTestCase {
         flow.relaunch()
         XCTAssertTrue(flow.row(named: "Home").waitForExistence(timeout: 30), "the tunnel survives a relaunch")
         XCTAssertFalse(app.buttons["Continue"].exists)
+    }
+
+    /// From the empty first screen: paste a configuration, review and add it, then turn the tunnel on and off with its switch.
+    @MainActor
+    public func testPasteAddActivateAndDeactivate() throws {
+        let flow = FlowApp()
+        defer { flow.finish() }
+        let app = flow.app
+
+        flow.launchFresh()
+        for page in ["General", "Protection", "Log", "About"] {
+            XCTAssertTrue(app.buttons[page].firstMatch.waitForExistence(timeout: 20), "\(page) is on the first screen")
+        }
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+
+        app.buttons["wgex.addProfile"].tap()
+        let notice = app.buttons["wgex.installNotice.continue"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 30), "the first tunnel explains the VPN permission first")
+        notice.tap()
+        let paste = app.buttons["wgex.importPaste"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 20))
+        paste.tap()
+        let field = app.textViews["wgex.pasteConfiguration"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        field.tap()
+        try field.typeText(fixture())
+        let done = app.buttons["wgex.pasteDone"]
+        if done.exists { done.tap() }
+        let review = app.buttons["wgex.reviewConfiguration"]
+        XCTAssertTrue(flow.waitForEnabled(review))
+        review.tap()
+        flow.confirmReview()
+        flow.answerKillSwitchOffer(on: false)
+
+        flow.showList()
+        XCTAssertEqual(flow.rows.count, 1, "the pasted tunnel is listed")
+        flow.openTunnelPage("Imported profile")
+        flow.setOpenTunnel(on: true)
+        XCTAssertTrue(app.staticTexts["Active"].waitForExistence(timeout: 20), "the page shows the tunnel as active")
+        flow.setOpenTunnel(on: false)
+    }
+
+    private func fixture() throws -> String {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0 ..< 4 {
+            root.deleteLastPathComponent()
+        }
+        return try String(contentsOf: root.appendingPathComponent("Tests/Fixtures/conf/single-peer-full-tunnel.conf"), encoding: .utf8)
     }
 
     /// Tunnel listed; open its page, then the editor and cancel it without changes.

@@ -293,11 +293,11 @@ private struct WGEXiOSKeychainBridgeTests {
         #expect(model.operationMessage == nil)
     }
 
-    /// Real `KeychainSecretStore` in the WGEX-owned simulator's own Keychain (never the host login keychain). Opt in with
-    /// `TEST_RUNNER_WGEX_HOSTED_TESTS=1`. It proves the Keychain bridge only; Network Extension does not run on the simulator,
-    /// so nothing here says anything about a real tunnel.
-    @Test(.enabled(if: Self.hostedKeychainEnabled, "Set TEST_RUNNER_WGEX_HOSTED_TESTS=1; simulator Keychain only."))
+    /// Real `KeychainSecretStore` in the WGEX-owned simulator's own Keychain (never the host login keychain). It proves the
+    /// Keychain bridge only; Network Extension does not run on the simulator, so nothing here says anything about a real tunnel.
+    @Test(.enabled(if: HostedKeychain.isSimulator, "Uses the simulator's Keychain only."))
     func `hosted simulator Keychain round trip through the bridge`() async throws {
+        try HostedKeychain.requireQuietHost()
         let root = container()
         defer { try? FileManager.default.removeItem(at: root) }
         let keychain = KeychainSecretStore()
@@ -333,14 +333,6 @@ private struct WGEXiOSKeychainBridgeTests {
         for reference in references {
             try? await keychain.delete(persistentReference: reference)
         }
-    }
-
-    private nonisolated static var hostedKeychainEnabled: Bool {
-        #if targetEnvironment(simulator)
-            ProcessInfo.processInfo.environment["WGEX_HOSTED_TESTS"] == "1"
-        #else
-            false
-        #endif
     }
 }
 

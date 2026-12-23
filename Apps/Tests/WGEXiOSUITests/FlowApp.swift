@@ -166,6 +166,14 @@ internal final class FlowApp {
         XCTAssertTrue(app.switches["wgex.tunnel.switch"].waitForExistence(timeout: 20), "the tunnel page opens")
     }
 
+    /// Turns the tunnel whose page is open on or off with its switch.
+    internal func setOpenTunnel(on: Bool) {
+        let toggle = app.switches["wgex.tunnel.switch"]
+        XCTAssertTrue(waitForEnabled(toggle))
+        toggle.tap()
+        XCTAssertTrue(waitForValue(of: toggle, on ? "1" : "0"), "the switch turns the tunnel \(on ? "on" : "off")")
+    }
+
     /// Deletes the tunnel whose page is open, through its confirmation.
     internal func deleteOpenTunnel() {
         let delete = app.buttons["wgex.tunnel.delete"]

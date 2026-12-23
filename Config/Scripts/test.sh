@@ -4,7 +4,7 @@
 #   <package>  `swift test` in Packages/<package>
 #   all        every package; hosted app tests remain explicit targets
 #   mac        builds the Mac test bundles only: they are hosted by WGEX.app,
-#              which is never launched on the host; they run in the VM lab (P0-12)
+#              which is never launched on the host; no recipe runs them yet
 #   ios        hosted unit tests in an iOS simulator
 #   smoke      iOS UI smoke and flow tests (launch, onboarding, import, pages, relaunch, flows) in the WGEX simulator
 #   screenshots iOS screenshots of the main screens (demo tunnels, fake backend) into the build output
@@ -167,7 +167,7 @@ case "$what" in
   mac)
     ensure_project
     xcode build-for-testing WGEX-Mac 'generic/platform=macOS'
-    echo "test: Mac test bundles built; hosted and UI tests launch WGEX.app and run only in the VM lab (P0-12)"
+    echo "test: Mac test bundles built, nothing ran: they launch WGEX.app, so they belong in a lab guest, and no recipe runs them there yet"
     ;;
   ios)
     udid=""

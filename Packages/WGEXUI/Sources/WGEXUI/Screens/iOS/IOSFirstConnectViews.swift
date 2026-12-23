@@ -262,9 +262,18 @@
         }
 
         private func answer() {
-            if !tunnels.isEmpty { model.firstTunnelOffer = IOSFirstTunnelOffer(killSwitch: killSwitchOn, tunnels: tunnels) }
+            let killSwitch = killSwitchOn, tunnels = tunnels
             asking = false
-            Task { await model.savePreferences() }
+            Task { await model.answerFirstTunnelOffer(killSwitch: killSwitch, for: tunnels) }
+        }
+    }
+
+    public extension IOSAppState {
+        /// Keeps the answer to the first tunnel's question and saves it at once, so it is not asked again. On is applied to each
+        /// of the tunnels after its first successful connection (`applyPendingKillSwitch`).
+        func answerFirstTunnelOffer(killSwitch: Bool, for tunnels: [UUID]) async {
+            if !tunnels.isEmpty { firstTunnelOffer = IOSFirstTunnelOffer(killSwitch: killSwitch, tunnels: tunnels) }
+            await savePreferences()
         }
     }
 

@@ -29,7 +29,7 @@ Do not edit upstream code (`Engine/go/vendor/`, `Vendor/`) or generated files. T
 | First checkout: tools, engine, project | `just bootstrap` |
 | Build | `just build mac`, `just build ios`, or `just engine` for the engine alone; `just engine-test` builds the engine variant that the `WGEXEngine` tests link |
 | Test one package | `just test <Package>`, with the name of a folder in `Packages/`; the core is `just test WGEXCore` |
-| Test the iPhone app | `just test ios`; it runs in a simulator |
+| Test the iPhone app | `just test ios`, and `just smoke ios` for its screens; both run in a simulator |
 | Test the engine | `just test engine` and `just test go-race` |
 | Lint the whole tree | `just lint-new`; unlike `just lint` it also reads files that Git does not track yet |
 | Documents | `just docs-check` |
@@ -37,7 +37,7 @@ Do not edit upstream code (`Engine/go/vendor/`, `Vendor/`) or generated files. T
 | Offline lab tests | `just lab-scripts-test` |
 | Whole gate: lint, builds, unit and race tests | `just check` |
 
-These recipes sign nothing with a real identity and start neither the Mac app nor its service. `just test mac` only builds the Mac app's hosted tests; they run in the lab.
+These recipes sign nothing with a real identity and start neither the Mac app nor its service. `just test mac` only builds the Mac app's hosted tests; no recipe runs them yet.
 
 Run the smallest check that proves the change while you work, then `just lint-new` and `just check` before you open the pull request. The gate passed only if its last line is `check: passed (N gate steps, all exit=0)` and it exits with 0.
 

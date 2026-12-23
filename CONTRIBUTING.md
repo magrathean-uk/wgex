@@ -32,7 +32,7 @@ just lint-new      # the same linters over tracked files plus untracked, non-ign
 just lint-selftest # proves each linter rejects its fixture in Tools/lint/tests/
 just bootstrap     # doctor, engine, engine-test, gen; first checkout
 just check         # fast gate: doctor, lint, macOS matrix, debug build, unit/race tests
-just check-full    # milestone gate: simulator matrix, release checks, TSan, fuzz, scripts and Lab compile
+just check-full    # milestone gate: simulator matrix, iOS unit and UI tests, release checks, TSan, fuzz, scripts and Lab compile
 just docs-check    # docs/ source present and non-empty, cited paths and relative links resolve
 just store check   # App Store listing limits, banned marks, privacy manifests, export key; `just store selftest` proves it (docs/store/)
 just packages-matrix   # every package for macOS, iOS Simulator and tvOS Simulator
@@ -366,9 +366,9 @@ as well as the explicit advisory-database skip.
 The build-root override must be an absolute path outside this repository,
 including after symlink resolution. BuildIdentifiers generation renames a
 same-directory temporary file to keep replacement atomic across volumes.
-Full gates run hosted iOS simulator unit tests explicitly and use fresh Go
+Full gates run hosted iOS simulator unit tests and the UI smoke explicitly and use fresh Go
 race runs (-count=1). Lab flags apply to WGEXBackendMac, WGEXProfileStore and WGEXUI.
-Contributors run the iOS WGEX.app test host inside iOS Simulator for these unit
+Contributors run the iOS WGEX.app test host inside iOS Simulator for these
 tests: no Network Extension runs and host networking cannot be changed. Do not
 launch the Mac app, daemon or CLI on your own machine; use the lab guests.
 
