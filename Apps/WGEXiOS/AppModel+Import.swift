@@ -244,9 +244,8 @@ internal extension AppModel {
             var profile = parsed.profile
             profile.onDemand = onDemand
             profile.protection = newTunnelProtection
-            if !profile.interface.addresses.contains(where: \.isIPv6) {
-                profile.protection.ipv6Policy = .blockOutside
-            }
+            // The parser blocks IPv6 only for a full IPv4-only tunnel; a split tunnel leaves it alone.
+            profile.protection.ipv6Policy = parsed.profile.protection.ipv6Policy
             setFailover(&profile)
             let reviewed = try ParsedConfiguration(
                 profile: profile,

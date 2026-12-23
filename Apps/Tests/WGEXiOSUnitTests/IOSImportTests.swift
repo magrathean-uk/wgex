@@ -116,6 +116,15 @@ private struct IOSImportTests {
         #expect(model.operationMessage == IOSImportMessage.tooLarge)
     }
 
+    @Test(arguments: [("0.0.0.0/0", IPv6Policy.blockOutside), ("10.0.0.0/8", .tunnel)])
+    func `only a full IPv4 tunnel is imported with IPv6 blocked`(allowedIPs: String, policy: IPv6Policy) throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let text = try IOSImportFixtures.fixture().text.replacingOccurrences(of: "0.0.0.0/0", with: allowedIPs)
+        model.importFile(Data(text.utf8), name: "Office", isArchive: false)
+        #expect(model.review?.profile.protection.ipv6Policy == policy)
+    }
+
     @Test
     func `a file that parses badly still opens a review that cannot import`() {
         let model = makeModel()

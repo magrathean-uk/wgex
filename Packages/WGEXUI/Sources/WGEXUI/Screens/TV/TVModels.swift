@@ -86,9 +86,6 @@ public final class TVPasteImportModel: CustomStringConvertible, CustomReflectabl
             var parsed = try parseWgQuick(&bytes)
             parsed.profile.name = "Apple TV"
             parsed.profile.onDemand = .always(exceptSSIDs: [])
-            if !parsed.profile.interface.addresses.contains(where: \.isIPv6) {
-                parsed.profile.protection.ipv6Policy = .blockOutside
-            }
             let reviewed = try ParsedConfiguration(
                 profile: parsed.profile,
                 diagnostics: parsed.diagnostics.filter { $0.code != .ipv6PolicyRequired },
