@@ -161,7 +161,6 @@ public nonisolated enum IOSOnDemandStrings {
     public static let exceptSSIDs = "Except these SSIDs"
     public static let ssidName = "SSID"
     public static let addSSID = "Add SSID"
-    public static let removeSSID = "Remove SSID"
     public static let addCurrent = "Add current network"
     public static let emptyListNote = "No SSID is listed, so this saves as Any SSID."
     public static let offNote = "Turn on Cellular, Wi-Fi or both to activate this tunnel on demand."

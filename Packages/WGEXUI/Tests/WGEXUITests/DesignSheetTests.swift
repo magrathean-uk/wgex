@@ -17,7 +17,7 @@ private struct SheetFile: Decodable {
     }
 
     struct Shape: Decodable {
-        let cardRadius, controlRadius, sidebarRowRadius, cardBorderWidth, buttonBorderWidth: Double
+        let cardRadius, controlRadius, sidebarRowRadius, cardBorderWidth: Double
     }
 
     struct Space: Decodable {
@@ -37,8 +37,9 @@ private struct SheetFile: Decodable {
     }
 
     struct Part: Decodable {
-        let fillOpacity: Double?
-        let borderOpacity: Double?
+        let primary: String?
+        let secondary: String?
+        let primaryTint: String?
         let selectedText: String?
         let unselectedText: String?
         let size: Double?
@@ -63,7 +64,7 @@ private struct SheetFile: Decodable {
     }
 
     struct IOS: Decodable {
-        let rowMinHeight, rowPaddingVertical, groupGap, buttonRadius: Double
+        let rowMinHeight, rowPaddingVertical, groupGap: Double
         let type: IOSType
         let grid: Grid
     }
@@ -104,7 +105,6 @@ private struct DesignSheetTests {
         #expect(file.shape.controlRadius == DesignSheet.Shape.controlRadius)
         #expect(file.shape.sidebarRowRadius == DesignSheet.Shape.sidebarRowRadius)
         #expect(file.shape.cardBorderWidth == DesignSheet.Shape.cardBorderWidth)
-        #expect(file.shape.buttonBorderWidth == DesignSheet.Shape.buttonBorderWidth)
         #expect(file.spacing.scale == DesignSheet.Space.scale)
         #expect(file.spacing.pagePadding == DesignSheet.Space.pagePadding)
         #expect(file.spacing.groupGap == DesignSheet.Space.groupGap)
@@ -117,8 +117,11 @@ private struct DesignSheetTests {
         #expect(file.type.sidebarHeading.ruleWidth == DesignSheet.TypeScale.sidebarHeadingRuleWidth)
         #expect(file.type.caption.size == DesignSheet.TypeScale.caption)
         #expect(file.type.monospacedDigits)
-        #expect(file.parts["secondaryButton"]?.fillOpacity == DesignSheet.Parts.secondaryFillOpacity)
-        #expect(file.parts["secondaryButton"]?.borderOpacity == DesignSheet.Parts.secondaryBorderOpacity)
+        // Buttons are the system's on both platforms; `IOSNativeButtonContractTests` pins the same in the views.
+        for name in ["iosButtons", "macButtons"] {
+            let buttons = try #require(file.parts[name])
+            #expect(buttons.primary == "borderedProminent" && buttons.secondary == "bordered" && buttons.primaryTint == "accentFill")
+        }
         #expect(file.parts["sidebarSelection"]?.unselectedText == "text" && file.parts["sidebarSelection"]?.selectedText == "onHighlight")
         #expect(file.parts["sidebarStatus"]?.size == DesignSheet.Parts.sidebarStatusSize)
     }
@@ -129,7 +132,6 @@ private struct DesignSheetTests {
         #expect(ios.rowMinHeight == swift.rowMinHeight)
         #expect(ios.rowPaddingVertical == swift.rowPaddingVertical)
         #expect(ios.groupGap == swift.groupGap)
-        #expect(ios.buttonRadius == swift.buttonRadius)
         let faces: [(String, SheetFile.IOSFace, DesignSheet.IOSFace)] = [
             ("body", ios.type.body, swift.body),
             ("firstScreenHeading", ios.type.firstScreenHeading, swift.firstScreenHeading),
@@ -211,14 +213,6 @@ private struct DesignSheetTests {
         #expect(ContrastColour.ratio(colours.textSecondary.value(dark: dark), sidebar) >= 4.5)
         let prominent = colours.accentFill.value(dark: dark)
         #expect(ContrastColour.ratio(ContrastColour(rgb: 0xFFFFFF), prominent) >= 4.5, "white on \(prominent.hex)")
-        // The secondary button's accent title sits on accent at 12% over the card or the page.
-        for ground in grounds {
-            var tint = colours.accent.value(dark: dark)
-            tint.opacity = DesignSheet.Parts.secondaryFillOpacity
-            let fill = tint.composited(over: ground)
-            let ratio = ContrastColour.ratio(colours.accent.value(dark: dark), fill)
-            #expect(ratio >= 4.5, "accent on the secondary fill over \(ground.hex): \(ratio)")
-        }
     }
 
     #if os(macOS)

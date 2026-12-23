@@ -120,23 +120,7 @@ package nonisolated enum MacLiveTunnelValues {
         }.joined(separator: ", ")
     }
 
-    /// Where an endpoint text comes from, so a saved value never passes for an observed one (#44).
-    package enum EndpointSource: Equatable, Sendable {
-        case observed, saved, missing
-    }
-
-    /// The endpoint text with its source: the measured address when the sample has one, else the saved endpoint.
-    package static func labelledEndpoint(_ profile: TunnelProfile, sample: TunnelStatistics?) -> (text: String, source: EndpointSource) {
-        let observed = profile.peers.compactMap { endpointInUse($0, sample: sample) }
-        if observed.count == profile.peers.count, !observed.isEmpty {
-            return (observed.joined(separator: ", "), .observed)
-        }
-        let text = pendingEndpoint(profile, sample: sample)
-        return (text, text == MacStrings.unavailable ? .missing : .saved)
-    }
-
     /// Before the server answers the saved endpoint shows (SPEC 4.3); a measured address replaces it per peer.
-    /// Callers that can say where the text came from use ``labelledEndpoint(_:sample:)``.
     package static func pendingEndpoint(_ profile: TunnelProfile, sample: TunnelStatistics?) -> String {
         let endpoints = profile.peers.compactMap { peer in
             endpointInUse(peer, sample: sample) ?? peer.endpoint.map(EndpointText.format)

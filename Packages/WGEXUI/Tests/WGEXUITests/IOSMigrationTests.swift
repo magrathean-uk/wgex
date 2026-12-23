@@ -17,7 +17,6 @@ private struct IOSMigrationTests {
 
     @Test func `Bringing tunnels comes after the explanation and before turning the other VPN off`() {
         let order = IOSOnboardingStep.allCases
-        #expect(IOSOnboardingStep.explainsBeforeInstall)
         #expect(order.firstIndex(of: .explainVPN) < order.firstIndex(of: .bringTunnels))
         #expect(order.firstIndex(of: .bringTunnels) < order.firstIndex(of: .turnOffWireGuard))
         #expect(order.firstIndex(of: .turnOffWireGuard) < order.firstIndex(of: .killSwitch))

@@ -5,21 +5,6 @@
     import WGEXCore
 
     public extension MacShellModel {
-        /// Longest allowed-networks list the menu joins in full; longer lists show the editor's summary.
-        nonisolated static let menuNetworksJoinLimit = 3
-
-        /// The active profile's allowed networks for the menu line, nil when there is no profile.
-        var menuNetworks: String? {
-            guard let profile = activeProfile else { return nil }
-            var seen = Set<String>()
-            let texts = profile.peers.flatMap(\.allowedIPs).map(\.description).filter { seen.insert($0).inserted }
-            guard !texts.isEmpty else { return MacStrings.allowedNetworksLine(MacStrings.none) }
-            if texts.count <= Self.menuNetworksJoinLimit {
-                return MacStrings.allowedNetworksLine(texts.joined(separator: ", "))
-            }
-            return MacStrings.allowedNetworksLine(AllowedIPsModel(texts).summary)
-        }
-
         /// Whether the sign-in window may be offered: traffic is blocked (derived from enforcement, even during
         /// preparing/reasserting), or a tunnel that is meant to be up is connecting, reconnecting or failed. The last case is
         /// the kill switch off on a captive network: the service still holds back app name resolution then (see

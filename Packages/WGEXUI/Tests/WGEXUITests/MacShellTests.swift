@@ -153,9 +153,6 @@
             #expect(!model.canAdvance)
             await model.advanceOnboarding(); #expect(model.onboardingStep == .backgroundService)
             #expect(service.calls == [.register])
-            let progress = ServiceSetupProgress(state: model.serviceState, daemonRunning: model.daemonRunning)
-            #expect(progress.steps.first?.state == .done)
-            #expect(progress.needsApproval)
             model.openApproval(); #expect(service.calls.last == .openApproval)
             service.transition(to: .enabled)
             model.receiveService(.enabled)
@@ -332,12 +329,10 @@
             var saved: MacPreferences?
             let model = shell(operations: MacShellOperations(savePreferences: { saved = $0 }))
             model.settingsTab = tab
-            model.preferences.flags.relayTransports = true
             model.preferences.global.notifications = false
             await model.savePreferences()
             #expect(model.settingsTab == tab)
             let snapshot = try #require(saved)
-            #expect(snapshot.flags.relayTransports)
             #expect(!snapshot.global.notifications)
             #expect(try JSONDecoder().decode(MacPreferences.self, from: JSONEncoder().encode(snapshot)) == snapshot)
         }
@@ -443,34 +438,6 @@
     private struct NonVM: SysctlReading {
         func integer(named _: String) -> Int64? {
             0
-        }
-
-        @MainActor private func shell(allowed: [String]) throws -> MacShellModel {
-            var profile = try EditorFixtures.profile()
-            profile.peers[0].allowedIPs = try allowed.map { try IPAddressRange($0) }
-            profile.peers = [profile.peers[0]]
-            return MacShellModel(
-                dependencies: MacShellDependencies(
-                    backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true, operations: MacShellOperations(),
-                ),
-                profiles: [profile], status: .idle, now: Date(timeIntervalSince1970: 1_800_000_000),
-            )
-        }
-
-        @MainActor @Test func `menu networks joins a short list, summarises a long one and says none`() throws {
-            #expect(try shell(allowed: ["10.0.0.0/24", "fd00::/64"]).menuNetworks == "Allowed networks: 10.0.0.0/24, fd00::/64")
-            #expect(try shell(allowed: ["0.0.0.0/0", "::/0"]).menuNetworks == "Allowed networks: 0.0.0.0/0, ::/0")
-            #expect(try shell(allowed: ["10.0.0.0/24", "10.0.0.0/24"]).menuNetworks == "Allowed networks: 10.0.0.0/24")
-            #expect(try shell(allowed: ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24", "10.0.4.0/24"]).menuNetworks
-                == "Allowed networks: 4 ranges")
-            #expect(try shell(allowed: ["0.0.0.0/0", "::/0", "10.0.0.0/8", "192.168.0.0/16"]).menuNetworks
-                == "Allowed networks: All traffic")
-            #expect(try shell(allowed: []).menuNetworks == "Allowed networks: none")
-        }
-
-        @MainActor @Test func `menu networks is nil without a profile`() {
-            let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true))
-            #expect(model.menuNetworks == nil)
         }
     }
 

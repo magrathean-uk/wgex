@@ -16,9 +16,8 @@ public struct OnboardingAction {
     }
 }
 
-/// One onboarding screen: step indicator, title, body, optional accessory
-/// (for example a ``ServiceStateCard``), a prominent primary action and an
-/// optional secondary action.
+/// One onboarding screen: step indicator, title, body, optional accessory, a prominent primary action and an optional
+/// secondary action.
 public struct OnboardingStep<Accessory: View>: View {
     private let title: String
     private let message: String

@@ -206,10 +206,10 @@ class StoreCheckTests(unittest.TestCase):
 
     def test_missing_source_manifest_fails(self):
         tree = make_tree()
-        (tree / check.MANIFESTS[2][0]).unlink()
+        (tree / check.MANIFESTS[1][0]).unlink()
         code, _, err = run(tree)
         self.assertEqual(code, 1)
-        self.assertIn("source Extensions/WGEXLiveActivity/PrivacyInfo.xcprivacy is missing", err)
+        self.assertIn("source Extensions/WGEXTunnel-iOS/PrivacyInfo.xcprivacy is missing", err)
 
     def test_built_bundle_missing_a_manifest_fails_and_a_complete_one_passes(self):
         tree = make_tree()

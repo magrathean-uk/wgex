@@ -247,12 +247,6 @@
             pendingAction == .connecting(profile.id)
         }
 
-        /// The row's state line for a profile that is not the active one: the start in flight names itself.
-        func inactiveRowState(_ profile: TunnelProfile) -> String {
-            guard isStarting(profile) else { return MacStrings.inactive }
-            return MacStrings.pendingConnecting + "… " + (isStopping ? MacStrings.pendingWaitingForStopShort : MacStrings.pendingWorking)
-        }
-
         /// Copy for the command in flight; says so when it waits behind a running stop.
         var pendingActionText: String? {
             guard let pendingAction else { return nil }

@@ -222,7 +222,6 @@ try:
              and ids and all(value == appid for value in ids)
              and ent.get("com.apple.developer.team-identifier") == team
              and covers(ent["keychain-access-groups"], appid)
-             and covers(ent["com.apple.security.application-groups"], appid)
              and expires > now
              and cert[0] in data["DeveloperCertificates"])
     if not valid:

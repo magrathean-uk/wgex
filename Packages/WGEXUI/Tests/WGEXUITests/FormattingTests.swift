@@ -14,7 +14,6 @@ private struct FormattingTests {
         #expect(MacStrings.tunnels == UserStrings.tunnels)
         #expect(MacStrings.events == UserStrings.events)
         #expect(EditorStrings.title == "Tunnel editor")
-        #expect(MacStrings.aMatchingProfileAlreadyExists == "A matching tunnel already exists")
         #expect(MacStrings.noReportYet == "No status received yet. Protection cannot be verified.")
     }
 
@@ -74,13 +73,9 @@ private struct FormattingTests {
     }
 
     @Test
-    func `countdown copy and spoken form`() {
+    func `countdown copy`() {
         #expect(CaptiveWindowCopy.message(remaining: 272) == "Unprotected for 4:32 to sign in to this network")
         #expect(CaptiveWindowCopy.message(remaining: 0) == "Sign-in window ended. Restoring protection")
-        #expect(UIFormat.spokenDuration(272) == "4 minutes 32 seconds")
-        #expect(UIFormat.spokenDuration(60) == "1 minute")
-        #expect(UIFormat.spokenDuration(61) == "1 minute 1 second")
-        #expect(UIFormat.spokenDuration(1) == "1 second")
     }
 
     @Test

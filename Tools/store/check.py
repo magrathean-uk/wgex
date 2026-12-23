@@ -48,7 +48,6 @@ REQUIRED_FIELDS = tuple(LIMITS) + ("Support URL", "Marketing URL", "Privacy poli
 MANIFESTS = (
     ("Apps/WGEXiOS/PrivacyInfo.xcprivacy", "PrivacyInfo.xcprivacy"),
     ("Extensions/WGEXTunnel-iOS/PrivacyInfo.xcprivacy", "PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy"),
-    ("Extensions/WGEXLiveActivity/PrivacyInfo.xcprivacy", "PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy"),
 )
 # The Info.plists that must carry ITSAppUsesNonExemptEncryption: the app and the extension that holds the cryptography.
 EXPORT_PLISTS = ("Apps/WGEXiOS/Info.plist", "Extensions/WGEXTunnel-iOS/Info.plist")

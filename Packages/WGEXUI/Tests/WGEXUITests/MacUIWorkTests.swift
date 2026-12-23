@@ -127,7 +127,10 @@
         func `one composition announces verdict and toast changes`() async {
             let now = Date()
             let model = MacShellModel(
-                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                dependencies: .init(
+                    backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true,
+                    operations: .init(closeCaptiveWindow: { throw TunnelError.permissionDenied }),
+                ),
                 status: .init(phase: .active(.init(rawValue: 1)), protection: .protected, transport: nil, health: .idle, recentEvents: []),
                 now: now,
             )
@@ -141,8 +144,8 @@
             var iterator = messages.makeAsyncIterator()
             model.receive(.init(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: []), at: now)
             #expect(await iterator.next() == model.designPresentation.accessibilityLabel)
-            model.reportImportFailure()
-            #expect(await iterator.next() == model.operationMessage)
+            await model.closeCaptiveWindow()
+            #expect(await iterator.next() == MacErrorCopy(tunnel: .permissionDenied).message)
             work.stop()
             continuation.finish()
             #expect(await iterator.next() == nil)

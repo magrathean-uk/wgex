@@ -6,13 +6,7 @@ import WGEXCore
 /// Event history controls, transition descriptions and redacted error copy.
 public nonisolated extension MacStrings {
     /// Copy used in the Mac events list and toast.
-    static let paused = "Paused"
-    /// Copy used in the Mac events list and toast.
-    static let live = "Live"
-    /// Copy used in the Mac events list and toast.
     static let eventsFormat = "Events format"
-    /// Copy used in the Mac events list and toast.
-    static let timeline = "Timeline"
     /// Copy used in the Mac events list and toast.
     static let rawLog = "Log"
     /// Copy used in the Mac events list and toast.

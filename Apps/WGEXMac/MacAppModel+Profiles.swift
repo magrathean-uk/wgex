@@ -30,7 +30,7 @@
             // The Edit sheet would stay up with its unsaved edits gone: only closing it may drop them.
             guard editor == nil else { return }
             let editor = ProfileEditorModel(
-                featureFlags: shell.preferences.flags, publicKeysInUse: Set(shell.profiles.map(\.interface.publicKey)),
+                publicKeysInUse: Set(shell.profiles.map(\.interface.publicKey)),
                 allowsIncomplete: true,
             )
             editor.generateKeypair()
@@ -55,7 +55,7 @@
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     let opened = try ProfileEditorModel(
-                        profile: profile, secrets: secrets, featureFlags: shell.preferences.flags,
+                        profile: profile, secrets: secrets,
                         publicKeysInUse: Set(shell.profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
                         allowsIncomplete: true,
                     )

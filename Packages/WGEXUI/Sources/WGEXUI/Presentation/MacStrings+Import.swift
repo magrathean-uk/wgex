@@ -5,14 +5,10 @@ import WGEXCore
 
 /// Configuration sources, profile review, duplicates and import outcomes.
 public nonisolated extension MacStrings {
-    /// Copy used in Mac import review.
-    static let paste = "Paste"
     /// Copy used in Mac import review and the shared profile editor string facade.
     static let importLabel = "Import"
     /// Copy used in Mac import review.
     static let routes = "Routes"
-    /// Copy used in Mac import review.
-    static let aMatchingProfileAlreadyExists = "A matching tunnel already exists"
     /// Copy used in Mac import review.
     static let duplicate = "Duplicate"
     /// Copy used in Mac import review.

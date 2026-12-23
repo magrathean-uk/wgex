@@ -7189,8 +7189,7 @@ elif "--verify" not in args:
                 "ApplicationIdentifierPrefix": [self.TEAM], "ExpirationDate": datetime.datetime(2090, 1, 1),
                 "DeveloperCertificates": [self.certificate], "Entitlements": {
                     "application-identifier": appid, "com.apple.developer.team-identifier": self.TEAM,
-                    "keychain-access-groups": [self.TEAM + ".*"],
-                    "com.apple.security.application-groups": [self.TEAM + ".*"]}}
+                    "keychain-access-groups": [self.TEAM + ".*"]}}
         data.update(updates)
         self.profile.write_bytes(plistlib.dumps(data))
 
@@ -7270,8 +7269,7 @@ elif "--verify" not in args:
 
     def test_preflight_rejects_uncovered_groups_and_wrong_application_identifier(self):
         for key, value in (("keychain-access-groups", ["WRONGTEAM1.*"]),
-                           ("com.apple.security.application-groups", ["group." + self.BASE]),
-                           ("com.apple.security.application-groups", [self.TEAM + ".*extra"]),
+                           ("keychain-access-groups", [self.TEAM + ".*extra"]),
                            ("application-identifier", self.TEAM + ".wrong")):
             with self.subTest(key=key, value=value):
                 self.write_profile()
@@ -7284,7 +7282,6 @@ elif "--verify" not in args:
     def test_preflight_accepts_exact_profile_groups(self):
         profile = plistlib.loads(self.profile.read_bytes())
         appid = self.TEAM + "." + self.BASE
-        profile["Entitlements"]["com.apple.security.application-groups"] = [appid]
         profile["Entitlements"]["keychain-access-groups"] = [appid]
         self.profile.write_bytes(plistlib.dumps(profile))
         result = self.run_recipe()
@@ -7627,7 +7624,7 @@ printf''')
         self.assertIn("engine-test-symbol", result.stdout)
         self.assertIn("engine-test-module", result.stdout)
 
-    def test_entitlements_own_mac_and_default_group_expectations(self):
+    def test_entitlements_own_mac_and_developer_id_expectations(self):
         for name in ("Tools/lint/check-entitlements.sh", "Tools/lint/lib.sh", "Config/Scripts/lib.sh",
                      "Config/Scripts/build_root.py", "Config/Base.xcconfig", "Apps/WGEXMac/WGEXMac.entitlements",
                      "Apps/WGEXMac/WGEXMac.adhoc.entitlements"):
@@ -7651,8 +7648,8 @@ elif "--entitlements" in args:
             ent["com.apple.developer.team-identifier"] = team if tool == "team" else "WRONGTEAM1"
         if tool == "extra": ent["com.apple.security.network.client"] = True
     elif variant in ("full", "default", "own-mac", "extra"):
-        group = os.environ.get("WGEX_TEST_ENT_GROUP") or (team + "." + base if variant in ("own-mac", "extra") else "group." + base)
-        ent = {"com.apple.security.application-groups": [group], "keychain-access-groups": [team + "." + base]}
+        ent = {"keychain-access-groups": [team + "." + base]}
+        if group := os.environ.get("WGEX_TEST_ENT_GROUP"): ent["com.apple.security.application-groups"] = [group]
         if variant != "default":
             ent.update({"com.apple.application-identifier": team + "." + base,
                         "com.apple.developer.team-identifier": team})
@@ -7717,27 +7714,17 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
         self.assertNotEqual(check("full", own_args).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--profile", str(self.profile)]).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--own-mac"]).returncode, 0)
-        # The Developer ID release is signed with the group that its xcconfig resolves to.
-        settings = {}
-        for name in ("Config/Base.xcconfig", "Config/DeveloperIDRelease.xcconfig"):
-            for line in (ROOT / name).read_text().splitlines():
-                if match := re.match(r"(\w+)\s*=\s*(.*?)\s*$", line):
-                    settings[match[1]] = match[2]
-        group = settings["WGEX_MAC_APP_GROUP"]
-        while "$(" in group:
-            group = re.sub(r"\$\((\w+)\)", lambda match: settings[match[1]], group)
         release_args = ["--variant", "full", "--developer-id", "--profile", str(self.profile)]
-        release = check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": group})
+        release = check("own-mac", release_args)
         self.assertEqual(release.returncode, 0, release.stderr)
-        self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": "group." + self.BASE}).returncode, 0)
+        # No Mac code uses an app group, so a signed app that holds one is refused.
+        for group in ("group." + self.BASE, self.TEAM + "." + self.BASE):
+            self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": group}).returncode, 0)
         self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_TOOL": "bare"}).returncode, 0)
         self.assertNotEqual(check("extra", release_args).returncode, 0)
         self.assertEqual(check("own-mac", ["--variant", "full", "--developer-id"]).returncode, 2)
         self.assertEqual(check("own-mac", release_args + ["--own-mac"]).returncode, 2)
         self.write_profile()
-        profile = plistlib.loads(self.profile.read_bytes())
-        profile["Entitlements"]["com.apple.security.application-groups"].append("group." + self.BASE)
-        self.profile.write_bytes(plistlib.dumps(profile))
         full = check("full", ["--variant", "full", "--profile", str(self.profile)])
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertNotEqual(check("extra", own_args).returncode, 0)
@@ -7746,7 +7733,7 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
         self.assertNotEqual(check("full", ["--variant", "auto", "--profile", str(self.profile)]).returncode, 0)
         for key, value in (("TeamIdentifier", ["WRONGTEAM1"]), ("ApplicationIdentifierPrefix", ["WRONGTEAM1"]),
                            ("com.apple.developer.team-identifier", "WRONGTEAM1"), ("application-identifier", self.TEAM + ".wrong"),
-                           ("keychain-access-groups", ["WRONGTEAM1.*"]), ("com.apple.security.application-groups", ["group.wrong"])):
+                           ("keychain-access-groups", ["WRONGTEAM1.*"])):
             with self.subTest(profile_guard=key):
                 self.write_profile()
                 profile = plistlib.loads(self.profile.read_bytes())
@@ -7776,7 +7763,7 @@ control = json.loads((work / "control.json").read_text())
 args = sys.argv[1:]
 path = pathlib.Path(args[-1])
 team, base = "ABCDE12345", "com.magrathean.WGEXApp" + ("" if ".xcarchive/" in str(path) else ".dev")
-identifier = {"WGEXTunnel.appex": base + ".tunnel", "WGEXLiveActivity.appex": base + ".liveactivity"}.get(path.name, base)
+identifier = {"WGEXTunnel.appex": base + ".tunnel"}.get(path.name, base)
 signature = control.get("signature", "development")
 if "-dvv" in args:
     lines = ["Executable=" + str(path), "Identifier=" + identifier]
@@ -7792,22 +7779,17 @@ if "-dvv" in args:
 elif "--entitlements" in args:
     mode = control.get("entitlements", "good")
     ent = {"application-identifier": team + "." + identifier, "com.apple.developer.team-identifier": team,
-           "get-task-allow": True}
-    if path.name != "WGEXLiveActivity.appex":
-        ent.update({"com.apple.security.application-groups": ["group." + base],
-                    "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
-                    "keychain-access-groups": [team + "." + base]})
-        if path.name == "WGEX.app":
-            ent["com.apple.developer.networking.wifi-info"] = True
-    else:
-        ent["keychain-access-groups"] = [team + "." + identifier]
+           "get-task-allow": True, "com.apple.security.application-groups": ["group." + base],
+           "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+           "keychain-access-groups": [team + "." + base]}
+    if path.name == "WGEX.app": ent["com.apple.developer.networking.wifi-info"] = True
     if mode == "extra" and path.name == "WGEX.app": ent["com.apple.security.network.client"] = True
     if mode == "no-ne" and path.name == "WGEXTunnel.appex": del ent["com.apple.developer.networking.networkextension"]
     if mode == "wrong-group" and path.name == "WGEX.app": ent["com.apple.security.application-groups"] = ["group.com.magrathean.WGEXApp"]
     if mode == "wrong-keychain" and path.name == "WGEXTunnel.appex": ent["keychain-access-groups"] = [team + ".other"]
     if mode == "no-task-allow": del ent["get-task-allow"]
     if mode == "distribution-profile": ent["get-task-allow"] = False
-    if mode == "no-team-id" and path.name == "WGEXLiveActivity.appex": del ent["com.apple.developer.team-identifier"]
+    if mode == "no-team-id" and path.name == "WGEXTunnel.appex": del ent["com.apple.developer.team-identifier"]
     sys.stdout.buffer.write(plistlib.dumps(ent))
 else:
     sys.exit(1)
@@ -7917,15 +7899,13 @@ if args[0] == "archive":
 
     def make_device_build(self, profile=True, missing_profile=None):
         info = {"CFBundleIdentifier": self.BASE, "CFBundleExecutable": "WGEX", "NSLocalNetworkUsageDescription": "fixture",
-                "NSCameraUsageDescription": "fixture", "NSSupportsLiveActivities": True,
+                "NSCameraUsageDescription": "fixture",
                 "CFBundleDocumentTypes": [{"LSItemContentTypes": ["com.wireguard.config"]}],
                 "UTImportedTypeDeclarations": [{"UTTypeIdentifier": "com.wireguard.config",
                                                 "UTTypeTagSpecification": {"public.filename-extension": ["conf"]}}]}
         bundles = {self.app: info,
                    self.app / "PlugIns/WGEXTunnel.appex": {"NSExtension": {
-                       "NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel"}},
-                   self.app / "PlugIns/WGEXLiveActivity.appex": {"NSExtension": {
-                       "NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}}}
+                       "NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel"}}}
         for bundle, plist in bundles.items():
             bundle.mkdir(parents=True, exist_ok=True)
             (bundle / "Info.plist").write_bytes(plistlib.dumps(plist))
@@ -8115,7 +8095,7 @@ if args[0] == "archive":
                 self.assert_nothing_installed(result, 1, "is not Development-signed on team " + self.TEAM)
                 self.assertEqual(self.calls("xcrun-calls"), [])
                 self.assertEqual(self.snapshot(self.app), before)
-        for missing in ("WGEX.app", "WGEXTunnel.appex", "WGEXLiveActivity.appex"):
+        for missing in ("WGEX.app", "WGEXTunnel.appex"):
             with self.subTest(missing_profile=missing):
                 shutil.rmtree(self.app)
                 self.make_device_build(missing_profile=missing)
@@ -8211,7 +8191,7 @@ if args[0] == "archive":
             ({"entitlements": "wrong-keychain"}, "keychain-access-groups is"),
             ({"entitlements": "no-task-allow"}, "get-task-allow is null"),
             ({"entitlements": "distribution-profile"}, "get-task-allow is false"),
-            ({"entitlements": "no-team-id"}, "WGEXLiveActivity.appex: device entitlements differ"),
+            ({"entitlements": "no-team-id"}, "WGEXTunnel.appex: device entitlements differ"),
         )
         for control, message in cases:
             with self.subTest(control=control):

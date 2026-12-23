@@ -74,6 +74,7 @@ public actor BonjourAdvertiser: PairingAdvertising {
     }
 }
 
+/// The sender's half of discovery. No app uses it yet; it stays with ``PairingSender`` while Apple TV is parked.
 public actor BonjourBrowser: PairingBrowsing {
     private var browser: NWBrowser?
     private var continuation: AsyncThrowingStream<[PairingDiscoveredService], any Error>.Continuation?

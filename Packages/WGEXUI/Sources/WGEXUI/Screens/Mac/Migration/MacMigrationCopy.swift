@@ -188,8 +188,6 @@ public nonisolated enum MigrationCopy {
     public static let anotherVPNAction = "Turn the other VPN off first, then try again."
     /// The event line after "Activation failed: ".
     public static let anotherVPNEvent = "another VPN is active"
-    /// The cause in the first-connection test's own words (design section 2.6).
-    public static let anotherVPNCause = "another VPN is active on this Mac"
     /// The tunnel page's failed state, which says what to do about it.
     public static let anotherVPNFailedNote = "Another VPN, or the official WireGuard app, seems to be connected. Turn it off first, then choose Activate again."
 

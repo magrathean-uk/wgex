@@ -3,8 +3,8 @@
 import Foundation
 
 /// iOS numeric scales, kept independent of UIKit for host verification. The layout C entries (page, groupGap, row
-/// padding, button radius, strokes, touch height) come from ``DesignSheet``; the older mac-v2 steps stay for the screens
-/// that still use them. Native iOS fonts use text roles; controls and rows have a 44 pt minimum.
+/// padding, strokes, touch height) come from ``DesignSheet``; the steps of the first Mac design stay for the screens that
+/// still use them. Native iOS fonts use text roles; controls and rows have a 44 pt minimum.
 public nonisolated enum IOSDesignScale {
     public enum Space {
         public static let micro: CGFloat = 2
@@ -31,15 +31,11 @@ public nonisolated enum IOSDesignScale {
         public static let card = CGFloat(DesignSheet.Shape.cardRadius)
         public static let popover: CGFloat = 12
         public static let window: CGFloat = 14
-        /// Primary and secondary buttons.
-        public static let button = CGFloat(DesignSheet.IOS.buttonRadius)
     }
 
     public enum Stroke {
         /// The card border.
         public static let card = CGFloat(DesignSheet.Shape.cardBorderWidth)
-        /// The secondary button border.
-        public static let button = CGFloat(DesignSheet.Shape.buttonBorderWidth)
         /// Row dividers inside a card.
         public static let hairline: CGFloat = 0.5
         /// The rule under a first-screen heading.

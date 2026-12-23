@@ -163,12 +163,6 @@ public struct ProfileEditorForm: View {
             MacOnDemandSection(model: model, connectedNetwork: connectedNetwork)
             macSection
         #endif
-        if model.featureFlags.relayTransports {
-            editorSection(EditorStrings.transports) {
-                Text(EditorStrings.udp)
-                EditorFieldBadge(model: model, field: .transport)
-            }
-        }
         #if os(iOS)
             textEntrySection
         #endif

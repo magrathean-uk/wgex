@@ -61,7 +61,6 @@ for configuration in Debug Release Lab; do
     "WGEXTV|$base|WGEX"
     "WGEXTunnel-iOS|$base.tunnel|WGEXTunnel"
     "WGEXTunnel-tvOS|$base.tunnel|WGEXTunnel"
-    "WGEXLiveActivity|$base.liveactivity|WGEXLiveActivity"
   )
   # shellcheck disable=SC2016 # awk program, not a shell expansion
   check "$configuration: every target resolves SWIFT_VERSION = 6" \

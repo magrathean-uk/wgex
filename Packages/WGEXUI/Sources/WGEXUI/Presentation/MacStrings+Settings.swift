@@ -11,14 +11,10 @@ public nonisolated extension MacStrings {
     static let sidebarBlocked = "Blocked"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let general = "General"
-    /// Copy used in Mac Settings.
-    static let hideDockIcon = "Hide Dock icon"
     /// Copy used in Mac setup and Settings navigation and the Mac protection controls.
     static let protection = "Protection"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let diagnostics = "Diagnostics"
-    /// Copy used in Mac Settings.
-    static let standard = "Standard"
     /// Diagnostics export sheet and its buttons.
     static let exportDiagnostics = "Export Diagnostics"
     static let exportDiagnosticsEllipsis = "Export Diagnostics…"
@@ -39,8 +35,6 @@ public nonisolated extension MacStrings {
         "WGEX Diagnostics \(stamp)Z.zip"
     }
 
-    /// Copy used in Mac setup and Settings navigation and Mac Settings.
-    static let service = "Service"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     /// Copy used in Mac Settings.
     static let automatic = "Automatic"

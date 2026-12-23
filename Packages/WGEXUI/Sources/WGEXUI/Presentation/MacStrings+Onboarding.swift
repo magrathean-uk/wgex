@@ -10,10 +10,6 @@ public nonisolated extension MacStrings {
     static let connectAtLogin = "Activate at login"
     /// Copy used in Mac setup and Settings navigation.
     static let connectAtBootBeforeLogin = "Activate at boot before login"
-    /// Copy used in Mac setup and Settings navigation and Mac Settings.
-    static let automaticFailover = "Automatic failover"
-    /// Copy used in the Mac onboarding flow.
-    static let back = "Back"
     /// Copy used in the Mac onboarding flow.
     static let continueLabel = "Continue"
     /// Setup step 1 title (SPEC 7).

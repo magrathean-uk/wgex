@@ -200,15 +200,20 @@ private struct ProfileStoreTests {
     }
 
     @Test
-    func `journal vocabulary and references round trip without secret material`() throws {
-        let profileID = UUID()
-        let journal = Journal(entries: [JournalEntry(
-            profileID: profileID, operation: .rotateSecret, completedSteps: JournalEntry.Step.allCases,
-            oldSecret: SecretID(profileID: profileID, kind: .privateKey),
-            stagedSecret: SecretID(profileID: profileID, kind: .privateKey),
-        )])
-        #expect(JournalEntry.Step.allCases == [.stageSecret, .writeProfile, .installIntoBackend, .verify, .retireOldSecret])
-        #expect(try JSONDecoder().decode(Journal.self, from: JSONEncoder().encode(journal)) == journal)
+    func `settings with the retired relay switch open, and the written file still opens in an older version`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ProfileStore(container: directory)
+        let selected = UUID()
+        try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selected)))
+        let url = directory.appendingPathComponent("settings.json")
+        var settings = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var app = try #require(settings["app"] as? [String: Any])
+        #expect(app["featureFlags"] as? [String: Bool] == ["relayTransports": false])
+        app["featureFlags"] = ["relayTransports": true]
+        settings["app"] = app
+        try JSONSerialization.data(withJSONObject: settings).write(to: url)
+        #expect(try await store.loadSettings().app.selectedProfileID == selected)
     }
 
     @Test

@@ -61,26 +61,6 @@ private struct IOSSettingsParityTests {
     }
 
     @Test
-    func `a saved relay flag cannot expose the parked transport editor`() async throws {
-        let (seed, _, seedRunner) = try await TunnelListSupport.rig(["Home"])
-        var settings = try await seed.store.loadSettings()
-        settings.app.featureFlags.relayTransports = true
-        try await seed.store.saveSettings(settings)
-        seedRunner.cancel()
-        await seedRunner.value
-        let model = AppModel(arguments: ["-WGEXFakeBackend"], simulator: true, container: seed.container)
-        let runner = Task { await model.run() }
-        defer { runner.cancel() }
-        try await TunnelListSupport.until { model.profiles.count == 1 && !model.statusHistory.isEmpty }
-        #expect(!model.featureFlags.relayTransports)
-        // Fake secrets are intentionally not retained across launches; scratch uses the same shared editor with fresh keys.
-        model.createFromScratch()
-        let editor = try #require(model.editor)
-        #expect(!editor.featureFlags.relayTransports)
-        await TunnelListSupport.finish(model, runner)
-    }
-
-    @Test
     func `archive exports every tunnel and round trips configuration and keys`() async throws {
         let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
         defer { runner.cancel() }

@@ -65,8 +65,6 @@ public nonisolated extension MacStrings {
         "Add an address, and a server with an AllowedIPs range, before choosing on-demand or start-up options."
     /// Edit sheet title for a tunnel that has not been saved yet.
     static let newTunnelTitle = "New Tunnel"
-    /// Edit sheet button that adds a server group.
-    static let addServer = "Add Server"
     /// Edit sheet button that removes one server group.
     static let removeServer = "Remove Server"
     /// Edit sheet button that swaps the form for the WireGuard file.

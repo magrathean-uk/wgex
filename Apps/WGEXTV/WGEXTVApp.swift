@@ -69,7 +69,7 @@ private struct TVRootView: View {
                     }
                     Tab("Settings", systemImage: "gear", value: 2) {
                         NavigationStack {
-                            TVSettingsScreen(settings: $model.settings, flags: $model.flags, capability: model.capability)
+                            TVSettingsScreen(settings: $model.settings, capability: model.capability)
                                 .disabled(model.busy)
                             #if DEBUG
                                 .toolbar {
@@ -84,7 +84,6 @@ private struct TVRootView: View {
         .modifier(TVNotice(capability: model.capability, message: model.message))
         .task { await model.run() }
         .onChange(of: model.settings) { _, _ in Task { await model.saveSettings() } }
-        .onChange(of: model.flags) { _, _ in Task { await model.saveSettings() } }
         .sheet(item: $route, onDismiss: { model.paste.clear() }) { value in
             NavigationStack {
                 Group {

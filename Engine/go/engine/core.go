@@ -618,9 +618,3 @@ func (e *Engine) teardown() {
 	e.disp.stop()
 	close(e.closedCh)
 }
-
-// DroppedCallbacks reports log lines and events dropped because a queue was
-// full.
-func (e *Engine) DroppedCallbacks() (logs, events uint64) {
-	return e.disp.droppedLogs.Load(), e.disp.droppedEvents.Load()
-}

@@ -29,29 +29,9 @@ public nonisolated extension MacStrings {
         "\(name), \(state), \(endpoint)"
     }
 
-    /// Describes a direction without measured chart data.
-    static func last30SecondsNoData(_ direction: String) -> String {
-        "\(direction), last 30 seconds, no data"
-    }
-
-    /// Reads the peak rate for one traffic direction.
-    static func last30SecondsPeak(_ direction: String, _ rate: String) -> String {
-        "\(direction), last 30 seconds, peak \(rate)"
-    }
-
-    /// Combines a warning title with its consequence.
-    static func warningAnnouncement(_ title: String, _ consequence: String) -> String {
-        "\(title). \(consequence)"
-    }
-
     /// Speaks the current setup step and total step count.
     static func stepOf(_ step: String, _ total: String) -> String {
         "Step \(step) of \(total)"
-    }
-
-    /// Speaks a named field and its current value.
-    static func namedValue(_ name: String, _ value: String) -> String {
-        "\(name): \(value)"
     }
 
     /// Introduces an inline validation warning.

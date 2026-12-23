@@ -28,6 +28,8 @@ internal struct ShellPreferences: Codable, Hashable {
     internal var legacyOnDemandProfileID: UUID?
     /// Profiles whose saved policy has not yet been confirmed as armed or disarmed in their manager.
     internal var onDemandActivation: [UUID]?
+    /// The failover choice of earlier versions. UDP is the only transport, so nothing reads it; it is still written, because an
+    /// older version does not open this file without it.
     internal var automaticFailover = true
     /// The guided migration's progress, so a relaunch resumes the run.
     internal var migration: IOSMigrationProgress?
@@ -102,7 +104,6 @@ internal extension AppModel {
         if migration?.resumesOnLaunch == true { onboardingComplete = false }
         protection = preferences.protection
         pendingOnDemandActivation = Set(preferences.onDemandActivation ?? [])
-        automaticFailover = preferences.automaticFailover
         let order = preferences.profileOrder
         profiles.sort { (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max) }
     }

@@ -16,36 +16,15 @@ private struct UserStringsTests {
     }
 
     @Test
-    func `state names and notifications make bounded claims`() {
+    func `state names make bounded claims`() {
         #expect([
             UserStrings.protected,
-            UserStrings.blocked,
-            UserStrings.captiveWindow,
             UserStrings.unprotected,
-            UserStrings.unsupported,
             UserStrings.unknown,
         ] == [
             "Protected",
-            "Blocked",
-            "Captive window",
             "Unprotected",
-            "Unsupported",
             "Unknown",
         ])
-        #expect(UserStrings.secureInstallNeeded == "Secure install needed")
-        let notifications = [
-            UserStrings.blockedNotificationTitle,
-            UserStrings.blockedNotificationBody,
-            UserStrings.failedNotificationTitle,
-            UserStrings.failedNotificationBody,
-            UserStrings.unknownNotificationTitle,
-            UserStrings.unknownNotificationBody,
-            UserStrings.secureInstallNotificationBody,
-            UserStrings.openWGEX,
-            UserStrings.disconnect,
-        ]
-        #expect(notifications.allSatisfy { !$0.isEmpty && !$0.lowercased().contains("always " + "protected") })
-        #expect(UserStrings.unknownNotificationBody.contains("may leave"))
-        #expect(UserStrings.failedNotificationBody.contains("check whether traffic is blocked"))
     }
 }

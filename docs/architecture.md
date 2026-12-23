@@ -11,7 +11,7 @@ What `main` ships today:
 - **Linux**: paused. `Engine/go/wgexd` holds the service contract and Linux helpers and `Engine/go/cmd/wgexctl` is the client, but no `package main` composes a daemon.
 - **Apple TV**: parked. The extension target exists and shares the provider source, but a release build of the app uses an unwired backend.
 
-Sections below that describe designs which do not ship are marked **Not shipped**: transports other than UDP (§8), the Apple TV pairing sender (§11) and the Sparkle update flow (§15, prepared but unreleased). Where a section and the code differ, the code and [protection semantics](protection-semantics.md) are right. Decision records in `docs/adr/` are historical; see their [index](adr/README.md).
+Sections below that describe designs which do not ship are marked **Not shipped**: transports other than UDP (§8), the Apple TV pairing sender (§11), the Live Activity (§13) and the Sparkle update flow (§15, prepared but unreleased). Where a section and the code differ, the code and [protection semantics](protection-semantics.md) are right. Decision records in `docs/adr/` are historical; see their [index](adr/README.md).
 
 ## 1. Component map
 
@@ -28,7 +28,7 @@ Sections below that describe designs which do not ship are marked **Not shipped*
       macOS                          iOS / iPadOS                       tvOS
 ┌────────────────────┐        ┌────────────────────────┐        ┌────────────────────┐
 │ WGEX.app (user)    │        │ WGEX.app               │        │ WGEX.app           │
-│  SwiftUI           │        │  SwiftUI, Live Activity│        │  SwiftUI, focus UI │
+│  SwiftUI           │        │  SwiftUI               │        │  SwiftUI, focus UI │
 │  MenuBarExtra      │        │  QR camera, pairing tx │        │  pairing rx, paste │
 │  Helpers/wgex CLI  │        └──────────┬─────────────┘        └──────────┬─────────┘
 └─────────┬──────────┘                   │ NETunnelProviderManager          │
@@ -50,8 +50,8 @@ Networking ownership is always in the privileged or extension process. UI proces
 
 | Package → product | Depends on | Platforms | Isolation default | Contents |
 |---|---|---|---|---|
-| `WGEXCore` | Foundation, CryptoKit, Network (value types only), Synchronization, Security (preshared keys only), Darwin (access-control entries of a key file, macOS only) | all | nonisolated | Models, validation, `.conf` codec, UAPI codec, keys, `SecretBytes`, stats DTO, policy types, error taxonomy, `TunnelBackend` protocol, `BuildIdentifiers` (generated), `FeatureFlags` |
-| `WGEXProfileStore` | WGEXCore | all | nonisolated | Profile documents, Keychain and daemon secret stores behind `SecretStore`, journal, migrations, import pipeline, bounded file and ZIP readers, the ZIP writer that exports every tunnel |
+| `WGEXCore` | Foundation, CryptoKit, Network (value types only), Synchronization, Security (preshared keys only), Darwin (access-control entries of a key file, macOS only) | all | nonisolated | Models, validation, `.conf` codec, UAPI codec, keys, `SecretBytes`, stats DTO, policy types, error taxonomy, `TunnelBackend` protocol, `BuildIdentifiers` (generated) |
+| `WGEXProfileStore` | WGEXCore | all | nonisolated | Profile documents, Keychain and daemon secret stores behind `SecretStore`, migrations, import pipeline, bounded file and ZIP readers, the ZIP writer that exports every tunnel |
 | `WGEXAppComposition` | WGEXCore, WGEXProfileStore | all | nonisolated | Shared profile/secret commit, rollback, editor key reload, retirement and copying; iOS persistent references and tvOS SecretID identities |
 | `WGEXPolicy` | WGEXCore | all | nonisolated | Health evaluator, failover engine, on-demand compiler, captive-window model; pure |
 | `WGEXEngineInterface` | WGEXCore | all | nonisolated | `EngineControlling` protocol, `EngineConfiguration`, `EngineEvent`, `TunnelStatistics` decoding; no binary |
@@ -64,7 +64,6 @@ Networking ownership is always in the privileged or extension process. UI proces
 | `WGEXBackendNE` → `WGEXNEProvider` | WGEXCore, WGEXPolicy, WGEXProfileStore, WGEXEngineInterface, NetworkExtension | iOS, tvOS | nonisolated | `ProviderController`, `NESettingsGenerator`, `PhysicalEndpointResolver` (`ProviderEndpointResolving`), path monitor, provider message handling |
 | `WGEXPairing` | WGEXCore, Network, CryptoKit | all | nonisolated | Pairing v2: X-Wing HPKE, compact QR codec, framing, commitments, SAS, state machines, Bonjour advertiser/browser |
 | `WGEXUI` | WGEXCore, WGEXPolicy, SwiftUI | all | MainActor | Tokens, components, view models; builds for macOS, iOS and tvOS in `just check` (`#if !os(tvOS)` around reorder support) |
-| `WGEXActivityShared` | WGEXCore, ActivityKit | iOS | nonisolated | `TunnelActivityAttributes` shared by the app and the Live Activity extension |
 | `WGEXDiagnostics` | WGEXCore | all | nonisolated | Log categories, ring buffer, redactor, bundle builder (stored-zip writer) |
 | `WGEXTesting` | WGEXCore, WGEXPolicy, WGEXEngineInterface | all | nonisolated | `FakeTunnelBackend`, `FakeEngine: EngineControlling`, `FakeServiceController`, `FaultInjector`, `FakeClock`, fixtures, secret scanner |
 | `WGEXUITesting` | WGEXCore, WGEXUI, WGEXTesting | all | MainActor | Preview fakes, screenshot harness helpers |
@@ -128,7 +127,7 @@ public struct MacGlobalSettings: Codable, Sendable, Hashable {
     public var lockdown: Bool                     // ADR-009
     public var allowLAN: Bool                     // default true; no longer read by the packet filter
     public var captiveWindowSeconds: Int          // default 120
-    public var notifications: Bool                // default true
+    public var notifications: Bool                // default true; not read, no notification is sent (ADR-021)
 }
 
 public enum OnDemandPolicy: Codable, Sendable, Hashable {
@@ -141,10 +140,6 @@ public enum OnDemandPolicy: Codable, Sendable, Hashable {
 public struct OriginalText: Codable, Sendable, Hashable {
     public var text: String                       // secrets replaced by "$WGEX_SECRET:<ref-id>$"
     public var sha256OfOriginal: Data
-}
-
-public struct FeatureFlags: Codable, Sendable, Hashable {
-    public var relayTransports: Bool              // feature flag, default false (Packages/WGEXCore/Sources/WGEXCore/Values/FeatureFlags.swift:6)
 }
 ```
 
@@ -208,7 +203,7 @@ public protocol TunnelBackend: Sendable {
 }
 public protocol EngineControlling: Actor { /* mirrors EngineActor's API in §6.4 */ }
 public protocol ServiceControlling: Sendable { var state: AsyncStream<ServiceState> { get }; func register() async throws; func unregister() async throws; func openApproval() }
-public protocol RouteProgramming, DNSConfigurating, PolicyEnforcing, UnderlayResolving { /* daemon ports with fakes in WGEXTesting */ }
+public protocol RouteProgramming, DNSConfigurating, UnderlayResolving { /* daemon ports with fakes in WGEXTesting */ }
 ```
 
 ## 4. Status and state machines
@@ -518,7 +513,7 @@ The legacy `SecKeychainOpen` call remains isolated in the key-provider method un
 
 ## 8. Transport layer (phase 6, **not shipped**)
 
-Only plain UDP exists (`TransportSpec.udp`). The relay carriers below are a design; the `relayTransports` flag is off by default and has no implementation behind it.
+Only plain UDP exists (`TransportSpec.udp`). The relay carriers below are a design with no code or setting behind it. Settings files of earlier versions hold a `relayTransports` switch; it is ignored, and written as off so that those versions still open the file.
 
 ### 8.1 Profile schema
 
@@ -577,7 +572,7 @@ Before catch-all routes exist the controller resolves (UnderlayResolver) and ver
 
 ## 10. Profile store and journal (`WGEXProfileStore`)
 
-Files: `<container>/profiles/<uuid>.json`, `<container>/journal.json`, `<container>/settings.json`; app group container on iOS/tvOS/Mac app; `/Library/Application Support/WGEX/profiles/` for the daemon registry (`ProfileRegistry`: owner uid, revision idempotence, `purgeSecrets`). Keychain items: service `BuildIdentifiers.base`, account `<profileID>/<secret-kind>/<id>`. `KeychainSecretStore` is exercised only in hosted, signed test bundles; `swift test` uses `InMemorySecretStore`. Operations are journalled (`stage secret → write profile → install into backend → verify → retire old secret`); startup reconciliation consults the journal first; migrations keep the previous document until read-back succeeds. A profile document that cannot be read stays on disk; iPhone and iPad list it apart, never start it and delete it only when asked. There, a `settings.json` or `ios-shell.json` that was read but does not decode is renamed to `<name>.unreadable` and replaced by the defaults, so it cannot hide the tunnels.
+Files: `<container>/profiles/<uuid>.json`, `<container>/settings.json` and the journal of unfinished saves and deletions (`mobile-profile-transactions.json` on iPhone and iPad, `mac-profile-transactions.json` on the Mac); the app group container on iPhone, iPad and Apple TV, `~/Library/Application Support/WGEX` for the Mac app; `/Library/Application Support/WGEX/profiles/` for the daemon registry (`ProfileRegistry`: owner uid, revision idempotence, `purgeSecrets`). Keychain items: service `BuildIdentifiers.base`, account `<profileID>/<secret-kind>/<id>`. `KeychainSecretStore` is exercised only in hosted, signed test bundles; `swift test` uses `InMemorySecretStore`. Operations are journalled (`stage secret → write profile → install into backend → verify → retire old secret`); startup reconciliation consults the journal first; migrations keep the previous document until read-back succeeds. A profile document that cannot be read stays on disk; iPhone and iPad list it apart, never start it and delete it only when asked. There, a `settings.json` or `ios-shell.json` that was read but does not decode is renamed to `<name>.unreadable` and replaced by the defaults, so it cannot hide the tunnels.
 
 Import pipeline: `ImportSource` (`.file(URL, securityScoped)`, `.documentOpen(URL)` for the registered `.conf` document type and Open-In, `.text`, `.zip(URL)` through the bounded reader, `.qrImage(CGImage)`, `.camera(String)`, `.pairing(ProfilePayload)`) → guards → `parseWgQuick` → `ImportReview` (diagnostics, duplicates, `keyInUseElsewhere` warning when the public key matches an installed profile) → user confirms → `importProfile` → optional `installIntoBackend`. QR text that is not a configuration is reported and never opened.
 
@@ -622,9 +617,9 @@ Embedded at `WGEX.app/Contents/Helpers/wgex` (identifier `<base>.cli`, embedded 
 
 The CLI has no keychain-access-groups or app-group entitlement, so it cannot reach the app's Keychain items, and every tunnel save needs those items (copy-on-write keys). `import` and `killswitch` therefore go to the running app, which does them with `MacProfileRepository` and its own store. `import` first reviews the file with `ImportRules` (the rules the review sheet uses) and opens it in the app's review. `export` without keys is written by the CLI itself from its read-only catalogue (the same text as the app's "share without keys"; new file, exclusive create). Keys never leave through a request: `export --with-keys` and `export --all` ask the app to open its own export sheet or Export All flow, and the person finishes there with the normal save panel and keys confirmation. `killswitch` and those open-export requests travel as small public requests (an action, a tunnel identifier or "all", a switch value; no key, no path, no free text) in the user-private spool folder `~/Library/Application Support/WGEX/cli-requests` (`CLIAppSpool`). Any program of the same user can write there, so `MacCLIRequestServer` trusts nothing in a request: requests are ordered and aged by the file system's change time, at most four wait, one prompt shows at a time (others are answered busy), a refusal starts a ten-minute quiet period, kill switch `on` is applied directly and `off` asks in words that do not name a sender, the tunnel is read again after the prompt and only its kill-switch flag is changed, and the CLI checks the saved state after a "done". Nothing about this changes the XPC protocol. See [the command line page](command-line.md).
 
-## 13. Live Activity (iOS)
+## 13. Live Activity (iOS, **not shipped**)
 
-`WGEXLiveActivity.appex` (WidgetKit extension with an `ActivityConfiguration` only; `NSSupportsLiveActivities = YES` in the app's Info.plist; attributes in `WGEXActivityShared`). Content: state, profile name (hidden by default on the Lock Screen; setting), `Text(timerInterval:)` for connected-since and handshake age; **no byte rates**. Every update sets `staleDate = now + 60 s`; the stale presentation shows "Status unknown, open WGEX" with no protection colour. P5-16a spikes whether the provider process can call `Activity.update`/`end` (the SDK does not mark them unavailable to extensions); if it can, the provider drives updates on state edges (≤ 1 per 5 s); otherwise the app updates on foreground and the staleness model covers the rest. The 8-hour system cap: the activity is shown for user-initiated sessions and attention states (connecting, reconnecting, blocked, failed), not permanently for always-on; the app re-requests it on foreground when relevant. A `LiveActivityIntent` "Disconnect" button is included (no App Shortcut, so no Siri or Shortcuts exposure).
+The app has no Live Activity and no widget extension; [ADR-021](adr/ADR-021-platform-extras.md) keeps the design. Two rules hold for whoever builds it: the profile name is hidden on the Lock Screen by default, and an activity without an update for 60 seconds shows "Status unknown, open WGEX" with no protection colour.
 
 ## 14. Diagnostics (`WGEXDiagnostics`)
 

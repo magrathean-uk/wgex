@@ -5,8 +5,8 @@ import SwiftUI
 /// Semantic state colours (plan 06 §2). Each protection and transport state takes one named colour of the
 /// ``DesignSheet`` (``sheetColour``), the same colour the Mac and iPhone pages use for that state, so shared components
 /// and pages agree in light and dark. Only `unknown` stays a system colour (`.secondary`). Text and glyphs on a fill use
-/// ``foreground``: the sheet's `onAccent` pair, or the asset-catalogue override where `Tools/design/contrast.swift`
-/// found the default below 4.5:1.
+/// ``foreground``: the sheet's `onAccent` pair, or an asset-catalogue override where that pair is below 4.5:1.
+/// `ContrastTests` measures every pair.
 ///
 /// Television: tvOS uses the same colours, glyphs and wording. Its only departures are layout (focus, ten-foot sizes),
 /// never a different colour role.

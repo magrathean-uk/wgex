@@ -92,8 +92,6 @@ public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
     public var next: IOSOnboardingStep? { Self(rawValue: rawValue + 1) }
     /// One-based position in the full order.
     public var position: Int { rawValue + 1 }
-    /// Steps that import or save must come after the explanation.
-    public var canRequestInstall: Bool { self == .bringTunnels }
     /// The brand mark shows once, on the first step; later steps give the decision the room.
     public var showsMark: Bool { self == .welcome }
     /// The steps that carry Finish Later, and Stop Migration once the tunnels are known to come from the WireGuard app.
@@ -134,11 +132,5 @@ public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
     /// One-based place in `sequence(imported:fromWireGuard:)` for the step label.
     public func position(imported: Bool, fromWireGuard: Bool) -> Int {
         Self.sequence(imported: imported, fromWireGuard: fromWireGuard).filter { $0.rawValue <= rawValue }.count
-    }
-
-    /// The order is valid when the explanation precedes every step that can request installation.
-    public static var explainsBeforeInstall: Bool {
-        guard let explain = allCases.firstIndex(of: .explainVPN) else { return false }
-        return allCases.enumerated().allSatisfy { index, step in !step.canRequestInstall || index > explain }
     }
 }

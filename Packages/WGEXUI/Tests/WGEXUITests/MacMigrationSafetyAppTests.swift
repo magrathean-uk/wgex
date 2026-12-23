@@ -121,7 +121,7 @@
             let other = try #require(app.shell.profiles.first { $0.name == "Blank" })
             // The user opens an edit of the other tunnel and types.
             let editor = try await ProfileEditorModel(
-                profile: other, secrets: app.storedSecrets(other), featureFlags: .defaults, allowsIncomplete: true,
+                profile: other, secrets: app.storedSecrets(other), allowsIncomplete: true,
             )
             app.editor = editor
             editor.draft.name = "Typed but not saved"
@@ -138,7 +138,7 @@
             let app = rig.app
             let migrated = try await importAndConnect(rig)
             let editor = try await ProfileEditorModel(
-                profile: migrated, secrets: app.storedSecrets(migrated), featureFlags: .defaults, allowsIncomplete: true,
+                profile: migrated, secrets: app.storedSecrets(migrated), allowsIncomplete: true,
             )
             app.editor = editor
             #expect(await app.applyKillSwitch(to: migrated.id) == .deferred)
@@ -176,7 +176,7 @@
             let migrated = try await importAndConnect(rig)
             // The editor is built from the profile as it was (blocking off), the save lands, then the editor is shown.
             let stale = try await ProfileEditorModel(
-                profile: migrated, secrets: app.storedSecrets(migrated), featureFlags: .defaults, allowsIncomplete: true,
+                profile: migrated, secrets: app.storedSecrets(migrated), allowsIncomplete: true,
             )
             #expect(await app.applyKillSwitch(to: migrated.id) == .saved)
             app.editor = stale
@@ -193,7 +193,7 @@
             let app = rig.app
             let migrated = try await importAndConnect(rig)
             let stale = try await ProfileEditorModel(
-                profile: migrated, secrets: app.storedSecrets(migrated), featureFlags: .defaults, allowsIncomplete: true,
+                profile: migrated, secrets: app.storedSecrets(migrated), allowsIncomplete: true,
             )
             app.editor = stale
             app.protectionSavesInFlight = 1 // a save is writing
@@ -225,7 +225,7 @@
             #expect(await app.applyKillSwitch(to: migrated.id) == .saved)
             let saved = try #require(app.shell.profiles.first { $0.id == migrated.id })
             let editor = try await ProfileEditorModel(
-                profile: saved, secrets: app.storedSecrets(saved), featureFlags: .defaults, allowsIncomplete: true,
+                profile: saved, secrets: app.storedSecrets(saved), allowsIncomplete: true,
             )
             app.editor = editor
             editor.draft.protection.killSwitch = false

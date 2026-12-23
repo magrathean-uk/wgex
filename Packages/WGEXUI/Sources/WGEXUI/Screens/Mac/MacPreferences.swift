@@ -29,7 +29,6 @@
 
     public struct MacPreferences: Codable, Equatable, Sendable {
         public var global: MacGlobalSettings = .defaults
-        public var flags: FeatureFlags = .defaults
         public var onboardingComplete = false
         /// "Show WGEX in the Dock". Off by default: WGEX is a menu bar item and opens a window on demand. This replaces the
         /// earlier `hideDockIcon` key, which is deliberately not read: it was written as `false` for every user (the old
@@ -44,7 +43,6 @@
         public init(from decoder: any Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             global = (try? values.decodeIfPresent(MacGlobalSettings.self, forKey: .global)) ?? .defaults
-            flags = (try? values.decodeIfPresent(FeatureFlags.self, forKey: .flags)) ?? .defaults
             onboardingComplete = try values.decodeIfPresent(Bool.self, forKey: .onboardingComplete) ?? false
             showDockIcon = try values.decodeIfPresent(Bool.self, forKey: .showDockIcon) ?? false
             migration = (try? values.decodeIfPresent(MacMigrationRecord.self, forKey: .migration)) ?? MacMigrationRecord()

@@ -6,12 +6,6 @@ import WGEXCore
 import WGEXProfileStore
 
 private struct ProfileStoreSchemaTests {
-    @Test
-    func `document versions distinguish envelope and journal`() {
-        #expect(ProfileStoreSchema.profileDocumentVersion == 4)
-        #expect(ProfileStoreSchema.journalVersion == 1)
-    }
-
     /// An older build ignores a key it does not know and writes the tunnel back without it, so a stored key needs a new version.
     /// When this fails: raise `ProfileDocument.currentSchemaVersion`, add a migration and a frozen document of the version
     /// before, and only then change `storedKeys`.

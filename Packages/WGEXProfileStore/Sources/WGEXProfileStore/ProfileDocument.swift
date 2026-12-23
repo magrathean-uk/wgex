@@ -22,10 +22,16 @@ public struct ProfileDocument: Codable, Sendable, Hashable {
 
 public struct AppSettings: Codable, Sendable, Hashable {
     public var selectedProfileID: UUID?
-    public var featureFlags: FeatureFlags
+    /// The switch for relay transports of earlier versions. Nothing reads it, but it is still written: an older version does not
+    /// open a settings file without it.
+    private var featureFlags = RetiredFlags()
 
-    public init(selectedProfileID: UUID? = nil, featureFlags: FeatureFlags = .defaults) {
-        self.selectedProfileID = selectedProfileID; self.featureFlags = featureFlags
+    public init(selectedProfileID: UUID? = nil) {
+        self.selectedProfileID = selectedProfileID
+    }
+
+    private struct RetiredFlags: Codable, Sendable, Hashable {
+        var relayTransports = false
     }
 }
 

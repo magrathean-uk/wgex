@@ -55,10 +55,7 @@ private struct MacFidelityTests {
         #expect(ProtectionAction.endCaptiveWindow.title == "End Captive Window")
         #expect(ProtectionAction.checkAgain.title == "Check Again")
         #expect(ProtectionAction.reconnect.title == "Reconnect")
-        #expect(MacStrings.profiles == "Tunnels")
         #expect(UserStrings.events == "Events")
-        #expect(UserStrings.editProfile == "Edit Profile")
-        #expect(UserStrings.connectionAtStartup == "Connection at startup")
     }
 
     @Test func `no report is stale unknown evidence and received reports retain their own provenance`() {

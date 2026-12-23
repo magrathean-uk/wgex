@@ -5,11 +5,9 @@ extend-exclude = [
   "Vendor/**",
   # Vendored Go module tree: upstream spelling is not ours to fix.
   "Engine/go/vendor/**",
-  # Design tool scratch (Design/*.md stays checked).
+  # Design tool scratch.
   "Design/.work/**",
   "Design/.taste-skill/**",
-  # Claude Design prototypes: generated HTML, upstream spelling.
-  "Design/mac-v2/*.dc.html",
   "*.xcframework",
   "Toolchain.lock",
 ]

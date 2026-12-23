@@ -10,7 +10,7 @@ This file is the short version for anyone, person or agent, who changes the code
 | --- | --- |
 | `Apps/` | `WGEXMac`, `WGEXiOS`, `WGEXTV`, each with its entitlements, the `wgex` command (`WGEXCLI`) and the hosted tests |
 | `Daemon/` | The executable of the Mac service; its logic is in `Packages/WGEXBackendMac` |
-| `Extensions/` | Packet tunnel extensions, with their entitlements, and the Live Activity |
+| `Extensions/` | Packet tunnel extensions, with their entitlements |
 | `Packages/` | Swift packages: `WGEXCore` (parser, values), `WGEXPolicy`, `WGEXProfileStore`, `WGEXBackendMac` (daemon, XPC, pf), `WGEXBackendNE` (iPhone tunnel), `WGEXEngine`, `WGEXDiagnostics`, `WGEXUI` and others |
 | `Engine/` | The Go engine, its C bridge, the paused Linux core (`go/wgexd`) and build scripts |
 | `Config/` | Build settings, the launch constraint of the Mac service, scripts and their tests |

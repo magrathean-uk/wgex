@@ -177,7 +177,6 @@ TABLE = {
     "WGEXNEProvider": ("WGEXBackendNE", ["WGEXCore", "WGEXPolicy", "WGEXProfileStore", "WGEXEngineInterface"], []),
     "WGEXPairing": ("WGEXPairing", ["WGEXCore"], []),
     "WGEXUI": ("WGEXUI", ["WGEXCore", "WGEXPolicy"], []),
-    "WGEXActivityShared": ("WGEXActivityShared", ["WGEXCore"], []),
     "WGEXDiagnostics": ("WGEXDiagnostics", ["WGEXCore"], []),
     "WGEXTesting": ("WGEXTesting", ["WGEXCore", "WGEXPolicy", "WGEXEngineInterface"], []),
     "WGEXUITesting": ("WGEXUITesting", ["WGEXUI", "WGEXTesting"], []),

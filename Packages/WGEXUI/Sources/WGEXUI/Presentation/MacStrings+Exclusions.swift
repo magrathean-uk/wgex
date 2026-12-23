@@ -42,11 +42,6 @@ public nonisolated extension MacStrings {
         "Remove \(entry)"
     }
 
-    /// Warning line on the tunnel page for host names the last resolution could not look up (the core's words).
-    static func exclusionsUnresolved(_ names: [String]) -> String {
-        UserStrings.exclusionUnresolved(names)
-    }
-
     /// Warning line for port exclusions whose IPv6 traffic the Mac daemon keeps in the tunnel (IPv6 port exclusion is not
     /// supported yet); their IPv4 traffic is excluded.
     static func exclusionPortsIPv6Held(_ ports: [String]) -> String {

@@ -161,7 +161,7 @@ internal extension AppModel {
         profile.onDemand = onDemand
         profile.protection = newTunnelProtection
         let model = ProfileEditorModel(
-            profile: profile, featureFlags: featureFlags, publicKeysInUse: Set(profiles.map(\.interface.publicKey)), isScratch: true,
+            profile: profile, publicKeysInUse: Set(profiles.map(\.interface.publicKey)), isScratch: true,
         )
         model.generateKeypair()
         guard !model.actionFailed else { operationMessage = "A key pair could not be generated. Try again."; return }
@@ -212,7 +212,7 @@ internal extension AppModel {
         guard let review, review.canImport, !isBusy else { return }
         var prepared: ProfileEditorModel?
         review.confirm { profile, secrets in
-            prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, featureFlags: featureFlags)
+            prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
         }
         guard let prepared else { return }
         await commitImport(prepared, connect: false, source: review)
@@ -220,7 +220,7 @@ internal extension AppModel {
 
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
-        let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, featureFlags: featureFlags)
+        let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
         // Add and Activate replaces a running connection only after the person has been told which one.
         if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
             stagedSwitch = prepared
@@ -300,7 +300,6 @@ internal extension AppModel {
             profile.protection = newTunnelProtection
             // The parser blocks IPv6 only for a full IPv4-only tunnel; a split tunnel leaves it alone.
             profile.protection.ipv6Policy = parsed.profile.protection.ipv6Policy
-            setFailover(&profile)
             let reviewed = try ParsedConfiguration(
                 profile: profile,
                 diagnostics: parsed.diagnostics.filter { $0.code != .ipv6PolicyRequired },

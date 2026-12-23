@@ -10,7 +10,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 | Traffic confidentiality and routing integrity | Kernel routes, pf anchor, NE settings | Clear-text leak; DNS leak; MITM via wrong path |
 | Root privilege on the Mac | Daemon, bundle | Full machine compromise |
 | Device networking integrity | NE settings, pf | Device without connectivity |
-| Truth of the status display | UI, Live Activity, notifications | User believes they are protected when not |
+| Truth of the status display | UI, menu bar, command line | User believes they are protected when not |
 
 ## 2. Trust boundaries and adversaries
 
@@ -55,7 +55,6 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 - Preshared keys: a new link gets a freshly generated 256-bit PSK by default and the guidance to set it on the server's peer; existing links, imports and paired copies keep their exact PSK state. A PSK adds protection for recorded WireGuard traffic only while it stays secret, so exports, configuration QR codes and paired copies carry the same custody as the private key.
 - Mac app validates the daemon's identity before sending secrets; shows explicit states for unapproved, missing, mismatched, downgraded and insecure-install.
 - No analytics, no crash SDK; network use is limited to the tunnel itself and two other things (pairing is not reachable while Apple TV is parked). One is the update check of a signed Mac release with a feed: it reads the list of releases from the update server and downloads from GitHub, is on by default, can be turned off in General, sends no system profile (`SUEnableSystemProfiling` is false) and refuses an appcast without a valid EdDSA signature ([updates](updates.md)). The other is the self-test at the first connection of a tunnel brought in through the setup guide: a DNS query for `captive.apple.com` to the tunnel's DNS server and, for a full tunnel (on the Mac, any tunnel that routes the host), an HTTPS HEAD request to that host through the tunnel, with failed steps retried every 5 s for up to two minutes. For a full tunnel with no DNS server reachable through it, the Mac daemon looks the name up with its own resolver, outside the tunnel; on iPhone and iPad the system resolves it.
-- Live Activity never shows a protection colour when stale; profile name hidden by default on the Lock Screen.
 - Pasteboard copies local-only with expiry; `SecretField` reveal-once (iPhone, iPad and TV).
 - Mac Edit sheet: the private and preshared key rows show fixed-length dots and reveal on click; a second click or Space hides the key again. A revealed key is read from the editor model, never copied into a field of its own; Paste, or the Paste Key button beside a key, replaces it only with a valid key, and the button leaves a hidden key hidden. It hides on focus loss, when its window resigns key or is minimised, on sheet close, on app deactivation and when the key changes elsewhere, and it is never placed in an accessibility label or value while hidden. Edit as Text holds the configuration with its keys only while that view is open and drops it on return to the form, close, window resign and app deactivation; text dropped unparsed is announced. The sheet's own question about lost changes does not count as a window resign, so the text stays until it is answered.
 

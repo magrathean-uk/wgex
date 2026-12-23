@@ -341,10 +341,6 @@
             onboardingStep = step
         }
 
-        func reportImportFailure(saving: Bool = false) {
-            operationMessage = MacErrorCopy(saving ? .store : .importSource).message
-        }
-
         func reportAppTooOld() {
             appTooOld = true; operationMessage = MacErrorCopy(.appTooOld).message
         }
@@ -476,21 +472,6 @@
             statistics = sample
         }
 
-        var backendDescription: String {
-            if simulated {
-                return MacStrings.simulationNoVPNOrSystem
-            }
-            if hostGuarded {
-                return MacShellCopy.hostGuard
-            }
-            switch daemonConnection {
-            case let .connected(build): return MacStrings.daemonConnectedWithBuild(String(build))
-            case .connecting: return MacStrings.connectingToTheDaemon
-            case let .disconnected(error):
-                return error.map { MacStrings.daemonDisconnected(String($0)) } ?? MacStrings.daemonDisconnectedStatus
-            }
-        }
-
         func receiveConnection(_ update: MacDaemonConnectionState) {
             guard !hostGuarded else { return }
             connectionRevision += 1
@@ -513,11 +494,6 @@
             if case .disconnected(lastError: "appTooOld") = update {
                 reportAppTooOld()
             }
-        }
-
-        func reportDaemonFailure() {
-            guard serviceState == .enabled else { return }
-            operationMessage = MacErrorCopy(.service).message
         }
 
         var canSelectProfile: Bool {

@@ -19,9 +19,5 @@
             guard selectedIsInactive, !connectionRequestInFlight else { return designPresentation }
             return .inactive(activeTunnel: activeProfile?.name ?? MacStrings.activeTunnel)
         }
-
-        var displayedStatistics: TunnelStatistics? {
-            selectedIsInactive ? nil : statistics
-        }
     }
 #endif

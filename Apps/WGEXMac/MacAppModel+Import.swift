@@ -26,11 +26,6 @@
             importReviews = []; importErrorMessage = nil; importing = true
         }
 
-        /// The menu bar and the File menu open the window's own importer, then bring the window forward.
-        func openImportInMainWindow(show: () -> Void) {
-            openImport(); show()
-        }
-
         /// Setup step 3 (SPEC 7): a row or a dropped file closes setup first; the main window runs the action once the
         /// setup sheet has gone (`setupSheetDismissed`), so its Review, Edit or picker never stacks on the setup sheet.
         func leaveSetup(then action: MacSetupAddAction) {

@@ -12,10 +12,7 @@
         var profiles: [TunnelProfile] { get }
         var selectedProfileID: UUID? { get set }
         var status: TunnelStatus { get }
-        var featureFlags: FeatureFlags { get set }
         var protection: ProtectionPolicy { get set }
-        var automaticFailover: Bool { get set }
-        var notifications: Bool { get set }
         var onboardingComplete: Bool { get set }
         /// The guided migration's saved progress; the app writes it with its preferences and reads it at launch.
         var migration: IOSMigrationProgress? { get set }
@@ -247,10 +244,6 @@
             case .idle, .failed, .stopping: return false
             default: return true
             }
-        }
-
-        var allowsProfileSelection: Bool {
-            switch status.phase { case .idle, .failed: true; default: false }
         }
 
         var selectedProfile: TunnelProfile? {

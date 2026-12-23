@@ -16,7 +16,6 @@ internal final class TVAppModel {
     internal private(set) var profiles: [TunnelProfile] = []
     internal var selectedID: UUID?
     internal var settings = TVSettings()
-    internal var flags: FeatureFlags = .defaults
     internal private(set) var status = TunnelStatus.idle
     internal private(set) var sampledAt: Date?
     internal private(set) var message: String?
@@ -108,7 +107,6 @@ internal final class TVAppModel {
             profiles = try await store.list()
             let saved = try await store.loadSettings()
             selectedID = profiles.first { $0.id == saved.app.selectedProfileID }?.id ?? profiles.first?.id
-            flags = saved.app.featureFlags
             let url = container.appendingPathComponent("tv-shell.json")
             if FileManager.default.fileExists(atPath: url.path) {
                 settings = try JSONDecoder().decode(TVSettings.self, from: Data(contentsOf: url))
@@ -144,7 +142,7 @@ internal extension TVAppModel {
                 try await store.save(updated)
                 profiles = profiles.map { $0.id == updated.id ? updated : $0 }
             }
-            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID, featureFlags: flags)))
+            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID)))
             try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
             try JSONEncoder().encode(settings).write(to: container.appendingPathComponent("tv-shell.json"), options: .atomic)
         } catch { message = "Settings could not be saved. Try again." }
@@ -192,7 +190,7 @@ internal extension TVAppModel {
             try await backend.install(updated)
             try await store.save(updated)
             profiles = profiles.map { $0.id == updated.id ? updated : $0 }
-            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID, featureFlags: flags)))
+            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID)))
             try await backend.start(target.id, transport: nil)
             message = nil
         } catch { message = "The connection request failed. Protection cannot be assumed." }
@@ -204,7 +202,6 @@ internal extension TVAppModel {
         pendingSave = try ProfileEditorModel(
             profile: applyDefaults ? settings.applying(to: profile) : profile,
             secrets: keys,
-            featureFlags: flags,
         )
         pendingConnect = connect
     }
@@ -233,7 +230,7 @@ internal extension TVAppModel {
     func acceptPairing(_ parsed: consuming ParsedConfiguration) async throws {
         guard capability.canUseTunnels, !busy, storageAvailable else { throw TunnelError.cancelled }
         let profile = pairedProfile(parsed.profile.droppingSenderProtection())
-        let prepared = try ProfileEditorModel(profile: profile, secrets: parsed.secrets, featureFlags: flags)
+        let prepared = try ProfileEditorModel(profile: profile, secrets: parsed.secrets)
         busy = true
         do { try await persist(profile, editor: prepared) } catch { busy = false; throw error }
         if !TVConnectionState.isRunning(status.phase) || selectedID == profile.id {
@@ -287,7 +284,7 @@ internal extension TVAppModel {
         guard !busy else { return }
         do {
             let packed = try await secretComposition.load(profile)
-            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: flags)
+            editor = try ProfileEditorModel(profile: profile, secrets: packed)
         } catch { message = "Profile keys are unavailable. Import the configuration again." }
     }
 

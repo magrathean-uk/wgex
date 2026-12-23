@@ -73,7 +73,6 @@ public nonisolated enum DesignSheet {
         public static let controlRadius = 7.0
         public static let sidebarRowRadius = 6.0
         public static let cardBorderWidth = 0.5
-        public static let buttonBorderWidth = 0.8
     }
 
     /// Spacing, in points.
@@ -95,10 +94,8 @@ public nonisolated enum DesignSheet {
         public static let caption = 11.0
     }
 
-    /// Opacities the parts apply to their colours.
+    /// Sizes of single parts.
     public enum Parts {
-        public static let secondaryFillOpacity = 0.12
-        public static let secondaryBorderOpacity = 0.3
         public static let sidebarStatusSize = 11.0
     }
 
@@ -121,8 +118,6 @@ public nonisolated enum DesignSheet {
         /// Above and below a row's content: a 36 pt field box fills a 44 pt row.
         public static let rowPaddingVertical = 4.0
         public static let groupGap = 12.0
-        /// Primary and secondary buttons.
-        public static let buttonRadius = 8.0
         public static let body = IOSFace(role: .body, weight: "regular")
         /// "Tunnels" and "Settings" on the first screen, in the text colour over a rule.
         public static let firstScreenHeading = IOSFace(role: .subheadline, weight: "bold")

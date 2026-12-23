@@ -19,24 +19,18 @@
         }
 
         @Test
-        func `daemon connection copy and running step follow reachability independently of registration`() {
+        func `the running step follows reachability independently of registration`() {
             let model = model()
             model.receiveService(.enabled)
             model.revisit(.backgroundService)
-            #expect(model.backendDescription == "Background service unavailable.")
             #expect(!model.daemonRunning)
             #expect(!model.canAdvance)
             model.receiveConnection(.connecting)
-            #expect(model.backendDescription == "Contacting the background service…")
             #expect(!model.daemonRunning)
             model.receiveConnection(.connected(daemonBuild: 42))
-            #expect(model.backendDescription == "Background service running, build 42.")
             #expect(model.daemonRunning)
             #expect(model.canAdvance)
-            let progress = ServiceSetupProgress(state: model.serviceState, daemonRunning: model.daemonRunning)
-            #expect(progress.steps.allSatisfy { $0.state == .done })
             model.receiveConnection(.disconnected(lastError: "unavailable"))
-            #expect(model.backendDescription == "Background service unavailable (unavailable).")
             #expect(!model.daemonRunning)
             #expect(!model.canAdvance)
             #expect(model.secureInstall == .notReporting)
@@ -120,7 +114,7 @@
         }
 
         @Test
-        func `host guard retains copy blocks refresh and periodic sampling`() async {
+        func `host guard blocks refresh and periodic sampling`() async {
             let backend = FakeTunnelBackend()
             var refreshed = false
             let model = MacShellModel(dependencies: MacShellDependencies(
@@ -131,7 +125,6 @@
             model.receiveService(.enabled)
             await model.refreshService()
             await model.sampleStatistics()
-            #expect(model.backendDescription == MacShellCopy.hostGuard)
             #expect(!model.canConnect)
             #expect(!model.daemonRunning)
             #expect(!refreshed)
@@ -144,9 +137,6 @@
             #expect(model.canConnect)
             await model.closeCaptiveWindow()
             #expect(model.operationMessage == MacErrorCopy(tunnel: .permissionDenied).message)
-            let fake = self.model(simulated: true)
-            fake.receiveConnection(.connected(daemonBuild: 42))
-            #expect(fake.backendDescription == "Simulation: no VPN or system settings are changed.")
         }
 
         @Test(arguments: [

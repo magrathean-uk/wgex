@@ -13,7 +13,6 @@
 
         let screen: Screen
         @State private var settings = TVSettings()
-        @State private var flags = FeatureFlags.defaults
         @State private var paste = TVPasteImportModel()
         private var pairingStage: TVPairingSnapshot.Stage {
             switch screen {
@@ -49,7 +48,7 @@
                     )
                 case .firstRun: TVFirstRunScreen(settings: $settings, capability: .simulated) {}
                 case .empty: TVEmptyProfilesScreen(capability: .simulated, onPair: {}, onPaste: {})
-                case .settings: TVSettingsScreen(settings: $settings, flags: $flags, capability: .simulated)
+                case .settings: TVSettingsScreen(settings: $settings, capability: .simulated)
                 case .pairing, .sas, .expired, .overwrite, .completed:
                     TVPairingScreen(model: TVPairingModel(receiver: TVFakePairingReceiver(value: TVPairingSnapshot(
                         payload: "wgex-pair://v2/00000000-0000-0000-0000-000000000001/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

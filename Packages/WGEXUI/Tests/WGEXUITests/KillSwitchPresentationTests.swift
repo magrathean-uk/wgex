@@ -7,23 +7,29 @@ import WGEXCore
 
 /// S7: iPhone and iPad pages show the flags NetworkExtension really runs with, not the stored ones.
 private struct IOSEffectiveFlagsTests {
+    /// The protection rows of the tunnel page itself.
+    private func value(_ row: String, _ policy: ProtectionPolicy) -> String? {
+        IOSTunnelPagePresentation(
+            profile: TunnelProfile(name: "Home"), status: .idle, activeProfileID: nil, userInitiated: true, statistics: nil,
+            protection: policy, device: .iPhone,
+        ).groups.first { $0.id == "protection" }?.rows.first { $0.id == row }?.value
+    }
+
     @Test
     func `a kill switch shows Force all traffic on and the local network blocked`() {
         var policy = ProtectionPolicy(ipv6Policy: .tunnel, killSwitch: true)
         // Stored flags say the opposite: Force all traffic off, local network allowed.
         policy.ios.includeAllNetworks = false
         policy.ios.excludeLocalNetworks = true
-        let fields = IOSStatusPresentation.protectionFields(policy: policy, onDemand: .off)
-        #expect(fields.first { $0.id == "force" }?.value == "On")
-        #expect(fields.first { $0.id == "lan" }?.value == "Off")
+        #expect(value("forceAllTraffic", policy) == MacStrings.killSwitchOn)
+        #expect(value("localNetwork", policy) == MacStrings.localNetworkNotAllowed)
     }
 
     @Test
     func `without a kill switch the stored flags are shown unchanged`() {
         let policy = ProtectionPolicy(ipv6Policy: .tunnel)
-        let fields = IOSStatusPresentation.protectionFields(policy: policy, onDemand: .off)
-        #expect(fields.first { $0.id == "force" }?.value == "Off")
-        #expect(fields.first { $0.id == "lan" }?.value == "On")
+        #expect(value("forceAllTraffic", policy) == MacStrings.off)
+        #expect(value("localNetwork", policy) == MacStrings.localNetworkAllowed)
     }
 }
 

@@ -118,8 +118,6 @@ public nonisolated extension MacStrings {
     static let pendingDisconnecting = "Deactivating"
     /// Explains a command that waits for a running stop.
     static let pendingWaitingForStop = "Waiting for the current deactivation to finish. This command runs next."
-    /// Row line for a start that waits for a running stop.
-    static let pendingWaitingForStopShort = "Waiting for the current deactivation to finish."
     /// Explains a command in flight.
     static let pendingWorking = "Waiting for the background service."
 
@@ -154,7 +152,7 @@ public nonisolated extension MacStrings {
         onDemandPausedRecovering, onDemandPausedCutover, onDemandPausedSignIn, enableOnDemand, disableOnDemand,
         disableOnDemandAndDeactivate,
         pendingArming,
-        pendingDisarming, pendingConnecting, pendingDisconnecting, pendingWaitingForStop, pendingWaitingForStopShort, pendingWorking,
+        pendingDisarming, pendingConnecting, pendingDisconnecting, pendingWaitingForStop, pendingWorking,
         onDemandNotConfiguredTitle, onDemandNotConfiguredConsequence, onDemandNotConfiguredAction,
     ]
 }

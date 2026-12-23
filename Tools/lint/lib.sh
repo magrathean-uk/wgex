@@ -27,7 +27,6 @@ TYPOS_PATHSPEC=(
   ':!:Tests/Reports/**/*.xcodeproj/**'
   ':!:Tests/Reports/**/*.log'
   ':!:Tests/Reports/**/verdict*.json'
-  ':!:Design/mac-v2/*.dc.html'
   "${NOT_FIRST_PARTY[@]}"
 )
 

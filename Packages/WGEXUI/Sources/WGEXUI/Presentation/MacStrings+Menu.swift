@@ -24,12 +24,8 @@ public nonisolated extension MacStrings {
     static let menuReconnecting = StatusWords.reconnectingState
     static let menuTrafficBlocked = StatusWords.trafficBlocked
     static let menuNotProtected = StatusWords.notProtected
-    static let menuInterface = "Interface"
-    static let menuAddress = "Address"
-    static let menuIPv6Address = "IPv6 Address"
     static let menuHandshake = "Handshake"
     static let menuKillSwitch = "Kill Switch"
-    static let menuKillSwitchOn = "On"
     static let endTrialTitle = "End the Cutover Trial?"
     static let endTrialKeep = "Keep Trial"
     static let endTrialConfirm = "End Trial"

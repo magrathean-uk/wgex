@@ -56,19 +56,6 @@ public nonisolated enum UIFormat {
         return "\(minutes):\(paddedSeconds)"
     }
 
-    /// "4 minutes 32 seconds", "1 minute", "1 second" for VoiceOver.
-    public static func spokenDuration(_ remaining: TimeInterval) -> String {
-        let total = remaining.isFinite ? max(0, Int(remaining.rounded(.up))) : 0
-        let minutes = total / 60
-        let seconds = total % 60
-        let minuteText = minutes == 1 ? MacStrings.text1Minute : MacStrings.minutes(String(minutes))
-        let secondText = seconds == 1 ? MacStrings.text1Second : MacStrings.seconds(String(seconds))
-        if minutes == 0 {
-            return secondText
-        }
-        return seconds == 0 ? minuteText : MacStrings.durationParts(String(minuteText), String(secondText))
-    }
-
     private static func scaled(_ value: Double) -> String {
         var amount = value
         var unit = 0

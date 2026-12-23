@@ -28,18 +28,6 @@ private struct DaemonPortFakesTests {
     }
 
     @Test
-    func `policy history is kept and faults are honoured`() async throws {
-        let policy = FakePolicyEnforcer()
-        #expect(await policy.current() == .disconnected)
-        try await policy.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: ["198.51.100.1"]))
-        try await policy.apply(.lockdown)
-        #expect(policy.history.count == 2)
-        policy.faults.arm("apply", error: DaemonPortError.system(code: 1))
-        await #expect(throws: DaemonPortError.system(code: 1)) { try await policy.apply(.error) }
-        #expect(await policy.current() == .lockdown)
-    }
-
-    @Test
     func `resolver answers and records queries`() async throws {
         let resolver = FakeUnderlayResolver(answers: ["peer.test.wgex": ["198.51.100.7"]])
         #expect(try await resolver.resolve(host: "peer.test.wgex", interfaceIndex: 4) == ["198.51.100.7"])

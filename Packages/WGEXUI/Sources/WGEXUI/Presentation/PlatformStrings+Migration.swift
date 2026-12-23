@@ -7,7 +7,6 @@ public nonisolated extension PlatformStrings {
     static let migrationChooseFiles = "Choose Files"
     static let migrationNoneAdded = "No tunnels added yet. You can skip this step."
     static let migrationSkip = "Skip"
-    static let migrationAddedHeader = "Added to WGEX"
 
     static func migrationAddedCount(_ count: Int) -> String {
         count == 1 ? "1 tunnel added." : "\(count) tunnels added."
@@ -76,7 +75,7 @@ public nonisolated extension PlatformStrings {
     static let migrationCleanupDismiss = "OK"
 
     static let migrationCatalogue: [String] = [
-        migrationBringTitle, migrationBringBody, migrationChooseFiles, migrationNoneAdded, migrationSkip, migrationAddedHeader,
+        migrationBringTitle, migrationBringBody, migrationChooseFiles, migrationNoneAdded, migrationSkip,
         migrationOriginQuestion, migrationOriginYes, migrationOriginNo, connectTitle, connectBody,
         migrationTurnOffTitle, migrationTurnOffBody, migrationTunnelOffToggle, migrationOnDemandOffToggle, migrationVPNHint,
         migrationCheckAgain, migrationKillSwitchTitle, migrationKillSwitchBody, migrationKillSwitchToggle,

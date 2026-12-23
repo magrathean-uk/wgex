@@ -150,8 +150,6 @@ public nonisolated extension MacStrings {
     static let newKeyBase64 = "New key (base64)"
     /// Copy used in the shared profile editor string facade.
     static let removePresharedKey = "Remove preshared key"
-    /// Copy used in the shared profile editor string facade.
-    static let valid = "Valid"
     /// Names an editor peer by its position.
     static func peer(_ number: String) -> String {
         "Peer \(number)"
@@ -186,12 +184,5 @@ public nonisolated extension MacStrings {
     /// Formats a plural count of allowed address ranges.
     static func ranges(_ count: String) -> String {
         "\(count) ranges"
-    }
-
-    /// Copy used in the menu bar allowed-networks line when a profile has no allowed networks.
-    static let none = "none"
-    /// Formats the menu bar allowed-networks line.
-    static func allowedNetworksLine(_ networks: String) -> String {
-        "Allowed networks: \(networks)"
     }
 }

@@ -21,7 +21,6 @@ WGEX_SPARKLE_FEED_URL[config=Debug] =
 WGEX_SPARKLE_FEED_URL[config=Lab] =
 WGEX_SPARKLE_PUBLIC_ED_KEY[config=Debug] =
 WGEX_SPARKLE_PUBLIC_ED_KEY[config=Lab] =
-WGEX_MAC_APP_GROUP = group.$(WGEX_BUNDLE_ID_BASE)
 
 // WGEX_ENGINE_REVISION comes from the git-ignored file that generate-build-identifiers.sh writes from Engine/go/go.mod.
 #include? "Generated/EngineRevision.xcconfig"

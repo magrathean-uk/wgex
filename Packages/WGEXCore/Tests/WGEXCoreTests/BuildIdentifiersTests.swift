@@ -22,7 +22,6 @@ private struct BuildIdentifiersTests {
         let ids = BuildIdentifiers(base: "com.example.App", team: "TEAM")
         #expect(ids.app == "com.example.App")
         #expect(ids.tunnelExtension == "com.example.App.tunnel")
-        #expect(ids.liveActivityExtension == "com.example.App.liveactivity")
         #expect(ids.daemonService == "com.example.App.daemon")
         #expect(ids.cli == "com.example.App.cli")
         #expect(ids.appGroup == "group.com.example.App")

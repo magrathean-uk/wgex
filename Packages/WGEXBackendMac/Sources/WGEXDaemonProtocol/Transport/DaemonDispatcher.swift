@@ -5,6 +5,7 @@ import WGEXCore
 /// Authenticates before decoding, then authorises before invoking the controller.
 public actor DaemonDispatcher: XPCDaemonTransport {
     public static let maximumPayloadSize = 256 * 1024
+    /// Events waiting for one subscriber; one more and the subscription is reported lost.
     public static let maximumQueuedEvents = 32
     public static let maximumSubscriptionsPerUID = 16
 

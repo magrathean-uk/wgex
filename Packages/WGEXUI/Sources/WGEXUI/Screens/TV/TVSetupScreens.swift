@@ -53,10 +53,9 @@
 
     public struct TVSettingsScreen: View {
         @Binding private var settings: TVSettings
-        @Binding private var flags: FeatureFlags
         private let capability: TVCapability
-        public init(settings: Binding<TVSettings>, flags: Binding<FeatureFlags>, capability: TVCapability) {
-            _settings = settings; _flags = flags; self.capability = capability
+        public init(settings: Binding<TVSettings>, capability: TVCapability) {
+            _settings = settings; self.capability = capability
         }
 
         public var body: some View {
@@ -81,10 +80,6 @@
                     }
                 }.disabled(!capability.canUseTunnels).focusSection()
                 Section("Display") { Toggle("Events on screen", isOn: $settings.eventsOnScreen) }.focusSection()
-                TransportSettingsSection(flags: $flags).disabled(!capability.canUseTunnels).focusSection()
-                if flags.relayTransports {
-                    Section("Transports") { Text(MacStrings.directWireGuard); Text("No relay is configured yet.") }.focusSection()
-                }
                 AboutSettingsSection().focusSection()
             }.navigationTitle("Settings")
         }

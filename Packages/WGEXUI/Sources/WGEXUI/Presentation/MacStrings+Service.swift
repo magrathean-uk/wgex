@@ -14,22 +14,7 @@ public nonisolated extension MacStrings {
     static let addAProfileBeforeChoosingA = "Add a tunnel before choosing a startup option."
     /// Copy used in Mac shell operation and service status messages.
     static let completeSecureInstallBefore = "Complete secure install before enabling activation at boot."
-    /// Copy used in Mac shell operation and service status messages.
-    static let simulationNoVPNOrSystem = "Simulation: no VPN or system settings are changed."
-    /// Reports the connected daemon build number.
-    static func daemonConnectedWithBuild(_ build: String) -> String {
-        "Background service running, build \(build)."
-    }
 
-    /// Copy used in Mac shell operation and service status messages.
-    static let connectingToTheDaemon = "Contacting the background service…"
-    /// Reports a daemon disconnect with a public reason.
-    static func daemonDisconnected(_ reason: String) -> String {
-        "Background service unavailable (\(reason))."
-    }
-
-    /// Daemon connection description when no public error reason is available.
-    static let daemonDisconnectedStatus = "Background service unavailable."
     /// Copy used in Mac Settings.
     static let appVersionState = "App version"
     /// Copy used in Mac Settings.
@@ -63,33 +48,9 @@ public nonisolated extension MacStrings {
     /// Copy used in the secure-install checklist.
     static let updateService = "Update service"
     /// Copy used in the service approval checklist.
-    static let inProgress = "in progress"
-    /// Copy used in the service approval checklist.
-    static let notStarted = "not started"
-    /// Copy used in the service approval checklist.
-    static let needsAttention = "needs attention"
-    /// Copy used in the service approval checklist.
     static let needsApproval = "Needs approval"
     /// Copy used in the service approval checklist.
-    static let approved = "Approved"
-    /// Copy used in the service approval checklist.
-    static let approval = "Approval"
-    /// Copy used in the service approval checklist.
-    static let allowWGEXInSystemSettingsUnder = "Allow WGEX in System Settings under Login Items and Extensions"
-    /// Copy used in the service approval checklist.
-    static let enabled = "Enabled"
-    /// Copy used in the service approval checklist.
     static let running = "Running"
-    /// Copy used in the service approval checklist.
-    static let waitingForTheBackgroundService = "Waiting for the background service to start"
-    /// Copy used in the service approval checklist.
-    static let registered = "Registered"
-    /// Copy used in the service approval checklist.
-    static let registerTheBackgroundServiceTo = "Register the background service to continue"
-    /// Copy used in the service approval checklist.
-    static let theBackgroundServiceSLaunchd = "The background service's launchd plist is missing from this copy of WGEX. Reinstall WGEX"
-    /// Copy used in the service approval checklist.
-    static let openSystemSettings = "Open System Settings"
     /// Copy used in the shared profile editor string facade.
     static let startBeforeLogin = "Start before login"
     /// Copy used in the shared profile editor string facade.
@@ -103,7 +64,6 @@ public nonisolated extension MacStrings {
     static let uninstallWGEXEllipsis = "Uninstall WGEX…"
     static let uninstallWGEXQuestion = "Uninstall WGEX?"
     static let uninstallEffects = "The tunnel stops and the kill switch turns off. WGEX removes its firewall rules, routes and DNS settings, the background service and the login item. You will be asked for an administrator's approval."
-    static let uninstallKeepsProfiles = "Your tunnels, keys and settings stay on this Mac unless you tick the box."
     static let alsoRemoveProfilesAndSettings = "Also remove tunnels and settings"
     static let uninstallEllipsis = "Uninstall…"
     static let uninstalling = "Uninstalling…"

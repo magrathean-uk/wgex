@@ -54,11 +54,6 @@ public struct BuildIdentifiers: Sendable, Hashable {
         base + ".tunnel"
     }
 
-    /// Live Activity extension bundle identifier (iOS).
-    public var liveActivityExtension: String {
-        base + ".liveactivity"
-    }
-
     /// Daemon launchd label and Mach service name.
     public var daemonService: String {
         base + ".daemon"

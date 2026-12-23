@@ -56,7 +56,6 @@ private struct IOSRootView: View {
                 Task { await model.loadStoredState() }
             }
         }
-        .onChange(of: model.featureFlags) { _, _ in Task { await model.savePreferences() } }
         .onChange(of: model.preferenceSnapshot) { _, _ in Task { await model.savePreferences() } }
         .onOpenURL { url in
             // Open In, the share sheet and Files hand over a .conf or .zip; the shell or setup shows its review.

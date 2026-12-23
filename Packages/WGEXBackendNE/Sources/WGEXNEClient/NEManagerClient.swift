@@ -549,6 +549,3 @@ private extension NEManagerClient {
         }
     }
 }
-
-/// Both names use the same serialised implementation; existing NEManagerClient callers remain valid.
-public typealias NETunnelBackend = NEManagerClient

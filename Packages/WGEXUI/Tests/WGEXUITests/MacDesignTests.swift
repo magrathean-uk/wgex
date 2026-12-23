@@ -112,7 +112,6 @@
             #expect(model.detailPresentation.primary == "Inactive")
             #expect(model.detailPresentation.verdict == .inactive)
             #expect(model.designPresentation.verdict == .protected)
-            #expect(model.displayedStatistics == nil)
             await model.toggleConnection()
             measured = backend.currentStatus
             measured.activeProfileID = second.id

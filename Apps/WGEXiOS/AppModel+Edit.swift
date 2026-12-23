@@ -20,7 +20,7 @@ internal extension AppModel {
         do {
             let packed = try await secretComposition.load(profile)
             editor = try ProfileEditorModel(
-                profile: profile, secrets: packed, featureFlags: featureFlags,
+                profile: profile, secrets: packed,
                 publicKeysInUse: Set(profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
             )
         } catch SecretStoreError.notFound where usesFakeBackend {
@@ -29,7 +29,7 @@ internal extension AppModel {
     }
 
     func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
-        let saved = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+        let saved = try ProfileEditorModel(profile: profile, secrets: secrets)
         guard !isBusy else {
             throw EditorSaveRejected(message: IOSEditFeedback.busy)
         }

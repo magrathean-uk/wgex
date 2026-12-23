@@ -118,15 +118,5 @@
                         .strokeBorder(IOSDesign.cardBorder, lineWidth: IOSDesign.Stroke.card)
                 }
         }
-
-        /// A system grouped form on the sheet's page background, tinted accent. Pages restyled to layout C use
-        /// ``IOSCardFormStyle`` instead.
-        func iosGroupedForm() -> some View {
-            formStyle(.grouped)
-                .font(IOSDesign.body)
-                .tint(IOSDesign.accent)
-                .scrollContentBackground(.hidden)
-                .background(IOSDesign.pageBackground)
-        }
     }
 #endif

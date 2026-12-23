@@ -28,7 +28,7 @@ const (
 )
 
 // Queue depths between emitters and the dispatcher goroutine. Emitters never
-// block: when a queue is full the item is dropped and counted.
+// block: when a queue is full the item is dropped.
 const (
 	eventQueue = 256
 	logQueue   = 1024
@@ -62,9 +62,6 @@ type dispatcher struct {
 	stopped atomic.Bool
 	discard atomic.Bool
 	once    sync.Once
-
-	droppedLogs   atomic.Uint64
-	droppedEvents atomic.Uint64
 }
 
 func newDispatcher(logFn LogFunc, eventFn EventFunc) *dispatcher {
@@ -93,7 +90,6 @@ func (d *dispatcher) log(level int32, msg []byte) {
 	select {
 	case d.logs <- logItem{level, msg}:
 	default:
-		d.droppedLogs.Add(1)
 	}
 }
 
@@ -118,7 +114,6 @@ func (d *dispatcher) enqueue(kind EventKind, v any, queue chan eventItem) {
 	select {
 	case queue <- eventItem{kind, data}:
 	default:
-		d.droppedEvents.Add(1)
 	}
 }
 
@@ -166,7 +161,7 @@ func (d *dispatcher) run() {
 }
 
 // drain delivers the events queued before stop and up to drainLogs log
-// lines, without waiting for more; the remaining lines are counted as dropped.
+// lines, without waiting for more; the remaining lines are dropped.
 func (d *dispatcher) drain() {
 	logs := 0
 	for {
@@ -187,8 +182,6 @@ func (d *dispatcher) drain() {
 			if logs < drainLogs {
 				d.deliverLog(it)
 				logs++
-			} else {
-				d.droppedLogs.Add(1)
 			}
 		default:
 			return

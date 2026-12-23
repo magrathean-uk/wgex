@@ -29,14 +29,6 @@ public nonisolated enum EditorStrings {
     public static let splitDomains = MacStrings.dnsMatchDomains
     public static let allowLAN = MacStrings.allowLocalNetwork
     public static let forceAll = PlatformStrings.forceAllTraffic
-    public static let forceWarning = [
-        PlatformStrings.appUpdatesCanLeaveThisPhone,
-        PlatformStrings.withLocalSharingAllowedCarPlay,
-        PlatformStrings.withLocalSharingBlockedLocalDN,
-        PlatformStrings.yourRealIPAddressMayBeExposed,
-        PlatformStrings.phoneUpdateRecovery,
-        PlatformStrings.thisIsARoutingPolicyNotAPromise,
-    ]
     public static let cellular = PlatformStrings.excludeCellularServices
     public static let apns = PlatformStrings.excludeApplePushNotifications
     public static let communication = PlatformStrings.excludeDeviceCommunication
@@ -46,8 +38,6 @@ public nonisolated enum EditorStrings {
     public static let login = MacStrings.connectAtLogin
     public static let fileVault = MacStrings.theMacMustBeUnlockedBeforeThe
     public static let bootWarning = MacStrings.startingBeforeLoginRequires
-    public static let transports = MacStrings.transports
-    public static let udp = MacStrings.directWireGuardUDP
     public static let save = MacStrings.save
     public static let cancel = MacStrings.cancel
     public static let discard = MacStrings.discardChanges
@@ -91,21 +81,13 @@ public nonisolated enum EditorStrings {
     public static let invalidUTF8 = MacStrings.theConfigurationIsNotValidUTF8
     public static let importBlocked = MacStrings.importUnavailableUntilErrors
     public static let export = MacStrings.exportProfile
-    public static let share = MacStrings.shareWithoutKeys
-    public static let exportFile = MacStrings.exportConfigurationFile
-    public static let confirmExport = MacStrings.exportPrivateKey
-    public static let exportWarning = MacStrings.thisFileContainsThePrivateKey
-    public static let confirm = MacStrings.exportFileWithKeys
     public static let qr = MacStrings.showQRCode
     public static let qrWarning = MacStrings.thisQRCodeContainsThePrivate
     public static let qrUnavailable = PlatformStrings.qrUnavailableOnTV
-    public static let qrTooLarge = MacStrings.thisConfigurationIsTooLargeFor
-    public static let exportFailed = MacStrings.theConfigurationCouldNotBe
     public static let done = MacStrings.done
     public static let replaceKey = MacStrings.updateKey
     public static let keyInput = MacStrings.newKeyBase64
     public static let clearPSK = MacStrings.removePresharedKey
-    public static let valid = MacStrings.valid
 
     public static func peer(_ number: Int) -> String {
         MacStrings.peer(String(number))

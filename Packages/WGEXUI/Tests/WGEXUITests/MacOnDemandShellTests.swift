@@ -250,7 +250,7 @@
         }
 
         @Test
-        func `a start sent behind a slow stop shows progress on the row and the window until the stop ends`() async {
+        func `a start sent behind a slow stop shows progress until the stop ends`() async {
             let running = profile(policy: .off)
             let target = profile("Work VPN", policy: .off)
             let gate = Gate()
@@ -260,7 +260,6 @@
             model.daemonHooks.stopCurrent = {
                 await gate.wait()
             }
-            #expect(model.inactiveRowState(target) == MacStrings.inactive)
             let starting = Task { await model.toggleConnection() }
             #expect(await until { model.pendingAction != nil })
             #expect(model.pendingAction == .connecting(target.id))
@@ -269,14 +268,12 @@
             )
             #expect(model.isStarting(target))
             #expect(!model.isStarting(running))
-            #expect(model.inactiveRowState(target) == MacStrings.pendingConnecting + "… " + MacStrings.pendingWaitingForStopShort)
             #expect(model.pendingActionText == MacStrings.pendingConnecting + "… " + MacStrings.pendingWaitingForStop)
             #expect(model.connectionRequestInFlight)
             await gate.open()
             await starting.value
             #expect(model.pendingAction == nil)
             #expect(model.pendingActionText == nil)
-            #expect(model.inactiveRowState(target) == MacStrings.inactive)
             #expect(!model.connectionRequestInFlight)
         }
 

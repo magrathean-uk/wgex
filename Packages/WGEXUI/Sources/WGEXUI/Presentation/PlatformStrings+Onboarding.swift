@@ -41,9 +41,6 @@ public nonisolated extension PlatformStrings {
     /// A file opened from another app that WGEX refused; the reason is the alert's text.
     static let refusedFileTitle = "Nothing was imported"
 
-    /// A review queued while the reader was busy elsewhere.
-    static let pendingReviewTitle = "A configuration is waiting"
-
     static let scanPreparing = "Preparing the camera…"
     static let scanGuide = "Fit the QR code inside the frame."
     static let scanDeniedTitle = "Camera access is off"
@@ -64,7 +61,6 @@ public nonisolated extension PlatformStrings {
         installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
         storageUnavailableTitle, storageUnavailableBody, keyMissing, onDemandNote, refusedFileTitle,
         unreadableTunnelTitle, unreadableTunnelNote, unreadableTunnelDelete, settingsWereReset,
-        pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanInterruptedTitle, scanInterruptedBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,

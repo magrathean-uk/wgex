@@ -205,18 +205,5 @@
             harness.app.requestExportAll()
             #expect(!harness.app.exportAllConfirming)
         }
-
-        @Test func `menu bar import opens the window importer and brings the window forward`() {
-            let root = MacWorkflowTests.scratch()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root)
-            var shown = 0
-            app.openImportInMainWindow { shown += 1 }
-            #expect(shown == 1)
-            #expect(app.importing)
-            #expect(app.importReviews.isEmpty)
-            #expect(app.importErrorMessage == nil)
-            #expect(MacStrings.importTunnelsCommand == "Import Tunnels…")
-        }
     }
 #endif

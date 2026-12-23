@@ -23,7 +23,7 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 ## What the build gives you
 
 - **Mac**: `WGEX.app`, the root launch daemon `WGEXDaemon` and the `wgex` command-line tool inside the app. The daemon is registered from the app and needs your approval in System Settings.
-- **iPhone and iPad**: `WGEX.app` with the `WGEXTunnel` packet tunnel extension and a Live Activity extension.
+- **iPhone and iPad**: `WGEX.app` with the `WGEXTunnel` packet tunnel extension.
 - **Apple TV**: builds for the simulator only. The app is not wired to a tunnel.
 - `just engine` builds the Go engine into `WGEXEngine.xcframework`, in the git-ignored `Binary` folder of `Packages/WGEXEngine`. It is linked only into the daemon and the tunnel extensions.
 

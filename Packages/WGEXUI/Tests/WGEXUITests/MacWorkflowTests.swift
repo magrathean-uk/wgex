@@ -90,8 +90,6 @@
             ))
             await model.applicationActivated()
             #expect(connections == 0)
-            model.reportDaemonFailure()
-            #expect(model.operationMessage == nil)
             service.transition(to: .requiresApproval)
             await model.applicationActivated()
             #expect(connections == 0)

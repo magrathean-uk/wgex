@@ -53,11 +53,6 @@ public nonisolated extension MacStrings {
         "\(count) seconds"
     }
 
-    /// Joins spoken minute and second parts with a space.
-    static func durationParts(_ minutes: String, _ seconds: String) -> String {
-        "\(minutes) \(seconds)"
-    }
-
     /// Joins a formatted byte amount and its decimal unit.
     static func amountWithUnit(_ amount: String, _ unit: String) -> String {
         "\(amount) \(unit)"

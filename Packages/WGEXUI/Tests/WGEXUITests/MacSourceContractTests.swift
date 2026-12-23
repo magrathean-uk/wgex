@@ -18,7 +18,6 @@ private struct MacSourceContractTests {
         #expect(confirmation.contains("\"cancelCaptiveWindow\""))
         #expect(confirmation.contains("\"confirmCaptiveWindow\""))
         #expect(MacStrings.confirmOpenCaptiveWindow == "Open Sign-In Window")
-        #expect(MacStrings.openCaptiveWindow == "Open Sign-In Window…")
         let directory = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac")
         let page = try String(contentsOf: directory.appending(path: "MacTunnelPage.swift"), encoding: .utf8)
         #expect(page.contains(".macCaptiveConfirmation(model:"))

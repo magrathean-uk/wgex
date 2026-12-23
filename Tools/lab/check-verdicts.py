@@ -155,7 +155,7 @@ def effective_inputs(root=ROOT, bundle_version=None):
             "MACOSX_DEPLOYMENT_TARGET", "ARCHS", "SWIFT_COMPILATION_MODE", "ENABLE_HARDENED_RUNTIME",
             "ENABLE_TESTABILITY", "DEBUG_INFORMATION_FORMAT", "DEAD_CODE_STRIPPING",
             "WGEX_BUNDLE_ID_BASE", "WGEX_LAB_BUILD", "WGEX_OFFLINE", "WGEX_OWN_MAC_BUILD",
-            "WGEX_RESTRICTED_ENTITLEMENTS", "WGEX_ENTITLEMENTS_VARIANT", "WGEX_MAC_APP_GROUP"}
+            "WGEX_RESTRICTED_ENTITLEMENTS", "WGEX_ENTITLEMENTS_VARIANT"}
     for record in records:
         settings = record["buildSettings"]
         replacements = input_paths(settings, root)

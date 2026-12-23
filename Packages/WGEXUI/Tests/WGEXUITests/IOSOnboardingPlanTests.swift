@@ -45,7 +45,6 @@ private struct IOSOnboardingPlanTests {
     // MARK: Explanation before the first request (#36)
 
     @Test func `Setup explains before any step that can install`() {
-        #expect(IOSOnboardingStep.explainsBeforeInstall)
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
         #expect(IOSOnboardingStep.connect.next == nil)

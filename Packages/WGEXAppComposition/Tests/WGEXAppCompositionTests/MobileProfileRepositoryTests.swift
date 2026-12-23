@@ -456,7 +456,6 @@ private struct MobileProfileRepositoryTests {
             Issue.record("journal"); return
         }
         #expect(try String(contentsOf: journal, encoding: .utf8) == "not json")
-        #expect(throws: MobileProfileRepository.Failure.journalUnreadable) { try rig.launch().pendingProfiles() }
         try FileManager.default.removeItem(at: journal)
         // Every stored document unreadable: the empty result is not trusted.
         let document = rig.root.appendingPathComponent("profiles/\(profile.id.uuidString).json")
@@ -517,7 +516,10 @@ private extension MobileProfileRepositoryTests {
         let previous = try await rig.create()
         rig.manager.failInstall = true
         await #expect(throws: TunnelError.backendUnavailable) { _ = try await rig.save("Edited", previous: previous) }
-        #expect(try rig.launch().pendingProfiles() == [previous.id])
+        let journal = try Data(contentsOf: rig.root.appendingPathComponent("mobile-profile-transactions.json"))
+        let entries = try #require(JSONSerialization.jsonObject(with: journal) as? [String: Any])
+        let saves = try #require(entries["pendingSaves"] as? [[String: Any]])
+        #expect(saves.compactMap { $0["profileID"] as? String } == [previous.id.uuidString], "the failed edit stays journalled")
         let installs = rig.manager.installs
         if crash {
             _ = try? await rig.launch(crash: terminate(at: .deletionIntentWritten)).delete(previous, manager: rig.manager.adapter)
@@ -528,7 +530,6 @@ private extension MobileProfileRepositoryTests {
         #expect(ready.profiles.isEmpty && ready.pending.isEmpty)
         #expect(rig.manager.installs == installs)
         try await rig.expectAgreement(items: 0)
-        #expect(try rig.launch().pendingProfiles().isEmpty)
     }
 
     @Test

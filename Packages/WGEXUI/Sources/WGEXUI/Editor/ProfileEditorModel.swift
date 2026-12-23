@@ -20,7 +20,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public package(set) var saveStage: EditorSaveStage = .idle
     public var showsDiscardConfirmation = false
     public private(set) var actionFailed = false
-    public var featureFlags: FeatureFlags
     /// The iOS on-demand editor (M06-T06). A change writes the draft's policy: the stored one while the form matches it,
     /// otherwise the form's own; the macOS form is reset to that policy so it never rewrites it.
     public var iosOnDemand: IOSOnDemandForm {
@@ -61,7 +60,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public init(
         profile: TunnelProfile = TunnelProfile(name: ""),
-        featureFlags: FeatureFlags = .defaults,
         publicKeysInUse: Set<PublicKey> = [],
         allowsIncomplete: Bool = false,
         isScratch: Bool = false,
@@ -69,18 +67,17 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         let initial = ProfileEditorDraft(profile)
         sourceProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
-        publicKey = profile.interface.publicKey; self.featureFlags = featureFlags; self.publicKeysInUse = publicKeysInUse
+        publicKey = profile.interface.publicKey; self.publicKeysInUse = publicKeysInUse
         self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
     }
 
     public convenience init(
         profile: TunnelProfile,
         secrets: borrowing ParsedSecrets,
-        featureFlags: FeatureFlags = .defaults,
         publicKeysInUse: Set<PublicKey> = [],
         allowsIncomplete: Bool = false,
     ) throws {
-        self.init(profile: profile, featureFlags: featureFlags, publicKeysInUse: publicKeysInUse, allowsIncomplete: allowsIncomplete)
+        self.init(profile: profile, publicKeysInUse: publicKeysInUse, allowsIncomplete: allowsIncomplete)
         privateKey = try secrets.withKey(profile.secrets.privateKey) { try EditorSecret(SecretBytes(copying: $0)) }
         // Derive rather than trusting the caller's public metadata.
         publicKey = try PrivateKey(bytes: privateKeyCopy()).publicKey()

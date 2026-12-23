@@ -275,7 +275,7 @@ private struct ManagerTests {
 
     @Test(arguments: VPNStatus.allCases)
     func `every NE status maps without unsupported protection claims`(_ status: VPNStatus) {
-        let mapped = NETunnelBackend.status(status)
+        let mapped = NEManagerClient.status(status)
         switch status {
         case .invalid: #expect(mapped.phase == .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false))
         case .disconnected: #expect(mapped.phase == .idle)

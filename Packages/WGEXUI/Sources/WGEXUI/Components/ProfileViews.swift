@@ -54,39 +54,6 @@ public nonisolated struct ProfileSummary: Sendable, Hashable, Identifiable {
     }
 }
 
-/// A list row: state dot, name, endpoint summary and state text.
-public struct ProfileRow: View {
-    private let summary: ProfileSummary
-
-    /// Creates a row.
-    public init(summary: ProfileSummary) {
-        self.summary = summary
-    }
-
-    /// The view body.
-    public var body: some View {
-        HStack(spacing: Spacing.medium) {
-            StateDot(colour: summary.stateColour)
-                .opacity(summary.verdict == nil ? 0 : 1)
-            VStack(alignment: .leading, spacing: Spacing.extraSmall) {
-                Text(summary.name)
-                    .font(Typography.body)
-                Text(summary.endpointSummary)
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: Spacing.small)
-            if summary.verdict != nil {
-                Text(summary.stateTitle)
-                    .font(Typography.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(summary.accessibilityLabel)
-    }
-}
-
 /// A card: name with state dot, endpoint summary and a state chip.
 public struct ProfileCard: View {
     private let summary: ProfileSummary

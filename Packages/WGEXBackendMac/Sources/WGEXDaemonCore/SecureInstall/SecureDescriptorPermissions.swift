@@ -16,11 +16,7 @@ package extension SecureBundleDescriptor {
         #endif
     }
 
-    static func aclAllowsMutation(_ descriptor: Int32) throws -> Bool {
-        try aclAssessment(descriptor).writable
-    }
-
-    /// The same check for the object at `path` itself (a symbolic link is not followed), without opening it.
+    /// Whether the list of the object at `path` itself (a symbolic link is not followed) lets anyone change it; not opened.
     static func aclAllowsMutation(atPath path: String) throws -> Bool {
         #if os(macOS)
             return try assess(acl_get_link_np(path, ACL_TYPE_EXTENDED), ancestor: false).writable

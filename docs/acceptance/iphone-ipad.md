@@ -595,7 +595,7 @@ Look for: the tunnel is deactivated and gone; no WGEX configuration (no orphaned
 
 1. With one or more tunnels saved, restart the device. Do not unlock it yet. Wake the screen: the lock screen shows. (Nothing opens WGEX on its own; an on-demand tunnel may start without the app.)
 2. Unlock and open WGEX at once, and again after the device has been unlocked for a while.
-3. If you can catch the app open while protected data is not yet readable (for example opened from a notification or Live Activity right after the restart), read what it shows.
+3. If you can catch the app open while protected data is not yet readable (for example opened right after the restart), read what it shows.
 
 Look for: on every open the saved tunnels are listed and the welcome pages are never shown to a person who has tunnels. If the app shows "Locked" (a lock symbol and "Your tunnels cannot be read while this device is locked…"), it leaves that state by itself after unlock without a relaunch. Nothing is saved or deleted while it shows. Most devices cannot be made to show the locked state by hand; if you did not see it, say so in the note and answer pass for the rest. The locked state is covered in unit tests; this step records the device.
 

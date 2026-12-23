@@ -33,11 +33,7 @@ __pycache__/
 # Local development records, design assets and test output
 /.plan/
 /Tests/Reports/
-/Design/*
-!/Design/.gitkeep
-!/Design/mac-v2/
-/Design/mac-v2/uploads/
-/Design/mac-v2/screenshots/
+/Design/
 /fuzz/
 /.clean-development.json
 /CLAUDE.md

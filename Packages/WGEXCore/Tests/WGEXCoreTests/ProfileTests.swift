@@ -184,7 +184,6 @@ private struct PolicyTests {
         let defaults = FailoverPolicy.defaults()
         #expect(defaults.unhealthyWindows == 2); #expect(defaults.recoveryWindow == .seconds(30))
         #expect(defaults.failedEpisodeBackoff == .seconds(600)); #expect(!defaults.automaticFailback)
-        #expect(!FeatureFlags.defaults.relayTransports)
         #expect(OnDemandPolicy.defaults(for: .macOS) == .off)
         #expect(OnDemandPolicy.defaults(for: .iOS) == .always(exceptSSIDs: []))
         #expect(OnDemandPolicy.defaults(for: .tvOS) == .always(exceptSSIDs: []))

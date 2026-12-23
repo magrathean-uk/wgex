@@ -33,7 +33,6 @@
             // A damaged daemon cache must not discard successfully decoded app-only preferences.
             if let settings = try? await store.loadSettings() {
                 preferences.global = settings.macGlobal
-                preferences.flags = settings.app.featureFlags
             }
             return preferences
         }
@@ -43,7 +42,7 @@
             guard !writesSuspended else { return }
             activeSaves += 1
             defer { saveEnded() }
-            try await store.saveSettings(SettingsDocument(macGlobal: preferences.global, app: AppSettings(featureFlags: preferences.flags)))
+            try await store.saveSettings(SettingsDocument(macGlobal: preferences.global))
             try FileManager.default.createDirectory(at: extraURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(preferences).write(to: extraURL, options: .atomic)
         }

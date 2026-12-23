@@ -23,17 +23,6 @@ public nonisolated enum EndpointText {
     public static func format(_ endpoint: Endpoint) -> String {
         endpoint.stringRepresentation
     }
-
-    /// Strict dotted-quad compatibility query.
-    public static func isDottedQuad(_ text: String) -> Bool {
-        guard let address = try? IPAddressRange(text) else { return false }
-        return !address.isIPv6 && !text.contains("/")
-    }
-
-    /// Host compatibility query using the shared validator.
-    public static func isValidHost(_ host: String) -> Bool {
-        (try? Endpoint(validatingHost: host, port: 1)) != nil
-    }
 }
 
 /// Why an endpoint did not parse.

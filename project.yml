@@ -39,7 +39,6 @@ packages:
   WGEXBackendNE: { path: Packages/WGEXBackendNE } # products WGEXNEClient, WGEXNEProvider
   WGEXPairing: { path: Packages/WGEXPairing }
   WGEXUI: { path: Packages/WGEXUI }
-  WGEXActivityShared: { path: Packages/WGEXActivityShared }
   WGEXDiagnostics: { path: Packages/WGEXDiagnostics }
   WGEXTesting: { path: Packages/WGEXTesting }
   WGEXUITesting: { path: Packages/WGEXUITesting }
@@ -191,12 +190,9 @@ targets:
       - package: WGEXProfileStore
       - package: WGEXAppComposition
       - package: WGEXDiagnostics
-      - package: WGEXActivityShared
       - package: WGEXTesting
         link: false # Build-order dependency; appTesting links objects only in Debug/Lab.
       - target: WGEXTunnel-iOS
-        embed: true
-      - target: WGEXLiveActivity
         embed: true
 
   WGEXTunnel-iOS:
@@ -221,26 +217,6 @@ targets:
       - package: WGEXEngine
         product: WGEXEngine
       - package: WGEXDiagnostics
-
-  WGEXLiveActivity:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Extensions/WGEXLiveActivity
-        excludes: ["Info.plist"]
-    settings:
-      groups: [signing]
-      base:
-        PRODUCT_NAME: WGEXLiveActivity
-        PRODUCT_BUNDLE_IDENTIFIER: $(WGEX_BUNDLE_ID_BASE).liveactivity
-        INFOPLIST_FILE: Extensions/WGEXLiveActivity/Info.plist
-        APPLICATION_EXTENSION_API_ONLY: YES
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        TARGETED_DEVICE_FAMILY: "1,2"
-    dependencies:
-      - package: WGEXActivityShared
-      - sdk: SwiftUI.framework
-      - sdk: WidgetKit.framework
 
   WGEXTV:
     type: application
@@ -387,7 +363,6 @@ schemes:
       targets:
         WGEXiOS: all
         WGEXTunnel-iOS: all
-        WGEXLiveActivity: all
       preActions:
         - name: Generate build identifiers
           script: bash "${SRCROOT}/Config/Scripts/generate-build-identifiers.sh"

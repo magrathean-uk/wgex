@@ -17,7 +17,8 @@ public struct MacGlobalSettings: Codable, Sendable, Hashable {
     public var allowLAN: Bool
     /// Captive window length; default 120 (two minutes, owner decision 20 Dec 2026).
     public var captiveWindowSeconds: Int
-    /// User notifications; default true.
+    /// Not read by anything: WGEX sends no notifications (ADR-021). Kept because the service, its journal and stored settings
+    /// carry the field, and an older build cannot decode settings without it.
     public var notifications: Bool
 
     /// Creates a settings value.

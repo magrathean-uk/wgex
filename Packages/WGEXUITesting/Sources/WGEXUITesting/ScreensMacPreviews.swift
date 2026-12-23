@@ -40,12 +40,10 @@
             backend.publish(status)
             let profile = Self.profile()
             let profiles = [profile, TunnelProfile(name: "Cabin"), TunnelProfile(name: "Office"), TunnelProfile(name: "Lab")]
-            var preferences = MacPreferences()
-            preferences.flags.relayTransports = true
             let model = MacShellModel(dependencies: MacShellDependencies(
                 backend: backend, service: service, simulated: connection == nil,
                 operations: MacShellOperations(secureInstall: { .verified }, refreshDaemon: { true }),
-            ), profiles: profiles, preferences: preferences, status: status, now: now)
+            ), profiles: profiles, preferences: MacPreferences(), status: status, now: now)
             model.receiveService(.enabled)
             if let connection {
                 model.receiveConnection(connection)

@@ -20,6 +20,6 @@ Notes:
 
 - The Mac app is a menu bar app by default: no Dock icon unless **Show WGEX in the Dock** is on (`LSUIElement` in `Apps/WGEXMac/Info.plist`, `MacLaunchPresentation`).
 - Floors come from `project.yml`: macOS 26.0, iOS 27.0, tvOS 27.0, Apple silicon only.
-- Relay transports are a settings flag, off by default, with no transport behind it (`TransportSpec` has only `.udp`).
+- There are no relay transports and no setting for them: `TransportSpec` has only `.udp`.
 - Send to Apple TV pairing (`WGEXPairing`) is a tested library. No shipping app has a sender, and the TV app does not open the receiver while its tunnel is not wired. Development builds with a simulated tunnel do.
 - The Linux service contract and helpers live under `Engine/go/wgexd`; the unit file is `Daemon/Linux/wgexd.service`. `wgexctl` is `Engine/go/cmd/wgexctl`.

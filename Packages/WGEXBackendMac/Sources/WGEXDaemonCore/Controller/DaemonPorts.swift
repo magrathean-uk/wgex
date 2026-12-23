@@ -129,7 +129,7 @@ public struct PolicyModifiers: Sendable, Hashable {
     }
 }
 
-/// Supplements PolicyEnforcing until Core's phase-0 policy shape carries modifiers and pf token management.
+/// Daemon port for the packet filter: policies, their modifiers and pf token management.
 public protocol DaemonPolicyManaging: Sendable {
     /// Applies the policy using the canonical daemon failure taxonomy.
     func apply(_ policy: PacketFilterPolicy) async throws(DaemonFailure)

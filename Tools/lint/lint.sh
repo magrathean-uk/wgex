@@ -67,7 +67,7 @@ if ! load_repo_files "${TYPOS_PATHSPEC[@]}"; then
 elif ((${#REPO_FILES[@]} == 0)); then
   fail_selection "no tracked prose files in the repository listing (a broken index or listing)" typos
 else
-  step typos typos --force-exclude --exclude 'Design/mac-v2/*.dc.html' "${REPO_FILES[@]}"
+  step typos typos --force-exclude "${REPO_FILES[@]}"
 fi
 
 if [[ -f Engine/go/go.mod ]]; then

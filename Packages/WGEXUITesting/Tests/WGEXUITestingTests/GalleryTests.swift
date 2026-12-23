@@ -12,7 +12,6 @@ private struct GalleryTests {
         #expect(verdicts == Set(ProtectionVerdict.allCases))
         #expect(Set(PreviewFixtures.profileSummaries.compactMap(\.verdict)) == Set(ProtectionVerdict.allCases))
         #expect(PreviewFixtures.events.count <= 32)
-        #expect(PreviewFixtures.downloadSeries.peak(endingAt: PreviewFixtures.referenceDate) == 2_400_000)
     }
 
     @Test

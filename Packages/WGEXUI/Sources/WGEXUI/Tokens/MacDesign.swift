@@ -53,7 +53,6 @@
 
         public enum Stroke {
             public static let card = CGFloat(DesignSheet.Shape.cardBorderWidth)
-            public static let button = CGFloat(DesignSheet.Shape.buttonBorderWidth)
             public static let sidebarHeadingRule = CGFloat(DesignSheet.TypeScale.sidebarHeadingRuleWidth)
         }
 

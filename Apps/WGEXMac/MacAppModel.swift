@@ -370,11 +370,6 @@
             uiWork?.visibility(visible, surface: "main", measures: false)
         }
 
-        /// Whether a live view has installed the main window's open action.
-        var canOpenWindow: Bool {
-            windowOpener != nil
-        }
-
         /// Installs the open action from a live view and, after the current view update, performs any opens
         /// queued before it existed (the launch window, an uninstall offer, a menu click during launch).
         func installWindowOpener(_ open: @escaping () -> Void) {

@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 /// An sRGB colour with gamma-encoded components in 0...1, used for WCAG
-/// contrast checks (P0-13). Mirrors `Tools/design/contrast.swift`.
+/// contrast checks (P0-13) by `ContrastTests`.
 public nonisolated struct ContrastColour: Sendable, Hashable {
     /// Opaque white.
     public static let white = ContrastColour(red: 1, green: 1, blue: 1)

@@ -21,8 +21,7 @@
     "cardRadius": 10,
     "controlRadius": 7,
     "sidebarRowRadius": 6,
-    "cardBorderWidth": 0.5,
-    "buttonBorderWidth": 0.8
+    "cardBorderWidth": 0.5
   },
   "spacing": {
     "scale": [4, 8, 12, 16, 20],
@@ -40,9 +39,7 @@
     "monospacedDigits": true
   },
   "parts": {
-    "secondaryButton": { "appliesTo": ["ios"], "fill": "accent", "fillOpacity": 0.12, "border": "accent", "borderOpacity": 0.3, "text": "accent", "weight": "semibold" },
-    "primaryButton": { "appliesTo": ["ios"], "style": "borderedProminent", "tint": "accentFill", "note": "the system draws the label, in white" },
-    "destructiveButton": { "appliesTo": ["ios"], "text": "error", "fillOpacity": 0 },
+    "iosButtons": { "primary": "borderedProminent", "secondary": "bordered", "destructive": "system destructive role", "tint": "accent", "primaryTint": "accentFill", "destructiveText": "error", "note": "native system styles; no custom radius, gradient, border or opacity" },
     "macButtons": { "primary": "borderedProminent", "secondary": "bordered", "destructive": "bordered", "tint": "accent", "primaryTint": "accentFill", "destructiveText": "error", "note": "native AppKit controls; no custom radius, gradient, border or opacity" },
     "sidebarSelection": { "highlight": "native selection tinted with accent", "selectedText": "onHighlight", "unselectedText": "text", "statusColour": "textSecondary" },
     "sidebarStatus": { "colour": "textSecondary", "size": 11 },
@@ -61,7 +58,6 @@
     "rowMinHeight": 44,
     "rowPaddingVertical": 4,
     "groupGap": 12,
-    "buttonRadius": 8,
     "type": {
       "body": { "role": "body", "weight": "regular", "colour": "text" },
       "firstScreenHeading": { "role": "subheadline", "weight": "bold", "colour": "text", "ruleWidth": 1 },

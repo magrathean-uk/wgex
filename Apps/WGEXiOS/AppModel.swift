@@ -22,7 +22,6 @@ internal final class AppModel: IOSAppState {
             settings.app.selectedProfileID = selectedProfileID
             if let profile = selectedProfile {
                 protection = profile.protection
-                automaticFailover = if case .automatic = profile.transport.selection { true } else { false }
             }
         }
     }
@@ -79,18 +78,15 @@ internal final class AppModel: IOSAppState {
         }
     }
 
-    internal var featureFlags: FeatureFlags = .defaults
     internal var protection = ProtectionPolicy(ipv6Policy: .tunnel)
     /// The policy a new tunnel starts with; on-demand is edited per tunnel (M06-T06), never app-wide.
     internal let onDemand: OnDemandPolicy = .off
 
-    internal var automaticFailover = true
     /// Legacy `ios-shell.json` policy and profile, retained until saved and installed so failed migrations retry on launch.
     @ObservationIgnored internal var pendingLegacyOnDemand: OnDemandPolicy?
     @ObservationIgnored internal var pendingLegacyProfileID: UUID?
     /// Saved policies whose manager activation still needs to finish, retried on save or launch.
     @ObservationIgnored internal var pendingOnDemandActivation: Set<UUID> = []
-    internal var notifications = true
     internal var onboardingComplete = false
     /// The guided migration's saved progress (see `ShellPreferences.migration`).
     internal var migration: IOSMigrationProgress?
@@ -173,7 +169,6 @@ internal final class AppModel: IOSAppState {
             legacyOnDemandProfileID: pendingLegacyProfileID,
             onDemandActivation: pendingOnDemandActivation.isEmpty ? nil : pendingOnDemandActivation
                 .sorted { $0.uuidString < $1.uuidString },
-            automaticFailover: automaticFailover,
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
             protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
@@ -240,9 +235,6 @@ internal final class AppModel: IOSAppState {
             let stored = try await readPreferences()
             settings = stored.settings
             adoptPreferences(stored)
-            // Parked transports stay hidden even when an older shell saved their experimental flag.
-            featureFlags = .defaults
-            notifications = settings.macGlobal.notifications
             // A stored selection that is not listed (it cannot be read) is never the tunnel the switch would start.
             let selection = settings.app.selectedProfileID
             selectedProfileID = profiles.contains { $0.id == selection } ? selection : profiles.first?.id
@@ -519,9 +511,7 @@ internal extension AppModel {
         // An untrusted (empty) list must never overwrite the stored order or selection.
         // Nor may the defaults of a launch that has not read the stored state yet.
         guard profilesUnavailable == nil, !restorationPending else { return noteRefusedSave() }
-        settings.app.featureFlags = featureFlags
         settings.app.selectedProfileID = selectedProfileID
-        settings.macGlobal.notifications = notifications
         do {
             try await saveSelectedProfilePreferences()
             try await store.saveSettings(settings)
@@ -529,54 +519,26 @@ internal extension AppModel {
         } catch { operationMessage = "Settings could not be saved." }
     }
 
-    /// Writes the failover choice onto the selected profile, and sends a protection change made on the shared `protection` value
-    /// down the one path that changes protection (`saveProtection`), which also writes the VPN configuration and the pending
-    /// mark; nothing here copies protection onto a document. With the journalled repository the in-memory copy can hold
-    /// Keychain references an in-flight save is about to retire, so the stored document is the base and the write goes
-    /// through the repository; while a save or deletion is running it is skipped (the next change writes it).
-    /// The shared values belong to the selected tunnel, which a status report can change during every wait here: they are read
-    /// together before the first one, and after each only the same tunnel with the same values is written.
+    /// Sends a protection change made on the shared `protection` value down the one path that changes protection
+    /// (`saveProtection`), which also writes the VPN configuration and the pending mark; nothing here copies protection onto a
+    /// document. The shared value belongs to the selected tunnel, which a status report can change during every wait here: it
+    /// is read before the first one, and only the same tunnel with the same value is written.
     private func saveSelectedProfilePreferences() async throws {
         guard let id = selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
-        let policy = protection, failover = automaticFailover
-        if let stored = try await storedProfile(id), stored.protection != policy {
-            guard selectedProfileID == id, protection == policy else { return }
-            // What the person sees must be what is saved: a change that is refused is shown undone.
-            let saved = isBusy ? false : await saveProtection(policy, for: id)
-            if !saved, selectedProfileID == id, protection == policy {
-                protection = stored.protection
-            }
+        let policy = protection
+        guard let stored = try await storedProfile(id), stored.protection != policy else { return }
+        guard selectedProfileID == id, protection == policy else { return }
+        // What the person sees must be what is saved: a change that is refused is shown undone.
+        let saved = isBusy ? false : await saveProtection(policy, for: id)
+        if !saved, selectedProfileID == id, protection == policy {
+            protection = stored.protection
         }
-        guard selectedProfileID == id, automaticFailover == failover else { return }
-        guard let profileRepository else {
-            guard let index = profiles.firstIndex(where: { $0.id == id }) else { return }
-            setFailover(&profiles[index])
-            try await store.save(profiles[index])
-            return
-        }
-        guard let stored = try await storedProfile(id) else { return }
-        guard selectedProfileID == id, automaticFailover == failover, !profileRepository.isBusy else { return }
-        var updated = stored
-        setFailover(&updated)
-        guard updated != stored else { return }
-        let manager = MobileProfileRepository.Manager(install: { _ in }, remove: profileManager.remove)
-        let saved = try await profileRepository.saveKeepingKeys(updated, previous: stored, manager: manager)
-        replaceProfile(saved)
     }
 
     /// Replaces the listed copy of a stored profile (the on-demand migration in ShellPreferences.swift).
     func replaceProfile(_ profile: TunnelProfile) {
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[index] = profile
-        }
-    }
-
-    func setFailover(_ profile: inout TunnelProfile) {
-        let order = profile.transport.candidates.map(\.id)
-        if automaticFailover {
-            profile.transport.selection = .automatic(.defaults(order: order))
-        } else if let first = order.first {
-            profile.transport.selection = .manual(first)
         }
     }
 }

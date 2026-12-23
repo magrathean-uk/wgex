@@ -5,7 +5,7 @@ public nonisolated extension MacStrings {
     /// All static catalogue values; dynamic templates are exercised by presenter tests.
     /// M07-T04, T05 and T06 append their copy through `MacStrings+Coverage+TunnelSheets|Pages|Setup.swift`.
     static let catalogue: [String] =
-        aboutCatalogue + accessibilityCatalogue + detailsCatalogue + editorCatalogue + eventsCatalogue + exportCatalogue +
+        aboutCatalogue + accessibilityCatalogue + editorCatalogue + eventsCatalogue + exportCatalogue +
         formattingCatalogue + importCatalogue + onboardingCatalogue + profilesCatalogue + protectionCatalogue + serviceCatalogue +
         workflowCatalogue + sessionCatalogue + tunnelPageCatalogue + settingsCatalogue + shellCatalogue + statusCatalogue +
         transportCatalogue +
@@ -22,10 +22,6 @@ public nonisolated extension MacStrings {
         staleQualifier, connectionStatus,
     ]
 
-    private static let detailsCatalogue: [String] = [
-        details, status,
-    ]
-
     private static let editorCatalogue: [String] = [
         dns, dnsSystemResolver, dnsSystemResolverThroughTunnel, dnsSystemResolverOutsideTunnel, mtu, name, addresses, endpoint,
         nameLookups, dnsServerOutsideTunnel, killSwitchSystemResolver,
@@ -38,16 +34,16 @@ public nonisolated extension MacStrings {
         removePeer,
         movePeerUp, movePeerDown, excludePrivateNetworksRemovesR, errors, warnings,
         theProfileCouldNotBeSavedCheck, aKeypairCouldNotBeGeneratedTry, saveUnavailableUntilErrorsAre, updateKey, newKeyBase64,
-        removePresharedKey, valid, address, allowedIP, remove,
+        removePresharedKey, address, allowedIP, remove,
         allTraffic, noRoutesInstalled, routesNotManaged, allIPv4Traffic, allIPv6Traffic, ipv6NotRouted,
         excludePrivateNetworks, add, copy, hide,
         revealOnce, revealedOnceOpenTheEditorAgain, allTrafficExceptPrivateNetworks, allIPv4TrafficExceptPrivate, singleRange,
-        none,
+
     ]
 
     private static let eventsCatalogue: [String] = [
-        paused, live, eventsFormat,
-        timeline, rawLog, rawLogsAreNotAvailableFromThis, noLogLinesYet, saveLog, theLogCouldNotBeSaved,
+        eventsFormat,
+        rawLog, rawLogsAreNotAvailableFromThis, noLogLinesYet, saveLog, theLogCouldNotBeSaved,
         statusChanged, handshakeCompleted, noReplyFromThePeer, peerEndpointChanged,
         transportChanged, networkChangedReconnecting, connectionFailed, captiveWindowOpened, killSwitchNotAvailableOnThis,
         anotherTunnelIsConnected, tunnelNotFound, theConfigurationIsInvalid, keysAreUnavailable, backgroundServiceFailed,
@@ -55,10 +51,10 @@ public nonisolated extension MacStrings {
     ]
 
     private static let exportCatalogue: [String] = [
-        export, exportProfile, shareWithoutKeys, exportConfigurationFile, exportPrivateKey,
-        thisFileContainsThePrivateKey, exportFileWithKeys, showQRCode, thisQRCodeContainsThePrivate, thisConfigurationIsTooLargeFor,
+        export, exportProfile,
+        showQRCode, thisQRCodeContainsThePrivate, thisConfigurationIsTooLargeFor,
         theConfigurationCouldNotBe, exportAllTunnels, exportAllTitle, exportAllWarning, exportAllWithKeys, exportAllFilename,
-        exportAllTooMany, exportAllTooLarge, importTunnelsCommand,
+        exportAllTooMany, exportAllTooLarge,
     ]
 
     private static let formattingCatalogue: [String] = [
@@ -67,9 +63,8 @@ public nonisolated extension MacStrings {
     ]
 
     private static let importCatalogue: [String] = [
-        paste,
         importLabel, routes,
-        aMatchingProfileAlreadyExists, duplicate, keepBoth,
+        duplicate, keepBoth,
         replace, usingTheSamePrivateKeyOnTwo, importCouldNotBeCompletedTry,
         importFromFile, theProfileCouldNotBeImported, reviewImportTitle, importAndConnectAction,
         duplicateProfiles, aProfileWithThisNameAlready, thisPublicKeyIsAlready,
@@ -79,29 +74,27 @@ public nonisolated extension MacStrings {
 
     private static let onboardingCatalogue: [String] = [
         off, connectAtLogin, connectAtBootBeforeLogin,
-        automaticFailover,
-        back,
         continueLabel,
     ]
 
     private static let profilesCatalogue: [String] = [
         chooseATunnel, tunnels,
-        noTunnelsTitle, noEndpoint, profiles,
+        noTunnelsTitle, noEndpoint,
     ]
 
     private static let protectionCatalogue: [String] = [
-        captiveWindow, text5Minutes, text10Minutes,
-        unprotectedWebTrafficIsAllowed, allowLAN, openCaptiveWindow, confirmOpenCaptiveWindow,
-        endCaptiveWindow, killSwitch, lockdown, allowLocalNetwork,
+        text5Minutes, text10Minutes,
+        unprotectedWebTrafficIsAllowed, confirmOpenCaptiveWindow,
+        killSwitch, lockdown, allowLocalNetwork,
         captiveWindowEndedRestoring,
         readToTheEndToContinue, turnOn, keepOff,
     ]
 
     private static let serviceCatalogue: [String] = [
         secureInstall, hostGuardBackgroundService, approveAndStartTheBackground, addAProfileBeforeChoosingA,
-        completeSecureInstallBefore, simulationNoVPNOrSystem, connectingToTheDaemon, daemonDisconnectedStatus,
+        completeSecureInstallBefore,
         downgradeState, downgradeDetected, appVersionState,
-        uninstallWGEXEllipsis, uninstallWGEXQuestion, uninstallEffects, uninstallKeepsProfiles, alsoRemoveProfilesAndSettings,
+        uninstallWGEXEllipsis, uninstallWGEXQuestion, uninstallEffects, alsoRemoveProfilesAndSettings,
         uninstallEllipsis, uninstalling, tryAgain, notNow, finishUninstallingWGEX, finishUninstallExplanation,
         finishUninstallResumeExplanation, finishUninstall, uninstallDaemonFailed, uninstallServiceFailed, uninstallAppDataFailed,
         wgexIsUninstalled, wgexCanBeMovedToTheBin,
@@ -109,10 +102,10 @@ public nonisolated extension MacStrings {
         checkingSecureInstall, secureInstallVerified, secureInstallNeedsAttention, verifyingTheAppLocationAndThe,
         wGEXIsInApplicationsAndThe,
         moveWGEXToTheApplications, secureInstallNeededWGEXCanBe, thePrivilegedServiceCouldNotBe, thePrivilegedServiceIsOlder,
-        verifyAgain, updateService, inProgress, notStarted, needsAttention,
-        needsApproval, approved, approval, allowWGEXInSystemSettingsUnder, enabled,
-        running, waitingForTheBackgroundService, registered, registerTheBackgroundServiceTo, theBackgroundServiceSLaunchd,
-        openSystemSettings, startBeforeLogin, theMacMustBeUnlockedBeforeThe, startingBeforeLoginRequires, secureInstallNeededSecureThe,
+        verifyAgain, updateService,
+        needsApproval,
+        running,
+        startBeforeLogin, theMacMustBeUnlockedBeforeThe, startingBeforeLoginRequires, secureInstallNeededSecureThe,
     ]
 
     private static let sessionCatalogue: [String] = [
@@ -120,7 +113,7 @@ public nonisolated extension MacStrings {
     ]
 
     private static let tunnelPageCatalogue: [String] = [
-        activate, deactivate, trafficBlockedDetail, usingHotelWiFi, openBackgroundService,
+        activate, deactivate, usingHotelWiFi, openBackgroundService,
         trafficGroup, serverGroup, advancedGroup, lastHandshake, downloadAndUpload,
         tunnelAddress, ipv6Address, keepalive, localNetwork, connectOnDemand,
         connectAutomatically, thisMacsPublicKey, killSwitchOn, killSwitchBlocking, killSwitchPaused,
@@ -131,12 +124,11 @@ public nonisolated extension MacStrings {
 
     private static let settingsCatalogue: [String] = [
         backgroundServicePage, logPage, addTunnel, sidebarBlocked,
-        general, hideDockIcon, protection,
-        diagnostics, standard,
+        general, protection,
+        diagnostics,
         exportDiagnostics, exportDiagnosticsEllipsis, exportEllipsis, includeLogs, theArchiveHoldsTheseRedactedItems,
         diagnosticsContentRedactedLogs, diagnosticsContentFirewall, diagnosticsContentRoutes, diagnosticsContentManifest,
         diagnosticsSaved, diagnosticsSavedPartial, theDiagnosticsCouldNotBeSaved, diagnosticsFilename("x"),
-        service,
         automatic, settingsCommand, settingsTitle,
     ] + updatesCatalogue
 
@@ -157,7 +149,7 @@ public nonisolated extension MacStrings {
         recoveryMonitorStartFailed, recoveryReconciliationFailed, recoveryIntentStartFailed, recoveryBlockingPolicyFailed,
         moreThanOneProfileStartsBeforeLogin,
         stale, trafficBlocked, unavailable, inactive,
-        unsupported, protected, connecting, checkingTheTunnelAndProtection, waitingForTheServer, reconnecting,
+        protected, connecting, checkingTheTunnelAndProtection, waitingForTheServer, reconnecting,
         openWGEXToReconnectTraffic, theConnectionFailedTheKill, disconnectingTheKillSwitchIs, theKillSwitchIsBlockingTraffic,
         signInToThisNetwork,
         unprotected, trafficCanLeaveOutsideTheTunnel, thisDeviceCannotEnforceAKill, connected, notConnected,
@@ -171,9 +163,9 @@ public nonisolated extension MacStrings {
     ]
 
     private static let transportCatalogue: [String] = [
-        directWireGuard, transport, chooseTransport, transports,
-        directWireGuardUDP, experimentalRelayTransports, relayTransportsAreExperimental,
+        directWireGuard, transport, chooseTransport,
     ]
+
     private static let workflowCatalogue: [String] = [
         finishingUpdate, needsApprovalAgain, serviceResponding, serviceRecoveringTitle,
         serviceRecoveringConsequence, serviceRecoveringAction, serviceRecoveringUnmeasured,
@@ -213,7 +205,7 @@ public nonisolated extension MacStrings {
         menuBlocked,
         menuSignInMayHelp,
         menuSignInOpen, menuServiceUnavailable, menuWaiting, menuActivating, menuReconnecting, menuTrafficBlocked, menuNotProtected,
-        menuInterface, menuAddress, menuIPv6Address, menuHandshake, menuKillSwitch, menuKillSwitchOn,
+        menuHandshake, menuKillSwitch,
         endTrialTitle, endTrialKeep, endTrialConfirm, trialRunning, trialChanged, registerAgainUnreachedTitle,
         registerAgainUnreachedWarning, trialAwakeTime, trialSleepPauses, menuCutoverTrialHelp,
     ]

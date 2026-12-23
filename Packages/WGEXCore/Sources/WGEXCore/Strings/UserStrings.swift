@@ -7,7 +7,7 @@ public enum UserStrings {
     public static let notUTF8Text = "This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. Save the configuration as UTF-8 text in the tool that made it, then import it again."
     /// Primary command for starting the selected connection.
     public static let connect = "Connect"
-    /// Stop command shared by connection controls and notification actions.
+    /// Stop command shared by the connection controls.
     public static let disconnect = "Disconnect"
     /// Retry command displayed after a blocked connection failure.
     public static let reconnect = "Reconnect"
@@ -21,10 +21,6 @@ public enum UserStrings {
     public static let tunnels = "Tunnels"
     /// Heading shared by event history and timeline navigation.
     public static let events = "Events"
-    /// Toolbar command that opens the selected profile editor.
-    public static let editProfile = "Edit Profile"
-    /// Details grid label for the selected profile’s startup policy.
-    public static let connectionAtStartup = "Connection at startup"
     /// Status label for a selected profile outside the active session.
     public static let inactive = "Inactive"
     /// Evidence chip after verified protection has been reported.
@@ -48,27 +44,13 @@ public enum UserStrings {
 
     public static let secretInPublicField = "A public field contains key material. Remove it before saving or importing."
     public static let protected = "Protected"
-    public static let blocked = "Blocked"
-    public static let captiveWindow = "Captive window"
     public static let unprotected = "Unprotected"
-    public static let unsupported = "Unsupported"
     public static let unknown = "Unknown"
-    public static let failed = "Failed"
-    public static let secureInstallNeeded = "Secure install needed"
-    public static let secretsUnavailable = "Unlock this device to make the tunnel keys available."
     public static let downgradeDetected = "This WGEX is older than one that has already run on this Mac. Install that version or a newer one."
     public static let systemDNSWarning = "DNS queries may leave the tunnel when the system resolver is used."
     public static let unsupportedSchema = "This profile uses an unsupported schema version. Update WGEX before importing it."
     public static let invalidTransport = "The transport selection is invalid. Choose an available candidate and disable automatic failback."
     public static let tvProtection = "Apple TV cannot enforce a kill switch."
-    public static let blockedNotificationTitle = "Traffic blocked"
-    public static let blockedNotificationBody = "WGEX is blocking traffic outside the tunnel while the connection recovers."
-    public static let failedNotificationTitle = "Connection failed"
-    public static let failedNotificationBody = "The tunnel connection failed. Open WGEX to check whether traffic is blocked."
-    public static let unknownNotificationTitle = "Protection unknown"
-    public static let unknownNotificationBody = "WGEX cannot verify protection. Traffic may leave outside the tunnel. Open WGEX to check."
-    public static let secureInstallNotificationBody = "Complete the secure install before WGEX can enforce protection."
-    public static let openWGEX = "Open WGEX"
     /// Exclusions (DEC-087).
     public static let nameTooLong = "The name is too long. Use 128 characters or fewer."
     public static let exclusionLimit = "A tunnel supports up to 64 exclusions. Remove some or combine addresses into a range."
@@ -115,7 +97,7 @@ public enum UserStrings {
     public static let ipv6BlockedByPolicy = "IPv6 is blocked while this tunnel is on, because its IPv6 policy blocks it outside the tunnel. You can choose another IPv6 policy."
     public static let unreadableComment = "A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected."
 
-    /// Copy only. Notification delivery must filter user-initiated transitions and apply rate limits (P5-32).
+    /// The sentence shown for a diagnostic.
     public static func diagnostic(_ code: ConfigDiagnostic.Code) -> String {
         diagnosticCatalogue[code] ?? "The configuration cannot be applied."
     }

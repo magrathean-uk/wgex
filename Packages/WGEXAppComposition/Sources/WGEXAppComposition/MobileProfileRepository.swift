@@ -296,12 +296,6 @@ public final class MobileProfileRepository {
         return false
     }
 
-    /// Profiles whose save or deletion is unfinished.
-    public func pendingProfiles() throws -> [UUID] {
-        let journal = try readJournal()
-        return journal.pendingSaves.map(\.profileID) + journal.deleting.map(\.id)
-    }
-
     // MARK: Resolution
 }
 

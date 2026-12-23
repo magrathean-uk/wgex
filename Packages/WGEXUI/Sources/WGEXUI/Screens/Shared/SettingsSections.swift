@@ -1,28 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 import SwiftUI
-import WGEXCore
-
-/// Release-visible feature flag section, reusable by each app shell.
-public struct TransportSettingsSection: View {
-    @Binding private var flags: FeatureFlags
-
-    public init(flags: Binding<FeatureFlags>) {
-        _flags = flags
-    }
-
-    public var body: some View {
-        Section(MacStrings.transports) {
-            Toggle(MacStrings.experimentalRelayTransports, isOn: $flags.relayTransports).wgexControl(
-                .settings,
-                "experimentalRelayTransports",
-                label: MacStrings.experimentalRelayTransports,
-            )
-            Text(MacStrings.relayTransportsAreExperimental)
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-    }
-}
 
 public struct AboutSettingsSection: View {
     public init() {}
