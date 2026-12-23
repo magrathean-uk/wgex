@@ -40,7 +40,7 @@
                         .buttonStyle(.bordered).disabled(model.busy)
                     Button(MigrationCopy.chooseFiles, action: chooseTunnelFiles)
                         .wgexControl(.onboarding, "chooseFiles", label: MigrationCopy.chooseFiles)
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
                 } else {
                     Button(MigrationCopy.chooseMoreFiles, action: chooseTunnelFiles)
                         .wgexControl(.onboarding, "chooseFiles", label: MigrationCopy.chooseMoreFiles)
@@ -141,7 +141,7 @@
                     finished()
                 }
                 .wgexControl(.onboarding, "finish", label: MacStrings.done)
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
             }
             leaveRow
         }
@@ -183,7 +183,7 @@
         private var nativeContinue: some View {
             Button(MacStrings.continueLabel) { Task { await model.advanceOnboarding() } }
                 .wgexControl(.onboarding, "continue", label: MacStrings.continueLabel)
-                .buttonStyle(.borderedProminent).keyboardShortcut(model.canAdvance ? .defaultAction : nil)
+                .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(model.canAdvance ? .defaultAction : nil)
                 .disabled(!model.canAdvance || model.busy)
                 .lineLimit(1).fixedSize()
         }

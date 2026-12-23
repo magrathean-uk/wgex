@@ -29,7 +29,10 @@
         func openNewProfile() {
             // The Edit sheet would stay up with its unsaved edits gone: only closing it may drop them.
             guard editor == nil else { return }
-            let editor = ProfileEditorModel(featureFlags: shell.preferences.flags, allowsIncomplete: true)
+            let editor = ProfileEditorModel(
+                featureFlags: shell.preferences.flags, publicKeysInUse: Set(shell.profiles.map(\.interface.publicKey)),
+                allowsIncomplete: true,
+            )
             editor.generateKeypair()
             // The generated pair is the new tunnel's starting point, not an edit: Cancel closes without asking.
             editor.markSaved()
@@ -57,7 +60,9 @@
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     let opened = try ProfileEditorModel(
-                        profile: profile, secrets: secrets, featureFlags: shell.preferences.flags, allowsIncomplete: true,
+                        profile: profile, secrets: secrets, featureFlags: shell.preferences.flags,
+                        publicKeysInUse: Set(shell.profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
+                        allowsIncomplete: true,
                     )
                     if !profile.hooks.isEmpty {
                         switch await shell.hooksConsent(profile.id) {

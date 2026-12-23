@@ -133,7 +133,7 @@ public struct ServiceStateCard: View {
                     "openSystemSettings",
                     label: MacStrings.openSystemSettings,
                 )
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.glassProminent).prominentTint()
             }
         }
         .cardBackground()

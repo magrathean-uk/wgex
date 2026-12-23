@@ -5,7 +5,9 @@ import WGEXCore
 
 /// Independently versioned envelope; the contained Core profile retains its own schema version.
 public struct ProfileDocument: Codable, Sendable, Hashable {
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
+    /// The oldest version with the same fields as the current one: a reader that never migrates may take it as it is.
+    public static let oldestVersionWithCurrentFields = 3
     public var schemaVersion: Int
     public var profile: TunnelProfile
 
@@ -60,12 +62,17 @@ public struct Migration: Sendable {
     /// v2 makes the envelope version independent of the Core profile version; no profile fields change.
     /// v3 adds per-tunnel exclusions (DEC-087): a document without them decodes as having none, and an older build refuses
     /// a v3 envelope instead of silently dropping the list on its next save.
+    /// v4 changes no field. The kill switch, always-on Lockdown, hook lines and `Table = off` were added while the version stayed 3,
+    /// so a build that knows version 3 may not know them; it refuses a v4 envelope instead of dropping them.
     public static let standard: [Migration] = [
         Migration(fromVersion: 1, toVersion: 2) { document in
             var result = document; result.schemaVersion = 2; return result
         },
         Migration(fromVersion: 2, toVersion: 3) { document in
             var result = document; result.schemaVersion = 3; return result
+        },
+        Migration(fromVersion: 3, toVersion: 4) { document in
+            var result = document; result.schemaVersion = 4; return result
         },
     ]
 }

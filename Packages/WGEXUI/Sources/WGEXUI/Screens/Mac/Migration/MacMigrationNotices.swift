@@ -127,7 +127,7 @@
                         Spacer()
                         Button(MigrationCopy.killSwitchOfferDone) { model.finishKillSwitchOffer() }
                             .wgexControl(.main, "killSwitchOfferDone", label: MigrationCopy.killSwitchOfferDone)
-                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

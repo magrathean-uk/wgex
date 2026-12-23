@@ -52,6 +52,22 @@ private struct SecretCopyControllerTests {
     }
 
     @Test
+    func `quitting clears a copied key at once, and only while it is still on the pasteboard`() {
+        let pasteboard = FakeSecretPasteboard()
+        let copier = controller(.mac, pasteboard, FakeClock())
+        copier.copy(placeholder)
+        SecretCopyController.clearPendingCopy()
+        #expect(pasteboard.contents == nil && pasteboard.clearCount == 1)
+        SecretCopyController.clearPendingCopy()
+        #expect(pasteboard.clearCount == 1)
+        copier.copy(placeholder)
+        pasteboard.simulateOtherCopy("something else")
+        SecretCopyController.clearPendingCopy()
+        #expect(pasteboard.contents == "something else")
+        copier.cancelScheduledClear()
+    }
+
+    @Test
     func `macOS leaves a newer copy alone`() async {
         let pasteboard = FakeSecretPasteboard()
         let clock = FakeClock()

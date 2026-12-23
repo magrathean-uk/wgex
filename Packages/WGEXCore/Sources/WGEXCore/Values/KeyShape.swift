@@ -13,18 +13,82 @@ public enum KeyShape {
         public let kind: Kind
     }
 
-    /// Checks borrowed public-field bytes without copying key material.
+    /// Whether a public field (a name, a host name, a hook line) holds a key, checked on borrowed bytes without copying them.
+    /// Long names and paths are ordinary there, so length alone is not enough: a key is 64 hexadecimal digits, a run that ends as
+    /// a padded key does, or a whole run of 43 characters in mixed case that decodes canonically to 32 bytes.
     public static func contains(in bytes: some Collection<UInt8>) -> Bool {
-        var standard = 0; var url = 0; var hex = 0
+        guard hasLongRun(in: bytes) else { return false }
+        var standard = KeyRun(url: false); var url = KeyRun(url: true); var hex = 0
         for byte in bytes {
-            standard = isBase64(byte, url: false) ? standard + 1 : 0
-            url = isBase64(byte, url: true) ? url + 1 : 0
             hex = isHex(byte) ? hex + 1 : 0
-            if standard >= 43 || url >= 43 || hex >= 64 {
+            if hex >= 64 || standard.endsKey(before: byte) || url.endsKey(before: byte) {
                 return true
             }
         }
+        return standard.endsKey(before: nil) || url.endsKey(before: nil)
+    }
+
+    /// Whether 43 characters of a key's alphabets stand in a row: the cheap check that settles almost every field.
+    private static func hasLongRun(in bytes: some Collection<UInt8>) -> Bool {
+        var run = 0
+        for byte in bytes {
+            run = isBase64(byte, url: false) || byte == 45 || byte == 95 ? run + 1 : 0
+            if run >= 43 { return true }
+        }
         return false
+    }
+
+    /// One run of characters of a base64 alphabet inside a public field.
+    private struct KeyRun {
+        let url: Bool
+        private var length = 0
+        private var hasUpper = false
+        private var hasLower = false
+        private var isPadded = false
+        private var last: UInt8 = 0
+
+        init(url: Bool) {
+            self.url = url
+        }
+
+        /// Takes the next byte (nil at the end of the field); true when the run it ends is a key.
+        mutating func endsKey(before next: UInt8?) -> Bool {
+            if let next, !isPadded {
+                if isBase64(next, url: url) {
+                    take(next)
+                    return false
+                }
+                if next == 61, length >= 43 {
+                    isPadded = true
+                    return false
+                }
+            }
+            let whole = length == 43 && hasUpper && hasLower && isCanonicalEnd(last)
+            // In `NAME=value` the `=` is no padding: only the end of the field or a separator after it makes it one.
+            let continues = next.map { isBase64($0, url: false) || isBase64($0, url: true) } ?? false
+            let found = whole || (isPadded && !continues)
+            self = KeyRun(url: url)
+            if let next, isBase64(next, url: url) {
+                take(next)
+            }
+            return found
+        }
+
+        private mutating func take(_ byte: UInt8) {
+            length += 1; last = byte
+            hasUpper = hasUpper || (65 ... 90).contains(byte)
+            hasLower = hasLower || (97 ... 122).contains(byte)
+        }
+    }
+
+    /// Whether the last of 43 characters leaves the two bits after the 32nd byte at zero, as every encoder writes it.
+    private static func isCanonicalEnd(_ byte: UInt8) -> Bool {
+        switch byte {
+        case 65 ... 90: (byte - 65).isMultiple(of: 4)
+        case 97 ... 122: (byte - 71).isMultiple(of: 4)
+        case 48 ... 57: (byte + 4).isMultiple(of: 4)
+        default: false
+        }
     }
 
     /// Scans conservatively even beside token characters; hexadecimal takes precedence.

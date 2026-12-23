@@ -64,6 +64,40 @@ private struct EditorTextSessionTests {
         #expect(model.draft.peers.map { model.presharedKeyForField(peerID: $0.id) } == presharedKeys)
     }
 
+    @Test func `the text shows the comments the tunnel keeps, and only looking at it changes nothing`() throws {
+        let model = try editor()
+        let original = try #require(model.sourceProfile.original)
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasPrefix("# WGEX TEST FIXTURE"))
+        let returned = session.returnToForm(model)
+        #expect(returned && !model.isDirty)
+        #expect(model.sourceProfile.original == original)
+    }
+
+    @Test func `the text says when the edits cannot be put into the imported file`() throws {
+        let model = try editor()
+        model.draft.peers.reverse()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasPrefix("[Interface]"))
+        #expect(session.problems == [ExportCopy.originalLinesOmitted])
+    }
+
+    @Test func `a comment typed in the text is an unsaved change and is there when the text opens again`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.text += "# my note\n"
+        let returned = session.returnToForm(model)
+        #expect(returned && model.isDirty)
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasSuffix("# my note\n"))
+        session.close()
+        model.markSaved()
+        #expect(!model.isDirty)
+    }
+
     @Test func `a masked preshared key follows its server when the servers are reordered in the text`() throws {
         let model = try editor()
         let withKeys = model.draft.peers.filter { model.presharedKeyForField(peerID: $0.id) != nil }
@@ -178,6 +212,9 @@ private struct EditorTextSessionTests {
         #expect(revealed == text)
         let unmatched = EditorKeyMask.revealed(hidden, privateKey: { nil }, presharedKey: { _ in nil })
         #expect(unmatched == hidden, "A mask with no key stays")
+        // An imported file's own spacing, line ends and trailing comments stay around the value.
+        let odd = EditorKeyMask.hidden("PrivateKey=abc=  # the laptop\r\nPresharedKey =\txyz#x\r\n")
+        #expect(odd == "PrivateKey=\(EditorKeyMask.token)  # the laptop\r\nPresharedKey =\t\(EditorKeyMask.token)#x\r\n")
     }
 
     // MARK: The iPhone and iPad view

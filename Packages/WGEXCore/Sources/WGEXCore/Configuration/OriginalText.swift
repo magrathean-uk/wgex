@@ -76,10 +76,10 @@ public struct OriginalText: Codable, Sendable, Hashable {
     }
 
     package init(
-        redacting raw: UnsafeRawBufferPointer, secrets: [(Range<Int>, String)], publicKeys: [Range<Int>],
+        redacting raw: UnsafeRawBufferPointer, secrets: [(Range<Int>, String)], publicValues: [Range<Int>],
         ignoredValues: [Range<Int>] = [],
     ) {
-        let protected = (secrets.map(\.0) + publicKeys + ignoredValues).sorted { $0.lowerBound < $1.lowerBound }
+        let protected = (secrets.map(\.0) + publicValues + ignoredValues).sorted { $0.lowerBound < $1.lowerBound }
         let redactions = OriginalKeyRedactor.ranges(in: raw, excluding: protected)
         let marker = "$WGEX_REDACTED$"
         let irreversible = (redactions.map { ($0, marker) } + ignoredValues.map { ($0, "<removed>") })

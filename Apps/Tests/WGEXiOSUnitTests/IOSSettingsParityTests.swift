@@ -48,6 +48,19 @@ private struct IOSSettingsParityTests {
     }
 
     @Test
+    func `the editor is given the keys of the other tunnels`() async throws {
+        let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+        defer { runner.cancel() }
+        let home = try #require(model.profiles.first), office = try #require(model.profiles.last)
+        await model.openEditor(home)
+        #expect(model.editor?.publicKeysInUse == [office.interface.publicKey])
+        model.closeEditor()
+        model.createFromScratch()
+        #expect(model.editor?.publicKeysInUse == [home.interface.publicKey, office.interface.publicKey])
+        await TunnelListSupport.finish(model, runner)
+    }
+
+    @Test
     func `a saved relay flag cannot expose the parked transport editor`() async throws {
         let (seed, _, seedRunner) = try await TunnelListSupport.rig(["Home"])
         var settings = try await seed.store.loadSettings()

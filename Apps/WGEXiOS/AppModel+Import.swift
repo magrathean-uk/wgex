@@ -160,7 +160,9 @@ internal extension AppModel {
         var profile = TunnelProfile(name: "New tunnel")
         profile.onDemand = onDemand
         profile.protection = newTunnelProtection
-        let model = ProfileEditorModel(profile: profile, featureFlags: featureFlags, isScratch: true)
+        let model = ProfileEditorModel(
+            profile: profile, featureFlags: featureFlags, publicKeysInUse: Set(profiles.map(\.interface.publicKey)), isScratch: true,
+        )
         model.generateKeypair()
         guard !model.actionFailed else { operationMessage = "A key pair could not be generated. Try again."; return }
         editor = model
@@ -287,8 +289,10 @@ internal extension AppModel {
     private func makeReview(_ bytes: inout [UInt8], name: String) -> ImportReviewModel {
         defer { wipe(&bytes) }
         do {
-            let parsed = try parseWgQuick(&bytes, name: name)
+            // Parsed under the parser's stand-in name: a name it would refuse is then an error in the review, where it can be edited.
+            let parsed = try parseWgQuick(&bytes)
             var profile = parsed.profile
+            profile.name = name
             profile.onDemand = onDemand
             profile.protection = newTunnelProtection
             // The parser blocks IPv6 only for a full IPv4-only tunnel; a split tunnel leaves it alone.

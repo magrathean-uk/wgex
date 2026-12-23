@@ -76,6 +76,8 @@ public enum UserStrings {
     public static let exclusionHostName = "An exclusion host name is invalid. Use a name such as example.com, an address or a range."
     public static let exclusionOverlapsTunnel =
         "An exclusion covers the tunnel's own address, DNS server or endpoint. Remove it or use a smaller range."
+    public static let exclusionPortInvalid =
+        "A port exclusion is invalid. Use a port such as 1911 or 1911/tcp, or a range of up to 1024 ports such as 6881-6889/udp."
     public static let exclusionPortLimit = "A tunnel supports up to 16 port exclusions. Combine ports into a range."
     public static let exclusionPortListen = "A port exclusion covers the tunnel's own listen port. Remove it or choose another port."
     public static let exclusionPortEphemeral =

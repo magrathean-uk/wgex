@@ -48,10 +48,14 @@ public struct EndpointField: View {
     @Binding private var text: String
     private let title: String
     private let validationOverride: FieldValidation?
+    private let showsMessage: Bool
 
-    /// Creates a field.
-    public init(_ title: String = MacStrings.endpoint, text: Binding<String>, validation: FieldValidation? = nil) {
+    /// Creates a field. `showsMessage` is off where the form shows the problem itself, so it is not on screen twice.
+    public init(
+        _ title: String = MacStrings.endpoint, text: Binding<String>, validation: FieldValidation? = nil, showsMessage: Bool = true,
+    ) {
         validationOverride = validation
+        self.showsMessage = showsMessage
         self.title = title
         _text = text
     }
@@ -65,7 +69,7 @@ public struct EndpointField: View {
             text: $text,
             validation: validation,
             accessibilityLabel: CIDRField.accessibilityLabel(title: title, validation: validation),
-            row: ValidatedFieldRow(),
+            row: ValidatedFieldRow(showsMessage: showsMessage),
         )
     }
 
@@ -80,10 +84,11 @@ public struct EndpointField: View {
 }
 
 /// How an iOS grid row shows a validated field: the visible label (the title when nil, nothing when empty) and a view at
-/// the right end of the field box. Other platforms ignore it.
+/// the right end of the field box; other platforms ignore both. `showsMessage` puts the problem under the field.
 private struct ValidatedFieldRow {
     var label: String?
     var accessory: AnyView?
+    var showsMessage = true
 }
 
 /// Shared layout: monospaced field and a message line when invalid.
@@ -103,12 +108,12 @@ private struct ValidatedField: View {
                         Text(label)
                     }
                 }
-                if let message = validation.message {
+                if row.showsMessage, let message = validation.message {
                     IOSRowCaption(message, tone: .error).accessibilityHidden(true)
                 }
             #else
                 field
-                if let message = validation.message {
+                if row.showsMessage, let message = validation.message {
                     Label(message, systemImage: "exclamationmark.circle")
                         .font(Typography.caption)
                         .foregroundStyle(StateColor.unprotected.color)

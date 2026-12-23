@@ -37,6 +37,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
     @ObservationIgnored private var privateKey: EditorSecret?
     @ObservationIgnored private var presharedKeys: [UUID: EditorSecret] = [:]
+    /// The kept original's text the editor opened with: comments and unused lines changed in Edit as Text are an edit too.
+    @ObservationIgnored private var initialOriginal: String?
     @ObservationIgnored private var initialPrivateKey: EditorSecret?
     @ObservationIgnored private var initialPresharedKeys: [UUID: EditorSecret] = [:]
     /// Explicit observation token; noncopyable buffers cannot use Observation's generated accessor.
@@ -50,6 +52,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     package var validationRevision = 0
+    /// The Split DNS domains while another DNS policy is chosen, so that choosing Split DNS again brings them back.
+    @ObservationIgnored package var parkedSplitDomains: [String] = []
     /// Counts key changes made outside a key row (a generated pair, a cleared preshared key, a removed server, Edit as Text),
     /// so a revealed row hides instead of showing a key the model no longer holds.
     public private(set) var keyResetRevision = 0
@@ -63,7 +67,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         isScratch: Bool = false,
     ) {
         let initial = ProfileEditorDraft(profile)
-        sourceProfile = profile; draft = initial; initialDraft = initial
+        sourceProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
         publicKey = profile.interface.publicKey; self.featureFlags = featureFlags; self.publicKeysInUse = publicKeysInUse
         self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
@@ -105,6 +109,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public var isDirty: Bool {
         _ = secretRevision
         return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
+            || sourceProfile.original?.text != initialOriginal
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
@@ -147,7 +152,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// Call only after the owner has successfully stored the profile and keys.
     public func markSaved() {
         initialDraft = draft; initialPrivateKey = privateKey; initialPresharedKeys = presharedKeys
-        baselineRevision = secretRevision
+        baselineRevision = secretRevision; initialOriginal = sourceProfile.original?.text
         hookChoice = .off; hooksRevokeRequested = false
     }
 
@@ -329,11 +334,20 @@ public extension ProfileEditorModel {
         !hasFieldErrors
     }
 
-    /// The tunnel as a WireGuard file, keys included, for the Mac's Edit as Text buffer. The caller owns the String only while
+    /// The tunnel as a WireGuard file, keys included, for the Edit as Text buffer. The caller owns the String only while
     /// the text view shows it and drops it on return, close and deactivation; it must never be logged or retained.
     func configurationTextForEditing() throws -> String {
-        let text = try serialiseWgQuick(candidateProfile, secrets: makeSecrets())
-        return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        try configurationForEditing().text
+    }
+
+    /// The text of `configurationTextForEditing()`: what an export would write, so the imported file's comments and unused lines
+    /// are there with the form's edits in place, always with plain line feeds and no byte-order mark. The second value is true
+    /// when the edits cannot be put into the imported file, so the text lacks those lines.
+    package func configurationForEditing() throws -> (text: String, omitsOriginalLines: Bool) {
+        let plan = planWgQuickExport(candidateProfile)
+        let restored = try restoreWgQuickPlan(plan, secrets: makeSecrets())
+        let whole = restored.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }.replacingOccurrences(of: "\r\n", with: "\n")
+        return (whole.hasPrefix("\u{FEFF}") ? String(whole.dropFirst()) : whole, plan.fidelity.omitsOriginalLines)
     }
 
     /// Replaces the interface, exclusions and servers with those of a WireGuard file, as Edit as Text's return to the form and
@@ -359,7 +373,7 @@ public extension ProfileEditorModel {
             next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
             next.peers = try profile.peers.map { peer in
-                let existing = draft.peers.first { $0.publicKey == peer.publicKey.base64 }
+                let existing = draft.peers.first { Self.entered($0.publicKey) == peer.publicKey.base64 }
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
                 item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64

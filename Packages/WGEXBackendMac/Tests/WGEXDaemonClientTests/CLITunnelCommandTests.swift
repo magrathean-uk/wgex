@@ -105,10 +105,12 @@ private struct CLITunnelCommandTests {
         let stale = profiles.appendingPathComponent(".\(UUID().uuidString).tmp")
         try Data("x".utf8).write(to: stale)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: stale.path)
+        // The version before the current one has the same fields: it reads before the app has rewritten it.
+        try ProfileDocumentFixture.write(Sample.tunnel("Before"), to: profiles, schemaVersion: 3)
         let before = try Self.snapshot(container)
 
         let reading = try CLITunnelCatalog.directory(container).read()
-        #expect(reading.tunnels.map(\.name) == ["Good"])
+        #expect(reading.tunnels.map(\.name) == ["Before", "Good"])
         #expect(reading.unreadable == 2)
         // No migration, no clean-up, no new file: the app is the only writer.
         #expect(try Self.snapshot(container) == before)

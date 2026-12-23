@@ -123,6 +123,15 @@ public final class SecretCopyController {
     /// The pending clear, for tests and teardown.
     public private(set) var scheduledClear: Task<Void, Never>?
 
+    /// The last copy that waits for its clear, whichever controller made it: only the last one can still be on the pasteboard.
+    private struct PendingCopy {
+        let owner: ObjectIdentifier
+        let pasteboard: any SecretPasteboard
+        let token: Int
+    }
+
+    private static var pendingCopy: PendingCopy?
+
     @ObservationIgnored private let pasteboard: any SecretPasteboard?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let now: () -> Date
@@ -158,6 +167,19 @@ public final class SecretCopyController {
     public func cancelScheduledClear() {
         scheduledClear?.cancel()
         scheduledClear = nil
+        if Self.pendingCopy?.owner == ObjectIdentifier(self) {
+            Self.pendingCopy = nil
+        }
+    }
+
+    /// Clears a copied secret now if it is still on the pasteboard. The app calls it as it quits, because the scheduled clear
+    /// ends with it.
+    public static func clearPendingCopy() {
+        guard let copy = pendingCopy else { return }
+        pendingCopy = nil
+        if copy.pasteboard.changeCount == copy.token {
+            copy.pasteboard.clearContents()
+        }
     }
 
     private func perform(_ secret: String?) -> SecretCopyOutcome {
@@ -167,6 +189,7 @@ public final class SecretCopyController {
         let token = pasteboard.write(secret, options: options)
         let expiresAt = options.expiresAt ?? now().addingTimeInterval(policy.lifetimeSeconds)
         if policy.mechanism == .scheduledClear {
+            Self.pendingCopy = PendingCopy(owner: ObjectIdentifier(self), pasteboard: pasteboard, token: token)
             let clock = clock
             let lifetime = policy.lifetime
             scheduledClear = Task { [pasteboard] in

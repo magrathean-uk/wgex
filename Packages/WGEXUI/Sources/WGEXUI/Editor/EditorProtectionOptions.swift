@@ -32,6 +32,21 @@ package extension ProtectionPolicy {
     }
 }
 
+package extension ProfileEditorModel {
+    /// Changes the DNS policy as the menu does. The domains of Split DNS live inside that choice, so they are put aside when it
+    /// is left and come back with it.
+    func chooseDNSPolicy(_ policy: DNSPolicy) {
+        if case let .split(domains) = draft.protection.dnsPolicy {
+            parkedSplitDomains = domains
+        }
+        if case .split = policy {
+            draft.protection.dnsPolicy = .split(parkedSplitDomains)
+        } else {
+            draft.protection.dnsPolicy = policy
+        }
+    }
+}
+
 /// The copy beside the switches; nil where the platform cannot enforce the option.
 package enum EditorProtectionCopy {
     /// Beside the kill switch: it blocks the local network too.

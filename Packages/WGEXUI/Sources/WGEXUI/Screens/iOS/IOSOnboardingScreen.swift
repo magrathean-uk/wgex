@@ -135,7 +135,7 @@
         private var actions: some View {
             VStack(spacing: IOSDesign.Space.medium) {
                 Button(continueTitle, action: advance)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).prominentTint()
                     .disabled(!canAdvance)
                 if let previous = step.preceding(imported: hasImported, fromWireGuard: fromWireGuard) {
                     Button("Back") { go(to: previous) }.buttonStyle(.bordered)

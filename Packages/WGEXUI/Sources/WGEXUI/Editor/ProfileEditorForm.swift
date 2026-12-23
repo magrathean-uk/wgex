@@ -230,9 +230,11 @@ public struct ProfileEditorForm: View {
         let id = peer.wrappedValue.id
         return EditorPeerStack {
             field(EditorStrings.publicKey, text: peer.publicKey, target: .publicKey(id), monospaced: true)
-            SecretField(EditorStrings.presharedKey, copier: copier, onCommit: { try model.setPresharedKey($0, peerID: id) }) {
-                model.presharedKeyForField(peerID: id)
-            }
+            SecretField(
+                EditorStrings.presharedKey, copier: copier, hasSecret: peer.wrappedValue.presharedReference != nil,
+                onCommit: { try model.setPresharedKey($0, peerID: id) },
+            ) { model.presharedKeyForField(peerID: id) }
+                .id(model.keyResetRevision)
             EditorFieldBadge(model: model, field: .presharedKey(id))
             if peer.wrappedValue.presharedReference != nil {
                 Button(EditorStrings.clearPSK) { model.removePresharedKey(peerID: id) }.wgexControl(
@@ -245,11 +247,13 @@ public struct ProfileEditorForm: View {
             EndpointField(
                 EditorStrings.endpoint,
                 text: peer.endpoint,
-                validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
+                validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint), showsMessage: false,
             )
             EditorFieldBadge(model: model, field: .endpoint(id))
             AllowedIPsEditor(peer.allowedIPs, in: model)
-            EditorFieldBadge(model: model, field: .allowedIPs(id))
+            if !peer.wrappedValue.allowedIPs.namesItsProblem {
+                EditorFieldBadge(model: model, field: .allowedIPs(id))
+            }
             EditorMessage(EditorStrings.privateRanges, tone: .note)
             field(EditorStrings.keepalive, text: peer.keepalive, target: .keepalive(id))
             #if !os(tvOS)
@@ -280,20 +284,22 @@ extension ProfileEditorForm {
             #if os(iOS)
                 // The grid: Generate joins Update key on the private key's action row.
                 SecretField(
-                    EditorStrings.privateKey, copier: copier, onCommit: { try model.setPrivateKey($0) },
+                    EditorStrings.privateKey, copier: copier, hasSecret: !model.needsPrivateKey, onCommit: { try model.setPrivateKey($0) },
                     moreActions: AnyView(generateButton),
                 ) {
                     model.privateKeyForField()
                 }
+                .id(model.keyResetRevision)
                 EditorFieldBadge(model: model, field: .privateKey).iosRowKind(.caption)
                 // As the LabeledContent line was: a container with the key text as its own child.
                 IOSValueRow { publicKeyText } label: { Text(EditorStrings.publicKey) }
                     .accessibilityElement(children: .contain)
                     .wgexAX(.editor, "publicKey", label: EditorStrings.publicKey)
             #else
-                SecretField(EditorStrings.privateKey, copier: copier, onCommit: { try model.setPrivateKey($0) }) {
-                    model.privateKeyForField()
-                }
+                SecretField(
+                    EditorStrings.privateKey, copier: copier, hasSecret: !model.needsPrivateKey, onCommit: { try model.setPrivateKey($0) },
+                ) { model.privateKeyForField() }
+                    .id(model.keyResetRevision)
                 EditorFieldBadge(model: model, field: .privateKey)
                 generateButton.editorButton(.secondary)
                 LabeledContent(EditorStrings.publicKey) { publicKeyText }.wgexAX(
@@ -346,7 +352,7 @@ extension ProfileEditorForm {
                 .dynamicTypeSize(...Self.toolbarTypeLimit)
             }
         #else
-            ToolbarItem(placement: .confirmationAction) { saveButton.buttonStyle(.glassProminent) }
+            ToolbarItem(placement: .confirmationAction) { saveButton.buttonStyle(.glassProminent).prominentTint() }
         #endif
     }
 
@@ -536,7 +542,8 @@ extension ProfileEditorForm {
             return IOSSubRows {
                 field(EditorStrings.publicKey, text: peer.publicKey, target: .publicKey(id), monospaced: true)
                 SecretField(
-                    EditorStrings.presharedKey, copier: copier, onCommit: { try model.setPresharedKey($0, peerID: id) },
+                    EditorStrings.presharedKey, copier: copier, hasSecret: peer.wrappedValue.presharedReference != nil,
+                    onCommit: { try model.setPresharedKey($0, peerID: id) },
                     moreActions: AnyView(pskActions(id, hasKey: peer.wrappedValue.presharedReference != nil)),
                 ) {
                     model.presharedKeyForField(peerID: id)
@@ -550,11 +557,13 @@ extension ProfileEditorForm {
                 EndpointField(
                     EditorStrings.endpoint,
                     text: peer.endpoint,
-                    validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint),
+                    validation: ProfileEditorModel.endpointValidation(peer.wrappedValue.endpoint), showsMessage: false,
                 )
                 EditorFieldBadge(model: model, field: .endpoint(id)).iosRowKind(.caption)
                 AllowedIPsEditor(peer.allowedIPs, in: model)
-                EditorFieldBadge(model: model, field: .allowedIPs(id)).iosRowKind(.caption)
+                if !peer.wrappedValue.allowedIPs.namesItsProblem {
+                    EditorFieldBadge(model: model, field: .allowedIPs(id)).iosRowKind(.caption)
+                }
                 EditorMessage(EditorStrings.privateRanges, tone: .note)
                 field(
                     EditorStrings.keepalive, text: peer.keepalive, target: .keepalive(id), label: PlatformStrings.editorKeepalive,
@@ -580,14 +589,3 @@ extension ProfileEditorForm {
         }
     }
 #endif
-
-private extension AllowedIPsEditor {
-    /// The editor of one server's ranges; the summary line follows the tunnel as the form holds it.
-    init(_ ranges: Binding<AllowedIPsModel>, in model: ProfileEditorModel) {
-        let profile = model.candidateProfile
-        self.init(
-            model: ranges, dnsServers: ProfileEditorModel.parts(model.draft.dns), ipv6Blocked: profile.effectiveIPv6Policy == .blockOutside,
-            installsNoRoutes: profile.interface.installsNoRoutes, hasExclusions: !profile.exclusions.isEmpty,
-        )
-    }
-}

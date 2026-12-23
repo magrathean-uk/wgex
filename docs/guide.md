@@ -196,7 +196,7 @@ Errors stop you from importing. WGEX says "Import unavailable until errors are f
 
 ### Editing a tunnel
 
-On the Mac, choose **Edit…** on the tunnel's page. On iPhone and iPad, choose **Edit**. You see a form: the name, the private key (dots until you click it), addresses and DNS, then each server. To add another server, choose **Set up a new link** or **Use an existing server** on the Mac, or **Add peer** on iPhone and iPad. **Edit as Text** shows the raw configuration, and **Edit as Form** swaps back. Both views edit the same tunnel. On iPhone and iPad the text hides keys until you choose **Show Keys**.
+On the Mac, choose **Edit…** on the tunnel's page. On iPhone and iPad, choose **Edit**. You see a form: the name, the private key (dots until you click it), addresses and DNS, then each server. To add another server, choose **Set up a new link** or **Use an existing server** on the Mac, or **Add peer** on iPhone and iPad. **Edit as Text** shows the raw configuration, and **Edit as Form** swaps back. Both views edit the same tunnel. For an imported tunnel the text is your file with your changes in place, so its comments and the lines WGEX does not use stay; WGEX says so under the text when your changes cannot be put into the file. On iPhone and iPad the text hides keys until you choose **Show Keys**.
 
 On the Mac, **Paste Key** beside the private key and beside each preshared key puts the key on the clipboard there. Use it for a key your provider gave you.
 

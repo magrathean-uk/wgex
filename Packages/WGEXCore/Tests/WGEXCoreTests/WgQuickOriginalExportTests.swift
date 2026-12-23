@@ -200,6 +200,25 @@ private struct WgQuickOriginalExportTests {
     }
 
     @Test
+    func `DNS lines that put a domain before a server keep their comments when an entry goes`() throws {
+        let text = try Self.file().replacingOccurrences(
+            of: "DNS=10.77.0.1\n", with: "DNS = Corp.example, 10.77.0.1 # office\nDNS = lab.example # lab\nDNS = 10.77.0.2 # spare\n",
+        )
+        let parsed = try Self.imported(text)
+        #expect(try Self.export(parsed.profile, parsed).1 == .original)
+        var profile = parsed.profile
+        profile.interface.searchDomains = ["lab.example"]
+        let (withoutDomain, first) = try Self.export(profile, parsed)
+        #expect(first == .originalWithEdits)
+        #expect(withoutDomain == text.replacingOccurrences(of: "Corp.example, 10.77.0.1", with: "10.77.0.1"))
+        profile = parsed.profile
+        profile.interface.dns = try [DNSServer("10.77.0.1")]
+        let (withoutServer, second) = try Self.export(profile, parsed)
+        #expect(second == .originalWithEdits)
+        #expect(withoutServer == text.replacingOccurrences(of: "DNS = 10.77.0.2 # spare\n", with: ""))
+    }
+
+    @Test
     func `a deleted hook line leaves the next hook line its own comment`() throws {
         let text = try Self.file().replacingOccurrences(
             of: "PostUp = echo up\n", with: "PostUp = echo one # allow forwarding\nPostUp = echo two # lan\n",

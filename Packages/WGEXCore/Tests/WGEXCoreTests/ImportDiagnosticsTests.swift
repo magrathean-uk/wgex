@@ -85,7 +85,7 @@ private struct ImportDiagnosticsTests {
         "comments-and-whitespace", "server-two-peers", "interop-repeated-address", "interop-repeated-allowedips",
         "interop-repeated-dns", "interop-ignored-fwmark", "interop-ignored-postdown", "interop-ignored-postup",
         "interop-ignored-predown", "interop-ignored-preup", "interop-ignored-saveconfig", "interop-ignored-table",
-        "hooks-classified", "table-off", "no-dns",
+        "hooks-classified", "table-off", "no-dns", "stock-client-accepts",
     ])
     func `original export then re-import is identical`(name: String) throws {
         let first = try parseWgQuick(Array(CodecFixtures.conf(name)))

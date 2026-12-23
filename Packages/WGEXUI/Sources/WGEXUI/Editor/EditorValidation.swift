@@ -51,7 +51,8 @@ public extension ProfileEditorModel {
     }
 
     /// The editor uses Core's throwing parser for both the inline field and Save gating.
-    static func endpointValidation(_ text: String) -> FieldValidation {
+    static func endpointValidation(_ typed: String) -> FieldValidation {
+        let text = entered(typed)
         guard !text.isEmpty else { return .empty }
         do { _ = try Endpoint(text); return .valid }
         catch { return .invalid(UserStrings.diagnostic(error == .invalidPort ? .invalidPort : .invalidEndpoint)) }
@@ -84,31 +85,39 @@ extension ProfileEditorModel {
         return TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: hasIPv6)?.value
     }
 
+    /// What was typed in a one-line field, without the spaces and line ends that come along when a value is pasted. The file
+    /// reader drops them too.
+    package static func entered(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The tunnel as the form holds it, in the form the file reader gives the same values (a keepalive or port of 0 is none,
+    /// search domains are in lower case), so that an export can put an edit into the imported file.
     package var candidateProfile: TunnelProfile {
         var result = sourceProfile
         result.name = draft.name
         result.interface = InterfaceConfiguration(
             addresses: Self.parts(draft.addresses).compactMap { try? IPAddressRange($0) },
-            listenPort: UInt16(draft.listenPort), mtu: candidateMTU,
+            listenPort: Self.number(draft.listenPort, minimum: 1), mtu: candidateMTU,
             dns: Self.parts(draft.dns).compactMap { try? DNSServer($0) },
-            searchDomains: Self.parts(draft.searchDomains), publicKey: publicKey,
+            searchDomains: Self.parts(draft.searchDomains).map { $0.lowercased() }, publicKey: publicKey,
             installsNoRoutes: draft.installsNoRoutes,
         )
         result.peers = draft.peers.compactMap { peer in
-            guard let key = try? PublicKey(base64: peer.publicKey) else { return nil }
+            guard let key = try? PublicKey(base64: Self.entered(peer.publicKey)) else { return nil }
             return PeerConfiguration(
                 publicKey: key,
                 hasPresharedKey: peer.presharedReference != nil,
                 allowedIPs: peer.allowedIPs.texts
                     .compactMap { try? IPAddressRange($0.trimmingCharacters(in: .whitespaces)) },
-                endpoint: try? Endpoint(peer.endpoint),
-                persistentKeepalive: UInt16(peer.keepalive),
+                endpoint: try? Endpoint(Self.entered(peer.endpoint)),
+                persistentKeepalive: Self.number(peer.keepalive, minimum: 1),
             )
         }
         result.secrets.presharedKeys = [:]
         for peer in draft.peers {
             if let ref = peer.presharedReference,
-               let key = try? PublicKey(base64: peer.publicKey)
+               let key = try? PublicKey(base64: Self.entered(peer.publicKey))
             {
                 result.secrets.presharedKeys[key] = ref
             }
@@ -130,8 +139,8 @@ extension ProfileEditorModel {
     }
 
     package static func parts(_ text: String) -> [String] {
-        guard !text.isEmpty else { return [] }
-        return text.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard !entered(text).isEmpty else { return [] }
+        return text.split(separator: ",", omittingEmptySubsequences: false).map { entered(String($0)) }
     }
 
     private var fieldDiagnostics: [EditorDiagnostic] {
@@ -155,7 +164,7 @@ extension ProfileEditorModel {
         for part in Self.parts(draft.dns) where (try? DNSServer(part)) == nil {
             issue(.invalidDNS, .dns)
         }
-        if !draft.listenPort.isEmpty, Self.number(draft.listenPort, minimum: 1) == nil {
+        if !Self.entered(draft.listenPort).isEmpty, Self.number(draft.listenPort, minimum: 0) == nil {
             issue(.invalidPort, .listenPort)
         }
         if TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: true) == nil {
@@ -164,9 +173,7 @@ extension ProfileEditorModel {
         for peer in draft.peers {
             validate(peer, into: &issues)
         }
-        for text in draft.exclusions where (try? TunnelExclusions.entry(text)) == nil {
-            issue(.invalidCIDR, .exclusions, message: UserStrings.exclusionHostName)
-        }
+        issues += exclusionDiagnostics
         for problem in draft.onDemandForm.issues {
             let code: ConfigDiagnostic.Code = switch problem {
             case .nameControl: .controlCharacter
@@ -182,20 +189,21 @@ extension ProfileEditorModel {
         func issue(_ code: ConfigDiagnostic.Code, _ field: EditorField, message: String? = nil) {
             issues.append(EditorDiagnostic(ConfigDiagnostic(severity: .error, code: code, message: message), fields: [field]))
         }
-        if (try? PublicKey(base64: peer.publicKey)) == nil {
+        if (try? PublicKey(base64: Self.entered(peer.publicKey))) == nil {
             issue(.invalidKey, .publicKey(peer.id))
         }
         if peer.presharedReference != nil, !hasPresharedKey(peer.id) {
             issue(.invalidKey, .presharedKey(peer.id))
         }
-        if !peer.endpoint.isEmpty {
-            do { _ = try Endpoint(peer.endpoint) }
+        let endpoint = Self.entered(peer.endpoint)
+        if !endpoint.isEmpty {
+            do { _ = try Endpoint(endpoint) }
             catch { issue(error == .invalidPort ? .invalidPort : .invalidEndpoint, .endpoint(peer.id)) }
         }
         for part in peer.allowedIPs.texts where (try? IPAddressRange(part.trimmingCharacters(in: .whitespaces))) == nil {
             issue(.invalidCIDR, .allowedIPs(peer.id))
         }
-        if !peer.keepalive.isEmpty, Self.number(peer.keepalive, minimum: 0) == nil {
+        if !Self.entered(peer.keepalive).isEmpty, Self.number(peer.keepalive, minimum: 0) == nil {
             issue(.invalidKeepalive, .keepalive(peer.id), message: EditorStrings.keepaliveLimit)
         }
     }
@@ -211,7 +219,8 @@ extension ProfileEditorModel {
         }
     }
 
-    private static func number(_ text: String, minimum: UInt16) -> UInt16? {
+    private static func number(_ typed: String, minimum: UInt16) -> UInt16? {
+        let text = entered(typed)
         guard !text.isEmpty, text.utf8.allSatisfy({ (48 ... 57).contains($0) }), let value = UInt16(text),
               value >= minimum else { return nil }
         return value

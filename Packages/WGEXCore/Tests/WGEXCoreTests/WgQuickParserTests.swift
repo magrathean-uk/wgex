@@ -29,8 +29,10 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             "::1",
             "::ffff:192.0.2.1",
             "2001:db8::1/64",
-            // wg-quick accepts a wholly empty value: it adds nothing (the tunnel is then unfinished, see ImportOddFilesTests).
+            // An empty item adds nothing, as in the stock client (a tunnel without any is unfinished, see ImportOddFilesTests).
             "",
+            "10.0.0.1/32,",
+            "10.0.0.1/32,,::1",
         ]
         let invalid = [
             "10.1",
@@ -64,7 +66,8 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             "host",
             "2001:db8::1:51820",
             "[2001:db8::1]51820",
-            "bad_host:1",
+            "bad host:1",
+            "internal_host.example.test:1",
             "-x.com:1",
             "1.2.3.999:1",
             "[fe80::1%en0]:1",
@@ -78,7 +81,11 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             value: $0,
             code: ["-1", "+576", "5x"].contains($0) ? .invalidMTU : nil,
         ) } +
-            ports.map { ParserVector(field: "ListenPort", value: $0, code: ["1", "51820", "65535"].contains($0) ? nil : .invalidPort) } +
+            ports.map { ParserVector(
+                field: "ListenPort",
+                value: $0,
+                code: ["0", "1", "51820", "65535"].contains($0) ? nil : .invalidPort,
+            ) } +
             ports.map { ParserVector(
                 field: "PersistentKeepalive",
                 value: $0,
@@ -87,7 +94,7 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
             endpoints.map { ParserVector(
                 field: "Endpoint",
                 value: $0,
-                code: $0.contains(":80") || $0 == "vpn.example.test:51820" || $0 == "192.0.2.1:1" ? nil : .invalidEndpoint,
+                code: $0.contains(":80") || $0.contains(".example.test:") || $0 == "192.0.2.1:1" ? nil : .invalidEndpoint,
             ) } +
             ["host:0", "host:65536", "host:-1"].map { ParserVector(field: "Endpoint", value: $0, code: .invalidPort) }
     }()
@@ -124,9 +131,11 @@ private struct ParserVector: Sendable, CustomTestStringConvertible {
         ParserVector(field: "DNS", value: "10.77.0.1, corp.example", code: nil),
         ParserVector(field: "DNS", value: "fd77:77::1, CORP.EXAMPLE", code: nil),
         ParserVector(field: "DNS", value: "10.0.0.1/24", code: .invalidDNS),
-        ParserVector(field: "DNS", value: "bad_domain", code: .invalidDNS),
+        ParserVector(field: "DNS", value: "_msdcs.corp_lan.example", code: nil),
+        ParserVector(field: "DNS", value: "bad domain", code: .invalidDNS),
         ParserVector(field: "DNS", value: "192.0.2.999", code: .invalidDNS),
-        ParserVector(field: "DNS", value: "", code: .invalidDNS),
+        ParserVector(field: "DNS", value: "", code: nil),
+        ParserVector(field: "DNS", value: "10.77.0.1, ", code: nil),
     ]
 }
 

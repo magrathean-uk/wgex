@@ -165,4 +165,47 @@ private struct EditorModelTests {
         }
         #expect(Mirror(reflecting: model).children.isEmpty)
     }
+
+    @Test
+    func `spaces and line ends around a pasted value are not part of it`() throws {
+        let model = try editor()
+        let before = try model.validatedProfile()
+        let peer = model.draft.peers[0]
+        model.draft.peers[0].publicKey = " \(peer.publicKey)\n"
+        model.draft.peers[0].endpoint = "\t\(peer.endpoint) "
+        model.draft.peers[0].keepalive = " \(peer.keepalive) "
+        model.draft.listenPort = " 51820\n"
+        #expect(model.canSave)
+        #expect(ProfileEditorModel.endpointValidation(model.draft.peers[0].endpoint) == .valid)
+        let after = try model.validatedProfile()
+        #expect(after.peers == before.peers)
+        #expect(after.interface.listenPort == 51820)
+        model.draft.peers[0].publicKey = "\(peer.publicKey) x"
+        #expect(!model.canSave)
+    }
+
+    @Test
+    func `a keepalive of 0 and a domain in capitals leave the imported file its comments in an export`() throws {
+        let model = try editor()
+        model.draft.peers[0].keepalive = "0"
+        model.draft.searchDomains = "Corp.Example"
+        let profile = try model.validatedProfile()
+        #expect(profile.peers[0].persistentKeepalive == nil)
+        #expect(profile.interface.searchDomains == ["corp.example"])
+        let plan = planWgQuickExport(profile)
+        #expect(plan.fidelity == .originalWithEdits)
+        #expect(plan.text.hasPrefix("# WGEX TEST FIXTURE") && !plan.text.contains("PersistentKeepalive"))
+    }
+
+    @Test
+    func `the Split DNS domains come back when Split DNS is chosen again`() throws {
+        let model = try editor()
+        model.draft.protection.dnsPolicy = .split(["corp.example", "lab.example"])
+        model.chooseDNSPolicy(.systemDefault)
+        #expect(model.draft.protection.dnsPolicy == .systemDefault)
+        model.chooseDNSPolicy(.tunnelAll)
+        #expect(model.draft.protection.dnsPolicy == .tunnelAll)
+        model.chooseDNSPolicy(.split([]))
+        #expect(model.draft.protection.dnsPolicy == .split(["corp.example", "lab.example"]))
+    }
 }

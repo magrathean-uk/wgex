@@ -135,6 +135,8 @@
             let cases: [(String, String)] = [
                 ("not a host!", UserStrings.exclusionHostName),
                 ("192.0.2.0/33", UserStrings.exclusionHostName),
+                ("70000", UserStrings.exclusionPortInvalid),
+                ("51413", UserStrings.exclusionPortEphemeral),
                 ("0.0.0.0/0", UserStrings.exclusionDefaultRoute),
                 ("10.77.0.0/24", UserStrings.exclusionOverlapsTunnel),
                 ("10.77.0.1", UserStrings.exclusionOverlapsTunnel),
@@ -147,6 +149,20 @@
             }
             #expect(model.draft.exclusions == ["198.51.100.0/24"])
             #expect(model.canSave)
+        }
+
+        @Test func `a port the core refuses is refused by Add, and a later problem with one shows under Exclusions`() throws {
+            let model = try editor(exclusions: (1 ... 16).map { "\(2000 + $0)/tcp" })
+            #expect(model.exclusionValidation("1911") == .invalid(UserStrings.exclusionPortLimit))
+            model.removeExclusion("2016/tcp")
+            model.draft.listenPort = "1911"
+            #expect(model.exclusionValidation("1911") == .invalid(UserStrings.exclusionPortListen))
+            #expect(!model.addExclusion("1911"))
+            #expect(model.addExclusion("1912"))
+            model.draft.listenPort = "1912"
+            #expect(!model.canSave)
+            #expect(model.diagnostics(for: .exclusions).map(\.message) == [UserStrings.exclusionPortListen])
+            #expect(model.diagnostics(for: .listenPort).isEmpty)
         }
 
         @Test func `the 65th entry is refused with the core's limit message`() throws {
@@ -192,10 +208,10 @@
             ).utf8)
             #expect(try model.applyConfigurationText(&edited).map(\.code) == [.exclusionsInComment])
             #expect(model.draft.exclusions == ["203.0.113.9", "example.net"])
-            #expect(try model.configurationTextForEditing().contains("# WGEX-Exclude = 203.0.113.9, example.net\n"))
+            #expect(try model.configurationTextForEditing().contains("# wgex-exclude = 203.0.113.9, Example.NET\n"), "as typed")
             var removed = try Array(
                 model.configurationTextForEditing().split(separator: "\n", omittingEmptySubsequences: false)
-                    .filter { !$0.hasPrefix("# WGEX-Exclude") }.joined(separator: "\n").utf8,
+                    .filter { !$0.lowercased().hasPrefix("# wgex-exclude") }.joined(separator: "\n").utf8,
             )
             try model.applyConfigurationText(&removed)
             #expect(model.draft.exclusions.isEmpty)

@@ -14,7 +14,8 @@ package struct EditorTextSession {
     /// While true, the private and preshared key values in `text` are replaced by ``EditorKeyMask/token``; they come back
     /// from the form's own secrets when the text is applied or the keys are shown.
     package private(set) var keysHidden = false
-    /// Shown while the text view is open: why the text does not parse, or why Save is blocked.
+    /// Shown while the text view is open: why the text does not parse, why Save is blocked, or that lines of the imported file are
+    /// not in the text.
     package private(set) var problems: [String] = []
     /// Shown in either view until the next Edit as Text or Save: warnings kept from applied text, or the text dropped.
     package private(set) var notice: [String] = []
@@ -29,11 +30,11 @@ package struct EditorTextSession {
     /// Opens the text view on the model's current tunnel. `hidingKeys` opens it with the key values masked, as the iPhone and
     /// iPad editor does; the Mac text view shows the file whole.
     package mutating func open(_ model: ProfileEditorModel, hidingKeys: Bool = false) throws {
-        let full = try model.configurationTextForEditing()
+        let full = try model.configurationForEditing()
         keysHidden = hidingKeys
-        text = hidingKeys ? EditorKeyMask.hidden(full) : full
+        text = hidingKeys ? EditorKeyMask.hidden(full.text) : full.text
         entry = text
-        problems = []
+        problems = full.omitsOriginalLines ? [ExportCopy.originalLinesOmitted] : []
         notice = []
         isActive = true
     }
@@ -55,8 +56,13 @@ package struct EditorTextSession {
         keysHidden = true
     }
 
-    /// Applies the buffer to the model; false, with the problem listed, when it does not parse.
+    /// Applies the buffer to the model; false, with the problem listed, when it does not parse. Text that was only looked at
+    /// changes nothing, so what the tunnel keeps of the imported file stays.
     package mutating func apply(to model: ProfileEditorModel) -> Bool {
+        guard isEdited else {
+            problems = []
+            return true
+        }
         var bytes = Array((keysHidden ? Self.revealed(text, model) : text).utf8)
         do {
             problems = try MacTunnelProblems.lines(model.applyConfigurationText(&bytes))
@@ -106,33 +112,34 @@ package struct EditorTextSession {
             text,
             privateKey: { model.privateKeyForField() },
             presharedKey: { publicKey in
-                model.draft.peers.first { $0.publicKey == publicKey }.flatMap { model.presharedKeyForField(peerID: $0.id) }
+                model.draft.peers.first { ProfileEditorModel.entered($0.publicKey) == publicKey }
+                    .flatMap { model.presharedKeyForField(peerID: $0.id) }
             },
         )
     }
 }
 
 /// Masks and unmasks the key values of a WireGuard file's text. The mask is line based and knows nothing else about the
-/// format: a `PrivateKey` or `PresharedKey` line's value becomes ``token``; a masked `PresharedKey` is matched to its server
-/// by the `PublicKey` of its own `[Peer]` section.
+/// format: a `PrivateKey` or `PresharedKey` line's value becomes ``token``, its spacing and trailing comment staying; a masked
+/// `PresharedKey` is matched to its server by the `PublicKey` of its own `[Peer]` section.
 package enum EditorKeyMask {
     package static let token = "••••••••••••"
 
     /// `text` with every private and preshared key value masked.
     package static func hidden(_ text: String) -> String {
-        mapLines(text) { name, prefix, value, _ in
-            secretNames.contains(name) && !value.isEmpty && value != token ? prefix + token : nil
+        mapValues(text) { name, value, _ in
+            secretNames.contains(name) && !value.isEmpty && value != token ? token : nil
         }
     }
 
     /// `text` with each masked key value replaced by the key it stands for: the private key, or the preshared key of the server
     /// whose public key is in the same section. A masked line with no such key is left as it is, so the parser names it.
     package static func revealed(_ text: String, privateKey: () -> String?, presharedKey: (String) -> String?) -> String {
-        mapLines(text) { name, prefix, value, section in
+        mapValues(text) { name, value, section in
             guard value == token else { return nil }
             switch name {
-            case "privatekey": return privateKey().map { prefix + $0 }
-            case "presharedkey": return section.publicKey.flatMap(presharedKey).map { prefix + $0 }
+            case "privatekey": return privateKey()
+            case "presharedkey": return section.publicKey.flatMap(presharedKey)
             default: return nil
             }
         }
@@ -145,32 +152,38 @@ package enum EditorKeyMask {
         var publicKey: String?
     }
 
-    /// Calls `transform` with each `Name = value` line's lower-cased name, the text up to and including `= `, its trimmed value
-    /// and its section; a non-nil result replaces the line. Other lines, comments included, are kept as they are.
-    private static func mapLines(_ text: String, _ transform: (String, String, String, Section) -> String?) -> String {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    /// Calls `transform` with each `Name = value` line's lower-cased name, its trimmed value and its section; a non-nil result
+    /// replaces the value. Everything else, comments included, is kept as it is. Lines are split at line feeds by scalar, as the
+    /// parser splits them, so a CRLF line is a line too.
+    private static func mapValues(_ text: String, _ transform: (String, String, Section) -> String?) -> String {
+        let lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
         var sections = [Section()]
         var sectionOfLine: [Int] = []
         for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") {
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") {
                 sections.append(Section())
-            } else if let (name, _, value) = split(line), name == "publickey", sections[sections.count - 1].publicKey == nil {
-                sections[sections.count - 1].publicKey = value
+            } else if let (name, value) = split(line), name == "publickey", sections[sections.count - 1].publicKey == nil {
+                sections[sections.count - 1].publicKey = String(line[value])
             }
             sectionOfLine.append(sections.count - 1)
         }
         return lines.enumerated().map { index, line in
-            guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("#"), let (name, prefix, value) = split(line) else { return line }
-            return transform(name, prefix, value, sections[sectionOfLine[index]]) ?? line
+            guard let (name, value) = split(line),
+                  let replacement = transform(name, String(line[value]), sections[sectionOfLine[index]]) else { return line }
+            return line.replacingCharacters(in: value, with: replacement)
         }.joined(separator: "\n")
     }
 
-    private static func split(_ line: String) -> (name: String, prefix: String, value: String)? {
-        guard let equals = line.firstIndex(of: "=") else { return nil }
-        let name = line[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
-        let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
-        return (name, String(line[...equals]) + " ", value)
+    /// The name and the place of the value in a line; nil for a line without `=` before its comment.
+    private static func split(_ line: String) -> (name: String, value: Range<String.Index>)? {
+        let scalars = line.unicodeScalars
+        let content = scalars[..<(scalars.firstIndex(of: "#") ?? scalars.endIndex)]
+        guard let equals = content.firstIndex(of: "=") else { return nil }
+        let space = CharacterSet.whitespacesAndNewlines
+        let rest = content[content.index(after: equals)...]
+        let start = rest.firstIndex { !space.contains($0) } ?? rest.endIndex
+        let end = rest.lastIndex { !space.contains($0) }.map { rest.index(after: $0) } ?? start
+        return (String(content[..<equals]).trimmingCharacters(in: .whitespaces).lowercased(), start ..< end)
     }
 }
 

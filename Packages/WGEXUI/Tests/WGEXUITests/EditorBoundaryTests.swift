@@ -129,8 +129,9 @@ private struct EditorBoundaryTests {
         #expect(profile.peers[0].persistentKeepalive == 65535)
         model.draft.peers[0].keepalive = "0"
         #expect(model.canSave)
+        // 0 is no fixed port, as in a file.
         model.draft.listenPort = "0"
-        #expect(!model.canSave)
+        #expect(try model.validatedProfile().interface.listenPort == nil)
     }
 
     @Test(arguments: ["+1280", "1280.0", "-1", "12 80", "0x500"])

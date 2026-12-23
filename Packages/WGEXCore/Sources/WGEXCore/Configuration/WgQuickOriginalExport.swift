@@ -146,7 +146,7 @@ private enum WgQuickOriginalEditor {
     ) {
         let own = section.entries.filter { $0.key == key && !cmp.source.value($0).contains(redaction) }
         if listKeys.contains(key), own.count > 1,
-           diffList(own, wanted.entries.filter { $0.key == key }, before: before.entries.filter { $0.key == key }, cmp, &edits)
+           diffList(key, own, wanted.entries.filter { $0.key == key }, before: before.entries.filter { $0.key == key }, cmp, &edits)
         { return }
         let previous = secretKeys.contains(key)
             ? own.map(cmp.source.value)
@@ -179,9 +179,9 @@ private enum WgQuickOriginalEditor {
 
     /// A comma list kept on several lines (`AllowedIPs` twice): the items of each line stay or go by value, so a line keeps its own
     /// comment; a line left empty goes; items that are new are added as one line after the key's last. False when the lines
-    /// and the tunnel's reading of them do not pair up item by item (the caller then rewrites by position).
+    /// do not hold the items that the tunnel read from them (the caller then rewrites by position).
     private static func diffList(
-        _ own: [OriginalEntry], _ current: [OriginalEntry], before: [OriginalEntry], _ cmp: Comparison, _ edits: inout Edits,
+        _ key: String, _ own: [OriginalEntry], _ current: [OriginalEntry], before: [OriginalEntry], _ cmp: Comparison, _ edits: inout Edits,
     ) -> Bool {
         func items(_ value: String) -> [String] {
             value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -189,12 +189,11 @@ private enum WgQuickOriginalEditor {
         let raw = own.map { items(cmp.source.value($0)) }
         let old = before.flatMap { items(cmp.old.value($0)) }
         let new = current.flatMap { items(cmp.new.value($0)) }
-        guard raw.reduce(0, { $0 + $1.count }) == old.count else { return false }
+        let read = raw.map { $0.map { reading($0, key: key) } }
+        guard read.flatMap(\.self).sorted() == old.sorted() else { return false }
         var spare = new.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
         var result: [String] = []
-        var offset = 0
-        for (line, entry) in zip(raw, own) {
-            let names = old[offset ..< offset + line.count]; offset += line.count
+        for ((line, names), entry) in zip(zip(raw, read), own) {
             let kept = zip(line, names).filter { _, name in
                 guard spare[name, default: 0] > 0 else { return false }
                 spare[name, default: 0] -= 1; return true
@@ -217,8 +216,21 @@ private enum WgQuickOriginalEditor {
             let prefix = cmp.new.lines[first.line].content[..<first.value.lowerBound]
             edits.inserted[own.last?.line ?? 0, default: []].append(Array(prefix) + Array(added.joined(separator: ", ").utf8))
         }
-        if result + added != new { edits.impossible = true }
+        if modelOrder(result + added, key: key) != new { edits.impossible = true }
         return true
+    }
+
+    /// One item of a comma list as the tunnel writes it.
+    private static func reading(_ item: String, key: String) -> String {
+        if key == "dns" { return (try? DNSServer(item))?.stringRepresentation ?? item.lowercased() }
+        return (try? IPAddressRange(item))?.stringRepresentation ?? item
+    }
+
+    /// The items in the order the tunnel lists them: it keeps DNS servers before search domains, whatever the lines say.
+    private static func modelOrder(_ items: [String], key: String) -> [String] {
+        guard key == "dns" else { return items }
+        let isServer = { (item: String) in (try? DNSServer(item)) != nil }
+        return items.filter(isServer) + items.filter { !isServer($0) }
     }
 
     /// The longest common subsequence of two value lists, as index pairs. The common head and tail are taken first, and a

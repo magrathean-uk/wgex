@@ -52,14 +52,18 @@ public nonisolated enum DesignSheet {
             light: ContrastColour(rgb: 0x000000, opacity: 0.18),
             dark: ContrastColour(rgb: 0xFFFFFF, opacity: 0.2),
         )
-        /// Text on the solid (primary) button.
+        /// The fill of a system prominent button. The system writes its label in white in both appearances, which the light blue
+        /// that `accent` takes in dark appearance does not carry.
+        public static let accentFill = Pair(0x1C5DBB, 0x1C5DBB)
+        /// Text on a state's fill.
         public static let onAccent = Pair(0xFFFFFF, 0x06101F)
 
         /// Every named colour, keyed as in the JSON.
         public static let all: [String: Pair] = [
             "accent": accent, "indigo": indigo, "success": success, "error": error, "caution": caution,
             "pageBackground": pageBackground, "sidebarBackground": sidebarBackground, "card": card, "text": text,
-            "textSecondary": textSecondary, "hairline": hairline, "cardBorder": cardBorder, "onAccent": onAccent,
+            "textSecondary": textSecondary, "hairline": hairline, "cardBorder": cardBorder, "accentFill": accentFill,
+            "onAccent": onAccent,
         ]
     }
 

@@ -149,7 +149,7 @@ public struct FeatureFlags: Codable, Sendable, Hashable {
 
 Value types `IPAddressRange`, `Endpoint`, `DNSServer`, `PublicKey` follow the official MIT models with validation moved into throwing initialisers (no clamping, no `fatalError`). `PrivateKey` and `PresharedKey` wrap `SecretBytes`.
 
-**OriginalText redaction (fix 1, 25 October 2026, from fuzz reproducer s7-i904).** Besides replacing parsed secret values with `$WGEX_SECRET:<ref-id>$`, the parser scans the retained bytes and replaces every unparsed key-shaped token (44-character padded base64, 43-character base64url, 64-hex) in comments, unknown keys and rejected lines with `$WGEX_REDACTED$`; parsed public keys stay intact. `OriginalText.wasRedacted` marks the altered case, and lossless export is byte-identical only when it is false.
+**OriginalText redaction (fix 1, 25 October 2026, from fuzz reproducer s7-i904).** Besides replacing parsed secret values with `$WGEX_SECRET:<ref-id>$`, the parser scans the retained bytes and replaces every unparsed key-shaped token (44-character padded base64, 43-character base64url, 64-hex) in comments, unknown keys and rejected lines with `$WGEX_REDACTED$`; values the tunnel holds as settings (public keys, host names, search domains, exclusions and kept hook lines) stay intact. A public field or a hook line is refused as key material only when it holds 64 hexadecimal digits, a padded key, or a whole token of 43 characters in mixed case that decodes to 32 bytes; long host names, file names and paths are ordinary text. `OriginalText.wasRedacted` marks the altered case, and lossless export is byte-identical only when it is false.
 
 ### `SecretBytes` (binding contract)
 

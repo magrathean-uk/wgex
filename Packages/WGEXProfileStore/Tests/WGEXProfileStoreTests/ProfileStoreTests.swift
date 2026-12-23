@@ -16,7 +16,7 @@ private struct ProfileStoreTests {
         #expect(try document.encoded() == encoded)
         #expect(document.profile.schemaVersion == TunnelProfile.currentSchemaVersion)
         let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        #expect(object["schemaVersion"] as? Int == 3)
+        #expect(object["schemaVersion"] as? Int == 4)
         #expect(String(decoding: encoded, as: UTF8.self).hasPrefix("{\"profile\":"))
     }
 
@@ -137,7 +137,7 @@ private struct ProfileStoreTests {
         #expect(try await store.list().count == 1)
     }
 
-    @Test(arguments: [0, 4])
+    @Test(arguments: [0, ProfileDocument.currentSchemaVersion + 1])
     func `unknown schema versions never overwrite disk`(version: Int) async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

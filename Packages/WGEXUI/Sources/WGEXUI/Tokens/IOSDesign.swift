@@ -24,7 +24,7 @@
         public nonisolated static let hairline = Color(sheet: DesignSheet.Colours.hairline)
         /// The card border and the rule under a first-screen heading.
         public nonisolated static let cardBorder = Color(sheet: DesignSheet.Colours.cardBorder)
-        /// Text on the primary button's gradient.
+        /// Text on a state's fill.
         public nonisolated static let onAccent = Color(sheet: DesignSheet.Colours.onAccent)
 
         // MARK: Names the screens already use

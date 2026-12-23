@@ -64,6 +64,11 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
         !blocks.isEmpty && !validations.contains { $0.message != nil }
     }
 
+    /// Whether an address shows its own message under its field, so that the form need not repeat it.
+    public var namesItsProblem: Bool {
+        validations.contains { $0.message != nil }
+    }
+
     /// State of the "Exclude private networks" control for a peer (DEC-020).
     public enum PrivateNetworkExclusion: Sendable, Hashable {
         /// The IPv4 entries cover all of IPv4.

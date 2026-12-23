@@ -200,7 +200,7 @@ public struct WarningSheet: View {
                 Button(content.cancelTitle, action: onCancel)
                     .buttonStyle(.glass)
                 Button(content.confirmTitle, action: onConfirm)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).prominentTint()
                     .disabled(!gate.canConfirm)
                     .accessibilityHint(gate.canConfirm ? "" : content.gateHint)
             }

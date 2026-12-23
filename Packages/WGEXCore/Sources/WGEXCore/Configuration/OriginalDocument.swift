@@ -31,6 +31,7 @@ package enum OriginalLineKind {
 /// An original text read the way the importer reads it, keeping every byte so that edits can be applied in place.
 package struct OriginalDocument {
     package var lines: [OriginalLine] = []
+    /// `[Interface]` first, then the peers in the order of the text; a file may have them in any order.
     package var sections: [OriginalSection] = []
     package var eol: [UInt8] = [10]
 
@@ -97,17 +98,19 @@ package struct OriginalDocument {
         var sections: [OriginalSection] = []
         for (index, line) in lines.enumerated() {
             let offset = index == 0 && line.content.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
-            switch classify(line.content, from: offset, interface: sections.count == 1) {
+            switch classify(line.content, from: offset, interface: sections.last?.isPeer == false) {
             case let .section(name):
-                guard name == (sections.isEmpty ? "[interface]" : "[peer]") else { return nil }
-                sections.append(OriginalSection(isPeer: !sections.isEmpty, header: index))
+                guard name == "[interface]" || name == "[peer]" else { return nil }
+                sections.append(OriginalSection(isPeer: name == "[peer]", header: index))
             case let .entry(key, value):
                 guard !sections.isEmpty else { return nil }
                 sections[sections.count - 1].entries.append(OriginalEntry(line: index, key: key, value: value))
             case .other: break
             }
         }
-        return sections
+        let interfaces = sections.filter { !$0.isPeer }
+        guard sections.isEmpty || interfaces.count == 1 else { return nil }
+        return interfaces + sections.filter(\.isPeer)
     }
 
     private static func trim(_ bytes: [UInt8], _ range: Range<Int>) -> Range<Int> {

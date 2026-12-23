@@ -138,10 +138,35 @@ private struct ImportOddFilesTests {
         }
     }
 
+    /// What the stock client reads and writes back out (its `TunnelConfiguration+WgQuickConfig`): port 0, a search domain and a
+    /// host name with underscores, empty list items and the sections in any order.
     @Test
-    func `only a wholly empty value is empty; a stray comma is still an error`() throws {
-        let stray = try CodecFixtures.minimal(peer: "AllowedIPs = 10.77.1.0/24,\n")
-        #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(Array(stray.utf8)) }
+    func `values and orders the stock client accepts import and export unchanged`() throws {
+        let bytes = try CodecFixtures.conf("stock-client-accepts")
+        let parsed = try parseWgQuick(bytes)
+        #expect(!parsed.diagnostics.contains { $0.severity == .error })
+        #expect(parsed.profile.interface.listenPort == nil)
+        #expect(parsed.profile.interface.addresses.count == 1)
+        #expect(parsed.profile.interface.dns.map(\.stringRepresentation) == ["10.77.0.1"])
+        #expect(parsed.profile.interface.searchDomains == ["_msdcs.corp_lan.example"])
+        #expect(parsed.profile.peers.map { $0.endpoint?.host } == ["vpn_gate.example.test"])
+        #expect(parsed.profile.isComplete)
+        let plan = planWgQuickExport(parsed.profile)
+        #expect(plan.fidelity == .original && plan.unusedLineCount == 0)
+        // An edit lands in place although the server comes first in the file.
+        var edited = parsed.profile
+        edited.interface.listenPort = 51999; edited.peers[0].persistentKeepalive = 25
+        let changed = planWgQuickExport(edited)
+        #expect(changed.fidelity == .originalWithEdits)
+        #expect(changed.text.contains("ListenPort = 51999\n") && !changed.text.contains("ListenPort = 0"))
+        #expect(changed.text.contains("Endpoint = vpn_gate.example.test:51820\nPersistentKeepalive = 25\n\n[Interface]"))
+    }
+
+    @Test
+    func `an empty DNS line is no DNS and says so`() throws {
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "DNS =").utf8))
+        #expect(parsed.profile.interface.dns.isEmpty && parsed.profile.interface.searchDomains.isEmpty)
+        #expect(parsed.diagnostics.contains { $0.code == .missingDNS && $0.severity == .warning })
     }
 
     // MARK: Wording

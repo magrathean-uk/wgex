@@ -154,13 +154,13 @@ private extension View {
     @ViewBuilder func importReviewButton(prominent: Bool) -> some View {
         #if os(iOS)
             if prominent {
-                buttonStyle(.borderedProminent)
+                buttonStyle(.borderedProminent).prominentTint()
             } else {
                 buttonStyle(.bordered)
             }
         #else
             if prominent {
-                buttonStyle(.glassProminent)
+                buttonStyle(.glassProminent).prominentTint()
             } else {
                 buttonStyle(.glass)
             }

@@ -194,7 +194,7 @@
         }
 
         @Test
-        func `after Edit as Text the export is the text that was saved, and says what it keeps that the tunnel does not use`() async throws {
+        func `Edit as Text shows the imported file, and after an edit the export is that file with the edit`() async throws {
             let source = Self.corpus("conf/legacy-settings.conf")
             let text = try String(contentsOf: source, encoding: .utf8)
             let rig = try MacRig()
@@ -206,10 +206,10 @@
             #expect(before.unusedLinesNotice == ExportCopy.unusedLinesKept(2)) // FwMark and SaveConfig
             // The tunnel page shows the same note before any key is read.
             #expect(ExportModel.notices(for: [profile]) == [ExportCopy.unusedLinesKept(2)])
-            // Edit as Text shows neither line; saving the text drops them from what is kept and exported.
+            // Edit as Text shows the file as it was imported, the comment and the two unused lines included.
             let editor = try await ProfileEditorModel(profile: profile, secrets: rig.app.storedSecrets(profile))
             var shown = try editor.configurationTextForEditing()
-            #expect(!shown.contains("FwMark") && !shown.contains("SaveConfig"))
+            #expect(shown == text)
             shown = shown.replacingOccurrences(of: "DNS = 10.77.0.1", with: "DNS = 10.77.0.9")
             var bytes = Array(shown.utf8)
             try editor.applyConfigurationText(&bytes)
@@ -219,13 +219,10 @@
             defer { second.app.stopObserving() }
             let saved = try #require(second.app.shell.profiles.first)
             let model = try await ExportModel(profile: saved, secrets: second.app.storedSecrets(saved))
-            #expect(model.unusedLinesNotice == nil)
+            #expect(model.unusedLinesNotice == ExportCopy.unusedLinesKept(2))
             model.request(.file); model.confirm()
             let exported = try RoundTripKit.string(model.confirmedFileText())
-            #expect(!exported.contains("FwMark") && !exported.contains("SaveConfig") && !exported.contains("$WGEX_SECRET:"))
-            #expect(exported.contains("DNS = 10.77.0.9"))
-            let privateLine = try #require(text.split(separator: "\n").first { $0.hasPrefix("PrivateKey = ") })
-            #expect(exported.contains(privateLine), "the key comes back on its key line")
+            #expect(exported == text.replacingOccurrences(of: "DNS = 10.77.0.1", with: "DNS = 10.77.0.9"))
         }
 
         @Test

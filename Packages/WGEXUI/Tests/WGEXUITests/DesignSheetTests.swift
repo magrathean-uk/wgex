@@ -184,7 +184,7 @@ private struct DesignSheetTests {
         #expect(Grid.switchOverhang < Grid.step && Grid.menuInset < Grid.step && Grid.padBarInset < Grid.screenMargin)
     }
 
-    /// Text colours on the card and page backgrounds, and onAccent on both ends of the primary gradient, meet 4.5:1.
+    /// Text colours on the card and page backgrounds, and the white label of a prominent button on its fill, meet 4.5:1.
     @Test(arguments: [false, true])
     func `sheet text colours meet body text contrast`(_ dark: Bool) {
         let colours = DesignSheet.Colours.self
@@ -209,10 +209,8 @@ private struct DesignSheetTests {
             #expect(ContrastColour.ratio(pair.value(dark: dark), sidebar) >= 4.5)
         }
         #expect(ContrastColour.ratio(colours.textSecondary.value(dark: dark), sidebar) >= 4.5)
-        for end in [colours.accent, colours.indigo] {
-            let ratio = ContrastColour.ratio(colours.onAccent.value(dark: dark), end.value(dark: dark))
-            #expect(ratio >= 4.5, "onAccent on \(end.value(dark: dark).hex): \(ratio)")
-        }
+        let prominent = colours.accentFill.value(dark: dark)
+        #expect(ContrastColour.ratio(ContrastColour(rgb: 0xFFFFFF), prominent) >= 4.5, "white on \(prominent.hex)")
         // The secondary button's accent title sits on accent at 12% over the card or the page.
         for ground in grounds {
             var tint = colours.accent.value(dark: dark)

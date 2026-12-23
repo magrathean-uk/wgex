@@ -244,7 +244,7 @@
                                     if on { warning = true } else { killSwitchOn = false }
                                 })
                                 Button(PlatformStrings.firstTunnelKillSwitchDone, action: answer)
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.borderedProminent).prominentTint()
                                     .accessibilityIdentifier("wgex.firstTunnel.killSwitch.done")
                             }
                             .padding(IOSDesign.Space.page)

@@ -14,6 +14,7 @@
     "textSecondary": { "light": { "hex": "#636369", "opacity": 1 }, "dark": { "hex": "#98989F", "opacity": 1 } },
     "hairline": { "light": { "hex": "#000000", "opacity": 0.09 }, "dark": { "hex": "#FFFFFF", "opacity": 0.1 } },
     "cardBorder": { "light": { "hex": "#000000", "opacity": 0.18 }, "dark": { "hex": "#FFFFFF", "opacity": 0.2 } },
+    "accentFill": { "light": { "hex": "#1C5DBB", "opacity": 1 }, "dark": { "hex": "#1C5DBB", "opacity": 1 } },
     "onAccent": { "light": { "hex": "#FFFFFF", "opacity": 1 }, "dark": { "hex": "#06101F", "opacity": 1 } }
   },
   "shape": {
@@ -40,9 +41,9 @@
   },
   "parts": {
     "secondaryButton": { "appliesTo": ["ios"], "fill": "accent", "fillOpacity": 0.12, "border": "accent", "borderOpacity": 0.3, "text": "accent", "weight": "semibold" },
-    "primaryButton": { "appliesTo": ["ios"], "gradientFrom": "accent", "gradientTo": "indigo", "direction": "topLeadingToBottomTrailing", "text": "onAccent", "weight": "semibold" },
+    "primaryButton": { "appliesTo": ["ios"], "style": "borderedProminent", "tint": "accentFill", "note": "the system draws the label, in white" },
     "destructiveButton": { "appliesTo": ["ios"], "text": "error", "fillOpacity": 0 },
-    "macButtons": { "primary": "borderedProminent", "secondary": "bordered", "destructive": "bordered", "tint": "accent", "destructiveText": "error", "note": "native AppKit controls; no custom radius, gradient, border or opacity" },
+    "macButtons": { "primary": "borderedProminent", "secondary": "bordered", "destructive": "bordered", "tint": "accent", "primaryTint": "accentFill", "destructiveText": "error", "note": "native AppKit controls; no custom radius, gradient, border or opacity" },
     "sidebarSelection": { "highlight": "native selection tinted with accent", "selectedText": "onHighlight", "unselectedText": "text", "statusColour": "textSecondary" },
     "sidebarStatus": { "colour": "textSecondary", "size": 11 },
     "statusActive": { "colour": "success" }

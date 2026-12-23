@@ -97,7 +97,7 @@ public struct SecureInstallCard: View {
                 .foregroundStyle(.secondary)
             if let actionTitle = state.actionTitle {
                 Button(actionTitle, action: onAction).wgexControl(.service, "actionTitle", label: actionTitle)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).prominentTint()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

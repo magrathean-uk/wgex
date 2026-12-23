@@ -54,13 +54,13 @@ public struct CLITunnelCatalog: Sendable {
         return reading
     }
 
-    /// A document this tool can trust as the app would: current versions only, the id matching the file name, the app's
+    /// A document this tool can trust as the app would: only versions with the current fields, the id matching the file name, the app's
     /// own storage checks passing. Anything else is left for the app, which can migrate or quarantine it.
     private static func document(at url: URL) -> TunnelProfile? {
         guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
               let data = boundedRegularFile(url, limit: ProfileStore.maximumProfileBytes),
               let document = try? JSONDecoder().decode(ProfileDocument.self, from: data),
-              document.schemaVersion == ProfileDocument.currentSchemaVersion,
+              (ProfileDocument.oldestVersionWithCurrentFields ... ProfileDocument.currentSchemaVersion).contains(document.schemaVersion),
               document.profile.schemaVersion == TunnelProfile.currentSchemaVersion,
               document.profile.id == id,
               !document.profile.storageDiagnostics().contains(where: { $0.severity == .error })

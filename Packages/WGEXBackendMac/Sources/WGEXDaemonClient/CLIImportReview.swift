@@ -90,14 +90,13 @@ internal enum CLIImportReader {
         return .success(CLIImportReport(items: items))
     }
 
-    /// Parses one payload in place (wiping it) and applies the review rules. An over-long name is parsed under a short
-    /// stand-in and put back, so it is reported as a name error the user can fix, as the app's review does.
+    /// Parses one payload in place (wiping it) and applies the review rules. The file is parsed under a stand-in name and the
+    /// real one put back, so a name the parser refuses is reported as a name error the user can fix, as the app's review does.
     private static func review(
         _ bytes: inout [UInt8], source: String, name: String, existing: [TunnelProfile], taken: [TunnelProfile],
     ) -> CLIImportItem {
-        let limit = ParseLimits.default.maximumNameCharacters
         let parsed: ParsedConfiguration
-        do { parsed = try parseWgQuick(&bytes, name: name.count > limit ? String(name.prefix(limit)) : name) } catch {
+        do { parsed = try parseWgQuick(&bytes) } catch {
             let issues: [ConfigDiagnostic] = switch error {
             case let .diagnostics(list): list
             case .invalidUTF8: [ConfigDiagnostic(severity: .error, code: .unknownKey, message: UserStrings.notUTF8Text)]

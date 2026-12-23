@@ -19,7 +19,10 @@ internal extension AppModel {
     func openEditor(_ profile: TunnelProfile) async {
         do {
             let packed = try await secretComposition.load(profile)
-            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: featureFlags)
+            editor = try ProfileEditorModel(
+                profile: profile, secrets: packed, featureFlags: featureFlags,
+                publicKeysInUse: Set(profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
+            )
         } catch SecretStoreError.notFound where usesFakeBackend {
             operationMessage = "Profile keys are unavailable. Import the profile again."
         } catch { operationMessage = "Profile keys are unavailable." }
