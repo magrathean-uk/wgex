@@ -1059,16 +1059,16 @@ Reported by `go-licenses report ./...` in `Engine/go`. These modules are linked 
 
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|
-| `golang.org/x/crypto` | `v0.58.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/crypto/LICENSE |
-| `golang.org/x/net` | `v0.62.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/net/LICENSE |
-| `golang.org/x/sys/unix` | `v0.50.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/sys/LICENSE |
+| `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/crypto/LICENSE |
+| `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/net/LICENSE |
+| `golang.org/x/sys/unix` | `v0.51.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/sys/LICENSE |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | Engine/go/vendor/golang.zx2c4.com/wireguard/LICENSE |
 
 ### Licence texts
 
 #### golang.org/x/crypto
 
-- Version: `v0.58.0`
+- Version: `v0.61.0`
 - Licence: BSD-3-Clause
 - Source: `Engine/go/vendor/golang.org/x/crypto/LICENSE`
 
@@ -1104,7 +1104,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #### golang.org/x/net
 
-- Version: `v0.62.0`
+- Version: `v0.65.0`
 - Licence: BSD-3-Clause
 - Source: `Engine/go/vendor/golang.org/x/net/LICENSE`
 
@@ -1140,7 +1140,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #### golang.org/x/sys/unix
 
-- Version: `v0.50.0`
+- Version: `v0.51.0`
 - Licence: BSD-3-Clause
 - Source: `Engine/go/vendor/golang.org/x/sys/LICENSE`
 
@@ -1243,9 +1243,9 @@ Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a d
 |---|---|---|---|
 | `github.com/google/btree` | `v1.1.3` | Apache-2.0 | https://github.com/google/btree/blob/v1.1.3/LICENSE |
 | `github.com/skip2/go-qrcode` | `v0.0.0-20200617195104-da1b6568686e` | MIT | https://github.com/skip2/go-qrcode/blob/da1b6568686e/LICENSE |
-| `golang.org/x/crypto` | `v0.58.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.58.0:LICENSE |
-| `golang.org/x/net` | `v0.61.0` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/v0.61.0:LICENSE |
-| `golang.org/x/sys` | `v0.49.0` | BSD-3-Clause | https://cs.opensource.google/go/x/sys/+/v0.49.0:LICENSE |
+| `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.61.0:LICENSE |
+| `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE |
+| `golang.org/x/sys` | `v0.51.0` | BSD-3-Clause | https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE |
 | `golang.org/x/time/rate` | `v0.7.0` | BSD-3-Clause | https://cs.opensource.google/go/x/time/+/v0.7.0:LICENSE |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | https://git.zx2c4.com/wireguard-go/tree/LICENSE?id=b3bc704ef0ee |
 | `gvisor.dev/gvisor/pkg` | `v0.0.0-20250503011706-39ed1f5ac29c` | Apache-2.0 | https://github.com/gvisor/gvisor/blob/39ed1f5ac29c/LICENSE |
