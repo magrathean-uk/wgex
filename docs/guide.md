@@ -65,7 +65,7 @@ By default WGEX is a menu bar app. It has **no Dock icon**. Look for its icon at
 - Opening WGEX again from the Applications folder also opens the window.
 - To get a Dock icon, open the window, choose **General** in the sidebar and turn on **Show WGEX in the Dock**. It is off by default.
 
-Closing the window does not stop the tunnel. **Quit WGEX** does not stop it either. The menu item reads **Quit WGEX (Tunnel Stays Up)** while a tunnel is active.
+Closing the window does not stop the tunnel. **Quit WGEX** does not stop it either. The menu item reads **Quit WGEX (Tunnel Stays Up)** while a tunnel is active. Quit also works while a sheet such as setup is open; if you are editing a tunnel, WGEX asks before it drops your changes.
 
 ### The menu bar menu
 
@@ -79,7 +79,7 @@ The menu is plain text. It shows:
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**.
 
-The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, it offers **Open WGEX…**.
+The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, or WGEX cannot use what it reports, the menu says why and offers **Open WGEX…**.
 
 ### The window
 
@@ -199,6 +199,8 @@ Errors stop you from importing. WGEX says "Import unavailable until errors are f
 
 On the Mac, choose **Edit…** on the tunnel's page. On iPhone and iPad, choose **Edit**. You see a form: the name, the private key (dots until you click it), addresses and DNS, then each server. To add another server, choose **Set up a new link** or **Use an existing server** on the Mac, or **Add peer** on iPhone and iPad. **Edit as Text** shows the raw configuration, and **Edit as Form** swaps back. Both views edit the same tunnel. On iPhone and iPad the text hides keys until you choose **Show Keys**.
 
+On the Mac, **Paste Key** beside the private key and beside each preshared key puts the key on the clipboard there. Use it for a key your provider gave you.
+
 **Generate Key Pair** changes this device's public key. Update the server before you activate the tunnel.
 
 ## Moving from the official WireGuard app
@@ -247,7 +249,7 @@ If another VPN takes over later, WGEX says **Another VPN took over**. Choose **T
 
 ### Mac
 
-Choose **Activate** on the tunnel's page, or choose the tunnel in the menu bar menu. **Deactivate** stops it. While a tunnel starts, **Cancel** stops the attempt. While WGEX is the front app, the **Tunnel** menu has one command for the selected tunnel, such as **Activate “name”**.
+Choose **Activate** on the tunnel's page, or choose the tunnel in the menu bar menu. **Deactivate** stops it. While a tunnel starts, **Cancel** stops the attempt. While WGEX is the front app, the **Tunnel** menu has one command for the running tunnel, or for the selected one while none runs, such as **Activate “name”**.
 
 ### iPhone and iPad
 
@@ -316,7 +318,7 @@ Where to change it:
 
   WGEX saves the change at once, also while the tunnel is connected, so a start from Settings, Control Centre, connect on demand or after a restart of the phone uses it. A tunnel that is already connected keeps the setting it started with: its page says **On after the tunnel restarts**, with **Restart now**, until it restarts. That note survives closing WGEX.
 
-On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Paused**, **Off**, **On after you reconnect**, **Off after you reconnect** or **Unavailable**. The **Local network** row reads **Allowed** or **Not allowed**.
+On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Paused**, **Off**, **On after you reconnect**, **Off after you reconnect** or **Unavailable**. The **Local network** row reads **Allowed** or **Not allowed**. It reads **Not allowed** with Lockdown on too, whatever the tunnel's own kill switch says.
 
 ### The sign-in window (Mac)
 
@@ -387,7 +389,7 @@ Connect on demand starts and stops a tunnel by network, without you.
 
 The tunnel's page has a **Connect on demand** row that shows the rule, and **Connect automatically** with **Never**, **When I log in** or **At start-up**. "At start-up" connects before anyone logs in. It needs secure install and the Mac must be unlocked before the encrypted startup disk is available.
 
-The **Tunnel** menu's one command can also read **Enable on-demand for “name”** or **Disable on-demand for “name”**. **Disable on-demand and deactivate “name”** stops the tunnel and keeps the rule from starting it again. A plain **Deactivate** does not change the rule.
+The **Tunnel** menu's one command can also read **Enable on-demand for “name”** or **Disable on-demand for “name”**. **Disable on-demand and deactivate “name”** stops the tunnel and keeps the rule from starting it again. A plain **Deactivate** does not change the rule. Starting such a tunnel by hand, with **Activate** or from the menu bar menu, turns its rule off until you enable it again.
 
 **iPhone and iPad.** Edit the tunnel and use **On-demand activation**. Turn on **Cellular**, **Wi-Fi** or both. For Wi-Fi, choose **Any SSID**, **Only these SSIDs** or **Except these SSIDs**.
 
@@ -407,7 +409,7 @@ Hook lines are `PreUp`, `PostUp`, `PreDown` and `PostDown`. They are commands. A
 
 What a hook prints is kept in the tunnel's log on the **Log** page, so do not let a hook print a password. **Export Diagnostics…** leaves this output out and keeps only the lines that say a hook started, finished or failed. **Save Log…** saves what the page shows.
 
-Choose **Keep hooks off** to cancel a request, or **Turn hooks off** to withdraw it later. Only choose **Run anyway** for text you have read and trust.
+Choose **Keep hooks off** to cancel a request, or **Turn hooks off** to withdraw it later. Both take effect when you save the tunnel; until then an approval stays in force. Only choose **Run anyway** for text you have read and trust.
 
 ## Export, QR codes and sharing
 

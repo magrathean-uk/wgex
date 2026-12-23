@@ -225,50 +225,5 @@
             #expect(await harness.transport.controlRequests.isEmpty)
             await harness.client.disconnect()
         }
-
-        // MARK: A menu row
-
-        @Test
-        func `a menu row arms a profile with a rule and never starts it`() async {
-            let other = TunnelProfile(name: "Other")
-            let harness = await makeHarness(.disarmed)
-            harness.model.profiles = [other, harness.profile]
-            harness.model.selectedProfileID = other.id
-            await harness.model.chooseFromMenu(harness.profile)
-            #expect(harness.model.selectedProfileID == harness.profile.id)
-            #expect(await harness.transport.controlRequests == [.armOnDemand(profileID: harness.profile.id, hasSecrets: false)])
-            await harness.client.disconnect()
-        }
-
-        @Test
-        func `a menu row of an armed profile selects it and leaves it armed`() async {
-            let other = TunnelProfile(name: "Other")
-            let harness = await makeHarness(.armedIdle)
-            harness.model.profiles = [other, harness.profile]
-            harness.model.selectedProfileID = other.id
-            await harness.model.chooseFromMenu(harness.profile)
-            #expect(harness.model.selectedProfileID == harness.profile.id)
-            #expect(await harness.transport.controlRequests.isEmpty)
-            await harness.client.disconnect()
-        }
-
-        @Test
-        func `a menu row of a profile without a rule switches to it as before`() async {
-            let backend = FakeTunnelBackend()
-            let plain = TunnelProfile(name: "Plain")
-            let model = MacShellModel(
-                dependencies: .init(backend: backend, service: FakeServiceController(initial: .enabled), simulated: false),
-                profiles: [plain],
-            )
-            model.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
-            model.receiveConnection(.connected(daemonBuild: 10))
-            var idle = TunnelStatus.idle
-            idle.measuredAt = Date()
-            idle.measuredAtContinuous = XPCClock.continuousSeconds
-            model.receive(idle, at: Date())
-            await model.chooseFromMenu(plain)
-            #expect(backend.calls.contains(.install(plain.id)))
-            #expect(backend.calls.contains(.start(plain.id, transport: nil)))
-        }
     }
 #endif

@@ -49,7 +49,9 @@
             }
             return switch designPresentation.action {
             case .disconnect, .cancel, .checkAgain: !hostGuarded
-            default: canConnect
+            case .endCaptiveWindow: !hostGuarded && !busy
+            // The command's own tunnel decides, not the window's selection.
+            case .connect, .reconnect: !hostGuarded && !busy && activeProfile.map(canActivate) == true
             }
         }
 

@@ -56,6 +56,24 @@ private struct HookReviewTests {
         #expect(saved.hooks.count == 2 && saved.interface.dns.map(\.stringRepresentation).contains("10.77.0.1"))
     }
 
+    @Test func `turning hooks off or asking to run them is a change until a save carries it out`() throws {
+        let source = try parsed()
+        let model = try ProfileEditorModel(profile: source.profile, secrets: source.secrets, allowsIncomplete: true)
+        #expect(!model.isDirty)
+        model.hooksRevokeRequested = true
+        #expect(model.isDirty, "Cancel must ask: the approval is still in force")
+        #expect(!model.requestDiscard())
+        model.markSaved()
+        #expect(!model.isDirty && !model.hooksRevokeRequested)
+        model.hookChoice = .runAnyway
+        #expect(model.isDirty)
+        model.hookChoice = .off
+        #expect(!model.isDirty)
+        model.hookChoice = .runAnyway
+        model.markSaved()
+        #expect(!model.isDirty && model.hookChoice == .off)
+    }
+
     @Test func `with several servers Convert gives the route to none of them, in the review and in the editor`() throws {
         let line = "ip route add 10.99.0.0/16 dev %i"
         let text = try String(decoding: EditorFixtures.bytes("multi-peer-split"), as: UTF8.self)

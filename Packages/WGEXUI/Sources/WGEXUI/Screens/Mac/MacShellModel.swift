@@ -54,6 +54,8 @@
         public internal(set) var busy = false
         /// The control command awaiting the daemon's acknowledgement, if any (DEC-008 serialises them).
         public internal(set) var pendingAction: MacPendingAction?
+        /// Which command set `pendingAction` last (`beginPending`): only that one clears it.
+        @ObservationIgnored package var pendingToken = 0
         package var connectionRequestInFlight = false
         /// Read-only for the app target, which is outside this package.
         public var isConnectionRequestInFlight: Bool { connectionRequestInFlight }
@@ -218,8 +220,8 @@
         /// The trial the last report shows has been asked about; one armed since is the service's refusal (M04-T37).
         private func disconnectActiveProfile() async {
             requestedProfileID = nil
-            pendingAction = .disconnecting
-            defer { pendingAction = nil }
+            let pending = beginPending(.disconnecting)
+            defer { endPending(pending) }
             do {
                 _ = try await stopAskingAboutTrial(applies: false, guarded: daemonHooks.stopCurrentUnlessTrial) {
                     try await self.stopActiveProfile()
@@ -251,12 +253,13 @@
             }
         }
 
-        private func startSelectedProfile(fromMenu: Bool = false) async {
+        /// Starts the tunnel it is given, never the window's selection, which may change while the start waits.
+        private func start(_ profile: TunnelProfile) async {
             // DEC-088: an incomplete tunnel is never sent to the daemon; the menu and window say why instead.
-            guard !busy, let profile = selectedProfile, admitsActivation(profile), fromMenu || canConnect else { return }
+            guard !hostGuarded, !busy, admitsActivation(profile) else { return }
             connectionRequestInFlight = true
-            pendingAction = .connecting(profile.id)
-            defer { connectionRequestInFlight = false; pendingAction = nil }
+            let pending = beginPending(.connecting(profile.id))
+            defer { connectionRequestInFlight = false; endPending(pending) }
             await perform {
                 self.requestedProfileID = profile.id
                 // The callers asked about the trial the last report shows; one armed since is the service's refusal (M04-T37).
@@ -373,11 +376,20 @@
                 await disconnectActiveProfile()
                 return
             }
+            await run(windowPrimaryControl, on: selectedProfile)
+        }
+
+        /// Runs a primary control on the tunnel it was resolved for. The window's selection may change while it runs, so it is
+        /// neither read nor written here.
+        private func run(_ control: MacPrimaryControl, on profile: TunnelProfile?) async {
             // A profile with an on-demand rule arms and disarms (ADR-030 section 6 rule 1) instead of starting by hand.
-            if await performOnDemandControl(windowPrimaryControl) {
+            guard case let .action(action) = control else {
+                if let profile {
+                    await setOnDemand(control == .enableOnDemand, for: profile)
+                }
                 return
             }
-            switch detailPresentation.action {
+            switch action {
             case .disconnect, .cancel:
                 // No status read first (REV-M04-T34b): the service refuses the stop while a trial is armed (M04-T37), so a
                 // tunnel that is not in a trial can always be stopped.
@@ -385,16 +397,17 @@
                 await disconnectActiveProfile()
             case .checkAgain: await checkStatusAgain()
             case .endCaptiveWindow: await closeCaptiveWindow()
-            case .connect, .reconnect: await connectSelectedProfile()
+            case .connect, .reconnect: await connect(profile)
             }
         }
 
-        private func connectSelectedProfile() async {
+        private func connect(_ profile: TunnelProfile?) async {
+            guard let profile else { return }
             // Starting another tunnel stops the active one first, which ends a trial.
-            if let active = activeProfileID, active != selectedProfileID {
+            if let active = activeProfileID, active != profile.id {
                 guard await admitsReportedTrial() else { return }
             }
-            await startSelectedProfile()
+            await start(profile)
         }
 
         /// M04-T34 (rc9 sitting): one activation of the menu row ended an armed trial and the network went back to the state
@@ -434,7 +447,7 @@
                 await disconnectActiveProfile()
             } else {
                 selectByAction(profile.id)
-                await startSelectedProfile(fromMenu: true)
+                await start(profile)
             }
         }
 
@@ -443,16 +456,11 @@
         func toggleActiveConnection() async {
             let command = tunnelMenuCommand
             guard command.enabled else { return }
-            if command.operation == .cancelActivation {
-                await cancelOperation()
-                return
+            switch command.operation {
+            case .cancelActivation: await cancelOperation()
+            case let .control(control): await run(control, on: connectionCommandTarget)
+            case .none: break
             }
-            let selection = selectedProfileID
-            if let activeProfileID {
-                selectedProfileID = activeProfileID
-            }
-            await toggleConnection()
-            selectedProfileID = selection
         }
 
         func sampleStatistics() async {
@@ -552,10 +560,10 @@
 
         /// Connects the explicitly configured login profile after service registration has been confirmed.
         func connectAtLogin() async {
-            guard !hostGuarded, !busy, serviceState == .enabled, daemonRunning, activeProfileID == nil,
+            guard !hostGuarded, !busy, pendingAction == nil, serviceState == .enabled, daemonRunning, activeProfileID == nil,
                   let profile = profiles.first(where: { $0.macOptions.autoConnectAtLogin && canActivate($0) }) else { return }
             selectByAction(profile.id)
-            await startSelectedProfile()
+            await start(profile)
         }
 
         /// Presentation-only session origin, observed by the single UI coordinator.

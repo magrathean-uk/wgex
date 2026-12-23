@@ -13,9 +13,10 @@
         case disarming(UUID)
     }
 
-    /// What the primary control (window orb and button, toolbar button, menu bar button) does for one profile. For a profile with
-    /// an on-demand rule it arms and disarms (ADR-030 section 6 rule 1: the official "Enable On-Demand", "Disable On-Demand" and
-    /// "Disable On-Demand and Deactivate"); any other profile keeps the presentation's own action.
+    /// What the primary control (the Tunnel menu's command) does for one profile. The tunnel page's button and a tunnel's row in
+    /// the menu bar menu do not use it: they activate and deactivate by hand (``MacTunnelEffect``). For a profile with an on-demand
+    /// rule it arms and disarms (ADR-030 section 6 rule 1: the official "Enable On-Demand", "Disable On-Demand" and "Disable
+    /// On-Demand and Deactivate"); any other profile keeps the presentation's own action.
     public enum MacPrimaryControl: Sendable, Equatable {
         case action(ProtectionAction)
         case enableOnDemand
@@ -168,25 +169,18 @@
             primaryControl(for: activeProfile, action: designPresentation.action)
         }
 
-        /// Sends the arm or disarm a primary control stands for. False when the control is an ordinary connection action.
-        internal func performOnDemandControl(_ control: MacPrimaryControl) async -> Bool {
-            guard control.armsOrDisarms else { return false }
-            if let profile = selectedProfile {
-                await setOnDemand(control == .enableOnDemand, for: profile)
-            }
-            return true
+        /// Names a command as the one in flight. The returned token ends it in `endPending`.
+        internal func beginPending(_ action: MacPendingAction) -> Int {
+            pendingToken += 1
+            pendingAction = action
+            return pendingToken
         }
 
-        /// A click on a profile row in the menu bar: select it and switch to it. A profile with a rule is armed instead of
-        /// started, and one that is already armed stays armed (the on-demand toggle disarms it); nothing here starts it by hand.
-        func chooseFromMenu(_ profile: TunnelProfile) async {
-            selectByAction(profile.id)
-            guard profile.id != activeProfileID else { return }
-            switch primaryControl(for: profile, action: detailPresentation.action) {
-            case .enableOnDemand: await setOnDemand(true, for: profile)
-            case .disableOnDemand, .disableOnDemandAndDeactivate: break
-            case .action: await toggleConnection()
-            }
+        /// The command is over: clears what the app says is in flight, unless a later command has taken over. A cancelled start
+        /// ends before the stop that cancelled it, and that stop may end after another start has begun.
+        internal func endPending(_ token: Int) {
+            guard token == pendingToken else { return }
+            pendingAction = nil
         }
 
         /// The toggle can arm only a profile that has a rule; a profile whose rule was turned off while its tunnel stayed up can
@@ -210,8 +204,8 @@
             if !armed, activeProfileID == profile.id {
                 guard await admitsReportedTrial(), canChangeOnDemand else { return }
             }
-            pendingAction = armed ? .arming(profile.id) : .disarming(profile.id)
-            defer { pendingAction = nil }
+            let pending = beginPending(armed ? .arming(profile.id) : .disarming(profile.id))
+            defer { endPending(pending) }
             await perform {
                 if armed {
                     try await self.backend.install(profile)

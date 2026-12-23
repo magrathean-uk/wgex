@@ -205,8 +205,8 @@
             busy = true
             operationMessage = nil
             requestedProfileID = nil
-            pendingAction = .disconnecting
-            defer { pendingAction = nil; busy = false }
+            let pending = beginPending(.disconnecting)
+            defer { endPending(pending); busy = false }
             do {
                 if isOnDemandArmed(profile.id) {
                     let guarded = daemonHooks.disarmOnDemandUnlessTrial.map { disarm in { try await disarm(profile.id) } }

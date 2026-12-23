@@ -185,7 +185,7 @@
                 rows.append(Row(id: "reason", title: notice.line))
                 action("stateAction", notice.button, notice.action == .openApproval ? .openLoginItems : .openServicePage)
             } else if unknown {
-                rows.append(Row(id: "reason", title: MacStrings.menuServiceUnavailable))
+                rows.append(Row(id: "reason", title: model.serviceObstacle.title))
                 action("stateAction", MacStrings.menuOpenWGEX, .open)
             } else if model.signInOffered {
                 rows.append(Row(id: "reason", title: verdict == .blocked ? MacStrings.menuBlocked : MacStrings.menuSignInMayHelp))

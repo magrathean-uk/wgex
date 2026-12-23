@@ -105,7 +105,11 @@ public nonisolated extension MacStrings {
     static let textChangesDiscarded = "Your text changes could not be applied and were discarded."
     /// Tooltip and accessibility hint of a revealed key.
     static let keyRowHelp = "Click to hide. Paste a key to replace it."
-    /// A paste into a revealed key row that is not a WireGuard key; nothing changed.
+    /// Tooltip and accessibility hint of a hidden key.
+    static let hiddenKeyRowHelp = "Click to show. Paste Key puts the key on the clipboard here."
+    /// Button beside a key that takes the key on the clipboard.
+    static let pasteKey = "Paste Key"
+    /// A paste into a key row that is not a WireGuard key; nothing changed.
     static let clipboardHoldsNoKey = "The clipboard does not hold a WireGuard key."
     /// Second line of the delete alert.
     static let deleteCannotBeUndone = "This cannot be undone."
@@ -115,6 +119,11 @@ public nonisolated extension MacStrings {
     static let addAConfigurationMadeForThisMac = "Add a WireGuard configuration made for this Mac."
     /// Small line under the empty window's buttons.
     static let orDropAConfFileHere = "or drop a .conf file here"
+
+    /// Accessibility label of the Paste Key button beside one key.
+    static func pasteKeyLabel(_ title: String) -> String {
+        "\(pasteKey), \(title)"
+    }
 
     /// Edit sheet title for a saved tunnel.
     static func editTunnelTitle(_ name: String) -> String {

@@ -14,6 +14,8 @@
         public private(set) var startedAt: Date?
         /// Expected statistics cadence; longer gaps have no measured delta.
         public static let samplingInterval: TimeInterval = 2
+        /// How far a new sample may be ahead of the display clock: its one-second tick and some delay in firing it.
+        package static let displayLead: TimeInterval = 1.5
         public init() {}
 
         /// A rate belongs to one pair of measured samples, never the service's placeholder rate.

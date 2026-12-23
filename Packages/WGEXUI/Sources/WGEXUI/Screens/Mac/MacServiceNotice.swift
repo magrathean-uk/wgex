@@ -47,10 +47,45 @@
         }
     }
 
+    /// Why nothing can be activated while the status reads Unknown: the one cause the tunnel page and the menu both name. The
+    /// Background Service page has the button that resolves it.
+    public enum MacServiceObstacle: Equatable, Sendable {
+        case notAnswering
+        /// The service answers, but what it reports cannot be verified, and WGEX has no cause to name.
+        case unverified
+        /// A cause WGEX can name: the versions do not fit, or the check of where and how the app is installed failed.
+        case needsAttention(title: String, detail: String)
+
+        /// One short line, for the menu.
+        public var title: String {
+            switch self {
+            case .notAnswering: MacStrings.menuServiceUnavailable
+            case .unverified: PhaseStrings.serviceAnswersUnverified
+            case let .needsAttention(title, _): title
+            }
+        }
+    }
+
     public extension MacShellModel {
         /// The service notice for the current state, or nil when the service needs nothing from the user.
         var serviceNotice: MacServiceNotice? {
             MacServiceNotice(state: serviceState, hostGuarded: hostGuarded, updateAvailable: updateAvailable, install: secureInstall)
+        }
+
+        /// What is in the way while the status reads Unknown and no `serviceNotice` says so already.
+        var serviceObstacle: MacServiceObstacle {
+            // Answering with unverified information is not the same as no answer (#30).
+            guard status.serviceResponding, !presentation.isStale else {
+                if appTooOld {
+                    return .needsAttention(
+                        title: MacStrings.appTooOldTitle, detail: MacStrings.appTooOldConsequence + " " + MacStrings.appTooOldAction,
+                    )
+                }
+                return downgradeDetected
+                    ? .needsAttention(title: MacStrings.downgradeDetected, detail: UserStrings.downgradeDetected) : .notAnswering
+            }
+            guard case .needsAttention = secureInstall else { return .unverified }
+            return .needsAttention(title: secureInstall.title, detail: secureInstall.detail)
         }
 
         /// Notices approval without a relaunch: while the service is not enabled the registration is read again every

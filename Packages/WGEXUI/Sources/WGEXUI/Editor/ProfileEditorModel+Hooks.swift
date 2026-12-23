@@ -3,6 +3,11 @@ import Foundation
 import WGEXCore
 
 public extension ProfileEditorModel {
+    /// Turn hooks off or Run anyway was chosen. The service is told only by a save, so this is a change that Cancel would lose.
+    var hookRequestPending: Bool {
+        hooksRevokeRequested || hookChoice != .off
+    }
+
     /// "Convert": applies the convertible hook lines to the DNS, search domain and AllowedIPs fields and drops those lines
     /// from the draft, as the import review does. Other lines are kept and stay off; `hookConversionNotes` says why a
     /// route stayed. The change is an ordinary edit: Save stores it, Cancel drops it.

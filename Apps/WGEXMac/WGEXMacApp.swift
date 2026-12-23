@@ -66,7 +66,7 @@ public struct WGEXMacApp: App {
             }
             CommandGroup(replacing: .appTermination) {
                 Button(MacStrings.quitCommandTitle(tunnelUp: model.shell.activeProfileID != nil)) {
-                    model.shell.quit { NSApplication.shared.terminate(nil) }
+                    model.quit()
                 }
                 .keyboardShortcut("q").help(MacStrings.quittingDoesNotDisconnectTheTunnel)
                 .wgexControl(.main, "quitCommand", label: MacStrings.quitWGEX)

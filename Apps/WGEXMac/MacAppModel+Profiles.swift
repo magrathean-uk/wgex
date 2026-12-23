@@ -46,7 +46,11 @@
         }
 
         func closeEditor() {
+            let quits = editor?.quitsAfterDiscard == true
             editor = nil
+            if quits {
+                quit()
+            }
         }
 
         func closeExport() {

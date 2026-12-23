@@ -364,4 +364,131 @@
             #expect(performed.isEmpty)
         }
     }
+
+    /// A command keeps to its own tunnel and its own pending state, whatever the person does while it runs.
+    private extension MacCommandTargetTests {
+        /// Suspends a command until it is let go, as a daemon that is still working on it does.
+        private final class Held {
+            private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+
+            func hold() async {
+                await withCheckedContinuation { waiting.append($0) }
+            }
+
+            func release() {
+                let held = waiting
+                waiting = []
+                held.forEach { $0.resume() }
+            }
+        }
+
+        /// Its starts wait on `starts`; everything else is acknowledged at once.
+        private final class HeldStartBackend: TunnelBackend {
+            private let starts: Held
+            private let fake = FakeTunnelBackend()
+
+            init(_ starts: Held) {
+                self.starts = starts
+            }
+
+            var capabilities: BackendCapabilities {
+                fake.capabilities
+            }
+
+            func install(_ profile: TunnelProfile) async throws(TunnelError) {
+                try await fake.install(profile)
+            }
+
+            func remove(_ id: UUID, purgeSecrets: Bool) async throws(TunnelError) {
+                try await fake.remove(id, purgeSecrets: purgeSecrets)
+            }
+
+            func start(_: UUID, transport _: TransportID?) async throws(TunnelError) {
+                await starts.hold()
+            }
+
+            func stop(_ id: UUID) async throws(TunnelError) {
+                try await fake.stop(id)
+            }
+
+            func statistics() async throws(TunnelError) -> TunnelStatistics {
+                try await fake.statistics()
+            }
+
+            func statusUpdates() -> AsyncStream<TunnelStatus> {
+                fake.statusUpdates()
+            }
+        }
+
+        private func until(_ condition: () -> Bool) async -> Bool {
+            for _ in 0 ..< 5000 where !condition() {
+                await Task.yield()
+            }
+            return condition()
+        }
+
+        @Test func `the Tunnel command neither moves the window nor undoes a selection made while it runs`() async throws {
+            let rig = try rig(.upNotArmed)
+            let other = try complete("Charlie")
+            rig.model.profiles.append(other)
+            let stop = Held()
+            rig.model.daemonHooks.stopCurrent = { await stop.hold() }
+            let running = Task { await rig.model.toggleActiveConnection() }
+            #expect(await until { !stop.waiting.isEmpty })
+            #expect(rig.model.selectedProfileID == rig.b.id, "the window stays on Bravo while Alpha stops")
+            rig.model.windowSelection = .tunnel(other.id)
+            stop.release()
+            await running.value
+            #expect(rig.model.selectedProfileID == other.id)
+        }
+
+        @Test func `a cancelled start and its stop never clear the state of a later start`() async throws {
+            let rig = try rig(.ruleIdle, aHasRule: false)
+            let stop = Held()
+            let starts = Held()
+            let model = MacShellModel(
+                dependencies: .init(
+                    backend: HeldStartBackend(starts), service: FakeServiceController(initial: .enabled), simulated: false,
+                ),
+                profiles: [rig.a, rig.b],
+            )
+            model.daemonHooks.continuousNow = { XPCClock.continuousSeconds }
+            model.daemonHooks.stopCurrent = { await stop.hold() }
+            model.receiveConnection(.connected(daemonBuild: 10))
+            model.receive(rig.model.status, at: Date())
+            let first = Task { await model.toggleConnection() }
+            #expect(await until { !starts.waiting.isEmpty })
+            let cancel = Task { await model.cancelOperation() }
+            #expect(await until { !stop.waiting.isEmpty })
+            // The service ends the superseded start before it performs the stop.
+            starts.release()
+            await first.value
+            #expect(model.pendingAction == .disconnecting, "the stop is still running")
+            model.selectedProfileID = rig.b.id
+            let second = Task { await model.toggleConnection() }
+            #expect(await until { !starts.waiting.isEmpty })
+            stop.release()
+            await cancel.value
+            #expect(model.pendingAction == .connecting(rig.b.id))
+            #expect(model.canCancelOperation)
+            starts.release()
+            await second.value
+            #expect(model.pendingAction == nil)
+        }
+
+        @Test func `a running tunnel that is not in the list is never called by the selected tunnel's name`() async throws {
+            let rig = try rig(.upNotArmed)
+            rig.model.profiles = [rig.b]
+            #expect(rig.model.activeProfileID == rig.a.id && rig.model.selectedProfileID == rig.b.id)
+            #expect(rig.model.activeProfile == nil)
+            let command = rig.model.tunnelMenuCommand
+            #expect(command.target == nil)
+            #expect(command.title == ProtectionAction.disconnect.title)
+            #expect(command.help == nil)
+            #expect(command.enabled)
+            #expect(rig.model.detailPresentation.accessibilityLabel.contains(MacStrings.activeTunnel))
+            await rig.model.toggleActiveConnection()
+            #expect(rig.log.stops == 1)
+        }
+    }
 #endif

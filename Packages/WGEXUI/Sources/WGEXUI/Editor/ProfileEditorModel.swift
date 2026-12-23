@@ -104,7 +104,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
+        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
@@ -115,6 +115,10 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// True when the daemon could not say whether hooks are approved (the read failed).
     public var hookConsentUnknown = false
     public var hooksRevokeRequested = false
+    /// The Edit as Text view holds text the draft does not have yet; set by the sheet, so that Quit asks about it too.
+    @ObservationIgnored public var hasUnsavedText = false
+    /// Quit asked about the unsaved changes: once they are discarded the app goes on quitting.
+    @ObservationIgnored public var quitsAfterDiscard = false
     /// Why the last Convert left a line that adds a route; shown with the other warnings.
     package var hookConversionNotes: [ConfigDiagnostic] = [] {
         didSet { validationRevision += 1 }
@@ -144,6 +148,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public func markSaved() {
         initialDraft = draft; initialPrivateKey = privateKey; initialPresharedKeys = presharedKeys
         baselineRevision = secretRevision
+        hookChoice = .off; hooksRevokeRequested = false
     }
 
     /// Marks the draft saved only after the owner's asynchronous transaction succeeds. The callback must finish the whole

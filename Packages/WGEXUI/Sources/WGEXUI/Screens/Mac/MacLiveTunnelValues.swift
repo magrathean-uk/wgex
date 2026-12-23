@@ -26,17 +26,18 @@
         }
 
         /// The latest statistics sample of the running generation, if it is fresh enough to describe as live
-        /// (2.5 sampling intervals); never an older generation's counters.
+        /// (2.5 sampling intervals); never an older generation's counters. `now` moves once a second, and the engine stamps a
+        /// sample when it is read, so a new sample is up to one display tick ahead of it and is as live as one behind it.
         var liveSample: TunnelStatistics? {
             guard let sample = statistics, sample.generation == status.phase.generation?.rawValue,
-                  sample.sampledAt <= now,
+                  sample.sampledAt.timeIntervalSince(now) <= MacSessionTraffic.displayLead,
                   now.timeIntervalSince(sample.sampledAt) <= MacSessionTraffic.samplingInterval * 2.5 else { return nil }
             return sample
         }
 
         /// The measured rates between the last two samples of `sample`'s generation (SPEC E3), never the service's 0.
         func liveRates(_ sample: TunnelStatistics?) -> MacSessionTraffic.Rates? {
-            sample.flatMap { traffic.rates(at: now, generation: $0.generation) }
+            sample.flatMap { traffic.rates(at: max(now, $0.sampledAt), generation: $0.generation) }
         }
     }
 

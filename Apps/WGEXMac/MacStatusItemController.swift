@@ -79,7 +79,9 @@
             case .about:
                 model.requestWindow(.about)
                 activate()
-            case .quit: model.shell.quit { NSApplication.shared.terminate(nil) }
+            case .quit:
+                // An editor with unsaved changes asks in its own sheet: bring it forward.
+                if !model.quit() { activate() }
             case .openLoginItems, .openServicePage, .updateService, .checkForUpdates, .reportProblem, .exportDiagnostics:
                 performApp(command)
             case .endSignIn: Task { await model.shell.closeCaptiveWindow() }

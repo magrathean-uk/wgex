@@ -73,6 +73,45 @@
             }
         }
 
+        /// Unknown has one cause in both places. The tunnel page's row leads to the Background Service page, which resolves it.
+        @Test func `the page and the menu name the same cause when nothing can be activated`() {
+            let model = shell(FakeServiceController(initial: .enabled), profiles: [TunnelProfile(name: "Home")])
+            model.receiveService(.enabled)
+            func page() -> MacTunnelPagePresentation.Status {
+                MacTunnelPagePresentation(model: model, profile: model.profiles[0]).status
+            }
+            func reason() -> String? {
+                MacMenuPresentation(model: model).rows.first { $0.id == "reason" }?.title
+            }
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var answering = TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: [])
+            answering.serviceResponding = true
+            answering.measuredAt = now
+            model.receive(answering, at: now)
+            #expect(page().extra == .serviceUnverified)
+            #expect(reason() == PhaseStrings.serviceAnswersUnverified)
+            // The app is not where, or not installed as, it must be: the notice above the page has the line and the button.
+            for issue in [SecureInstallIssue.notInApplications, .bundleWritable, .serviceNotVerified, .serviceOutdated] {
+                model.secureInstall = .needsAttention(issue)
+                #expect(page().extra == nil)
+                #expect(model.serviceNotice?.action == .openServicePage)
+                #expect(!page().buttonEnabled)
+                #expect(reason() == MacStrings.secureInstallNeedsAttention)
+            }
+            // The service refused this app for its version.
+            model.receiveConnection(.disconnected(lastError: "appTooOld"))
+            #expect(page().extra == .serviceNeedsAttention(MacStrings.appTooOldConsequence + " " + MacStrings.appTooOldAction))
+            #expect(reason() == MacStrings.appTooOldTitle)
+            model.receiveConnection(.connected(daemonBuild: 10))
+            model.receiveConnection(.disconnected(lastError: nil))
+            #expect(page().extra == .serviceNotAnswering)
+            #expect(reason() == MacStrings.menuServiceUnavailable)
+            // Not approved: the notice above the page has the line and the button, so the page does not add a second row.
+            model.receiveService(.requiresApproval)
+            #expect(page().extra == nil)
+            #expect(reason() == MacStrings.serviceNotApproved)
+        }
+
         @Test func `an enabled service, or the host guard, shows no notice`() {
             let enabled = shell(FakeServiceController(initial: .enabled))
             enabled.receiveService(.enabled)
@@ -166,6 +205,51 @@
                 }
                 let ids = MacMenuPresentation(model: model).rows.map(\.id)
                 #expect(Set(ids).count == ids.count)
+            }
+        }
+
+        @Test func `Quit goes ahead under a sheet, waits for a save and asks before it drops an edit`() throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root, applyDockPolicy: { _ in })
+            var ended: [Bool] = []
+            // Setup is a sheet on the window; it no longer holds the app.
+            app.shell.showsOnboarding = true
+            var quits = app.quit { ended.append($0) }
+            #expect(quits && ended == [false])
+            app.shell.showsOnboarding = false
+            // An untouched editor has nothing to lose.
+            app.openNewProfile()
+            quits = app.quit { ended.append($0) }
+            #expect(quits && ended == [false, false])
+            // One with an edit, or with text the form does not have yet, asks in its own sheet instead.
+            let editor = try #require(app.editor)
+            editor.hasUnsavedText = true
+            quits = app.quit { ended.append($0) }
+            #expect(!quits)
+            #expect(editor.showsDiscardConfirmation && editor.quitsAfterDiscard)
+            editor.showsDiscardConfirmation = false
+            editor.quitsAfterDiscard = false
+            editor.hasUnsavedText = false
+            editor.draft.name = "Typed but not saved"
+            quits = app.quit { ended.append($0) }
+            #expect(!quits && editor.showsDiscardConfirmation)
+            #expect(ended.count == 2 && app.editor === editor)
+            editor.quitsAfterDiscard = false
+            app.closeEditor()
+            // A save that is writing is told apart, so that it can finish.
+            app.importSaving = true
+            quits = app.quit { ended.append($0) }
+            #expect(quits && ended == [false, false, true])
+        }
+
+        @Test func `both Quit commands go through the one path that ends sheets`() throws {
+            let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            for file in ["WGEXMacApp.swift", "MacStatusItemController.swift"] {
+                let source = try String(contentsOf: root.appending(path: "Apps/WGEXMac/\(file)"), encoding: .utf8)
+                #expect(source.contains("model.quit()"), "\(file)")
+                #expect(!source.contains("terminate(nil)"), "\(file)")
             }
         }
 

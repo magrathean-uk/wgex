@@ -115,18 +115,33 @@
         @discardableResult
         internal static func terminateAfterSheets(
             sheetsOpen: @escaping @MainActor () -> Bool = { NSApplication.shared.windows.contains { $0.attachedSheet != nil } },
-            endSheets: @escaping @MainActor () -> Void = {
-                for window in NSApplication.shared.windows {
-                    if let sheet = window.attachedSheet {
-                        window.endSheet(sheet)
-                    }
-                }
-            },
+            endSheets: @escaping @MainActor () -> Void = endAttachedSheets,
             schedule: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = onMainRunLoop,
             terminate: @escaping @MainActor () -> Void = { NSApplication.shared.terminate(nil) },
+            attempts: Int = 40,
         ) -> Task<Void, Never> {
             Task { @MainActor in
-                await quitAfterSheets(sheetsOpen: sheetsOpen, endSheets: endSheets, terminate: { schedule(terminate) })
+                await quitAfterSheets(
+                    sheetsOpen: sheetsOpen, endSheets: endSheets, terminate: { schedule(terminate) }, attempts: attempts,
+                )
+            }
+        }
+
+        /// Quit from the app menu or the menu bar item. A sheet such as setup would keep AppKit from terminating and does not close
+        /// by itself, so it is ended first. While a save is writing nothing is ended: its sheet closes when the save is done, and it
+        /// gets ten seconds for that.
+        internal static func quitFromMenu(saving: Bool) {
+            if !saving {
+                endAttachedSheets()
+            }
+            terminateAfterSheets(attempts: saving ? 200 : 40)
+        }
+
+        internal static func endAttachedSheets() {
+            for window in NSApplication.shared.windows {
+                if let sheet = window.attachedSheet {
+                    window.endSheet(sheet)
+                }
             }
         }
 
@@ -175,6 +190,23 @@
         internal static func removeDefaults() {
             guard let domain = Bundle.main.bundleIdentifier else { return }
             UserDefaults.standard.removePersistentDomain(forName: domain)
+        }
+    }
+
+    internal extension MacAppModel {
+        /// Quit WGEX, from the app menu and the menu bar item. An editor with unsaved changes asks first, in its own sheet, and
+        /// Discard Changes goes on quitting; false then, so the caller can bring the window forward. `end` gets whether a save is
+        /// writing.
+        @discardableResult
+        func quit(end: @escaping @MainActor (Bool) -> Void = { MacUninstallComposition.quitFromMenu(saving: $0) }) -> Bool {
+            let saving = editor?.isSaving == true || importSaving
+            if let editor, !saving, editor.isDirty || editor.hasUnsavedText {
+                editor.quitsAfterDiscard = true
+                editor.showsDiscardConfirmation = true
+                return false
+            }
+            shell.quit { end(saving) }
+            return true
         }
     }
 #endif

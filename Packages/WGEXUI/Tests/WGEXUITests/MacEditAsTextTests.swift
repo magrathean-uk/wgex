@@ -93,6 +93,8 @@
             let sheet = try source("MacTunnelEditSheet.swift")
             #expect(sheet.contains(".onDisappear { session.close() }"))
             #expect(sheet.contains(".macOnWindowLeave { session.leave(model) }"))
+            // The sheet's own question about lost changes takes the key status, and must not cost the text it asks about.
+            #expect(sheet.contains(".macOnWindowLeave { session.leave(model) } ignoringResign: { model.showsDiscardConfirmation }"))
             #expect(sheet.contains("resetToken: model.keyResetRevision"))
         }
 
@@ -133,6 +135,29 @@
             #expect(!row.contains("TextField("), "No editable buffer: the revealed key is the model's")
             #expect(!row.contains("@State private var text"))
             #expect(row.contains("Text(load() ?? MacStrings.noPresharedKey)"))
+        }
+
+        /// A key the person was given has a visible way in, also where there is none yet.
+        @Test func `both key rows have a Paste Key button and the hidden row says what a click does`() throws {
+            #expect(MacStrings.pasteKey == "Paste Key")
+            #expect(MacStrings.hiddenKeyRowHelp == "Click to show. Paste Key puts the key on the clipboard here.")
+            #expect(MacStrings.pasteKeyLabel(MacStrings.presharedKey).hasPrefix("Paste Key, "))
+            let row = try source("MacPrivateKeyRow.swift")
+            #expect(row.contains("Button(MacStrings.pasteKey, action: paste)"))
+            let hidden = try #require(row.components(separatedBy: "private var hiddenKey: some View {").last)
+                .components(separatedBy: "private var revealedKey")[0]
+            #expect(hidden.contains(".help(MacStrings.hiddenKeyRowHelp)"))
+            #expect(WGEXAccessibility.catalogue.contains { $0.id == "wgex.editor.pasteKey" })
+            // A server without a preshared key takes the one that is pasted.
+            let model = try editor()
+            model.addPeer(intent: .existingServer)
+            let peer = try #require(model.draft.peers.last)
+            #expect(!model.hasPresharedKey(peer.id))
+            let other = ProfileEditorModel()
+            other.generateKeypair()
+            let given = try #require(other.privateKeyForField())
+            #expect(MacKeyPaste.commit(given, using: { try model.setPresharedKey($0, peerID: peer.id) }))
+            #expect(model.presharedKeyForField(peerID: peer.id) == given)
         }
 
         /// Review 2 and A3: a second click, or Space, hides the revealed key; so do the window resigning key or being minimised.

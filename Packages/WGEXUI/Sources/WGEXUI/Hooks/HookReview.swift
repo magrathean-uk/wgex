@@ -43,6 +43,7 @@ public enum HookStrings {
     public static let cancelRunRequest = "Keep hooks off"
     public static let running = "Hooks run as written. You approved this exact text on this Mac."
     public static let turnOff = "Turn hooks off"
+    public static let turnOffRequested = "Hooks will be turned off when you save. Until then they stay approved."
     public static let changedSinceApproval = "The hook text changed since you approved it, so hooks are off. Choose Run anyway to approve the new text."
     public static let converted = "The lines that only set DNS or routes were converted. The tunnel keeps those settings."
     public static func linuxOnly(_ tool: String) -> String {
@@ -63,6 +64,7 @@ public struct HookReviewSection: View {
     private let didConvert: Bool
     private let consentedHash: String?
     private let consentUnknown: Bool
+    private let turnOffPending: Bool
     private let onConvert: () -> Void
     private let onChoose: (HookChoice) -> Void
     private let onTurnOff: () -> Void
@@ -70,13 +72,14 @@ public struct HookReviewSection: View {
     /// - Parameters:
     ///   - canRun: Mac only. Elsewhere "Run anyway" is not offered and the lines are described as ignored.
     ///   - consentedHash: the hash the daemon holds consent for, when this tunnel is already approved.
+    ///   - turnOffPending: Turn hooks off was chosen, and the save that carries it out is still to come.
     public init(
         hooks: [HookLine], canRun: Bool, choice: HookChoice, didConvert: Bool = false, consentedHash: String? = nil,
-        consentUnknown: Bool = false,
+        consentUnknown: Bool = false, turnOffPending: Bool = false,
         onConvert: @escaping () -> Void, onChoose: @escaping (HookChoice) -> Void, onTurnOff: @escaping () -> Void = {},
     ) {
         self.hooks = hooks; self.canRun = canRun; self.choice = choice; self.didConvert = didConvert; self.consentedHash = consentedHash
-        self.consentUnknown = consentUnknown
+        self.consentUnknown = consentUnknown; self.turnOffPending = turnOffPending
         self.onConvert = onConvert; self.onChoose = onChoose; self.onTurnOff = onTurnOff
     }
 
@@ -136,7 +139,11 @@ public struct HookReviewSection: View {
                 Text(HookStrings.runRequested)
                 Button(HookStrings.cancelRunRequest) { onChoose(.off) }
             } else {
-                if consentedHash != nil { Text(HookStrings.changedSinceApproval).foregroundStyle(.secondary) }
+                if turnOffPending {
+                    Text(HookStrings.turnOffRequested)
+                } else if consentedHash != nil {
+                    Text(HookStrings.changedSinceApproval).foregroundStyle(.secondary)
+                }
                 Button(HookStrings.runAnywayButton) { onChoose(.runAnyway) }
                 Text(HookStrings.runAnywayHelp).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

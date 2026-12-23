@@ -60,14 +60,16 @@
             ) {
                 Button(MacStrings.discardChangesAction, role: .destructive, action: close)
                     .wgexControl(.editor, "discard", label: MacStrings.discardChangesAction)
-                Button(MacStrings.keepEditingAction, role: .cancel) {}
+                Button(MacStrings.keepEditingAction, role: .cancel) { model.quitsAfterDiscard = false }
                     .wgexControl(.editor, "continueEditing", label: MacStrings.keepEditingAction)
             }
             .onDisappear { session.close() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
                 session.leave(model)
             }
-            .macOnWindowLeave { session.leave(model) }
+            // The question about lost changes is this sheet's own: until it is answered the text stays as typed.
+            .macOnWindowLeave { session.leave(model) } ignoringResign: { model.showsDiscardConfirmation }
+            .onChange(of: session.isEdited) { _, edited in model.hasUnsavedText = edited }
             .task {
                 if opensAsText, !session.isActive {
                     showText()
@@ -205,6 +207,7 @@
         }
 
         private func cancel() {
+            model.quitsAfterDiscard = false
             if model.isDirty || session.isEdited {
                 model.showsDiscardConfirmation = true
             } else {
@@ -276,7 +279,7 @@
                 Section {
                     HookReviewSection(
                         hooks: model.draft.hooks, canRun: true, choice: model.hookChoice, consentedHash: model.hookConsentedHash,
-                        consentUnknown: model.hookConsentUnknown,
+                        consentUnknown: model.hookConsentUnknown, turnOffPending: model.hooksRevokeRequested,
                         onConvert: { model.convertHooks() }, onChoose: { model.hookChoice = $0 },
                         onTurnOff: { model.hooksRevokeRequested = true; model.hookConsentedHash = nil },
                     )
