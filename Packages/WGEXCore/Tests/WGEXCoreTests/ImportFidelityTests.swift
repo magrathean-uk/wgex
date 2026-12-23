@@ -106,7 +106,7 @@ private struct ImportFidelityTests {
     }
 
     @Test(arguments: ["\u{2028}", "\u{2029}"])
-    func `a line separator outside a comment refuses the file, because another client would read a second line there`(separator: String) throws {
+    func `a line separator outside a comment refuses the file, as other clients read a second line there`(separator: String) throws {
         let hidden = "SaveConfig = true\(separator)Address = 192.0.2.4/32"
         let source = try Self.text().replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n\(hidden)\n")
         #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(Array(source.utf8)) }

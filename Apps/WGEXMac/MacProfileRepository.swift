@@ -288,10 +288,14 @@
             try writeJournal(journal)
         }
 
-        /// Whether a recorded deletion may be replayed: the stored document is the one the person deleted, or is already gone.
-        /// One that was changed since is kept with its keys. Throws when the document cannot be read.
+        /// Whether a recorded deletion may be replayed: the stored document is the one the person deleted, is already gone, or has
+        /// lost a key to the deletion, which leaves nothing to keep. One that was changed since is kept with its keys. Throws when
+        /// the document or the key store cannot be read.
         private func isStillAsRecorded(_ profile: TunnelProfile) async throws -> Bool {
             guard let stored = try await storedDocument(profile.id) else { return true }
+            for id in Self.accounts(stored) {
+                guard try await secrets.exists(id) else { return true }
+            }
             return Self.publicCopy(stored) == Self.publicCopy(profile)
         }
 
@@ -386,8 +390,9 @@
             }
         }
 
-        /// Whether the stored document is the one this save wrote. A failed startup step writes it once more with the earlier
-        /// options (`MacStartupController.save`); only a save that is rolling back takes that one for its own.
+        /// Whether the stored document is the one this save wrote. A failed startup step puts it back, or, when it could not read
+        /// it, writes it once more with the earlier options (`MacStartupController.save`); only a save that is rolling back takes
+        /// that one for its own.
         private static func wrote(_ intent: PendingSave, _ stored: TunnelProfile?) -> Bool {
             guard let stored = publicCopy(stored), var saved = publicCopy(intent.saved) else { return false }
             if stored == saved { return true }
@@ -439,6 +444,11 @@
                 let touchDaemon = intent.rollingBack && !intent.leaveDaemon
                 let refused = try await undo(intent, registered: intent.registersNew, touchDaemon: touchDaemon)
                 completeUndo(intent, removalRefused: refused, in: &journal)
+                // The document may be a newer one that was written over the edit: a key it no longer names is retired after all.
+                if let stored = try await storedDocument(intent.profileID) {
+                    let kept = Self.accounts(stored)
+                    journal.retiring += intent.retiredSecrets.filter { !kept.contains($0) && !journal.retiring.contains($0) }
+                }
             }
         }
 

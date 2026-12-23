@@ -83,7 +83,9 @@
             let custom = ConfigDiagnostic(severity: .error, code: .invalidKey, message: "Kept as written.")
             #expect(MacTunnelProblems.text(custom) == "Kept as written.")
             #expect(MacTunnelProblems.text(ConfigDiagnostic(severity: .error, code: .noPeers)) == MacStrings.needsAServer)
-            let numbered = [3, 5].map { ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: $0, message: "Not converted.") }
+            let numbered = [3, 5].map {
+                ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: $0, message: "Not converted.")
+            }
             #expect(MacTunnelProblems.lines([hook] + numbered, numbered: true) == [
                 MacStrings.commandsAreKeptButNotRun, "Line 3: Not converted.", "Line 5: Not converted.",
             ])

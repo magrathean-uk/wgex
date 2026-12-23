@@ -394,6 +394,37 @@
             try await rig.restartTwice([original])
         }
 
+        @Test func `a startup choice written over an interrupted edit does not leave the replaced key behind`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            let original = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            let edit = try edited(parsed, of: original)
+            await #expect(throws: MacProfileRepository.SimulatedTermination.self) {
+                try await rig.repository(crashAt: .documentSaved).save(edit.profile, secrets: edit.secrets, previous: original)
+            }
+            var newer = try await rig.store.load(original.id)
+            newer.macOptions.autoConnectAtLogin = true
+            try await rig.store.save(newer)
+            try await rig.restartTwice([newer])
+        }
+
+        @Test func `a removal the service refuses while a new tunnel is undone is asked for again`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            rig.daemon.failRemoval = true; rig.secrets.deleteError = .locked
+            let refused = TunnelError.permissionDenied
+            await #expect(throws: refused) {
+                try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil) { _ in throw refused }
+            }
+            rig.secrets.deleteError = nil
+            await #expect(throws: TunnelError.backendUnavailable) { try await rig.repository().reconcile() }
+            rig.daemon.failRemoval = false; try await rig.repository().reconcile()
+            #expect(try await rig.daemon.profiles.isEmpty && rig.store.list().isEmpty)
+            try await rig.expectOnlyKeys(of: nil)
+        }
+
         @Test func `storage full while writing a key rolls back and leaves the old revision`() async throws {
             let rig = Rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }

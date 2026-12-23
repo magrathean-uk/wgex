@@ -41,9 +41,13 @@
                 )
             }
 
+            func privateKey(_ profile: TunnelProfile) throws -> SecretID {
+                guard case let .daemonStore(id) = profile.secrets.privateKey else { throw SecretStoreError.notFound }
+                return SecretID(profileID: profile.id, kind: .privateKey, id: id)
+            }
+
             func hasPrivateKey(_ profile: TunnelProfile) async throws -> Bool {
-                guard case let .daemonStore(id) = profile.secrets.privateKey else { return false }
-                return try await secrets.exists(SecretID(profileID: profile.id, kind: .privateKey, id: id))
+                try await secrets.exists(privateKey(profile))
             }
         }
 
@@ -91,6 +95,20 @@
             try await rig.repository().reconcile()
             #expect(try await rig.store.list().isEmpty)
             #expect(try await !rig.hasPrivateKey(changed))
+        }
+
+        /// The keys go before the document. Ended between the two, a deletion leaves a tunnel that is still listed, and a startup
+        /// choice made there writes its document without needing a key.
+        @Test func `a deletion that already took the key is finished, whatever was written since`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            var changed = try await failedDeletion(rig)
+            try await rig.secrets.delete(rig.privateKey(changed))
+            changed.macOptions.autoConnectAtLogin = true
+            try await rig.store.save(changed)
+            try await rig.repository().reconcile()
+            #expect(try await rig.store.list().isEmpty)
+            #expect(rig.daemon.installed.isEmpty)
         }
 
         @Test func `a deletion whose document cannot be read is replayed once it can be`() async throws {

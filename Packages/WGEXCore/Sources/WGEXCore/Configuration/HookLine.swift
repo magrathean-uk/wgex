@@ -408,8 +408,9 @@ public enum HookClassifier {
         let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
         return text.split(whereSeparator: { separators.contains($0) }).compactMap { chunk in
             let piece = String(chunk).replacingOccurrences(of: "$(", with: " ")
-            guard let parts = words(piece, isCut: isCut && chunk.endIndex == text.endIndex)?
-                .drop(while: { ["sudo", "env", "exec", "nohup"].contains($0) }), let first = parts.first else { return nil }
+            guard let all = words(piece, isCut: isCut && chunk.endIndex == text.endIndex) else { return nil }
+            let parts = all.drop { ["sudo", "env", "exec", "nohup"].contains($0) }
+            guard let first = parts.first else { return nil }
             return (String(first.split(separator: "/").last ?? Substring(first)), Array(parts.dropFirst()))
         }
     }

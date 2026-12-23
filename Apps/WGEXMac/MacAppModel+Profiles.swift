@@ -82,10 +82,8 @@
                 let saved = try await repository.save(profile, secrets: secrets, previous: previous) { saved in
                     // The daemon takes the edit before startup changes, which roll themselves back if they fail.
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
-                    if restarts {
-                        try await self.shell.installRunningEdit(saved)
-                        try await self.revokeHooksBeforeRestart(hookEditor, of: saved.id)
-                    }
+                    if restarts { try await self.shell.installRunningEdit(saved) }
+                    try await self.withdrawHooksConsent(hookEditor, of: saved.id)
                     if previous?.macOptions != saved.macOptions {
                         var startupProfile = saved
                         startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
@@ -104,7 +102,7 @@
                     shell.selectByAction(saved.id)
                 }
                 editor = nil
-                await applyHookRequest(of: hookEditor, to: saved, revoked: restarts)
+                await applyHookRequest(of: hookEditor, to: saved)
                 if restarts {
                     await shell.restartRunningTunnel(saved, rearming: armed)
                 }
@@ -112,21 +110,18 @@
             } catch { shell.reportError(error); throw error }
         }
 
-        /// The restart must not run hooks the person has just turned off. When the service cannot withdraw them, the save fails and
-        /// the tunnel keeps running as it was. It comes after the install, so that an edit the service refuses changes no consent.
-        private func revokeHooksBeforeRestart(_ editor: ProfileEditorModel?, of id: UUID) async throws {
+        /// Hooks the person has just turned off must not run again, least of all in the restart of an edit. When the service cannot
+        /// withdraw them, the save fails and everything stays as it was. It comes after the install, so that an edit the service
+        /// refuses changes no consent.
+        private func withdrawHooksConsent(_ editor: ProfileEditorModel?, of id: UUID) async throws {
             guard let editor, editor.profileID == id, editor.hooksRevokeRequested else { return }
             try await shell.revokeHooksConsent(id)
         }
 
-        /// The hook decision made in the editor, carried out once its tunnel is saved: consent for the saved text needs the
-        /// administrator prompt. A refused or cancelled prompt leaves hooks off and says so; the save itself stands. `revoked` is
-        /// whether a requested withdrawal was made already, ahead of a restart.
-        internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile, revoked: Bool) async {
+        /// The consent asked for in the editor, carried out once its tunnel is saved: it needs the administrator prompt for the
+        /// saved text. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
+        internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile) async {
             guard let editor, editor.profileID == saved.id else { return }
-            if editor.hooksRevokeRequested, !revoked {
-                do { try await shell.revokeHooksConsent(saved.id) } catch { shell.reportError(error) }
-            }
             guard editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
             do { try await shell.grantHooksConsent(saved) } catch { shell.reportError(error) }
         }

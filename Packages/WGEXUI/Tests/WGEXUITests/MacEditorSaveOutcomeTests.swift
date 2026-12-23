@@ -180,6 +180,21 @@
             #expect(try await rig.app.profileStore.load(original.id) == original)
         }
 
+        @Test func `a withdrawal the service refuses also undoes the edit of a tunnel that is not running`() async throws {
+            let rig = rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let original = try await saved(rig) { withHook(&$0) }
+            let editor = try await editor(rig, original)
+            rig.app.editor = editor
+            editor.draft.name = "Renamed"
+            editor.hooksRevokeRequested = true
+            rig.service.refusesRevocation = true
+            await #expect(throws: TunnelError.backendUnavailable) { try await editor.save(using: rig.app.saveEditor) }
+            #expect(try await rig.app.profileStore.load(original.id) == original)
+            #expect(rig.app.editor === editor, "the editor stays open, so the person can try again")
+            #expect(rig.backend.calls.isEmpty)
+        }
+
         @Test func `hooks allowed in an edit are granted before the tunnel restarts`() async throws {
             let rig = rig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
