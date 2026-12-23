@@ -120,14 +120,16 @@ private extension TunnelController {
 
     /// The ranges a probe bound to the utun can really get an answer from: the installed routes (user exclusions carved out,
     /// a default as its two halves), without the underlay canary and its scoped halves, and only those the peers' AllowedIPs
-    /// cover (an IPv6 default is routed into the tunnel to black-hole it, and the engine drops what no peer accepts).
+    /// cover, joined as the exclusions join them (an IPv6 default is routed into the tunnel to black-hole it, and the engine
+    /// drops what no peer accepts).
     func installedTunnelRanges(_ generation: Generation, interfaceName: String, allowedIPs: [IPAddressRange]) -> [IPAddressRange] {
         let resources = resource(generation)
         let canary = Set(resources.canaryRoute?.routes ?? [])
+        let accepted = IPAddressRange.merged(allowedIPs)
         return resources.routes
             .filter { !canary.contains($0) && $0.interfaceName == interfaceName }
             .compactMap { try? IPAddressRange("\($0.destination)/\($0.prefixLength)") }
-            .filter { range in allowedIPs.contains { $0.contains(range) } }
+            .filter { range in accepted.contains { $0.contains(range) } }
     }
 
     /// The first DNS server a probe bound to the utun can reach, when the profile's DNS policy uses its servers at all. A

@@ -76,6 +76,19 @@ private struct HookReviewTests {
         #expect(model.canSave && model.diagnostics(for: .summary).contains { $0.code == .unsupportedSetting })
     }
 
+    @Test func `the editor's Convert adds a route once, also when the DNS change already added it`() throws {
+        let text = try String(decoding: EditorFixtures.bytes("ipv6-dual-stack"), as: UTF8.self).replacingOccurrences(
+            of: "[Interface]\n", with: "[Interface]\nPostUp = resolvectl dns %i 10.77.0.9; ip route add 10.77.0.9/32 dev %i\n",
+        )
+        let source = try parseWgQuick(Array(text.utf8), name: "Home")
+        let model = try ProfileEditorModel(profile: source.profile, secrets: source.secrets, allowsIncomplete: true)
+        model.draft.peers[0].allowedIPs = AllowedIPsModel(["0.0.0.0/0", "::/0"])
+        model.draft.peers[0].allowedIPs.setPrivateNetworksExcluded(true)
+        model.convertHooks()
+        #expect(model.draft.hooks.isEmpty)
+        #expect(model.draft.peers[0].allowedIPs.texts.filter { $0 == "10.77.0.9/32" }.count == 1)
+    }
+
     @Test func `a changed hook text no longer matches the approved hash`() throws {
         let profile = try parsed().profile
         let approved = try #require(profile.hooksConsentHash)

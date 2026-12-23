@@ -331,9 +331,11 @@ extension TunnelController {
         case .engine:
             evaluation = health.evaluate(); kind = nil // Lifecycle is consumed before health queuing.
         case let .handshakeCompleted(peer, at):
-            rotation.handshakePeers.insert(peer); rotation.backoffSeconds = 5; rotation.peerLossCheckAt = nil
+            rotation.handshakePeers.insert(peer); rotation.peerLossCheckAt = nil
             rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
+            // Every retry makes the living peers handshake again, so only the last missing one ends the back-off.
             if rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }) {
+                rotation.backoffSeconds = 5
                 rotation.retryTask?.cancel(); rotation.retryTask = nil
             }
             evaluation = health.consume(.handshakeCompleted(at: at)); kind = .handshakeCompleted

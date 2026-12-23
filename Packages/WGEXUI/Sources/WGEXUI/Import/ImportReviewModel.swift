@@ -51,6 +51,8 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     @ObservationIgnored private var cached: Evaluation?
     @ObservationIgnored private let parsed: ReviewedConfiguration?
     @ObservationIgnored private let sourceDiagnostics: [ConfigDiagnostic]
+    /// What Convert makes of the file, worked out once: the file does not change, and a view reads it many times.
+    @ObservationIgnored private lazy var conversion = parsed?.value.profile.convertingHooks()
 
     public init(parsed: consuming ParsedConfiguration, existingProfiles: [TunnelProfile] = []) {
         name = parsed.profile.name; self.existingProfiles = existingProfiles
@@ -88,22 +90,19 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     }
 
     public var profile: TunnelProfile {
-        var profile = parsed?.value.profile ?? TunnelProfile(name: name)
+        var profile = (convertsHooks ? conversion?.profile : parsed?.value.profile) ?? TunnelProfile(name: name)
         profile.name = name; profile.protection.ipv6Policy = ipv6Policy
-        if convertsHooks { profile = profile.convertingHooks().profile }
         return profile
     }
 
     /// Whether Convert replaced or removed any line; false when every line it looked at stayed.
     public var didConvertHooks: Bool {
-        guard convertsHooks, let parsed else { return false }
-        return parsed.value.profile.convertingHooks().converted > 0
+        convertsHooks && (conversion?.converted ?? 0) > 0
     }
 
     /// Why Convert left a line that adds a route.
     private var hookNotes: [ConfigDiagnostic] {
-        guard convertsHooks, let parsed else { return [] }
-        return parsed.value.profile.convertingHooks().notes
+        convertsHooks ? conversion?.notes ?? [] : []
     }
 
     /// The hook lines that remain after the user's choices, shown verbatim in the review.

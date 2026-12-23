@@ -161,7 +161,7 @@
             editor.hooksRevokeRequested = true
             try await editor.save(using: rig.app.saveEditor)
             #expect(rig.service.hookCalls.map(\.0) == ["revoke"])
-            #expect(rig.service.hookCalls.first?.1.isEmpty == true)
+            #expect(rig.service.hookCalls.first?.1 == [.install(original.id)], "after the service took the edit, before the restart")
             #expect(rig.backend.calls == [.install(original.id), .start(original.id, transport: nil)])
         }
 

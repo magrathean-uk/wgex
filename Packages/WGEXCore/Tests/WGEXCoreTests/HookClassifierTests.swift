@@ -218,4 +218,27 @@ private struct HookConversionTests {
         #expect(count == 0 && notes.count == 1)
         #expect(converted.hooks.map(\.text) == original.hooks.map(\.text))
     }
+
+    @Test
+    func `a clean-up line stays while a start line with the same tool stays, and only then`() throws {
+        let start = "networksetup -setdnsservers Wi-Fi 10.77.0.1 && route add -net 10.88.0.0/16 -interface %i"
+        let stop = "networksetup -setdnsservers Wi-Fi empty && route delete -net 10.88.0.0/16"
+        let interface = """
+        Table = off
+        PostUp = resolvectl dns %i 10.77.0.1
+        PostUp = \(start)
+        PostDown = \(stop)
+        PostDown = resolvectl revert %i
+        """
+        let original = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8)).profile
+        let (converted, count, notes) = original.convertingHooks()
+        // Run anyway would set the DNS servers of the network service, so the line that empties them has to run too.
+        #expect(converted.hooks.map(\.text) == [start, stop])
+        #expect(count == 2 && notes.count == 1)
+        #expect(converted.interface.dns.map(\.stringRepresentation) == ["10.77.0.1"])
+
+        let unrelated = "PostUp = iptables -A FORWARD -j ACCEPT\nPostDown = ip route del 10.88.0.0/16"
+        let other = try parseWgQuick(Array(CodecFixtures.minimal(interface: unrelated).utf8)).profile.convertingHooks()
+        #expect(other.converted == 1 && other.profile.hooks.map(\.text) == ["iptables -A FORWARD -j ACCEPT"])
+    }
 }

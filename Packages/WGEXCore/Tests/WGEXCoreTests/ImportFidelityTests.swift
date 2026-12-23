@@ -105,6 +105,13 @@ private struct ImportFidelityTests {
         #expect(stored.components(separatedBy: "\r\n").count == source.components(separatedBy: "\r\n").count + 1)
     }
 
+    @Test(arguments: ["\u{2028}", "\u{2029}"])
+    func `a line separator outside a comment refuses the file, because another client would read a second line there`(separator: String) throws {
+        let hidden = "SaveConfig = true\(separator)Address = 192.0.2.4/32"
+        let source = try Self.text().replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n\(hidden)\n")
+        #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(Array(source.utf8)) }
+    }
+
     @Test
     func `a comment that is readable text raises no warning`() throws {
         let parsed = try parseWgQuick(Array((Self.text() + "# name \u{E9} \u{1F512}\n").utf8))

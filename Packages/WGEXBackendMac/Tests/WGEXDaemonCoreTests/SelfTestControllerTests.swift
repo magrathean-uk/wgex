@@ -323,6 +323,18 @@ private extension SelfTestControllerTests {
     }
 
     @Test
+    func `ranges the exclusions joined into one route still count as the tunnel's`() async throws {
+        let rig = try await trial(handshake: true) { profile in
+            profile.protection.dnsPolicy = .systemDefault
+            profile.peers[0].allowedIPs = try [IPAddressRange("192.168.0.0/24"), IPAddressRange("192.168.1.0/24")]
+            profile.exclusions.ranges = try [IPAddressRange("198.51.100.0/24")]
+        }
+        _ = try await test(rig)
+        // Without a route of the tunnel there would be nothing to send a datagram to.
+        #expect(Set(rig.probes.calls.datagrams.map(\.address)) == ["192.168.0.1"])
+    }
+
+    @Test
     func `the first DNS server the tunnel can reach is the one probed, not the first listed`() async throws {
         let rig = try await trial(handshake: true) { profile in
             profile.interface.dns = try [DNSServer("2001:db8::53"), DNSServer("192.168.1.1"), DNSServer("10.77.0.1")]

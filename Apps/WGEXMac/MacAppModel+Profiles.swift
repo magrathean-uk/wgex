@@ -83,8 +83,8 @@
                     // The daemon takes the edit before startup changes, which roll themselves back if they fail.
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
                     if restarts {
-                        try await self.revokeHooksBeforeRestart(hookEditor, of: saved.id)
                         try await self.shell.installRunningEdit(saved)
+                        try await self.revokeHooksBeforeRestart(hookEditor, of: saved.id)
                     }
                     if previous?.macOptions != saved.macOptions {
                         var startupProfile = saved
@@ -113,7 +113,7 @@
         }
 
         /// The restart must not run hooks the person has just turned off. When the service cannot withdraw them, the save fails and
-        /// the tunnel keeps running as it was.
+        /// the tunnel keeps running as it was. It comes after the install, so that an edit the service refuses changes no consent.
         private func revokeHooksBeforeRestart(_ editor: ProfileEditorModel?, of id: UUID) async throws {
             guard let editor, editor.profileID == id, editor.hooksRevokeRequested else { return }
             try await shell.revokeHooksConsent(id)

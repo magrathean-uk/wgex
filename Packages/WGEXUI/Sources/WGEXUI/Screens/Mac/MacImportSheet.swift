@@ -116,7 +116,7 @@
                         if review.replacementCandidate != nil {
                             duplicateChoice(review)
                         }
-                        problems(MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty))
+                        problems(MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty, numbered: true))
                         if review.nameHasError {
                             Text(MacImportGuidance.nameStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                                 .fixedSize(horizontal: false, vertical: true)

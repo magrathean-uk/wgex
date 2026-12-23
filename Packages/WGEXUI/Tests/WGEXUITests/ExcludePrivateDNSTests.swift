@@ -232,6 +232,17 @@ private struct ExcludePrivateDNSTests {
     }
 
     @Test
+    func `a host route the helper added stays its own after the list was edited as text`() {
+        var model = on(dns: ["10.77.0.1"])
+        model.reconcileDNSHostRoutes(from: ["10.77.0.1"], to: ["10.77.0.5"], settled: ["10.77.0.1"])
+        model = model.edited(as: model.text + ", 10.9.0.0/16, 10.77.0.6/32")
+        // The person typed the second one, so a server that passes through its address while being typed leaves it.
+        model.reconcileDNSHostRoutes(from: ["10.77.0.5"], to: ["10.77.0.6"], settled: ["10.77.0.1"])
+        model.reconcileDNSHostRoutes(from: ["10.77.0.6"], to: ["10.77.0.53"], settled: ["10.77.0.1"])
+        #expect(model.texts == publicSet + ["::/0", "10.9.0.0/16", "10.77.0.6/32", "10.77.0.53/32"])
+    }
+
+    @Test
     func `an imported excluded profile gains the missing host route at its next DNS change`() {
         var model = AllowedIPsModel(publicSet + ["::/0"])
         #expect(model.privateNetworkExclusion(dnsServers: ["fd77:77::1"]) == .on)

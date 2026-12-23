@@ -31,6 +31,14 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
         self.init(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
     }
 
+    /// The list after its text was edited as a whole. An entry the DNS helper added stays its own while its text is unchanged.
+    public func edited(as text: String) -> AllowedIPsModel {
+        var result = AllowedIPsModel(text: text)
+        let added = Set(entries.filter { helperIDs.contains($0.id) }.map(\.text))
+        result.helperIDs = Set(result.entries.filter { added.contains($0.text) }.map(\.id))
+        return result
+    }
+
     /// Entry texts.
     public var texts: [String] {
         entries.map(\.text)

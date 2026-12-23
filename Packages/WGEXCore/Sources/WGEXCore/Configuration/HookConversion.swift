@@ -19,38 +19,73 @@ public struct HookConversionPlan: Sendable, Equatable {
     /// Why a line that adds a route stays.
     public private(set) var notes: [ConfigDiagnostic] = []
 
+    private enum Outcome {
+        case stays(note: String?)
+        case converts([Route])
+    }
+
     /// - Parameter allowedIPs: the ranges of each server, one list per server.
     public init(hooks: [HookLine], allowedIPs: [[IPAddressRange]], installsNoRoutes: Bool) {
-        for var hook in hooks {
-            guard hook.retained else { remaining.append(hook); continue }
-            // The classification is stored with the tunnel and may come from an earlier version.
-            hook.classification = HookClassifier.classify(hook.text, phase: hook.phase)
-            guard hook.classification.category == .convertible else { remaining.append(hook); continue }
-            let ranges = Self.ranges(hook.classification.proposals)
-            let servers = ranges.map { Self.server(for: $0, allowedIPs: allowedIPs) }
-            if let refusal = Self.refusal(servers, installsNoRoutes: installsNoRoutes) {
+        let hooks = hooks.map(Self.classifiedAfresh)
+        let outcomes = hooks.map { Self.outcome(of: $0, allowedIPs: allowedIPs, installsNoRoutes: installsNoRoutes) }
+        let startTools = Self.startTools(hooks, outcomes)
+        var listed = allowedIPs.map(Set.init)
+        for (hook, outcome) in zip(hooks, outcomes) {
+            switch outcome {
+            case let .stays(note):
                 remaining.append(hook)
-                notes.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: hook.line, message: refusal))
-                continue
-            }
-            converted += 1
-            for proposal in hook.classification.proposals {
-                switch proposal {
-                case let .dnsServers(servers): dnsServers += servers
-                case let .searchDomains(domains): searchDomains += domains
-                case .route: break
-                }
-            }
-            for case let (range, server?) in zip(ranges, servers) {
-                add(Route(server: server, range: range), allowedIPs: allowedIPs)
+                guard let note else { continue }
+                notes.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: hook.line, message: note))
+            case .converts where hook.phase.isStop && !startTools.isDisjoint(with: HookClassifier.tools(in: hook.text)):
+                remaining.append(hook)
+            case let .converts(new):
+                converted += 1
+                addNames(hook.classification.proposals)
+                // Listed also when a wider range covers it: only its own route wins over a local network's.
+                routes += new.filter { listed[$0.server].insert($0.range).inserted }
             }
         }
     }
 
-    /// Listed also when a wider range covers it: only its own route wins over a local network's.
-    private mutating func add(_ route: Route, allowedIPs: [[IPAddressRange]]) {
-        guard !allowedIPs[route.server].contains(route.range), !routes.contains(route) else { return }
-        routes.append(route)
+    /// The classification is stored with the tunnel and may come from an earlier version.
+    private static func classifiedAfresh(_ hook: HookLine) -> HookLine {
+        guard hook.retained else { return hook }
+        var hook = hook
+        hook.classification = HookClassifier.classify(hook.text, phase: hook.phase)
+        return hook
+    }
+
+    private static func outcome(of hook: HookLine, allowedIPs: [[IPAddressRange]], installsNoRoutes: Bool) -> Outcome {
+        guard hook.retained, hook.classification.category == .convertible else { return .stays(note: nil) }
+        let ranges = Self.ranges(hook.classification.proposals)
+        if installsNoRoutes, !ranges.isEmpty { return .stays(note: ImportMessages.hookRouteTableOff) }
+        var routes: [Route] = []
+        for range in ranges {
+            guard let server = Self.server(for: range, allowedIPs: allowedIPs) else {
+                return .stays(note: ImportMessages.hookRouteNeedsOneServer)
+            }
+            routes.append(Route(server: server, range: range))
+        }
+        return .converts(routes)
+    }
+
+    /// The tools of the start lines that stay. A stop line that uses one of them may undo what such a line does once the person
+    /// lets it run, so it stays as well.
+    private static func startTools(_ hooks: [HookLine], _ outcomes: [Outcome]) -> Set<String> {
+        zip(hooks, outcomes).reduce(into: []) { tools, line in
+            guard case .stays = line.1, line.0.retained, !line.0.phase.isStop else { return }
+            tools.formUnion(HookClassifier.tools(in: line.0.text))
+        }
+    }
+
+    private mutating func addNames(_ proposals: [NativeSettingProposal]) {
+        for proposal in proposals {
+            switch proposal {
+            case let .dnsServers(servers): dnsServers += servers
+            case let .searchDomains(domains): searchDomains += domains
+            case .route: break
+            }
+        }
     }
 
     private static func ranges(_ proposals: [NativeSettingProposal]) -> [IPAddressRange] {
@@ -72,19 +107,13 @@ public struct HookConversionPlan: Sendable, Equatable {
         }
         return best?.server
     }
-
-    private static func refusal(_ servers: [Int?], installsNoRoutes: Bool) -> String? {
-        if servers.isEmpty { return nil }
-        if installsNoRoutes { return ImportMessages.hookRouteTableOff }
-        return servers.contains(nil) ? ImportMessages.hookRouteNeedsOneServer : nil
-    }
 }
 
 public extension TunnelProfile {
     /// What "Convert" does: every hook line the classifier finds convertible is replaced by the native setting it stood for
     /// (DNS servers, search domains, a route in its server's `AllowedIPs`) and removed from the hooks. Clean-up lines
-    /// (`resolvconf -d`, `ip route del` when the tunnel stops) are simply removed. Lines that are not convertible stay, and
-    /// stay off; `notes` says why a route line stayed. Nothing is executed. `converted` counts the removed lines.
+    /// (`resolvconf -d`, `ip route del` when the tunnel stops) are simply removed, unless a start line with the same tool stays.
+    /// Lines that are not convertible stay, and stay off; `notes` says why a route line stayed. Nothing is executed. `converted` counts the removed lines.
     func convertingHooks() -> (profile: TunnelProfile, converted: Int, notes: [ConfigDiagnostic]) {
         let plan = HookConversionPlan(
             hooks: hooks, allowedIPs: peers.map(\.allowedIPs), installsNoRoutes: interface.installsNoRoutes,

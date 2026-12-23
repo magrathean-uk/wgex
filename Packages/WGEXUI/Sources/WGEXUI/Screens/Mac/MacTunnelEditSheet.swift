@@ -516,7 +516,7 @@
             }
             .onAppear { text = model.text }
             .onChange(of: text) {
-                let parsed = AllowedIPsModel(text: text)
+                let parsed = model.edited(as: text)
                 if parsed.texts != model.texts {
                     model = parsed
                 }

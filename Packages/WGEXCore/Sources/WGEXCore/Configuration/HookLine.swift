@@ -25,6 +25,11 @@ public enum HookPhase: String, Codable, Sendable, Hashable, CaseIterable {
         case .postDown: "PostDown"
         }
     }
+
+    /// Whether the line runs when the tunnel stops.
+    package var isStop: Bool {
+        self == .preDown || self == .postDown
+    }
 }
 
 /// What WGEX can do with a hook line. Hooks are never executed by the importer.
@@ -263,10 +268,8 @@ public enum HookClassifier {
     /// stops, so there a line proposes nothing; a deletion when it starts has no native setting.
     private static func convert(_ pipeline: [String], phase: HookPhase) -> [NativeSettingProposal]? {
         guard let found = convert(pipeline) else { return nil }
-        switch phase {
-        case .preDown, .postDown: return []
-        case .preUp, .postUp: return found.isEmpty ? nil : found
-        }
+        if phase.isStop { return [] }
+        return found.isEmpty ? nil : found
     }
 
     /// Proposals for one pipeline, or nil when it is not convertible. Empty proposals mean pure clean-up.
@@ -385,20 +388,29 @@ public enum HookClassifier {
         return [.route(cidr)]
     }
 
-    // MARK: Linux-only detection
+    // MARK: Tools
 
     /// Looks at the first word of every command-like chunk, however the line is built. `isCut`: `text` is only the start of a line.
     private static func linuxTool(in text: String, isCut: Bool = false) -> String? {
-        let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
-        for chunk in text.split(whereSeparator: { separators.contains($0) }) {
-            let piece = String(chunk).replacingOccurrences(of: "$(", with: " ")
-            guard let parts = words(piece, isCut: isCut && chunk.endIndex == text.endIndex)?
-                .drop(while: { ["sudo", "env", "exec", "nohup"].contains($0) }),
-                let first = parts.first else { continue }
-            let tool = String(first.split(separator: "/").last ?? Substring(first))
+        for (tool, args) in commands(in: text, isCut: isCut) {
             if linuxTools.contains(tool) { return tool }
-            if tool == "wg", let sub = parts.dropFirst().first, wgLinuxSubcommands.contains(sub) { return "wg set" }
+            if tool == "wg", let sub = args.first, wgLinuxSubcommands.contains(sub) { return "wg set" }
         }
         return nil
+    }
+
+    /// The name of every tool a line calls, as far as that can be read without a shell.
+    package static func tools(in text: String) -> Set<String> {
+        Set(commands(in: text).map(\.tool))
+    }
+
+    private static func commands(in text: String, isCut: Bool = false) -> [(tool: String, args: [String])] {
+        let separators: Set<Character> = [";", "&", "|", "(", ")", "`", "{", "}", "\n"]
+        return text.split(whereSeparator: { separators.contains($0) }).compactMap { chunk in
+            let piece = String(chunk).replacingOccurrences(of: "$(", with: " ")
+            guard let parts = words(piece, isCut: isCut && chunk.endIndex == text.endIndex)?
+                .drop(while: { ["sudo", "env", "exec", "nohup"].contains($0) }), let first = parts.first else { return nil }
+            return (String(first.split(separator: "/").last ?? Substring(first)), Array(parts.dropFirst()))
+        }
     }
 }

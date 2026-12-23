@@ -33,10 +33,15 @@ package enum MacTunnelProblems {
         }
     }
 
-    /// One line per distinct problem, errors first.
-    package static func lines(_ issues: [ConfigDiagnostic], nameIsEmpty: Bool = false) -> [String] {
+    /// One line per distinct problem, errors first. `numbered` starts what a file's own line caused with the number of that line,
+    /// for a file the person can look into; the general texts, which many lines can share, stay one line each.
+    package static func lines(_ issues: [ConfigDiagnostic], nameIsEmpty: Bool = false, numbered: Bool = false) -> [String] {
         var seen = Set<String>()
         let ordered = issues.filter { $0.severity == .error } + issues.filter { $0.severity == .warning }
-        return ordered.map { text($0, nameIsEmpty: nameIsEmpty) }.filter { seen.insert($0).inserted }
+        return ordered.map { issue in
+            let shown = text(issue, nameIsEmpty: nameIsEmpty)
+            guard numbered, let line = issue.line, shown == issue.message, shown != UserStrings.diagnostic(issue.code) else { return shown }
+            return MacStrings.line(String(line)) + ": " + shown
+        }.filter { seen.insert($0).inserted }
     }
 }

@@ -45,7 +45,7 @@
             case let .failed(reason): return reason
             case .saved: return ImportCopy.saved
             case .idle:
-                let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty)
+                let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty, numbered: true)
                 guard let first = lines.first else { return MacStrings.readyToAdd }
                 // A tunnel with warnings only can be added; say so, with the count, before the details.
                 return review.canImport ? "\(first) (\(lines.count) to review)" : first
@@ -55,7 +55,7 @@
         /// Native disclosure: summary rows and all problem lines for the row, so a warning can be read before adding.
         func rowDetails(_ review: ImportReviewModel) -> some View {
             let summary = review.summary
-            let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty)
+            let lines = MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty, numbered: true)
             return DisclosureGroup(ImportCopy.details) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: "\(ImportCopy.rowDestination): \(summary.destination)")
