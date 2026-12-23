@@ -12,6 +12,10 @@ public actor FakeDNSSession: DNSSession {
     public private(set) var operations: [String] = []
     /// Resolver text returned to precedence checks.
     public var listing: String
+    /// How often the listing was read, which starts a process in the real session.
+    public private(set) var listingReads = 0
+    /// The change number of the resolver sources; nil, as from a session that cannot tell, unless a test sets one.
+    public private(set) var revision: UInt64?
     /// Creates the inert fixture with explicitly supplied state.
     public init(listing: String = "") {
         self.listing = listing
@@ -20,6 +24,11 @@ public actor FakeDNSSession: DNSSession {
     /// Replaces the fixture resolver listing returned by resolverListing().
     public func setListing(_ listing: String) {
         self.listing = listing
+    }
+
+    /// Sets the change number resolverRevision() returns.
+    public func setRevision(_ revision: UInt64?) {
+        self.revision = revision
     }
 
     /// Reads a value from the fixture state.
@@ -39,6 +48,12 @@ public actor FakeDNSSession: DNSSession {
 
     /// Returns the supplied fixture resolver text.
     public func resolverListing() -> String {
-        listing
+        listingReads += 1
+        return listing
+    }
+
+    /// Returns the change number the test set.
+    public func resolverRevision() -> UInt64? {
+        revision
     }
 }

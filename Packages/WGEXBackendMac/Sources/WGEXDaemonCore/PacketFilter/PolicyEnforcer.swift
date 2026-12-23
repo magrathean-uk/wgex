@@ -29,6 +29,9 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// Interfaces that may still hold state from a connected split IPv4 pass.
     internal var splitIPv4StateInterfaces: Set<PFInterface> = [], outsideIPv6States = PFOutsideIPv6Ledger()
     internal var blockingInterfaces: Set<PFInterface> = []
+    /// Interfaces a sign-in window let traffic out on; its connections there end with the next blocking rules, also when the
+    /// Mac moved to another interface meanwhile.
+    internal var signInInterfaces: Set<PFInterface> = []
     internal private(set) var underlayIdentity: PFUnderlayIdentity?
     internal var blockingUnderlayIdentity: PFUnderlayIdentity?
     /// A previous process's reference or attempt was journalled; cleared once a recovery load is verified (M1-20).

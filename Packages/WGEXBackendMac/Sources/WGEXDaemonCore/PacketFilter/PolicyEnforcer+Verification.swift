@@ -47,6 +47,13 @@ internal extension PolicyEnforcer {
         if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity {
             try await runner.killStates(.interface(context.underlay))
             try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
+            for interface in signInInterfaces.subtracting(interfaces).sorted(by: { $0.name < $1.name }) {
+                try await runner.killStates(.interface(interface))
+            }
+            signInInterfaces = []
+        }
+        if enforcing, modifiers.captiveWindow, modifiers.canary != .loopback {
+            signInInterfaces.formUnion(interfaces)
         }
         if blocking {
             blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity

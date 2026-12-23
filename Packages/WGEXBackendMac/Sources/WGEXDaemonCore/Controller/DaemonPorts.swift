@@ -217,8 +217,10 @@ public struct ProtectionExpectation: Sendable {
     public let resources: GenerationResources
     public let policy: PacketFilterPolicy
     public let engine: any EngineControlling
-    public init(resources: GenerationResources, policy: PacketFilterPolicy, engine: any EngineControlling) {
-        self.resources = resources; self.policy = policy; self.engine = engine
+    /// The regular check of a tunnel nothing has happened to; every other check reads everything.
+    public let periodic: Bool
+    public init(resources: GenerationResources, policy: PacketFilterPolicy, engine: any EngineControlling, periodic: Bool = false) {
+        self.resources = resources; self.policy = policy; self.engine = engine; self.periodic = periodic
     }
 }
 

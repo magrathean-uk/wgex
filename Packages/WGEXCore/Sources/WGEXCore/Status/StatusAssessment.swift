@@ -125,8 +125,10 @@ public struct StatusAssessment: Sendable, Hashable {
         case .connecting: return status.awaitsFirstHandshake ? .disconnect : .cancel
         case .signInWindow: return .endCaptiveWindow
         case .unprotected, .unsupported:
+            // A tunnel that failed is tried again, also when the failure blocks nothing.
+            let start = standing == .unprotected && status.phase.isFailed ? NextAction.reconnect : .connect
             // A stopping tunnel offers the way out, never a second connect.
-            return stopping || (standing == .unsupported && status.phase.isActive) ? .disconnect : .connect
+            return stopping || (standing == .unsupported && status.phase.isActive) ? .disconnect : start
         case .blocked:
             if case .failed = status.phase { return .disconnect }
             return .reconnect
@@ -186,6 +188,10 @@ public struct StatusAssessment: Sendable, Hashable {
 private extension TunnelPhase {
     var isActive: Bool {
         if case .active = self { true } else { false }
+    }
+
+    var isFailed: Bool {
+        if case .failed = self { true } else { false }
     }
 }
 

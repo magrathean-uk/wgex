@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
+import WGEXPolicy
 
 public struct SyntheticDNSValue: Sendable, Equatable {
     public let configuration: DNSConfiguration
@@ -26,6 +27,16 @@ public protocol DNSSession: Sendable {
     func remove(key: String) async throws
     func addTemporary(key: String, value: SyntheticDNSValue) async throws
     func resolverListing() async throws -> String
+    /// A number that changes when what configd builds its resolver list from has changed, read without starting a process;
+    /// nil when the session cannot tell.
+    func resolverRevision() async throws -> UInt64?
+}
+
+public extension DNSSession {
+    /// Sessions that cannot tell have their listing read at every check.
+    func resolverRevision() async throws -> UInt64? {
+        nil
+    }
 }
 
 /// Synthetic DNS mutation and observation use the canonical daemon failure type.
@@ -38,6 +49,9 @@ public protocol DaemonDNSConfiguring: Sendable {
     func current() async -> DNSConfiguration?
     /// Checks the journalled key and resolver ordering; unsupported verification fails closed.
     func verify(_ resources: GenerationResources) async throws
+    /// The same check for the regular tick of an undisturbed tunnel. It may trust the last resolver listing for a while, but
+    /// never the key.
+    func verifyPeriodically(_ resources: GenerationResources) async throws
     /// Reads exactly this configd key; a missing key never proves ownership.
     func read(key: String) async throws -> SyntheticDNSValue?
 }
@@ -52,17 +66,37 @@ public extension DaemonDNSConfiguring {
     func verify(_: GenerationResources) async throws {
         throw DaemonFailure.portNotOwned
     }
+
+    /// A port that remembers nothing checks everything.
+    func verifyPeriodically(_ resources: GenerationResources) async throws {
+        try await verify(resources)
+    }
 }
 
 public actor DNSConfigurator: DaemonDNSConfiguring {
+    /// The last listing that showed the tunnel's servers first, and what it was read for.
+    private struct VerifiedListing {
+        let key: String
+        let value: SyntheticDNSValue
+        let revision: UInt64
+        let readAt: Duration
+    }
+
+    /// How long a verified listing stands while configd reports no change. Reading one starts `scutil`.
+    package static let listingInterval = Duration.seconds(60)
+
     private let journal: any DaemonJournalling
     private let session: any DNSSession
     private let searchOrder: Int
     private let slot = SerialOperationSlot()
+    private let clock: any DaemonClock
     private var published: [String: SyntheticDNSValue] = [:]
+    private var verifiedListing: VerifiedListing?
     /// SearchOrder is provisional until the DNS precedence lab spike. No primary IPv4 entity is written.
-    public init(journal: any DaemonJournalling, session: any DNSSession, searchOrder: Int = 1) {
-        self.journal = journal; self.session = session; self.searchOrder = searchOrder
+    public init(
+        journal: any DaemonJournalling, session: any DNSSession, searchOrder: Int = 1, clock: any DaemonClock = ContinuousDaemonClock(),
+    ) {
+        self.journal = journal; self.session = session; self.searchOrder = searchOrder; self.clock = clock
     }
 
     public static func key(profileID: UUID) -> String {
@@ -110,9 +144,25 @@ public actor DNSConfigurator: DaemonDNSConfiguring {
     }
 
     public func verify(_ resources: GenerationResources) async throws {
+        try await verify(resources, periodic: false)
+    }
+
+    public func verifyPeriodically(_ resources: GenerationResources) async throws {
+        try await verify(resources, periodic: true)
+    }
+
+    private func verify(_ resources: GenerationResources, periodic: Bool) async throws {
         guard let configuration = resources.dns, let key = resources.dnsKey else { return }
         let expected = try SyntheticDNSValue(configuration: configuration, searchOrder: searchOrder)
         guard try await session.read(key: key) == expected else { throw DaemonFailure.portNotOwned }
+        // Read before the listing: a change that lands between the two is seen at the next check.
+        let revision = try await session.resolverRevision()
+        if periodic, let last = verifiedListing, last.key == key, last.value == expected, last.revision == revision,
+           clock.now - last.readAt < Self.listingInterval
+        {
+            return
+        }
+        verifiedListing = nil
         let listing = try await session.resolverListing()
         guard ScutilDNSParser.verifies(
             expected,
@@ -121,6 +171,9 @@ public actor DNSConfigurator: DaemonDNSConfiguring {
             interfaceIndex: resources.identity?.interfaceIndex,
         )
         else { throw DaemonFailure.portSystem(code: EIO) }
+        if let revision {
+            verifiedListing = VerifiedListing(key: key, value: expected, revision: revision, readAt: clock.now)
+        }
     }
 
     private func resource(_ generation: Generation) throws -> GenerationResources {

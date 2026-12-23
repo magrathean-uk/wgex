@@ -50,7 +50,7 @@ public nonisolated extension MacStrings {
         timeline, rawLog, rawLogsAreNotAvailableFromThis, noLogLinesYet, saveLog, theLogCouldNotBeSaved,
         statusChanged, handshakeCompleted, noReplyFromThePeer, peerEndpointChanged,
         transportChanged, networkChangedReconnecting, connectionFailed, captiveWindowOpened, killSwitchNotAvailableOnThis,
-        anotherTunnelIsConnected, tunnelNotFound, theConfigurationIsInvalid, keysAreUnavailable, backgroundServiceUnavailable,
+        anotherTunnelIsConnected, tunnelNotFound, theConfigurationIsInvalid, keysAreUnavailable, backgroundServiceFailed,
         permissionDenied, timedOut, events, noEventsYet,
     ]
 

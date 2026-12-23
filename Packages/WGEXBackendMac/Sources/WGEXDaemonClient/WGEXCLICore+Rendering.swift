@@ -2,6 +2,7 @@
 // swiftformat:disable redundantInternal
 import Foundation
 import WGEXCore
+import WGEXDaemonProtocol
 
 internal extension WGEXCLICore {
     /// `report`: the text is the command's report although its exit status is not 0 (see `CLIResult.isError`).
@@ -49,14 +50,22 @@ internal extension WGEXCLICore {
     static let trialRecoveryPage =
         "https://github.com/magrathean-uk/wgex/blob/main/docs/command-line.md#if-the-service-does-not-answer-during-a-trial"
 
-    /// What a status read says about a start that failed for another VPN; nothing for any other state.
+    /// What a status read says about the cause of a failure, by the name the same error has as an answer; nothing for any other
+    /// state.
     static func failedStatusFields(_ status: TunnelStatus) -> [String: Any] {
-        guard case .failed(.anotherVPNActive, _, _) = status.phase else { return [:] }
-        return ["failure": anotherVPNName, "message": anotherVPNMessage, "nextStep": anotherVPNNextStep]
+        guard let name = failureName(status.phase) else { return [:] }
+        guard name == anotherVPNName else { return ["failure": name] }
+        return ["failure": name, "message": anotherVPNMessage, "nextStep": anotherVPNNextStep]
     }
 
     static func failedStatusText(_ status: TunnelStatus) -> String {
-        guard case .failed(.anotherVPNActive, _, _) = status.phase else { return "" }
-        return "failure: \(anotherVPNName): \(anotherVPNMessage) \(anotherVPNNextStep)\n"
+        guard let name = failureName(status.phase) else { return "" }
+        return name == anotherVPNName ? "failure: \(name): \(anotherVPNMessage) \(anotherVPNNextStep)\n" : "failure: \(name)\n"
+    }
+
+    /// Nil for the service's general failure too: its name as an answer says that the service is missing, and here it answered.
+    private static func failureName(_ phase: TunnelPhase) -> String? {
+        guard case let .failed(error, _, _) = phase, error != .backendUnavailable else { return nil }
+        return DaemonError.tunnel(error).presentation.cliName
     }
 }

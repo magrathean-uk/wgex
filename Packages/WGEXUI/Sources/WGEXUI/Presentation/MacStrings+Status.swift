@@ -32,6 +32,11 @@ public nonisolated extension MacStrings {
     static let openWGEXToReconnectTraffic = "Open WGEX to reconnect. Traffic stays blocked until then"
     /// Copy used in the shared protection presenter.
     static let theConnectionFailedTheKill = "The connection failed. The kill switch is blocking traffic"
+    /// A failed tunnel that blocks nothing, with its short cause.
+    static func theConnectionFailed(_ cause: String) -> String {
+        "The connection failed: \(cause)"
+    }
+
     /// Copy used in the shared protection presenter.
     static let disconnectingTheKillSwitchIs = "Disconnecting. The kill switch is blocking traffic"
     /// Copy used in the shared protection presenter.

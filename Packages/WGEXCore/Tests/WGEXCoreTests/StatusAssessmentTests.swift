@@ -37,6 +37,17 @@ private struct StatusAssessmentTests {
     }
 
     @Test
+    func `a failure that blocks nothing offers reconnect, as the same failure unverified does`() {
+        let failed = status(.failed(.timedOut, blockedByPolicy: false, needsSecrets: false), .unprotected)
+        for platform in StatusAssessment.Platform.allCases {
+            let assessment = StatusAssessment(status: failed, platform: platform)
+            #expect(assessment.standing == .unprotected && assessment.nextAction == .reconnect)
+            #expect(assessment.stateWord == StatusWords.notProtected)
+        }
+        #expect(StatusAssessment(status: status(.idle, .unprotected), platform: .mac).nextAction == .connect)
+    }
+
+    @Test
     func `an unverified status from a responding service follows the phase, a silent one only offers a new check`() {
         let failed = status(.failed(.timedOut, blockedByPolicy: false, needsSecrets: false), .unknown)
         #expect(StatusAssessment(status: failed, platform: .mac).nextAction == .reconnect)

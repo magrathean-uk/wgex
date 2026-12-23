@@ -72,7 +72,7 @@ public nonisolated extension ProtectionPresentation {
         case .reasserting: reasserting(status)
         case .blocked: blocked(status.phase)
         case .captiveWindow: captiveWindow(status.protection, now: context.now, userInitiated: context.userInitiated)
-        case .unprotected: unprotected(userInitiated: context.userInitiated)
+        case .unprotected: unprotected(status.phase, userInitiated: context.userInitiated)
         case .unsupported: unsupported(status, context: context)
         case .unknown, .stale, .inactive: unknown(unknownReason(status, context: context), context: context)
         }
@@ -164,14 +164,19 @@ public nonisolated extension ProtectionPresentation {
         )
     }
 
-    private static func unprotected(userInitiated: Bool) -> ProtectionPresentation {
-        ProtectionPresentation(
+    /// With the kill switch off a failed tunnel is unprotected, not blocked; the line then says that it failed, and why.
+    private static func unprotected(_ phase: TunnelPhase, userInitiated: Bool) -> ProtectionPresentation {
+        var secondary = MacStrings.trafficCanLeaveOutsideTheTunnel
+        if case let .failed(error, _, _) = phase {
+            secondary = joinSentences([MacStrings.theConnectionFailed(EventDescription.errorText(error)), secondary])
+        }
+        return ProtectionPresentation(
             verdict: .unprotected,
             glyph: ProtectionVerdict.unprotected.glyph,
             ring: .none,
             colour: .unprotected,
             primary: MacStrings.unprotected,
-            secondary: MacStrings.trafficCanLeaveOutsideTheTunnel,
+            secondary: secondary,
             feedback: userInitiated ? .none : .warning,
         )
     }

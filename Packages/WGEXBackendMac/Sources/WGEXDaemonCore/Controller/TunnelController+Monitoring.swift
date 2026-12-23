@@ -208,15 +208,7 @@ public extension TunnelController {
     func monitoringRecovered() async {
         guard protectionFailureReason == Self.monitorFailureMessage else { return }
         protectionFailureReason = nil
-        switch await ports.policy.verification() {
-        case .protected:
-            if case .active = snapshot.phase {
-                snapshot.protection = honest(.protected)
-            }
-        case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
-        case .unprotected: snapshot.protection = .unprotected
-        default: break
-        }
+        snapshot.protection = await measuredProtection()
         publish()
     }
 

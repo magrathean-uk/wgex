@@ -160,9 +160,11 @@
         }
 
         /// The way out of a failed start, in the sentence the user needs: Deactivate, or Sign In to This Network… where the
-        /// service offers it. With another VPN in the way it says to turn that off first.
+        /// service offers it. With another VPN in the way it says to turn that off first, and without the keys how to hand them
+        /// over.
         private static func failedNote(_ model: MacShellModel) -> String? {
-            guard case let .failed(error, _, _) = model.status.phase else { return nil }
+            guard case let .failed(error, _, needsSecrets) = model.status.phase else { return nil }
+            if needsSecrets, model.status.protection == .unprotected { return ReconnectingCopy.failedWithoutKeys }
             let wayOut = model.signInOffered ? ReconnectingCopy.failedWayOutWithSignIn : ReconnectingCopy.failedWayOut
             return error == .anotherVPNActive ? MigrationCopy.anotherVPNFailedNote + " " + wayOut : wayOut
         }

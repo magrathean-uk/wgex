@@ -174,7 +174,9 @@ public actor DaemonNetworkMonitoring {
         if value.readFailed {
             await controller.monitoringFailed()
         }
-        guard underlayModel.receive(value) else { return false }
+        // A failed read is always read again: the good read that followed the last one never came through this stream, so an
+        // equal failure is a new one, not a repetition.
+        guard underlayModel.receive(value) || value.readFailed else { return false }
         pending.removeAll(where: \.isUnderlay); pending.append(.underlay(value))
         if await controller.restoresUnderlay(value, previous: previous) {
             retryAt = nil; retryAttempt = 0

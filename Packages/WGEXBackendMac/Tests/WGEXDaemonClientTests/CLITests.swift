@@ -410,9 +410,12 @@ private struct CLIFailureCategoriesTests {
         var status = TunnelStatus.idle
         status.phase = .failed(.engine(code: -5), blockedByPolicy: false, needsSecrets: false)
         await service.setStatus(status)
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status", "--json"])
+        let cli = WGEXCLICore(client: client, service: CLIServiceState())
+        let result = await cli.run(["status", "--json"])
         #expect(result.exitCode == 0)
         #expect(result.output.contains("\"phase\":\"failed\""))
+        #expect(result.output.contains("\"failure\":\"engine\""))
+        #expect(await cli.run(["status"]).output.contains("\nfailure: engine\n"))
         await client.disconnect()
     }
 

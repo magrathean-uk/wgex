@@ -265,6 +265,21 @@
             #expect(model.signInOffered)
         }
 
+        /// The service has stopped trying and holds nothing back: the keys are missing, not a sign-in page.
+        @Test
+        func `sign-in is not offered to a tunnel without its keys unless traffic is blocked`() {
+            let model = shell()
+            for blocked in [false, true] {
+                var status = TunnelStatus(
+                    phase: .failed(.secretsUnavailable, blockedByPolicy: blocked, needsSecrets: true),
+                    protection: blocked ? .blocked : .unprotected, transport: nil, health: .idle, recentEvents: [],
+                )
+                status.activeProfileID = UUID()
+                model.receive(status, at: Self.date)
+                #expect(model.signInOffered == blocked)
+            }
+        }
+
         /// After a stop that failed part-way, or a rolled-back cutover, the phase reads failed while no tunnel is meant to be
         /// up. The service refuses a sign-in window then, so the app does not offer one.
         @Test

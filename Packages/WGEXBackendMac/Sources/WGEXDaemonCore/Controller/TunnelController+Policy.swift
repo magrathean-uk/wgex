@@ -34,7 +34,17 @@ package extension TunnelController {
             scheduleMaintenanceRetry()
         }
         snapshot.phase = phase; snapshot.protection = protectionFailureReason == nil ? protection : .unknown
-        snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
+        recordPhase(); publish()
+    }
+
+    /// The event of the phase just taken: a failure carries its cause, so the log names it.
+    private func recordPhase() {
+        let kind: TunnelEvent.Kind = if case let .failed(error, _, _) = snapshot.phase {
+            .failed(error)
+        } else {
+            .phaseChanged
+        }
+        snapshot.record(TunnelEvent(date: clock.wallNow, kind: kind, generation: generation))
     }
 
     /// Table = off with the kill switch off installs no route and renders only the unbound blocks: part of the protection
@@ -159,7 +169,7 @@ package extension TunnelController {
         snapshot.recoveryFailureReason = .blockingPolicyFailed
         snapshot.phase = .failed(missing ? .secretsUnavailable : .backendUnavailable, blockedByPolicy: blocked, needsSecrets: missing)
         snapshot.protection = blocked ? .blocked : (measured == .unprotected && protectionFailureReason == nil ? .unprotected : .unknown)
-        snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
+        recordPhase(); publish()
     }
 
     func verifyNetwork(_ expectation: ProtectionExpectation) async throws {
@@ -195,15 +205,7 @@ package extension TunnelController {
             try await applyGated(journal.snapshot().pfPolicy, generation: generation)
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
-            switch await ports.policy.verification() {
-            case .protected: snapshot.protection = honest(.protected)
-            case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
-            case .captiveWindow:
-                if let window = journal.snapshot().captiveWindow {
-                    snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
-                }
-            default: snapshot.protection = .unknown
-            }
+            snapshot.protection = await measuredProtection()
             publish()
         }
     }
@@ -259,6 +261,24 @@ package extension TunnelController {
     func measuredBlockingProtection() async -> ProtectionState {
         guard await ports.policy.verification() == .blocked else { return .unknown }
         return await ports.policy.blocksTraffic() ? .blocked : .unprotected
+    }
+
+    /// The one step from what the packet filter measured to the protection the status shows, for every path that reads the
+    /// filter again outside a transition: a repair, a recovered network read, a finished rollback. Protected needs a tunnel
+    /// that is up, a sign-in window needs its record, and while the monitor cannot vouch for the network nothing is claimed.
+    func measuredProtection() async -> ProtectionState {
+        let measured = await ports.policy.verification()
+        guard protectionFailureReason == nil else { return .unknown }
+        switch measured {
+        case .protected:
+            guard case .active = snapshot.phase else { return .unknown }
+            return honest(.protected)
+        case .captiveWindow:
+            return journal.snapshot().captiveWindow.map { ProtectionState.captiveWindow(expires: $0.expiresAtWall) } ?? .unknown
+        case .blocked: return await measuredBlockingProtection()
+        case .unprotected: return .unprotected
+        case .rulesVerified, .unknown: return .unknown
+        }
     }
 
     static func isCaptive(_ policy: PacketFilterPolicy) -> Bool {

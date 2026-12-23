@@ -18,7 +18,7 @@ internal struct EndpointRotationState {
     internal var exhausted: Set<PublicKey> = []
     /// When the tunnel came up: the start for a peer nothing was asked of while no server answers at all.
     internal var attemptStarted: Duration?
-    /// A path change's endpoint refresh has not finished yet, so a maintenance retry runs it again.
+    /// A path change's endpoint refresh has not finished yet, so a maintenance retry, or the close of a sign-in window, runs it.
     internal var refreshPending = false
     /// When an unanswered first txWithoutRx window becomes a lost peer unless a handshake arrives first.
     internal var peerLossCheckAt: Duration?

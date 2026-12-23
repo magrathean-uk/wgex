@@ -137,14 +137,24 @@ extension TunnelController {
         forgetSilentPeers(evaluation.requests)
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .pathChanged, generation: generation)); publish()
         guard satisfied else {
+            // Whoever opens a sign-in window often joins the network it is for afterwards: a lost path does not end it.
+            if signInWindowOpen {
+                rotation.refreshPending = engines[generation] != nil
+                try await renewCaptivePolicy(generation: generation)
+                return
+            }
             if intended != nil {
                 throw DaemonFailure.controllerOperationFailed
             }
             return
         }
-        guard let engine = engines[generation] else { return }
-        // Whatever step fails below, a maintenance retry still owes this network its endpoints; a sign-in window defers them.
-        rotation.refreshPending = journal.snapshot().captiveWindow == nil
+        guard let engine = engines[generation] else {
+            try await renewCaptivePolicy(generation: generation)
+            return
+        }
+        // Whatever step fails below, a maintenance retry still owes this network its endpoints; the close of a sign-in window
+        // looks them up otherwise.
+        rotation.refreshPending = true
         try await engine.bumpSockets(v4: underlay.socketV4, v6: underlay.socketV6)
         if let intended, let identity = resource(generation).identity {
             let registration = try await registry.profile(intended.profileID, connectionUID: intended.ownerUID)
@@ -153,16 +163,19 @@ extension TunnelController {
                 try await ports.routes.install(resource(generation).routes, generation: generation)
             }
         }
-        // Captive windows must retain withdrawn routes and DNS throughout path changes.
-        guard journal.snapshot().captiveWindow == nil else { return }
+        // Captive windows must retain withdrawn routes and DNS throughout path changes; only their rules follow the network.
+        guard journal.snapshot().captiveWindow == nil else {
+            try await renewCaptivePolicy(generation: generation)
+            return
+        }
         try await performRefreshEndpoints(generation: generation)
     }
 }
 
 public extension TunnelController {
     /// A daemon bookkeeping tick, independent of UI statistics subscriptions. It never resolves successful peers on a timer.
+    /// It publishes changes only: the dispatcher's own timer reports the status at rest.
     func tick() async throws {
-        publish()
         guard !uninstallFenced else { return } // Inert during and after an uninstall (M05-T07).
         try await requireSecureInstallOnTick()
         if needsRecovery || startup.reconciliationPending {
@@ -205,7 +218,6 @@ extension TunnelController {
         let epoch = generation
         let before = snapshot
         try await verifyPeriodically(epoch: epoch)
-        // Tick publications carry health/policy changes. The dispatcher owns the independent reporting heartbeat.
         guard let engine = engines[generation] else {
             publishIfChanged(from: before)
             return
@@ -224,7 +236,7 @@ extension TunnelController {
         try await verifyPolicy(refresh: true)
         if let engine = engines[epoch], resource(epoch).identity != nil, journal.snapshot().captiveWindow == nil {
             try await verifyOffActor(ProtectionExpectation(
-                resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine,
+                resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine, periodic: true,
             ))
             try check(epoch)
         }

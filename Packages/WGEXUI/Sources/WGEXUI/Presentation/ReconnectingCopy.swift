@@ -11,4 +11,8 @@ public nonisolated enum ReconnectingCopy {
 
     /// The tunnel page's failed state otherwise.
     public static let failedWayOut = "Other apps cannot look up names until the tunnel connects. Choose Deactivate to go back to normal."
+
+    /// The tunnel page when the service has no keys for this tunnel and the kill switch is off: it has stopped trying and
+    /// lifted its name lookup block, so neither that block nor a hotel Wi-Fi is the problem.
+    public static let failedWithoutKeys = "The background service does not have this tunnel's keys, so it cannot connect. Choose Deactivate, then Activate, to hand them over again."
 }

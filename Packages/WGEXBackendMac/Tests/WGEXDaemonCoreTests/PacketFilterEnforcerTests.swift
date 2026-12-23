@@ -383,6 +383,25 @@ private struct OutsideTrafficTests {
         #expect(text.hasSuffix(Self.blockAll) == killSwitch)
     }
 
+    /// Wi-Fi to Ethernet while the window is open: what it let out on the first interface ends with it too.
+    @Test
+    func `the end of a sign-in window ends its connections on every interface it was open on`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        let window = try CaptiveWindowModel.open(seconds: 60, maximum: 300, continuous: .zero, wall: Date())
+        try await enforcer.configureProfile(ControllerHarness.makeProfile())
+        for name in ["en0", "en1"] {
+            try await enforcer.setModifiers(PolicyModifiers(
+                allowLAN: false, captiveWindow: window, consoleUID: 501,
+                underlay: UnderlaySnapshot(v4: 4, v6: nil, resolvers: [], interfaceNames: [name], interfaceV4Name: name),
+            ))
+            try await enforcer.apply(.captiveWindow(expires: window.expiresAtWall))
+        }
+        #expect(await !system.calls.contains { $0.contains("states") })
+        try await enforcer.apply(.error)
+        let kills = await system.calls.filter { $0.contains("states") }
+        #expect(kills == [["-i", "en1", "-F", "states"], Self.kill])
+    }
+
     /// With the kill switch off, AllowedIPs that carry the whole internet as ranges block no more than 0.0.0.0/0 does while the
     /// tunnel is not up. A kill switch, and the connected state, keep every range in the block.
     @Test(arguments: [Self.halves, Self.withoutPrivate], [false, true])

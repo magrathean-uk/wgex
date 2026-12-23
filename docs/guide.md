@@ -330,7 +330,7 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 
 Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. With it off, the tunnel may still not come up until you have signed in, and apps get no name resolution in the meantime. So the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…** whenever traffic is blocked, or a tunnel that is meant to be up is connecting, reconnecting or has failed. The menu offers the same. Both ask you to confirm first and warn that your traffic is not protected.
 
-Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
+Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." You can open the window first and join the Wi-Fi afterwards: changing the network does not end it. The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
 
 ### Lockdown
 
@@ -496,6 +496,7 @@ If the background service is not running, for example because you never allowed 
 | Camera access is off | In Settings, allow WGEX to use the camera, or add the tunnel from a file. |
 | That code could not be read | Hold the camera steady with the whole code in the frame. |
 | Keys unavailable | Unlock the device so the keys can be read. |
+| The background service does not have this tunnel's keys (Mac) | Choose **Deactivate**, then **Activate**. The app hands the keys over again. |
 | Allow Location for WGEX in System Settings, Privacy and Security | On-demand rules that list Wi-Fi names need the network name. Allow Location for WGEX. |
 | This version of WGEX cannot read this tunnel … (iPhone and iPad) | A newer version of WGEX probably saved it, or its file is damaged. Update WGEX, or delete the tunnel and import its file again. |
 | WGEX could not read its own settings, so they were reset. (iPhone and iPad) | The tunnels and their keys are as they were. The order of the list and which tunnel is selected start again. |

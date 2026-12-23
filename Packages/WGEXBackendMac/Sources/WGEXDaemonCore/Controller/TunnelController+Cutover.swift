@@ -561,12 +561,7 @@ package extension TunnelController {
         snapshot.phase = incomplete ? .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false) : .idle
         snapshot.recoveryFailureReason = incomplete ? .reconciliationFailed : nil
         // As measured, and never protected: the trial's engine and routes are gone (M08-T19b R1).
-        let rolledBack = await ports.policy.verification()
-        snapshot.protection = switch rolledBack {
-        case .unprotected: .unprotected
-        case .blocked: await ports.policy.blocksTraffic() ? .blocked : .unprotected
-        default: .unknown
-        }
+        snapshot.protection = await measuredProtection()
         operationLog("cutover rollback end reason=\(reason.rawValue) \(incomplete ? "incomplete" : "complete")")
         publish()
         if !incomplete, retrying {
