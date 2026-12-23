@@ -123,7 +123,8 @@ class UpdateBuilderTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 UPDATE.next_version(ROOT, requested)
         app = UPDATE.app_path(ROOT, dict(WGEX_BUILD_ROOT="/builds"))
-        self.assertEqual(app, Path("/builds") / ROOT.name / "lab-update" / ROOT.name / "derived-data/Build/Products/Lab/WGEX.app")
+        checkout = LIVE.STATE.build_root(ROOT).name
+        self.assertEqual(app, Path("/builds") / checkout / "lab-update" / checkout / "derived-data/Build/Products/Lab/WGEX.app")
         self.assertEqual(UPDATE.receipt_version(inputs("3")), 3)
         self.assertIsNone(UPDATE.receipt_version(dict(targets=dict(a=dict(CURRENT_PROJECT_VERSION="1"), b=dict(CURRENT_PROJECT_VERSION="2")))))
 
@@ -135,7 +136,8 @@ class UpdateBuilderTests(unittest.TestCase):
             result = subprocess.run(["bash", str(LAB / "update/build.sh"), "--dry-run"], env=env, capture_output=True, timeout=120, check=False)
             text = result.stdout.decode() + result.stderr.decode()
             self.assertEqual(result.returncode, 0, text)
-            expected = Path(directory) / ROOT.name / "lab-update" / ROOT.name / "derived-data"
+            checkout = LIVE.STATE.build_root(ROOT).name
+            expected = Path(directory) / checkout / "lab-update" / checkout / "derived-data"
             self.assertIn("-derivedDataPath " + str(expected), text)
             self.assertIn("CURRENT_PROJECT_VERSION=" + str(base + 1), text)
             self.assertIn("-configuration Lab", text)

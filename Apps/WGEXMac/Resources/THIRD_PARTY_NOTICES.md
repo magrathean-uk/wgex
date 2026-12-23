@@ -18,6 +18,8 @@ affiliated with or endorsed by the WireGuard project.
 - Licence: Apache-2.0
 - Files: 2 vendored, modifications: none
 
+Adapted in WGEX (destinations in `Vendor/PATCHES.md`):
+
   - `Vendor/firezone/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift`
   - `Vendor/firezone/FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift`
 
@@ -256,6 +258,13 @@ Licence text (`Vendor/firezone/LICENSE`):
 - Licence: MIT
 - Files: 11 vendored, modifications: none
 
+Adapted in WGEX (destinations in `Vendor/PATCHES.md`):
+
+  - `Vendor/wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift`
+  - `Vendor/wireguard-apple/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift`
+
+Kept in the source tree for reference; no code in WGEX is adapted from these:
+
   - `Vendor/wireguard-apple/Sources/WireGuardKit/Endpoint.swift`
   - `Vendor/wireguard-apple/Sources/WireGuardKit/IPAddressRange.swift`
   - `Vendor/wireguard-apple/Sources/WireGuardKit/DNSServer.swift`
@@ -264,9 +273,7 @@ Licence text (`Vendor/firezone/LICENSE`):
   - `Vendor/wireguard-apple/Sources/WireGuardKit/InterfaceConfiguration.swift`
   - `Vendor/wireguard-apple/Sources/WireGuardKit/PeerConfiguration.swift`
   - `Vendor/wireguard-apple/Sources/WireGuardKit/PrivateKey.swift`
-  - `Vendor/wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift`
   - `Vendor/wireguard-apple/Sources/Shared/Model/String+ArrayConversion.swift`
-  - `Vendor/wireguard-apple/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift`
 
 Origin notice (`Vendor/wireguard-apple/NOTICE`):
 
@@ -321,11 +328,16 @@ SOFTWARE.
 - Licence: MIT
 - Files: 7 vendored, modifications: none
 
+Adapted in WGEX (destinations in `Vendor/PATCHES.md`):
+
   - `Vendor/wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift`
   - `Vendor/wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift`
-  - `Vendor/wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift`
   - `Vendor/wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift`
   - `Vendor/wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift`
+
+Kept in the source tree for reference; no code in WGEX is adapted from these:
+
+  - `Vendor/wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift`
   - `Vendor/wombat-vpn/App/Model/QRImport.swift`
   - `Vendor/wombat-vpn/App/Model/NERules.swift`
 
@@ -900,7 +912,7 @@ Remote Swift packages pinned in `Config/Package.resolved` and linked into the Ma
 
 ### Sparkle
 
-- Version: `2.9.6`
+- Version: `2.11.1`
 - Licence: MIT, plus the notices of the components its LICENSE file lists (bsdiff and SUSignatureVerifier BSD-style, sais-lite MIT, ed25519 zlib-style)
 - Source: `Config/Licences/Sparkle/LICENSE` (copied unchanged from the pinned source)
 

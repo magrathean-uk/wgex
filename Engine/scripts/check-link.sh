@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Inspect built Mach-O files only. Never launches any product.
+# Usage: check-link.sh [Debug|Release]                                        engine placement in the ordinary build output
+#        check-link.sh --release [mac|all] [ordinary|own-mac] [PRODUCTS]      Release content; PRODUCTS (absolute) holds Release/WGEX.app
 set -euo pipefail
 # shellcheck source=Engine/scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -13,7 +15,9 @@ if [[ "${1:-}" == --release ]]; then
   [[ "$release_platform" == mac || "$release_platform" == all ]] || die "release platform must be mac or all"
   [[ "$release_mode" == ordinary || "$release_mode" == own-mac ]] || die "release mode must be ordinary or own-mac"
   [[ "$release_mode" != own-mac || "$release_platform" == mac ]] || die "own-Mac release mode requires mac"
-  (($# <= 3)) || die "unexpected release-link arguments"
+  (($# <= 4)) || die "unexpected release-link arguments"
+  products="${4:-$products}"
+  [[ "$products" == /* ]] || die "the products folder must be an absolute path"
   # The marker is the own-Mac leaf common name: WGEX_OWN_MAC_LEAF, else the value in the git-ignored
   # Config/Local.xcconfig. Without either (an ordinary check on a clean checkout), any Apple Development
   # leaf-shaped string counts as the marker; own-Mac mode needs the exact value.

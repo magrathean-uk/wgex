@@ -5,9 +5,10 @@
 Run as `python3 -I Tools/lint/notices.py [--check] [--output PATH]`.
 
 Default: write THIRD_PARTY_NOTICES.md at the repository root.
---check: verify test-support and Swift package notices and the ledger (every listed file exists; every row whose
+--check: verify the vendored source, test-support and Swift package notices and the ledger (every listed file exists; every row whose
          Modifications cell is "none yet" still matches its SHA-256; every file
-         under an origin directory is listed) and write nothing.
+         under an origin directory is listed; the Status cells and the "Adapted from"
+         headers in Packages/ agree with the Adaptations table) and write nothing.
 --output PATH: write somewhere else ("-" for stdout).
 
 Sources:
@@ -29,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,7 +57,7 @@ TEST_MODULES = {
 SWIFT_PACKAGES = {
     "sparkle": (
         "Sparkle",
-        "2.9.6",
+        "2.11.1",
         "MIT, plus the notices of the components its LICENSE file lists (bsdiff and SUSignatureVerifier BSD-style, sais-lite MIT, ed25519 zlib-style)",
         "Sparkle/LICENSE",
         "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe",
@@ -80,6 +82,9 @@ LICENCE_FILES = {
     "wombat-vpn": "LICENSE",
     "firezone": "LICENSE",
 }
+
+# The header line of a WGEX source file with adapted code: "// Adapted from <origin> <path in the origin>/<file>".
+ADAPTED_HEADER = re.compile(r"(?m)^// Adapted from (wireguard-apple|wombat-vpn|firezone) (?:swift/apple )?(?:\S+/)?([^/\s]+\.swift)\b")
 
 HEADER = """# Third-party notices
 
@@ -128,6 +133,31 @@ def parse_ledger() -> list[dict[str, str]]:
     return rows
 
 
+def adaptations() -> dict[str, str]:
+    """Vendored file -> the destination cells of its rows in the Adaptations table of Vendor/PATCHES.md."""
+    found: dict[str, str] = {}
+    for line in LEDGER.read_text(encoding="utf-8").partition("\n## Adaptations\n")[2].splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("| `") and len(cells) == 4:
+            found[cells[0].strip("`")] = found.get(cells[0].strip("`"), "") + cells[2]
+    return found
+
+
+def check_adaptations(rows: list[dict[str, str]]) -> list[str]:
+    """A source file is `adapted` exactly when it has an Adaptations row, and every adapted file in Packages/ is in one."""
+    adapted = adaptations()
+    sources = {r["File"]: r["Status"] for r in rows if r["File"].split("/", 1)[1] not in LICENCE_FILES.values()}
+    problems = [f"{rel}: Status must be '{'adapted' if rel in adapted else 'reference only'}' (Adaptations table)"
+                for rel, status in sources.items() if status != ("adapted" if rel in adapted else "reference only")]
+    problems += [f"{rel}: in the Adaptations table but not in the Files table" for rel in sorted(set(adapted) - set(sources))]
+    for path in sorted((ROOT / "Packages").glob("*/*/**/*.swift")):
+        for origin, name in ADAPTED_HEADER.findall(path.read_text(encoding="utf-8")):
+            destinations = "".join(cell for rel, cell in adapted.items() if rel.startswith(origin + "/") and rel.endswith("/" + name))
+            if f"/{path.name}`" not in destinations and f"`{path.name}`" not in destinations:
+                problems.append(f"{path.relative_to(ROOT)}: says it is adapted from {origin} {name} but has no Adaptations row")
+    return problems
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -155,7 +185,7 @@ def check_ledger(rows: list[dict[str, str]]) -> list[str]:
         if rel in listed or rel == "PATCHES.md" or path.name == "NOTICE" or path.name == ".DS_Store":
             continue
         problems.append(f"{rel}: present under Vendor/ but not in the ledger")
-    return problems
+    return problems + check_adaptations(rows)
 
 
 def vendored_section(rows: list[dict[str, str]]) -> str:
@@ -173,9 +203,10 @@ def vendored_section(rows: list[dict[str, str]]) -> str:
         out.append(f"- Licence: {first['Licence']}")
         out.append(f"- Files: {len(sources)} vendored, modifications: " + ("none" if all(r["Modifications"].lower().startswith("none") for r in group) else "see `Vendor/PATCHES.md`"))
         out.append("")
-        for r in sources:
-            out.append(f"  - `Vendor/{r['File']}`")
-        out.append("")
+        for status, title in (("adapted", "Adapted in WGEX (destinations in `Vendor/PATCHES.md`):"),
+                              ("reference only", "Kept in the source tree for reference; no code in WGEX is adapted from these:")):
+            files = [f"  - `Vendor/{r['File']}`" for r in sources if r["Status"] == status]
+            out += [title, "", *files, ""] if files else []
         notice = VENDOR / origin / "NOTICE"
         lic = VENDOR / origin / LICENCE_FILES.get(origin, "LICENSE")
         if notice.is_file():
@@ -439,9 +470,9 @@ def main() -> int:
     if args.check:
         try:
             notices = Path(args.notices).read_text(encoding="utf-8")
-            for expected in (engine_test_section().rstrip(), windows_section().rstrip(), swift_section(Path(args.resolved)).rstrip()):
+            for expected in (vendored_section(rows).rstrip(), engine_test_section().rstrip(), windows_section().rstrip(), swift_section(Path(args.resolved)).rstrip()):
                 if expected not in notices:
-                    raise LedgerError("test-support, Windows-only or Swift package notices stale; regenerate THIRD_PARTY_NOTICES.md")
+                    raise LedgerError("vendored source, test-support, Windows-only or Swift package notices stale; regenerate THIRD_PARTY_NOTICES.md")
         except (LedgerError, OSError) as exc:
             print(f"notices: {exc}", file=sys.stderr)
             return 1

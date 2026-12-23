@@ -304,7 +304,7 @@ run_ok 'pcap fetch is guest scp only' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/t
 contains 'pcap fetch uses scp' 'scp -F /dev/null'
 contains 'capture stops inside guest before fetch' 'capture/stop-capture.sh'
 run_ok 'pcap override uses checkout-scoped manual captures' env WGEX_BUILD_ROOT="$work/builds" bash "$base/fetch-pcaps.sh" --dry-run
-tree="$(basename "$(cd "$base/../../.." && pwd)")"
+tree="$(basename "$(python3 -I -B "$base/../../../Config/Scripts/build_root.py")")"
 contains 'manual captures use the canonical build root' "$work/builds/$tree/lab-captures/manual"
 # M03-T11: the macOS 27 guest is the same scripts with parameters; the macOS 26 defaults above are unchanged.
 g27=(env WGEX_LAB_VM=macos27-wgex WGEX_LAB_USER=admin FAKE_GUEST_VERSION=27.2)

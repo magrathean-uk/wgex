@@ -36,6 +36,8 @@
 	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
 	<key>SUEnableSystemProfiling</key>
 	<false/>
 	<key>NSLocationUsageDescription</key>

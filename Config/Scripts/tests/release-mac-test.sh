@@ -122,6 +122,9 @@ t_preflight_refuses_each_unsafe_state() {
   preflight_fails "tag on another commit" "git commit -q --allow-empty -m later" tag || return 1
   preflight_fails "build number not bumped" "$sed_local 's/^CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = 1/' Config/Base.xcconfig && git commit -qam b && git tag -f v2026.01.1" build-number || return 1
   preflight_fails "version not newer" "git tag v2026.01.2 HEAD~1" version || return 1
+  # The first tag of this repository has no leading v: its version and build number are taken all the same.
+  preflight_fails "version of a tag without a v" "git tag 2026.01.1 HEAD~1" version || return 1
+  preflight_fails "build number of a tag without a v" "git tag -d v2026.01.0 && git tag 2026.01.0 HEAD~1 && $sed_local 's/^CURRENT_PROJECT_VERSION = .*/CURRENT_PROJECT_VERSION = 1/' Config/Base.xcconfig && git commit -qam b && git tag -f v2026.01.1" build-number || return 1
   preflight_fails "calendar format" "$sed_local 's/^MARKETING_VERSION = .*/MARKETING_VERSION = 2026.1.1/' Config/Base.xcconfig && git commit -qam b" version || return 1
   preflight_fails "stale green marker" "git commit -q --allow-empty -m later && git tag -f v2026.01.1" green || return 1
   preflight_fails "engine out of date" "printf 'import sys\nsys.exit(1)\n' > Engine/scripts/source-digest.py && git commit -qam e && git tag -f v2026.01.1" engine-current || return 1
@@ -135,6 +138,8 @@ t_preflight_refuses_each_unsafe_state() {
   preflight_fails "http feed" "$sed_local 's#https:/#http:/#' Config/Local.xcconfig" sparkle-feed || return 1
   preflight_fails "placeholder public key" "$sed_local '/WGEX_SPARKLE_PUBLIC_ED_KEY/d' Config/Local.xcconfig" sparkle-key || return 1
   preflight_fails "short public key" "$sed_local 's/^WGEX_SPARKLE_PUBLIC_ED_KEY = .*/WGEX_SPARKLE_PUBLIC_ED_KEY = AQEB/' Config/Local.xcconfig" sparkle-key || return 1
+  preflight_fails "Sparkle tools of another release" "echo '# other' >>\"\$PWD.bin/sign_update\"" sparkle-tools || return 1
+  preflight_fails "no Sparkle tool pins" "echo '[sparkle]' >Toolchain.lock && git commit -qam p && git tag -f v2026.01.1" sparkle-tools || return 1
   preflight_fails "no release repository" "$sed_local '/WGEX_RELEASE_REPO/d' Config/Local.xcconfig" release-repo || return 1
 }
 
@@ -146,6 +151,28 @@ t_preflight_refuses_a_keychain_key_that_differs_from_the_public_key() {
     return 1
   fi
   assert_has "$output" "FAIL  sparkle-keychain"
+}
+
+t_green_refuses_a_run_that_would_skip_the_vulnerability_check() {
+  fresh || return 1
+  local output marker="$fx.out/green-commit"
+  fixture_stub "$fx.bin" just ':'
+  rm -f "$marker"
+  if output="$(WGEX_OFFLINE=1 fixture_run "$fx" mac green 2>&1)"; then
+    fail_now "green must refuse WGEX_OFFLINE"; return 1
+  fi
+  assert_has "$output" "vulnerability check" || return 1
+  assert_lacks "$(calls)" "just check" || return 1
+  [[ ! -e "$marker" ]] || fail_now "an offline run was recorded as green" || return 1
+  fixture_run "$fx" mac green >/dev/null 2>&1 || fail_now "a complete run must be recorded" || return 1
+  assert_eq "$(cat "$marker")" "$(git -C "$fx" rev-parse HEAD)" || return 1
+  assert_eq "$(calls)" "just check
+just vendor-check" || return 1
+  rm -f "$marker"
+  if STUB_FAIL_MATCH="just vendor-check" fixture_run "$fx" mac green >/dev/null 2>&1; then
+    fail_now "an edited vendored module must not be recorded as green"; return 1
+  fi
+  [[ ! -e "$marker" ]] || fail_now "marker written after a failed check"
 }
 
 t_dry_run_of_every_stage_runs_nothing_and_keeps_order() {
@@ -275,13 +302,44 @@ spctl --assess --type" || return 1
   (cd "$v" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) || fail_now "SHA256SUMS does not describe the stapled files"
 }
 
+t_a_failed_staple_resumes_without_another_upload() {
+  fresh || return 1
+  stage_dir
+  local output match v="$fx.out/$V"
+  # The first staple is the disk image's, the second the app's, and the zip check comes last: a run can stop at each of them.
+  for match in "stapler staple $v/stapled" "stapler staple $v/WGEX.app" "stapler validate $v/zip-check"; do
+    if output="$(WGEX_RELEASE_SEND_TO_APPLE=$V STUB_FAIL_MATCH="$match" fixture_run "$fx" mac notarise 2>&1)"; then
+      fail_now "[$match] a failed step must fail the stage"
+      return 1
+    fi
+    [[ ! -e "$v/NOTARISED" ]] || fail_now "[$match] marker written after a failure" || return 1
+  done
+  assert_eq "$(calls | grep -c "stapler staple $v/stapled")" 7 "five tries, then one in each later run" || return 1
+  output="$(WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise 2>&1)" || fail_now "the resumed run must pass: $output" || return 1
+  assert_has "$output" "submission fixture-id" || return 1
+  assert_eq "$(calls | grep -c "notarytool submit")" 1 "the disk image was uploaded again" || return 1
+  assert_eq "$(marker_value "$v/NOTARISED" dmg)" "$(sha_of "$v/WGEX-$V.dmg")" || return 1
+  (cd "$v" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) || fail_now "SHA256SUMS does not describe the stapled files" || return 1
+  # A run that stopped just before NOTARISED left the stapled image in place; it is known as well.
+  rm -f "$v/NOTARISED"
+  WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise >/dev/null 2>&1 || fail_now "the stapled image must be recognised" || return 1
+  assert_eq "$(calls | grep -c "notarytool submit")" 1 || return 1
+  echo tampered >>"$v/WGEX-$V.dmg"
+  if output="$(WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise 2>&1)"; then
+    fail_now "another disk image must not pass as the accepted one"
+    return 1
+  fi
+  assert_has "$output" "changed after Apple accepted it" || return 1
+  assert_eq "$(calls | grep -c "notarytool submit")" 1
+}
+
 t_notarise_reads_only_stdout_and_never_resubmits_after_an_unreadable_result() {
   fresh || return 1
   stage_dir
   local output
   WGEX_RELEASE_SEND_TO_APPLE=$V STUB_NOTARY_STDERR=1 fixture_run "$fx" mac notarise >/dev/null 2>&1 || fail_now "a progress line on stderr must not break the result" || return 1
   : >"$STUB_LOG"
-  rm -f "$fx.out/$V/NOTARISED"
+  rm -f "$fx.out/$V/NOTARISED" "$fx.out/$V/NOTARY-ACCEPTED"
   if output="$(WGEX_RELEASE_SEND_TO_APPLE=$V STUB_NOTARY_RAW='Error: surprise' fixture_run "$fx" mac notarise 2>&1)"; then
     fail_now "an unreadable result must fail"
     return 1
@@ -323,6 +381,11 @@ t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigne
   assert_eq "$(marker_value "$v/APPCAST-OK" appcast)" "$(sha_of "$v/appcast/appcast.xml")" || return 1
   assert_has "$(calls)" "generate_appcast --account wgex-release --download-url-prefix https://github.com/fixture-org/fixture-repo/releases/download/v$V/" || return 1
   assert_lacks "$(calls)" "ed-key-file" || return 1
+  assert_has "$(calls)" "sign_update --account wgex-release $v/WGEX-$V.zip" || return 1
+  [[ -e "$v/appcast/WGEX-$V.zip" && ! -e "$v/appcast/WGEX-$V.dmg" ]] || fail_now "the feed must offer the zip" || return 1
+  WGEX_RELEASE_SERVE_DMG=1 fixture_run "$fx" mac appcast >/dev/null 2>&1 || fail_now "a feed with the disk image must pass" || return 1
+  assert_has "$(calls)" "sign_update --account wgex-release $v/WGEX-$V.dmg" || return 1
+  [[ -e "$v/appcast/WGEX-$V.dmg" && ! -e "$v/appcast/WGEX-$V.zip" ]] || fail_now "the feed must offer the disk image alone" || return 1
   # A zip rebuilt after notarisation is not the notarised zip: no new appcast is signed for it, and the old one is withdrawn.
   echo rebuilt >>"$v/WGEX-$V.zip"
   if output="$(fixture_run "$fx" mac appcast 2>&1)"; then
@@ -426,6 +489,7 @@ t_a_failed_product_check_stops_the_build() {
   local case assign expected output
   for case in "STUB_DAEMON_CONTENT=NO-CONSTRAINT|lost its parent launch constraint" \
     "STUB_DAEMON_CONTENT=WGEXLabHooks|lab or test symbols" \
+    "STUB_CLI_CONTENT=wgex_test_ping|lab or test symbols" \
     "STUB_ENTITLEMENTS_FAIL=1|check-entitlements.sh" \
     "STUB_PROFILE_UUID=99999999-8888-4777-8666-555555555555|not WGEX_RELEASE_PROFILE"; do
     assign="${case%%|*}"
@@ -512,6 +576,7 @@ publish_refused() {
 # shellcheck disable=SC2016 # the mutations are snippets evaluated inside publish_refused
 t_publish_refuses_stale_or_mismatched_artefacts() {
   publish_refused "package run again after notarisation" 'fixture_run "$fx" mac package' "not both completed" || return 1
+  [[ ! -e "$fx.out/$V/NOTARY-ACCEPTED" ]] || fail_now "a new disk image is still marked as accepted by Apple" || return 1
   publish_refused "build run again after notarisation" 'fixture_run "$fx" mac build' "not both completed" || return 1
   publish_refused "zip changed" 'echo x >>"$v/WGEX-$V.zip"' "changed since NOTARISED" || return 1
   publish_refused "dmg changed" 'echo x >>"$v/WGEX-$V.dmg"' "changed since NOTARISED" || return 1
@@ -524,7 +589,9 @@ t_publish_refuses_stale_or_mismatched_artefacts() {
 
 for t in t_version_validity t_version_order_is_numeric t_next_version_and_future_months t_placeholders_are_recognised \
   t_preflight_passes_on_a_good_fixture t_preflight_refuses_each_unsafe_state \
-  t_preflight_refuses_a_keychain_key_that_differs_from_the_public_key t_dry_run_of_every_stage_runs_nothing_and_keeps_order \
+  t_preflight_refuses_a_keychain_key_that_differs_from_the_public_key \
+  t_green_refuses_a_run_that_would_skip_the_vulnerability_check t_a_failed_staple_resumes_without_another_upload \
+  t_dry_run_of_every_stage_runs_nothing_and_keeps_order \
   t_a_failed_preflight_stops_the_pipeline t_notarise_refuses_without_the_owners_flag_for_this_version \
   t_dry_run_notarise_says_what_a_real_run_needs t_notarise_staples_only_after_acceptance \
   t_notarise_reads_only_stdout_and_never_resubmits_after_an_unreadable_result t_notarise_refuses_files_changed_since_packaging \

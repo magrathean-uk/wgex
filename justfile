@@ -97,6 +97,10 @@ gen:
 engine *args:
     bash Engine/scripts/build-xcframework.sh {{args}}
 
+# Download the engine's Go modules afresh and compare them with Engine/go/vendor; needs the network (pin-bump checklist, Engine/README.md)
+vendor-check:
+    bash Tools/lint/check-go-vendor.sh
+
 # Build the test-support XCFramework [P0-05, P1-18]
 engine-test:
     bash Engine/scripts/build-test-support.sh
@@ -201,14 +205,6 @@ testpeer *args:
 [positional-arguments]
 release target *args:
     @exec /usr/bin/env -u ZDOTDIR -u TMPPREFIX -u NULLCMD -u READNULLCMD -u ARGV0 -u CDPATH -u TMOUT -u BASH_ENV -u ENV bash Config/Scripts/release-mac.sh "$@"
-
-# Software bill of materials [P7-11]
-sbom *args:
-    @echo "not implemented yet: see plan ticket P7-11" >&2; exit 2
-
-# Bump the version [P7-01]
-bump *args:
-    @echo "not implemented yet: see plan ticket P7-01" >&2; exit 2
 
 # Assert engine placement in the built daemon/providers and its absence from apps/CLI [P1-02]
 engine-link-check:

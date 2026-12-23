@@ -27,4 +27,4 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 - **Apple TV**: builds for the simulator only. The app is not wired to a tunnel.
 - `just engine` builds the Go engine into `WGEXEngine.xcframework`, in the git-ignored `Binary` folder of `Packages/WGEXEngine`. It is linked only into the daemon and the tunnel extensions.
 
-Mac releases go through `just release mac`: see [release.md](release.md). There are no `sbom` or `bump` recipes yet; those names in the `justfile` stop with "not implemented".
+Mac releases go through `just release mac`: see [release.md](release.md).

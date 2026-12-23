@@ -167,9 +167,11 @@ still checks every indexed file. Add a fixture and a case in
 
 ## Build output and caches
 
-All builds use `<base>/<checkout-name>`; base is `WGEX_BUILD_ROOT`, then
-`CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`. Worktrees therefore have
-separate DerivedData and SwiftPM scratch. Swift package tests share one scratch
+All builds use `<base>/<checkout-name>-<12 hex digits of its path>`; base is
+`WGEX_BUILD_ROOT`, then `CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`.
+Worktrees and clones therefore have separate DerivedData and SwiftPM scratch,
+also when their folders have the same name. A checkout that moves gets a new
+folder; `just clean` removes only the current one. Swift package tests share one scratch
 path; engine integration, TSan and Lab flags use separate paths. Go and SwiftPM
 dependency caches live under `${CLEAN_DEVELOPMENT_CACHE_ROOT:-<build-root>}/wgex-deps`.
 
@@ -267,7 +269,8 @@ such a `JUST_*` variable in the environment (exit 2, error names the variable),
 and the final line is printed by `timed-step.py --done` from a ledger that only
 the executed steps write, so a dry run cannot print it. Gate entry also names,
 on one `kept from caller:` line, any verdict-changing `WGEX_*` opt-out it passed
-on (`WGEX_OFFLINE`); record those with a green result.
+on (`WGEX_OFFLINE`); record those with a green result. `just release mac green`
+refuses `WGEX_OFFLINE`, so a release never rests on a run without the vulnerability check.
 
 `JUST_QUIET` (or `just --quiet`) also silences that refusal text: the run still
 exits 2 with zero `gate-step:` lines, so the rule above rejects it, but the
@@ -322,8 +325,9 @@ own account: a caller who can set HOME can already set PATH and edit every
 dotfile, so pinning HOME buys nothing real and would break the routing
 `~/.config/wgex/env.zsh` derives from it; both are on the list and pass
 unchanged. The rule, the reason for the list and the record of the earlier strip
-list's names are in `Config/Scripts/knobs.py`, and the tooling self-test pins
-them; change all three together.
+list's names are in `Config/Scripts/knobs.py`. The tooling self-test runs the
+gate entry with hostile environments but does not read these texts; keep them in
+step with the code.
 
 The print convention applies to Apps, Daemon, Extensions and package Sources.
 Command-line tools under Tools and tests may print their public output. The

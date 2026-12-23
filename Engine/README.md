@@ -135,7 +135,7 @@ Build and test entry points reject stale or incomplete archives; run `just engin
 and `just engine-test` after changing digest inputs. An unborn checkout records
 `source_revision` as `unknown`; content verification still applies.
 
-The canonical `build_root()` resolver uses `<base>/<checkout-name>`, with base
+The canonical `build_root()` resolver uses `<base>/<checkout-name>-<12 hex digits of its path>`, with base
 `WGEX_BUILD_ROOT`, then `CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`.
 `--clean` rebuilds using a fresh cache under this tree's build root and preserves
 shared dependency caches used by other worktrees.
@@ -218,6 +218,19 @@ Test exports (`wgex_test.h`):
 
 The test archive also needs `Security.framework` (`net/http` brings in
 `crypto/x509`); the production archives do not.
+
+## Moving the wireguard-go pin
+
+The builds use `-mod=vendor`, which checks `vendor/modules.txt` against `go.mod` but never the vendored files themselves.
+`just vendor-check` (`Tools/lint/check-go-vendor.sh`) downloads the modules that `go.mod` and `go.sum` name into a temporary
+folder and fails on any difference. It needs the network, so it is not part of `just check`; `just release mac green` runs it.
+
+1. Read the upstream diff between the old and the new commit.
+2. In `Engine/go`, change `go.mod`, run `go mod tidy` and `go mod vendor`, and commit nothing else under `vendor/`.
+3. `just vendor-check`, then the vulnerability check (`just lint` without `WGEX_OFFLINE`).
+4. The full regression set: `just engine`, `just engine-test`, `just test engine`, `just test go-race`, `just test WGEXEngine`.
+5. Update the commit in this file, regenerate the notices (`python3 -I Tools/lint/notices.py`, and copy the result to
+   `Apps/WGEXMac/Resources/THIRD_PARTY_NOTICES.md`) and add a line to the history in `Vendor/PATCHES.md`.
 
 ## Testing
 

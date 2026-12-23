@@ -40,10 +40,16 @@ go-licenses = "github.com/google/go-licenses/v2@v2.0.1"
 govulncheck = "golang.org/x/vuln/cmd/govulncheck@v1.9.0"
 
 [sparkle]
-version = "2.9.6"
-archive = "Sparkle-2.9.6.tar.xz"
-url = "https://github.com/sparkle-project/Sparkle/releases/download/2.9.6/Sparkle-2.9.6.tar.xz"
-sha256 = "52bf9e88cdd972fc0c81501377a880e90d47031bd8ca5462488f843e2609e192"
+version = "2.11.1"
+archive = "Sparkle-2.11.1.tar.xz"
+url = "https://github.com/sparkle-project/Sparkle/releases/download/2.11.1/Sparkle-2.11.1.tar.xz"
+sha256 = "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98"
+# The release tools in that archive's bin directory; the release preflight compares them, so tools of another version cannot sign.
+tools_sha256 = [
+  "6d845294c34b5b093de07039a40f508deaab89e6cd38a3c7f5c12dad7d2f7a72  generate_appcast",
+  "43c249771bafc3aa581228abae00731a012d324691b8292860896635050be76b  sign_update",
+  "c37679f98d9121981cf7b2d18592fdc8b44931bffa604acf10c9e11791b6222e  generate_keys",
+]
 
 [iperf3]
 version = "3.22"

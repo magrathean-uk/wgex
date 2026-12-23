@@ -6,8 +6,8 @@
     import Sparkle
     import WGEXPolicy
 
-    /// Sparkle 2.9.6 behind ``MacUpdateEngine``. Release builds only. The feed URL and EdDSA public key come from the
-    /// bundle (build settings WGEX_SPARKLE_FEED_URL and WGEX_SPARKLE_PUBLIC_ED_KEY); without a valid pair there is no
+    /// Sparkle (the version in Toolchain.lock) behind ``MacUpdateEngine``. Release builds only. The feed URL and EdDSA public key
+    /// come from the bundle (build settings WGEX_SPARKLE_FEED_URL and WGEX_SPARKLE_PUBLIC_ED_KEY); without a valid pair there is no
     /// engine and nothing is started. Sparkle verifies every download against the key before it extracts anything.
     @MainActor
     internal final class MacSparkleEngine: NSObject, MacUpdateEngine, SPUUpdaterDelegate {

@@ -19,7 +19,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 3. **Other local users**: cannot read a user's Keychain items; cannot drive another user's profiles; cannot change global protection settings without the admin right; cannot start a tunnel unless they are the console user (authorisation table in `architecture.md` §5).
 4. **Network adversary**: drop, inject, redirect; mitigated by WireGuard, bound sockets, REALITY/TLS authentication of carriers with named-certificate validation even for numeric addresses, and the kill switch during reconnects.
 5. **Malicious app on iOS/tvOS**: sandbox; the provider trusts only its containing app.
-6. **Supply chain**: pinned commits, vendored Go deps, offline builds (`GOTOOLCHAIN=local`, `-mod=vendor`, `GOPROXY=off`), committed `Package.resolved` verified against `Toolchain.lock`, licence scan, Sparkle key handling and rotation runbook. A software bill of materials is planned, not built.
+6. **Supply chain**: pinned commits, vendored Go deps, offline builds (`GOTOOLCHAIN=local`, `-mod=vendor`, `GOPROXY=off`), committed `Package.resolved` verified against `Toolchain.lock`, licence scan, Sparkle key handling with written steps for backup, loss and theft ([release](release.md#the-update-key)), which have not been rehearsed yet. The builds do not check the contents of the vendored Go modules; `just vendor-check` compares them with a fresh download, at every pin bump and before a release. A software bill of materials is planned, not built.
 7. **Apple platform changes**: pf outside API; NE API churn; mitigated by the per-release matrix, the liveness monitor and the designed sysext fallback.
 8. **The owner's own session**: agents and tests must never break the host Mac's connectivity (ADR-017, hard rules 1, 11 and 12).
 9. **Hook text to root (Mac)**: text from an imported file can become a root command. It crosses only when the tunnel's owner, with the `manage-protection` admin right, consents to the exact text shown (section 3.1). A process that can change a program the hook runs can still gain root (section 7).
@@ -61,7 +61,7 @@ Status today: macOS (root daemon with `pf`) and iPhone/iPad (NetworkExtension) s
 
 ### 3.4 Engine and transports
 - Only plain UDP ships; the carrier bullets below are design.
-- wireguard-go pinned and vendored; `govulncheck` in `just lint`; pin-bump checklist.
+- wireguard-go pinned and vendored; `govulncheck` in `just lint`; pin-bump checklist ([Engine](../Engine/README.md#moving-the-wireguard-go-pin)).
 - Carriers: utls pinned; fingerprints restricted to MLKEM-capable presets; REALITY failure surfaced once with backoff (no probing pattern); WebSocket/TLS validates the named certificate against system roots; no `insecure` option exists.
 - Framing validated; oversize frames dropped and counted; write deadlines; bounded queues.
 

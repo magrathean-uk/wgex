@@ -38,9 +38,8 @@ sed 's/_\$s_split_lab_power_marker/WGEXDaemonCore.LabPowerInjector/'
 STUB
 chmod 0700 "$work/bin/nm" "$work/bin/strings" "$work/bin/xcrun"
 
-name="$(basename "$root")"
 export WGEX_BUILD_ROOT="$work/base"
-build="$work/base/$name"
+build="$(python3 -I -B "$root/Config/Scripts/build_root.py" "$root")"
 products="$build/derived-data/Build/Products"
 export LINK_TEST_PRODUCTS="$products"
 daemon="$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon"

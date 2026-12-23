@@ -274,10 +274,11 @@ pf_version() {
     pf_fail version "$version is in a future month"
     ok=0
   fi
+  # 2026.12.0, a source-only tag from before the scheme, has no leading v; it counts, because that version and build are taken.
   while IFS= read -r t; do
     version_valid "${t#v}" && [[ "$t" != "$tag" ]] || continue
     if [[ -z "$prev" || "$(version_cmp "${t#v}" "${prev#v}")" == 1 ]]; then prev="$t"; fi
-  done <<<"$(git -C "$root" tag --list 'v*')"
+  done <<<"$(git -C "$root" tag --list 'v*' '2*')"
   if [[ -n "$prev" && "$(version_cmp "$version" "${prev#v}")" != 1 ]]; then
     pf_fail version "$version is not newer than the release tag $prev (next: $(version_next "${prev#v}" "$this_month"))"
     ok=0
@@ -322,7 +323,7 @@ sys.exit(json.load(open(sys.argv[1]))["source_engine_dirty"] is not False)' "$ro
   fi
 }
 
-# The marker is written by `release-mac.sh mac green` after `just check` passes; it names the commit that was checked.
+# The marker is written by `release-mac.sh mac green` after `just check` and `just vendor-check` pass; it names the commit that was checked.
 green_marker() { printf '%s/green-commit' "$out"; }
 
 pf_green() {
@@ -336,7 +337,7 @@ pf_green() {
   if [[ -n "$head" && "$recorded" == "$head" ]]; then
     pf_ok "lint and tests green for HEAD"
   else
-    pf_fail green "no passing just check recorded for HEAD; run: just release mac green"
+    pf_fail green "no passing green run recorded for HEAD; run: just release mac green"
   fi
 }
 
@@ -382,16 +383,33 @@ pf_signing() {
   fi
 }
 
+# sparkle_tools_fault BIN: prints what is wrong with the Sparkle tools in BIN, nothing when they are the ones of the pinned release.
+sparkle_tools_fault() {
+  local bin="$1" tool want
+  for tool in generate_appcast sign_update generate_keys; do
+    if [[ -z "$bin" || ! -x "$bin/$tool" ]]; then
+      printf '%s missing' "$tool"
+      return 0
+    fi
+    want="$(awk -v tool="$tool" '/^\[/ { section = $0 } section == "[sparkle]" { gsub(/[",]/, ""); if (NF == 2 && $2 == tool) print $1 }' "$root/Toolchain.lock")"
+    [[ "$want" =~ ^[0-9a-f]{64}$ ]] || return 1
+    if [[ "$(sha_of "$bin/$tool")" != "$want" ]]; then
+      printf '%s is from another Sparkle release' "$tool"
+      return 0
+    fi
+  done
+}
+
 pf_sparkle() {
   if ((DRY)); then
     plan "check Sparkle feed: WGEX_SPARKLE_FEED_URL is https and not a placeholder"
     plan "check Sparkle key: WGEX_SPARKLE_PUBLIC_ED_KEY is 32 base64 bytes and not a placeholder"
-    plan "check Sparkle tools: \$WGEX_SPARKLE_BIN holds generate_appcast, sign_update, generate_keys"
+    plan "check Sparkle tools: \$WGEX_SPARKLE_BIN holds generate_appcast, sign_update and generate_keys, with the sha256 values in Toolchain.lock [sparkle]"
     plan "check keychain key: \$WGEX_SPARKLE_BIN/generate_keys --account $(shown "$account" account) -p prints WGEX_SPARKLE_PUBLIC_ED_KEY (public half only)"
     plan "check release repository: WGEX_RELEASE_REPO is OWNER/NAME and not a placeholder"
     return
   fi
-  local feed_re='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$' repo_re='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' bin tool keychain_key
+  local feed_re='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$' repo_re='^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$' bin fault keychain_key
   if [[ "$feed" =~ $feed_re ]] && ! is_placeholder "$feed"; then
     pf_ok "Sparkle feed URL"
   else
@@ -408,12 +426,10 @@ pf_sparkle() {
     pf_fail release-repo "WGEX_RELEASE_REPO is missing or a placeholder"
   fi
   bin="${WGEX_SPARKLE_BIN-}"
-  for tool in generate_appcast sign_update generate_keys; do
-    if [[ -z "$bin" || ! -x "$bin/$tool" ]]; then
-      pf_fail sparkle-tools "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.6 tools ($tool missing)"
-      return
-    fi
-  done
+  if ! fault="$(sparkle_tools_fault "$bin")" || [[ -n "$fault" ]]; then
+    pf_fail sparkle-tools "WGEX_SPARKLE_BIN must name the bin directory of the Sparkle archive pinned in Toolchain.lock (${fault:-the pins cannot be read})"
+    return
+  fi
   pf_ok "Sparkle tools"
   if keychain_key="$("$bin/generate_keys" --account "$account" -p 2>/dev/null)" && [[ "$keychain_key" == "$key" ]]; then
     pf_ok "EdDSA key in the keychain matches the public key"
@@ -449,12 +465,15 @@ stage_preflight() {
 
 stage_green() {
   cd "$root"
+  # just check skips the vulnerability database with WGEX_OFFLINE and still passes; the marker must not stand for such a run.
+  if ((! DRY)) && [[ "${WGEX_OFFLINE:-0}" != 0 ]]; then die "WGEX_OFFLINE is set: just check would skip the Go vulnerability check; unset it and run green again"; fi
   run just check
+  run just vendor-check
   if ((DRY)); then
-    plan "write the HEAD commit to $(green_marker) (only after just check passes)"
+    plan "refuse WGEX_OFFLINE (it skips the Go vulnerability check); write the HEAD commit to $(green_marker) (only after both pass)"
     return 0
   fi
-  [[ -z "$(git status --porcelain --untracked-files=all)" ]] || die "the tree changed while just check ran; commit and run it again"
+  [[ -z "$(git status --porcelain --untracked-files=all)" ]] || die "the tree changed while the checks ran; commit and run it again"
   mkdir -p "$out"
   git rev-parse HEAD >"$(green_marker)"
   say "green: recorded $(cat "$(green_marker)")"
@@ -541,9 +560,9 @@ require_checked_commit() {
   commit="$head"
 }
 
-# invalidate_markers: anything that came after the files about to change is stale (NOTARISED, APPCAST-OK, appcast/).
+# invalidate_markers: anything that came after the files about to change is stale (NOTARY-ACCEPTED, NOTARISED, APPCAST-OK, appcast/).
 invalidate_markers() {
-  run rm -rf "$vdir/NOTARISED" "$vdir/APPCAST-OK" "$vdir/appcast"
+  run rm -rf "$vdir/NOTARY-ACCEPTED" "$vdir/NOTARISED" "$vdir/APPCAST-OK" "$vdir/appcast"
 }
 
 marker_value() { # marker_value FILE KEY: the value on the line "KEY VALUE"
@@ -575,25 +594,18 @@ check_launch_constraint() { # the daemon's parent launch constraint (RISK-30) su
   python3 -I "$root/Config/Scripts/check-launch-constraint.py" "$daemon" || die "the signed daemon lost its parent launch constraint"
 }
 
-check_no_lab_symbols() { # the forbidden lab and test symbols, read from Engine/scripts/check-link.sh so there is one list
-  local work="$vdir/symbol-scan" pattern binary rc
+check_no_lab_symbols() { # the ordinary Release link check, on the signed daemon, app and command line tool
+  local products="$vdir/link-products"
   if ((DRY)); then
-    plan "nm, swift-demangle and strings -a on the signed WGEXDaemon and WGEX, none may match the forbidden pattern of Engine/scripts/check-link.sh"
+    plan "bash Engine/scripts/check-link.sh --release mac ordinary $(quote "$products")   (Release/WGEX.app there is a link to the signed app; no lab or test symbols and no own-Mac signing marker)"
     return 0
   fi
-  pattern="$(sed -n "s/^  forbidden='\\(.*\\)'\$/\\1/p" "$root/Engine/scripts/check-link.sh")"
-  [[ -n "$pattern" ]] || die "cannot read the forbidden-symbol pattern from Engine/scripts/check-link.sh"
-  rm -rf "$work"
-  mkdir -p "$work"
-  for binary in "$app/Contents/MacOS/WGEXDaemon" "$app/Contents/MacOS/WGEX"; do
-    nm "$binary" >"$work/nm" 2>/dev/null || true
-    xcrun swift-demangle <"$work/nm" >"$work/demangled" || die "swift-demangle failed"
-    strings -a "$binary" >"$work/strings" || die "strings failed on $binary"
-    rc=0
-    grep -E "$pattern" "$work/nm" "$work/demangled" "$work/strings" >/dev/null || rc=$?
-    ((rc == 1)) || die "the shipped ${binary#"$vdir"/} contains lab or test symbols (or the scan failed)"
-  done
-  rm -rf "$work"
+  rm -rf "$products"
+  mkdir -p "$products/Release"
+  ln -s "$app" "$products/Release/WGEX.app"
+  env -u WGEX_OWN_MAC_LEAF TMPDIR="${TMPDIR:-/tmp}" bash "$root/Engine/scripts/check-link.sh" --release mac ordinary "$products" ||
+    die "the signed app fails the Release link check: lab or test symbols, or the own-Mac signing marker (or the scan failed)"
+  rm -rf "$products"
 }
 
 check_entitlements_and_profile() {
@@ -687,7 +699,7 @@ stage_build() {
   run allowlisted_env python3 -I Config/Scripts/verify-package-resolved.py --generated || die "the resolved packages differ from Config/Package.resolved"
   run_pub ditto "$derived/Build/Products/Release/WGEX.app" "$app"
   # One identity for everything, inside out: Sparkle's helpers, then the framework, then the daemon and CLI, then the app.
-  if ((DRY)); then plan "find $(quote "$app/Contents/Frameworks/Sparkle.framework/Versions") -depth ( -name '*.xpc' -o -name '*.app' )   (whatever it finds is signed first; the paths below are the 2.9.3 layout)"; fi
+  if ((DRY)); then plan "find $(quote "$app/Contents/Frameworks/Sparkle.framework/Versions") -depth ( -name '*.xpc' -o -name '*.app' )   (whatever it finds is signed first; the paths below are the expected layout)"; fi
   nested="$(sparkle_nested)"
   while IFS= read -r item; do
     [[ -n "$item" ]] || continue
@@ -827,17 +839,43 @@ verify_final_zip() {
   run rm -rf "$check"
 }
 
-stage_notarise() {
-  cd "$root"
+# NOTARY-ACCEPTED: "id" of the submission Apple accepted and "dmg", the hash of the disk image that was sent. The image itself is
+# stapled as a copy and replaced last, so a run that fails after acceptance can be repeated without another upload. "stapled" is
+# recorded just before the replacement, for a run that stops right after it.
+accepted_marker() { printf '%s/NOTARY-ACCEPTED' "$vdir"; }
+
+# already_accepted: Apple has accepted this very disk image. Dies when the marker names another image.
+already_accepted() {
+  local marker current
+  marker="$(accepted_marker)"
+  [[ -f "$marker" ]] || return 1
+  current="$(sha_of "$dmg")"
+  [[ "$current" == "$(marker_value "$marker" dmg)" || "$current" == "$(marker_value "$marker" stapled)" ]] ||
+    die "the disk image changed after Apple accepted it; run the package stage again"
+}
+
+# staple PATH: staple the ticket, waiting for it to reach Apple's servers.
+STAPLE_ATTEMPTS=5
+staple() {
+  local n=1 pause="${WGEX_RELEASE_STAPLE_PAUSE:-60}"
   if ((DRY)); then
-    plan "note: a real run is refused unless the owner sets $SEND_FLAG=$(shown "$version" version); it uploads $(basename "$dmg") to Apple"
-  else
-    refuse_unless_owner "$SEND_FLAG" notarise "uploads the disk image to Apple's notary service" notarise
+    run xcrun stapler staple "$1"
+    return 0
   fi
-  require_file "$dmg" "the disk image"
-  require_file "$sums" "the checksum record"
-  require_file "$app" "the built app"
-  local profile_arg parsed status id raw rc=0
+  [[ "$pause" =~ ^[0-9]+$ ]] || die "WGEX_RELEASE_STAPLE_PAUSE must be a whole number of seconds"
+  until run xcrun stapler staple "$1"; do
+    if ((n >= STAPLE_ATTEMPTS)); then
+      die "stapling $(basename "$1") failed $n times. Apple accepted the submission and that is recorded: run the notarise stage again later, it staples without uploading"
+    fi
+    say "stapling $(basename "$1") failed; the ticket can take a few minutes to appear. Next try in $pause s"
+    sleep "$pause"
+    n=$((n + 1))
+  done
+}
+
+# submit: send the recorded disk image and wait for the answer; anything but Accepted ends the stage.
+submit() {
+  local profile_arg parsed status id raw sent rc=0
   profile_arg="$(shown "$notary" notary-profile)"
   # What is sent is exactly what the package stage recorded.
   if ((DRY)); then
@@ -845,6 +883,7 @@ stage_notarise() {
   else
     (cd "$vdir" && shasum -a 256 -c SHA256SUMS) || die "the packaged files changed after the package stage; run it again"
     if is_placeholder "$notary"; then die "WGEX_NOTARY_PROFILE is not set to a real profile name"; fi
+    sent="$(sha_of "$dmg")"
   fi
   run_split "$vdir/notary-submit.json" "$vdir/notary-submit.log" xcrun notarytool submit "$dmg" --keychain-profile "$profile_arg" --wait --output-format json || rc=$?
   if ((DRY)); then
@@ -861,17 +900,49 @@ stage_notarise() {
       die "notarisation ended as \"$status\", nothing was stapled (log: xcrun notarytool log $id --keychain-profile $notary)"
     fi
     ((rc == 0)) || die "notarytool exited $rc although the status is Accepted; check: xcrun notarytool info $id --keychain-profile $notary"
+    printf 'id %s\ndmg %s\n' "$id" "$sent" >"$(accepted_marker)"
   fi
-  run xcrun stapler staple "$dmg" || die "stapling the DMG failed (the ticket can take a few minutes to propagate; run notarise's staple step by hand, do not resubmit)"
-  run xcrun stapler validate "$dmg" || die "the stapled DMG does not validate"
-  run xcrun stapler staple "$app" || die "stapling the app failed (do not resubmit)"
+}
+
+stage_notarise() {
+  cd "$root"
+  if ((DRY)); then
+    plan "note: a real run is refused unless the owner sets $SEND_FLAG=$(shown "$version" version); it uploads $(basename "$dmg") to Apple, unless $(quote "$(accepted_marker)") says Apple accepted this very file"
+  else
+    refuse_unless_owner "$SEND_FLAG" notarise "uploads the disk image to Apple's notary service" notarise
+  fi
+  require_file "$dmg" "the disk image"
+  require_file "$sums" "the checksum record"
+  require_file "$app" "the built app"
+  local stapled_dir="$vdir/stapled" stapled id sent
+  stapled="$stapled_dir/$(basename "$dmg")"
+  if ((! DRY)) && already_accepted; then
+    say "notarise: Apple accepted this disk image as submission $(marker_value "$(accepted_marker)" id); nothing is uploaded again"
+  else
+    submit
+  fi
+  run rm -rf "$stapled_dir"
+  run mkdir -p "$stapled_dir"
+  run_pub cp "$dmg" "$stapled"
+  staple "$stapled"
+  run xcrun stapler validate "$stapled" || die "the stapled DMG does not validate"
+  staple "$app"
   run xcrun stapler validate "$app" || die "the stapled app does not validate"
   run_to "$vdir/spctl-assess-app.log" spctl --assess --type execute --verbose=4 "$app" || die "Gatekeeper rejects the stapled app"
-  run_to "$vdir/spctl-assess-dmg.log" spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg" || die "Gatekeeper rejects the stapled DMG"
+  run_to "$vdir/spctl-assess-dmg.log" spctl --assess --type open --context context:primary-signature --verbose=4 "$stapled" || die "Gatekeeper rejects the stapled DMG"
   # Sparkle serves the zip: rebuild it from the stapled app so a first launch needs no network, check it as extracted, record it.
   run rm -f "$zip"
   run_pub ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
   verify_final_zip
+  if ((DRY)); then
+    plan "record the stapled hash in $(quote "$(accepted_marker)")"
+  else
+    id="$(marker_value "$(accepted_marker)" id)" || die "$(accepted_marker) has no submission id"
+    sent="$(marker_value "$(accepted_marker)" dmg)" || die "$(accepted_marker) has no hash"
+    printf 'id %s\ndmg %s\nstapled %s\n' "$id" "$sent" "$(sha_of "$stapled")" >"$(accepted_marker)"
+  fi
+  run mv -f "$stapled" "$dmg"
+  run rm -rf "$stapled_dir"
   record_sums
   if ((DRY)); then
     plan "write $(quote "$vdir/NOTARISED") with the sha256 of the stapled DMG and zip"
@@ -892,13 +963,20 @@ write_marker() { # write_marker FILE CONTENT
 
 stage_appcast() {
   cd "$root"
-  local bin="${WGEX_SPARKLE_BIN-}" dir="$vdir/appcast" prefix
+  local bin="${WGEX_SPARKLE_BIN-}" dir="$vdir/appcast" prefix fault served="$zip"
+  # After the update key was replaced, copies with the old key take only the signed disk image (docs/release.md, "The update key").
+  case "${WGEX_RELEASE_SERVE_DMG:-0}" in
+    0) ;;
+    1) served="$dmg" ;;
+    *) die "WGEX_RELEASE_SERVE_DMG must be 1 (the feed offers the disk image) or unset (the zip)" ;;
+  esac
   prefix="https://github.com/$(shown "$repo" OWNER/NAME)/releases/download/$tag/"
   if ((DRY)); then
     bin="${bin:-UNSET-WGEX_SPARKLE_BIN}"
     plan "require the zip and DMG to match the hashes in $(quote "$vdir/NOTARISED"); remove an older APPCAST-OK and appcast/"
   else
-    [[ -x "$bin/generate_appcast" && -x "$bin/sign_update" ]] || die "WGEX_SPARKLE_BIN must name the directory of the pinned Sparkle 2.9.6 tools"
+    fault="$(sparkle_tools_fault "$bin")" || die "cannot read the Sparkle pins in Toolchain.lock"
+    [[ -z "$fault" ]] || die "WGEX_SPARKLE_BIN must name the bin directory of the Sparkle archive pinned in Toolchain.lock ($fault)"
     if is_placeholder "$repo"; then die "WGEX_RELEASE_REPO is not set"; fi
     rm -rf "$vdir/APPCAST-OK" "$dir"
     [[ -f "$vdir/NOTARISED" ]] || die "the appcast describes the stapled zip: run the notarise stage first"
@@ -908,18 +986,18 @@ stage_appcast() {
   require_file "$zip" "the zip"
   # The EdDSA key is read from the login keychain by account name. No key file is ever named or read.
   run mkdir -p "$dir"
-  run cp "$zip" "$dir/"
-  run_to "$vdir/sign-update.txt" "$bin/sign_update" --account "$account" "$zip" || die "sign_update failed"
+  run cp "$served" "$dir/"
+  run_to "$vdir/sign-update.txt" "$bin/sign_update" --account "$account" "$served" || die "sign_update failed"
   run "$bin/generate_appcast" --account "$account" --download-url-prefix "$prefix" -o "$dir/appcast.xml" "$dir"
   if ((DRY)); then
-    plan "check $(quote "$dir/appcast.xml"): contains the zip's edSignature from sign-update.txt, sparkle:version $(shown "$build" build), and the feed signature block"
+    plan "check $(quote "$dir/appcast.xml"): contains the edSignature of $(basename "$served") from sign-update.txt, sparkle:version $(shown "$build" build), and the feed signature block"
     plan "write $(quote "$vdir/APPCAST-OK") with the sha256 of the zip and of appcast.xml"
     return 0
   fi
   local sig
   sig="$(sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p' "$vdir/sign-update.txt" | head -1)"
   [[ -n "$sig" ]] || die "sign_update printed no edSignature"
-  grep -Fq "$sig" "$dir/appcast.xml" || die "appcast.xml does not carry the signature sign_update made for this zip"
+  grep -Fq "$sig" "$dir/appcast.xml" || die "appcast.xml does not carry the signature sign_update made for $(basename "$served")"
   grep -Fq "<sparkle:version>$build</sparkle:version>" "$dir/appcast.xml" || die "appcast.xml does not list build $build"
   grep -Fq '<!-- sparkle-signatures:' "$dir/appcast.xml" || die "appcast.xml is not signed as a feed (SURequireSignedFeed; docs/updates.md)"
   require_hash "$zip" "$vdir/NOTARISED" zip
