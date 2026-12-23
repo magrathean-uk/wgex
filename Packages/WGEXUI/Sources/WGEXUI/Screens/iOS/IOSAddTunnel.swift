@@ -141,8 +141,7 @@
                 } header: {
                     Text(PlatformStrings.addATunnelMessageIOS).textCase(nil)
                 }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("wgex.importSources")
+                .accessibilityElement(children: .contain).accessibilityIdentifier("wgex.importSources")
                 // What went wrong with a saved tunnel is not about the one being added.
                 if let message = model.operationMessage(for: nil) {
                     Section { Text(message) }
