@@ -14,7 +14,9 @@ The guest record is plain text, one item per line:
   mark NAME EPOCH [DETAIL]            an instant the guest script chose (a command issued or returned, a link change)
   EPOCH pid=N refs=N {status JSON}    one 0.25 s sample: the daemon pid, the pf reference rows counted, `wgex status --json`
 
-Usage: scenarios.py check ROW RECORD | list | plan ROW | pending
+Usage: scenarios.py check ROW RECORD RUN-ID | list | plan ROW | pending
+RUN-ID is the identifier the host gave this run; the guest writes it as `meta run-id=` when it starts a record. A record that
+names another run, or none, is an earlier one and fails.
 `check` prints one line per check, `name: ok` or `name: FAIL detail`, and exits 1 when any check fails. A check that cannot be
 made fails and says so; none passes by default.
 """
@@ -366,17 +368,20 @@ def main(argv):
     if argv[:1] == ["plan"] and len(argv) == 2 and argv[1] in ROWS:
         print(plan(argv[1]))
         return 0
-    if argv[:1] == ["check"] and len(argv) == 3 and argv[1] in CHECKS:
+    if argv[:1] == ["check"] and len(argv) == 4 and argv[1] in CHECKS and argv[3]:
         try:
             with open(argv[2], encoding="utf-8", errors="replace") as handle:
                 text = handle.read()
         except OSError as error:
             print(f"recordReadable: FAIL cannot be made: {error.strerror}")
             return 1
+        if parse(text)["meta"].get("run-id") != argv[3]:
+            print("recordOfThisRun: FAIL cannot be made: the guest record does not carry the identifier of this run")
+            return 1
         checks = evaluate(argv[1], text)
         print("\n".join(render(checks)))
         return 0 if checks and all(item["met"] for item in checks) else 1
-    sys.stderr.write("usage: scenarios.py check ROW RECORD | list | plan ROW\n")
+    sys.stderr.write("usage: scenarios.py check ROW RECORD RUN-ID | list | plan ROW\n")
     return 2
 
 

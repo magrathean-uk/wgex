@@ -4,6 +4,8 @@
 # The tart agent keeps answering while en0 is down or absent, so nothing here needs SSH. Every action writes a record
 # (Tools/lab/ondemand/scenarios.py documents the format: meta, mark and 0.25 s sample lines) to ~/lab/ondemand/record-LABEL
 # and prints it. The sampler is its own process with its own end time, so a lost exec call leaves nothing running for long.
+# The first argument is the host's identifier of the run; the action and its arguments follow. Only offline-restore, which
+# writes no record, also runs without the identifier: it is the recovery by hand after a killed run (rows.json).
 #   baseline NAME TIMEOUT                  the profile holds an Ethernet rule, is armed and activated by on-demand
 #   manual-stop-cycle NAME LOSS SLEEP LABEL
 #   dup-events NAME LABEL                  one coalesced burst (8 x 100 ms) and one spaced burst (4 x 900 ms)
@@ -19,8 +21,19 @@ gui="$HOME/lab/gui"
 umask 077
 mkdir -p "$dir"
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
-action="${1:?action required}"
-shift
+# The host's identifier of this run comes first; the judge refuses a record that names another run.
+if [[ $# -eq 1 && "$1" == offline-restore ]]; then
+  action="$1"
+  shift
+else
+  run_id="${1:?run identifier required}"
+  [[ "$run_id" =~ ^[a-f0-9]{16}$ ]] || {
+    echo 'FAIL bad run identifier'
+    exit 1
+  }
+  action="${2:?action required}"
+  shift 2
+fi
 valid_label() { [[ "${1:-}" =~ ^[a-z0-9-]{1,32}$ ]]; }
 valid_name() { [[ "${1:-}" =~ ^wgex-lab-[a-z0-9-]+$ ]]; }
 valid_seconds() { [[ "${1:-}" =~ ^[1-9][0-9]{0,2}$ ]]; }
@@ -77,11 +90,12 @@ while ((SECONDS < end)) && [[ ! -e "$stop" ]]; do
 done
 SAMPLER
 }
-begin() { # begin LABEL SECONDS: a fresh record and a detached sampler
+begin() { # begin LABEL SECONDS: a fresh record that names the run, and a detached sampler
   local rec
   { valid_label "$1" && valid_seconds "$2"; } || fail 'bad label or seconds'
   rec="$(record "$1")"
   : >"$rec"
+  meta "$1" run-id "$run_id"
   rm -f "$rec.stop"
   install_sampler
   nohup bash "$dir/sampler.sh" "$rec" "$2" >/dev/null 2>&1 </dev/null &
@@ -289,9 +303,13 @@ case "$action" in
     fi
     wait_for 30 not_captive || fail 'the window did not close'
     mark "$label" window-closed
-    rules="$(sudo -n pfctl -a com.apple/wgex -sr 2>/dev/null || true)"
-    p80="$(grep -cE '^pass.*proto tcp.*port (= )?(80|http|www)( |$)' <<<"$rules" || true)"
-    p443="$(grep -cE '^pass.*proto tcp.*port (= )?(443|https)( |$)' <<<"$rules" || true)"
+    # A failed read, or one without any rule while the tunnel is held, is not a filter without passes.
+    if rules="$(sudo -n pfctl -a com.apple/wgex -sr 2>/dev/null)" && grep -qE '^(pass|block)' <<<"$rules"; then
+      p80="$(grep -cE '^pass.*proto tcp.*port (= )?(80|http|www)( |$)' <<<"$rules" || true)"
+      p443="$(grep -cE '^pass.*proto tcp.*port (= )?(443|https)( |$)' <<<"$rules" || true)"
+    else
+      p80=unreadable p443=unreadable
+    fi
     mark "$label" passes-after-close "port80=$p80 port443=$p443"
     printf 'signin-run done %s\n' "$label"
     ;;

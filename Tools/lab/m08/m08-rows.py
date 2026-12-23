@@ -238,6 +238,20 @@ def lifecycle_probes(entries, tunnel_up):
     return numbered(items)
 
 
+def anchor_read(anchor):
+    """The filter was read: at least one rule, and no part of the read failed."""
+    lines = (anchor or "").splitlines()
+    return any(line.startswith(("pass", "block")) for line in lines) and not any(line.startswith("# error") for line in lines)
+
+
+def range_gone(anchor, entry):
+    """The check that a removed exclusion has no rule left; a filter that was not read proves nothing."""
+    if not anchor_read(anchor):
+        return check("after:passesGone", False, "the loaded filter could not be read")
+    lines = anchor.count(entry)
+    return check("after:passesGone", lines == 0, f"the loaded filter has no pass for the range ({lines} lines)")
+
+
 def anchor_mentions(anchor, entry):
     """The loaded filter names this address or range (pfctl prints a /32 as a bare address)."""
     try:
@@ -282,9 +296,9 @@ def lifecycle_checks(stage, entries, ever, observed):
         found.append(check(f"{stage}:statusLists", not wrong, f"status lists no applied address entry and nothing removed as not applied ({len(wrong)} found)"))
     anchor = observed.get("anchor") or ""
     missing = [e for e in entries if address_entries([e]) and not anchor_mentions(anchor, e)]
-    found.append(check(f"{stage}:filterHasCurrent", bool(anchor.strip()) and not missing, f"the loaded filter names every address entry ({len(missing)} missing)"))
+    found.append(check(f"{stage}:filterHasCurrent", anchor_read(anchor) and not missing, f"the loaded filter was read and names every address entry ({len(missing)} missing)"))
     left = [e for e in sorted(residual) if address_entries([e]) and anchor_mentions(anchor, e)]
-    found.append(check(f"{stage}:filterHasNoResidue", not left, f"no entry of an earlier list remains in the loaded filter ({len(left)} found)"))
+    found.append(check(f"{stage}:filterHasNoResidue", anchor_read(anchor) and not left, f"no entry of an earlier list remains in the loaded filter ({len(left)} found)"))
     for destination, interface in sorted((observed.get("routes") or {}).items()):
         covered = any(ipaddress.ip_address(destination) in net for net in wanted)
         met = interface == "en0" if covered else interface.startswith("utun")
@@ -885,8 +899,7 @@ class Rows:
         self.checks.append(check("pageShowsNone", page is not None and "198.51.100" not in page,
                                  f"the tunnel page no longer lists the range ({page!r})"))
         self.activate(uuid, "after:activated")
-        lines = self.anchor("after").count("198.51.100.0/24")
-        self.checks.append(check("after:passesGone", lines == 0, f"the loaded filter has no pass for the range ({lines} lines)"))
+        self.checks.append(range_gone(self.anchor("after"), "198.51.100.0/24"))
         self.routes("after:", excluded=False)
         self.traffic("after", removal_probes(after=True), context(self.guest))
 

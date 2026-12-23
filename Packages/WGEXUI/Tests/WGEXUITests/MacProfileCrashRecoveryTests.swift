@@ -42,7 +42,20 @@
             var storeError: SecretStoreError?
             var accessError: SecretStoreError?
             var deleteError: SecretStoreError?
+            /// Every identity a save ever tried to write, so that a key no document names any more is still looked for.
+            private var written: Set<SecretID> = []
+
+            /// The written identities that still hold a key.
+            func remaining() async throws -> Set<SecretID> {
+                var result: Set<SecretID> = []
+                for id in written {
+                    if try await base.exists(id) { result.insert(id) }
+                }
+                return result
+            }
+
             func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
+                written.insert(id)
                 if let storeError { throw storeError }
                 try await base.store(secret, for: id)
             }
@@ -58,6 +71,7 @@
             }
 
             func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
+                written.insert(id)
                 try await base.replace(id, with: secret)
             }
 
@@ -113,7 +127,7 @@
                 return result
             }
 
-            /// Every key the stored document references loads, and no unreferenced key is left behind.
+            /// The stored document is one of the expected revisions and every key it references loads.
             func expectIntact(_ expected: [TunnelProfile], sourceLocation: SourceLocation = #_sourceLocation) async throws {
                 let stored = try await store.load(expected[0].id)
                 #expect(expected.contains { $0 == stored }, "neither the old nor the new revision", sourceLocation: sourceLocation)
@@ -123,14 +137,23 @@
                 }
             }
 
+            /// Of all keys ever written, exactly those of the surviving document are left: none when no document survived.
+            func expectOnlyKeys(of survivor: TunnelProfile?, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+                let left = try await secrets.remaining()
+                let named = survivor.map { accounts($0) } ?? []
+                #expect(left.subtracting(named).map(\.account) == [], "orphan keys", sourceLocation: sourceLocation)
+                #expect(named.subtracting(left).map(\.account) == [], "missing keys", sourceLocation: sourceLocation)
+            }
+
             /// Two restarts (new store and repository on the same directory): each reconciles, leaves nothing pending, and the
-            /// stored document is one of the complete revisions with loadable keys and no key bytes in the journal.
+            /// stored document is one of the complete revisions with loadable keys, no other key and no key bytes in the journal.
             func restartTwice(_ expected: [TunnelProfile], sourceLocation: SourceLocation = #_sourceLocation) async throws {
                 for _ in 0 ..< 2 {
                     let fresh = repository()
                     try await fresh.reconcile()
                     #expect(try fresh.pendingRepairs().isEmpty, sourceLocation: sourceLocation)
                     try await expectIntact(expected, sourceLocation: sourceLocation)
+                    try await expectOnlyKeys(of: store.load(expected[0].id), sourceLocation: sourceLocation)
                     try noKeyBytes()
                 }
             }
@@ -138,7 +161,7 @@
             func noKeyBytes() throws {
                 guard FileManager.default.fileExists(atPath: journal.path) else { return }
                 let text = try String(contentsOf: journal, encoding: .utf8)
-                #expect(try !EditorFixtures.containsSecret(text))
+                #expect(try !EditorFixtures.containsSecret(text, others: MacProfileCrashRecoveryTests.generatedKeys))
             }
         }
 
@@ -158,11 +181,6 @@
         }
 
         /// A second revision of `profile` with a different private key, built the way the editor does.
-        /// Termination after the commit is swallowed (the save already reported success); every earlier point must surface.
-        private static func expectTerminated(_ point: MacProfileRepository.SavePoint) {
-            #expect(point == .committed || point == .retired, "save finished although it should have been terminated at \(point)")
-        }
-
         private struct Edit: ~Copyable {
             let profile: TunnelProfile
             let secrets: ParsedSecrets
@@ -179,7 +197,7 @@
             try editor.setPrivateKey(replacement)
             // Every preshared key changes too, so the edit writes a key per slot and can be killed between them.
             for (index, peer) in editor.draft.peers.enumerated() where peer.presharedReference != nil {
-                let raw = (0 ..< 32).map { UInt8(truncatingIfNeeded: $0 &* 3 &+ index &+ 90) }
+                let raw = Self.generatedKey(index)
                 var encoded = try SecretBytes(zeroedCount: 44)
                 try raw.withUnsafeBytes { source in
                     try encoded.withUnsafeMutableBytes { try ByteCodec.encode(source, into: $0, encoding: .base64) }
@@ -199,18 +217,15 @@
             let parsed = try run.presharedKeys ? Self.fixture(presharedKeys: true) : EditorFixtures.parsed()
             let original = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
             let edit = try edited(parsed, of: original)
-            let oldAccounts = rig.accounts(original)
-            let oldKey = try await rig.secrets.base.load(#require(oldAccounts.first { $0.kind == .privateKey }))
-            var expected = [original]
+            let oldKey = try await rig.secrets.base.load(#require(rig.accounts(original).first { $0.kind == .privateKey }))
             do {
-                let saved = try await rig.repository(crashAt: point).save(edit.profile, secrets: edit.secrets, previous: original)
-                expected = [saved]
+                _ = try await rig.repository(crashAt: point).save(edit.profile, secrets: edit.secrets, previous: original)
                 Self.expectTerminated(point)
-            } catch is MacProfileRepository.SimulatedTermination {
-                expected = try await [original, rig.store.load(original.id)]
-            }
-            // Before the document commit the old document must still match the key it was written with.
+            } catch is MacProfileRepository.SimulatedTermination {}
             let atCrash = try await rig.store.load(original.id)
+            let asExpected = Self.precedesDocument(point) ? atCrash == original : Self.sameContent(atCrash, edit.profile)
+            #expect(asExpected, "the document at the termination is neither the original nor the edit")
+            // Before the document commit the old document must still match the key it was written with.
             for id in rig.accounts(atCrash) where id.kind == .privateKey && atCrash == original {
                 let still = try await rig.secrets.base.load(id)
                 let same = oldKey.constantTimeEquals(still)
@@ -220,26 +235,15 @@
             for _ in 0 ..< 2 {
                 let fresh = rig.repository()
                 try await fresh.reconcile()
-                try await rig.expectIntact(expected)
+                try await rig.expectIntact([atCrash])
+                // After recovery only the surviving revision's keys remain.
+                try await rig.expectOnlyKeys(of: atCrash)
                 try rig.noKeyBytes()
                 #expect(try fresh.pendingRepairs().isEmpty)
             }
-            let final = try await rig.store.load(original.id)
-            // After recovery only the surviving revision's keys remain.
-            for id in oldAccounts.union(rig.accounts(final)) {
-                let exists = try await rig.secrets.base.exists(id)
-                #expect(exists == rig.accounts(final).contains(id), "orphan or missing key \(id.account)")
+            if atCrash != original {
+                #expect(rig.daemon.profiles[atCrash.id] == Self.wire(atCrash), "daemon registration follows the committed revision")
             }
-            if final != original {
-                #expect(rig.daemon.profiles[final.id] == Self.wire(final), "daemon registration follows the committed revision")
-            }
-        }
-
-        /// What the daemon holds of a stored document: the same, without the kept original text, which never leaves the app.
-        private static func wire(_ profile: TunnelProfile) -> TunnelProfile {
-            var copy = profile
-            copy.original = nil
-            return copy
         }
 
         /// The document of a file near the parse limit: quotes in the hook line and in the kept original double when encoded.
@@ -275,15 +279,16 @@
                 _ = try await rig.repository(crashAt: point).save(parsed.profile, secrets: parsed.secrets, previous: nil)
                 Self.expectTerminated(point)
             } catch is MacProfileRepository.SimulatedTermination {}
+            let requested = parsed.profile
             for _ in 0 ..< 2 {
                 try await rig.repository().reconcile()
-                let id = parsed.profile.id
+                let id = requested.id
                 let stored = try? await rig.store.load(id)
+                #expect((stored == nil) == Self.precedesDocument(point), "a create survives only once its document is written")
+                try await rig.expectOnlyKeys(of: stored)
                 if let stored {
                     #expect(stored.isComplete)
-                    for key in rig.accounts(stored) {
-                        #expect(try await rig.secrets.base.exists(key))
-                    }
+                    #expect(Self.sameContent(stored, requested))
                     #expect(rig.daemon.profiles[id] == Self.wire(stored), "a complete tunnel is registered")
                 } else {
                     #expect(rig.daemon.profiles[id] == nil, "a rolled-back create leaves no registration")
@@ -313,9 +318,8 @@
             for _ in 0 ..< 2 {
                 try await rig.repository().reconcile()
                 let stored = try await rig.store.load(draft.id)
-                for key in rig.accounts(stored) {
-                    #expect(try await rig.secrets.base.exists(key))
-                }
+                #expect(Self.precedesDocument(point) ? stored == draft : Self.sameContent(stored, complete))
+                try await rig.expectOnlyKeys(of: stored)
                 #expect(stored.isComplete == (rig.daemon.profiles[draft.id] != nil), "registration matches the document")
                 try rig.noKeyBytes()
             }
@@ -323,6 +327,56 @@
     }
 
     private extension MacProfileCrashRecoveryTests {
+        /// Termination after the commit is swallowed (the save already reported success); every earlier point must surface.
+        static func expectTerminated(_ point: MacProfileRepository.SavePoint) {
+            #expect(point == .committed || point == .retired, "save finished although it should have been terminated at \(point)")
+        }
+
+        /// What the daemon holds of a stored document: the same, without the kept original text, which never leaves the app.
+        static func wire(_ profile: TunnelProfile) -> TunnelProfile {
+            var copy = profile
+            copy.original = nil
+            return copy
+        }
+
+        /// The preshared key `edited` gives the peer at `index`.
+        nonisolated static func generatedKey(_ index: Int) -> [UInt8] {
+            (0 ..< 32).map { UInt8(truncatingIfNeeded: $0 &* 3 &+ index &+ 90) }
+        }
+
+        /// The generated keys in Base64, for more peers than any fixture here has.
+        nonisolated static var generatedKeys: [String] {
+            (0 ..< 4).map { Data(generatedKey($0)).base64EncodedString() }
+        }
+
+        /// Whether a termination at this point comes before the document is written, so that the old state must survive.
+        static func precedesDocument(_ point: MacProfileRepository.SavePoint) -> Bool {
+            switch point {
+            case .planned, .intentWritten, .keyStored: true
+            case .documentSaved, .installed, .configured, .committed, .retired: false
+            }
+        }
+
+        /// The same tunnel apart from what a save assigns itself: the key references and the original text that names them.
+        static func sameContent(_ stored: TunnelProfile, _ requested: TunnelProfile) -> Bool {
+            var stored = stored, requested = requested
+            stored.original = nil; requested.original = nil
+            stored.secrets = requested.secrets
+            return stored == requested
+        }
+
+        /// The positive control of `noKeyBytes`: a key in a JSON file is found, also one whose slash the encoder escapes.
+        @Test func `the key search finds every key as JSONEncoder writes it`() throws {
+            let fixtures = try EditorFixtures.keys()
+            #expect(fixtures.count == 4 && fixtures.contains { $0.contains("/") })
+            for key in fixtures + Self.generatedKeys {
+                let json = try String(decoding: JSONEncoder().encode(["value": key]), as: UTF8.self)
+                let found = try EditorFixtures.containsSecret(json, others: Self.generatedKeys)
+                #expect(found, "a key was not found in its JSON form")
+            }
+            #expect(try !EditorFixtures.containsSecret("{\"value\":\"no key\"}", others: Self.generatedKeys))
+        }
+
         // MARK: Faults
 
         @Test func `denied key access fails the save before anything changes`() async throws {
@@ -390,6 +444,8 @@
             try FileManager.default.removeItem(at: rig.journal)
             #expect(try await rig.store.load(original.id) == original)
             try await rig.expectIntact([original])
+            // No key was written before the journal either: nothing would name it, so no restart could remove it.
+            try await rig.expectOnlyKeys(of: original)
         }
 
         @Test func `failed rollback stays pending and is finished by reconcile without rolling forward`() async throws {
@@ -398,6 +454,7 @@
             let parsed = try EditorFixtures.parsed()
             let original = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
             let edit = try edited(parsed, of: original)
+            let requested = edit.profile
             rig.daemon.failInstall = TunnelError.backendUnavailable
             // The rollback cannot delete the fresh key either.
             let repository = rig.repository()
@@ -412,7 +469,10 @@
             // A restart while the fault persists: still pending, still explicit, and a complete revision still loads.
             await #expect(throws: (any Error).self) { try await rig.repository().reconcile() }
             #expect(try rig.repository().pendingRepairs() == [original.id])
-            try await rig.expectIntact([original, rig.store.load(original.id)])
+            let pending = try await rig.store.load(original.id)
+            let isKnown = pending == original || Self.sameContent(pending, requested)
+            #expect(isKnown, "the document of the pending repair is neither the original nor the edit")
+            try await rig.expectIntact([pending])
             rig.secrets.deleteError = nil
             rig.daemon.failInstall = nil
             try await rig.restartTwice([original])

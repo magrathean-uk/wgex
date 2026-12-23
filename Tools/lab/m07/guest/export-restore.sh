@@ -4,8 +4,9 @@
 #   archive-check FILE      `archive entries=N confs=M keys=K`: the zip's file count, the .conf files in it, and how many of those
 #                           hold a PrivateKey line (an export with keys must hold one per tunnel)
 #   archive-names FILE      one entry name per line (names only)
-#   log-scan SECONDS FILE   `log-secret-hits N`: how often a private key of the archive appears in the unified log of the app
-#                           and the daemon over the last SECONDS (the keys are read inside the guest, never printed)
+#   log-scan SECONDS FILE   `log-secret-hits N lines M`: how often a private key of the archive appears in the M lines that the app
+#                           and the daemon logged over the last SECONDS, info and debug included (the keys are read inside the
+#                           guest, never printed); a log that cannot be read, or that holds no line of the two, is refused
 #   remove FILE             delete the archive (temporary state)
 #   restart-service         wait until the daemon is older than the plist's throttle, then launchctl kickstart -k
 set -euo pipefail
@@ -44,12 +45,18 @@ case "$action" in
     seconds="${2:?seconds}"
     [[ "$seconds" =~ ^[1-9][0-9]{1,5}$ ]] || refuse 'seconds must be a number'
     keys="$(mktemp)"
-    trap 'rm -f "$keys"' EXIT
+    logged="$(mktemp)"
+    trap 'rm -f "$keys" "$logged"' EXIT
     unzip -p "$file" '*.conf' | awk -F' *= *' '$1 == "PrivateKey" {print $2}' >"$keys"
     [[ -s "$keys" ]] || refuse 'the archive holds no key to look for'
-    hits="$(sudo -n /usr/bin/log show --last "${seconds}s" --style compact --predicate 'process == "WGEX" OR process == "WGEXDaemon"' |
-      grep -c -F -f "$keys" || true)"
-    printf 'log-secret-hits %s\n' "$hits"
+    # shellcheck disable=SC2024 # the file is this user's own; only log show needs root
+    sudo -n /usr/bin/log show --last "${seconds}s" --info --debug --style compact --predicate 'process == "WGEX" OR process == "WGEXDaemon"' >"$logged" ||
+      refuse 'the log could not be read'
+    lines="$(grep -c -E ' WGEX(Daemon)?\[' "$logged" || true)"
+    ((lines > 0)) || refuse 'the log holds no line of the app or the daemon'
+    # grep exits 1 for no match and above 1 when it could not search.
+    hits="$(grep -c -F -f "$keys" "$logged")" || (($? == 1)) || refuse 'the log could not be searched'
+    printf 'log-secret-hits %s lines %s\n' "$hits" "$lines"
     ;;
   remove)
     rm -f "$file"

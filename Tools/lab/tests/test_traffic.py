@@ -11,6 +11,7 @@ spec.loader.exec_module(T)
 
 ADDRESS, DNS, TUN = "10.77.0.2", "10.77.0.1", "utun5"
 SYSTEM = "192.168.64.1"
+RESOLVER_SET = "resolver set to the lab's changed resolver"
 TOKEN, QUERY_A, QUERY_B = "tok-up-1", "a-1.wgex-lab.test", "b-1.wgex-lab.test"
 ROUTES = """Routing tables
 
@@ -80,7 +81,7 @@ def record(profile="split", **change):
             f"payload local={ADDRESS} sent={TOKEN} reply=ack:{T.sha(TOKEN)}", f"udp-probe dst=203.0.113.9 port=9 sent=3",
             f"dns-query name={QUERY_A}", f"102.000 from={ADDRESS} token={TOKEN}"]),
         **{"counters-1": f"peer handshake=1005 rx=900 tx=800 now=1020\nguest iface={TUN} ibytes=9000 obytes=8000"},
-        **{"status-resolver": f"status phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
+        **{"status-resolver": f"{RESOLVER_SET}\nstatus phase=active protection=protected systemDNSRoute={route if not dns else 'tunnel'}"},
         resolver="\n".join([
             "== capture resolver en0",
             f"== capture resolver {TUN}",
@@ -110,6 +111,57 @@ class PassingRecordsTests(unittest.TestCase):
         checks = T.judge("split", broken)
         self.assertTrue(checks.failed())
         self.assertIn("resolver", checks.lines()[0])
+
+
+def met(profile, text):
+    return {name: ok for name, ok, _ in T.judge(profile, text).items}
+
+
+class ObserverFailureTests(unittest.TestCase):
+    """An observer that failed proves nothing: the checks that read it fail, also those that pass when nothing is seen."""
+
+    def fail_in(self, step, profile="split"):
+        return met(profile, record(profile).replace(f"@@ {step}\n", f"@@ {step}\nFAIL tcpdump on en0 did not start\n"))
+
+    def test_a_fail_line_fails_every_check_of_its_step(self):
+        for step, names in {
+            "killswitch": ("downPayloadFails", "downFarEndSilent", "downEgressIsPhysical"),
+            "down": ("downPayloadFails", "downFarEndSilent", "downEgressIsPhysical"),
+            "connect": ("connected",),
+            "counters-1": ("handshake", "peerCountersRise", "guestCountersRise"),
+            "up": ("payloadTwoWay", "egressAddress", "splitNegativeControl", "dnsInTunnel", "dnsNotOnPhysical", "dnsAtFarEnd"),
+            "status-resolver": ("resolverChangeNotOnPhysical", "resolverChangeKeepsTunnelResolver"),
+            "resolver": ("resolverChangeNotOnPhysical", "resolverChangeKeepsTunnelResolver"),
+            "after": ("routesRestored", "resolversRestored"),
+        }.items():
+            with self.subTest(step=step):
+                self.assertEqual({name for name, ok in self.fail_in(step).items() if not ok}, set(names))
+
+    def test_a_missing_capture_is_not_an_empty_one(self):
+        for window, name in (("up", "dnsNotOnPhysical"), ("resolver", "resolverChangeNotOnPhysical")):
+            for block in (f"== capture {window} en0\n", f"== capture {window} {TUN}\n", f"== wg0 {window}\n"):
+                with self.subTest(block=block):
+                    text = record("full")
+                    self.assertIn(block, text)
+                    self.assertFalse(met("full", text.replace(block, ""))[name])
+        self.assertFalse(met("full", record("full").replace("== wg0 down\n", ""))["downFarEndSilent"])
+
+    def test_a_probe_that_was_not_sent_is_no_negative_control(self):
+        for line in ("udp-probe dst=203.0.113.9 port=9 sent=0", ""):
+            text = record("split")
+            head, up = text.split("@@ up\n")
+            up = up.replace("udp-probe dst=203.0.113.9 port=9 sent=3", line)
+            self.assertFalse(met("split", head + "@@ up\n" + up)["splitNegativeControl"], line)
+
+    def test_a_payload_that_was_not_tried_did_not_fail_because_the_tunnel_is_down(self):
+        self.assertFalse(met("split", record("split").replace("payload local=none sent=tok-down-1 reply=\n", ""))["downPayloadFails"])
+
+    def test_a_resolver_change_that_did_not_happen_proves_nothing(self):
+        for profile in ("full", "nodns"):
+            result = met(profile, record(profile).replace(RESOLVER_SET + "\n", ""))
+            names = [name for name in result if name.startswith("resolverChange")]
+            self.assertTrue(names)
+            self.assertFalse(any(result[name] for name in names), profile)
 
 
 class BaselineTests(unittest.TestCase):
@@ -207,6 +259,8 @@ class RestorationTests(unittest.TestCase):
             facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
             connect="connect result=not-protected iface=none", after=snapshot()).items())
         self.assertFalse(T.judge("failstart", good).failed())
+        refused = T.judge("failstart", good.replace("result=not-protected", "result=refused"))
+        self.assertFalse(any(ok for name, ok, _ in refused.items if name not in ("profile", "routesAsNamed")), "nothing was started")
         protected = good.replace("result=not-protected", "result=protected")
         self.assertTrue(T.judge("failstart", protected).failed())
         left = good.replace("@@ after\n", "@@ after\n").replace("== resolvers\n", "== resolvers\n", 1)

@@ -23,6 +23,7 @@ def load(name, path):
 S = load("od_scenarios", LAB / "ondemand/scenarios.py")
 P = load("od_pending", LAB / "pending-rows.py")
 T0 = 1_800_000_000.0
+RUN = "0123456789abcdef"
 UP = dict(phase="active", protection="protected", armed=True, activated=True, network="ethernet", decision="connect")
 
 
@@ -233,6 +234,9 @@ class SignInLinkLoss(unittest.TestCase):
     def test_a_captive_pass_left_after_the_close_fails(self):
         self.assertIn("noCaptivePassAfterClose", failing("OD-SIGNIN-LINKLOSS", signin_record(passes="port80=1 port443=1")))
 
+    def test_a_filter_that_was_not_read_after_the_close_fails(self):
+        self.assertIn("noCaptivePassAfterClose", failing("OD-SIGNIN-LINKLOSS", signin_record(passes="port80=unreadable port443=unreadable")))
+
     def test_recovery_beyond_the_bound_fails(self):
         self.assertIn("recoveredWithoutAClick", failing("OD-SIGNIN-LINKLOSS", signin_record(recovered_at=200)))
 
@@ -247,22 +251,33 @@ class Command(unittest.TestCase):
     def test_check_prints_lines_and_the_exit_status_follows_the_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             good, bad = Path(directory, "good"), Path(directory, "bad")
-            good.write_text("\n".join(manual_stop_record()) + "\n")
-            bad.write_text("\n".join(manual_stop_record(armed=True)) + "\n")
-            code, text = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(good))
+            good.write_text("\n".join([f"meta run-id={RUN}"] + manual_stop_record()) + "\n")
+            bad.write_text("\n".join([f"meta run-id={RUN}"] + manual_stop_record(armed=True)) + "\n")
+            code, text = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(good), RUN)
             self.assertEqual(code, 0)
             self.assertTrue(all(item.endswith(": ok") for item in text.splitlines()), text)
-            code, text = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(bad))
+            code, text = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(bad), RUN)
             self.assertEqual(code, 1)
             self.assertIn("disarmedByManualStop: FAIL", text)
 
+    def test_a_passing_record_of_another_run_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "record")
+            for first in ([], ["meta run-id=fedcba9876543210"]):
+                path.write_text("\n".join(first + manual_stop_record()) + "\n")
+                code, text = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(path), RUN)
+                self.assertEqual(code, 1)
+                self.assertIn("recordOfThisRun: FAIL", text)
+                self.assertNotIn(": ok", text)
+
     def test_an_unreadable_record_fails_instead_of_passing_by_default(self):
-        code, text = self.run_main("check", "OD-DUP-EVENTS", "/nonexistent/record")
+        code, text = self.run_main("check", "OD-DUP-EVENTS", "/nonexistent/record", RUN)
         self.assertEqual(code, 1)
         self.assertIn("FAIL cannot be made", text)
 
     def test_unknown_rows_and_arguments_are_a_usage_error(self):
-        self.assertEqual(self.run_main("check", "NOPE", "x")[0], 2)
+        self.assertEqual(self.run_main("check", "NOPE", "x", RUN)[0], 2)
+        self.assertEqual(self.run_main("check", "OD-DUP-EVENTS", "x")[0], 2, "the run identifier is required")
         self.assertEqual(self.run_main("plan")[0], 2)
 
 

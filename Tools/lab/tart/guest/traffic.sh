@@ -10,12 +10,12 @@
 #   status                     `status phase= protection= systemDNSRoute=`
 #   counters IFACE             `guest iface= ibytes= obytes=`
 #   capture-start LABEL IFACE...   tcpdump per interface, files stay in the guest
-#   capture-stop LABEL         `== capture LABEL IFACE` blocks of tcpdump -nn -tt text
+#   capture-stop LABEL         `== capture LABEL IFACE` blocks of tcpdump -nn -tt text: DNS and the outside probe only
 #   payload HOST PORT TOKEN    one TCP round trip: `payload local= sent= reply=`
 #   udp-probe DST PORT COUNT   TTL-1 datagrams
 #   dns-query NAME             one lookup through the system resolver (dscacheutil), bounded
 #   resolver-change set|restore   point the primary service's DNS at a TEST-NET address, or put the old setting back
-#   cleanup                    stop captures, restore the resolver, delete the state
+#   cleanup                    stop captures, restore the resolver, delete the state (kept when the restore fails)
 set -euo pipefail
 guest_guard
 stage="$HOME/lab/traffic"
@@ -35,15 +35,17 @@ tunnel_iface() {
 service_name() {
   networksetup -listallhardwareports | awk '/^Hardware Port:/ {port = substr($0, 16)} $1 == "Device:" && $2 == "en0" {print port; exit}'
 }
+# Stops at the first failure and keeps the saved setting, so a later restore can still use it. A caller that tests the result
+# turns `set -e` off in here, so each step returns by itself.
 restore_resolver() {
   local state="$stage/resolver-original" service
   [[ -f "$state" ]] || return 0
   service="$(sed -n 1p "$state")"
   if [[ "$(sed -n 2p "$state")" == none ]]; then
-    sudo -n networksetup -setdnsservers "$service" empty
+    sudo -n networksetup -setdnsservers "$service" empty || return 1
   else
     # shellcheck disable=SC2046 # the saved line is a list of addresses
-    sudo -n networksetup -setdnsservers "$service" $(sed -n 2p "$state")
+    sudo -n networksetup -setdnsservers "$service" $(sed -n 2p "$state") || return 1
   fi
   rm -f "$state"
   echo 'resolver restored'
@@ -102,6 +104,7 @@ case "${1:?action required}" in
       fi
       sleep 1
     done
+    if [[ "$(status_field "$json" protection)" == none ]]; then echo 'FAIL the status could not be read after up'; fi
     printf 'connect result=not-protected iface=none\n'
     ;;
   disconnect)
@@ -157,7 +160,9 @@ case "${1:?action required}" in
       iface="${iface#"$label"-}"
       iface="${iface%.pcap}"
       block "capture $label $iface"
-      sudo -n /usr/sbin/tcpdump -nn -tt -r "$file" 2>&1 | awk 'NR <= 2000' || echo 'FAIL the capture could not be read'
+      # Only the packets the judge looks for: en0 also carries the lab's own SSH and the encrypted tunnel.
+      sudo -n /usr/sbin/tcpdump -nn -tt -r "$file" 'port 53 or port 853 or host 203.0.113.9' 2>&1 |
+        awk 'NR <= 2000 {print} END {if (NR > 2000) print "FAIL the capture was cut after 2000 lines"}' || echo 'FAIL the capture could not be read'
     done
     ;;
   payload)
@@ -216,7 +221,10 @@ case "${1:?action required}" in
     ;;
   cleanup)
     stop_captures
-    restore_resolver || echo 'FAIL the resolver could not be restored'
+    restore_resolver || {
+      echo 'FAIL the resolver could not be restored; the saved setting is kept in the guest'
+      exit 1
+    }
     sudo -n rm -rf "$stage"
     echo 'guest traffic state removed'
     ;;
