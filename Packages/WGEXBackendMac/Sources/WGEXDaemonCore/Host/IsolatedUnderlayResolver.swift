@@ -9,7 +9,8 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
     /// Constructing this port opens no socket and changes no credentials.
     public init() {}
 
-    /// At most three supplied servers, two address families, with a two-second budget per exchange.
+    /// At most three supplied servers, two address families, with a two-second budget per exchange; an unanswered datagram is
+    /// sent once more after one second.
     public func resolve(host: String, v4: UInt32?, v6: UInt32?, resolvers: [String]) async throws -> Data {
         #if os(macOS)
             #if WGEX_LAB_BUILD
@@ -32,12 +33,13 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
     }
 
     #if os(macOS)
-        private struct Response: Encodable { let a: [String]; let aaaa: [String]; let ttl: UInt32 }
+        private struct Response: Encodable { let a: [String]; let aaaa: [String]; let ttl: UInt32; let failed: [String] }
 
         private static func lookup(host: String, v4: UInt32?, v6: UInt32?, resolvers: [String]) throws -> Data {
             guard !resolvers.isEmpty, (v4 ?? v6 ?? 0) > 0 else { throw DaemonFailure.hostUnboundInterfaces }
             let deadline = ContinuousClock.now + .seconds(8)
             var addresses4: [String] = []; var addresses6: [String] = []; var ttl = UInt32.max
+            var failed: Set<String> = ["a", "aaaa"]
             for type: UInt16 in [1, 28] {
                 for resolver in resolvers.prefix(3) {
                     guard ContinuousClock.now < deadline else { break }
@@ -59,6 +61,7 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
                         } else {
                             addresses6 = answer.addresses
                         }
+                        failed.remove(type == 1 ? "a" : "aaaa")
                         if !answer.addresses.isEmpty {
                             ttl = min(ttl, answer.ttl)
                         }
@@ -67,7 +70,7 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
                 }
             }
             guard !addresses4.isEmpty || !addresses6.isEmpty else { throw DaemonFailure.hostSystem(EHOSTUNREACH) }
-            return try JSONEncoder().encode(Response(a: addresses4, aaaa: addresses6, ttl: ttl))
+            return try JSONEncoder().encode(Response(a: addresses4, aaaa: addresses6, ttl: ttl, failed: failed.sorted()))
         }
 
         private static func exchange(
@@ -98,7 +101,13 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
             let deadline = min(deadline, ContinuousClock.now + .seconds(2))
             try connectSocket(fd, address: address.pointee, deadline: deadline)
             try sendPacket(query, fd: fd, tcp: tcp, deadline: deadline)
-            return try receivePacket(fd, tcp: tcp, deadline: deadline)
+            guard !tcp else { return try receivePacket(fd, tcp: true, deadline: deadline) }
+            // One lost datagram is no answer: the same query goes out again halfway, and a reply to either one counts.
+            do { return try receivePacket(fd, tcp: false, deadline: min(deadline, ContinuousClock.now + .seconds(1))) }
+            catch {
+                try sendPacket(query, fd: fd, tcp: false, deadline: deadline)
+                return try receivePacket(fd, tcp: false, deadline: deadline)
+            }
         }
 
         private static func connectSocket(_ fd: Int32, address: addrinfo, deadline: ContinuousClock.Instant) throws {

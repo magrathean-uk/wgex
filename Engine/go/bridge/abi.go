@@ -96,6 +96,11 @@ func wgex_force_handshake(h C.int64_t) C.int32_t {
 	return C.int32_t(cabi.ForceHandshake(int64(h)))
 }
 
+//export wgex_force_handshake_peer
+func wgex_force_handshake_peer(h C.int64_t, key unsafe.Pointer, n C.size_t) C.int32_t {
+	return C.int32_t(cabi.ForceHandshakePeer(int64(h), cBytes(key, n)))
+}
+
 //export wgex_find_utun_fd
 func wgex_find_utun_fd() C.int32_t { return C.int32_t(etun.FindUTunFD()) }
 

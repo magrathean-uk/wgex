@@ -108,6 +108,14 @@ public actor EngineActor: EngineControlling {
         try Self.check(wgex_force_handshake(handle))
     }
 
+    public func forceHandshake(with peer: PublicKey) throws(EngineError) {
+        try ensureAlive()
+        let key = [UInt8](peer.rawValue)
+        // The public key is copied by the engine before the call returns.
+        let code = key.withUnsafeBufferPointer { unsafe wgex_force_handshake_peer(handle, $0.baseAddress, $0.count) }
+        try Self.check(code)
+    }
+
     public func statistics() throws(EngineError) -> TunnelStatistics {
         try ensureAlive()
         guard let pointer = unsafe wgex_public_stats_json(handle) else { throw .internal }

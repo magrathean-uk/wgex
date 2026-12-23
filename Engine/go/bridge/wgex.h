@@ -109,6 +109,9 @@ int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifinde
 int32_t      wgex_set_transport(wgex_handle h, const char *transport_json, size_t len);
 /* Per peer: ExpireCurrentKeypairs + SendHandshakeInitiation; no peer replacement. */
 int32_t      wgex_force_handshake(wgex_handle h);
+/* The same for the one peer with this raw 32-byte public key; the sessions of the other peers go
+   on. An unknown peer is ignored; any other length returns WGEX_EINVAL. */
+int32_t      wgex_force_handshake_peer(wgex_handle h, const uint8_t *public_key, size_t len);
 /* iOS/tvOS: descriptor scan for the NE utun socket; -1 if none and always -1 on macOS. */
 int32_t      wgex_find_utun_fd(void);
 /* {"interface_name","listen_port","sampled_at","peers":[{"public_key","endpoint",

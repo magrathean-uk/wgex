@@ -2,6 +2,7 @@
 import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 import WGEXPolicy
 
 /// The periodic maintenance retry: a failed start re-driven from intent, a failed stop's teardown run again
@@ -44,6 +45,8 @@ package extension TunnelController {
         }
         operation = task
         try await awaitOperation(task, generation: epoch)
+        // The failed stop never got to say that its intent had ended, and an armed tunnel waits for exactly that.
+        scheduleOnDemand(.intentEnded)
     }
 
     private func restartFailedIntent(_ intent: TunnelIntent) async throws {
@@ -65,7 +68,8 @@ package extension TunnelController {
     }
 
     /// One maintenance retry inside the serial slot: reassert an active tunnel, or load the failure policy when no
-    /// engine runs.
+    /// engine runs. The tunnel is active again only when a server answers; without a handshake it stays reasserting, under
+    /// the connecting rules, and the next handshake (`restoreAfterHandshake`) or the rotation goes on from there.
     private func reassertAfterRetry(_ epoch: Generation) async throws {
         guard appliedPathSatisfied else { throw DaemonFailure.controllerOperationFailed }
         if let engine = engines[epoch], let identity = resource(epoch).identity {
@@ -86,20 +90,7 @@ package extension TunnelController {
                 try await ports.dns.apply(dns, generation: epoch)
             }
             try check(epoch)
-            try await applyPolicy(.connected(
-                interfaceName: identity.name,
-                endpoints: endpointAddresses,
-            ), generation: epoch)
-            try await verifyOffActor(.init(
-                resources: resources,
-                policy: journal.snapshot().pfPolicy,
-                engine: engine,
-            ))
-            try check(epoch)
-            if snapshot.protectionNote == .verificationFailed || snapshot.protectionNote == .canaryFailed {
-                snapshot.protectionNote = nil
-            }
-            transition(.active(epoch), protection: .protected)
+            try await finishReassert(engine: engine, identity: identity, generation: epoch)
         } else {
             // A held teardown gate (M08-T19b R1) is no recovery: maintenance's failure path publishes failed over it.
             guard try await applyGated(failurePolicy, generation: epoch) == failurePolicy else {
@@ -110,5 +101,27 @@ package extension TunnelController {
         }
         maintenanceState.retryAt = nil
         snapshot.recoveryFailureReason = nil
+    }
+
+    private func finishReassert(engine: any EngineControlling, identity: TunnelIdentity, generation epoch: Generation) async throws {
+        guard !rotation.refreshPending else {
+            // The endpoint refresh is the step that failed, or never ran: without it the tunnel may keep an address that does
+            // not exist on this network. It publishes its own outcome.
+            try await performRefreshEndpoints(generation: epoch)
+            return
+        }
+        let answers = rotation.answered && !powerModel.awaitingHandshake
+        if answers {
+            try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: epoch)
+        }
+        try await verifyOffActor(.init(resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine))
+        if snapshot.protectionNote == .verificationFailed || snapshot.protectionNote == .canaryFailed {
+            snapshot.protectionNote = nil
+        }
+        if answers {
+            transition(.active(epoch), protection: .protected)
+        } else {
+            try await requestHandshakes(with: rotation.silentPeers.filter { !askedRecently($0) }, engine: engine, generation: epoch)
+        }
     }
 }

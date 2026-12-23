@@ -132,15 +132,17 @@ extension DaemonClient {
 
 public extension DaemonClient {
     /// The status with its telemetry (M03-T01). A connection this call opens takes no status read of its own, so a fresh
-    /// client's first observation is this one: after a daemon restart, the run's first publication (DEC-011).
+    /// client's first observation is this one: after a daemon restart, the run's first publication (DEC-011). The status comes
+    /// back as it may be claimed now (`TunnelStatus.claimable`), so the command line never says more than the app does.
     func statusTelemetry() async throws -> StatusTelemetry {
         if !connected {
             _ = try await connect(observing: false)
         }
         try await ready()
         let sentEpoch = epoch
-        let telemetry = try await exchangeTelemetry()
+        var telemetry = try await exchangeTelemetry()
         acceptStatus(telemetry.status, requestEpoch: sentEpoch)
+        telemetry.status = telemetry.status.claimable(at: clock.now())
         return telemetry
     }
 }

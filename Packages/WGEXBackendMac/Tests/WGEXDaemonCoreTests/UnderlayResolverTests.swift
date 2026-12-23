@@ -78,4 +78,43 @@ private struct UnderlayResolverTests {
         _ = try await resolver.resolve(host: "peer.example.test", underlay: changed)
         #expect(await engine.queries.count == 4)
     }
+
+    /// The A query was lost, the AAAA query answered: the server may well have an IPv4 address.
+    @Test
+    func `an answer that lacks a failed family is incomplete and asked again next time`() async throws {
+        let engine = FakeEngineResolver(response: Data(#"{"a":[],"aaaa":["2001:db8::1"],"ttl":60,"failed":["a"]}"#.utf8))
+        let resolver = UnderlayResolver(engine: engine)
+        let partial = UnderlayAnswer(addresses: ["2001:db8::1"], complete: false)
+        for count in 1 ... 2 {
+            #expect(try await resolver.answer(host: "peer.example.test", underlay: ControllerHarness.underlay) == partial)
+            #expect(await engine.queries.count == count)
+        }
+        // On a network without IPv4 nothing is missing.
+        let ipv6Only = UnderlaySnapshot(v4: nil, v6: 6, resolvers: ["2001:db8::53"], interfaceNames: ["en1"])
+        #expect(try await resolver.answer(host: "peer.example.test", underlay: ipv6Only).complete)
+    }
+
+    @Test(arguments: [false, true])
+    func `a lost IPv4 answer uses the last good address and never blames missing IPv6`(known: Bool) async throws {
+        let engine = FakeEngineResolver(response: Data(#"{"a":[],"aaaa":["2001:db8::1"],"ttl":60,"failed":["a"]}"#.utf8))
+        let ipv4Only = UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["underlay-test"], ipv6DefaultRouteAvailable: false,
+        )
+        let harness = try ControllerHarness(underlay: ipv4Only, portsTransform: { ports in
+            DaemonPorts(
+                engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy,
+                resolver: UnderlayResolver(engine: engine), device: ports.device, verifier: ports.verifier, reality: ports.reality,
+                selfTest: ports.selfTest,
+            )
+        })
+        try await harness.install()
+        guard known else {
+            await #expect(throws: DaemonFailure.startup(.resolverUnavailable)) { _ = try await harness.start() }
+            #expect(await harness.controller.status.protectionNote != .ipv6Unavailable)
+            return
+        }
+        try harness.journal.mutate(generation: nil) { $0.lastGoodAddresses["peer.example.test"] = ["192.0.2.9"] }
+        _ = try await harness.start()
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["192.0.2.9"])
+    }
 }

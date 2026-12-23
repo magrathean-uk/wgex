@@ -104,4 +104,79 @@ private struct ControllerEndpointTests {
         #expect(!harness.trace.calls.contains("engine.handshake"))
         #expect(!harness.trace.calls.contains("engine.endpoints"))
     }
+
+    @Test
+    func `answers in another order keep the session and only a vanished address moves the server`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
+        await harness.ports.setAnswers(["2001:db8::2", "192.0.2.1", "2001:db8::1"])
+        try await harness.controller.pathChanged(ControllerHarness.underlay, satisfied: true)
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["2001:db8::1"])
+        #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(!harness.trace.calls.contains("engine.endpoints"))
+        #expect(!harness.trace.calls.contains("engine.handshake"))
+
+        await harness.ports.setAnswers(["192.0.2.9"])
+        try await harness.controller.pathChanged(ControllerHarness.underlay, satisfied: true)
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["192.0.2.9"])
+        #expect(await harness.controller.status.phase == .reasserting(epoch, reason: .endpointRotation))
+        #expect(harness.trace.calls.filter { $0 == "engine.handshake" }.count == 1)
+        await harness.handshake(epoch)
+        #expect(await harness.controller.status.phase == .active(epoch))
+    }
+
+    @Test
+    func `the address that worked last is tried first whatever its family`() async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        try harness.journal.mutate(generation: nil) { $0.lastGoodAddresses["peer.example.test"] = ["192.0.2.1"] }
+        _ = try await harness.start()
+        let peer = try #require(harness.profile.peers.first?.publicKey)
+        #expect(await harness.controller.rotation.candidates[peer]?.map(\.host) == ["192.0.2.1", "2001:db8::1"])
+    }
+
+    @Test
+    func `a new connection says it waits for the server and shows no handshake of the last session`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let first = try await harness.start()
+        #expect(await harness.controller.status.awaitsFirstHandshake)
+        #expect(await StatusAssessment(status: harness.controller.status, platform: .mac).standing == .connecting)
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(await harness.controller.status.awaitsFirstHandshake)
+        await harness.handshake(first)
+        #expect(await harness.controller.status.health.level == .healthy)
+        #expect(await StatusAssessment(status: harness.controller.status, platform: .mac).standing == .active)
+
+        let second = try await harness.start()
+        #expect(await harness.controller.status.phase == .active(second))
+        #expect(await harness.controller.status.health.lastHandshake == nil)
+        #expect(await harness.controller.status.awaitsFirstHandshake)
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+    }
+
+    /// Every peer dials in, so there is no server to wait for.
+    @Test
+    func `a tunnel without an endpoint is not waiting for a server`() async throws {
+        let harness = try ControllerHarness()
+        var profile = harness.profile; profile.peers[0].endpoint = nil
+        try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
+        let epoch = try await harness.start()
+        harness.clock.advance(.seconds(30)); try await harness.controller.tick()
+        #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(await harness.controller.status.health.level == .healthy)
+        #expect(await StatusAssessment(status: harness.controller.status, platform: .mac).standing == .active)
+    }
+
+    /// A tunnel with nothing to send would otherwise wait for its first traffic; one that has sent already shakes hands itself.
+    @Test(arguments: [UInt64(0), 148])
+    func `a start asks a server for a handshake only when nothing was sent to it yet`(sent: UInt64) async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        let peer = try #require(harness.profile.peers.first?.publicKey)
+        let engine = HostEngine(trace: harness.trace)
+        await engine.setPeers([PeerStatistics(
+            publicKey: peer, endpoint: nil, lastHandshake: nil, rxBytes: 0, txBytes: sent, persistentKeepalive: nil,
+        )])
+        await harness.ports.useEngine(engine)
+        _ = try await harness.start()
+        #expect(await engine.askedPeers == (sent == 0 ? [peer] : []))
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+    }
 }

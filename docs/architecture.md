@@ -238,7 +238,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
 }
 ```
 
-Health is driven by **engine events**, not by UI sampling: the engine reports `txWithoutRx(since:)` when data or a handshake initiation was sent and nothing came back within `KeepaliveTimeout + RekeyTimeout` (15 s), `handshakeCompleted`, `rx`. Level rules (`WGEXPolicy.HealthEvaluator`): `idle` = no tx for 60 s and no failure; `degraded` = one 15-s window of tx without rx; `unresponsive` = two consecutive windows; `offline` = path unsatisfied. Before an idle tunnel can be judged unresponsive it is probed with `forceHandshake` and given 2 × RekeyTimeout. "Connected, idle" is a display state, never an error.
+Health is driven by **engine events**, not by UI sampling: the engine reports `txWithoutRx(peer:since:)` when data or a handshake initiation was sent and nothing came back within `KeepaliveTimeout + RekeyTimeout` (15 s), `handshakeCompleted`, `rx`. Level rules (`WGEXPolicy.HealthEvaluator`): `idle` = no tx for 60 s and no failure; `degraded` = one 15-s window of tx without rx; `unresponsive` = two consecutive windows; `offline` = path unsatisfied. Before an idle tunnel can be judged unresponsive the silent peer is probed with `forceHandshake(with:)` and given 2 × RekeyTimeout. Each peer has its own failure episode, which only its own handshake ends, so a healthy server is never asked again because of a silent one; a silent peer lowers the tunnel's level only while no other peer answers. "Connected, idle" is a display state, never an error. A Mac tunnel that is set up but whose server has not answered yet reports `degraded` with the reason `awaitingFirstHandshake`; the app and `wgex` then say that they wait for the server, not **Active**.
 
 ### 4.2 Mac `TunnelController` (daemon actor)
 
@@ -247,14 +247,14 @@ States: `Idle → Preparing → Configuring → Active ⇄ Reasserting → Stopp
 **Start contract** for `start(profileID, secrets)`:
 1. Validate the registered profile again (defence in depth) and store the secrets in the daemon secret store (ADR-008: intended-up secrets persist until explicit disconnect or removal, so a crashed daemon can recover without the app).
 2. pf → `connecting(resolvers: underlay resolvers, endpoints: [])`: block all, allow loopback, DHCP/NDP (no LAN pass: a kill switch blocks the local network, see [protection semantics](protection-semantics.md)), and **root DNS to the underlay's resolvers only**.
-3. Resolve endpoints with the `UnderlayResolver` (§7.5): root sockets bound with `IP_BOUND_IF`/`IPV6_BOUND_IF` to the underlay, resolvers from `State:/Network/Service/<primary>/DNS`; last-known-good addresses from the journal are tried first and used as fallback. Candidates are ordered per RFC 8305 (IPv6 first only when the underlay has an IPv6 primary).
+3. Resolve endpoints with the `UnderlayResolver` (§7.5): root sockets bound with `IP_BOUND_IF`/`IPV6_BOUND_IF` to the underlay, resolvers from `State:/Network/Service/<primary>/DNS`; last-known-good addresses from the journal are tried first, whatever their family, and used as fallback, also when the lookup failed for one family only. The other candidates are ordered per RFC 8305 (IPv6 first only when the underlay has an IPv6 primary).
 4. pf → `connecting(resolvers, endpoints: all candidates)`.
 5. `EngineActor` create (`tun_kind = 2`, bind interfaces = underlay v4/v6 indexes), `setConfiguration` (first candidate per peer), `up`.
 6. Addresses and MTU (`CWGEXSysShim` ioctls), routes (`/1` pairs or AllowedIPs; tagged `RTF_PROTO2`), DNS key (§7.3).
 7. Verify: routes present (`RTM_GET`), DNS key present and resolver order as expected, pf anchor loaded and evaluation canary hit, engine alive. Only now `Active`; pf → `connected(tun, endpoints)`; interface-scoped state kill on the underlay (§7.4).
-8. Journal `commit(generation)`.
+8. Journal `commit(generation)`. Ask each server that nothing was sent to yet for a handshake, so that a quiet tunnel learns whether its server answers. The first handshake arms the tunnel's always-on lockdown, if it has that option.
 
-Endpoint candidate rotation: if no handshake completes within 2 × RekeyTimeout of the first initiation, advance to the next candidate via `updateEndpoints` (partial UAPI, no session loss); when all candidates fail, back off (5 s → 60 s) and re-resolve. Re-resolution happens on path change, on all-candidates failure and on user action, never on a timer while handshakes succeed. The pf endpoint set always contains all current candidates and is updated atomically before any switch.
+Endpoint candidate rotation judges each peer by itself: a peer that was asked for a handshake (by the daemon, or by its own traffic) and has not completed one within 2 × RekeyTimeout advances to its next candidate via `updateEndpoints` (partial UAPI, no session loss); a peer with no candidate left backs off and is re-resolved. The tunnel stays connected, with the connected rules, while at least one server answers, and the other servers keep their endpoints and sessions; it goes to reasserting only when none does. The back-off runs from 5 s to 60 s while the tunnel is down, and up to 10 minutes for a silent server beside one that answers. A peer that sent nothing while another one answers is quiet, not lost. Re-resolution happens on path change, on all-candidates failure and on user action, never on a timer while every server answers. An endpoint in use that a new answer still contains, in whatever order, keeps its session. The pf endpoint set always contains all current candidates and is updated atomically before any switch.
 
 On failure between 2 and 7: undo in reverse order only what this generation installed, keep pf in `error` (blocking) if intent is still up, report `failed(error, blockedByPolicy: true, needsSecrets: false)`.
 
@@ -397,6 +397,7 @@ int32_t      wgex_destroy(wgex_handle h);                                       
 int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6); // rebind UDP inner transport; cancels a previous attempt
 int32_t      wgex_set_transport(wgex_handle h, const char *transport_json, size_t len); // swaps SwitchBind's inner transport; never blocks on network
 int32_t      wgex_force_handshake(wgex_handle h);                                     // per peer: ExpireCurrentKeypairs + SendHandshakeInitiation; no peer replacement
+int32_t      wgex_force_handshake_peer(wgex_handle h, const uint8_t *public_key, size_t len); // the same for one peer; the others keep their sessions
 int32_t      wgex_find_utun_fd(void);                                                 // iOS/tvOS: descriptor scan; -1 if none
 char        *wgex_public_stats_json(wgex_handle h);                                   // caller frees with wgex_free
 const char  *wgex_tun_name(wgex_handle h);
@@ -422,6 +423,7 @@ public actor EngineActor: EngineControlling {
     public func bumpSockets(v4: UInt32?, v6: UInt32?) throws(EngineError)
     public func setTransport(_ spec: TransportSpec) throws(EngineError)
     public func forceHandshake() throws(EngineError)
+    public func forceHandshake(with peer: PublicKey) throws(EngineError)
     public func statistics() throws(EngineError) -> TunnelStatistics
     public var logs: AsyncStream<EngineLogLine> { get }
     public var events: AsyncStream<EngineEvent> { get }                  // includes health events (txWithoutRx, handshakeCompleted, rx) and transport events
@@ -481,7 +483,7 @@ block drop quick all
 `connecting` = the same without the `<tun>` passes; `error` = `connecting` without endpoint passes; `lockdown` = `error`; `disconnected` = anchor emptied (unless lockdown). Connected profiles without a DNS server, with System DNS or with Split DNS also pass the system resolvers on ports 53 and 853. A `ListenPort` is passed inbound (UDP, to `(<ulay>)`) while connecting and connected. Captive window (§7.7) leaves out the tunnel-range block and adds `pass out quick on <ulay> proto tcp from any to any port {80 443} user <console uid>` and `pass out quick on <ulay> proto {udp tcp} to <dhcp-resolvers> port 53` and withdraws routes and DNS. `route-to` for Apple services bypassing routing is a version-gated addition, not decided yet. Every policy has a golden file and a lab verdict.
 
 ### 7.5 `UnderlayResolver`
-Go package `resolver` exposed through the bridge (`wgex_resolve(host, ifindex_v4, ifindex_v6, resolvers_json) → json`), used by the daemon for endpoint and carrier bootstrap resolution under blocking policies and for all re-resolution. Queries go from root sockets bound to the underlay to the resolvers configd lists for the primary service; TCP fallback; results cached with TTL and persisted (last-known-good) in the journal. mDNSResponder is never relied upon while blocking.
+Go package `resolver` exposed through the bridge (`wgex_resolve(host, ifindex_v4, ifindex_v6, resolvers_json) → json`), used by the daemon for endpoint and carrier bootstrap resolution under blocking policies and for all re-resolution. Queries go from root sockets bound to the underlay to the resolvers configd lists for the primary service; TCP fallback; results cached with TTL and persisted (last-known-good) in the journal. An unanswered datagram is sent once more within its 2 s. An answer that lacks a family the network can use, because that lookup failed, is not cached and is filled up with last-known-good addresses. mDNSResponder is never relied upon while blocking.
 
 ### 7.6 `PowerMonitor` and `LoginSessionMonitor`
 IOKit sleep/wake per §4.3 wake rule plus route/DNS/pf re-verification; `SCDynamicStoreCopyConsoleUser` notifications implement ADR-026 (stop non-start-before-login tunnels at logout, remember intent, resume on the owner's next `start`).

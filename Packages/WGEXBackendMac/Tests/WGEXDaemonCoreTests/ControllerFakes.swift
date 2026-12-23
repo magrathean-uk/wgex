@@ -77,8 +77,13 @@ package actor HostEngine: EngineControlling {
         alive = false; try call("engine.down")
     }
 
-    package func updateEndpoints(_: [PublicKey: Endpoint]) throws(EngineError) {
+    /// The endpoints handed over after the configuration, and the peers asked for a handshake one by one, in order.
+    package private(set) var movedEndpoints: [PublicKey: Endpoint] = [:]
+    package private(set) var askedPeers: [PublicKey] = []
+
+    package func updateEndpoints(_ updates: [PublicKey: Endpoint]) throws(EngineError) {
         try call("engine.endpoints")
+        movedEndpoints.merge(updates) { $1 }
     }
 
     package func bumpSockets(v4 _: UInt32?, v6 _: UInt32?) throws(EngineError) {
@@ -90,6 +95,11 @@ package actor HostEngine: EngineControlling {
     }
 
     package func forceHandshake() throws(EngineError) {
+        try call("engine.handshake")
+    }
+
+    package func forceHandshake(with peer: PublicKey) throws(EngineError) {
+        askedPeers.append(peer)
         try call("engine.handshake")
     }
 

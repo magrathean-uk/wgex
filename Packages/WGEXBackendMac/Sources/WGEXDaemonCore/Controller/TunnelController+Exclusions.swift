@@ -61,9 +61,9 @@ package extension TunnelController {
     /// Resolves the profile's excluded host names and records the result for the policy, routes and status.
     func resolveExclusions(_ profile: TunnelProfile, generation: Generation) async throws {
         let names = profile.exclusions.hostNames
-        let found: [String: [IPAddressRange]] = names.isEmpty ? [:] : await lookUpExclusions(names)
+        let found: ExclusionLookup = names.isEmpty ? .init() : await lookUpExclusions(names)
         try check(generation)
-        exclusionState = Self.exclusionState(profile, found: found)
+        exclusionState = Self.exclusionState(profile, found: found.ranges, partial: found.partial)
         snapshot.unresolvedExclusions = exclusionState.unresolved
     }
 
@@ -104,15 +104,18 @@ package extension TunnelController {
 
     /// The state for `profile` given the addresses each name resolved to. Resolved addresses that touch the tunnel's own
     /// addresses or DNS servers are dropped; when the carved plan would exceed the route limit, only the literals apply
-    /// and every name is reported unresolved.
-    static func exclusionState(_ profile: TunnelProfile, found: [String: [IPAddressRange]]) -> ExclusionResolutionState {
+    /// and every name is reported unresolved. A `partial` name keeps the addresses it has and is reported too: its traffic in
+    /// the family that could not be looked up stays in the tunnel.
+    static func exclusionState(
+        _ profile: TunnelProfile, found: [String: [IPAddressRange]], partial: Set<String> = [],
+    ) -> ExclusionResolutionState {
         let own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
         var state = ExclusionResolutionState(
             profileID: profile.id, literal: profile.exclusions.effectiveRanges(), ports: profile.exclusions.ports,
         )
         for name in profile.exclusions.hostNames {
             let usable = (found[name] ?? []).filter { address in !own.contains { $0.overlaps(address) } }
-            if usable.isEmpty {
+            if usable.isEmpty || partial.contains(name) {
                 state.unresolved.append(name)
             }
             state.resolved += usable
@@ -126,43 +129,38 @@ package extension TunnelController {
 
     /// Looks every name up concurrently within `exclusionResolutionSeconds`; on the deadline every name counts as
     /// unresolved. At most `TunnelExclusions.maximumAddressesPerHost` literal addresses per name.
-    private func lookUpExclusions(_ names: [String]) async -> [String: [IPAddressRange]] {
+    private func lookUpExclusions(_ names: [String]) async -> ExclusionLookup {
         let resolver = ports.resolver, underlay = underlay
-        let task = Task { await Self.lookUp(names, resolver: resolver, underlay: underlay) }
-        let result: Result<[String: [IPAddressRange]], any Error> = await withCheckedContinuation { continuation in
-            let completion = ControllerCompletion(continuation)
-            let deadline = Task { [operationClock] in
-                do {
-                    try await operationClock.sleep(for: .seconds(Self.exclusionResolutionSeconds)); try Task.checkCancellation()
-                    guard let waiter = completion.take() else { return }
-                    task.cancel(); waiter.resume(returning: .failure(DaemonFailure.portTimedOut))
-                } catch { /* A completed lookup cancels this deadline. */ }
-            }
-            Task {
-                let found = await task.value
-                guard let waiter = completion.take() else { return }
-                deadline.cancel(); waiter.resume(returning: .success(found))
-            }
-        }
-        return (try? result.get()) ?? [:]
+        let task = Task<ExclusionLookup, any Error> { await Self.lookUp(names, resolver: resolver, underlay: underlay) }
+        let result = await boundedLookup(task, seconds: Self.exclusionResolutionSeconds)
+        return (try? result.get()) ?? .init()
     }
 
     private static func lookUp(
         _ names: [String], resolver: any DaemonUnderlayResolving, underlay: UnderlaySnapshot,
-    ) async -> [String: [IPAddressRange]] {
-        await withTaskGroup(of: (String, [IPAddressRange]).self) { group in
+    ) async -> ExclusionLookup {
+        await withTaskGroup(of: (String, UnderlayAnswer?).self) { group in
             for name in names {
                 group.addTask {
-                    let answers = await (try? resolver.resolve(host: name, underlay: underlay)) ?? []
-                    let ranges = UnderlayResolver.validLiterals(answers).compactMap { try? IPAddressRange($0) }
-                    return (name, Array(ranges.prefix(TunnelExclusions.maximumAddressesPerHost)))
+                    await (name, try? resolver.answer(host: name, underlay: underlay))
                 }
             }
-            var found: [String: [IPAddressRange]] = [:]
-            for await (name, ranges) in group {
-                found[name] = ranges
+            var found = ExclusionLookup()
+            for await (name, answer) in group {
+                guard let answer else { continue }
+                let ranges = UnderlayResolver.validLiterals(answer.addresses).compactMap { try? IPAddressRange($0) }
+                found.ranges[name] = Array(ranges.prefix(TunnelExclusions.maximumAddressesPerHost))
+                if !answer.complete {
+                    found.partial.insert(name)
+                }
             }
             return found
         }
     }
+}
+
+/// What the excluded host names resolved to, and the names one address family could not be looked up for.
+private struct ExclusionLookup: Sendable {
+    var ranges: [String: [IPAddressRange]] = [:]
+    var partial: Set<String> = []
 }

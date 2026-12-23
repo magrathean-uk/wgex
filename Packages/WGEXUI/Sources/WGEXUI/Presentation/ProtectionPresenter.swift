@@ -68,7 +68,7 @@ public nonisolated extension ProtectionPresentation {
     private static func fresh(_ status: TunnelStatus, verdict: ProtectionVerdict, context: ProtectionContext) -> ProtectionPresentation {
         switch verdict {
         case .protected: protected(status.health, now: context.now)
-        case .connecting: connecting(status.protection)
+        case .connecting: connecting(status)
         case .reasserting: reasserting(status)
         case .blocked: blocked(status.phase)
         case .captiveWindow: captiveWindow(status.protection, now: context.now, userInitiated: context.userInitiated)
@@ -98,14 +98,15 @@ public nonisolated extension ProtectionPresentation {
         )
     }
 
-    private static func connecting(_ protection: ProtectionState) -> ProtectionPresentation {
+    private static func connecting(_ status: TunnelStatus) -> ProtectionPresentation {
         ProtectionPresentation(
             verdict: .connecting,
             glyph: ProtectionVerdict.connecting.glyph,
             ring: .indeterminate,
             colour: .unknown,
             primary: MacStrings.connecting,
-            secondary: MacStrings.checkingTheTunnelAndProtection + meanwhile(protection),
+            secondary: status.awaitsFirstHandshake
+                ? MacStrings.waitingForTheServer : MacStrings.checkingTheTunnelAndProtection + meanwhile(status.protection),
         )
     }
 

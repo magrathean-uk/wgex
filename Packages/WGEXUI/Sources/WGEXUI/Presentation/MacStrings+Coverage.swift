@@ -158,7 +158,7 @@ public nonisolated extension MacStrings {
         recoveryMonitorStartFailed, recoveryReconciliationFailed, recoveryIntentStartFailed, recoveryBlockingPolicyFailed,
         moreThanOneProfileStartsBeforeLogin,
         stale, trafficBlocked, unavailable, inactive,
-        unsupported, protected, connecting, checkingTheTunnelAndProtection, reconnecting,
+        unsupported, protected, connecting, checkingTheTunnelAndProtection, waitingForTheServer, reconnecting,
         openWGEXToReconnectTraffic, theConnectionFailedTheKill, disconnectingTheKillSwitchIs, theKillSwitchIsBlockingTraffic,
         signInToThisNetwork,
         unprotected, trafficCanLeaveOutsideTheTunnel, thisDeviceCannotEnforceAKill, connected, notConnected,

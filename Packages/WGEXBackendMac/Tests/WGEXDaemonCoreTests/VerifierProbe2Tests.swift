@@ -55,14 +55,9 @@ private struct VerifierProbe2Tests {
             let state = await harness.controller.recoveryObservation()
             let networkIdle = await !monitoring.reconciliationInFlight
             return networkIdle && !state.inFlight && state.underlay == LostUnderlay.restored
-                && (state.active || state.retryAt.map { $0 <= harness.clock.now + .seconds(5) } == true)
         }
-        let state = await harness.controller.recoveryObservation()
-        if !state.active {
-            let due = try #require(state.retryAt)
-            harness.clock.advance(max(.zero, due - harness.clock.now))
-            try await harness.controller.tick(); await monitoring.retryPending()
-        }
+        // The IPv6 address in use does not exist on the new network, so the server has to answer at its IPv4 one first.
+        await harness.handshake(harness.controller.currentGeneration)
         try await waitForCondition {
             let state = await harness.controller.recoveryObservation()
             return state.active && !state.inFlight && state.status.protection == .protected

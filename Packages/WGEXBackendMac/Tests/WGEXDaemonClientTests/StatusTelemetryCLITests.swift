@@ -63,14 +63,19 @@ private actor TelemetryCLIService: DaemonService {
 
 private func telemetryFixture(
     journalPolicy: JournalPolicyName? = nil, ownerToken: String? = nil, killSwitchActive: Bool? = nil, logLinesTaken: UInt64? = nil,
+    verifiedSecondsAgo: TimeInterval? = nil,
 ) -> (TelemetryCLIService, WGEXCLICore, DaemonClient) {
     let service = TelemetryCLIService()
     var measured = TunnelStatus.idle
     measured.sequence = 1
     measured.measuredAt = Date(timeIntervalSince1970: 1000)
-    measured.measuredAtContinuous = 50
+    measured.measuredAtContinuous = XPCClock.continuousSeconds
     measured.killSwitchActive = killSwitchActive
     measured.logLinesTaken = logLinesTaken
+    if let verifiedSecondsAgo {
+        measured.phase = .active(Generation(rawValue: 1)); measured.protection = .protected; measured.policyEnforcing = true
+        measured.verifiedAt = Date(); measured.verifiedAtContinuous = XPCClock.continuousSeconds - verifiedSecondsAgo
+    }
     let status = measured
     let dispatcher = DaemonDispatcher(
         service: service, daemonVersion: "1.0", daemonBuild: 10, minimumClientBuild: 5,
@@ -123,6 +128,24 @@ private struct StatusTelemetryCLITests {
             #expect(fields["killSwitchActive"] as? Bool == reported)
             #expect((fields["killSwitchActive"] is NSNull) == (reported == nil))
             #expect(fields["logLinesTaken"] as? UInt64 == (reported == true ? 5000 : nil))
+            await client.disconnect()
+        }
+    }
+
+    /// The service answers at once, but its last look at the packet filter is older than the app accepts.
+    @Test
+    func `status claims protection and the kill switch only with a recent check of the packet filter`() async throws {
+        for (age, protection, standing) in [(1.0, "protected", "active"), (21, "unknown", "unverified")] {
+            let (_, cli, client) = telemetryFixture(killSwitchActive: true, verifiedSecondsAgo: age)
+            let text = await cli.run(["status"]).output
+            #expect(text.hasPrefix("active (\(protection))\n"))
+            #expect(text.contains("kill switch: on\n") == (protection == "protected"))
+            #expect(text.contains("status: Active\n") == (protection == "protected"))
+            let json = await cli.run(["status", "--json"])
+            let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+            #expect(fields["protection"] as? String == protection)
+            #expect(fields["standing"] as? String == standing)
+            #expect((fields["killSwitchActive"] is NSNull) == (protection == "unknown"))
             await client.disconnect()
         }
     }

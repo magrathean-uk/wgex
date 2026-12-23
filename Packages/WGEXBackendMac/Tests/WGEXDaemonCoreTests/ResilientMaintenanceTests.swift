@@ -35,6 +35,7 @@ private struct ResilientMaintenanceTests {
     @Test(arguments: ["pf.canary", "verify", "routes.install", "dns.apply"], [true, false])
     func `maintenance failures recover on tick without user action`(_ point: String, killSwitch: Bool) async throws {
         let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         harness.trace.fail(at: point)
         await #expect(throws: (any Error).self) { try await harness.controller.networkChanged(trigger: .route) }
         #expect(await harness.controller.status.protection == (killSwitch ? .blocked : .unprotected))
@@ -54,6 +55,39 @@ private struct ResilientMaintenanceTests {
             }
         }
         #expect(sawReasserting)
+    }
+
+    /// Routes, DNS, rules and the engine being right again says nothing about the server.
+    @Test
+    func `a maintenance retry stays reasserting and asks for a handshake until a server answers`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        harness.trace.fail(at: "verify")
+        await #expect(throws: (any Error).self) { try await harness.controller.networkChanged(trigger: .route) }
+        #expect(!harness.trace.calls.contains("engine.handshake"))
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(await harness.controller.status.phase == .reasserting(epoch, reason: .pathChanged))
+        #expect(await harness.controller.status.protection == .blocked)
+        guard case .connecting = await harness.ports.policy else { Issue.record("the connected rules are loaded"); return }
+        #expect(harness.trace.calls.filter { $0 == "engine.handshake" }.count == 1)
+        await harness.handshake(epoch)
+        #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(await harness.controller.status.protection == .protected)
+    }
+
+    /// The update keeps the intent, so the fence its stop raised must not outlive it.
+    @Test
+    func `a tunnel whose update preparation failed is reconnected by the periodic retry`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        harness.trace.fail(at: "routes.remove")
+        await #expect(throws: (any Error).self) { try await harness.controller.prepareForUpdate() }
+        #expect(harness.journal.snapshot().intent?.profileID == harness.profile.id)
+        #expect(await harness.controller.maintenanceState.retryAt == harness.clock.now + .seconds(5))
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        let next = await harness.controller.currentGeneration
+        #expect(next.rawValue > epoch.rawValue)
+        #expect(await harness.controller.status.phase == .active(next))
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(await harness.controller.status.phase == .idle)
     }
 
     @Test(arguments: [PFVerificationStatus.captiveWindow, .rulesVerified, .protected, .unknown])
@@ -126,7 +160,8 @@ private struct ResilientMaintenanceTests {
 
     @Test
     func `captive failure withdraws exception before subsequent restoration`() async throws {
-        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         try await harness.controller.openCaptiveWindow(seconds: 30, connectionUID: ControllerHarness.uid)
         harness.trace.fail(at: "routes.install")
         await #expect(throws: (any Error).self) { try await harness.controller.closeCaptiveWindow() }

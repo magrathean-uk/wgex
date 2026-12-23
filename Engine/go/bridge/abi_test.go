@@ -28,8 +28,8 @@ func TestHeaderMatchesExports(t *testing.T) {
 	}
 	want := []string{
 		"wgex_abi_version", "wgex_build_info", "wgex_bump_sockets", "wgex_configure_process", "wgex_create", "wgex_destroy",
-		"wgex_find_utun_fd", "wgex_force_handshake", "wgex_free", "wgex_free_os_memory", "wgex_public_stats_json",
-		"wgex_resolve", "wgex_set_config", "wgex_set_transport", "wgex_tun_name", "wgex_up", "wgex_down",
+		"wgex_find_utun_fd", "wgex_force_handshake", "wgex_force_handshake_peer", "wgex_free", "wgex_free_os_memory",
+		"wgex_public_stats_json", "wgex_resolve", "wgex_set_config", "wgex_set_transport", "wgex_tun_name", "wgex_up", "wgex_down",
 		"wgex_update_endpoints",
 	}
 	slices.Sort(want)

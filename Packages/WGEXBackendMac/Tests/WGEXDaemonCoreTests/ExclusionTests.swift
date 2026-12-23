@@ -145,6 +145,12 @@ private struct ExclusionTests {
         #expect(state.profileID == profile.id)
         #expect(try state.ranges == [IPAddressRange("198.51.100.0/24"), IPAddressRange("203.0.113.5")])
         #expect(state.unresolved == ["b.example.test", "c.example.test"])
+        // One address family that could not be looked up: what is known is excluded, and the name is reported all the same.
+        let partial = try TunnelController.exclusionState(
+            profile, found: ["a.example.test": [IPAddressRange("203.0.113.5")]], partial: ["a.example.test"],
+        )
+        #expect(try partial.resolved == [IPAddressRange("203.0.113.5")])
+        #expect(partial.unresolved == profile.exclusions.hostNames)
 
         // Hosts spread across separate IPv6 subtrees so carving around them needs over 4096 routes.
         let many = try (0 ..< 64).map { try IPAddressRange("\(String(0x2000 + $0 * 0x40, radix: 16))::1") }

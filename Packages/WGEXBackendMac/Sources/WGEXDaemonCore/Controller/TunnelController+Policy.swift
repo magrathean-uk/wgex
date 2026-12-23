@@ -478,19 +478,29 @@ public struct DaemonDiagnosticChanges: Sendable {
 }
 
 package extension TunnelController {
-    /// A tunnel with the always-on lockdown option arms the daemon's persisted Lockdown (owner decision 20 Dec 2026), after
-    /// the tunnel is verified and committed and never while a cutover trial is armed. The status reports it
+    /// Whether a tunnel that just came up arms the daemon's persisted Lockdown once a server answers it. Never while a cutover
+    /// trial is armed: Lockdown and an armed trial exclude each other (`setGlobalSettings`).
+    func armsLockdown(_ profile: TunnelProfile?) -> Bool {
+        profile?.protection.alwaysOnLockdown == true && !settings.lockdown && !cutoverIsArmed
+            && journal.snapshot().cutover?.rollbackPending != true
+    }
+
+    /// A tunnel with the always-on lockdown option arms the daemon's persisted Lockdown (owner decision 20 Dec 2026) on the
+    /// first completed handshake of the generation that was committed, never while a cutover trial is armed. Only the first
+    /// one: a later rekey must not switch Lockdown on again after the user switched it off. The status reports it
     /// (`TunnelStatus.lockdownActive`) so the app's settings cache learns it. From now
     /// on, until Lockdown is switched off, nothing leaves this Mac unless a WGEX tunnel is up, across a stop, a logout, a
     /// reboot and a daemon restart (the startup reconciliation loads the `.lockdown` text from the journalled settings). The
     /// existing global Lockdown switch is the only way off; turning the option off on a tunnel does not release it.
-    func armAlwaysOnLockdown(for profile: TunnelProfile, generation: Generation) throws {
-        // Never while a cutover trial is armed: Lockdown and an armed trial exclude each other (`setGlobalSettings`).
-        guard profile.protection.alwaysOnLockdown, !settings.lockdown, !cutoverIsArmed,
-              journal.snapshot().cutover?.rollbackPending != true else { return }
-        var armed = settings
-        armed.lockdown = true
-        try journal.mutate(generation: generation) { $0.settings = armed }
-        settings = armed
+    func armAwaitedLockdown(generation: Generation) {
+        guard lockdownAwaitsHandshake == generation else { return }
+        if armsLockdown(policyProfile) {
+            var armed = settings
+            armed.lockdown = true
+            do { try journal.mutate(generation: generation) { $0.settings = armed } }
+            catch { return /* A failed write arms nothing, and the next handshake tries again. */ }
+            settings = armed
+        }
+        lockdownAwaitsHandshake = nil
     }
 }

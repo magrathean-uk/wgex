@@ -199,8 +199,7 @@ package extension TunnelController {
                 try await self.deletePendingSecrets(profileID, generation: generation)
             }
         } || failed
-        rotation.candidates = [:]; rotation.hosts = [:]; rotation.indices = [:]; rotation.handshakePeers = []; rotation
-            .attemptStarted = nil; rotation.peerLossCheckAt = nil
+        rotation.clearEndpoints()
         return failed
     }
 }

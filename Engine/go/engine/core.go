@@ -478,16 +478,35 @@ func (e *Engine) ForceHandshake() error {
 		return e.liveResult(EINTERNAL, err)
 	}
 	for _, p := range st.Peers {
-		peer := e.dev.LookupPeer(device.NoisePublicKey(p.PublicKey))
-		if peer == nil {
-			continue
-		}
-		peer.ExpireCurrentKeypairs()
-		if err := peer.SendHandshakeInitiation(false); err != nil {
-			e.logf(LogError, "%v - force_handshake: %v", peer, err)
-		}
+		e.forceHandshake(device.NoisePublicKey(p.PublicKey))
 	}
 	return e.liveResult(EINTERNAL, nil)
+}
+
+// ForceHandshakePeer is ForceHandshake for the one peer with this public key;
+// the sessions of the other peers go on. An unknown peer is ignored, as in
+// UpdateEndpoints.
+func (e *Engine) ForceHandshakePeer(publicKey []byte) error {
+	if err := e.beginLive(); err != nil {
+		return err
+	}
+	defer e.end()
+	if len(publicKey) != device.NoisePublicKeySize {
+		return errorf(EINVAL, "public key must be %d bytes", device.NoisePublicKeySize)
+	}
+	e.forceHandshake(device.NoisePublicKey(publicKey))
+	return e.liveResult(EINTERNAL, nil)
+}
+
+func (e *Engine) forceHandshake(key device.NoisePublicKey) {
+	peer := e.dev.LookupPeer(key)
+	if peer == nil {
+		return
+	}
+	peer.ExpireCurrentKeypairs()
+	if err := peer.SendHandshakeInitiation(false); err != nil {
+		e.logf(LogError, "%v - force_handshake: %v", peer, err)
+	}
 }
 
 // sample reads the secret-free device state.

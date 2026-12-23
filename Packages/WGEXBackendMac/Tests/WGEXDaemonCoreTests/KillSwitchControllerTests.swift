@@ -159,16 +159,22 @@ private struct KillSwitchControllerTests {
     }
 
     @Test
-    func `starting a tunnel with always-on lockdown arms the persisted Lockdown only once it is committed`() async throws {
+    func `a tunnel with always-on lockdown arms the persisted Lockdown on its first handshake and not before`() async throws {
         let plain = try await harness { $0.protection.killSwitch = false }
-        _ = try await plain.start()
+        let open = try await plain.start()
+        await plain.handshake(open)
         #expect(await plain.controller.settings.lockdown == false)
         #expect(try await plain.controller.publicationMeasurement(nextSequence: { 1 }).status.lockdownActive == false)
         await plain.controller.cancelBackgroundWork()
 
         let locked = try await harness { $0.protection.alwaysOnLockdown = true }
         #expect(await locked.controller.settings.lockdown == false)
-        _ = try await locked.start()
+        let epoch = try await locked.start()
+        // The start committed, but a wrong key or a dead server gets this far too: the Mac must not be cut off for it.
+        #expect(await locked.controller.status.phase == .active(epoch))
+        #expect(await locked.controller.settings.lockdown == false)
+        #expect(locked.journal.snapshot().settings.lockdown == false)
+        await locked.handshake(epoch)
         #expect(await locked.controller.settings.lockdown)
         #expect(locked.journal.snapshot().settings.lockdown)
         // The app learns it through the status it already receives (S1).
@@ -176,6 +182,12 @@ private struct KillSwitchControllerTests {
         // Lockdown holds after a stop: the failure policy is the lockdown text.
         #expect(await locked.controller.failurePolicy == .lockdown)
         #expect(await locked.controller.policyBlocksTraffic)
+        // The Lockdown switch is the way off, and a later rekey of the same tunnel does not turn it on again.
+        var settings = await locked.controller.settings
+        settings.lockdown = false
+        try await locked.controller.setGlobalSettings(settings)
+        await locked.handshake(epoch)
+        #expect(await locked.controller.settings.lockdown == false)
         await locked.controller.cancelBackgroundWork()
     }
 
@@ -198,6 +210,7 @@ private struct KillSwitchControllerTests {
             profileID: rig.profile.id, connectionUID: ControllerHarness.uid, confirmWithin: 600, secrets: ControllerHarness.bundle(),
         )
         #expect(await rig.controller.cutoverIsArmed)
+        await rig.handshake(rig.controller.currentGeneration)
         #expect(await rig.controller.settings.lockdown == false)
         await rig.controller.cancelBackgroundWork()
     }

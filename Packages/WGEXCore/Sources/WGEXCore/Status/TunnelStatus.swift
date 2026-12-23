@@ -299,6 +299,26 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
 public extension TunnelStatus {
     /// Policy verification can take five seconds, followed by a tick and heartbeat; twenty seconds leaves scheduling margin.
     static let policyVerificationMaximumAge: TimeInterval = 20
+    /// The service reports every five seconds; a report this old no longer describes the present.
+    static let measurementMaximumAge: TimeInterval = 15
+
+    /// The tunnel is set up and verified on this Mac, but no server has answered it yet. Only a service that asked a server says
+    /// so: a tunnel whose peers all dial in is quiet without a handshake, and that is normal.
+    var awaitsFirstHandshake: Bool {
+        guard case .active = phase, health.lastHandshake == nil, case let .degraded(reason) = health.level else { return false }
+        return reason == TunnelHealth.awaitingFirstHandshake
+    }
+
+    /// This status as it may be claimed at `continuousNow`: without the evidence its policy needs, or measured too long ago, it
+    /// says nothing about protection or the kill switch. A status with no measurement time (an older service) is judged by its
+    /// evidence alone.
+    func claimable(at continuousNow: TimeInterval) -> TunnelStatus {
+        let current = measuredAtContinuous.map { (0 ..< Self.measurementMaximumAge).contains(continuousNow - $0) } ?? true
+        guard !current || !hasRequiredPolicyEvidence(at: continuousNow) else { return self }
+        var status = self
+        status.protection = .unknown; status.killSwitchActive = nil; status.verificationExpired = true
+        return status
+    }
 
     /// Settled PF-backed claims require evidence; an in-flight transition reports its pending phase independently.
     var requiresPolicyVerification: Bool {

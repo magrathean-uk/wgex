@@ -47,6 +47,7 @@ differ, and every packaged slice exports exactly those 18 symbols.
 | `wgex_bump_sockets` | Returns at once. A background attempt sets the new interface indexes and calls `BindUpdate` up to 10 times, 500 ms apart, then `SendKeepalivesToPeersWithCurrentKeypair`; the selected listen port is retained across failed opens; a new call or destroy cancels it. Outcome: engine event `socketsBumped`. |
 | `wgex_set_transport` | `{"kind":"udp"}` only: udp→udp rebinds the sockets on the same port with `BindUpdate` and keeps sessions. Other kinds `WGEX_EINVAL` until phase 6. |
 | `wgex_force_handshake` | Per peer (keys from `IpcGetOperation`, peers through `LookupPeer`): `ExpireCurrentKeypairs` then `SendHandshakeInitiation(false)`. Peers and roamed endpoints are kept. |
+| `wgex_force_handshake_peer` | The same for the one peer whose raw 32-byte public key is given, so that one silent server does not cost the others their sessions. An unknown key is ignored, as in `wgex_update_endpoints`; any other length returns `WGEX_EINVAL`. |
 | `wgex_find_utun_fd` | `GOOS=ios`: scans descriptors 0...1024 with `getpeername` and `CTLIOCGINFO` for `com.apple.net.utun_control`. Always -1 on macOS. |
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
@@ -241,7 +242,7 @@ go vet ./... && staticcheck ./... && govulncheck ./...   # also with -tags wgext
 | RT-12 | `engine`: a bump stuck in its retry wait (bad interface index) is cancelled by destroy well inside 100 ms. |
 | RT-07 | `engine`: statistics of a live engine with private and preshared keys contain neither; `FuzzPublicStatsNoSecrets` fuzzes the `IpcGet` parser. |
 | RT-03 (Go) | `engine`: three rejected documents (bad allowed IP, port in use, keepalive out of range) restore the previous configuration and the pair keeps passing traffic. |
-| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to the loopback interface keeps traffic flowing. |
+| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; `force_handshake_peer` leaves the session of another peer alone; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to the loopback interface keeps traffic flowing. |
 | Health | Tracker unit tests; live pairs emit `handshakeCompleted` and `rx`; a vanished peer yields `txWithoutRx` windows 1 and 2. |
 | Callbacks | Destroy drains in-flight callbacks; destroy from inside a Go or C callback does not deadlock. |
 | P1-19 | Packet-descriptor echo through a socketpair; two engines over packet descriptors carry IP packets; tun_kind 0 with non-zero MTU returns `WGEX_EINVAL`. |

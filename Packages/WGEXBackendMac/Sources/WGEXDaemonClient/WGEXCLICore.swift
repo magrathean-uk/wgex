@@ -202,6 +202,10 @@ public struct WGEXCLICore: Sendable {
 
     private static func statusText(_ status: TunnelStatus, prefix: String, uninstall: UninstallProgress?) -> String {
         var text = "\(prefix)\(phase(status.phase)) (\(protection(status.protection)))\n" + assessmentText(status)
+        // The first line is what this Mac verified about itself; that a server answers is a claim of its own.
+        if status.awaitsFirstHandshake {
+            text += "server: no answer yet\n"
+        }
         if let note = protectionNote(status.protectionNote) {
             text += "protectionNote: " + note + "\n"
         }
@@ -258,7 +262,8 @@ public struct WGEXCLICore: Sendable {
             fields["message"] = message; fields["nextStep"] = Self.versionMismatchNextStep
             text += ": " + message + " " + Self.versionMismatchNextStep
         }
-        if (error as? DaemonError) == .recovering, case let .status(status) = try? await client.request(.status) {
+        if (error as? DaemonError) == .recovering, case let .status(reported) = try? await client.request(.status) {
+            let status = reported.claimable(at: client.clock.now())
             fields["protection"] = Self.protection(status.protection)
             text += ": protection=" + Self.protection(status.protection)
         }

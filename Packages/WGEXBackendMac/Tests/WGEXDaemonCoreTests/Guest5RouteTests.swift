@@ -87,6 +87,7 @@ private struct Guest5RouteTests {
     @Test
     func `D7 notOwned verification failure retries at five seconds without user action`() async throws {
         let h = try ControllerHarness(); try await h.install(); let epoch = try await h.start()
+        await h.handshake(epoch)
         await #expect(throws: DaemonFailure.portNotOwned) {
             try await h.controller.maintenance { _, _ in throw DaemonFailure.portNotOwned }
         }

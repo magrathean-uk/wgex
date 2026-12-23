@@ -63,4 +63,35 @@ private struct StatusAssessmentTests {
         let assessment = StatusAssessment(status: stopping, platform: .mac)
         #expect(assessment.nextAction == .disconnect && assessment.stateWord == StatusWords.deactivating)
     }
+
+    @Test
+    func `a tunnel whose server has not answered yet is waiting, not active, and can be disconnected`() {
+        var waiting = status(.active(generation), .protected)
+        waiting.health.level = .degraded(reason: TunnelHealth.awaitingFirstHandshake)
+        let assessment = StatusAssessment(status: waiting, platform: .mac)
+        #expect(assessment.standing == .connecting && assessment.nextAction == .disconnect)
+        #expect(assessment.headline == StatusWords.waitingForServer && assessment.stateWord == StatusWords.activating)
+        waiting.health = TunnelHealth(level: .healthy, lastHandshake: Date(), rxRate: 0, txRate: 0)
+        #expect(StatusAssessment(status: waiting, platform: .mac).standing == .active)
+        // Only the filter's own state is claimed while it fails: the missing answer never hides a missing protection.
+        waiting.health.level = .degraded(reason: TunnelHealth.awaitingFirstHandshake); waiting.health.lastHandshake = nil
+        waiting.protection = .unknown
+        #expect(StatusAssessment(status: waiting, platform: .mac).standing == .unverified)
+    }
+
+    @Test
+    func `a status is claimable only with a fresh measurement and the evidence its policy needs`() {
+        var status = status(.active(generation), .protected)
+        status.policyEnforcing = true; status.killSwitchActive = true
+        status.measuredAtContinuous = 100; status.verifiedAt = Date(); status.verifiedAtContinuous = 81
+        #expect(status.claimable(at: 100) == status)
+        #expect(StatusAssessment(status: status.claimable(at: 100), platform: .mac).standing == .active)
+        // The daemon stamps a reply anew, but the packet filter was last checked twenty seconds ago.
+        let expired = status.claimable(at: 101)
+        #expect(expired.protection == .unknown && expired.killSwitchActive == nil && expired.verificationExpired)
+        #expect(StatusAssessment(status: expired, platform: .mac).standing == .unverified)
+        status.verifiedAtContinuous = 114
+        #expect(status.claimable(at: 115).protection == .unknown)
+        #expect(TunnelStatus.idle.claimable(at: 1000) == .idle)
+    }
 }

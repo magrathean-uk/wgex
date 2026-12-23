@@ -130,6 +130,7 @@ extension TunnelController {
             await runDownHooks(.postDown, budget: hookBudget); try check(generation)
             hookSession = nil
             clearPolicyFailure()
+            snapshot.health = .idle // The last session's handshake says nothing about this one's server.
             transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
             try await checkpoint(.validateSecrets, generation: generation)
             try ProfileRegistry.validate(registration)
@@ -256,10 +257,11 @@ extension TunnelController {
         try entry(.blocking, .didApply, generation: generation)
 
         try await checkpoint(.resolve, generation: generation)
+        rotation.clearEndpoints()
         do { rotation.candidates = try await resolve(profile, generation: generation) }
         catch is CancellationError { throw CancellationError() }
         catch { throw DaemonFailure.startup(.resolverUnavailable) }
-        rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.handshakePeers = []; rotation.backoffSeconds = 5
+        rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.backoffSeconds = 5
         try check(generation)
         // Excluded host names resolve on the physical resolvers before tunnel DNS applies; a failure only warns (DEC-087).
         try await resolveExclusions(profile, generation: generation)
@@ -337,14 +339,14 @@ extension TunnelController {
         try check(generation); try entry(.killStates, .didApply, generation: generation)
         try await checkpoint(.commit, generation: generation)
         try entry(.commit, .didApply, generation: generation)
-        // Always-on lockdown arms only once the tunnel is proven and committed (S1): a failed first start (bad key,
-        // unreachable endpoint) must not leave the Mac offline behind the app's back.
-        if let profile = policyProfile {
-            try armAlwaysOnLockdown(for: profile, generation: generation)
-        }
+        // Always-on lockdown arms only once a server has answered this tunnel (S1): nothing above proves that one does, and a
+        // bad key or an unreachable endpoint must not leave the Mac offline behind the app's back.
+        lockdownAwaitsHandshake = armsLockdown(policyProfile) ? generation : nil
         health = .init(clock: ControllerHealthClock(clock: clock))
+        snapshot.health.level = healthLevel(health.evaluate())
         transition(.active(generation), protection: .protected)
         rotation.attemptStarted = clock.now
+        await askQuietPeers(created.engine, generation: generation)
     }
 
     /// A supplied bundle is used for this start and published only while its registration is still current (`publishBundle`).

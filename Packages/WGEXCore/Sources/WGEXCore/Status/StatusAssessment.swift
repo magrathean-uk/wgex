@@ -22,6 +22,7 @@ public struct StatusAssessment: Sendable, Hashable {
     public enum Standing: String, CaseIterable, Sendable, Hashable {
         /// A verified tunnel carries traffic.
         case active
+        /// Being set up, or set up with a server that has not answered yet (`TunnelStatus.awaitsFirstHandshake`).
         case connecting
         case reconnecting
         /// The kill switch is blocking traffic outside the tunnel.
@@ -86,6 +87,8 @@ public struct StatusAssessment: Sendable, Hashable {
         case .captiveWindow: return platform == .mac ? .signInWindow : .unverified
         case .protected, .blocked, .unprotected, .unsupported: break
         }
+        // The rules hold, but nothing proves the server is there yet.
+        if case .active = status.phase, status.protection == .protected, status.awaitsFirstHandshake { return .connecting }
         return comingUp(status.phase) ?? settled(status.protection, platform: platform)
     }
 
@@ -119,7 +122,7 @@ public struct StatusAssessment: Sendable, Hashable {
         let stopping = if case .stopping = status.phase { true } else { false }
         switch standing {
         case .active, .reconnecting: return .disconnect
-        case .connecting: return .cancel
+        case .connecting: return status.awaitsFirstHandshake ? .disconnect : .cancel
         case .signInWindow: return .endCaptiveWindow
         case .unprotected, .unsupported:
             // A stopping tunnel offers the way out, never a second connect.
@@ -167,7 +170,7 @@ public struct StatusAssessment: Sendable, Hashable {
     private static func headline(_ standing: Standing, status: TunnelStatus) -> String {
         switch standing {
         case .active: StatusWords.protected
-        case .connecting: StatusWords.connecting
+        case .connecting: status.awaitsFirstHandshake ? StatusWords.waitingForServer : StatusWords.connecting
         case .reconnecting: StatusWords.reconnecting
         case .blocked: StatusWords.trafficBlocked
         case .signInWindow: StatusWords.signInToThisNetwork
@@ -191,6 +194,7 @@ public enum StatusWords {
     public static let protected = UserStrings.protected
     public static let unprotected = UserStrings.unprotected
     public static let connecting = "Connecting"
+    public static let waitingForServer = "Waiting for the server"
     public static let reconnecting = "Reconnecting"
     public static let trafficBlocked = "Traffic blocked"
     public static let signInToThisNetwork = "Sign in to this network"

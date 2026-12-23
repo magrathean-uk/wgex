@@ -116,6 +116,12 @@ package nonisolated enum PresentationCases {
             context: context(.tvOS),
             expected: .connecting,
         ),
+        PresentationCase(
+            name: "connecting, set up, no server has answered",
+            status: status(active, .protected, health: health(.degraded(reason: TunnelHealth.awaitingFirstHandshake))),
+            context: context(),
+            expected: .connecting,
+        ),
     ] + ReassertReason.allCases.map { reason in
         PresentationCase(
             name: "reasserting, \(reason.rawValue)",

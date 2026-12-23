@@ -141,6 +141,11 @@ func Down(h int64) int32 { return with(h, (*engine.Engine).Down) }
 // ForceHandshake re-handshakes every peer.
 func ForceHandshake(h int64) int32 { return with(h, (*engine.Engine).ForceHandshake) }
 
+// ForceHandshakePeer re-handshakes the peer with this 32-byte public key.
+func ForceHandshakePeer(h int64, publicKey []byte) int32 {
+	return with(h, func(e *engine.Engine) error { return e.ForceHandshakePeer(publicKey) })
+}
+
 // BumpSockets rebinds the UDP transport to new interface indexes.
 func BumpSockets(h int64, v4, v6 int32) int32 {
 	if v4 < 0 || v6 < 0 {

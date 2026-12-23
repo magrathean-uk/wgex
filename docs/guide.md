@@ -262,7 +262,7 @@ The headline is one of these. The line under it adds detail.
 |---|---|
 | **Active** | The tunnel is up and WGEX has checked it. |
 | **Inactive** | The tunnel is off. |
-| **Activating…** | The tunnel is starting. |
+| **Activating…** | The tunnel is starting. On the Mac, "Waiting for the server to answer" means that everything is set up here and only the server's answer is missing. |
 | **Reconnecting…** | The tunnel is coming back after a change, such as sleep or a new network. |
 | **Traffic blocked** | The kill switch is blocking traffic because the tunnel is down. |
 | **Unprotected for 1:30** (Mac) | A sign-in window is open. The time left counts down. |

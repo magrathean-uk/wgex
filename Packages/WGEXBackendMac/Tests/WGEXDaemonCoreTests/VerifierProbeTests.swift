@@ -44,7 +44,8 @@ private struct VerifierProbeTests {
     @Test
     func `probe fail after active cycles on the five second step`() async throws {
         let harness = try ControllerHarness()
-        try await harness.install(); _ = try await harness.start()
+        try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         var activeAt: [Int] = []
         var elapsed = 0
         for _ in 0 ..< 120 {

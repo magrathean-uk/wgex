@@ -93,6 +93,8 @@ public actor TunnelController {
         }
     }
 
+    /// The committed generation whose first handshake arms the always-on lockdown of its tunnel (`armAwaitedLockdown`).
+    internal var lockdownAwaitsHandshake: Generation?
     internal var snapshot = TunnelStatus.idle
     internal var generation: Generation
     internal var intended: TunnelIntent?
