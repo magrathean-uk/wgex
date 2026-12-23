@@ -4,6 +4,7 @@ import Dispatch
 import Foundation
 import WGEXCore
 import WGEXDaemonCore
+import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
 import WGEXDiagnostics
 

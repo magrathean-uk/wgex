@@ -3,6 +3,7 @@
     import Foundation
     import Testing
     @testable import WGEXDaemonCore
+    import WGEXDaemonDiagnostics
     import WGEXDaemonProtocol
     import WGEXDiagnostics
 

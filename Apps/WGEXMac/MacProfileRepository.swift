@@ -84,6 +84,7 @@
             defer { working = false; operationEnded?() }
             let (keys, prepared) = try validatedKeys(profile, parsed: parsed, previous: previous)
             let complete = prepared.isComplete
+            try await settle(saved: prepared.id, previous: previous)
             let (writes, planned) = try await planCopyOnWrite(keys, saved: prepared)
             // The kept original names its keys by placeholder: point them at the references the document now holds.
             // One over the stored bound, or with a placeholder off a key line, is not kept; nor is one that would take the encoded
@@ -92,9 +93,6 @@
             saved.original = profile.original?.retargeted(from: profile.secrets, to: planned.secrets)
             saved = ProfileStore.storable(saved)
             let retired = Set(previous.map(Self.accounts) ?? []).subtracting(Self.accounts(saved))
-            if let pending = try readJournal().pendingSaves.first(where: { $0.profileID == saved.id }) {
-                try await resolveBeforeSave(pending, previous: previous)
-            }
             var intent = PendingSave(
                 profileID: saved.id, newSecrets: writes.map(\.0), retiredSecrets: retired.sorted { $0.account < $1.account },
                 previous: previous, saved: Self.publicCopy(saved) ?? saved,
@@ -227,7 +225,8 @@
             try readJournal().pendingSaves.map(\.profileID)
         }
 
-        /// Resumes interrupted deletion and secret retirement, retaining the journal on failure.
+        /// Resumes interrupted saves, deletions and clean-up. An item that fails stays in the journal for a later pass and does not
+        /// hold up the others; the first failure is thrown once all of them were tried.
         public func reconcile() async throws {
             guard !working else { throw MacWorkflowError.operationInProgress }
             working = true
@@ -235,24 +234,13 @@
             var journal = try readJournal()
             guard !journal.deleting.isEmpty || !journal.retiring.isEmpty || !journal.unregistering.isEmpty
                 || !journal.pendingSaves.isEmpty else { return }
-            // A save the process did not finish is completed or undone first, and stays pending if that fails.
-            for intent in journal.pendingSaves {
-                try await resolve(intent, in: &journal)
-                try writeJournal(journal)
-            }
-            for profile in journal.deleting {
-                // A document that cannot be read now proves nothing: its deletion stays recorded for a later pass.
-                guard let unchanged = try? await isStillAsRecorded(profile) else { continue }
-                guard unchanged else {
-                    journal.deleting.removeAll { $0.id == profile.id }
-                    try writeJournal(journal)
-                    continue
-                }
-                try await processDeletion(profile, journal: &journal)
-            }
-            try await retire(&journal)
-            try await finishUnregistering(&journal)
+            var failures: [any Error] = []
+            await resolvePendingSaves(&journal, failures: &failures)
+            await replayDeletions(&journal, failures: &failures)
+            do { try await retire(&journal) } catch { failures.append(error) }
+            await finishUnregistering(&journal, failures: &failures)
             try writeJournal(journal)
+            if let failure = failures.first { throw failure }
         }
 
         /// Whether a recorded deletion may be replayed: the stored document is the one the person deleted, is already gone, or has
@@ -292,14 +280,6 @@
             }
             do { try await store.delete(profile.id) }
             catch ProfileStoreError.notFound { /* A completed file removal is idempotent on journal replay. */ }
-        }
-
-        private func retire(_ journal: inout Journal, afterEach: () throws -> Void = {}) async throws {
-            for id in journal.retiring {
-                try await deleteSecretIfPresent(id)
-                try afterEach()
-            }
-            journal.retiring = []
         }
 
         private func deleteSecretIfPresent(_ id: SecretID) async throws {
@@ -433,14 +413,16 @@
             }
         }
 
-        /// A save found an unfinished earlier one for the same tunnel: it is resolved first, and this save proceeds only
-        /// when that leaves the document the caller based its edit on (otherwise the caller holds a stale revision).
-        fileprivate func resolveBeforeSave(_ intent: PendingSave, previous: TunnelProfile?) async throws {
+        /// An unfinished earlier save of the tunnel is resolved first. This save then proceeds only when the stored document is the
+        /// one its caller edited: a newer one, of another copy of WGEX or of that earlier save, is never overwritten unseen.
+        fileprivate func settle(saved id: UUID, previous: TunnelProfile?) async throws {
             var journal = try readJournal()
-            try await resolve(intent, in: &journal)
-            try writeJournal(journal)
-            let stored = try await storedDocument(intent.profileID)
-            guard Self.publicCopy(stored) == Self.publicCopy(previous) else { throw MacWorkflowError.operationInProgress }
+            if let intent = journal.pendingSaves.first(where: { $0.profileID == id }) {
+                try await resolve(intent, in: &journal)
+                try writeJournal(journal)
+            }
+            guard let stored = try await storedDocument(id) else { return }
+            guard Self.publicCopy(stored) == Self.publicCopy(previous) else { throw TunnelError.revisionConflict }
         }
 
         /// Copy-on-write key plan. A key whose stored bytes already equal the new ones is kept; any other change is written
@@ -497,19 +479,66 @@
             catch TunnelError.profileNotFound { /* Nothing registered: done. */ }
         }
 
+        /// A save the process did not finish is completed or undone, and stays pending if that fails.
+        private func resolvePendingSaves(_ journal: inout Journal, failures: inout [any Error]) async {
+            for intent in journal.pendingSaves {
+                var settled = journal
+                do {
+                    try await resolve(intent, in: &settled)
+                    try writeJournal(settled)
+                    journal = settled
+                } catch { failures.append(error) }
+            }
+        }
+
+        /// A tunnel whose save is still pending is left alone: only the settled document says whether it is to be deleted.
+        private func replayDeletions(_ journal: inout Journal, failures: inout [any Error]) async {
+            for profile in journal.deleting where !journal.isSaving(profile.id) {
+                // A document that cannot be read now proves nothing: its deletion stays recorded for a later pass.
+                guard let unchanged = try? await isStillAsRecorded(profile) else { continue }
+                do {
+                    if unchanged {
+                        try await processDeletion(profile, journal: &journal)
+                    } else {
+                        journal.deleting.removeAll { $0.id == profile.id }
+                        try writeJournal(journal)
+                    }
+                } catch { failures.append(error) }
+            }
+        }
+
+        /// Deletes the superseded keys. One that a stored document or an unfinished save still names is never deleted, whatever the
+        /// journal says, and one whose document cannot be read now waits. One that fails does not hold up the others.
+        private func retire(_ journal: inout Journal, afterEach: () throws -> Void = {}) async throws {
+            let claimed = Set(journal.pendingSaves.flatMap { pending in
+                pending.newSecrets + Self.accounts(pending.saved) + (pending.previous.map(Self.accounts) ?? [])
+            })
+            var remaining: [SecretID] = []
+            var failure: (any Error)?
+            for id in journal.retiring {
+                guard !claimed.contains(id), let used = try? await isInUse(id) else { remaining.append(id); continue }
+                if used { continue }
+                do { try await deleteSecretIfPresent(id) }
+                catch { remaining.append(id); failure = failure ?? error; continue }
+                try afterEach()
+            }
+            journal.retiring = remaining
+            if let failure { throw failure }
+        }
+
+        private func isInUse(_ id: SecretID) async throws -> Bool {
+            try await storedDocument(id.profileID).map(Self.accounts)?.contains(id) ?? false
+        }
+
         /// Removes the registrations failed saves left behind, unless the tunnel has since been saved complete (and so
         /// registered on purpose); the journal keeps any the daemon still refuses.
-        private func finishUnregistering(_ journal: inout Journal) async throws {
-            for id in journal.unregistering {
+        private func finishUnregistering(_ journal: inout Journal, failures: inout [any Error]) async {
+            for id in journal.unregistering where !journal.isSaving(id) {
                 if let document = try? await store.load(id), document.isComplete {
                     journal.unregistering.removeAll { $0 == id }
                     continue
                 }
-                do { try await removeRegistration(id) }
-                catch {
-                    try writeJournal(journal)
-                    throw error
-                }
+                do { try await removeRegistration(id) } catch { failures.append(error); continue }
                 journal.unregistering.removeAll { $0 == id }
             }
         }

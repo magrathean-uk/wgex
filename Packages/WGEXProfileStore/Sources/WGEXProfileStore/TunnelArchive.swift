@@ -1,45 +1,23 @@
 // SPDX-License-Identifier: MIT
-
-// swiftformat:disable redundantInternal
-
 import Darwin
 import Foundation
 import WGEXCore
-import WGEXProfileStore
 
-/// Writes every tunnel into one .zip in the official app's layout: flat `<name>.conf` entries, nothing else.
+/// Writes every tunnel into one .zip in the official app's layout: flat `<name>.conf` entries, nothing else. Both apps export
+/// with it.
 ///
 /// Key handling matches the single-profile export: each configuration is a `SecretText` that is checksummed and
 /// written from its locked buffer, one at a time, so no Foundation `Data` or `String` ever holds key material. The
 /// file is created beside the destination with 0600 from creation and atomically renamed into place.
-internal nonisolated enum IOSTunnelArchive {
+public enum TunnelArchive {
     /// The archive must stay importable by `ZipArchiveReader`, so its limits are the writer's limits.
-    internal static let maximumEntries = ZipArchiveReader.maximumEntries
-    internal static let maximumBytes = ZipArchiveReader.maximumBytes
-    internal static let maximumEntryBytes = ParseLimits.default.maximumBytes
+    public static let maximumEntries = ZipArchiveReader.maximumEntries
+    public static let maximumBytes = ZipArchiveReader.maximumBytes
+    public static let maximumEntryBytes = ParseLimits.default.maximumBytes
     /// Payload-free failures; nothing here carries a name or key byte.
-    internal enum Failure: Error, Sendable, Equatable { case empty, tooManyTunnels, tooLarge, writeFailed }
+    public enum Failure: Error, Sendable, Equatable { case empty, tooManyTunnels, tooLarge, writeFailed }
 
-    /// The folder the archive for sharing is made in: `WGEX-export-<uuid>` under the temporary directory.
-    internal static let exportFolderPrefix = "WGEX-export-"
-
-    /// Removes export folders an earlier run never discarded (the app was ended while the archive was being prepared or
-    /// shared). Each holds every tunnel's keys, so none is left to wait for the system's own clean-up. A folder younger than
-    /// `age` is left alone: another window's share sheet may still be using it. The launch passes an age that spares none.
-    internal static func reclaimStaleExports(in temporary: URL, olderThan age: TimeInterval = 3600) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isDirectoryKey]
-        guard let entries = try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: keys) else { return }
-        for url in entries {
-            let name = url.lastPathComponent
-            guard name.hasPrefix(exportFolderPrefix), UUID(uuidString: String(name.dropFirst(exportFolderPrefix.count))) != nil,
-                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isDirectory == true,
-                  let modified = values.contentModificationDate, Date().timeIntervalSince(modified) > age
-            else { continue }
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
-    /// One finished entry's internal record for the central directory.
+    /// One finished entry's public record for the central directory.
     private struct Record {
         let name: [UInt8]
         let nameLength: UInt16
@@ -50,14 +28,14 @@ internal nonisolated enum IOSTunnelArchive {
 
     /// A whole entry name, `.conf` included, never exceeds this many UTF-8 bytes: the common file system limit, and far
     /// below the ZIP format's 16-bit name length.
-    internal static let maximumNameBytes = 255
+    public static let maximumNameBytes = 255
     private static let suffix = ".conf"
 
     /// Official naming: `<name>.conf`, with a number when the name is empty, already taken or has no room left.
     /// Path separators and control characters become `_` so every entry stays a flat file when extracted. A long name
     /// is cut on a grapheme boundary to fit `maximumNameBytes`; a name whose first grapheme alone does not fit, or
     /// that collides after the cut, takes the next free number.
-    internal static func entryNames(for names: [String]) -> [String] {
+    public static func entryNames(for names: [String]) -> [String] {
         var used = Set<String>()
         var counter = 1
         var result: [String] = []
@@ -92,7 +70,7 @@ internal nonisolated enum IOSTunnelArchive {
     /// Writes `count` configurations; `names[i]` labels `text(i)`. Returns the destination, with `.zip` appended when absent.
     /// `byteLimit` is the importer's total bound; only tests pass a smaller one.
     @discardableResult
-    internal static func write(
+    public static func write(
         names: [String], to selectedURL: URL, byteLimit: Int = maximumBytes, text: (Int) async throws -> SecretText,
     ) async throws -> URL {
         guard !names.isEmpty else { throw Failure.empty }
@@ -104,7 +82,10 @@ internal nonisolated enum IOSTunnelArchive {
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard descriptor >= 0 else { throw Failure.writeFailed }
         defer { close(descriptor); unlink(temporary.path) }
-        guard fchmod(descriptor, mode_t(0o600)) == 0 else { throw Failure.writeFailed }
+        // 0600 means owner-only only once an inherited access-control entry is gone too.
+        guard fchmod(descriptor, mode_t(0o600)) == 0, clearInheritedAccess(descriptor) else {
+            throw Failure.writeFailed
+        }
 
         var records: [Record] = []
         var offset = 0
@@ -127,6 +108,15 @@ internal nonisolated enum IOSTunnelArchive {
         try Task.checkCancellation()
         guard fsync(descriptor) == 0, rename(temporary.path, destination.path) == 0 else { throw Failure.writeFailed }
         return destination
+    }
+
+    /// Only macOS lets a folder hand its access-control entries down to a new file.
+    private static func clearInheritedAccess(_ descriptor: Int32) -> Bool {
+        #if os(macOS)
+            FileAccessControl.clear(descriptor: descriptor)
+        #else
+            true
+        #endif
     }
 
     private static let utf8Flag = UInt16(0x0800)
@@ -201,7 +191,7 @@ internal nonisolated enum IOSTunnelArchive {
     }
 }
 
-private nonisolated extension [UInt8] {
+private extension [UInt8] {
     mutating func appendLE(_ value: some FixedWidthInteger) {
         var little = value.littleEndian
         Swift.withUnsafeBytes(of: &little) { append(contentsOf: $0) }

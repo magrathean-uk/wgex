@@ -31,7 +31,7 @@
                     #expect(done)
                 case .ios:
                     let profiles = rig.app.shell.profiles
-                    try await IOSTunnelArchive.write(names: profiles.map(\.name), to: url) { index in
+                    try await TunnelArchive.write(names: profiles.map(\.name), to: url) { index in
                         let model = try await ExportModel(profile: profiles[index], secrets: rig.app.storedSecrets(profiles[index]))
                         model.request(.file); model.confirm()
                         return try model.confirmedFileText()

@@ -40,6 +40,7 @@ private let package = Package(
                 .product(name: "WGEXPolicy", package: "WGEXPolicy"),
                 .product(name: "WGEXDaemonCore", package: "WGEXBackendMac"),
                 .product(name: "WGEXDaemonCoreTesting", package: "WGEXBackendMac"),
+                .product(name: "WGEXDaemonDiagnostics", package: "WGEXBackendMac"),
                 .product(name: "WGEXDaemonProtocol", package: "WGEXBackendMac"),
                 .product(name: "WGEXTesting", package: "WGEXTesting"),
             ],

@@ -13,30 +13,10 @@
         /// Shared, payload-free failures for file and archive sources.
         public typealias Failure = ZipArchiveReader.Failure
 
-        /// Reads at most `limit` bytes of a file and throws `tooLarge` if there is more, whatever its reported size.
-        public static func readBounded(_ url: URL, limit: Int) throws -> Data {
-            // A regular file, by its size, before any open: a FIFO or device would block or never end, and a file
-            // already known to be over the limit is refused without reading a byte.
-            guard try identity(of: url).size <= limit else { throw Failure.tooLarge }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let data = try handle.read(upToCount: limit + 1) ?? Data()
-            guard data.count <= limit else { throw Failure.tooLarge }
-            return data
-        }
-
         /// The file a path leads to (links followed): device, inode, size and modification time. Refuses anything that is not a
         /// regular file, without opening it.
         public static func identity(of url: URL) throws -> ImportFileIdentity {
-            var info = stat()
-            let status: Int32 = url.withUnsafeFileSystemRepresentation { path in
-                guard let path else { return -1 }
-                return stat(path, &info)
-            }
-            guard status == 0 else {
-                throw CocoaError(errno == ENOENT ? .fileReadNoSuchFile : .fileReadUnknown)
-            }
-            guard info.st_mode & S_IFMT == S_IFREG else { throw CocoaError(.fileReadUnknown) }
+            let info = try BoundedFile.status(of: url)
             return ImportFileIdentity(
                 device: Int(info.st_dev), inode: UInt64(info.st_ino), size: Int(info.st_size),
                 seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec),

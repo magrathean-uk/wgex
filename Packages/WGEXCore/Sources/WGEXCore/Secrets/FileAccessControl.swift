@@ -2,9 +2,9 @@
 #if os(macOS)
     import Darwin
 
-    /// Access-control entries on a file the app is about to fill with keys. A file created in a folder with an inheritable
+    /// Access-control entries on a file that is about to be filled with keys. A file created in a folder with an inheritable
     /// entry carries that entry, and `fchmod(0600)` does not remove it: "mode 0600" would then not mean owner-only.
-    public nonisolated enum FileAccessControl {
+    public enum FileAccessControl {
         /// Removes every access-control entry from the open file and checks that none is left. A file system with no
         /// entries to hold (some network and removable volumes) passes: nothing can have been inherited there.
         public static func clear(descriptor: Int32) -> Bool {

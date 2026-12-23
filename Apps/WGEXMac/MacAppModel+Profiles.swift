@@ -51,12 +51,7 @@
                 do {
                     // A protection save may land while the keys load: the editor opens on what is stored when it is ready.
                     await waitForProtectionSaves()
-                    // Another copy of WGEX changed the tunnel: opening it here is the review that lifts the conflict.
-                    if let reloaded = await shell.daemonHooks.reloadConflicted?(selected.id),
-                       let index = shell.profiles.firstIndex(where: { $0.id == reloaded.id })
-                    {
-                        shell.profiles[index] = reloaded
-                    }
+                    await reloadListed(selected.id)
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     let opened = try ProfileEditorModel(
@@ -75,6 +70,19 @@
                     editor = opened
                 } catch { shell.reportError(error) }
             }
+        }
+
+        /// Another copy of WGEX changed the tunnel: opening it here is the review that lifts the conflict, so the stored document
+        /// takes the place of the listed one, unless that one changed meanwhile.
+        private func reloadListed(_ id: UUID) async {
+            let listed = shell.profiles.first { $0.id == id }
+            var stored = await shell.daemonHooks.reloadConflicted?(id)
+            if stored == nil {
+                stored = try? await profileStore.load(id)
+            }
+            guard let current = stored, current != listed,
+                  let index = shell.profiles.firstIndex(where: { $0.id == id }), shell.profiles[index] == listed else { return }
+            shell.profiles[index] = current
         }
 
         func closeEditor() {

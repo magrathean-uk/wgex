@@ -148,28 +148,28 @@ private struct IOSSettingsParityTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("tunnels.zip")
-        await #expect(throws: IOSTunnelArchive.Failure.empty) {
-            try await IOSTunnelArchive.write(names: [], to: url) { _ in try Self.configuration() }
+        await #expect(throws: TunnelArchive.Failure.empty) {
+            try await TunnelArchive.write(names: [], to: url) { _ in try Self.configuration() }
         }
-        await #expect(throws: IOSTunnelArchive.Failure.tooManyTunnels) {
-            try await IOSTunnelArchive.write(names: Array(repeating: "Home", count: IOSTunnelArchive.maximumEntries + 1), to: url) { _ in
+        await #expect(throws: TunnelArchive.Failure.tooManyTunnels) {
+            try await TunnelArchive.write(names: Array(repeating: "Home", count: TunnelArchive.maximumEntries + 1), to: url) { _ in
                 try Self.configuration()
             }
         }
-        await #expect(throws: IOSTunnelArchive.Failure.tooLarge) {
-            try await IOSTunnelArchive.write(names: ["Home"], to: url, byteLimit: 1) { _ in try Self.configuration() }
+        await #expect(throws: TunnelArchive.Failure.tooLarge) {
+            try await TunnelArchive.write(names: ["Home"], to: url, byteLimit: 1) { _ in try Self.configuration() }
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
-        await #expect(throws: IOSTunnelArchive.Failure.writeFailed) {
-            try await IOSTunnelArchive.write(names: ["Home"], to: url.appendingPathComponent("bad.zip")) { _ in try Self.configuration() }
+        await #expect(throws: TunnelArchive.Failure.writeFailed) {
+            try await TunnelArchive.write(names: ["Home"], to: url.appendingPathComponent("bad.zip")) { _ in try Self.configuration() }
         }
-        try await IOSTunnelArchive.write(names: ["Home"], to: url) { _ in try Self.configuration() }
+        try await TunnelArchive.write(names: ["Home"], to: url) { _ in try Self.configuration() }
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test
     func `archive names stay flat unique and bounded`() {
-        let names = IOSTunnelArchive.entryNames(for: ["../Home", "a/b", "a\\b", "A_B", "", String(repeating: "é", count: 300)])
+        let names = TunnelArchive.entryNames(for: ["../Home", "a/b", "a\\b", "A_B", "", String(repeating: "é", count: 300)])
         #expect(Set(names.map { $0.lowercased() }).count == names.count)
         #expect(names.allSatisfy { !$0.contains("/") && !$0.contains("\\") && $0.hasSuffix(".conf") && $0.utf8.count <= 255 })
     }

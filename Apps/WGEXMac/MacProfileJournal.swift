@@ -41,6 +41,11 @@
             damaged = lost
         }
 
+        /// Whether a save of the tunnel is still unfinished.
+        internal func isSaving(_ id: UUID) -> Bool {
+            pendingSaves.contains { $0.profileID == id }
+        }
+
         internal mutating func mark(_ id: UUID, unacknowledged behind: Bool) {
             unacknowledged = unacknowledged.filter { $0 != id } + (behind ? [id] : [])
         }

@@ -207,6 +207,7 @@
             #expect(!finished, "the editor's save does not run ahead of the protection save")
             var updated = migrated
             updated.protection.killSwitch = true
+            try await app.profileStore.save(updated)
             app.shell.profiles = app.shell.profiles.map { $0.id == migrated.id ? updated : $0 }
             app.protectionSavesInFlight = 0
             for waiter in app.protectionSaveWaiters { waiter.resume() }

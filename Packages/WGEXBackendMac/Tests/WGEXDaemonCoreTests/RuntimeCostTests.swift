@@ -5,6 +5,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
+import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
 import WGEXEngineInterface
 

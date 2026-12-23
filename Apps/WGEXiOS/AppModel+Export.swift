@@ -4,6 +4,7 @@
 import Foundation
 import WGEXAppComposition
 import WGEXCore
+import WGEXProfileStore
 import WGEXUI
 
 internal extension AppModel {
@@ -42,18 +43,18 @@ internal extension AppModel {
 
     /// Keys are loaded one tunnel at a time, only on the explicit export action, and never stored in view state.
     func exportArchive() async throws -> URL {
-        guard !isBusy else { throw IOSTunnelArchive.Failure.writeFailed }
+        guard !isBusy else { throw TunnelArchive.Failure.writeFailed }
         let snapshot = profiles
-        IOSTunnelArchive.reclaimStaleExports(in: FileManager.default.temporaryDirectory)
+        IOSExportFolders.reclaimStale(in: FileManager.default.temporaryDirectory)
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(IOSTunnelArchive.exportFolderPrefix)\(UUID().uuidString)")
+            .appendingPathComponent("\(IOSExportFolders.prefix)\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: false,
                 // Files made in the folder take its protection: once closed, the archive is unreadable while the device is locked.
                 attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.completeUnlessOpen],
             )
-            return try await IOSTunnelArchive
+            return try await TunnelArchive
                 .write(names: snapshot.map(\.name), to: directory.appendingPathComponent("WireGuard.zip")) { index in
                     let packed = try await self.secretComposition.load(snapshot[index])
                     let export = ExportModel(profile: snapshot[index], secrets: packed)

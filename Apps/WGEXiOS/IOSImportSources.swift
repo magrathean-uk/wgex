@@ -47,7 +47,7 @@ internal nonisolated enum IOSImportSources {
         return head == [0x50, 0x4B, 0x03, 0x04] || head == [0x50, 0x4B, 0x05, 0x06]
     }
 
-    /// Reads a picked or opened file. The size is checked before any byte is read.
+    /// Reads a picked or opened file, bounded: a file that grows after its size was checked is refused too.
     internal static func load(_ url: URL) throws -> Data {
         let access = url.startAccessingSecurityScopedResource()
         defer {
@@ -55,9 +55,7 @@ internal nonisolated enum IOSImportSources {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard let size = attributes[.size] as? NSNumber, size.intValue <= maximumBytes else { throw Failure.tooLarge }
-        return try Data(contentsOf: url)
+        return try BoundedFile.read(url, limit: maximumBytes)
     }
 
     /// Streams configuration entries to `visit` one at a time; the caller parses and wipes each payload in place.

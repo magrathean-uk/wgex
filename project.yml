@@ -35,7 +35,7 @@ packages:
   WGEXPolicy: { path: Packages/WGEXPolicy }
   WGEXEngineInterface: { path: Packages/WGEXEngineInterface }
   WGEXEngine: { path: Packages/WGEXEngine }
-  WGEXBackendMac: { path: Packages/WGEXBackendMac } # products WGEXDaemonProtocol, WGEXDaemonClient, WGEXDaemonCore
+  WGEXBackendMac: { path: Packages/WGEXBackendMac } # products WGEXDaemonProtocol, WGEXDaemonClient, WGEXDaemonCore, WGEXDaemonDiagnostics
   WGEXBackendNE: { path: Packages/WGEXBackendNE } # products WGEXNEClient, WGEXNEProvider
   WGEXPairing: { path: Packages/WGEXPairing }
   WGEXUI: { path: Packages/WGEXUI }
@@ -138,6 +138,8 @@ targets:
     dependencies:
       - package: WGEXBackendMac
         product: WGEXDaemonCore
+      - package: WGEXBackendMac
+        product: WGEXDaemonDiagnostics
       - package: WGEXDiagnostics
       - package: WGEXEngine
         product: WGEXEngine

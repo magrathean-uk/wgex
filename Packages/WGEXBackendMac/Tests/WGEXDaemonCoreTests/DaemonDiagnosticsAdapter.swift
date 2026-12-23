@@ -1,1 +1,0 @@
-../../../../Daemon/WGEXDaemon/DaemonDiagnosticsAdapter.swift

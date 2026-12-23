@@ -2,23 +2,27 @@
 
 #if os(macOS)
     import Foundation
+    import Synchronization
     import Testing
     import WGEXCore
     import WGEXProfileStore
     import WGEXUI
 
-    /// A deletion that failed is replayed later only while the tunnel is still the one the person deleted.
+    /// A deletion that failed is replayed later only while the tunnel is still the one the person deleted. One tunnel that cannot
+    /// be settled holds up no other.
     @MainActor
     @Suite("Mac deletion replay", .timeLimit(.minutes(1)))
     private struct MacDeletionReplayTests {
         private final class Daemon {
             var installed: Set<UUID> = []
             var failsRemoval = false
+            /// Tunnels the service refuses to install or to remove.
+            var refused: Set<UUID> = []
         }
 
         private struct Rig {
             let root = MacWorkflowTests.scratch()
-            let secrets = InMemorySecretStore()
+            let secrets = MacActiveEditRig.FlakySecretStore()
             let daemon = Daemon()
             let store: ProfileStore
 
@@ -30,9 +34,12 @@
                 let daemon = daemon
                 return MacProfileRepository(
                     container: root, store: store, secrets: secrets,
-                    installProfile: { daemon.installed.insert($0.id) },
+                    installProfile: {
+                        if daemon.refused.contains($0.id) { throw TunnelError.timedOut }
+                        daemon.installed.insert($0.id)
+                    },
                     removeProfile: { id, _ in
-                        if daemon.failsRemoval { throw TunnelError.timedOut }
+                        if daemon.failsRemoval || daemon.refused.contains(id) { throw TunnelError.timedOut }
                         daemon.installed.remove(id)
                     },
                     crashPoint: { point in
@@ -152,6 +159,80 @@
             #expect(try await rig.store.list().isEmpty)
             #expect(rig.daemon.installed.isEmpty)
             #expect(try await !rig.hasPrivateKey(original))
+        }
+
+        // MARK: One tunnel that cannot be settled
+
+        @Test func `a deletion that fails again does not hold up the others`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let refused = try await failedDeletion(rig)
+            let other = try await failedDeletion(rig)
+            rig.daemon.refused = [refused.id]
+            await #expect(throws: TunnelError.timedOut) { try await rig.repository().reconcile() }
+            #expect(try await rig.store.list() == [refused])
+            #expect(try await rig.hasPrivateKey(refused))
+            #expect(try await !rig.hasPrivateKey(other))
+            #expect(rig.daemon.installed == [refused.id])
+            rig.daemon.refused = []
+            try await rig.repository().reconcile()
+            #expect(try await rig.store.list().isEmpty)
+        }
+
+        @Test func `an interrupted save that cannot be finished does not hold up a deletion`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let deleted = try await failedDeletion(rig)
+            let parsed = try EditorFixtures.parsed()
+            let saving = parsed.profile
+            await #expect(throws: MacProfileRepository.SimulatedTermination.self) {
+                try await rig.repository(crashAt: .documentSaved).save(saving, secrets: parsed.secrets, previous: nil)
+            }
+            rig.daemon.refused = [saving.id]
+            await #expect(throws: TunnelError.timedOut) { try await rig.repository().reconcile() }
+            #expect(try rig.repository().pendingRepairs() == [saving.id])
+            #expect(try await rig.store.list().map(\.id) == [saving.id])
+            #expect(try await !rig.hasPrivateKey(deleted))
+            rig.daemon.refused = []
+            try await rig.repository().reconcile()
+            #expect(try rig.repository().pendingRepairs().isEmpty)
+            #expect(rig.daemon.installed == [saving.id])
+        }
+
+        @Test func `a tunnel is not deleted while a later save of it is unsettled`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let kept = try await failedDeletion(rig)
+            // Another key than the stored one, so the save writes one.
+            let parsed = try EditorFixtures.parsed("single-peer-full-tunnel")
+            let edit = parsed.profile.importedCopy(id: kept.id, macOptions: kept.macOptions)
+            rig.secrets.refusesDeletion.withLock { $0 = true }
+            // The key the save wrote cannot be deleted, so the save can be neither finished nor undone.
+            rig.daemon.refused = [kept.id]
+            await #expect(throws: TunnelError.timedOut) {
+                try await rig.repository().save(edit, secrets: parsed.secrets, previous: kept)
+            }
+            rig.daemon.refused = []
+            #expect(try rig.repository().pendingRepairs() == [kept.id])
+            await #expect(throws: SecretStoreError.locked) { try await rig.repository().reconcile() }
+            #expect(try await rig.store.load(kept.id) == kept)
+            #expect(rig.daemon.installed == [kept.id])
+        }
+
+        @Test func `a key the stored tunnel still uses is not retired`() async throws {
+            let rig = Rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            let saved = try await rig.repository().save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            let journal = rig.root.appendingPathComponent("mac-profile-transactions.json")
+            let superseded = SecretID(profileID: saved.id, kind: .privateKey)
+            try await rig.secrets.store(SecretBytes(zeroedCount: 32), for: superseded)
+            var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: journal)) as? [String: Any])
+            object["retiring"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode([rig.privateKey(saved), superseded]))
+            try JSONSerialization.data(withJSONObject: object).write(to: journal)
+            try await rig.repository().reconcile()
+            #expect(try await rig.hasPrivateKey(saved))
+            #expect(try await !rig.secrets.exists(superseded))
         }
     }
 #endif

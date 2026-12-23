@@ -132,7 +132,10 @@
             setup.person.answer = true
 
             // Another change lands while the alert is up: only the kill switch changes, on top of what is there now.
-            setup.person.whileAsking = { setup.rig.app.shell.profiles[0].interface.mtu = 1280 }
+            setup.person.whileAsking = {
+                setup.rig.app.shell.profiles[0].interface.mtu = 1280
+                try? await setup.rig.app.profileStore.save(setup.rig.app.shell.profiles[0])
+            }
             #expect(try await ask(killSwitch(first.id, false), setup) == .done)
             let saved = try await stored(setup, first.id)
             #expect(!saved.protection.killSwitch && saved.interface.mtu == 1280)

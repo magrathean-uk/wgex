@@ -3,7 +3,7 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// The executable supplies WGEXDiagnostics without adding a backend-to-diagnostics package edge.
+/// WGEXDaemonDiagnostics implements it, so this target needs no dependency on WGEXDiagnostics.
 /// Each call receives an already intersected profile set; empty always means no profiles.
 public protocol DaemonDiagnosticsProviding: Sendable {
     func record(_ event: DaemonServiceEvent) async -> RedactedLogLine?

@@ -388,7 +388,7 @@
         }
 
         /// The file's bytes, bounded, and what identifies it. A regular file, and not over the limit, by its size: refused before a
-        /// byte is read; `readBounded` stays as the backstop for a file that grows in between. A folder's file is read only as
+        /// byte is read; `BoundedFile.read` stays as the backstop for a file that grows in between. A folder's file is read only as
         /// `MacImportFolder.readEntry` allows. The caller wipes `data`.
         private func readSource(_ item: ImportQueued, limit: Int, into data: inout Data) throws -> ImportFileIdentity {
             if let folder = item.folder {
@@ -398,7 +398,7 @@
             }
             let identity = try MacImportSources.identity(of: item.url)
             guard identity.size <= limit else { throw MacImportSources.Failure.tooLarge }
-            data = try MacImportSources.readBounded(item.url, limit: limit)
+            data = try BoundedFile.read(item.url, limit: limit)
             return identity
         }
 

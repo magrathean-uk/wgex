@@ -119,7 +119,7 @@
         /// Writes a .zip whose entries are fixture files, or unparsable text for a nil fixture, and imports it.
         private func importZip(_ entries: [(String, String?)], root: URL) async throws -> MacAppModel {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let destination = try await MacTunnelArchive.write(
+            let destination = try await TunnelArchive.write(
                 names: entries.map(\.0), to: root.appendingPathComponent("tunnels.zip"),
             ) { index in
                 var data = try entries[index].1.map { try Data(EditorFixtures.bytes($0)) } ?? Data("not a configuration\n".utf8)

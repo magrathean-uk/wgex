@@ -5,6 +5,7 @@
     import Foundation
     import UniformTypeIdentifiers
     import WGEXCore
+    import WGEXProfileStore
     import WGEXUI
 
     /// The tunnel that stopped an export of every tunnel: its keys could not be read, or its file could not be made.
@@ -49,7 +50,7 @@
             exportAllRunning = true; exportAllOutcome = nil
             defer { exportAllRunning = false }
             do {
-                try await MacTunnelArchive.write(names: profiles.map(\.name), to: url) { index in
+                try await TunnelArchive.write(names: profiles.map(\.name), to: url) { index in
                     do {
                         // The single-profile export path, so keys are serialised exactly as that flow does.
                         let secrets = try await self.storedSecrets(profiles[index])
@@ -73,7 +74,7 @@
 
         private static func exportAllFailure(_ error: any Error) -> ExportOutcome.Failure {
             if let tunnel = error as? UnreadableTunnel { return .archiveTunnelUnreadable(name: tunnel.name) }
-            return switch error as? MacTunnelArchive.Failure {
+            return switch error as? TunnelArchive.Failure {
             case .tooManyTunnels: .archiveTooManyTunnels
             case .tooLarge: .archiveTooLarge
             default: .generic

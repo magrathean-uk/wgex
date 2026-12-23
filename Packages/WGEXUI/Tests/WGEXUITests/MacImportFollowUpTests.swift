@@ -212,7 +212,7 @@
             let url = try directory(root).appendingPathComponent("big.conf")
             try Data(count: MacImportSources.maximumConfBytes + 1).write(to: url)
             #expect(throws: MacImportSources.Failure.tooLarge) {
-                _ = try MacImportSources.readBounded(url, limit: MacImportSources.maximumConfBytes)
+                _ = try BoundedFile.read(url, limit: MacImportSources.maximumConfBytes)
             }
         }
 
