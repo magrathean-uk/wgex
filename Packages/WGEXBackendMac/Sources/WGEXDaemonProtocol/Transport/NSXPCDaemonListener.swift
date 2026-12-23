@@ -226,7 +226,7 @@
                 let body: Request
                 do { body = try Envelope.decode(envelope).body } catch {
                     // The client tells another protocol version (an update to finish) from a damaged message.
-                    reply(Self.refusal(error))
+                    reply(Self.refusal(error as? DaemonError ?? .malformedMessage))
                     return
                 }
                 // Prevent bypassing the separate-argument method contract.
