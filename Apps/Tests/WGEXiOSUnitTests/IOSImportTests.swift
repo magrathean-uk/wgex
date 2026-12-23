@@ -358,6 +358,31 @@ private extension IOSImportTests {
     }
 
     @Test
+    func `a review that a second file replaces during setup is remembered as left out`() async throws {
+        let model = makeModel()
+        defer { finish(model) }
+        model.migration = IOSMigrationProgress(existing: [])
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "Home", isArchive: false)
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "Office", isArchive: false)
+        #expect(model.migration?.leftOut == ["Home"])
+        await model.confirmImport()
+        #expect(model.profiles.map(\.name) == ["Office"])
+        #expect(model.migration?.stillLeftOut(knownNames: model.profiles.map(\.name)) == ["Home"])
+    }
+
+    @Test
+    func `a review dropped while setup is left for later is remembered as left out`() throws {
+        let model = makeModel()
+        defer { finish(model) }
+        var progress = IOSMigrationProgress(existing: [])
+        progress.finishLater()
+        model.migration = progress
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "Home", isArchive: false)
+        model.cancelImport()
+        #expect(model.review == nil && model.migration?.leftOut == ["Home"])
+    }
+
+    @Test
     func `a file that opened the app is compared with the tunnels once they are read`() async throws {
         let first = makeModel()
         defer { finish(first) }

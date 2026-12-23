@@ -198,6 +198,7 @@ internal extension AppModel {
     /// Drops every review. A save that has begun runs to its end and still reports on its own review, so nothing changes under it.
     func cancelImport() {
         guard !heldImports.saving else { return }
+        noteLeftOut()
         cancelSwitch()
         refusedFile = nil
         importOutcome = nil
@@ -259,7 +260,9 @@ internal extension AppModel {
         return String(trimmed.prefix(ParseLimits.default.maximumNameCharacters))
     }
 
+    /// Clears the last import for a new one. The reviews it drops, as when a second file is opened, were not added.
     private func beginImport() {
+        noteLeftOut()
         cancelSwitch()
         refusedFile = nil
         importOutcome = nil

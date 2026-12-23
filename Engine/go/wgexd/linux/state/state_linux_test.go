@@ -237,6 +237,66 @@ func TestStartBeforeLoginKeepsItsSecretsInTheStore(t *testing.T) {
 		t.Fatalf("bundle left behind: %v %v", entries, e)
 	}
 }
+
+// failSync makes every directory sync fail until the returned function is
+// called, and counts the syncs that succeed after that.
+func failSync(t *testing.T) (restore func(), synced func() int) {
+	t.Helper()
+	actual, broken, count := fsync, true, 0
+	fsync = func(fd int) error {
+		if broken {
+			return errors.New("injected sync failure")
+		}
+		count++
+		return actual(fd)
+	}
+	t.Cleanup(func() { fsync = actual })
+	return func() { broken = false }, func() int { return count }
+}
+func TestUnsyncedWriteIsSyncedWhenTheStoreOpens(t *testing.T) {
+	s, p := newStore(t)
+	c := context.Background()
+	restore, synced := failSync(t)
+	if e := s.Write(c, "journal.log", []byte("step")); !errors.Is(e, ErrPublishUncertain) {
+		t.Fatal(e)
+	}
+	if e := s.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if again, e := Open(p); e == nil {
+		again.Close()
+		t.Fatal("opened without a sync")
+	}
+	restore()
+	again, e := Open(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer again.Close()
+	if synced() != 2 {
+		t.Fatalf("synced %d directories, want records and secrets", synced())
+	}
+	if got, e := again.Read(c, "journal.log"); e != nil || string(got) != "step" {
+		t.Fatalf("read %q %v", got, e)
+	}
+}
+func TestRepeatedDeleteSyncsBeforeItSucceeds(t *testing.T) {
+	s, _ := newStore(t)
+	c := context.Background()
+	if e := s.PutSecret(c, "uid:1000", "key", []byte("synthetic")); e != nil {
+		t.Fatal(e)
+	}
+	restore, synced := failSync(t)
+	for range 2 {
+		if e := s.DeleteSecret(c, "uid:1000", "key"); e == nil {
+			t.Fatal("deletion confirmed without a sync")
+		}
+	}
+	restore()
+	if e := s.DeleteSecret(c, "uid:1000", "key"); e != nil || synced() != 1 {
+		t.Fatal(e, synced())
+	}
+}
 func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 	base := t.TempDir()
 	p := filepath.Join(base, "bad")

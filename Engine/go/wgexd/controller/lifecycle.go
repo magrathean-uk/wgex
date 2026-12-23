@@ -437,19 +437,21 @@ func (c *Lifecycle) Stop(ctx context.Context) error {
 		c.mu.Unlock()
 		return nil
 	}
+	// A caller that is already gone changes nothing: the pending maintenance retry
+	// is dropped only by a teardown that really runs.
+	if err := ctx.Err(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
 	r := *c.active
 	c.protected = false
 	c.stopping = true
 	c.busy = true
-	work, cancel := context.WithCancel(ctx)
-	c.cancel = cancel
+	// Teardown must finish even if the caller cancels, to avoid dropping the hold.
+	c.cancel = func() {}
 	c.done = make(chan struct{})
 	c.mu.Unlock()
 	defer c.release()
-	// Teardown must finish even if the caller cancels, to avoid dropping the hold.
-	if err := work.Err(); err != nil {
-		return err
-	}
 	err := c.rollback(r)
 	if err == nil {
 		c.mu.Lock()

@@ -93,9 +93,9 @@ public enum UserStrings {
     public static let exclusionsForceAllTrafficWarning =
         "On iPhone and iPad, exclusions are not applied while Force all traffic is on."
 
-    /// Warning when an excluded host name could not be resolved; its traffic stays in the tunnel.
+    /// Warning when an excluded host name was not found or has no address that can be excluded; its traffic stays in the tunnel.
     public static func exclusionUnresolved(_ names: [String]) -> String {
-        "Could not look up \(names.joined(separator: ", ")). Traffic to \(names.count == 1 ? "it" : "them") stays in the tunnel."
+        "Could not exclude \(names.joined(separator: ", ")). Traffic to \(names.count == 1 ? "it" : "them") stays in the tunnel."
     }
 
     /// An MTU WGEX replaced: the line stays in the stored original, and the tunnel uses `value` (nil: it picks the size itself).

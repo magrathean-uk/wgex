@@ -47,13 +47,20 @@ public enum NESettingsGenerator {
         return (ports, forceAll)
     }
 
+    /// The addresses of an excluded host name that can be excluded: any that touch the tunnel's own addresses or DNS servers
+    /// have to stay in the tunnel.
+    package static func usable(_ resolved: [IPAddressRange], in profile: TunnelProfile) -> [IPAddressRange] {
+        let own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
+        return resolved.filter { address in !own.contains { $0.overlaps(address) } }
+    }
+
     /// What "allow local network" on Apple TV leaves outside the tunnel.
     private static let localNetworks = [
         "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4", "fe80::/10", "fc00::/7", "ff00::/8",
     ]
 
     /// `resolvedExclusions` are the addresses the profile's excluded host names resolved to (DEC-087); with the literal
-    /// exclusions they become excluded routes. Any that touch the tunnel's own addresses or DNS servers are dropped.
+    /// exclusions they become excluded routes, except those that are not `usable`.
     /// None are emitted where `appliesExclusions` is false.
     public static func generate(
         _ profile: TunnelProfile, platform: ProfilePlatform, carrier: Bool = false, resolvedExclusions: [IPAddressRange] = [],
@@ -85,10 +92,8 @@ public enum NESettingsGenerator {
         if v4.isEmpty, !routes4.isEmpty {
             v4 = try [IPAddressRange("192.0.0.8/32")] // The IPv4 dummy address (RFC 7600).
         }
-        let own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
-        let resolved = resolvedExclusions.filter { address in !own.contains { $0.overlaps(address) } }
         let excluded = appliesExclusions(profile, platform: platform)
-            ? profile.exclusions.effectiveRanges(resolved: resolved) : []
+            ? profile.exclusions.effectiveRanges(resolved: usable(resolvedExclusions, in: profile)) : []
         let lan = platform == .tvOS && profile.protection.tv.allowLAN
             ? try localNetworks.map(IPAddressRange.init) : []
         let exclusions = (lan + excluded.filter { !lan.contains($0) }).map(\.network)

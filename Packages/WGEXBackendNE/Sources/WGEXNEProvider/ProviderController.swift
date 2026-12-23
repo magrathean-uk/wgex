@@ -119,7 +119,8 @@ public actor ProviderController {
             try check(token)
             profile = loaded
             status.phase = .configuring(generation)
-            status.unresolvedExclusions = excludedNames.filter { found[$0]?.isEmpty != false }
+            // A name whose addresses are all the tunnel's own gets no route, so it is reported like one that was not found.
+            status.unresolvedExclusions = excludedNames.filter { NESettingsGenerator.usable(found[$0] ?? [], in: loaded).isEmpty }
             // Ports need the Mac packet filter (DEC-126) and Force all traffic stops the rest; both are only reported here.
             (status.unsupportedExclusionPorts, status.forceAllIgnoredExclusions) = NESettingsGenerator.ignored(loaded, platform: platform)
             let settings = try NESettingsGenerator.generate(
@@ -333,8 +334,9 @@ internal extension ProviderController {
 
     /// A closed device and an exhausted rebind are fatal: the engine cannot carry traffic, so the tunnel ends and on-demand
     /// restarts it. A rebind that fails while there is no network is not: the tunnel waits, as it does for any other loss of
-    /// network, and the next satisfied path binds the sockets again. A restored configuration is only logged; the previous
-    /// one is still active.
+    /// network, and the next satisfied path binds the sockets again. Nor is one for an interface that the tunnel has left
+    /// since: the lookup for the new network binds the sockets there, whether it succeeds or fails. A restored
+    /// configuration is only logged; the previous one is still active.
     ///
     /// ENGINE-16, documented rather than filtered: the vendored `tun_darwin.go` turns the utun interface's up/down flags
     /// into device Up/Down events outside this controller's model. Nothing here filters them; a device that ends up closed
@@ -349,11 +351,17 @@ internal extension ProviderController {
             return
         case .socketsBumped(ok: true): return
         }
+        // Read before the wait for the lock: its holder may be binding the sockets to the new network just now.
+        let bound = boundInterface
         await acquire()
         defer { release() }
         guard current == generation, isActive else { return }
         if failure == .bind, !path.satisfied {
             log("Sockets not rebound: no network")
+            return
+        }
+        if failure == .bind, bound != path.interfaceIndex {
+            log("Sockets not rebound: their network was left")
             return
         }
         await fail(failure)

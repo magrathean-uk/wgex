@@ -64,7 +64,7 @@ public nonisolated enum ExclusionStateCopy {
         switch reason {
         case .forceAllTraffic: "Not applied: Force all traffic is on."
         case .portsUnsupported: "Not applied: port exclusions are not supported on this device."
-        case .notResolved: "Not applied: the name could not be resolved, so its traffic stays in the tunnel."
+        case .notResolved: "Not applied: the name was not found or its addresses cannot be excluded, so its traffic stays in the tunnel."
         }
     }
 }

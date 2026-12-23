@@ -146,25 +146,32 @@ private extension ProviderController {
 
     /// Moves the endpoints and the sockets, then asks for the handshake that ends the reassert: with a session that is
     /// still valid WireGuard would not start one, and the tunnel would say it is reconnecting although it works.
+    ///
+    /// A repeated lookup applies only what the one before it left out. The sockets are already on this network, and only
+    /// the peers just found are asked for a handshake, so the others keep their sessions and nothing reasserts.
     func apply(_ found: EndpointResolution, of lookup: PathLookup) async {
         await acquire()
         defer { release() }
         guard isCurrent(lookup), let engine else { return }
-        // A repeated lookup applies only what the one before it left out; the other peers keep their sessions.
         let owed = missingEndpoints
         let endpoints = found.endpoints.filter { owed?.contains($0.key) ?? true }
         let missing = owed.map { found.unresolved.intersection($0) } ?? found.unresolved
         missingEndpoints = missing.isEmpty ? nil : missing
-        if owed == nil || !endpoints.isEmpty {
-            await beginReasserting(.pathChanged)
-            do {
+        do {
+            if owed == nil {
+                await beginReasserting(.pathChanged)
                 try await engine.updateEndpoints(endpoints)
                 try await bindSockets(engine, to: lookup.path.interfaceIndex)
                 try await engine.forceHandshake()
-            } catch {
-                await fail(error)
-                return
+            } else if !endpoints.isEmpty {
+                try await engine.updateEndpoints(endpoints)
+                for peer in endpoints.keys {
+                    try await engine.forceHandshake(with: peer)
+                }
             }
+        } catch {
+            await fail(error)
+            return
         }
         if missing.isEmpty {
             failedLookups = 0

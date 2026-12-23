@@ -77,7 +77,7 @@
         @Test func `unresolved host names show as a warning line only while this tunnel is up`() throws {
             let profile = try home(exclusions: ["example.com", "example.net"])
             let up = try protection(shell(profile, active: true, unresolved: ["example.com"]))
-            #expect(up.note == "Could not look up example.com. Traffic to it stays in the tunnel.")
+            #expect(up.note == "Could not exclude example.com. Traffic to it stays in the tunnel.")
             let two = try protection(shell(profile, active: true, unresolved: ["example.com", "example.net"]))
             #expect(two.note == UserStrings.exclusionUnresolved(["example.com", "example.net"]))
             #expect(try protection(shell(profile, active: true)).note == nil)

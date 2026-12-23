@@ -384,7 +384,7 @@ Open the **Exclusions** row on the tunnel's page to see the state of each one:
 | applied to IPv4 only, IPv6 traffic stays in the tunnel | Applied to IPv4 only. Its IPv6 traffic stays in the tunnel. | A port exclusion holds for IPv4 only. |
 | not applied: Force all traffic is on | Not applied: Force all traffic is on. | iPhone and iPad do not apply exclusions while Force all traffic is on. |
 | not applied: port exclusions are not supported here | Not applied: port exclusions are not supported on this device. | Port exclusions work on the Mac only. |
-| not applied: the name could not be looked up, so its traffic stays in the tunnel | Not applied: the name could not be resolved, so its traffic stays in the tunnel. | WGEX could not find the address of the host name. |
+| not applied: the name could not be looked up, so its traffic stays in the tunnel | Not applied: the name was not found or its addresses cannot be excluded, so its traffic stays in the tunnel. | WGEX could not find the address of the host name, or found only addresses in the tunnel's own network or of its DNS servers. |
 
 Excluded traffic can leave outside the tunnel. Use exclusions only for traffic you are happy to send directly.
 

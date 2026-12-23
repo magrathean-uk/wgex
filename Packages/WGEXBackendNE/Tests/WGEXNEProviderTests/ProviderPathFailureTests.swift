@@ -478,9 +478,55 @@ private struct ProviderPathRetryTests {
         #expect(await h.count(.forceHandshake) == 1)
         await h.expectActive()
         h.clock.advance(4)
-        await eventually { await h.count(.forceHandshake) == 2 }
+        await eventually { await h.count(.forceHandshakeWith(keys[1])) == 1 }
         #expect(await h.count(one) == 2)
         #expect(await h.count(.updateEndpoints(count: 2)) == 0)
+        // The first peer's session and the sockets are left alone, and the tunnel does not say it is reconnecting.
+        #expect(await h.count(.forceHandshakeWith(keys[0])) == 0)
+        #expect(await h.count(.forceHandshake) == 1)
+        #expect(await h.count(bump7) == 1)
+        #expect(await !h.system.reasserting)
+        await h.expectActive()
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
+    func `a rebind that fails on the network that was left does not end the tunnel while the new one is looked up`() async throws {
+        let bump8 = FakeEngine.Call.bumpSockets(v4: 8, v6: 8)
+        let h = try PathHarness()
+        try await h.start()
+        try await h.path(7)
+        await h.resolver.script(call: 3, .park)
+        let change = Task { try await h.path(8) }
+        await eventually { await h.resolver.isParked(3) }
+        await h.engine.emit(.engine(.socketsBumped(ok: false)))
+        await eventually { (try? await h.lines().contains("Sockets not rebound: their network was left")) == true }
+        #expect(await h.system.cancels.isEmpty)
+        await h.resolver.release(call: 3)
+        try await change.value
+        #expect(await h.count(bump8) == 1)
+        // On the network the tunnel is on, sockets that cannot be bound still end it.
+        await h.engine.emit(.engine(.socketsBumped(ok: false)))
+        await eventually { await h.system.cancels == [.engine(code: -5)] }
+    }
+
+    @Test
+    func `a rebind that fails on the network that was left while the sockets move does not end the tunnel`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        try await h.path(7)
+        await h.handshake()
+        await h.system.setHoldReasserting(true)
+        let change = Task { try await h.path(8) }
+        await eventually { await h.system.reassertingParked == 1 }
+        // The failure waits for the lock that the move holds.
+        await h.engine.emit(.engine(.socketsBumped(ok: false)))
+        await drain()
+        await h.system.releaseReasserting()
+        try await change.value
+        await eventually { (try? await h.lines().contains("Sockets not rebound: their network was left")) == true }
+        #expect(await h.system.cancels.isEmpty)
+        #expect(await h.count(.bumpSockets(v4: 8, v6: 8)) == 1)
         await h.controller.stopTunnel(reason: 1)
     }
 

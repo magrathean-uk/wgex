@@ -75,9 +75,10 @@ public nonisolated struct IOSMigrationProgress: Codable, Hashable, Sendable {
 
     public mutating func answer(_ origin: Origin) { self.origin = origin }
 
-    /// Records tunnels an import held but did not add, while the run is on screen.
+    /// Records tunnels an import held but did not add, until the run ends: those added while it is left for later belong to
+    /// it too.
     public mutating func leaveOut(_ names: [String]) {
-        guard phase == .running else { return }
+        guard resumesOnLaunch else { return }
         for name in names where !leftOut.contains(name) {
             leftOut.append(name)
         }

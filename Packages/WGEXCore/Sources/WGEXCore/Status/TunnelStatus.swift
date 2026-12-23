@@ -206,7 +206,8 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var cutoverRollbackFailures: [String] = []
     /// Mac on-demand state; nil from backends without on-demand.
     public var onDemand: OnDemandStatus?
-    /// Excluded host names the last resolution could not look up; their traffic stays in the tunnel (DEC-087 warning).
+    /// Excluded host names the last resolution could not look up, or found no usable address for; their traffic stays in
+    /// the tunnel (DEC-087 warning).
     public var unresolvedExclusions: [String] = []
     /// Tunnel routes left out because the Mac's own local network uses the same range (canonical text): with the tunnel up
     /// those addresses reach neither the tunnel nor the local network. Empty elsewhere and from a service older than the

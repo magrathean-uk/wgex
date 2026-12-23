@@ -382,7 +382,9 @@ private extension IOSMigrationTests {
         let message = PlatformStrings.migrationCleanupMessage(tested: ["Home"], leftOut: ["Office"])
         #expect(message.contains("Home") && message.contains("Not added to WGEX: Office."))
         #expect(message.contains(PlatformStrings.migrationCleanupKeep) && !message.contains(PlatformStrings.migrationCleanupFiles))
-        progress.complete(); progress.leaveOut(["Later"])
+        progress.finishLater(); progress.leaveOut(["Garage"])
+        #expect(progress.leftOut == ["Office", "Cabin", "Garage"], "a tunnel left out while setup waits is part of the move")
+        progress.resume(); progress.complete(); progress.leaveOut(["Later"])
         #expect(!progress.leftOut.contains("Later"), "an import after setup is not part of the move")
     }
 

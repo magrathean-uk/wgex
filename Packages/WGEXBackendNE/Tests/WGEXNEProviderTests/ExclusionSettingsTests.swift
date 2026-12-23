@@ -106,11 +106,45 @@ private struct ExclusionSettingsTests {
     }
 
     @Test
+    func `a name whose only addresses are the tunnel's own is reported as not excluded`() async throws {
+        var profile = try GoldenFixture.profile()
+        profile.exclusions = try TunnelExclusions(entries: ["nas.example.test", "web.example.test", "gone.example.test"])
+        let clock = TestClock()
+        let system = FakeProviderSystem(clock: clock)
+        let resolver = try FixedExclusionResolver(answers: [
+            "nas.example.test": [IPAddressRange("10.8.0.9")],
+            "web.example.test": [IPAddressRange("10.8.0.1"), IPAddressRange("203.0.113.7")],
+        ])
+        let controller = ProviderController(
+            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(),
+            resolver: resolver, clock: clock, platform: .iOS, engineFactory: { try RecordingEngineFactory().make($0) },
+        )
+        try await controller.startTunnel(profileID: profile.id)
+        #expect(await controller.status.unresolvedExclusions == ["nas.example.test", "gone.example.test"])
+        let applied = try #require(await system.settings.compactMap(\.self).last)
+        #expect(applied.ipv4?.excludedRoutes.map(\.stringRepresentation) == ["203.0.113.7/32"])
+        await controller.stopTunnel(reason: 17)
+    }
+
+    @Test
     func `without exclusions the settings are unchanged`() throws {
         let profile = try GoldenFixture.profile()
         #expect(try NESettingsGenerator.generate(profile, platform: .iOS) ==
             NESettingsGenerator.generate(profile, platform: .iOS, resolvedExclusions: []))
         #expect(try NESettingsGenerator.generate(profile, platform: .iOS).ipv4?.excludedRoutes.isEmpty == true)
+    }
+}
+
+/// Answers each excluded name with fixed addresses; a name without an answer is not found.
+private struct FixedExclusionResolver: ProviderEndpointResolving {
+    let answers: [String: [IPAddressRange]]
+
+    func resolve(_: TunnelProfile, interfaceIndex _: UInt32?) -> [PublicKey: Endpoint] {
+        [:]
+    }
+
+    func resolveExclusions(_ names: [String], interfaceIndex _: UInt32?) -> [String: [IPAddressRange]] {
+        answers.filter { names.contains($0.key) }
     }
 }
 
