@@ -41,6 +41,14 @@ package final class HostTrace: Sendable {
     }
 }
 
+package extension HostTrace {
+    /// An engine that writes to this trace. A file that sorts before this one must not name the initialiser itself: the compiler
+    /// then reports the protocol's initialiser of the actor as wrongly isolated.
+    func makeEngine() -> HostEngine {
+        HostEngine(trace: self)
+    }
+}
+
 package actor HostEngine: EngineControlling {
     package nonisolated let events: AsyncStream<EngineEvent>
     package nonisolated let logs = AsyncStream<EngineLogLine> { $0.finish() }

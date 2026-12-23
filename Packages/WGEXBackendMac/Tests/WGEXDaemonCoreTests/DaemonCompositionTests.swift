@@ -98,7 +98,8 @@ private struct DaemonCompositionTests {
         try await fixture.connect()
         let harness = fixture.harness
         #expect(try await fixture.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
-        let used = try #require(harness.profile.peers.compactMap { $0.endpoint?.host }.first)
+        let hosts = harness.profile.peers.compactMap { $0.endpoint?.host }
+        let used = try #require(hosts.first)
         func remember() throws {
             try harness.journal.mutate(generation: nil) {
                 $0.lastGoodAddresses = [used: ["192.0.2.1"], "removed.example.test": ["192.0.2.2"]]

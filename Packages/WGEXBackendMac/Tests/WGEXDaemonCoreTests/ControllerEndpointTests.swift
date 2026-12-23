@@ -205,7 +205,7 @@ private struct ControllerEndpointTests {
     func `a start asks a server for a handshake only when nothing was sent to it yet`(sent: UInt64) async throws {
         let harness = try ControllerHarness(); try await harness.install()
         let peer = try #require(harness.profile.peers.first?.publicKey)
-        let engine = HostEngine(trace: harness.trace)
+        let engine = harness.trace.makeEngine()
         await engine.setPeers([PeerStatistics(
             publicKey: peer, endpoint: nil, lastHandshake: nil, rxBytes: 0, txBytes: sent, persistentKeepalive: nil,
         )])
