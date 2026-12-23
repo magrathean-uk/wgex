@@ -134,7 +134,7 @@ public struct ExportSheet: View {
                 Text(isQR ? ExportCopy.qrConfirmMessage : ExportCopy.fileConfirmMessage)
                 Button(isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton) { confirm() }
                     .wgexControl(.export, "confirm", label: isQR ? ExportCopy.qrConfirmButton : ExportCopy.fileConfirmButton)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).prominentTint()
                 Button(EditorStrings.cancel, role: .cancel) { outcome = nil; model.cancel(); showsConfirmation = false }.wgexControl(
                     .export,
                     "cancel",

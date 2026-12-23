@@ -4,12 +4,26 @@ import WGEXCore
 import WGEXDaemonProtocol
 import WGEXPolicy
 
+/// The addresses of one name, and whether every address family this network can use was really answered.
+public struct UnderlayAnswer: Sendable, Equatable {
+    public var addresses: [String]
+    /// False when a lookup failed (a lost packet, a server that did not answer in time) for a family the network can use: the
+    /// name may have addresses this answer lacks. A family answered with no records is a complete answer.
+    public var complete: Bool
+
+    public init(addresses: [String], complete: Bool = true) {
+        self.addresses = addresses; self.complete = complete
+    }
+}
+
 /// Endpoint resolution and cache invalidation belong to the same daemon port.
 public protocol DaemonUnderlayResolving: Sendable {
     /// Compatibility entry for explicitly bound, stateless ports.
     func resolve(host: String, interfaceIndex: UInt32) async throws(DaemonFailure) -> [String]
     /// Resolves using both physical families and the primary service's DNS servers.
     func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String]
+    /// `resolve(host:underlay:)`, saying whether a family could not be looked up.
+    func answer(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> UnderlayAnswer
     /// Discards cached answers after a path or service change.
     func invalidate() async
 }
@@ -18,6 +32,11 @@ public extension DaemonUnderlayResolving {
     /// Legacy stateless ports resolve on the preferred physical interface.
     func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String] {
         try await resolve(host: host, interfaceIndex: underlay.v6 ?? underlay.v4 ?? 0)
+    }
+
+    /// A port that reports no families answers for all of them.
+    func answer(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> UnderlayAnswer {
+        try await UnderlayAnswer(addresses: resolve(host: host, underlay: underlay))
     }
 
     /// Stateless resolvers have no cache to invalidate.
@@ -33,6 +52,14 @@ public struct EngineResolution: Decodable, Sendable, Equatable {
     public let aaaa: [String]?
     public let ttl: UInt32
     public let error: String?
+    /// The record types ("a", "aaaa") no server answered; absent from a resolver that does not tell them apart.
+    public let failed: [String]?
+
+    /// Whether every family the network can use was answered, with or without records.
+    package func isComplete(on underlay: UnderlaySnapshot) -> Bool {
+        let failed = failed ?? []
+        return !(failed.contains("a") && underlay.v4 != nil) && !(failed.contains("aaaa") && underlay.ipv6DefaultRouteAvailable)
+    }
 }
 
 public actor UnderlayResolver: DaemonUnderlayResolving {
@@ -56,12 +83,16 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
     }
 
     public func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String] {
+        try await answer(host: host, underlay: underlay).addresses
+    }
+
+    public func answer(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> UnderlayAnswer {
         guard underlay.v4 != nil || underlay.v6 != nil, !underlay.resolvers.isEmpty,
               !host.isEmpty, host.utf8.count <= 253, !host.utf8.contains(0)
         else { throw .portNoAnswer }
         let key = CacheKey(host: host, underlay: underlay)
         if let cached = cache[key], clock.now < cached.expires {
-            return cached.addresses
+            return UnderlayAnswer(addresses: cached.addresses)
         }
         let queryRevision = revision
         do {
@@ -72,13 +103,15 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
             guard decoded.error == nil || decoded.error == "" else { throw DaemonFailure.portNoAnswer }
             let addresses = Self.order((decoded.aaaa ?? []) + (decoded.a ?? []), prefersIPv6: underlay.v6 != nil)
             guard !addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
+            // An answer with a family missing is good for this attempt only; the next one asks again.
+            guard decoded.isComplete(on: underlay) else { return UnderlayAnswer(addresses: addresses, complete: false) }
             if cache.count >= 128 {
                 cache = [:]
             }
             if revision == queryRevision {
                 cache[key] = Cached(expires: clock.now + .seconds(decoded.ttl), addresses: addresses)
             }
-            return addresses
+            return UnderlayAnswer(addresses: addresses)
         } catch let error as DaemonFailure where error.isPortFailure { throw error }
         catch { throw .portNoAnswer }
     }

@@ -72,6 +72,46 @@
             #expect(word(saved: false, applied: true, lockdown: true) == "On")
         }
 
+        /// The Protection page (no tunnel named) on the same report: `protected` alone must never read as On.
+        @Test private func `the Protection page reads the applied kill switch of a connected tunnel`() {
+            let one = profile("one", killSwitch: false)
+            #expect(shell([one], connected: one, applied: false).killSwitchWord(for: nil) == "Off")
+            #expect(shell([one], connected: one, applied: true, lockdown: true).killSwitchWord(for: nil) == "On")
+            #expect(shell([one], connected: one, applied: nil).killSwitchWord(for: nil) == "Unavailable")
+        }
+
+        @Test private func `the local network row says what is enforced, like the kill switch row`() {
+            func word(saved: Bool, applied: Bool?, lockdown: Bool? = nil) -> String? {
+                let one = profile("one", killSwitch: saved)
+                let model = shell([one], connected: one, applied: applied, lockdown: lockdown)
+                return MacTunnelPagePresentation(model: model, profile: one).groups.flatMap(\.rows).first { $0.id == "localNetwork" }?.value
+            }
+            #expect(word(saved: false, applied: false) == "Allowed")
+            #expect(word(saved: true, applied: true) == "Not allowed")
+            #expect(word(saved: false, applied: true, lockdown: true) == "Not allowed")
+            // Saved after the connection started: the running filter decides until the next connect.
+            #expect(word(saved: true, applied: false) == "Allowed")
+            #expect(word(saved: false, applied: true) == "Not allowed")
+            #expect(word(saved: true, applied: nil) == "Not allowed")
+        }
+
+        @Test private func `with Lockdown on no tunnel's page says that the local network is allowed`() {
+            func words(_ model: MacShellModel) -> [String?] {
+                model.profiles.map { profile in
+                    let page = MacTunnelPagePresentation(model: model, profile: profile)
+                    return page.groups.flatMap(\.rows).first { $0.id == "localNetwork" }?.value
+                }
+            }
+            let one = profile("one", killSwitch: false)
+            let two = profile("two", killSwitch: false)
+            #expect(words(shell([one, two], connected: one, applied: false, lockdown: false)) == ["Allowed", "Allowed"])
+            #expect(words(shell([one, two], connected: one, applied: true, lockdown: true)) == ["Not allowed", "Not allowed"])
+            // A service that does not report Lockdown: the saved setting decides.
+            let older = shell([one, two], connected: one, applied: nil)
+            older.preferences.global.lockdown = true
+            #expect(words(older) == ["Not allowed", "Not allowed"])
+        }
+
         @Test private func `another tunnel's page never takes the connected tunnel's applied kill switch`() {
             let dns = profile("dns", killSwitch: false)
             let full = profile("full", killSwitch: true)

@@ -105,10 +105,12 @@ private struct CLITunnelCommandTests {
         let stale = profiles.appendingPathComponent(".\(UUID().uuidString).tmp")
         try Data("x".utf8).write(to: stale)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: stale.path)
+        // The version before the current one has the same fields: it reads before the app has rewritten it.
+        try ProfileDocumentFixture.write(Sample.tunnel("Before"), to: profiles, schemaVersion: 3)
         let before = try Self.snapshot(container)
 
         let reading = try CLITunnelCatalog.directory(container).read()
-        #expect(reading.tunnels.map(\.name) == ["Good"])
+        #expect(reading.tunnels.map(\.name) == ["Before", "Good"])
         #expect(reading.unreadable == 2)
         // No migration, no clean-up, no new file: the app is the only writer.
         #expect(try Self.snapshot(container) == before)
@@ -257,6 +259,22 @@ private struct CLITunnelCommandTests {
         #expect(await core.run(["import", notZip.path]).output.hasPrefix("invalidArchive"))
         #expect(await core.run(["import"]).exitCode == 2)
         #expect(await core.run(["import", "a.conf", "b.conf"]).exitCode == 2)
+        await client.disconnect()
+    }
+
+    @Test
+    func `import names the exclusions a file carries in a comment`() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (_, _, _, client) = clientFixture()
+        let file = folder.appendingPathComponent("Office.conf")
+        let text = Sample.conf().replacingOccurrences(
+            of: "[Interface]\n", with: "[Interface]\n# WGEX-Exclude = 198.51.100.0/24, files.example\n",
+        )
+        try Data(text.utf8).write(to: file)
+        let result = await cli(tunnels: [], client: client).run(["import", file.path, "--dry-run"])
+        #expect(result.exitCode == 0)
+        #expect(result.output.contains(": Exclusions: 198.51.100.0/24, files.example."))
         await client.disconnect()
     }
 

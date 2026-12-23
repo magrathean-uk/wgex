@@ -77,12 +77,39 @@
         @Test func `unresolved host names show as a warning line only while this tunnel is up`() throws {
             let profile = try home(exclusions: ["example.com", "example.net"])
             let up = try protection(shell(profile, active: true, unresolved: ["example.com"]))
-            #expect(up.note == "Could not look up example.com. Traffic to it stays in the tunnel.")
+            #expect(up.note == "Could not exclude example.com. Traffic to it stays in the tunnel.")
             let two = try protection(shell(profile, active: true, unresolved: ["example.com", "example.net"]))
             #expect(two.note == UserStrings.exclusionUnresolved(["example.com", "example.net"]))
             #expect(try protection(shell(profile, active: true)).note == nil)
             #expect(try protection(shell(profile, active: false, unresolved: ["example.com"])).note == nil)
             #expect(try protection(shell(profile, active: true, protection: .blocked, unresolved: ["example.com"])).note == nil)
+        }
+
+        @Test func `a route left out for the local network is named while the tunnel is up`() throws {
+            var status = TunnelStatus.idle
+            #expect(TunnelPageRows.exclusionNotes(status).isEmpty)
+            status.localNetworkOverlaps = ["192.168.1.0/24"]
+            #expect(TunnelPageRows.exclusionNotes(status) == [
+                "The network this Mac is on also uses 192.168.1.0/24. WGEX left that route out: "
+                    + "while the tunnel is up those addresses cannot be reached, neither through the tunnel nor on this network. "
+                    + "To reach them on this network, add the range to the exclusions.",
+            ])
+            #expect(try TunnelPageRows.exclusionNotes(status, profile: home()) == TunnelPageRows.exclusionNotes(status))
+        }
+
+        /// The service refuses an exclusion that holds the tunnel's DNS server, and no lookup gets through while it is left out.
+        @Test func `a left-out route with the tunnel's DNS server says that names cannot be looked up`() throws {
+            var status = TunnelStatus.idle
+            status.localNetworkOverlaps = ["192.168.1.0/24"]
+            var profile = try home()
+            profile.interface.dns = try [DNSServer("192.168.1.1")]
+            let note = try #require(TunnelPageRows.exclusionNotes(status, profile: profile).first)
+            #expect(note.contains("The tunnel's DNS server is one of them, so names cannot be looked up through it."))
+            #expect(!note.contains("exclusions"))
+            // Another server outside the range still answers; the range cannot be excluded all the same.
+            profile.interface.dns = try [DNSServer("192.168.1.1"), DNSServer("10.8.0.1")]
+            let partly = try #require(TunnelPageRows.exclusionNotes(status, profile: profile).first)
+            #expect(!partly.contains("looked up") && !partly.contains("exclusions"))
         }
 
         // MARK: Editor
@@ -124,6 +151,8 @@
             let cases: [(String, String)] = [
                 ("not a host!", UserStrings.exclusionHostName),
                 ("192.0.2.0/33", UserStrings.exclusionHostName),
+                ("70000", UserStrings.exclusionPortInvalid),
+                ("51413", UserStrings.exclusionPortEphemeral),
                 ("0.0.0.0/0", UserStrings.exclusionDefaultRoute),
                 ("10.77.0.0/24", UserStrings.exclusionOverlapsTunnel),
                 ("10.77.0.1", UserStrings.exclusionOverlapsTunnel),
@@ -136,6 +165,20 @@
             }
             #expect(model.draft.exclusions == ["198.51.100.0/24"])
             #expect(model.canSave)
+        }
+
+        @Test func `a port the core refuses is refused by Add, and a later problem with one shows under Exclusions`() throws {
+            let model = try editor(exclusions: (1 ... 16).map { "\(2000 + $0)/tcp" })
+            #expect(model.exclusionValidation("1911") == .invalid(UserStrings.exclusionPortLimit))
+            model.removeExclusion("2016/tcp")
+            model.draft.listenPort = "1911"
+            #expect(model.exclusionValidation("1911") == .invalid(UserStrings.exclusionPortListen))
+            #expect(!model.addExclusion("1911"))
+            #expect(model.addExclusion("1912"))
+            model.draft.listenPort = "1912"
+            #expect(!model.canSave)
+            #expect(model.diagnostics(for: .exclusions).map(\.message) == [UserStrings.exclusionPortListen])
+            #expect(model.diagnostics(for: .listenPort).isEmpty)
         }
 
         @Test func `the 65th entry is refused with the core's limit message`() throws {
@@ -179,12 +222,12 @@
             var edited = Array(text.replacingOccurrences(
                 of: "# WGEX-Exclude = 198.51.100.0/24", with: "# wgex-exclude = 203.0.113.9, Example.NET",
             ).utf8)
-            try model.applyConfigurationText(&edited)
+            #expect(try model.applyConfigurationText(&edited).map(\.code) == [.exclusionsInComment])
             #expect(model.draft.exclusions == ["203.0.113.9", "example.net"])
-            #expect(try model.configurationTextForEditing().contains("# WGEX-Exclude = 203.0.113.9, example.net\n"))
+            #expect(try model.configurationTextForEditing().contains("# wgex-exclude = 203.0.113.9, Example.NET\n"), "as typed")
             var removed = try Array(
                 model.configurationTextForEditing().split(separator: "\n", omittingEmptySubsequences: false)
-                    .filter { !$0.hasPrefix("# WGEX-Exclude") }.joined(separator: "\n").utf8,
+                    .filter { !$0.lowercased().hasPrefix("# wgex-exclude") }.joined(separator: "\n").utf8,
             )
             try model.applyConfigurationText(&removed)
             #expect(model.draft.exclusions.isEmpty)
@@ -208,7 +251,7 @@
             for id in [
                 "wgex.main.exclusionWarning", "wgex.main.exclusion", "wgex.editor.exclusion", "wgex.editor.exclusionInput",
                 "wgex.editor.exclusionProblem", "wgex.editor.addExclusion", "wgex.editor.removeExclusion",
-                "wgex.editor.exclusionsNote",
+                "wgex.editor.exclusionsNote", "wgex.editor.exclusionNamesNote",
             ] {
                 #expect(ids.contains(id), "\(id)")
             }

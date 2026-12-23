@@ -227,4 +227,62 @@
             #expect(app.shell.operationMessage != nil)
         }
     }
+
+    /// The transaction file is damaged: tunnels can still be saved, and nothing is deleted because of what it says.
+    private extension MacProfileTransactionTests {
+        private struct Damage {
+            let root = MacWorkflowTests.scratch()
+            let secrets = InMemorySecretStore()
+            var journal: URL { root.appendingPathComponent("mac-profile-transactions.json") }
+            var setAside: URL { root.appendingPathComponent("mac-profile-transactions.damaged.json") }
+            var store: ProfileStore { ProfileStore(container: root) }
+        }
+
+        @Test(arguments: ["", "{\"retiring\":[", "\0\0\0\0"])
+        func `a file that is no journal is set aside and the next save works`(_ damage: String) async throws {
+            let rig = Damage()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            let repository = MacProfileRepository(container: rig.root, store: rig.store, secrets: rig.secrets)
+            let saved = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            try Data(damage.utf8).write(to: rig.journal)
+            var reports = 0
+            repository.journalSetAside = { reports += 1 }
+            try await repository.reconcile()
+            let again = try EditorFixtures.parsed()
+            var edit = again.profile.importedCopy(id: saved.id, macOptions: saved.macOptions)
+            edit.name = "Edited"
+            let edited = try await repository.save(edit, secrets: again.secrets, previous: saved)
+            #expect(try await rig.store.load(saved.id) == edited)
+            #expect(reports == 1, "said once, not at every later step")
+            #expect(try Data(contentsOf: rig.setAside) == Data(damage.utf8))
+        }
+
+        @Test func `one entry that cannot be read keeps the others, and no recorded deletion is carried out`() async throws {
+            let rig = Damage()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let parsed = try EditorFixtures.parsed()
+            let failing = MacProfileRepository(container: rig.root, store: rig.store, secrets: rig.secrets, removeProfile: { _, _ in
+                throw TunnelError.timedOut
+            })
+            let saved = try await failing.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            await #expect(throws: TunnelError.timedOut) { try await failing.delete(saved) }
+            let leftover = UUID()
+            var object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: rig.journal)) as? [String: Any])
+            object["unregistering"] = ["not an identifier", leftover.uuidString]
+            try JSONSerialization.data(withJSONObject: object).write(to: rig.journal)
+            var removed: [UUID] = []
+            let repository = MacProfileRepository(container: rig.root, store: rig.store, secrets: rig.secrets, removeProfile: { id, _ in
+                removed.append(id)
+            })
+            try await repository.reconcile()
+            #expect(removed == [leftover])
+            #expect(try await rig.store.load(saved.id) == saved)
+            guard case let .daemonStore(id) = saved.secrets.privateKey else { Issue.record("Expected stored key"); return }
+            #expect(try await rig.secrets.exists(SecretID(profileID: saved.id, kind: .privateKey, id: id)))
+            // The person deletes it again: now it goes.
+            try await repository.delete(saved)
+            #expect(try await rig.store.list().isEmpty)
+        }
+    }
 #endif

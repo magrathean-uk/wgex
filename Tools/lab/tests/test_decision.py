@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """The decision record (issue 23): every rule against sample inputs, passing and failing. Only files are read; nothing runs."""
 import contextlib
+import copy
 import importlib.util
 import io
 import json
@@ -24,6 +25,26 @@ def ledger(os_name="26", candidate=SHA, exit_code=0, omissions=(), final=None):
             "binaries": {"initial": digests, "final": final or digests}, "tests": [{"name": "unit", "executed": 40, "failed": 0}]}
 
 
+def inputs(version="1", override=""):
+    settings = {"CONFIGURATION": "Lab", "CODE_SIGN_IDENTITY": "lab", "EXPANDED_CODE_SIGN_IDENTITY": "-",
+                "CURRENT_PROJECT_VERSION": version, "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG WGEX_LAB_BUILD"}
+    return {"configuration": "Lab", "compilationConditions": D.VERDICTS.CONDITIONS, "bundleVersionOverride": override,
+            "targets": {target: dict(settings) for target in D.VERDICTS.BUILD_TARGETS}}
+
+
+def live_verdict(row, os_name="26", commit=SHA):
+    """The verdict.json of an accepted live row, as verdict-run.py writes it."""
+    hashes = {name: digit * 40 for name, digit in zip(D.VERDICTS.BINARIES, "bcd")}
+    record = {"row": row, "expectationsMet": True, "liveAcceptance": True, "rowCompleted": True, "sourceCommit": commit,
+              "buildConfiguration": "Lab", "buildInputs": inputs(), "artefacts": hashes, "installed": dict(hashes),
+              "guestOS": {"productVersion": os_name + ".1", "buildVersion": "25B12"}}
+    if row == D.VERDICTS.UPDATE_ROW:
+        updated = {name: digit * 40 for name, digit in zip(D.VERDICTS.BINARIES, "123")}
+        record["update"] = {"buildConfiguration": "Lab", "sourceCommit": commit, "buildInputs": inputs("2", "2"),
+                            "artefacts": updated, "installed": dict(updated), "bundleVersion": "2"}
+    return record
+
+
 def scope(os_name="26", commit=SHA, **status):
     rows = {row: {"status": "passed"} for row in ROWS}
     for row, value in status.items():
@@ -38,14 +59,24 @@ def device(family, sha=SHA, results=None, tree_clean=True):
 
 
 class Run:
-    """Writes the inputs to files and runs main(), returning (exit status, parsed json, text)."""
+    """Writes the inputs to files and runs main(), returning (exit status, parsed json, text). A passed row that names no
+    evidence of its own gets the verdict of an accepted run; `verdicts` replaces what is written for a row."""
 
-    def __init__(self, test, ledgers=None, scopes=None, devices=None, waivers=None, linux=("passed", SHA, None), review=(), commit=SHA, mac_os="26,27"):
+    def __init__(self, test, ledgers=None, scopes=None, devices=None, waivers=None, linux=("passed", SHA, None), review=(), commit=SHA, mac_os="26,27",
+                 verdicts=None):
         self.dir = tempfile.TemporaryDirectory()
         test.addCleanup(self.dir.cleanup)
+        scopes = copy.deepcopy(scopes if scopes is not None else {"26": scope()})
+        for os_name, data in scopes.items():
+            for row, entry in data["rows"].items():
+                if entry.get("status") == "passed" and "evidence" not in entry:
+                    entry["evidence"] = f"rows-{os_name}/{row}/verdict.json"
+                    path = Path(self.dir.name, entry["evidence"])
+                    path.parent.mkdir(parents=True)
+                    path.write_text(json.dumps((verdicts or {}).get(row, live_verdict(row, os_name))))
         argv = ["record", "--commit", commit, "--mac-os", mac_os]
         for name, data, flag in [(n, d, "--mac-ledger") for n, d in (ledgers if ledgers is not None else {"26": ledger("26"), "27": ledger("27")}).items()] + \
-                                [(n, d, "--scope") for n, d in (scopes if scopes is not None else {"26": scope()}).items()] + \
+                                [(n, d, "--scope") for n, d in scopes.items()] + \
                                 [(n, d, "--device") for n, d in (devices if devices is not None else {"iphone": device("iphone"), "ipad": device("ipad")}).items()]:
             path = Path(self.dir.name, f"{flag[2:]}-{name}.json")
             path.write_text(json.dumps(data))
@@ -106,6 +137,18 @@ class Verdicts(unittest.TestCase):
             status, verdicts, _ = self.verdicts(ledgers={"26": bad, "27": ledger("27")})
             self.assertEqual((status, verdicts["mac"]), (0, "withheld"), bad["steps"])
 
+    def test_a_passed_row_without_evidence_withholds_and_is_not_counted_as_passed(self):
+        for entry in ({"status": "passed", "evidence": ""}, {"status": "passed", "evidence": None}):
+            status, verdicts, data = self.verdicts(scopes={"26": scope(RT_22=entry)})
+            self.assertEqual((status, verdicts["mac"]), (0, "withheld"))
+            self.assertIn("row RT-22 is marked passed without evidence", " ".join(data["verdicts"]["mac"]["withheld"]))
+            self.assertEqual(data["verdicts"]["mac"]["counts"]["passed"], len(ROWS) - 1)
+
+    def test_a_ledger_without_executed_tests_withholds(self):
+        status, verdicts, data = self.verdicts(ledgers={"26": dict(ledger("26"), tests=[]), "27": ledger("27")})
+        self.assertEqual((status, verdicts["mac"]), (0, "withheld"))
+        self.assertIn("macOS 26 ledger lists no executed tests", data["verdicts"]["mac"]["withheld"])
+
     def test_no_linux_status_withholds_experimental_only(self):
         status, verdicts, _ = self.verdicts(linux=None)
         self.assertEqual(verdicts, {"mac": "pass", "mobile": "pass", "experimental": "withheld"})
@@ -135,6 +178,24 @@ class Faults(unittest.TestCase):
     def test_a_scope_file_for_another_commit_is_a_fault(self):
         verdicts, _ = self.fault(scopes={"26": scope(commit=OTHER)})
         self.assertEqual(verdicts["mac"]["verdict"], "invalid")
+
+    def test_evidence_that_does_not_show_the_pass_is_a_fault(self):
+        good = live_verdict("RT-22")
+        for bad, why in ((dict(good, row="RT-21"), "row differs"), (dict(good, liveAcceptance=False), "liveAcceptance must be true"),
+                         (dict(good, rowCompleted=False), "rowCompleted must be true"), (dict(good, sourceCommit=OTHER), "is of commit bbbbbbbbbbbb"),
+                         (live_verdict("RT-22", "27"), "productVersion"), (dict(good, installed={}), "installed"), ([], "not a JSON object")):
+            with self.subTest(why=why):
+                verdicts, _ = self.fault(verdicts={"RT-22": bad})
+                self.assertEqual(verdicts["mac"]["verdict"], "invalid")
+                self.assertEqual(verdicts["mac"]["counts"]["passed"], len(ROWS) - 1)
+                self.assertIn("row RT-22 is marked passed, but", verdicts["mac"]["problems"][0])
+                self.assertIn(why, verdicts["mac"]["problems"][0])
+        verdicts, _ = self.fault(scopes={"26": scope(RT_22={"status": "passed", "evidence": "missing/verdict.json"})})
+        self.assertIn("cannot read its verdict", verdicts["mac"]["problems"][0])
+
+    def test_a_ledger_of_an_unknown_evidence_class_is_a_fault(self):
+        verdicts, _ = self.fault(ledgers={"26": dict(ledger("26"), evidenceClass="typed"), "27": ledger("27")})
+        self.assertIn("evidence class 'typed'", verdicts["mac"]["problems"][0])
 
     def test_a_row_without_a_status_is_a_fault_and_never_a_pass(self):
         verdicts, _ = self.fault(scopes={"26": scope(RT_22={"status": None})})
@@ -167,8 +228,9 @@ class Faults(unittest.TestCase):
         self.assertEqual((status, data["verdicts"]["mobile"]["verdict"]), (0, "pass"))
         verdicts, _ = self.fault(devices={"iphone": device("iphone", sha="b" * 40), "ipad": device("ipad")})
         self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
-        verdicts, _ = self.fault(devices={"iphone": device("iphone", tree_clean=False), "ipad": device("ipad")})
-        self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
+        for tree_clean in (False, None):
+            verdicts, _ = self.fault(devices={"iphone": device("iphone", tree_clean=tree_clean), "ipad": device("ipad")})
+            self.assertEqual(verdicts["mobile"]["verdict"], "invalid", tree_clean)
 
     def test_an_open_device_step_has_no_status_and_is_a_fault(self):
         verdicts, _ = self.fault(devices={"iphone": device("iphone", results={"B1": None}), "ipad": device("ipad")})

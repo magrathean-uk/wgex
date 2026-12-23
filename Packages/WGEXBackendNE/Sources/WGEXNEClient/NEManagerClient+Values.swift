@@ -19,9 +19,30 @@ extension NEManagerClient {
         case .reasserting: .reasserting(generation, reason: .pathChanged)
         case .disconnecting: .stopping(generation, reason: .userRequested)
         }
-        // Device protection proofs are required before claiming blocked or protected.
-        result.protection = status == .disconnected ? .unprotected : .unknown
+        // The system reports a packet tunnel connected only after the provider has said that its start succeeded, which it does
+        // once its settings are applied and its engine is up: that is what "protected" means here (docs/protection-semantics.md).
+        // Nothing is claimed while a session comes up, and a kill switch that blocks is never claimed.
+        result.protection = switch status {
+        case .connected: .protected
+        case .disconnected, .disconnecting: .unprotected
+        case .invalid, .connecting, .reasserting: .unknown
+        }
+        // Health is not measured here. `.healthy` without a handshake or rates reads "Connected" and no more, where `.idle`
+        // would say that no traffic flows.
+        if status == .connected {
+            result.health.level = .healthy
+        }
         return result
+    }
+
+    /// What the Log page's Events view keeps of a status change. The system does not say why it reasserts.
+    package static func eventKind(_ status: VPNStatus) -> TunnelEvent.Kind {
+        switch status {
+        case .connected: .protectionChanged(.protected)
+        case .disconnected: .protectionChanged(.unprotected)
+        case .invalid: .failed(.backendUnavailable)
+        case .connecting, .reasserting, .disconnecting: .phaseChanged
+        }
     }
 
     package static func isRunning(_ status: VPNStatus) -> Bool {
@@ -53,9 +74,9 @@ extension NEManagerClient {
         (error as? TunnelError) ?? (error is CancellationError ? .cancelled : .backendUnavailable)
     }
 
-    /// Digest of the profile fields the provider reads when it starts or reloads. Name, on-demand rules, Mac options,
-    /// retained import text and timestamps are left out: none of them reaches a running tunnel. Secrets appear only as
-    /// Keychain references, and unordered maps are sorted so the digest is stable across launches.
+    /// Digest of the profile fields the provider reads when it starts or reloads, its exclusions included. Name, on-demand
+    /// rules, Mac options, retained import text and timestamps are left out: none of them reaches a running tunnel. Secrets
+    /// appear only as Keychain references, and unordered maps are sorted so the digest is stable across launches.
     package static func profileRevision(_ profile: TunnelProfile) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -71,10 +92,21 @@ extension NEManagerClient {
             privateKey: profile.secrets.privateKey, presharedKeys: sorted(profile.secrets.presharedKeys),
             carrierCredentials: sorted(profile.secrets.carrierCredentials), transport: profile.transport,
             protection: profile.protection,
+            // Left out while empty, so a tunnel without exclusions keeps the digest it was saved with.
+            exclusions: profile.exclusions.isEmpty ? nil : profile.exclusions,
         )
         let data = (try? encoder.encode(applied)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+/// What `followOnDemandRules` did with a tunnel's saved rules.
+public enum OnDemandOutcome: Sendable, Equatable {
+    /// The manager follows its saved rules now: armed when it has any, disarmed otherwise.
+    case followed
+    /// The rules are saved, but another WGEX tunnel is up or armed. iOS enables one VPN configuration at a time, so enabling
+    /// this one would switch the other off: it is enabled when this tunnel is next started.
+    case waitsForStart
 }
 
 /// What `stopTunnel` reports beside the stop itself.
@@ -102,4 +134,5 @@ private struct AppliedProfile: Encodable {
     let carrierCredentials: [[Data]]
     let transport: TransportPolicy
     let protection: ProtectionPolicy
+    let exclusions: TunnelExclusions?
 }

@@ -15,6 +15,9 @@
         /// removed the trial's own blocks; the caller shows the per-step outcomes and the instruction to switch the other
         /// WireGuard app back on.
         case failed(SelfTestResult)
+        /// The daemon armed no trial (Lockdown is on, or a tunnel starts before login), so nothing was tested; the tunnel was
+        /// started the ordinary way.
+        case notArmed
         /// The flow did not complete (no daemon, a refusal, a dropped connection, a trial that changed). Nothing is known
         /// about the tunnel's state from this beyond that the daemon ended or will end its trial at its deadline, so the caller
         /// reads the status as it does after any failed request.
@@ -30,38 +33,41 @@
         private let prepare: @Sendable () async -> Void
         private let trial: @Sendable (UUID) async -> MacSelfTestOutcome
         private let finish: @Sendable () async -> Void
-        private let end: @Sendable () async -> Void
+        private let end: @Sendable (UUID) async -> Void
 
-        /// `end` ends what the test has going, bound to this test: the armed trial by its id (the daemon rolls it back and
-        /// disconnects), or the tunnel itself once no trial is armed any more. It never touches another app's VPN.
+        /// `end` ends what the test of that tunnel has going: the armed trial by its id (the daemon rolls it back and
+        /// disconnects), or the tunnel itself when no trial of it is armed. It never touches another app's VPN.
         public init(
             prepare: @escaping @Sendable () async -> Void,
             trial: @escaping @Sendable (UUID) async -> MacSelfTestOutcome,
             finish: @escaping @Sendable () async -> Void,
-            end: @escaping @Sendable () async -> Void = {},
+            end: @escaping @Sendable (UUID) async -> Void = { _ in },
         ) {
             self.prepare = prepare; self.trial = trial; self.finish = finish; self.end = end
         }
 
         /// Cancel Test cancels the task this runs in (the flow's `cancelFirstConnectTest`), so the answer is per run and nothing
-        /// is left over for the next one.
+        /// is left over for the next one. The clean-up runs in a task of its own: a request from a cancelled task is dropped before
+        /// it reaches the daemon.
         public func run(profileID: UUID) async -> FirstConnectSelfTestOutcome {
             await prepare()
             // Cancel Test during the stop of the earlier connection: the trial is never started.
-            if Task.isCancelled { await finish(); return .cancelled }
+            if Task.isCancelled {
+                await Task { await finish() }.value
+                return .cancelled
+            }
             let outcome = await trial(profileID)
             // Cancel Test during the trial ended it, or came too late to find it: either way the tunnel must not stay up.
             if Task.isCancelled {
-                await end()
-                await finish()
+                await Task { await end(profileID); await finish() }.value
                 return .cancelled
             }
             await finish()
             return Self.outcome(outcome)
         }
 
-        public func cancel(profileID _: UUID) async {
-            await end()
+        public func cancel(profileID: UUID) async {
+            await end(profileID)
         }
 
         /// What the flow is told. Only a pass keeps the tunnel; a failed step the daemon rolled back is `.failed`; anything
@@ -70,6 +76,7 @@
         internal static func outcome(_ outcome: MacSelfTestOutcome) -> FirstConnectSelfTestOutcome {
             switch outcome {
             case .passed: .passed
+            case .notArmed: .notRun
             case let .failed(result):
                 result.disconnected ? .failed(reason: reason(result)) : .interrupted(reason: reason(result))
             // The service refused the start itself (the trial was rolled back by the daemon): another VPN's routes are in the way.

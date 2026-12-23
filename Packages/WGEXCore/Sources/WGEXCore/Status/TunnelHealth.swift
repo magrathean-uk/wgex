@@ -18,6 +18,10 @@ public struct TunnelHealth: Codable, Sendable, Hashable {
         case offline
     }
 
+    /// The `degraded` reason of a Mac tunnel that is set up and has asked its server for a first handshake, with no answer
+    /// yet (`TunnelStatus.awaitsFirstHandshake`).
+    public static let awaitingFirstHandshake = "awaitingFirstHandshake"
+
     /// Health of an idle tunnel with no samples.
     public static let idle = TunnelHealth(level: .idle, lastHandshake: nil, rxRate: 0, txRate: 0)
 

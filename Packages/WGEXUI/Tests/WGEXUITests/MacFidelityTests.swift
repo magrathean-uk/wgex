@@ -55,10 +55,7 @@ private struct MacFidelityTests {
         #expect(ProtectionAction.endCaptiveWindow.title == "End Captive Window")
         #expect(ProtectionAction.checkAgain.title == "Check Again")
         #expect(ProtectionAction.reconnect.title == "Reconnect")
-        #expect(MacStrings.profiles == "Tunnels")
         #expect(UserStrings.events == "Events")
-        #expect(UserStrings.editProfile == "Edit Profile")
-        #expect(UserStrings.connectionAtStartup == "Connection at startup")
     }
 
     @Test func `no report is stale unknown evidence and received reports retain their own provenance`() {
@@ -84,7 +81,7 @@ private struct MacFidelityTests {
 
     @MainActor @Test func `direct transport labels are neutral and relay labels are secondary blue`() {
         let presentation = ProtectionPresentation.inactive(activeTunnel: "Home")
-        let direct = ConnectionOrb(presentation: presentation, transportName: "Direct WireGuard") { _ in }
+        let direct = ConnectionOrb(presentation: presentation, transportName: MacStrings.directWireGuard) { _ in }
         let relay = ConnectionOrb(presentation: presentation, transportName: "Relay") { _ in }
         #expect(direct.chips.first?.colour == .unknown)
         #expect(relay.chips.first?.colour == .transport)

@@ -4,12 +4,15 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// Pure command result; the executable alone writes stdout and exits.
+/// Pure command result; the executable alone writes it and exits.
 public struct CLIResult: Sendable, Equatable {
     public let exitCode: Int32
     public let output: String
-    public init(exitCode: Int32, output: String) {
-        self.exitCode = exitCode; self.output = output
+    /// The output is the text of an error instead of the command's result, so it belongs on standard error: a redirected
+    /// export must not hold it. A report that ends badly (status, doctor, an import review) and all JSON stay on standard output.
+    public let isError: Bool
+    public init(exitCode: Int32, output: String, isError: Bool = false) {
+        self.exitCode = exitCode; self.output = output; self.isError = isError
     }
 }
 
@@ -159,13 +162,13 @@ public struct WGEXCLICore: Sendable {
             ["result": "stopAccepted", "statusAvailable": false],
             json: json,
             text: "stop accepted (status unavailable)\n",
-            code: 12,
+            code: 12, report: true,
         )
     }
 
     private func renderStatus(
         _ telemetry: StatusTelemetry, json: Bool, stopped: Bool = false, errorName: String? = nil, code: Int32 = 0,
-        includeCutoverRecovery: Bool = false,
+        showsTrial: Bool = false,
     ) -> CLIResult {
         let status = telemetry.status
         var fields = Self.statusFields(telemetry)
@@ -180,7 +183,7 @@ public struct WGEXCLICore: Sendable {
             ""
         }
         var text = Self.statusText(status, prefix: prefix, uninstall: telemetry.uninstall)
-        if status.cutover != nil || includeCutoverRecovery {
+        if status.cutover != nil || showsTrial {
             let cutover = Self.cutoverFields(status.cutover)
             text += "cutover: \(cutover["state"] as? String ?? "none")"
             if let deadline = cutover["deadline"] as? String {
@@ -191,17 +194,21 @@ public struct WGEXCLICore: Sendable {
             }
             text += "\n"
         }
-        if includeCutoverRecovery {
-            text += cutoverRecovery
+        if showsTrial, case .armed = status.cutover {
+            text += "Keep it with wgex cutover confirm, or go back with wgex cutover abort.\n"
         }
         return render(
             fields, json: json, text: text,
-            code: teardownIncomplete ? 18 : code,
+            code: teardownIncomplete ? 18 : code, report: true,
         )
     }
 
     private static func statusText(_ status: TunnelStatus, prefix: String, uninstall: UninstallProgress?) -> String {
         var text = "\(prefix)\(phase(status.phase)) (\(protection(status.protection)))\n" + assessmentText(status)
+        // The first line is what this Mac verified about itself; that a server answers is a claim of its own.
+        if status.awaitsFirstHandshake {
+            text += "server: no answer yet\n"
+        }
         if let note = protectionNote(status.protectionNote) {
             text += "protectionNote: " + note + "\n"
         }
@@ -216,49 +223,16 @@ public struct WGEXCLICore: Sendable {
         return text + (uninstall.map(uninstallText) ?? "")
     }
 
-    private func doctor(json: Bool) async -> CLIResult {
-        let serviceState: String
-        if plistExists() {
-            var state = service.state.makeAsyncIterator()
-            serviceState = await (state.next() ?? .notFound).rawValue
-        } else {
-            serviceState = "unavailable (query from the app; the CLI runs outside the app bundle)"
-        }
-        let reachable = await (try? client.connect()) != nil
-        let secureInstall: String = if reachable, let report = try? await client.secureInstallStatus() {
-            switch report.state {
-            case .verified: "verified"
-            case .inProgress: "inProgress"
-            case let .needsAttention(reason): "needsAttention(\(reason.rawValue))"
-            }
-        } else {
-            reachable ? "unavailable" : "unknown"
-        }
-        var fields: [String: Any] = [
-            "app": identifiers.app, "cli": identifiers.cli, "daemon": identifiers.daemonService,
-            "daemonReachable": reachable, "serviceState": serviceState,
-            "secureInstall": secureInstall,
-        ]
-        fields["error"] = reachable ? nil : "daemonUnavailable"
-        let text = (reachable ? "" : "daemonUnavailable\n") + "app: \(identifiers.app)\ncli: \(identifiers.cli)\ndaemon: \(identifiers.daemonService)\n"
-            + "daemonReachable: \(reachable)\nserviceState: \(serviceState)\nsecureInstall: \(secureInstall)\n"
-        return render(fields, json: json, text: text, code: reachable ? 0 : 1)
-    }
-
     private func failure(_ error: any Error, json: Bool, includeCutoverRecovery: Bool = false) async -> CLIResult {
         let category = CLIErrorCategory.resolve(error)
-        var fields: [String: Any] = ["error": category.name]
-        var text = category.name
+        var fields: [String: Any] = [:]
+        var text = Self.explain(error, as: category.name, in: &fields)
         if category.name == "underlayResolverNoAnswer" {
             let message = "No answer from the underlay resolver; check the network connection and retry."
             fields["message"] = message; text += ": " + message
         }
-        if category.name == Self.anotherVPNName { Self.sayAnotherVPN(&fields, &text) }
-        if category.name == "protocol", let message = Self.protocolMessage(error) {
-            fields["message"] = message; fields["nextStep"] = Self.versionMismatchNextStep
-            text += ": " + message + " " + Self.versionMismatchNextStep
-        }
-        if (error as? DaemonError) == .recovering, case let .status(status) = try? await client.request(.status) {
+        if (error as? DaemonError) == .recovering, case let .status(reported) = try? await client.request(.status) {
+            let status = reported.claimable(at: client.clock.now())
             fields["protection"] = Self.protection(status.protection)
             text += ": protection=" + Self.protection(status.protection)
         }
@@ -279,8 +253,8 @@ public struct WGEXCLICore: Sendable {
             text += ": " + instruction
         }
         if includeCutoverRecovery, [1, 12].contains(category.code) {
-            fields["recovery"] = cutoverRecovery
-            text += "\n" + cutoverRecovery
+            fields["recovery"] = trialRecovery
+            text += "\n" + trialRecovery
         }
         return render(fields, json: json, text: text + "\n", code: category.code)
     }
@@ -290,17 +264,13 @@ public struct WGEXCLICore: Sendable {
     internal static let versionMismatchMessage = "The background service is from a different version of WGEX."
     internal static let versionMismatchNextStep = "Open the WGEX app to finish the update."
 
+    /// A service that refuses to serve because a newer build has run on this Mac.
+    private static let downgradeMessage = "A newer version of WGEX has already run on this Mac."
+    private static let downgradeNextStep = "Install that version or a newer one."
+
     /// An answer that could not be read is usually the same thing, but not only that, so it is not stated as a fact.
     private static let unreadableAnswerMessage =
         "The background service gave an answer this tool could not read. If WGEX was updated recently, the service may be older."
-
-    private static func protocolMessage(_ error: any Error) -> String? {
-        switch error as? DaemonError {
-        case .unsupportedProtocolVersion: versionMismatchMessage
-        case .malformedMessage: unreadableAnswerMessage
-        default: nil
-        }
-    }
 
     internal static func protection(_ protection: ProtectionState) -> String {
         switch protection {
@@ -317,16 +287,84 @@ public struct WGEXCLICore: Sendable {
 /// Fixed CLI categories; never formats arbitrary server or system descriptions.
 private enum CLIErrorCategory {
     static func resolve(_ error: any Error) -> (name: String, code: Int32) {
-        let row: DaemonFailurePresentation? = if let daemon = error as? DaemonError {
+        let row: DaemonFailurePresentation? = if let daemon = error as? DaemonError ?? (error as? DaemonClientError)?.wireError {
             daemon.presentation
         } else if let tunnel = error as? TunnelError {
             DaemonError.tunnel(tunnel).presentation
         } else if let failure = error as? DaemonFailure {
             DaemonFailure.catalog[failure.kind]
+        } else if error as? DaemonClientError == .appTooOld {
+            DaemonError.appTooOld.presentation
         } else {
             nil
         }
         return (row?.cliName ?? "system", row?.cliExitCode ?? 16)
+    }
+}
+
+extension WGEXCLICore {
+    private func doctor(json: Bool) async -> CLIResult {
+        let serviceState = await measuredServiceState()
+        var hello: HelloReply?
+        var refusal: any Error?
+        do { hello = try await client.connect() } catch { refusal = error }
+        let secureInstall = await hello == nil ? "unknown" : measuredSecureInstall()
+        let build = await client.clientBuild
+        var fields: [String: Any] = [
+            "app": identifiers.app, "cli": identifiers.cli, "daemon": identifiers.daemonService,
+            "version": client.clientVersion, "build": build,
+            "daemonVersion": hello?.daemonVersion ?? NSNull() as Any, "daemonBuild": hello?.daemonBuild ?? NSNull() as Any,
+            "serviceState": serviceState, "secureInstall": secureInstall,
+        ]
+        var text = "", code: Int32 = 0, reachable = true
+        if let refusal {
+            let category = CLIErrorCategory.resolve(refusal)
+            text = Self.explain(refusal, as: category.name, in: &fields) + "\n"
+            code = category.code
+            // A service of another version did answer: it runs, and only an update is missing.
+            reachable = !["daemonUnavailable", "system"].contains(category.name)
+        }
+        fields["daemonReachable"] = reachable
+        let serviceVersion = hello.map { "\(CLIText.plain($0.daemonVersion)) (build \($0.daemonBuild))" } ?? "unknown"
+        text += "app: \(identifiers.app)\ncli: \(identifiers.cli)\ndaemon: \(identifiers.daemonService)\n"
+            + "version: \(client.clientVersion) (build \(build))\nserviceVersion: \(serviceVersion)\n"
+            + "daemonReachable: \(reachable)\nserviceState: \(serviceState)\nsecureInstall: \(secureInstall)\n"
+        return render(fields, json: json, text: text, code: code, report: true)
+    }
+
+    private func measuredServiceState() async -> String {
+        guard plistExists() else { return "unavailable (query from the app; the CLI runs outside the app bundle)" }
+        var state = service.state.makeAsyncIterator()
+        return await (state.next() ?? .notFound).rawValue
+    }
+
+    private func measuredSecureInstall() async -> String {
+        guard let report = try? await client.secureInstallStatus() else { return "unavailable" }
+        return switch report.state {
+        case .verified: "verified"
+        case .inProgress: "inProgress"
+        case let .needsAttention(reason): "needsAttention(\(reason.rawValue))"
+        }
+    }
+
+    /// The fixed message and next step of a category that has them.
+    private static func explanation(_ error: any Error, _ name: String) -> (message: String, nextStep: String)? {
+        if name == anotherVPNName { return (anotherVPNMessage, anotherVPNNextStep) }
+        if name == "appTooOld" { return (toolTooOldMessage, toolTooOldNextStep) }
+        return switch error as? DaemonError ?? (error as? DaemonClientError)?.wireError {
+        case .unsupportedProtocolVersion: (versionMismatchMessage, versionMismatchNextStep)
+        case .malformedMessage: (unreadableAnswerMessage, versionMismatchNextStep)
+        case .downgradeDetected: (downgradeMessage, downgradeNextStep)
+        default: nil
+        }
+    }
+
+    /// Puts the error's name, and its message and next step where it has them, in the JSON fields; returns its text line.
+    private static func explain(_ error: any Error, as name: String, in fields: inout [String: Any]) -> String {
+        fields["error"] = name
+        guard let known = explanation(error, name) else { return name }
+        fields["message"] = known.message; fields["nextStep"] = known.nextStep
+        return name + ": " + known.message + " " + known.nextStep
     }
 }
 
@@ -364,7 +402,7 @@ extension WGEXCLICore {
         case "status" where args.count == 2: break
         default: return usage(json: json)
         }
-        return try await renderStatus(observe(), json: json, includeCutoverRecovery: !json)
+        return try await renderStatus(observe(), json: json, showsTrial: true)
     }
 
     /// Attempts a status read may take while startup restores the policy: the daemon holds each one up to 3 s, then answers
@@ -460,33 +498,6 @@ extension WGEXCLICore {
         case nil: ["state": "none"]
         }
     }
-
-    private var cutoverRecovery: String {
-        let cli = "/Applications/WGEX.app/Contents/Helpers/wgex"
-        return """
-        Confirm: \(cli) cutover confirm
-        Recover: \(cli) cutover abort
-        If the daemon is unreachable, use the saved M1-12 RUNBOOK. Boot out first; clean shutdown may replace the token:
-        sudo /bin/launchctl bootout system/\(identifiers.daemonService)
-        journal='/Library/Application Support/WGEX/journal.json'
-        profile=$(sudo /usr/bin/plutil -extract cutover.profileID raw -o - "$journal")
-        recorded_boot=$(sudo /usr/bin/plutil -extract pfBootSession raw -o - "$journal")
-        recorded_pid=$(sudo /usr/bin/plutil -extract pfTokenPID raw -o - "$journal")
-        token=$(sudo /usr/bin/plutil -extract pfToken raw -o - "$journal")
-        sudo /sbin/pfctl -a com.apple/wgex -F all
-        # Only release a token matching the journal boot UUID, PID and current References row:
-        sudo /sbin/pfctl -X "$token"
-        # Only delete routes whose interface and RTF_PROTO2 ownership match the journal:
-        wgex_utun='<journalled-utun-name>'
-        sudo /sbin/route -n delete -net 0.0.0.0/1 -interface "$wgex_utun"
-        sudo /sbin/route -n delete -net 128.0.0.0/1 -interface "$wgex_utun"
-        # Only if these IPv6 routes are journalled and still owned by that interface:
-        sudo /sbin/route -n delete -inet6 -net ::/1 -interface "$wgex_utun"
-        sudo /sbin/route -n delete -inet6 -net 8000::/1 -interface "$wgex_utun"
-        printf 'remove State:/Network/Service/%s/DNS\\nquit\\n' "$profile" | sudo /usr/sbin/scutil
-
-        """
-    }
 }
 
 public extension DaemonClient {
@@ -505,9 +516,11 @@ public extension DaemonClient {
         return generation
     }
 
-    /// Confirms the current trial; only its owner at the console may commit it.
-    func confirmCutover() async throws {
-        guard case .ok = try await request(.confirmCutover) else { throw DaemonError.malformedMessage }
+    /// Confirms the current trial; only its owner at the console may commit it. With `trial`, only that one: the daemon
+    /// refuses with `cutoverTrialChanged` when another is armed instead.
+    func confirmCutover(only trial: UUID? = nil) async throws {
+        try await ready()
+        guard case .ok = try await exchange(.confirmCutover, onlyCutoverTrial: trial) else { throw DaemonError.malformedMessage }
     }
 
     /// Requests best-effort local rollback, including during daemon recovery.
@@ -537,9 +550,7 @@ extension WGEXCLICore {
             return uninstallFailure(name: "unauthorised", code: 4, json: json, text: "unauthorised: admin approval was not given\n")
         }
         do {
-            guard await (try? client.connect()) != nil else {
-                return uninstallFailure(name: "daemonUnavailable", code: 1, json: json, text: "daemonUnavailable: open WGEX to connect\n")
-            }
+            do { try await client.connect() } catch { return uninstallNotSent(error, json: json) }
             try await client.uninstall(purgeState: purge, authorization: held.externalForm)
         } catch let DaemonError.uninstallFailed(step) {
             return uninstallFailure(
@@ -563,6 +574,17 @@ extension WGEXCLICore {
             ["result": "uninstalled", "purge": purge, "next": Self.uninstallNext], json: json,
             text: "uninstalled\n" + Self.uninstallNext + "\n",
         )
+    }
+
+    /// Nothing was sent: the service did not answer, or it did and this tool cannot use it (another version).
+    private func uninstallNotSent(_ error: any Error, json: Bool) -> CLIResult {
+        let category = CLIErrorCategory.resolve(error)
+        guard category.name != "daemonUnavailable" else {
+            return uninstallFailure(name: category.name, code: category.code, json: json, text: "daemonUnavailable: open WGEX to connect\n")
+        }
+        var fields: [String: Any] = [:]
+        let text = Self.explain(error, as: category.name, in: &fields)
+        return render(fields, json: json, text: text + "\n", code: category.code)
     }
 
     private func uninstallFailure(

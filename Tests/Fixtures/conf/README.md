@@ -50,6 +50,7 @@ Odd but valid files, and files that stay refused (`ImportOddFilesTests`):
 | `no-peer.conf` | no `[Peer]` section | as above, with "Needs a server before it can connect" |
 | `empty-allowedips.conf` | `AllowedIPs =` with an empty value, the only server | parsed; unfinished like `no-address.conf`: no peer has a range, so it cannot run (a tunnel to finish on the Mac, refused where it must be complete) |
 | `peer-routes-nothing.conf` | two servers, the second with `AllowedIPs =` | complete (the first routes); the review warns "This peer routes nothing." and nothing else |
+| `stock-client-accepts.conf` | `ListenPort = 0`, an empty `DNS =`, trailing commas, underscores in a search domain and a host name, `[Peer]` before `[Interface]` | accepted without an error, as the stock client does; port 0 is no fixed port |
 | `no-private-key.conf` | `[Interface]` without `PrivateKey` | refused (`invalidKey`) |
 | `not-a-config.conf` | plain text | refused (`unknownKey`) |
 | `mtu-below-1280.conf` | `MTU = 1000` | refused (`invalidMTU`): wg-quick passes any number to the system, but WGEX's tunnels need 1280 to 1500 |

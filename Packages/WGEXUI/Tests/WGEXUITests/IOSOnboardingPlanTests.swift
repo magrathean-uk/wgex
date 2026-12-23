@@ -45,10 +45,9 @@ private struct IOSOnboardingPlanTests {
     // MARK: Explanation before the first request (#36)
 
     @Test func `Setup explains before any step that can install`() {
-        #expect(IOSOnboardingStep.explainsBeforeInstall)
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
-        #expect(IOSOnboardingStep.forceAllTraffic.next == nil)
+        #expect(IOSOnboardingStep.connect.next == nil)
         #expect(IOSOnboardingStep.allCases.filter(\.showsMark) == [.welcome])
     }
 
@@ -77,6 +76,17 @@ private struct IOSOnboardingPlanTests {
         #expect(!offer(editor: true))
     }
 
+    @Test func `During setup a queued review is offered on the import step alone`() {
+        for step in IOSOnboardingStep.allCases {
+            #expect(IOSPendingReviewPlan.shouldOfferInSetup(
+                hasReview: true, step: step, addSheetOpen: false, editorOpen: false,
+            ) == (step == .bringTunnels))
+        }
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: false, step: .bringTunnels, addSheetOpen: false, editorOpen: false))
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: true, step: .bringTunnels, addSheetOpen: true, editorOpen: false))
+        #expect(!IOSPendingReviewPlan.shouldOfferInSetup(hasReview: true, step: .bringTunnels, addSheetOpen: false, editorOpen: true))
+    }
+
     // MARK: Scan states (#40)
 
     @Test func `Waiting, denial, no camera and an unreadable code explain themselves differently`() {
@@ -88,6 +98,19 @@ private struct IOSOnboardingPlanTests {
         #expect(IOSScanState.scanning.explanation == nil && !IOSScanState.scanning.isPreparing)
         #expect(IOSScanState.failed(.cameraDenied).offersSettings && !IOSScanState.failed(.unreadable).offersSettings)
         #expect(IOSScanState.failed(.unreadable).offersRetry && !IOSScanState.failed(.cameraDenied).offersRetry)
+    }
+
+    @Test func `A withheld camera pauses the scan and the scan goes on by itself`() {
+        let paused = IOSScanState.scanning.applying(.interrupted)
+        #expect(paused == .interrupted && paused.explanation?.title == PlatformStrings.scanInterruptedTitle)
+        // The camera view stays, or nothing would notice that the camera is back.
+        #expect(paused.keepsCamera && !IOSScanState.failed(.unreadable).keepsCamera)
+        #expect(!paused.offersRetry && !paused.offersSettings)
+        // A start reported late does not end the interruption; its end does.
+        #expect(paused.applying(.running) == .interrupted)
+        #expect(paused.applying(.resumed) == .scanning)
+        #expect(IOSScanState.preparing.applying(.interrupted) == .interrupted)
+        #expect(IOSScanState.delivered.applying(.interrupted) == .delivered)
     }
 
     @Test func `One scan opens one review`() {

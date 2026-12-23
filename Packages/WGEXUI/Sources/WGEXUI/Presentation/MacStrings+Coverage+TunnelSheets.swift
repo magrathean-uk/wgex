@@ -11,10 +11,10 @@ public nonisolated extension MacStrings {
         serversShareAKey, keyUsedByAnotherTunnel,
         addAnAddressBeforeActivating, addAServerBeforeActivating, activationNeedsAddressAndServer, activationNeedsAllowedIPs,
         needsAnAddress, needsAServer,
-        typeATunnelName, incompleteTunnelOptions, newTunnelTitle, addServer, removeServer, editAsText, editAsForm,
+        typeATunnelName, incompleteTunnelOptions, newTunnelTitle, removeServer, editAsText, editAsForm,
         advanced, startUp, generateKeyPair, newKeyPairWarning, tunnelChangesWillBeLost, discardChangesAction, keepEditingAction,
         show, noPresharedKey, textIsNotAConfiguration, deleteCannotBeUndone, deleteAction, addAConfigurationMadeForThisMac,
-        orDropAConfFileHere, textChangesDiscarded, keyRowHelp, clipboardHoldsNoKey,
+        orDropAConfFileHere, textChangesDiscarded, keyRowHelp, hiddenKeyRowHelp, pasteKey, clipboardHoldsNoKey,
         showKeys, hideKeys, keysAreHiddenInTheText, textHooksNote,
     ]
 }

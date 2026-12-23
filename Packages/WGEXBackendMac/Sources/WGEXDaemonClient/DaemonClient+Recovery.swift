@@ -9,20 +9,33 @@ public extension DaemonClient {
     /// registration of it, and only on `connection` (see `verifiedConnection`). Nothing here reconnects and the install
     /// expects no revision, so neither a replacement daemon nor a registration installed meanwhile is ever written. True
     /// when it was installed; false when the daemon has it.
-    func installMissing(_ profile: TunnelProfile, onConnection connection: Int) async throws -> Bool {
+    ///
+    /// `replacing`: the app knows that the daemon has not taken the tunnel's last save, so an older registration is replaced as
+    /// a save would replace it. One that another client changed since this client last read it is a conflict, as in a save.
+    func installMissing(_ profile: TunnelProfile, onConnection connection: Int, replacing: Bool = false) async throws -> Bool {
         guard case let .profileRevision(current) = try await exchange(.profileRevision(profile.id), on: connection) else {
             throw DaemonError.malformedMessage
         }
-        guard current == nil else { return false }
-        // A cached revision of the registration the daemon lost would turn the next save into a conflict.
-        revisions[profile.id] = nil; conflictedProfiles.remove(profile.id)
+        if let current {
+            guard replacing else { return false }
+            guard !conflictedProfiles.contains(profile.id), revisions[profile.id] ?? current == current else {
+                conflictedProfiles.insert(profile.id)
+                throw DaemonError.tunnel(.revisionConflict)
+            }
+        } else {
+            // A cached revision of the registration the daemon lost would turn the next save into a conflict.
+            revisions[profile.id] = nil; conflictedProfiles.remove(profile.id)
+        }
         let document = daemonDocument(profile)
-        switch try await exchange(.installProfileCAS(document, expectedRevision: nil), on: connection) {
+        switch try await exchange(.installProfileCAS(document, expectedRevision: current), on: connection) {
         case let .profileRevision(revision?):
             revisions[profile.id] = revision
             daemonDocuments[profile.id] = document
             return true
-        case .profileRevisionConflict: return false // Installed meanwhile; it is left as it is.
+        case .profileRevisionConflict:
+            guard replacing else { return false } // Installed meanwhile; it is left as it is.
+            conflictedProfiles.insert(profile.id)
+            throw DaemonError.tunnel(.revisionConflict)
         default: throw DaemonError.malformedMessage
         }
     }

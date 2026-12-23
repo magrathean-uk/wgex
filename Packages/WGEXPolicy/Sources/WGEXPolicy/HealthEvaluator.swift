@@ -11,9 +11,10 @@ public protocol HealthClock: Sendable {
 /// Projection of EngineEvent, kept here to preserve the Core-only package dependency.
 /// The networking owner maps engine dates to its monotonic timeline and forwards these events.
 public enum HealthInput: Sendable, Hashable {
-    /// The engine has already observed one complete no-response window when it emits this event.
-    case txWithoutRx(since: Duration)
-    case handshakeCompleted(at: Date)
+    /// The engine has already observed one complete no-response window of `peer` when it emits this event.
+    case txWithoutRx(peer: PublicKey? = nil, since: Duration)
+    case handshakeCompleted(peer: PublicKey? = nil, at: Date)
+    /// Reception from any peer; it does not say which one.
     case rx
     /// Optional activity hint for accurate idle display; not a failure signal.
     case transmitted
@@ -23,7 +24,13 @@ public enum HealthPathState: Sendable { case satisfied, unsatisfied }
 public enum HealthCarrierState: Sendable { case connected, disconnected }
 
 public struct HealthEvaluation: Sendable, Hashable {
-    public enum Request: Sendable, Hashable { case forceHandshake }
+    public enum Request: Sendable, Hashable {
+        /// A new handshake with every peer; the failure named none.
+        case forceHandshake
+        /// A new handshake with this peer alone: it is silent, or its last handshake is too old to vouch for the tunnel.
+        case forceHandshakeWith(PublicKey)
+    }
+
     public let level: TunnelHealth.Level
     public let lastHandshake: Date?
     /// Monotonic start supplied by the engine for the current failure episode.
@@ -36,15 +43,29 @@ public struct HealthEvaluation: Sendable, Hashable {
 /// A delivered txWithoutRx event counts as the first completed failure window;
 /// a further full window without reception counts as the second. Repeated events
 /// for the same failure episode do not accelerate judgement or repeat the probe.
+///
+/// Each peer has its own episode: only its own handshake ends it, so the answers of one
+/// server never ask again for another that stays silent. The level is the tunnel's: a silent
+/// peer lowers it only while no other peer is known to answer. When a peer is silent, a handshake
+/// of another one counts only as long as its session lasts; after that this peer is asked too.
 public struct HealthEvaluator<Time: HealthClock>: Sendable {
+    private struct Failure {
+        let observed: Duration
+        let since: Duration
+        var probeAt: Duration?
+    }
+
     private let clock: Time
     private let thresholds: HealthThresholds
     private var path: HealthPathState
     private var carrier: HealthCarrierState
     private var lastActivity: Duration
-    private var failureObserved: Duration?
-    private var failureSince: Duration?
-    private var probeAt: Duration?
+    /// Open failure episodes; the nil key is an episode the engine named no peer for.
+    private var failures: [PublicKey?: Failure] = [:]
+    /// Peers whose last sign is a handshake, and when it was.
+    private var answering: [PublicKey: Duration] = [:]
+    /// Idle peers with an expired handshake that have not been asked for a new one yet.
+    private var expired: Set<PublicKey> = []
     private var recoveringAt: Duration?
     private var lastHandshake: Date?
 
@@ -57,28 +78,44 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
     }
 
     public mutating func consume(_ input: HealthInput) -> HealthEvaluation {
+        let now = clock.now
+        lastActivity = now
         switch input {
-        case let .txWithoutRx(since):
-            lastActivity = clock.now
-            if failureObserved == nil {
-                failureObserved = clock.now; failureSince = min(since, clock.now)
+        case let .txWithoutRx(peer, since):
+            if let peer {
+                answering.removeValue(forKey: peer)
+                for (other, answeredAt) in answering where now - answeredAt > thresholds.handshakeLifetime {
+                    answering.removeValue(forKey: other); expired.insert(other)
+                }
+            } else {
+                answering = [:]
+            }
+            if failures[peer] == nil {
+                failures[peer] = Failure(observed: now, since: min(since, now))
                 recoveringAt = nil
             }
-        case let .handshakeCompleted(at):
-            lastHandshake = at; clearFailure(); lastActivity = clock.now
-        case .rx:
-            lastActivity = clock.now
-            if failureObserved != nil {
-                clearFailure(); recoveringAt = clock.now
+        case let .handshakeCompleted(peer, at):
+            lastHandshake = at; recoveringAt = nil
+            if let peer {
+                answering[peer] = now; expired.remove(peer)
+                failures.removeValue(forKey: peer); failures.removeValue(forKey: nil)
+            } else {
+                failures = [:]
             }
-        case .transmitted: lastActivity = clock.now
+        case .rx:
+            if failures.removeValue(forKey: nil) != nil {
+                recoveringAt = now
+            }
+        case .transmitted: break
         }
         return evaluate()
     }
 
     public mutating func updatePath(_ path: HealthPathState) -> HealthEvaluation {
         if path == .unsatisfied {
-            probeAt = nil
+            for peer in failures.keys {
+                failures[peer]?.probeAt = nil
+            }
         }
         self.path = path
         return evaluate()
@@ -94,33 +131,45 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         let now = clock.now
         guard path == .satisfied else { return result(.offline) }
         guard carrier == .connected else { return result(.degraded(reason: "carrierUnavailable")) }
-        if let observed = failureObserved {
-            let elapsed = max(.zero, now - observed)
+        let requests = probe(at: now)
+        // With another peer answering, one silent peer says nothing about the tunnel as a whole. Without one, the peer that
+        // fell silent last decides, so it gets its own probe and grace first.
+        if answering.isEmpty, let failure = failures.values.max(by: { $0.observed < $1.observed }) {
+            let elapsed = max(.zero, now - failure.observed)
             let window = max(.nanoseconds(1), thresholds.txWithoutRxWindow)
             // Compare durations rather than converting to floating point or overflowing a window counter.
             let additional = max(1, thresholds.unresponsiveWindows) - 1
             let judgementAfter = window * additional
-            if probeAt == nil {
-                probeAt = now
-                return result(.degraded(reason: "txWithoutRx"), requests: [.forceHandshake])
+            if let probeAt = failure.probeAt, elapsed >= judgementAfter, now - probeAt >= thresholds.probeGrace {
+                return result(.unresponsive, requests: requests)
             }
-            if let probeAt, elapsed >= judgementAfter, now - probeAt >= thresholds.probeGrace {
-                return result(.unresponsive)
-            }
-            return result(.degraded(reason: "txWithoutRx"))
+            return result(.degraded(reason: "txWithoutRx"), requests: requests)
         }
         if let recoveringAt {
-            guard now - recoveringAt >= thresholds.recoveryWindow else { return result(.degraded(reason: "recovering")) }
+            guard now - recoveringAt >= thresholds.recoveryWindow else {
+                return result(.degraded(reason: "recovering"), requests: requests)
+            }
             self.recoveringAt = nil
         }
-        return result(now - lastActivity >= thresholds.idleAfter ? .idle : .healthy)
+        return result(now - lastActivity >= thresholds.idleAfter ? .idle : .healthy, requests: requests)
     }
 
-    private mutating func clearFailure() {
-        failureObserved = nil; failureSince = nil; probeAt = nil; recoveringAt = nil
+    /// Asks each silent peer for a handshake once per episode, and each peer whose handshake has expired once.
+    private mutating func probe(at now: Duration) -> [HealthEvaluation.Request] {
+        let unasked = failures.filter { $0.value.probeAt == nil }.map(\.key)
+        for peer in unasked {
+            failures[peer]?.probeAt = now
+        }
+        let requests: [HealthEvaluation.Request] = unasked.map { $0.map(HealthEvaluation.Request.forceHandshakeWith) ?? .forceHandshake }
+        // One that has its own open episode is asked there.
+        let idle = expired.filter { failures[$0] == nil }
+        expired = []
+        return requests + idle.map(HealthEvaluation.Request.forceHandshakeWith)
     }
 
-    private mutating func result(_ level: TunnelHealth.Level, requests: [HealthEvaluation.Request] = []) -> HealthEvaluation {
-        HealthEvaluation(level: level, lastHandshake: lastHandshake, txWithoutRxSince: failureSince, requests: requests)
+    private func result(_ level: TunnelHealth.Level, requests: [HealthEvaluation.Request] = []) -> HealthEvaluation {
+        HealthEvaluation(
+            level: level, lastHandshake: lastHandshake, txWithoutRxSince: failures.values.map(\.since).min(), requests: requests,
+        )
     }
 }

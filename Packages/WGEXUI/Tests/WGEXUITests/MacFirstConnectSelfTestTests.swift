@@ -43,15 +43,21 @@ private struct MacFirstConnectSelfTestTests {
         #expect(MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(tunnel: .anotherVPNActive))) == .anotherVPNActive)
     }
 
+    @Test func `a trial the daemon did not arm is no verdict: the tunnel's own handshake decides`() {
+        #expect(MacFirstConnectSelfTest.outcome(.notArmed) == .notRun)
+    }
+
     /// Records what the conformer asked for, and holds the prepare or the trial until the test lets it go.
     private actor Calls {
         var trials = 0, ends = 0, finishes = 0
+        /// Clean-up calls that ran in a cancelled task: the daemon client sends nothing for those.
+        var dropped = 0
         private(set) var holding = false
         private var gate: CheckedContinuation<Void, Never>?
         func hold() async { holding = true; await withCheckedContinuation { gate = $0 } }
         func trial() async { trials += 1; await hold() }
-        func end() { ends += 1 }
-        func finish() { finishes += 1 }
+        func end() { ends += 1; dropped += Task.isCancelled ? 1 : 0 }
+        func finish() { finishes += 1; dropped += Task.isCancelled ? 1 : 0 }
         func release() { gate?.resume(); gate = nil }
     }
 
@@ -60,7 +66,7 @@ private struct MacFirstConnectSelfTestTests {
         let passed = Self.result()
         let test = MacFirstConnectSelfTest(
             prepare: {}, trial: { _ in await calls.trial(); return .passed(passed) }, finish: { await calls.finish() },
-            end: { await calls.end() },
+            end: { _ in await calls.end() },
         )
         let id = UUID()
         let running = Task { await test.run(profileID: id) }
@@ -73,6 +79,7 @@ private struct MacFirstConnectSelfTestTests {
         // Ended once by the cancel and once more after the trial's answer: the tunnel must not stay up.
         #expect(await calls.ends == 2)
         #expect(await calls.finishes == 1)
+        #expect(await calls.dropped == 0)
     }
 
     @Test func `Cancel Test while the earlier connection is being stopped means the trial never starts`() async {
@@ -80,7 +87,7 @@ private struct MacFirstConnectSelfTestTests {
         let passed = Self.result()
         let test = MacFirstConnectSelfTest(
             prepare: { await calls.hold() }, trial: { _ in await calls.trial(); return .passed(passed) },
-            finish: { await calls.finish() }, end: { await calls.end() },
+            finish: { await calls.finish() }, end: { _ in await calls.end() },
         )
         let running = Task { await test.run(profileID: UUID()) }
         while await !calls.holding { await Task.yield() }
@@ -89,5 +96,6 @@ private struct MacFirstConnectSelfTestTests {
         #expect(await running.value == .cancelled)
         #expect(await calls.trials == 0)
         #expect(await calls.finishes == 1)
+        #expect(await calls.dropped == 0)
     }
 }

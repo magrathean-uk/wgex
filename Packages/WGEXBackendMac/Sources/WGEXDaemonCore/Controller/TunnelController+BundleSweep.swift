@@ -20,10 +20,15 @@ internal extension TunnelController {
         case unreadable
     }
 
+    /// What the sweep did with one stored bundle.
+    private enum SweepOutcome {
+        case claimed, removed, unreadable, failed
+    }
+
     /// Removes every stored bundle with no claim. A claimed bundle is never touched; one whose claim cannot be read is kept
-    /// and logged. Each removal logs one line naming the profile id, never key material. With nothing on disk to remove it
-    /// logs nothing. Each check and removal is one of the profile's ordered secret writes, so a publication decided before
-    /// it has landed and its claim is read after it.
+    /// and counted. One line gives the counts and names no profile, because the log is public; with nothing removed,
+    /// unreadable or failed it logs nothing. Each check and removal is one of the profile's ordered secret writes, so a
+    /// publication decided before it has landed and its claim is read after it.
     func sweepUnclaimedBundles(controlID: UUID) async throws {
         let stored: [UUID]
         do { stored = try await secrets.storedBundleProfileIDs() }
@@ -32,25 +37,51 @@ internal extension TunnelController {
             return
         }
         try requireStartupStage(controlID)
+        var counts: [SweepOutcome: Int] = [:]
+        defer {
+            let removed = counts[.removed, default: 0], unreadable = counts[.unreadable, default: 0]
+            let failed = counts[.failed, default: 0]
+            if removed + unreadable + failed > 0 {
+                operationLog("bundle sweep: removed=\(removed) unreadable=\(unreadable) failed=\(failed)")
+            }
+        }
         for profileID in stored {
-            try await secretWrite(profileID) { controller in
+            let outcome: SweepOutcome = try await secretWrite(profileID) { controller in
                 let claim = await controller.bundleClaim(profileID)
                 try controller.requireStartupStage(controlID)
                 switch claim {
                 case .claimed:
-                    return
+                    return .claimed
                 case .unreadable:
-                    controller.operationLog("bundle sweep: kept bundle \(profileID.uuidString); claim state unreadable")
+                    return .unreadable
                 case .unclaimed:
                     do {
                         try await controller.secrets.deleteBundle(profileID: profileID)
-                        controller.operationLog("bundle sweep: removed unclaimed bundle \(profileID.uuidString)")
+                        return .removed
                     } catch {
-                        controller.operationLog("bundle sweep: could not remove unclaimed bundle \(profileID.uuidString)")
+                        return .failed
                     }
                 }
             }
+            counts[outcome, default: 0] += 1
             try requireStartupStage(controlID)
+        }
+    }
+
+    /// Start-before-login was turned off for the profile: its bundle goes unless another claim holds, as after a disarm. Queued
+    /// as one of the profile's ordered secret writes, so the command never waits for a publication in flight.
+    func scheduleUnclaimedBundleRemoval(_ profileID: UUID) {
+        let id = UUID()
+        onDemand.scheduled[id] = Task { [weak self] in
+            await self?.removeUnclaimedBundle(profileID)
+            await self?.finishScheduled(id)
+        }
+    }
+
+    private func removeUnclaimedBundle(_ profileID: UUID) async {
+        _ = try? await secretWrite(profileID) { controller in
+            guard await controller.bundleClaim(profileID) == .unclaimed else { return }
+            try await controller.secrets.deleteBundle(profileID: profileID)
         }
     }
 

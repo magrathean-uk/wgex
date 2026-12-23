@@ -10,6 +10,8 @@ The line does nothing if `/usr/local/bin/wgex` already exists in any form (a fil
 
 Every command accepts `--json` for machine output. Human output is short and plain.
 
+An error goes to standard error, so `wgex export Office > office.conf` with a mistyped name shows the error in the terminal and leaves the file empty. A report stays on standard output even when it ends badly: `status`, the state after `down`, `doctor` and the review of `import`. With `--json` everything is on standard output, errors too (`"error"` holds the name). Check the exit code in either case.
+
 ## Text in the output
 
 Names and paths in the output come from files that may not be yours. Control, format (including bidirectional and zero-width), line-separator and paragraph-separator characters are shown as `?` in text, and written as `\u` escapes in `--json`.
@@ -23,8 +25,8 @@ A command that takes a `<tunnel>` accepts the tunnel's **exact name** or its **U
 | Command | What it does |
 | --- | --- |
 | `wgex list` | Name, UUID, state, kill switch and on-demand for every saved tunnel. State is `connected`, `idle`, another phase while the tunnel is changing, or `unknown` when the background service does not answer. |
-| `wgex status` | Phase and protection of the active tunnel, with the next step. |
-| `wgex doctor` | Versions, background service state and secure install. |
+| `wgex status` | Phase and protection of the active tunnel, with the next step. A line `left out, also used by this network:` (in `--json` the list `localNetworkOverlaps`) names ranges of the tunnel that the network this Mac is on uses too. A DNS server of the tunnel in such a range cannot be asked. |
+| `wgex doctor` | The version and build of this tool and of the background service, the service's state and secure install. A service that runs but is from another version of WGEX is named as that (`protocol` or `appTooOld`), with what to do, and not as unavailable; its own version is then `unknown`. `downgradeDetected` means that a newer WGEX has already run on this Mac: install that version or a newer one. |
 | `wgex up <tunnel>` / `wgex down [tunnel]` | Ask for a start or a stop. A start is a request, not proof of protection; `wgex status` shows that. |
 | `wgex on-demand <tunnel> on\|off` | Arm or disarm connect on demand. |
 | `wgex boot-intent <tunnel> on\|off` | Start before login. |
@@ -34,8 +36,25 @@ A command that takes a `<tunnel>` accepts the tunnel's **exact name** or its **U
 | `wgex export --all` | Ask the running app to open its Export All flow. Same: the app asks first, and you finish there. |
 | `wgex import FILE.conf\|FILE.zip [--dry-run]` | Review a file with the app's own rules, then hand it to the running app. `--dry-run` prints the review and stops. |
 | `wgex signin status\|extend\|end` | The sign-in window (the app's menu says "Sign In", its setting "Sign-in window"; the command uses the one word `signin`, as the other commands use `on-demand` and `boot-intent`). `status` prints whether a window is open, the seconds left and whether it was extended. `extend` asks for the one extension, as **More Time** does; it never opens a window. `end` closes the window. These go straight to the background service, which checks them itself (the tunnel's owner, at the console); the app need not be running. |
-| `wgex cutover start <tunnel> --confirm-within <60s..60m>`, `confirm`, `abort`, `status` | A bounded trial of a tunnel with rollback. |
+| `wgex cutover start <tunnel> --confirm-within <60s..60m>`, `confirm`, `abort`, `status` | A bounded trial of a tunnel with rollback. Each prints the state and, while a trial is armed, its deadline. If the service does not answer, see [below](#if-the-service-does-not-answer-during-a-trial). |
 | `wgex uninstall [--purge] [--yes]` | Remove the background service. |
+
+### If the service does not answer during a trial
+
+A trial that is not confirmed ends by itself at its deadline, and the service undoes one that was not confirmed each time it starts. So the way out is to start the service again, in this order, until the network is back:
+
+1. `wgex cutover abort`
+2. `sudo /bin/launchctl kickstart -k system/<daemon>`, with the name that `wgex doctor` prints after `daemon:`. This ends the service, hung or not, and starts it again.
+3. Restart the Mac. Routes, DNS settings and packet filter rules of WGEX do not survive a restart, and the trial's tunnel does not start again.
+
+If the service cannot start at all, these two commands take it out and lift its blocking until the next restart. They switch the kill switch and Lockdown off, so traffic is no longer protected:
+
+```
+sudo /bin/launchctl bootout system/<daemon>
+sudo /sbin/pfctl -a com.apple/wgex -F all
+```
+
+The command prints the first three steps only when the service did not answer or could not finish the rollback.
 
 ### What `signin` prints
 
@@ -58,7 +77,7 @@ Tunnels are saved by the app, and their keys are in your Keychain under the app'
 - `list`, name lookup, `export` without keys and `import --dry-run` read the saved tunnels' public documents, read-only. They write nothing (apart from the export file you name), migrate nothing and take no lock.
 - `import`, `export --with-keys`, `export --all` and `killswitch` are done by **the running WGEX app**. If the app is not running the command stops with exit 3 and does nothing.
 - `import` opens the file in the app's review sheet, where you choose **Add**. Nothing is saved before that.
-- `killswitch <tunnel> on` is applied at once (turning protection on needs no approval). `killswitch <tunnel> off` shows one alert in the app: "A program on this Mac asked to turn off the kill switch for “NAME”." with **Cancel** as the default button. It does not claim that your command asked, because the app cannot know who wrote the request. After you cancel, further `off` requests are ignored for ten minutes. A request that arrives while an alert is showing is answered busy. After a "done", the command reads the saved tunnel again and reports what is actually stored; if it does not match (a program answered on the app's behalf), it exits 25.
+- `killswitch <tunnel> on` is applied at once (turning protection on needs no approval). `killswitch <tunnel> off` shows one alert in the app: "A program on this Mac asked to turn off the kill switch for “NAME”." with **Cancel** as the default button. It does not claim that your command asked, because the app cannot know who wrote the request. After you cancel, further `off` requests are ignored for ten minutes. A request that arrives while an alert is showing is answered busy at once. When the command stops waiting, after two minutes, the alert closes by itself and nothing changes; that is not a refusal. After a "done", the command reads the saved tunnel again and reports what is actually stored; if it does not match (a program answered on the app's behalf), it exits 25.
 - The app reads the tunnel again after you approve and changes only its kill-switch setting, so an edit or import that finished meanwhile is never overwritten. If the tunnel was renamed or an import or save is running, the answer is busy and nothing changes.
 
 The command line leaves a small request (an action, a tunnel identifier or "all", on or off; no key, no path, no text) in a private folder, `~/Library/Application Support/WGEX/cli-requests`, readable and writable by you only, and waits up to two minutes for the app's answer. A request that is not answered is withdrawn. Any program running as you could write there as well, which is why the app orders requests by the file system's own times, ignores requests older than two minutes, looks at no more than four at a time, shows one prompt at a time, and never writes a key because a request asked.
@@ -75,8 +94,9 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 | 1 | The background service is unavailable. |
 | 2 | Usage error. |
 | 3 | WGEX is not running (`import`, `export --with-keys`, `export --all`, `killswitch`), or `up` found no app to hand over the secrets. |
-| 4 | Authorisation refused. |
+| 4 | Authorisation refused. Also this tool is older than the background service (`appTooOld`): update WGEX. |
 | 8 | The app did not answer a secrets request in time. |
+| 9 | The tunnel engine failed, for example because another program already uses the tunnel's fixed listen port (`engine`). The background service itself is running; the **Log** page has the cause. |
 | 10 | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`); or `signin extend` found no window open (`noSignInWindow`) or the extension already used (`alreadyExtended`). |
 | 12 | Protection or stop result unknown. Run `wgex status`. |
 | 17 | The tool and the background service do not understand each other (`protocol`), usually because the service is from another version of WGEX: open the app to finish the update. Also `signin extend` when the service is too old to say whether the window was extended (`serviceTooOld`). |
@@ -87,6 +107,6 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 | 23 | A file could not be read, is too large, or the output file already exists or its folder is missing. |
 | 24 | Import refused: nothing in the file can be added. |
 | 25 | The app could not do it (busy, failed), did not answer in time, or its answer did not match what is saved. |
-| 26 | The service refused to start because another VPN, or the official WireGuard app, seems to be connected (`anotherVPNActive`). The JSON has a fixed `message` and `nextStep`: turn the other VPN off first, then try again. Nothing was changed. `wgex status` shows the same as the `failure` of a failed phase. |
+| 26 | The service refused to start because another VPN, or the official WireGuard app, seems to be connected (`anotherVPNActive`). The JSON has a fixed `message` and `nextStep`: turn the other VPN off first, then try again. Nothing was changed. `wgex status` shows the same as the `failure` of a failed phase; for other causes it shows the name alone, such as `engine` or `secretsUnavailable`. |
 
 `wgex` with no arguments or an unknown one prints the usage and exits 2.

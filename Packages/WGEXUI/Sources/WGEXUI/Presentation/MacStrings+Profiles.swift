@@ -29,8 +29,6 @@ public nonisolated extension MacStrings {
         "\(endpoint) and \(count) more peers"
     }
 
-    /// Sidebar heading from the Mac copy deck.
-    static let profiles = "Tunnels"
     /// Names the profile and its state so VoiceOver's item chooser can distinguish inactive rows.
     static func profileRowLabel(_ name: String, state: String) -> String {
         "\(name), \(state)"

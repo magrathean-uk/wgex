@@ -31,17 +31,17 @@
         func restartRunningTunnel(_ profile: TunnelProfile, rearming: Bool) async {
             guard isRunningTunnel(profile.id) else { return }
             connectionRequestInFlight = true
-            pendingAction = .connecting(profile.id)
+            let restart = beginPending(.connecting(profile.id))
             var started = true
             do { requestedProfileID = profile.id; try await backend.start(profile.id, transport: nil) }
             catch { started = false; reportError(error) }
             connectionRequestInFlight = false
             // A user stop owns the pending action and must also prevent re-arming.
             guard requestedProfileID == profile.id else { return }
-            pendingAction = nil
+            endPending(restart)
             guard rearming, isOnDemandConfigured(profile) else { return }
-            pendingAction = .arming(profile.id)
-            defer { pendingAction = nil }
+            let arming = beginPending(.arming(profile.id))
+            defer { endPending(arming) }
             do {
                 try await operations.armOnDemand(profile)
                 try? await daemonHooks.refreshStatus?()

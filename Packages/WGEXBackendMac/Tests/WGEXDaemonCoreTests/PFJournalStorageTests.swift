@@ -2,38 +2,31 @@
 import Foundation
 import Testing
 @testable import WGEXDaemonCore
-import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
 
+/// The packet filter reference in the daemon's own journal. Links, owners and modes of its files are in `StateStorageTests`.
 private struct PFJournalStorageTests {
     @Test
-    func `file token journal round trips and rejects malformed token`() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-journal-\(UUID())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let journal = PFFileTokenJournal(url: directory.appendingPathComponent("pf.json"))
-        #expect(try journal.readToken() == nil)
-        try journal.writeToken("98765")
-        #expect(try journal.readToken() == "98765")
-        #expect(try FileManager.default.attributesOfItem(atPath: journal.url.path)[.posixPermissions] as? Int == 0o600)
-        #expect(throws: DaemonFailure.pfToken) { try journal.writeToken("-X all") }
-        try journal.writeToken(nil)
-        #expect(try journal.readToken() == nil)
+    func `the daemon's journal keeps the token across a restart and clears it`() throws {
+        let harness = try ControllerHarness(), boot = UUID()
+        let journal = DaemonPFTokenJournal(journal: harness.journal)
+        #expect(journal.readToken() == nil)
+        try journal.writeState(PFTokenState(token: "98765", bootSession: boot, pid: 123))
+        let reopened = try DaemonPFTokenJournal(journal: DaemonJournal(directory: harness.directory))
+        #expect(reopened.readState() == PFTokenState(token: "98765", bootSession: boot, pid: 123))
+        try reopened.writeToken(nil)
+        #expect(try DaemonPFTokenJournal(journal: DaemonJournal(directory: harness.directory)).readState() == PFTokenState())
     }
 
-    @Test
-    func `journal never follows target symlinks`() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-link-\(UUID())")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let target = directory.appendingPathComponent("target")
-        try Data("untouched".utf8).write(to: target)
-        let link = directory.appendingPathComponent("pf.json")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-        let journal = PFFileTokenJournal(url: link)
-        #expect(throws: (any Error).self) { try journal.readToken() }
-        try journal.writeToken("99")
-        #expect(try journal.readToken() == "99")
-        #expect(try String(contentsOf: target, encoding: .utf8) == "untouched")
+    /// `pfctl -X` takes the stored token, and the release refuses a malformed one: the reference would then never be given back.
+    @Test(arguments: ["-X all", "", "12a", " 99", "99999999999999999999999"])
+    func `a malformed token is refused and the stored one stays`(malformed: String) throws {
+        let harness = try ControllerHarness()
+        let journal = DaemonPFTokenJournal(journal: harness.journal)
+        try journal.writeToken("98765")
+        #expect(throws: DaemonFailure.pfToken) { try journal.writeToken(malformed) }
+        #expect(throws: DaemonFailure.pfToken) { try journal.writeState(PFTokenState(token: malformed)) }
+        #expect(journal.readToken() == "98765")
+        #expect(try DaemonJournal(directory: harness.directory).snapshot().pfToken == "98765")
     }
 }

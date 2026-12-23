@@ -3,6 +3,7 @@
 verdict outcome and scrubbing), the peer watcher's header parser, and the row catalogue.
 Never a VM, never a guest, never a socket."""
 import importlib.util
+import io
 import ipaddress
 import json
 from pathlib import Path
@@ -24,6 +25,7 @@ def load(name, path):
 
 M = load("m08_rows", ROOT / "Tools/lab/m08/m08-rows.py")
 W = load("m08_peer_watch", ROOT / "Tools/lab/m08/peer-watch.py")
+C = load("m08_sitting_checks", ROOT / "Tools/lab/sitting/checks.py")
 GUEST = "192.168.64.5"
 CAPTURE = "\n".join([
     "1763600000.100000 IP 192.168.64.5.42000 > 198.51.100.7.50000: UDP, length 14",
@@ -509,6 +511,18 @@ class LifecycleTests(unittest.TestCase):
                                                    routes={"192.0.2.7": "utun5"}))), set())
         self.assertIn("filterHasNoResidue", failed(M.lifecycle_checks("remove", [], {"192.0.2.0/24"}, observed(page="None"))))
 
+    def test_a_filter_that_was_not_read_never_shows_that_an_exclusion_is_gone(self):
+        entry = "198.51.100.0/24"
+        self.assertTrue(M.range_gone(ANCHOR, entry)["met"])
+        self.assertFalse(M.range_gone(f"pass out quick on en0 inet from any to {entry} no state\nblock drop all", entry)["met"])
+        for unread in ("", "# error rules\n", "block drop all\n# error anchors\n"):
+            self.assertFalse(M.range_gone(unread, entry)["met"], unread)
+            result = failed(M.lifecycle_checks("remove", [], {entry}, observed(page="None", anchor=unread)))
+            self.assertLessEqual({"filterHasCurrent", "filterHasNoResidue"}, result, unread)
+        # Rules that name the current entry do not stand in for the part of the filter that was not read.
+        partial = ANCHOR + "\n# error anchors\n"
+        self.assertIn("filterHasCurrent", failed(M.lifecycle_checks("replace", ["192.0.2.0/24"], set(), observed(anchor=partial))))
+
     def test_each_tunnels_packets_are_told_apart_at_the_peer_by_its_own_address(self):
         record = {"packets": [[1.0, "udp", M.TUNNEL_ADDRESS, 1911, "203.0.113.9", 9], [2.0, "udp", M.SECOND_ADDRESS, 1911, "203.0.113.9", 9]]}
         self.assertEqual([f["src"] for f in M.peer_flows(record)], [M.TUNNEL_ADDRESS])
@@ -536,6 +550,44 @@ class LifecycleTests(unittest.TestCase):
                 else:
                     with self.assertRaises(Refused):
                         M.environment(Parser())
+
+
+class SittingBlockedIPv6Tests(unittest.TestCase):
+    """The sitting helper's S2 with IPv6 blocked (sitting/checks.py; its other tests are in test_sitting_checks.py): one
+    refused connection shows a blocked path only when no other service answered. A fake runner; no command runs."""
+    REFUSED = (7, "\n" + C.HTTP_MARK + "000\n", "curl: (7) Failed to connect: No route to host\n")
+    TIMED_OUT = "curl: (28) Operation timed out after 5000 milliseconds with 21 out of 900 bytes received\n"
+
+    def s2(self, answers):
+        replies = iter(answers)
+
+        class Fake(C.Runner):
+            def run(self, argv, cwd=None, env=None, timeout=None, data=None, interactive=False):
+                return self.record(C.Result(argv, *next(replies)))
+
+            def monotonic(self):
+                return 0.0
+
+        out = io.StringIO()
+        code = C.main(["s2", "--vps6", "none", "--direct6", "2001:db8:1::9"], runner=Fake(io.StringIO()), out=out)
+        return code, out.getvalue()
+
+    def test_a_partial_answer_next_to_a_refused_connection_is_not_a_blocked_link(self):
+        page = "<!DOCTYPE html><html>"
+        for body in (page + "\n" + C.HTTP_MARK + "200\n", "\n" + C.HTTP_MARK + "200\n", page):
+            for place in range(len(C.PROBE_URLS)):
+                with self.subTest(body=body, place=place):
+                    answers = [self.REFUSED] * len(C.PROBE_URLS)
+                    answers[place] = (28, body, self.TIMED_OUT)
+                    code, text = self.s2(answers)
+                    self.assertEqual(code, 3, text)
+                    self.assertIn("s2: NOT PROVEN - S2 not proven on this link: a service answered the -6 probe", text)
+
+    def test_refused_connections_without_any_answer_still_pass(self):
+        silent = (28, "\n" + C.HTTP_MARK + "000\n", "curl: (28) Connection timed out after 5000 milliseconds\n")
+        for answers in ([self.REFUSED] * 3, [silent, self.REFUSED, self.REFUSED]):
+            code, text = self.s2(answers)
+            self.assertEqual(code, 0, text)
 
 
 class PeerWatchTests(unittest.TestCase):

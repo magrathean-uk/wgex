@@ -36,6 +36,7 @@ public extension TunnelController {
             try await controller.verifyPolicy(refresh: true)
             guard controller.journal.snapshot().captiveWindow == nil,
                   let engine = controller.engines[epoch], controller.resource(epoch).identity != nil else { return }
+            try await controller.revisitLocalNetworkRoutes(generation: epoch)
             let resources = controller.resource(epoch)
             // Install is ownership-checked and idempotent; foreign replacement is a failure, never a takeover.
             try await controller.ports.routes.install(resources.routes, generation: epoch)
@@ -121,7 +122,7 @@ public extension TunnelController {
             }
             try await engine.bumpSockets(v4: controller.underlay.socketV4, v6: controller.underlay.socketV6)
             if decision.forceHandshake {
-                controller.rotation.handshakePeers = []; controller.rotation.attemptStarted = controller.clock.now
+                controller.doubtEveryPeer()
                 try await engine.forceHandshake()
                 if controller.journal.snapshot().captiveWindow == nil {
                     try await controller.applyPolicy(.connecting(
@@ -207,15 +208,7 @@ public extension TunnelController {
     func monitoringRecovered() async {
         guard protectionFailureReason == Self.monitorFailureMessage else { return }
         protectionFailureReason = nil
-        switch await ports.policy.verification() {
-        case .protected:
-            if case .active = snapshot.phase {
-                snapshot.protection = honest(.protected)
-            }
-        case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
-        case .unprotected: snapshot.protection = .unprotected
-        default: break
-        }
+        snapshot.protection = await measuredProtection()
         publish()
     }
 
@@ -237,9 +230,16 @@ extension TunnelController {
         eventTask = Task { [weak self] in
             await withDiscardingTaskGroup { group in
                 group.addTask {
+                    // The engine logs one error per batch it cannot send: equal lines would push everything else out.
+                    var repeats = LogLineCoalescer()
                     for await line in await engine.logs {
                         guard !Task.isCancelled else { break }
-                        diagnostics.recordEngine(line.message, date: line.date, profileID: profileID)
+                        if let text = repeats.admit(line.message, at: line.date.timeIntervalSinceReferenceDate) {
+                            diagnostics.recordEngine(text, date: line.date, profileID: profileID)
+                        }
+                    }
+                    for owed in repeats.drain() {
+                        diagnostics.recordEngine(owed, date: Date(), profileID: profileID)
                     }
                 }
                 for await event in await engine.events {
@@ -264,27 +264,52 @@ extension TunnelController {
         let (evaluation, kind) = evaluate(event)
         if case let .handshakeCompleted(peer, _) = event {
             powerModel.handshakeCompleted()
-            if let endpoint = selectedEndpoints[peer], let host = rotation.hosts[peer],
-               (try? IPAddressRange(host)) == nil
-            {
-                try? journal.mutate(generation: generation) { document in
-                    document.lastGoodAddresses[host] = Array(([endpoint.host] + (document.lastGoodAddresses[host] ?? [])
-                            .filter { $0 != endpoint.host }).prefix(32))
-                }
-            }
+            recordLastGood(peer, generation: generation)
+            armAwaitedLockdown(generation: generation)
         }
-        snapshot.health = TunnelHealth(level: evaluation.level, lastHandshake: evaluation.lastHandshake, rxRate: 0, txRate: 0)
+        snapshot.health = TunnelHealth(level: healthLevel(evaluation), lastHandshake: evaluation.lastHandshake, rxRate: 0, txRate: 0)
         if let kind {
             snapshot.record(TunnelEvent(date: clock.wallNow, kind: kind, generation: generation))
         }
-        if evaluation.requests.contains(.forceHandshake) {
-            do { try await engines[generation]?.forceHandshake() }
-            catch { await consumeEngineFailure(error, generation: generation) }
+        if !evaluation.requests.isEmpty {
+            await askSilentPeers(evaluation.requests, generation: generation)
+            armPeerLossCheck(generation: generation)
         }
-        if case .txWithoutRx = event, evaluation.requests.contains(.forceHandshake) { armPeerLossCheck(generation: generation) }
         try? await restoreAfterHandshake(generation)
         guard generation == self.generation else { return }
         publish()
+    }
+
+    /// The address a server just answered at is tried first next time.
+    private func recordLastGood(_ peer: PublicKey, generation: Generation) {
+        guard let endpoint = selectedEndpoints[peer], let host = rotation.hosts[peer], (try? IPAddressRange(host)) == nil else { return }
+        try? journal.mutate(generation: generation) { document in
+            document.lastGoodAddresses[host] = Array(([endpoint.host] + (document.lastGoodAddresses[host] ?? [])
+                    .filter { $0 != endpoint.host }).prefix(32))
+        }
+    }
+
+    /// Asks for the handshakes the health evaluation wants: only with the peer that fell silent, so that the sessions of the
+    /// servers that answer go on.
+    private func askSilentPeers(_ requests: [HealthEvaluation.Request], generation: Generation) async {
+        for request in requests {
+            do {
+                switch request {
+                case .forceHandshake: try await engines[generation]?.forceHandshake()
+                case let .forceHandshakeWith(peer): try await engines[generation]?.forceHandshake(with: peer)
+                }
+            } catch { await consumeEngineFailure(error, generation: generation) }
+        }
+    }
+
+    /// Until a server has answered, a tunnel that asked one is neither healthy nor idle, and silence is nothing new: it waits,
+    /// and the status says so. A tunnel whose peers all dial in has asked nobody.
+    package func healthLevel(_ evaluation: HealthEvaluation) -> TunnelHealth.Level {
+        guard evaluation.lastHandshake == nil, !rotation.candidates.isEmpty else { return evaluation.level }
+        switch evaluation.level {
+        case .healthy, .idle, .degraded, .unresponsive: return .degraded(reason: TunnelHealth.awaitingFirstHandshake)
+        case .offline: return .offline
+        }
     }
 
     /// The first txWithoutRx window is not proof of a dead peer: a healthy idle tunnel with PersistentKeepalive (or a socket
@@ -296,8 +321,12 @@ extension TunnelController {
     /// Bounds (1 s engine sampling): with traffic or failing sends the first window opens 15 s after the last reply and the
     /// peer is declared lost 7 s later unless a handshake completes, about 22 to 23 s in all; idle with PersistentKeepalive k
     /// about k + 22 s; idle without keepalive at the next traffic. Failing sends never open the window early.
+    ///
+    /// While another server answers nothing is armed: the silent one is tried at its other addresses (`rotateOverduePeers`)
+    /// and the tunnel stays as it is.
     private func armPeerLossCheck(generation: Generation) {
-        guard generation == self.generation, case .active = snapshot.phase, rotation.peerLossCheckAt == nil else { return }
+        guard generation == self.generation, case .active = snapshot.phase, !rotation.answered,
+              rotation.peerLossCheckAt == nil else { return }
         rotation.peerLossCheckAt = clock.now + Self.peerLossGrace
         rotation.peerLossTask?.cancel()
         rotation.peerLossTask = Task { [weak self, clock] in
@@ -314,12 +343,14 @@ extension TunnelController {
         try? await tick()
     }
 
-    /// Runs inside `maintenance` (from `performTick`). `rotation.handshakePeers` is emptied when the window opens (see
-    /// `evaluate`) and refilled by every handshake, so empty means no handshake since.
+    /// Runs inside `maintenance` (from `performTick`). A silent peer leaves `rotation.handshakePeers` when its window opens
+    /// (see `evaluate`) and returns with its next handshake, so no answer means no handshake since the last peer left. The
+    /// peers that were silent before it are looked for again with it, at once and not at the end of their longer back-off.
     package func checkPeerLost(epoch: Generation) async throws {
         guard let due = rotation.peerLossCheckAt, clock.now >= due else { return }
         rotation.peerLossCheckAt = nil
-        guard rotation.handshakePeers.isEmpty, case .active = snapshot.phase, engines[epoch] != nil else { return }
+        guard !rotation.answered, case .active = snapshot.phase, engines[epoch] != nil else { return }
+        stopLookingForPeers()
         try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: epoch)
         transition(.reasserting(epoch, reason: .endpointRotation), protection: .blocked)
     }
@@ -331,18 +362,19 @@ extension TunnelController {
         case .engine:
             evaluation = health.evaluate(); kind = nil // Lifecycle is consumed before health queuing.
         case let .handshakeCompleted(peer, at):
-            rotation.handshakePeers.insert(peer); rotation.backoffSeconds = 5; rotation.peerLossCheckAt = nil
+            rotation.handshakePeers.insert(peer); rotation.peerLossCheckAt = nil
             rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
-            if rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }) {
-                rotation.retryTask?.cancel(); rotation.retryTask = nil
+            rotation.askedAt.removeValue(forKey: peer); rotation.exhausted.remove(peer)
+            // The answer of one server never shortens the back-off of another: only the last missing one ends it.
+            if rotation.silentPeers.isEmpty {
+                stopLookingForPeers()
             }
-            evaluation = health.consume(.handshakeCompleted(at: at)); kind = .handshakeCompleted
-        case let .txWithoutRx(since):
+            evaluation = health.consume(.handshakeCompleted(peer: peer, at: at)); kind = .handshakeCompleted
+        case let .txWithoutRx(peer, since):
             let age = max(0, clock.wallNow.timeIntervalSince(since))
-            evaluation = health.consume(.txWithoutRx(since: clock.now - .seconds(age))); kind = .txWithoutRx
-            if evaluation.requests.contains(.forceHandshake) {
-                rotation.handshakePeers = []; rotation.attemptStarted = clock.now
-            }
+            evaluation = health.consume(.txWithoutRx(peer: peer, since: clock.now - .seconds(age)))
+            // The engine repeats itself every 15 s for as long as a peer is silent; beside a server that answers, once is enough.
+            kind = evaluation.requests.isEmpty && rotation.answered ? nil : .txWithoutRx
         case .rx:
             evaluation = health.consume(.rx); kind = nil
         case .endpointChanged:
@@ -354,7 +386,24 @@ extension TunnelController {
             }
             kind = nil
         }
+        doubt(evaluation.requests)
         return (evaluation, kind)
+    }
+
+    /// The peers a new handshake is asked of: their old one proves nothing any more, and their ten seconds start now.
+    private func doubt(_ requests: [HealthEvaluation.Request]) {
+        for request in requests {
+            let peers: [PublicKey] = switch request {
+            case .forceHandshake: Array(rotation.candidates.keys)
+            case let .forceHandshakeWith(peer): [peer]
+            }
+            if request == .forceHandshake {
+                rotation.handshakePeers = []
+            }
+            for peer in peers {
+                rotation.handshakePeers.remove(peer); rotation.askedAt[peer] = clock.now
+            }
+        }
     }
 
     private func consumeLifecycle(_ event: EngineLifecycleEvent, generation: Generation) async {
@@ -403,7 +452,7 @@ extension TunnelController {
 
     private func restoreAfterHandshake(_ generation: Generation) async throws {
         guard generation == self.generation, !powerModel.awaitingHandshake else { return }
-        if case .reasserting = snapshot.phase, rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }) {
+        if case .reasserting = snapshot.phase, rotation.answered {
             do {
                 try await maintenance { controller, epoch in
                     guard let identity = controller.resource(epoch).identity, let engine = controller.engines[epoch] else {

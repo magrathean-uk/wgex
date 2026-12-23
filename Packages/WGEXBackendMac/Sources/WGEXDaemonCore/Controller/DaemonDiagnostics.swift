@@ -3,13 +3,15 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
-/// The executable supplies WGEXDiagnostics without adding a backend-to-diagnostics package edge.
+/// WGEXDaemonDiagnostics implements it, so this target needs no dependency on WGEXDiagnostics.
 /// Each call receives an already intersected profile set; empty always means no profiles.
 public protocol DaemonDiagnosticsProviding: Sendable {
     func record(_ event: DaemonServiceEvent) async -> RedactedLogLine?
     /// Retains one engine (tunnel) log line for the owning profile, or the daemon-wide ring when nil. The text stays inside
     /// the ring and reaches a client only through `logs`, redacted; it is never published as an event or written to a log.
     func recordEngine(_ message: String, date: Date, profileID: UUID?)
+    /// Retains one line a hook printed: shown by `logs` like an engine line, and left out of every export.
+    func recordHookOutput(_ message: String, date: Date, profileID: UUID?)
     /// Registers installed metadata before any global section export.
     func register(_ profile: TunnelProfile)
     /// Registers borrowed secret bytes in the redactor without retaining plaintext.
@@ -62,6 +64,10 @@ public extension DaemonDiagnosticsProviding {
 
     /// An unavailable diagnostics port retains no engine text.
     func recordEngine(_: String, date _: Date, profileID _: UUID?) {}
+    /// A port with no separate place for hook output keeps it with the tunnel's lines.
+    func recordHookOutput(_ message: String, date: Date, profileID: UUID?) {
+        recordEngine(message, date: date, profileID: profileID)
+    }
 }
 
 /// Structured diagnostics shared by ordinary and Lab compositions; no arbitrary error text is accepted.

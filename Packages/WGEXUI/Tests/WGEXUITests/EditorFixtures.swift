@@ -29,15 +29,23 @@ package nonisolated enum EditorFixtures {
         return parsed.profile
     }
 
-    package static func containsSecret(_ text: String) throws -> Bool {
-        let data = Data(text.utf8)
-        for name in ["client1", "client2", "server", "psk1"] {
+    /// The fixture keys in Base64, as they stand in a configuration.
+    package static func keys() throws -> [String] {
+        try ["client1", "client2", "server", "psk1"].compactMap { name -> String? in
             let file = try Data(contentsOf: root.appendingPathComponent("keys/\(name).key"))
-            let key = file.split(separator: 10).first { !$0.isEmpty && $0.first != 35 }.map { Data($0.filter { $0 != 13 }) }
-            if let key, data.range(of: key) != nil {
-                return true
-            }
+            return file.split(separator: 10).first { !$0.isEmpty && $0.first != 35 }
+                .map { String(decoding: $0.filter { $0 != 13 }, as: UTF8.self) }
         }
-        return false
+    }
+
+    /// The bytes to search a file for: the text as written and as JSONEncoder writes it, with `\/` for a slash.
+    package static func storedForms(_ text: String) -> [Data] {
+        [text, text.replacingOccurrences(of: "/", with: "\\/")].map { Data($0.utf8) }
+    }
+
+    /// Whether the text holds a fixture key, or one of `others`, in one of its stored forms.
+    package static func containsSecret(_ text: String, others: [String] = []) throws -> Bool {
+        let data = Data(text.utf8)
+        return try (keys() + others).flatMap(storedForms).contains { data.range(of: $0) != nil }
     }
 }

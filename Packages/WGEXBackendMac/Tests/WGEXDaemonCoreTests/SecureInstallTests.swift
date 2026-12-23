@@ -56,6 +56,16 @@ private struct SecureInstallTests {
         #expect(system.state.withLock { $0.ownershipCalls.isEmpty && $0.identityChecks == 0 })
     }
 
+    @Test
+    func `a service running from anywhere else says that the app is misplaced`() async {
+        for path in ["/Users/example/Downloads/WGEX.app/Contents/MacOS/WGEXDaemon", "/Applications/WGEX 2.app/Contents/MacOS/WGEXDaemon"] {
+            #expect(await UnavailableSecureInstall(daemonExecutablePath: path).status().state == .needsAttention(.notInApplications))
+        }
+        let installed = UnavailableSecureInstall(daemonExecutablePath: "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon")
+        #expect(await installed.status().state == .needsAttention(.inspectionFailed))
+        #expect(await UnavailableSecureInstall(daemonExecutablePath: nil).perform().state == .needsAttention(.inspectionFailed))
+    }
+
     @Test(arguments: [UInt16(0o700), 0o750, 0o600, 0o640, 0o1755, 0o4644])
     func `private or special modes fail verification and repair is read back`(mode: UInt16) async {
         let system = FakeSecureInstallSystem()

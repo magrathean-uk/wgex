@@ -131,6 +131,7 @@ public actor DaemonNetworkMonitoring {
             catch { running = true; await failed(); return }
         }
         await reconcile()
+        scheduleBatch()
     }
 
     private func enqueue(_ event: NetworkTrigger) async {
@@ -148,7 +149,13 @@ public actor DaemonNetworkMonitoring {
         default: return
         }
         debounce.receive(at: clock.now)
-        guard debounceTask == nil, retryAt == nil else { return }
+        scheduleBatch()
+    }
+
+    /// Starts the debounce of the pending events. A batch in progress schedules what arrived during it once it ends, and a
+    /// failed one leaves everything to its retry.
+    private func scheduleBatch() {
+        guard running, !reconciling, !pending.isEmpty, debounceTask == nil, retryAt == nil else { return }
         debounceTask = Task { [weak self] in await self?.waitForBatch() }
     }
 
@@ -167,7 +174,9 @@ public actor DaemonNetworkMonitoring {
         if value.readFailed {
             await controller.monitoringFailed()
         }
-        guard underlayModel.receive(value) else { return false }
+        // A failed read is always read again: the good read that followed the last one never came through this stream, so an
+        // equal failure is a new one, not a repetition.
+        guard underlayModel.receive(value) || value.readFailed else { return false }
         pending.removeAll(where: \.isUnderlay); pending.append(.underlay(value))
         if await controller.restoresUnderlay(value, previous: previous) {
             retryAt = nil; retryAttempt = 0
@@ -231,9 +240,7 @@ public actor DaemonNetworkMonitoring {
             }
         }
         await reconcile(); debounceTask = nil
-        if !pending.isEmpty, retryAt == nil, running {
-            debounceTask = Task { [weak self] in await self?.waitForBatch() }
-        }
+        scheduleBatch()
     }
 
     private func reconcile() async {

@@ -59,6 +59,7 @@ private struct KillSwitchPolicyTests {
             resolvers: context.resolvers, tunnelDNS: context.tunnelDNS, lanTunnelDNS: context.lanTunnelDNS,
             lanSubnets: context.lanSubnets, tunnelRanges: context.tunnelRanges, useSystemDNS: context.useSystemDNS,
             consoleUID: context.consoleUID, scopedResolvers: context.scopedResolvers,
+            outsideDNS: context.outsideDNS, listenPort: context.listenPort,
         )
     }
 
@@ -181,6 +182,23 @@ private struct KillSwitchPolicyTests {
         #expect(try !lines(.error, profile(killSwitch: true)).contains { $0.contains("to 192.168.20.0/24") && $0.contains("user 501") })
     }
 
+    /// A peer without an Endpoint connects to the profile's ListenPort: only that port, only while the tunnel may be up.
+    @Test(arguments: [PFPhase.connecting, .connected, .error, .lockdown])
+    func `a ListenPort passes inbound under the kill switch while connecting or connected`(phase: PFPhase) throws {
+        var listening = try profile(killSwitch: true)
+        listening.interface.listenPort = 51821
+        listening.peers[0].endpoint = nil
+        // Only for a socket of root, the engine's: another user's program on that port must not get through a kill switch.
+        let passes = ["inet", "inet6"].map {
+            "pass in quick on en0 \($0) proto udp from any to (en0) port 51821 user 0 keep state (if-bound)"
+        }
+        let rules = try lines(phase, listening), open = phase == .connecting || phase == .connected
+        #expect(rules.filter { $0.contains("port 51821") } == (open ? passes : []))
+        #expect(rules.last == Self.blockAll)
+        listening.interface.listenPort = nil
+        #expect(try !lines(phase, listening).contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") })
+    }
+
     @Test(arguments: [PFPhase.connecting, .error, .disconnecting])
     func `kill switch on blocks every failure state`(phase: PFPhase) throws {
         let rules = try lines(phase, profile(killSwitch: true))
@@ -238,7 +256,9 @@ private struct KillSwitchPolicyTests {
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp") && $0.contains("to 198.51.100.8 port 51820 user 0") })
         #expect(rules.contains { $0.contains("proto icmp from 198.51.100.8 to any icmp-type 3") })
     }
+}
 
+private extension KillSwitchPolicyTests {
     /// S6: the router answers a neighbour solicitation from its link-local address to our global address; that advertisement
     /// has to pass, and only within the underlay's own IPv6 subnets. A subnet shorter than a /64 (a hostile router
     /// advertisement) is not used for any of the passes.
@@ -310,6 +330,95 @@ private struct KillSwitchPolicyTests {
     }
 }
 
+/// An ordinary packet of the console user's programs, leaving past the tunnel (en0) or through it (utun7).
+private struct OrdinaryPacket {
+    let name: String
+    let probe: ExclusionProbe
+
+    private init(_ name: String, _ proto: PFRule.ProtocolName, to destination: String, port: UInt16, tunnel: Bool = false) {
+        let ipv6 = destination.contains(":")
+        let source = tunnel ? (ipv6 ? "fd00::2" : "10.77.0.2") : (ipv6 ? "2001:db8:20::10" : "192.168.20.10")
+        self.name = name
+        probe = ExclusionProbe(tunnel ? "utun7" : "en0", out: true, proto, source, 40000, destination, port, uid: 501)
+    }
+
+    static let web = OrdinaryPacket("IPv4 TCP", .tcp, to: "203.0.113.50", port: 443)
+    static let localNetwork = OrdinaryPacket("local network", .tcp, to: "192.168.20.30", port: 445)
+    /// An address the tunnel carries, sent past it.
+    static let tunnelServer = OrdinaryPacket("server of the tunnel", .tcp, to: "10.77.0.1", port: 443)
+    static let datagram = OrdinaryPacket("IPv4 UDP", .udp, to: "203.0.113.50", port: 443)
+    static let dns = [
+        OrdinaryPacket("IPv4 DNS", .udp, to: "203.0.113.53", port: 53),
+        OrdinaryPacket("IPv4 DNS over TCP", .tcp, to: "203.0.113.53", port: 53),
+        OrdinaryPacket("IPv4 DNS over TLS", .tcp, to: "203.0.113.53", port: 853),
+    ]
+    static let ipv6 = [
+        OrdinaryPacket("IPv6 TCP", .tcp, to: "2001:db8:99::50", port: 443),
+        OrdinaryPacket("IPv6 UDP", .udp, to: "2001:db8:99::50", port: 443),
+        OrdinaryPacket("IPv6 DNS", .udp, to: "2001:db8:99::53", port: 53),
+    ]
+    static let tunnelDNS = OrdinaryPacket("tunnel DNS", .udp, to: "10.77.0.1", port: 53, tunnel: true)
+    static let tunnelled = [
+        OrdinaryPacket("tunnel IPv4", .tcp, to: "203.0.113.50", port: 443, tunnel: true),
+        OrdinaryPacket("tunnel IPv6", .tcp, to: "2001:db8:99::50", port: 443, tunnel: true),
+        tunnelDNS,
+    ]
+    static let physical = [web, datagram, localNetwork, tunnelServer] + dns + ipv6
+}
+
+/// What makes the rules end in the final block, or not.
+private enum PacketTableMode: CaseIterable { case killSwitchOff, killSwitchOn, lockdown }
+
+private extension KillSwitchPolicyTests {
+    /// The names of the ordinary packets that the rules of `policy` drop, by first match over a full IPv4-only tunnel.
+    private func dropped(_ policy: PacketFilterPolicy, _ mode: PacketTableMode) throws -> Set<String> {
+        let input = try PolicyModifiers(
+            allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.standardUnderlay(), lockdown: mode == .lockdown,
+        )
+        let (configured, configuredModifiers) = try PFPolicyModel.configuredProfile(
+            profile(killSwitch: mode == .killSwitchOn), input, underlayName: "en0", consoleUID: 501, portNAT6: nil,
+        )
+        let (phase, modifiers, context) = try PFPolicyModel.effective(
+            policy, context: configured, modifiers: configuredModifiers, natAnchorMissing: false,
+        )
+        let rules = try PacketFilterRenderer.rules(phase: phase, modifiers: modifiers, context: context)
+        let addresses = ["en0": ["192.168.20.10", "2001:db8:20::10"], "utun7": ["10.77.0.2", "fd00::2"]]
+        let packets = (OrdinaryPacket.physical + OrdinaryPacket.tunnelled).filter { packet in
+            // A packet that no rule matches passes.
+            rules.first {
+                $0.admits(packet.probe, physical: addresses, lan: context.lanSubnets, table: context.tunnelRanges)
+            }?.action == .block
+        }
+        return Set(packets.map(\.name))
+    }
+
+    /// The goldens pin the text, which a deliberate rule change records again. This table pins what the rules do to traffic.
+    @Test(arguments: PacketTableMode.allCases)
+    func `ordinary packets pass or drop as each phase promises`(mode: PacketTableMode) throws {
+        let blocks = mode != .killSwitchOff
+        let physical = Set(OrdinaryPacket.physical.map(\.name))
+        let all = physical.union(OrdinaryPacket.tunnelled.map(\.name))
+        // Without a kill switch: names and IPv6 never leave past the tunnel while it is wanted.
+        let leaks = Set((OrdinaryPacket.dns + OrdinaryPacket.ipv6).map(\.name))
+        let server = OrdinaryPacket.tunnelServer.name, tunnelDNS = OrdinaryPacket.tunnelDNS.name
+        let endpoints = ["198.51.100.8:51820"]
+        for policy in [PacketFilterPolicy.connecting(resolvers: ["192.168.20.1"], endpoints: endpoints), .error] {
+            #expect(try dropped(policy, mode) == (blocks ? all : leaks.union([server, tunnelDNS])), "\(policy)")
+        }
+        let connected = PacketFilterPolicy.connected(interfaceName: "utun7", endpoints: endpoints)
+        #expect(try dropped(connected, mode) == (blocks ? physical : leaks.union([server])))
+        // The sign-in window opens web ports, and under a kill switch the local network, to the console user only.
+        let window = PacketFilterPolicy.captiveWindow(expires: Date().addingTimeInterval(60))
+        let signIn: Set<String> = [OrdinaryPacket.web.name, OrdinaryPacket.localNetwork.name, server]
+        #expect(try dropped(window, mode) == (blocks ? all.subtracting(signIn) : leaks.union([tunnelDNS])))
+        #expect(try dropped(.disconnecting, mode) == (blocks ? all : []))
+        #expect(try dropped(.lockdown, mode) == all)
+        if mode != .lockdown {
+            #expect(try dropped(.disconnected, mode).isEmpty)
+        }
+    }
+}
+
 private extension KillSwitchPolicyTests {
     @Test
     func `a dual-stack tunnel, a split IPv4 tunnel and an explicit allow-outside choice are not blocked`() throws {
@@ -319,7 +428,7 @@ private extension KillSwitchPolicyTests {
         #expect(try !lines(.connected, split).contains(Self.v6Block))
         let allow = try lines(.connected, profile(.v4Only, policy: .allowOutside))
         #expect(!allow.contains(Self.v6Block))
-        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state"))
+        #expect(allow.contains("pass out quick on en0 inet6 all flags S/SA keep state (if-bound)"))
     }
 
     @Test

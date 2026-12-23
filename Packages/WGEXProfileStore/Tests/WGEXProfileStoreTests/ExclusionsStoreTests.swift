@@ -5,10 +5,10 @@ import Testing
 import WGEXCore
 import WGEXProfileStore
 
-/// DEC-087: exclusions persist through the store; a version 2 document without them migrates to version 3 with none.
+/// DEC-087: exclusions persist through the store; a version 2 document without them migrates with none.
 private struct ExclusionsStoreTests {
     @Test
-    func `a version 2 document without exclusions loads with none and is rewritten as version 3`() async throws {
+    func `a version 2 document without exclusions loads with none and is rewritten at the current version`() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let profile = try ProfileQuarantineTests.fixture(name: "Old")
@@ -25,7 +25,7 @@ private struct ExclusionsStoreTests {
         #expect(loaded.exclusions == .empty)
         #expect(loaded == profile)
         let migrated = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: url))
-        #expect(migrated.schemaVersion == 3)
+        #expect(migrated.schemaVersion == ProfileDocument.currentSchemaVersion)
     }
 
     @Test
@@ -40,7 +40,7 @@ private struct ExclusionsStoreTests {
     }
 
     @Test
-    func `a version 3 document is refused by a store that only knows version 2`() async throws {
+    func `a document of a newer version is refused`() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let profile = try ProfileQuarantineTests.fixture(name: "Newer")

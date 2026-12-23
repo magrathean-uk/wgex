@@ -106,6 +106,42 @@ func TestForceHandshakeKeepsRoamedEndpoint(t *testing.T) {
 	mustGet(t, p.b, p.a)
 }
 
+// One silent peer must not cost the others their sessions: only the peer asked
+// for gets a new handshake.
+func TestForceHandshakePeerKeepsOtherSessions(t *testing.T) {
+	p := newPair(t, fastOptions(), "")
+	silent, unknown := newKeyPair(t), newKeyPair(t)
+	extra := fmt.Sprintf("public_key=%s\nallowed_ip=10.98.0.0/24\nendpoint=127.0.0.1:9\n", hexKey(silent.pub))
+	if err := p.a.e.SetConfig(p.a.doc(p.b, p.a.port, loopback(p.b.port), extra)); err != nil {
+		t.Fatal(err)
+	}
+	mustGet(t, p.a, p.b)
+	sent, received := p.a.rec.count(logSentInit), p.b.rec.count(logRecvInit)
+
+	if err := p.a.e.ForceHandshakePeer(silent.pub[:]); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "an initiation to the silent peer", func() bool { return p.a.rec.count(logSentInit) > sent })
+	mustGet(t, p.a, p.b)
+	if got := p.b.rec.count(logRecvInit); got != received {
+		t.Fatalf("the healthy peer saw %d new initiations", got-received)
+	}
+
+	time.Sleep(50 * time.Millisecond) // a peer drops initiations less than 20 ms apart
+	if err := p.a.e.ForceHandshakePeer(p.b.key.pub[:]); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "a new handshake with the peer asked for", func() bool { return p.b.rec.count(logRecvInit) > received })
+	mustGet(t, p.a, p.b)
+
+	if err := p.a.e.ForceHandshakePeer(unknown.pub[:]); err != nil {
+		t.Fatalf("an unknown peer = %v, want it ignored", err)
+	}
+	if err := p.a.e.ForceHandshakePeer([]byte("short")); CodeOf(err) != EINVAL {
+		t.Fatalf("a short key = %v, want EINVAL", err)
+	}
+}
+
 func TestSetTransportUDPKeepsSession(t *testing.T) {
 	p := newPair(t, fastOptions(), "")
 	mustGet(t, p.a, p.b)
@@ -215,6 +251,87 @@ func TestBumpSocketsRebindsToLoopback(t *testing.T) {
 	}
 	mustGet(t, p.a, p.b)
 	mustGet(t, p.b, p.a)
+}
+
+// A handshake forced while the sockets are being rebound waits for them: sent
+// at once it would be lost, and the next one would leave RekeyTimeout later.
+func TestForceHandshakeWaitsForBump(t *testing.T) {
+	p := newPair(t, fastOptions(), "")
+	mustGet(t, p.a, p.b)
+	time.Sleep(50 * time.Millisecond) // a peer drops initiations less than 20 ms apart
+	sent, received := p.a.rec.count(logSentInit), p.b.rec.count(logRecvInit)
+	// No interface has this index, so the first attempt fails.
+	if err := p.a.e.BumpSockets(999999, 999999); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.e.ForceHandshake(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "a failed attempt", func() bool { return p.a.rec.count("bump_sockets attempt 1") > 0 })
+	if got := p.a.rec.count(logSentInit); got != sent {
+		t.Fatalf("%d initiations left before the sockets were open", got-sent)
+	}
+	p.a.e.udp.SetInterfaces(0, 0) // the next attempt succeeds
+	waitFor(t, 2*time.Second, "the initiation to arrive after the rebind", func() bool {
+		return p.b.rec.count(logRecvInit) > received
+	})
+	if got := p.a.rec.count(logSentInit); got != sent+1 {
+		t.Fatalf("%d initiations after the rebind, want 1", got-sent)
+	}
+	mustGet(t, p.a, p.b)
+
+	// With no rebind under way the handshake leaves at once.
+	time.Sleep(50 * time.Millisecond)
+	received = p.b.rec.count(logRecvInit)
+	if err := p.a.e.ForceHandshake(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "an initiation without a rebind", func() bool { return p.b.rec.count(logRecvInit) > received })
+}
+
+// A newer bump takes over the handshake that waited for the one it replaces,
+// and a bump that gives up drops it.
+func TestDeferredHandshakeFollowsTheNewestBump(t *testing.T) {
+	o := fastOptions()
+	o.bumpInterval = 20 * time.Millisecond
+	p := newPair(t, o, "")
+	mustGet(t, p.a, p.b)
+	time.Sleep(50 * time.Millisecond)
+	received := p.b.rec.count(logRecvInit)
+	if err := p.a.e.BumpSockets(999999, 999999); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.e.ForceHandshake(); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.e.BumpSockets(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, "the waiting initiation after the newer bump", func() bool {
+		return p.b.rec.count(logRecvInit) > received
+	})
+
+	if err := p.a.e.BumpSockets(999999, 999999); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.a.e.ForceHandshake(); err != nil {
+		t.Fatal(err)
+	}
+	// Give-up runs every BumpAttempts rebind. Under -race those rebinds can
+	// outlast two seconds when the rest of the engine suite is running.
+	waitFor(t, 8*time.Second, "the bump to give up", func() bool {
+		for _, ev := range p.a.rec.eventsOf(EventEngine) {
+			if ev["event"] == "socketsBumped" && ev["ok"] == false {
+				return true
+			}
+		}
+		return false
+	})
+	p.a.e.bumpMu.Lock()
+	defer p.a.e.bumpMu.Unlock()
+	if p.a.e.bumping || p.a.e.handshakeDue {
+		t.Fatal("a bump that gave up still holds a handshake back")
+	}
 }
 
 func TestTxWithoutRxWhenPeerVanishes(t *testing.T) {

@@ -70,6 +70,7 @@
             let home = model.profiles[0].id
             await model.setTunnel(home, on: true)
             try await TunnelListSupport.until { model.isTunnelOn(home) }
+            model.watch.replyTiming = (.milliseconds(50), .milliseconds(10))
             try queueReview(model, name: "Office", connect: true)
             await model.confirmSwitch()
             let office = try #require(model.profiles.first { $0.name == "Office" }).id
@@ -77,7 +78,16 @@
             #expect(model.switchRequest == nil)
             #expect(calls(fake) == [.start(home, transport: nil), .stop(home), .start(office, transport: nil)])
             try await TunnelListSupport.until { model.isTunnelOn(office) }
-            // The request is only "Connecting…" until live status shows the tunnel active.
+            // On is not yet an answer: the result stays open until a sample shows a handshake, and says so after a while.
+            try await TunnelListSupport.until { model.importOutcome?.start == .noReply(quiet: false) }
+            #expect(model.importOutcome?.startLine.contains("has not answered") == true)
+            let peer = try PeerStatistics(
+                publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now, rxBytes: 92, txBytes: 148,
+                persistentKeepalive: nil,
+            )
+            fake.setStatistics(TunnelStatistics(
+                generation: 1, sampledAt: .now, interfaceName: nil, listenPort: nil, peers: [peer],
+            ))
             try await TunnelListSupport.until { model.importOutcome?.start == .started }
             await TunnelListSupport.finish(model, runner)
         }
@@ -138,6 +148,31 @@
             #expect(model.profiles[0].protection.dnsPolicy != .split(["office.example"]))
             #expect(try await model.store.load(office).protection.dnsPolicy == .split(["office.example"]))
             #expect(try await model.store.load(home).protection.dnsPolicy != .split(["office.example"]))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `a selection that moves while the preferences are saved writes no protection onto another tunnel`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home", "Office"])
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            var policy = model.profiles[1].protection
+            policy.dnsPolicy = .split(["office.example"])
+            #expect(await model.saveProtection(policy, for: office))
+            model.selectedProfileID = home
+            let before = try await model.store.load(home).protection
+            let saving = Task { await model.savePreferences() }
+            await Task.yield()
+            model.selectedProfileID = office
+            await saving.value
+            #expect(try await model.store.load(home).protection == before)
+            #expect(try await model.store.load(office).protection == policy)
+            #expect(model.protection == policy)
+            // A list that got shorter during the wait is not an error either.
+            let again = Task { await model.savePreferences() }
+            await Task.yield()
+            model.profiles.removeAll()
+            await again.value
+            #expect(model.operationMessage == nil)
             await TunnelListSupport.finish(model, runner)
         }
 

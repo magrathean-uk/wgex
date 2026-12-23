@@ -16,11 +16,7 @@ public enum EditorPreviewScenario: String, CaseIterable, Identifiable {
         }
         var input = try Array(FixtureLoader.repository().data("conf/ipv6-dual-stack.conf"))
         let parsed = try parseWgQuick(&input, name: "Home")
-        let model = try ProfileEditorModel(
-            profile: parsed.profile,
-            secrets: parsed.secrets,
-            featureFlags: FeatureFlags(relayTransports: true),
-        )
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
         if self == .errors {
             model.draft.mtu = "9001"; model.draft.peers[0].endpoint = "vpn.example.test:0"
         }

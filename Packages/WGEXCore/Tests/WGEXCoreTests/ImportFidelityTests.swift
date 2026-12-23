@@ -84,7 +84,10 @@ private struct ImportFidelityTests {
         #expect(stored.contains("$WGEX_SECRET:"))
     }
 
-    @Test(arguments: ["\u{1B}[2K\u{1B}[1A", "\u{202E}", "\rEndpoint = 203.0.113.9:51820", "\u{0}\u{7F}\u{85}"])
+    @Test(arguments: [
+        "\u{1B}[2K\u{1B}[1A", "\u{202E}", "\rEndpoint = 203.0.113.9:51820", "\u{0}\u{7F}\u{85}",
+        "\u{2028}AllowedIPs = ::/0", "\u{2029}",
+    ])
     func `control and format characters in a comment never reach the stored copy`(hostile: String) throws {
         let source = try Self.text().replacingOccurrences(of: "\n", with: "\r\n")
         let parsed = try parseWgQuick(Array(("# note \(hostile) end\r\n" + source + "# last \(hostile)").utf8))
@@ -96,9 +99,17 @@ private struct ImportFidelityTests {
         for (index, scalar) in scalars.enumerated() where scalar != "\n" && scalar != "\t" {
             let category = scalar.properties.generalCategory
             let endsLine = scalar == "\r" && index + 1 < scalars.count && scalars[index + 1] == "\n"
-            #expect(endsLine || (category != .control && category != .format), "U+\(String(scalar.value, radix: 16)) at \(index)")
+            let forbidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
+            #expect(endsLine || !forbidden.contains(category), "U+\(String(scalar.value, radix: 16)) at \(index)")
         }
         #expect(stored.components(separatedBy: "\r\n").count == source.components(separatedBy: "\r\n").count + 1)
+    }
+
+    @Test(arguments: ["\u{2028}", "\u{2029}"])
+    func `a line separator outside a comment refuses the file, as other clients read a second line there`(separator: String) throws {
+        let hidden = "SaveConfig = true\(separator)Address = 192.0.2.4/32"
+        let source = try Self.text().replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n\(hidden)\n")
+        #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(Array(source.utf8)) }
     }
 
     @Test
@@ -116,9 +127,9 @@ private struct ImportFidelityTests {
 
     // MARK: IPv6 on IPv4-only tunnels
 
-    @Test
-    func `a full IPv4 tunnel without an IPv6 address imports, blocks IPv6 and says so once`() throws {
-        let parsed = try parseWgQuick(Array(Self.text(allowedIPs: "0.0.0.0/0").utf8))
+    @Test(arguments: ["10.77.0.2/32", "10.77.0.2/32, fd77::2/128"])
+    func `a full IPv4-only tunnel imports, blocks IPv6 and says so once, whatever addresses it has`(addresses: String) throws {
+        let parsed = try parseWgQuick(Array(Self.text(addresses: addresses, allowedIPs: "0.0.0.0/0").utf8))
         #expect(!parsed.diagnostics.contains { $0.severity == .error })
         #expect(parsed.profile.protection.ipv6Policy == .blockOutside)
         #expect(Self.codes(parsed).filter { $0 == .ipv6BlockedIPv4Only }.count == 1)
@@ -129,9 +140,9 @@ private struct ImportFidelityTests {
         #expect(!allowed.validate().contains { $0.code == .ipv6BlockedIPv4Only })
     }
 
-    @Test(arguments: [("10.77.0.2/32, fd77::2/128", "0.0.0.0/0"), ("10.77.0.2/32", "0.0.0.0/0, ::/0"), ("10.77.0.2/32", "10.77.0.0/24")])
-    func `a tunnel that is not a full IPv4-only one keeps its policy and has no IPv6 line`(addresses: String, allowedIPs: String) throws {
-        let parsed = try parseWgQuick(Array(Self.text(addresses: addresses, allowedIPs: allowedIPs).utf8))
+    @Test(arguments: ["0.0.0.0/0, ::/0", "10.77.0.0/24"])
+    func `a tunnel that is not a full IPv4-only one keeps its policy and has no IPv6 line`(allowedIPs: String) throws {
+        let parsed = try parseWgQuick(Array(Self.text(allowedIPs: allowedIPs).utf8))
         #expect(parsed.profile.protection.ipv6Policy == .tunnel)
         #expect(!Self.codes(parsed).contains(.ipv6BlockedIPv4Only))
     }

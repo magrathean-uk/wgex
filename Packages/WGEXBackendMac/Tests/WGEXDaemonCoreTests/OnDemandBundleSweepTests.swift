@@ -5,6 +5,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
+import WGEXProfileStore
 
 /// A repository that can fail the registration read of one profile, or the registration write that enables
 /// start-before-login, and forwards everything else (purge replay included).
@@ -17,11 +18,16 @@ private final class SweepFaultRepository: ProfileRepository {
         self.base = base
     }
 
-    func load(_ id: UUID) throws -> RegisteredProfile? {
+    /// Neither the record nor its accepted repair copy can be read.
+    private func read(_ id: UUID, _ body: () throws -> RegisteredProfile?) throws -> RegisteredProfile? {
         if id == unreadable.withLock({ $0 }) {
             throw HostTestError.injected
         }
-        return try base.load(id)
+        return try body()
+    }
+
+    func load(_ id: UUID) throws -> RegisteredProfile? {
+        try read(id) { try base.load(id) }
     }
 
     func save(_ profile: RegisteredProfile) throws {
@@ -40,7 +46,7 @@ private final class SweepFaultRepository: ProfileRepository {
     }
 
     func recordForRepair(_ id: UUID) throws -> RegisteredProfile? {
-        try base.recordForRepair(id)
+        try read(id) { try base.recordForRepair(id) }
     }
 
     func otherRecords(excluding id: UUID) throws -> [RegisteredProfile] {
@@ -99,6 +105,25 @@ private extension OnDemandRig {
     func enableBootIntent() async throws -> Reply {
         try await controller.handle(
             .setStartBeforeLoginIntent(profileID: profile.id, enabled: true), context: context, secrets: ControllerHarness.bundle(),
+        )
+    }
+
+    /// The rig's profile with a preshared key under a fresh reference, as a save that replaced the key writes it.
+    func withPresharedKey() throws -> TunnelProfile {
+        var keyed = profile
+        let peer = try #require(keyed.peers.first).publicKey
+        keyed.peers[0].hasPresharedKey = true
+        keyed.secrets.presharedKeys = [peer: .daemonStore(id: UUID())]
+        return keyed
+    }
+
+    /// Arms with the profile's private key and a synthetic preshared key.
+    func arm(presharedKey byte: UInt8) async throws -> Reply {
+        var writer = try SecretsWireWriter(privateKey: ControllerHarness.testKey())
+        var key = Data(repeating: byte, count: 32)
+        try writer.appendPresharedKey(SecretBytes(wiping: &key), for: #require(profile.peers.first).publicKey)
+        return try await controller.handle(
+            .armOnDemand(profileID: profile.id, hasSecrets: true), context: context, secrets: SecretsWireLayout.decode(writer.finish()),
         )
     }
 
@@ -181,7 +206,7 @@ private struct OnDemandBundleSweepTests {
             // The journalled deletion still names the bundle: its replay removes it, so the sweep finds nothing.
             #expect(sink.sweepLines.isEmpty)
         case .afterSupersede, .heldBeforeFlagWrite, .flagWriteFailed:
-            #expect(sink.sweepLines == ["bundle sweep: removed unclaimed bundle \(id.uuidString)"])
+            #expect(sink.sweepLines == ["bundle sweep: removed=1 unreadable=0 failed=0"])
             #expect(await replacement.status.phase == .idle)
         }
         if let held {
@@ -231,7 +256,7 @@ private struct OnDemandBundleSweepTests {
             return faults
         })
         #expect(await rig.secretsStored())
-        #expect(sink.sweepLines == ["bundle sweep: kept bundle \(id.uuidString); claim state unreadable"])
+        #expect(sink.sweepLines == ["bundle sweep: removed=0 unreadable=1 failed=0"])
     }
 
     @Test
@@ -248,14 +273,7 @@ private struct OnDemandBundleSweepTests {
         #expect(await !rig.secretsStored(rig.profile.id))
         #expect(await rig.secretsStored(claimed.id))
         #expect(await !rig.secretsStored(orphan))
-        #expect(Set(sink.sweepLines) == [
-            "bundle sweep: removed unclaimed bundle \(rig.profile.id.uuidString)",
-            "bundle sweep: removed unclaimed bundle \(orphan.uuidString)",
-        ])
-        #expect(sink.sweepLines.count == 2)
-        for line in sink.sweepLines {
-            #expect(!line.contains("PrivateKey") && line.utf8.count < 100, "a sweep line names the bundle and nothing else")
-        }
+        #expect(sink.sweepLines == ["bundle sweep: removed=2 unreadable=0 failed=0"])
     }
 
     @Test
@@ -277,5 +295,78 @@ private struct OnDemandBundleSweepTests {
         try bundles.replace("not-a-bundle.blob", with: Data([1]))
         try bundles.replace(id.uuidString + "-other.blob", with: Data([1]))
         #expect(try await rig.harness.store.storedBundleProfileIDs() == [id])
+    }
+
+    // MARK: Whose keys a bundle holds, and how long it stays
+
+    @Test(arguments: [true, false])
+    func `a replaced preshared key of an armed, idle tunnel is never answered with the old one`(resent: Bool) async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        let first = try rig.withPresharedKey()
+        #expect(await rig.controller.installProfileCAS(first, expectedRevision: 1, context: rig.context) == .profileRevision(2))
+        #expect(try await rig.arm(presharedKey: 1) == .ok)
+        await rig.idle()
+        #expect(rig.intent == nil)
+        // The save sends the public document alone: same peers and public key, a fresh reference for the new key.
+        let second = try rig.withPresharedKey()
+        #expect(await rig.controller.installProfileCAS(second, expectedRevision: 2, context: rig.context) == .profileRevision(3))
+        #expect(try await rig.armedInRegistry())
+        await #expect(throws: SecretStoreError.notFound) {
+            _ = try await rig.harness.store.loadBundle(profileID: second.id, binding: SecretBundleBinding(second))
+        }
+        if resent {
+            #expect(try await rig.arm(presharedKey: 2) == .ok)
+        }
+        await rig.idle()
+        try await rig.underlay(OnDemandRig.ethernet)
+        let phase = await rig.controller.status.phase
+        if resent {
+            #expect(await phase == .active(rig.controller.currentGeneration))
+        } else {
+            guard case .failed(.secretsUnavailable, _, needsSecrets: true) = phase else {
+                Issue.record("the old key was used: \(phase)"); return
+            }
+        }
+    }
+
+    @Test
+    func `a bundle stored before bindings existed still opens`() async throws {
+        let rig = try await OnDemandRig(.off)
+        try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: rig.profile.id)
+        let bytes = try await rig.harness.store.loadBundle(profileID: rig.profile.id, binding: SecretBundleBinding(rig.profile))
+        let expected = try ControllerHarness.bundle().wireBytes()
+        let same = bytes.constantTimeEquals(expected)
+        #expect(same)
+    }
+
+    @Test
+    func `aborting a trial of an armed tunnel keeps the keys its next automatic start needs`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        try await rig.arm(); await rig.idle()
+        _ = try await rig.controller.startCutover(profileID: rig.profile.id, connectionUID: OnDemandRig.uid, confirmWithin: 300)
+        #expect(await rig.controller.cutoverIsArmed)
+        try await rig.controller.abortCutover(connectionUID: OnDemandRig.uid)
+        await rig.idle()
+        #expect(rig.intent == nil)
+        #expect(try await rig.armedInRegistry())
+        #expect(await rig.secretsStored())
+        #expect(try rig.journalledDeletions().isEmpty)
+        #expect(await rig.onDemand?.decision == .disconnect, "the rules decide again once the trial is over")
+        try await rig.underlay(OnDemandRig.ethernet)
+        #expect(rig.intent?.startedOnDemand == true)
+    }
+
+    @Test(arguments: [true, false])
+    func `turning start before login off removes an idle tunnel's keys, unless it is armed`(armed: Bool) async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        if armed {
+            try await rig.arm(); await rig.idle()
+        }
+        #expect(try await rig.enableBootIntent() == .ok)
+        #expect(await rig.secretsStored())
+        #expect(await rig.send(.setStartBeforeLoginIntent(profileID: rig.profile.id, enabled: false)) == .ok)
+        await rig.idle()
+        #expect(try !rig.bootFlag())
+        #expect(await rig.secretsStored() == armed)
     }
 }

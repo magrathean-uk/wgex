@@ -101,7 +101,7 @@ public struct ImportReviewScreen: View {
             let canRun = false
         #endif
         return HookReviewSection(
-            hooks: model.hooks, canRun: canRun, choice: model.hookChoice, didConvert: model.convertsHooks,
+            hooks: model.hooks, canRun: canRun, choice: model.hookChoice, didConvert: model.didConvertHooks,
             onConvert: { model.convertHooks() }, onChoose: { model.hookChoice = $0 },
         )
     }
@@ -116,7 +116,7 @@ public struct ImportReviewScreen: View {
         ].compactMap(\.self)
     }
 
-    /// The same facts as the Mac review: destination, peers, addresses, routes and DNS.
+    /// The same facts as the Mac review: destination, peers, addresses, routes, exclusions and DNS.
     private var summarySection: some View {
         let summary = model.summary
         return Section(ImportCopy.summaryTitle) {
@@ -124,6 +124,9 @@ public struct ImportReviewScreen: View {
             LabeledContent(ImportCopy.rowPeers, value: summary.servers)
             LabeledContent(MacStrings.tunnelAddress, value: summary.addresses)
             LabeledContent(MacStrings.routes, value: summary.routes)
+            if let exclusions = summary.exclusions {
+                LabeledContent(MacStrings.exclusions, value: exclusions)
+            }
             LabeledContent(MacStrings.dns, value: summary.dns)
         }
     }
@@ -151,13 +154,13 @@ private extension View {
     @ViewBuilder func importReviewButton(prominent: Bool) -> some View {
         #if os(iOS)
             if prominent {
-                buttonStyle(.borderedProminent)
+                buttonStyle(.borderedProminent).prominentTint()
             } else {
                 buttonStyle(.bordered)
             }
         #else
             if prominent {
-                buttonStyle(.glassProminent)
+                buttonStyle(.glassProminent).prominentTint()
             } else {
                 buttonStyle(.glass)
             }
@@ -165,7 +168,7 @@ private extension View {
     }
 }
 
-/// Shared import choice; tunnel routing is unavailable when the interface has no IPv6 address.
+/// Shared import choice for a tunnel that carries IPv4 only, so IPv6 through the tunnel is not offered.
 package struct ImportIPv6PolicyPicker: View {
     @Bindable package var model: ImportReviewModel
 

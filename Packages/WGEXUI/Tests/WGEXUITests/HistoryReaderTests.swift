@@ -63,6 +63,8 @@ private struct HistoryReaderTests {
         #expect(HistoryCopy.eventsNote.contains("your time zone") && HistoryCopy.eventsNote.contains("UTC"))
         #expect(HistoryCopy.rawNote.contains("UTC"))
         #expect(HistoryCopy.note(raw: true) == HistoryCopy.rawNote)
+        #expect(HistoryCopy.deviceNote(raw: true).contains("UTC") && HistoryCopy.deviceNote(raw: false).contains("your time zone"))
+        #expect(!HistoryCopy.deviceNote(raw: true).contains("background service"), "iPhone and iPad have none")
         #expect(HistoryCopy.saveNote(raw: false).contains("Events") && HistoryCopy.saveNote(raw: true).contains("Raw"))
         #expect(HistoryCopy.retained(updated: nil) != HistoryCopy.retained(updated: Date(timeIntervalSince1970: 0)))
     }

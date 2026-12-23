@@ -31,7 +31,8 @@ public enum HookStrings {
     public static let runAnywayButton = "Run anyway"
     public static let runAnywayHelp = "Asks for your administrator password when you save. WGEX then runs this text as root with /bin/sh, "
         + "when the tunnel connects and disconnects. It approves the text only, not the programs and files the text names: "
-        + "WGEX refuses to run a hook that names a file, or a folder that holds or would hold it, that root does not own or that others can write to, even if the file does not exist yet. "
+        + "WGEX refuses to run a hook when a full path written in the text, or a folder above it, is not owned by root or can be written to by others, even if the file does not exist yet. "
+        + "It does not check paths built with ~, variables or wildcards: approve such a hook only if you know what it runs. "
         + "Any change to the text turns hooks off and asks again."
     public static let consentUnknown = "WGEX could not read whether hooks are approved for this tunnel. Their state is unknown, not off."
     public static func userWritable(_ path: String) -> String {
@@ -42,6 +43,7 @@ public enum HookStrings {
     public static let cancelRunRequest = "Keep hooks off"
     public static let running = "Hooks run as written. You approved this exact text on this Mac."
     public static let turnOff = "Turn hooks off"
+    public static let turnOffRequested = "Hooks will be turned off when you save. Until then they stay approved."
     public static let changedSinceApproval = "The hook text changed since you approved it, so hooks are off. Choose Run anyway to approve the new text."
     public static let converted = "The lines that only set DNS or routes were converted. The tunnel keeps those settings."
     public static func linuxOnly(_ tool: String) -> String {
@@ -62,6 +64,7 @@ public struct HookReviewSection: View {
     private let didConvert: Bool
     private let consentedHash: String?
     private let consentUnknown: Bool
+    private let turnOffPending: Bool
     private let onConvert: () -> Void
     private let onChoose: (HookChoice) -> Void
     private let onTurnOff: () -> Void
@@ -69,13 +72,14 @@ public struct HookReviewSection: View {
     /// - Parameters:
     ///   - canRun: Mac only. Elsewhere "Run anyway" is not offered and the lines are described as ignored.
     ///   - consentedHash: the hash the daemon holds consent for, when this tunnel is already approved.
+    ///   - turnOffPending: Turn hooks off was chosen, and the save that carries it out is still to come.
     public init(
         hooks: [HookLine], canRun: Bool, choice: HookChoice, didConvert: Bool = false, consentedHash: String? = nil,
-        consentUnknown: Bool = false,
+        consentUnknown: Bool = false, turnOffPending: Bool = false,
         onConvert: @escaping () -> Void, onChoose: @escaping (HookChoice) -> Void, onTurnOff: @escaping () -> Void = {},
     ) {
         self.hooks = hooks; self.canRun = canRun; self.choice = choice; self.didConvert = didConvert; self.consentedHash = consentedHash
-        self.consentUnknown = consentUnknown
+        self.consentUnknown = consentUnknown; self.turnOffPending = turnOffPending
         self.onConvert = onConvert; self.onChoose = onChoose; self.onTurnOff = onTurnOff
     }
 
@@ -135,7 +139,11 @@ public struct HookReviewSection: View {
                 Text(HookStrings.runRequested)
                 Button(HookStrings.cancelRunRequest) { onChoose(.off) }
             } else {
-                if consentedHash != nil { Text(HookStrings.changedSinceApproval).foregroundStyle(.secondary) }
+                if turnOffPending {
+                    Text(HookStrings.turnOffRequested)
+                } else if consentedHash != nil {
+                    Text(HookStrings.changedSinceApproval).foregroundStyle(.secondary)
+                }
                 Button(HookStrings.runAnywayButton) { onChoose(.runAnyway) }
                 Text(HookStrings.runAnywayHelp).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

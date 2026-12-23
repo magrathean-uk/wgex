@@ -120,7 +120,7 @@ internal struct OnDemandTicket: Sendable, Equatable {
 /// A fresh SSID reading is wanted after an invalidation (ADR-030 sections 3 and 4).
 internal enum OnDemandAsk: Sendable, Equatable {
     case normal
-    /// Daemon start: settle for up to 10 s while the owner is the console user, even with no reporter yet.
+    /// Daemon start: settle for up to 10 s while the owner is the console user, or may be, even with no reporter yet.
     case startup
 }
 
@@ -169,6 +169,10 @@ internal struct OnDemandCoordinator {
     internal var evaluating = false
     internal var rerun = false
     internal var startupEvaluated = false
+    /// Until when an app that restarts with the daemon may still report first. Set at the daemon start and dropped by the first
+    /// accepted report, so an input that invalidates meanwhile (the first console report comes after reconciliation) keeps the
+    /// wait instead of ending it.
+    internal var startupSettleEnds: Duration?
     internal var status: OnDemandStatus?
     internal var reporters: @Sendable () async -> Int = { 0 }
     /// Queued runs, settle timers and replays, so host tests can wait for quiescence.

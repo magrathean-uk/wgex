@@ -12,15 +12,14 @@
         var profiles: [TunnelProfile] { get }
         var selectedProfileID: UUID? { get set }
         var status: TunnelStatus { get }
-        var featureFlags: FeatureFlags { get set }
         var protection: ProtectionPolicy { get set }
-        var automaticFailover: Bool { get set }
-        var notifications: Bool { get set }
         var onboardingComplete: Bool { get set }
         /// The guided migration's saved progress; the app writes it with its preferences and reads it at launch.
         var migration: IOSMigrationProgress? { get set }
         var backendMessage: String { get }
         var operationMessage: String? { get }
+        /// The tunnel `operationMessage` is about; nil when it is about no one tunnel.
+        var operationMessageProfileID: UUID? { get }
         var isBusy: Bool { get }
         var userInitiated: Bool { get }
         /// Where the status report stands: waiting for the first one, current, or interrupted (#31).
@@ -70,9 +69,16 @@
         func prepareScannedCode(_ payload: String)
         func reportScanFailure(_ failure: IOSScanFailure)
         func importFile(at url: URL)
+        /// Why a file opened from another app was refused, until dismissed. Such a file has no review, so no sheet opens for it.
+        var refusedFile: String? { get }
+        func dismissRefusedFile()
         func createFromScratch()
         func skipReview()
+        /// Drops every review. Does nothing while one is being saved.
         func cancelImport()
+        /// Opens the next file that arrived while an import was being saved, if any. The shell calls it once no sheet or editor
+        /// is open, so the file is reviewed after that import instead of replacing it.
+        func openHeldImport()
         func confirmImport() async
         func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws
         func deleteProfiles(at offsets: IndexSet) async
@@ -99,8 +105,8 @@
         /// wait until it is up again) so the saved setting is really in force. False when it was not saved. A restart that
         /// fails leaves the tunnel as the failure handling defines and tells the person the kill switch is on at the next connect.
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
-        /// True while `armKillSwitch` restarts the tunnel; the shell shows "Turning on the kill switch…".
-        var killSwitchRestarting: Bool { get }
+        /// The tunnel `armKillSwitch` is restarting; its page and the list show "Turning on the kill switch…". Nil otherwise.
+        var killSwitchRestartingID: UUID? { get }
         /// When the system says this tunnel's current connection began; nil when unknown or not connected.
         func connectedDate(of id: UUID) async -> Date?
         /// True when this tunnel's private key is not in the Keychain (a backup restored to another device): it is listed as
@@ -113,6 +119,10 @@
         /// True while the stored tunnels cannot be read (device locked, store denied). The list is then unknown, not empty,
         /// so the shell shows a locked state and never first-run setup.
         var storeLocked: Bool { get }
+        /// Stored tunnels this version cannot read. They are not in `profiles`: they are listed apart, and only deleted from here.
+        var unreadableTunnels: [IOSUnreadableTunnel] { get }
+        /// Stops the tunnel if it runs and deletes everything stored for it.
+        func deleteUnreadable(_ id: UUID) async
         /// True when the list held no tunnel at the moment the stored state was read. The model records it with the read, so
         /// the first-tunnel offer never depends on a screen having drawn the empty list in between.
         var listWasEmptyWhenRead: Bool { get }
@@ -120,6 +130,8 @@
         var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
         /// The first-connect self-test while it runs; nil otherwise.
         var selfTestProgress: IOSSelfTestProgress? { get }
+        /// The tunnel under test while `selfTestProgress` is set.
+        var selfTestProfileID: UUID? { get }
         /// A failed self-test, shown until dismissed.
         var selfTestFailure: IOSSelfTestFailureNotice? { get }
         /// Tests a migrated tunnel after its first connection. It judges the tunnel (records a pass, or disconnects it) unless
@@ -140,13 +152,37 @@
             set {}
         }
 
+        var operationMessageProfileID: UUID? { nil }
+
+        /// What a place about tunnel `id` shows of `operationMessage`: nothing when the message is about another tunnel. With nil,
+        /// only a message about no one tunnel.
+        func operationMessage(for id: UUID?) -> String? {
+            IOSOperationMessage.shown(operationMessage, about: operationMessageProfileID, on: id)
+        }
+
+        /// `operationMessage` where several tunnels are listed, naming the one it is about.
+        var listedOperationMessage: String? {
+            IOSOperationMessage.listed(operationMessage, name: profiles.first { $0.id == operationMessageProfileID }?.name)
+        }
+
+        /// What to ask before tunnel `id` is turned on: nil when no other tunnel is on.
+        func switchQuestion(for id: UUID) -> IOSSwitchRequest? {
+            guard let running = activeProfileID, running != id, isTunnelOn(running),
+                  let current = profiles.first(where: { $0.id == running }), let next = profiles.first(where: { $0.id == id })
+            else { return nil }
+            return IOSSwitchRequest(runningName: current.name, incomingName: next.name, savesIncoming: false)
+        }
+
         var restorationPending: Bool { false }
         var storageUnavailable: Bool { false }
         func keyIsMissing(_: UUID) -> Bool { false }
-        var killSwitchRestarting: Bool { false }
+        var killSwitchRestartingID: UUID? { nil }
         func connectedDate(of _: UUID) async -> Date? { nil }
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }
+        var unreadableTunnels: [IOSUnreadableTunnel] { [] }
+        func deleteUnreadable(_: UUID) async {}
+        func openHeldImport() {}
         var listWasEmptyWhenRead: Bool { false }
         var acknowledgements: String? { nil }
         var firstTunnelOffer: IOSFirstTunnelOffer? {
@@ -155,6 +191,9 @@
         }
 
         var selfTestProgress: IOSSelfTestProgress? { nil }
+        var selfTestProfileID: UUID? { nil }
+        var refusedFile: String? { nil }
+        func dismissRefusedFile() {}
         var selfTestFailure: IOSSelfTestFailureNotice? { nil }
         func runSelfTest(_: UUID, connectionStart _: Date) async {}
         func dismissSelfTestFailure() {}
@@ -173,6 +212,23 @@
         func dismissImportOutcome() {}
         func saveProtection(_: ProtectionPolicy, for _: UUID) async -> Bool { true }
 
+        /// Whether the tunnel's page has something to show of its first connection: a running test, the restart for the kill
+        /// switch or a failed test.
+        func hasFirstConnectNotice(for id: UUID) -> Bool {
+            selfTestProfileID == id || killSwitchRestartingID == id || selfTestFailure?.profileID == id
+        }
+
+        /// Names what the waiting import would leave behind if it ended without the reviews in `added`, so the clean-up
+        /// advice never tells a person to delete the only copy of a tunnel.
+        func noteLeftOut(added: [ImportReviewModel] = []) {
+            let reviewed = pendingReviews.filter { review in !added.contains { $0 === review } }.map(\.name)
+            // A file of the archive that is no configuration is no tunnel, and the row "and N more" has no reason.
+            let unread = importSkipped.filter { !$0.reason.isEmpty && $0.reason != ImportCopy.notAConfFile }.map(\.name)
+            guard !(reviewed + unread).isEmpty, var progress = migration else { return }
+            progress.leaveOut(reviewed + unread)
+            if progress != migration { migration = progress }
+        }
+
         /// The deletion routes share this: tunnels are deleted by identity, so a reordered or changed list deletes what was named.
         func deleteProfiles(ids: [UUID]) async {
             let offsets = IndexSet(profiles.enumerated().filter { ids.contains($0.element.id) }.map(\.offset))
@@ -188,10 +244,6 @@
             case .idle, .failed, .stopping: return false
             default: return true
             }
-        }
-
-        var allowsProfileSelection: Bool {
-            switch status.phase { case .idle, .failed: true; default: false }
         }
 
         var selectedProfile: TunnelProfile? {

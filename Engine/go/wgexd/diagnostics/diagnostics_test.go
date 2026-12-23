@@ -109,6 +109,29 @@ func TestRedactionFragmentsAndBounds(t *testing.T) {
 		t.Fatal("invalid kind accepted")
 	}
 }
+func TestUnregisteredKeyInsideARunIsRemoved(t *testing.T) {
+	r, _ := NewRedactor(false)
+	var raw [32]byte
+	for i := range raw {
+		raw[i] = byte(i*7 + 3)
+	}
+	for _, key := range []string{base64.StdEncoding.EncodeToString(raw[:]), base64.RawURLEncoding.EncodeToString(raw[:]), hex.EncodeToString(raw[:])} {
+		for _, in := range []string{
+			"/var/lib/example/a/" + key, strings.Repeat("a/", 16) + key, "end of a line\n" + key,
+			key + "suffix", strings.Repeat("a", 43) + key + " next", key + key,
+		} {
+			out := r.Redact(in)
+			for i := 0; i+9 <= len(key); i++ {
+				if strings.Contains(out, key[i:i+9]) {
+					t.Fatalf("part of the key stays: %q", out)
+				}
+			}
+		}
+	}
+	if got := r.Redact("handshake after 3 attempts, mtu 1420"); got != "handshake after 3 attempts, mtu 1420" {
+		t.Fatalf("ordinary text changed: %q", got)
+	}
+}
 func TestConcurrentRedaction(t *testing.T) {
 	r, _ := NewRedactor(false)
 	ring := NewRing(r, 2048)

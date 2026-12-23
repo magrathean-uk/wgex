@@ -80,7 +80,7 @@ public final class ExportModel: CustomStringConvertible, CustomReflectable {
     }
 
     /// The name a single-tunnel file starts with; also the page's value before the model exists.
-    public nonisolated static let defaultFilename = "WireGuard.conf"
+    public nonisolated static let defaultFilename = "tunnel.conf"
 
     public var suggestedFilename: String {
         Self.filename(forTunnelNamed: profile.name)

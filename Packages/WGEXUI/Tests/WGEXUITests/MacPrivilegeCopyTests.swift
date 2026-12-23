@@ -8,7 +8,7 @@ import WGEXUI
 
     private struct MacPrivilegeCopyTests {
         @Test(arguments: [
-            (TunnelError.revisionConflict, "Another copy of WGEX changed this tunnel; reload and try again"),
+            (TunnelError.revisionConflict, "Another copy of WGEX changed this tunnel."),
             (.busy, "The service is busy; try again in a moment"),
         ])
         func `conflict and busy retain actionable copy across error adapters`(_ error: TunnelError, expected: String) {
@@ -30,8 +30,9 @@ import WGEXUI
             let copy = MacAppErrorCopy.resolve(reason)
             #expect(copy == MacErrorCopy(.secureRequired))
             #expect(copy.title == "Secure install needed")
-            #expect(copy.action.contains("Secure Install"))
-            #expect(copy.action.contains("Settings"))
+            // The names on the button and the page, not names of their own.
+            #expect(copy.action.contains(MacStrings.secureInstall))
+            #expect(copy.action.contains(MacSettingsTab.service.title))
         }
     }
 #endif

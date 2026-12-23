@@ -150,6 +150,9 @@ public struct PFModifiers: Sendable, Equatable {
     /// blocks cannot rely on a route (the `::/0` blackhole is gone) or on the primary underlay alone. They render without an
     /// interface binding, so they hold on every interface; the tunnel's own pass precedes them.
     public let routesUnmanaged: Bool
+    /// Ranges of the tunnel that have no route, because a local network of this Mac holds their place. That network may be on
+    /// another interface than the primary one, so they are blocked on every interface but the tunnel.
+    public let unroutedRanges: [IPAddressRange]
 
     public init(
         allowLAN: Bool = false, captiveWindow: Bool = false, ipv6Policy: IPv6Policy = .tunnel,
@@ -157,8 +160,10 @@ public struct PFModifiers: Sendable, Equatable {
         ipv6Underlay: PFInterface? = nil, canary: PFCanaryFamily = .ipv4, exclusions: [IPAddressRange] = [],
         exclusionPorts: [PortExclusion] = [], portNAT: PFPortNAT? = nil, portNAT6: PFPortNAT? = nil,
         allowOutsideIPv4: Bool = false, killSwitch: Bool = true, routesUnmanaged: Bool = false,
+        unroutedRanges: [IPAddressRange] = [],
     ) {
         self.killSwitch = killSwitch
+        self.unroutedRanges = Array(Set(unroutedRanges.map(\.network))).sorted()
         self.routesUnmanaged = routesUnmanaged
         self.canary = canary
         self.portNAT = portNAT; self.portNAT6 = portNAT6
@@ -261,6 +266,10 @@ public struct PFContext: Sendable {
     package let scopedResolvers: [PFResolver]
     public let tunnelDNS: [PFAddress]
     public let lanTunnelDNS: [PFAddress]
+    /// The profile's DNS servers that no AllowedIPs entry carries: their route is the physical one, so port 53 passes there.
+    package let outsideDNS: [PFAddress]
+    /// The profile's ListenPort, passed inbound to the interface's own address so a peer without an Endpoint can connect.
+    package let listenPort: UInt16?
     public let useSystemDNS: Bool
     public let lanSubnets: [IPAddressRange]
     public let tunnelRanges: [IPAddressRange]
@@ -274,7 +283,7 @@ public struct PFContext: Sendable {
         underlay: PFInterface, tunnel: PFInterface? = nil, endpoints: [PFEndpoint] = [],
         resolvers: [PFAddress] = [], tunnelDNS: [PFAddress] = [], lanTunnelDNS: [PFAddress] = [],
         lanSubnets: [IPAddressRange] = [], tunnelRanges: [IPAddressRange] = [], useSystemDNS: Bool = false, consoleUID: UInt32,
-        scopedResolvers: [PFResolver] = [],
+        scopedResolvers: [PFResolver] = [], outsideDNS: [PFAddress] = [], listenPort: UInt16? = nil,
     ) throws {
         guard lanSubnets.allSatisfy({ $0.networkPrefixLength > 0 }),
               lanTunnelDNS.allSatisfy({ address in lanSubnets.contains { $0.contains(address.range) } })
@@ -287,6 +296,7 @@ public struct PFContext: Sendable {
         }
         self.tunnelDNS = Array(Set(tunnelDNS)).sorted()
         self.lanTunnelDNS = Array(Set(lanTunnelDNS)).sorted()
+        self.outsideDNS = Array(Set(outsideDNS)).sorted(); self.listenPort = listenPort
         self.useSystemDNS = useSystemDNS
         self.lanSubnets = Array(Set(lanSubnets.map(\.network))).sorted()
         self.tunnelRanges = Array(Set(tunnelRanges.filter { $0.networkPrefixLength > 0 }.map(\.network) + tunnelDNS.map(\.range))).sorted()

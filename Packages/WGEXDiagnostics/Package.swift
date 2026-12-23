@@ -45,5 +45,21 @@ private let package = Package(
             ],
             swiftSettings: swiftSettings,
         ),
+        // The adapter is compiled here from the daemon source. Depending on WGEXDaemonDiagnostics
+        // would link WGEXDiagnostics a second time beside the local target.
+        .testTarget(
+            name: "WGEXDiagnosticsAdapterTests",
+            dependencies: [
+                "WGEXDiagnostics",
+                .product(name: "WGEXCore", package: "WGEXCore"),
+                .product(name: "WGEXEngineInterface", package: "WGEXEngineInterface"),
+                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
+                .product(name: "WGEXDaemonCore", package: "WGEXBackendMac"),
+                .product(name: "WGEXDaemonCoreTesting", package: "WGEXBackendMac"),
+                .product(name: "WGEXDaemonProtocol", package: "WGEXBackendMac"),
+                .product(name: "WGEXTesting", package: "WGEXTesting"),
+            ],
+            swiftSettings: swiftSettings,
+        ),
     ],
 )

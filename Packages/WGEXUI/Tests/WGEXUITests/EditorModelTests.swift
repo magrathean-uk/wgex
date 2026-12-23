@@ -39,6 +39,7 @@ private struct EditorModelTests {
             (.keepaliveClampedByCarrier, [.peers, .transport]), (.exclusionPortEphemeral, [.exclusions]),
             (.missingDNS, [.dns]), (.noAllowedIPs, [.peers]), (.unusualMTU, [.mtu]), (.adjustedMTU, [.mtu]),
             (.ipv6BlockedIPv4Only, [.ipv6Policy]), (.unreadableComment, [.summary]), (.notUTF8Text, [.summary]),
+            (.exclusionsInComment, [.exclusions]),
         ]
         #expect(Set(mappings.map(\.0)) == Set(ConfigDiagnostic.Code.allCases))
         for (code, fields) in mappings {
@@ -115,6 +116,23 @@ private struct EditorModelTests {
     }
 
     @Test
+    func `text that is not a key changes nothing, and a key with spaces around it is taken`() throws {
+        let model = try editor()
+        let id = try #require(model.draft.peers.first?.id)
+        let original = model.privateKeyForField()
+        let presharedKey = model.presharedKeyForField(peerID: id)
+        #expect(!ProfileEditorModel.commitKeyText("not a key", using: { try model.setPrivateKey($0) }))
+        #expect(!ProfileEditorModel.commitKeyText("not a key", using: { try model.setPresharedKey($0, peerID: id) }))
+        #expect(model.canSave && model.canEditAsText && !model.isDirty)
+        #expect(model.privateKeyForField() == original && model.presharedKeyForField(peerID: id) == presharedKey)
+        let other = ProfileEditorModel()
+        other.generateKeypair()
+        let replacement = try #require(other.privateKeyForField())
+        #expect(ProfileEditorModel.commitKeyText(" \(replacement) \n", using: { try model.setPrivateKey($0) }))
+        #expect(model.privateKeyForField() == replacement && model.canSave)
+    }
+
+    @Test
     func `peers reorder with stable identity and helpers edit the exported routes`() throws {
         let model = try editor()
         let id = try #require(model.draft.peers.first?.id)
@@ -146,5 +164,48 @@ private struct EditorModelTests {
             let leaked = try EditorFixtures.containsSecret(text); #expect(!leaked)
         }
         #expect(Mirror(reflecting: model).children.isEmpty)
+    }
+
+    @Test
+    func `spaces and line ends around a pasted value are not part of it`() throws {
+        let model = try editor()
+        let before = try model.validatedProfile()
+        let peer = model.draft.peers[0]
+        model.draft.peers[0].publicKey = " \(peer.publicKey)\n"
+        model.draft.peers[0].endpoint = "\t\(peer.endpoint) "
+        model.draft.peers[0].keepalive = " \(peer.keepalive) "
+        model.draft.listenPort = " 51820\n"
+        #expect(model.canSave)
+        #expect(ProfileEditorModel.endpointValidation(model.draft.peers[0].endpoint) == .valid)
+        let after = try model.validatedProfile()
+        #expect(after.peers == before.peers)
+        #expect(after.interface.listenPort == 51820)
+        model.draft.peers[0].publicKey = "\(peer.publicKey) x"
+        #expect(!model.canSave)
+    }
+
+    @Test
+    func `a keepalive of 0 and a domain in capitals leave the imported file its comments in an export`() throws {
+        let model = try editor()
+        model.draft.peers[0].keepalive = "0"
+        model.draft.searchDomains = "Corp.Example"
+        let profile = try model.validatedProfile()
+        #expect(profile.peers[0].persistentKeepalive == nil)
+        #expect(profile.interface.searchDomains == ["corp.example"])
+        let plan = planWgQuickExport(profile)
+        #expect(plan.fidelity == .originalWithEdits)
+        #expect(plan.text.hasPrefix("# WGEX TEST FIXTURE") && !plan.text.contains("PersistentKeepalive"))
+    }
+
+    @Test
+    func `the Split DNS domains come back when Split DNS is chosen again`() throws {
+        let model = try editor()
+        model.draft.protection.dnsPolicy = .split(["corp.example", "lab.example"])
+        model.chooseDNSPolicy(.systemDefault)
+        #expect(model.draft.protection.dnsPolicy == .systemDefault)
+        model.chooseDNSPolicy(.tunnelAll)
+        #expect(model.draft.protection.dnsPolicy == .tunnelAll)
+        model.chooseDNSPolicy(.split([]))
+        #expect(model.draft.protection.dnsPolicy == .split(["corp.example", "lab.example"]))
     }
 }

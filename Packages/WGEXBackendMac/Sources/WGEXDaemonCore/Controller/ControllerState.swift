@@ -10,8 +10,16 @@ internal struct EndpointRotationState {
     internal var candidates: [PublicKey: [Endpoint]] = [:]
     internal var hosts: [PublicKey: String] = [:]
     internal var indices: [PublicKey: Int] = [:]
+    /// Peers that completed a handshake with their selected endpoint and have not fallen silent since.
     internal var handshakePeers: Set<PublicKey> = []
+    /// When the daemon last asked a peer for a handshake, or found it unanswered: the start of that peer's ten seconds.
+    internal var askedAt: [PublicKey: Duration] = [:]
+    /// Peers that did not answer at any of their addresses; the pending retry starts them again.
+    internal var exhausted: Set<PublicKey> = []
+    /// When the tunnel came up: the start for a peer nothing was asked of while no server answers at all.
     internal var attemptStarted: Duration?
+    /// A path change's endpoint refresh has not finished yet, so a maintenance retry, or the close of a sign-in window, runs it.
+    internal var refreshPending = false
     /// When an unanswered first txWithoutRx window becomes a lost peer unless a handshake arrives first.
     internal var peerLossCheckAt: Duration?
     /// Runs the check at its due time; the maintenance tick is the backstop.
@@ -19,6 +27,27 @@ internal struct EndpointRotationState {
     internal var backoffSeconds: Int = 5
     internal var awaitingIPv6 = false
     internal var retryTask: Task<Void, Never>?
+
+    /// Whether a server answers. A tunnel whose peers all dial in has none to ask, and their silence is normal.
+    internal var answered: Bool {
+        candidates.isEmpty || !handshakePeers.isEmpty
+    }
+
+    /// Peers the daemon selected an address for that do not answer there.
+    internal var silentPeers: [PublicKey] {
+        candidates.keys.filter { !handshakePeers.contains($0) }
+    }
+
+    /// A stopped tunnel's endpoints and handshakes; the retry tasks are cancelled where the background work is.
+    internal mutating func clearEndpoints() {
+        candidates = [:]; hosts = [:]; indices = [:]
+        forgetHandshakes()
+        attemptStarted = nil; peerLossCheckAt = nil; refreshPending = false
+    }
+
+    internal mutating func forgetHandshakes() {
+        handshakePeers = []; askedAt = [:]; exhausted = []
+    }
 }
 
 /// The intended tunnel's exclusions (DEC-087): literal ranges and the addresses its host names last resolved to; never
@@ -67,6 +96,8 @@ internal struct StartupState {
     internal var bootSelectionSuppressed: Bool = false
     internal var reconciliationPending: Bool = false
     internal var installWasVerified: Bool = false
+    /// When the bundle was last found verified; nil after any other answer.
+    internal var installVerifiedAt: Duration?
     internal var secureInstallRegressed: Bool = false
 }
 

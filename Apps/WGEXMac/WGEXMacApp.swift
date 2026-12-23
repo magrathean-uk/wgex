@@ -17,10 +17,12 @@ public struct WGEXMacApp: App {
             isActive: { NSApplication.shared.isActive },
             activation: { loginLaunch in
                 await model.start()
+                model.startCLIRequests()
                 await model.applicationActivated()
                 if loginLaunch {
                     await model.shell.connectAtLogin()
                 }
+                await model.shell.returnedToApp()
             },
         )
         applicationDelegate.launch = { model.willFinishLaunching(event: $0) }
@@ -48,8 +50,7 @@ public struct WGEXMacApp: App {
                 MacAppCommands(model: model, kind: .setup)
             }
             CommandGroup(replacing: .newItem) {
-                Button(MacStrings.createEmptyTunnel, action: model.openNewProfile)
-                    .keyboardShortcut("n")
+                MacAppCommands(model: model, kind: .createEmpty)
                 MacAppCommands(model: model, kind: .importTunnel)
                 MacAppCommands(model: model, kind: .exportAll)
             }
@@ -64,7 +65,7 @@ public struct WGEXMacApp: App {
             }
             CommandGroup(replacing: .appTermination) {
                 Button(MacStrings.quitCommandTitle(tunnelUp: model.shell.activeProfileID != nil)) {
-                    model.shell.quit { NSApplication.shared.terminate(nil) }
+                    model.quit()
                 }
                 .keyboardShortcut("q").help(MacStrings.quittingDoesNotDisconnectTheTunnel)
                 .wgexControl(.main, "quitCommand", label: MacStrings.quitWGEX)
@@ -138,7 +139,7 @@ private struct MacMainScene: View {
             Text(model.exportAllMessage ?? "")
         }
         .macStatusTime(model.shell)
-        .macSurfaceActivity { model.uiWork?.visibility($0, surface: "main", measures: false) }
+        .macSurfaceActivity { model.mainWindowVisibility($0) }
         .onChange(of: model.shell.preferences.showDockIcon) { model.applyDock() }
         .dropDestination(for: URL.self) { urls, _ in
             model.routeWindow(.importTunnel)
@@ -147,7 +148,6 @@ private struct MacMainScene: View {
         }
         .task {
             await model.start()
-            model.startCLIRequests()
             model.presentInitialOnboarding()
         }
         .sheet(
@@ -244,12 +244,14 @@ private struct MacEditorScene: View {
                 errorCopy: { MacAppErrorCopy.resolve($0).message },
                 connectedNetwork: { await model.connectedNetwork() },
             )
+            // The sheet's own state (the text of Edit as Text, keys included) belongs to one editor and never passes to another.
+            .id(ObjectIdentifier(editor))
         }
     }
 }
 
 private struct MacAppCommands: View {
-    enum Kind { case about, settings, setup, importTunnel, exportAll, updates, help }
+    enum Kind { case about, settings, setup, createEmpty, importTunnel, exportAll, updates, help }
     let model: MacAppModel
     let kind: Kind
     @Environment(\.openWindow) private var openWindow
@@ -270,6 +272,10 @@ private struct MacAppCommands: View {
         case .setup:
             Button(MacStrings.setupCommand) { show(.setup) }
                 .wgexControl(.main, "setup", label: MacStrings.setupCommand)
+        case .createEmpty:
+            // The New Tunnel sheet belongs to the main window, so the window comes first.
+            Button(MacStrings.createEmptyTunnel) { show(.manageTunnels); model.openNewProfile() }
+                .keyboardShortcut("n").disabled(!model.canCreateEmptyTunnel)
         case .importTunnel:
             // SPEC 6.1: the menu goes straight to the file picker; what it returns opens Review Tunnel in the window.
             Button(MacStrings.importTunnelsFromFile) {
@@ -280,14 +286,10 @@ private struct MacAppCommands: View {
             .wgexControl(.main, "importCommand", label: MacStrings.importTunnelsFromFile)
         case .updates:
             // Absent in Debug and Lab builds and without a configured feed. A downloaded update waiting for a safe moment
-            // turns the command into the install the user may approve now.
-            if model.updates.isAvailable {
-                if model.updates.readyVersion != nil {
-                    Button(MacStrings.installUpdateAndRestartEllipsis) { model.updates.installReadyUpdate() }
-                } else {
-                    Button(MacStrings.checkForUpdates) { model.updates.checkForUpdates() }
-                        .disabled(!model.updates.canCheckForUpdates)
-                }
+            // or for an administrator turns the command into the install the user may approve now.
+            if let command = model.updates.command {
+                Button(command.title) { model.updates.runCommand() }
+                    .disabled(!command.enabled)
             }
         case .help:
             // Report a Problem opens the GitHub issues page; Export Diagnostics writes a file the user attaches themselves.

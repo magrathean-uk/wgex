@@ -105,6 +105,15 @@ private struct WgQuickRedactionTests {
         #expect(input.allSatisfy { $0 == 0 })
     }
 
+    @Test(arguments: ["old/", "note_", "x"])
+    func `text directly before a commented key leaves no end of the key behind`(prefix: String) throws {
+        let key = try CodecFixtures.key("server.key")
+        var input = try Array((CodecFixtures.minimal() + "# \(prefix)\(key) kept").utf8)
+        let text = try parseWgQuick(&input).original.text
+        #expect(text.hasSuffix("$WGEX_REDACTED$ kept"))
+        #expect(!text.contains(key.suffix(6)))
+    }
+
     @Test
     func `redacted export still rejects edits and missing secrets`() throws {
         var input = try Array((CodecFixtures.minimal() + RedactionVector.commentedPrivateKey.comment()).utf8)

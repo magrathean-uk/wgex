@@ -38,7 +38,7 @@ internal extension WGEXCLICore {
                 fields,
                 json: json,
                 text: text + "importRefused: nothing in this file can be added\n",
-                code: TunnelExit.importRefused,
+                code: TunnelExit.importRefused, report: true,
             )
         }
         if dryRun {
@@ -57,14 +57,14 @@ internal extension WGEXCLICore {
                 fields, json: json,
                 text: text + "appNotRunning: open WGEX and run the command again. The command line tool cannot save tunnels "
                     + "or keys itself; the running app does, after you review there.\n",
-                code: TunnelExit.appNotRunning,
+                code: TunnelExit.appNotRunning, report: true,
             )
         }
         guard await app.openForImport(file) else {
             fields["error"] = "failed"
             return render(
                 fields, json: json, text: text + "failed: the file could not be opened in WGEX; nothing was saved\n",
-                code: TunnelExit.appAnswer,
+                code: TunnelExit.appAnswer, report: true,
             )
         }
         fields["result"] = "sentToApp"

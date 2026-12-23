@@ -174,4 +174,20 @@ private struct ControllerEngineLifecycleTests {
         #expect(await engine.calls.filter { $0 == .shutdown }.count == 1)
         #expect(await !engine.calls.contains(.down))
     }
+
+    /// The service answered, so a start that fails in the engine names the engine, never an unavailable service.
+    @Test(arguments: [("up", EngineError.up, Int32(-7)), ("setConfiguration", .tun, -4)])
+    func `an engine failure at start is published with its own code and undone in order`(
+        point: String, error: EngineError, code: Int32,
+    ) async throws {
+        let harness = try ControllerHarness(); try await harness.install()
+        let faults = FaultInjector(); faults.arm(FaultInjector.Point(point), error: error)
+        let engine = FakeEngine(configuration: EngineConfiguration(tun: .createUTun(mtu: 1280)), faults: faults)
+        await harness.ports.useEngine(engine)
+        await #expect(throws: error) { _ = try await harness.start() }
+        #expect(await harness.controller.status.phase == .failed(.engine(code: code), blockedByPolicy: true, needsSecrets: false))
+        #expect(await engine.calls.filter { $0 == .shutdown }.count == 1)
+        // The device is not closed: an engine that was brought up is taken down before its shutdown.
+        #expect(await engine.calls.contains(.down) == (point == "up"))
+    }
 }

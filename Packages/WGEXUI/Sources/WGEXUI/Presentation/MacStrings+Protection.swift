@@ -5,23 +5,14 @@ import WGEXCore
 
 /// Enforcement controls, captive windows, exclusions and policy consequences.
 public nonisolated extension MacStrings {
-    /// Copy used in Mac setup and Settings navigation.
-    /// Shares the Core captive Window label with other platforms.
-    static let captiveWindow = UserStrings.captiveWindow
     /// Copy used in Mac Settings.
     static let text5Minutes = "5 minutes"
     /// Copy used in Mac Settings.
     static let text10Minutes = "10 minutes"
     /// Copy used in Mac Settings.
     static let unprotectedWebTrafficIsAllowed = "Unprotected web traffic is allowed for this duration when you open a sign-in window."
-    /// Copy used in Mac Settings.
-    static let allowLAN = "Allow local network"
-    /// Copy used in the Mac protection controls and the menu extra and main window.
-    static let openCaptiveWindow = "Open Sign-In Window…"
     /// Final confirmation action; entry points retain their ellipsis because they open this sheet.
     static let confirmOpenCaptiveWindow = "Open Sign-In Window"
-    /// Shares the Core end Captive Window label with other platforms.
-    static let endCaptiveWindow = UserStrings.endCaptiveWindow
     /// Copy used in the Mac details grid and the Mac protection controls.
     static let killSwitch = "Kill switch"
     /// Copy used in the Mac onboarding flow and the Mac protection controls.

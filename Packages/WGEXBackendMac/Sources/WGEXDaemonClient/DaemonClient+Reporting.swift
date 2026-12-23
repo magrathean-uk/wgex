@@ -21,6 +21,7 @@ extension DaemonClient {
         sequenceFloor = status.sequence
         sameInstanceEvidence = true
         lastMeasuredStatus = status
+        armStalenessClock()
         if !(0 ..< 15).contains(clock.now() - measured) || !status.hasRequiredPolicyEvidence(at: clock.now()) {
             evaluateStaleness()
         } else {
@@ -81,18 +82,27 @@ extension DaemonClient {
         connectionStateSnapshot()
     }
 
-    /// Visibility gates automatic reconnection; explicit user requests can still connect.
+    /// Visibility gates automatic reconnection (see `keepsReconnecting`); explicit user requests can still connect.
     public func setSurfaceVisible(_ visible: Bool) {
+        let appeared = visible && !surfaceVisible
         surfaceVisible = visible
-        if !visible {
-            reconnectTask?.cancel()
-        } else if !connected, !stopped {
-            scheduleReconnect()
-        }
+        // A retry with nothing on screen may be a minute away: ending it starts the shorter waits at once.
+        if appeared || !keepsReconnecting { reconnectTask?.cancel() }
+        if !connected { scheduleReconnect() }
+    }
+
+    /// Whether a lost connection is taken up again without a request: while something shows the status, and with nothing on
+    /// screen when the armed on-demand rule of the last status needs the Wi-Fi name. Only this app can report the name to a
+    /// service that restarted (ADR-030), and on an unchanged network nothing else would bring it back.
+    private var keepsReconnecting: Bool {
+        guard !stopped else { return false }
+        if surfaceVisible { return true }
+        guard let onDemand = lastMeasuredStatus?.onDemand, onDemand.armedProfileID != nil else { return false }
+        return onDemand.ssid != .notRequired
     }
 
     package func scheduleReconnect() {
-        guard reconnectTask == nil, surfaceVisible, !stopped else { return }
+        guard reconnectTask == nil, keepsReconnecting else { return }
         reconnectTask = Task { await self.reconnect() }
     }
 
@@ -101,30 +111,36 @@ extension DaemonClient {
     /// minute in total) left `secretsUnavailable` for that long. A refused connection costs one local XPC attempt.
     package static let reconnectCeiling = 5.0
 
+    /// The same with nothing on screen: a restarted service is back within seconds, so the first attempts find it, and one
+    /// that stays away costs an attempt a minute.
+    package static let hiddenReconnectCeiling = 60.0
+
     package func reconnect() async {
         defer {
             reconnectTask = nil
-            if Task.isCancelled, surfaceVisible, !connected, !stopped {
+            if Task.isCancelled, !connected {
                 scheduleReconnect()
             }
         }
         var seconds = 1.0
-        while !stopped, surfaceVisible, !Task.isCancelled {
+        while keepsReconnecting, !Task.isCancelled {
+            let ceiling = surfaceVisible ? Self.reconnectCeiling : Self.hiddenReconnectCeiling
             do {
-                try await clock.sleep(.seconds(min(Self.reconnectCeiling, seconds * max(0.8, min(1.2, jitter())))))
-                guard !stopped, surfaceVisible, !Task.isCancelled else { return }
+                try await clock.sleep(.seconds(min(ceiling, seconds * max(0.8, min(1.2, jitter())))))
+                guard keepsReconnecting, !Task.isCancelled else { return }
                 _ = try await connect()
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                if error as? DaemonClientError == .appTooOld { return }
+                if error is DaemonClientError { return }
                 if let error = error as? DaemonError {
                     switch error {
-                    case .downgradeDetected, .unsupportedProtocolVersion, .unauthorised: return
+                    // Not `downgradeDetected`: a service below the floor ends by itself, and the installed one answers next.
+                    case .unsupportedProtocolVersion, .unauthorised: return
                     default: break
                     }
                 }
-                seconds = min(Self.reconnectCeiling, seconds * 2)
+                seconds = min(ceiling, seconds * 2)
             }
         }
     }
@@ -132,15 +148,17 @@ extension DaemonClient {
 
 public extension DaemonClient {
     /// The status with its telemetry (M03-T01). A connection this call opens takes no status read of its own, so a fresh
-    /// client's first observation is this one: after a daemon restart, the run's first publication (DEC-011).
+    /// client's first observation is this one: after a daemon restart, the run's first publication (DEC-011). The status comes
+    /// back as it may be claimed now (`TunnelStatus.claimable`), so the command line never says more than the app does.
     func statusTelemetry() async throws -> StatusTelemetry {
         if !connected {
             _ = try await connect(observing: false)
         }
         try await ready()
         let sentEpoch = epoch
-        let telemetry = try await exchangeTelemetry()
+        var telemetry = try await exchangeTelemetry()
         acceptStatus(telemetry.status, requestEpoch: sentEpoch)
+        telemetry.status = telemetry.status.claimable(at: clock.now())
         return telemetry
     }
 }
@@ -212,15 +230,40 @@ package extension DaemonClient {
         stalenessSleep = sleep
     }
 
+    /// A connection begins: with no status yet, "not reporting" is said after a second.
     func beginStalenessClock() {
-        guard stalenessTask == nil else { return }
+        armStalenessClock(first: 1)
+    }
+
+    /// One wait until the last accepted status expires, set again for each new one. The ages are fixed (a report counts for
+    /// 15 s, its policy verification for 20 s), so nothing needs to look in between and the app sleeps while it is hidden.
+    func armStalenessClock(first: TimeInterval? = nil) {
+        stalenessTask?.cancel()
+        stalenessTask = nil
+        guard connected, let delay = first ?? secondsUntilExpiry() else { return }
         stalenessTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let sleep = await self?.stalenessSleep else { return }
-                do { try await sleep(.seconds(1)) } catch { return }
-                await self?.evaluateStaleness()
-            }
+            guard let sleep = await self?.stalenessSleep else { return }
+            // A hair past the limit, so the look finds the status expired.
+            do { try await sleep(.seconds(delay + 0.01)) } catch { return }
+            await self?.statusExpiryReached()
         }
+    }
+
+    private func statusExpiryReached() {
+        guard !Task.isCancelled else { return }
+        evaluateStaleness()
+        armStalenessClock()
+    }
+
+    /// The next moment at which `evaluateStaleness` can change its answer about the last status; nil when none is left.
+    private func secondsUntilExpiry() -> TimeInterval? {
+        guard let status = lastMeasuredStatus, let measured = status.measuredAtContinuous else { return nil }
+        let now = clock.now()
+        var limits = [measured + 15]
+        if status.requiresPolicyVerification, let verified = status.verifiedAtContinuous {
+            limits.append(verified + TunnelStatus.policyVerificationMaximumAge)
+        }
+        return limits.map { $0 - now }.filter { $0 > 0 && $0.isFinite }.min()
     }
 }
 

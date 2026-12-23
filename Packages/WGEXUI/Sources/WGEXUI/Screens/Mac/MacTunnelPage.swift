@@ -148,16 +148,21 @@
                         .wgexControl(.protection, "endCaptiveWindow", label: MacStrings.menuEndSignIn)
                         .lineLimit(1).fixedSize()
                         .disabled(model.busy)
-                case .serviceNotAnswering, .serviceUnverified:
-                    Text(extra == .serviceUnverified ? PhaseStrings.serviceAnswersUnverified : MacStrings.menuServiceUnavailable)
-                        .lineLimit(2)
-                    Spacer(minLength: 12)
-                    Button(MacStrings.openBackgroundService) { model.windowSelection = .settings(.service) }
-                        .buttonStyle(.macSecondary)
-                        .wgexControl(.main, "openBackgroundService", label: MacStrings.openBackgroundService)
-                        .lineLimit(1).fixedSize()
+                case .serviceNotAnswering: serviceRow(MacStrings.menuServiceUnavailable)
+                case .serviceUnverified: serviceRow(PhaseStrings.serviceAnswersUnverified)
+                case let .serviceNeedsAttention(line): serviceRow(line)
                 }
             }
+        }
+
+        /// What keeps the service's answers from being used, and the page that resolves it.
+        @ViewBuilder private func serviceRow(_ line: String) -> some View {
+            Text(line).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button(MacStrings.openBackgroundService) { model.windowSelection = .settings(.service) }
+                .buttonStyle(.macSecondary)
+                .wgexControl(.main, "openBackgroundService", label: MacStrings.openBackgroundService)
+                .lineLimit(1).fixedSize()
         }
 
         // MARK: Rows

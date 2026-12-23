@@ -5,6 +5,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
+import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
 import WGEXEngineInterface
 
@@ -102,7 +103,8 @@ private struct RuntimeCostTests {
     @Test
     func `underlay loss then restoration recovers failed protection without a user request`() async throws {
         let harness = try ControllerHarness()
-        try await harness.install(); _ = try await harness.start()
+        try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         await #expect(throws: (any Error).self) {
             try await harness.controller.networkChanged(trigger: .configuration, underlay: .init(
                 snapshot: .init(v4: nil, v6: nil, resolvers: [], interfaceNames: []), satisfied: false,

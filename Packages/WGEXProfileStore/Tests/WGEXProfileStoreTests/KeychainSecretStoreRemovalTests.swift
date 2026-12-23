@@ -65,4 +65,24 @@ private struct KeychainSecretStoreRemovalTests {
             try KeychainSecretStore.deleteAll(delete: { _ in errSecSuccess }, lookup: { _ in errSecInteractionNotAllowed })
         }
     }
+
+    @Test
+    func `the items of one profile are deleted one by one and no other profile's`() throws {
+        let mine = UUID(), other = UUID()
+        let own = [SecretID.Kind.privateKey, .presharedKey].map { SecretID(profileID: mine, kind: $0).account }
+        let foreign = SecretID(profileID: other, kind: .privateKey).account
+        var deleted: [String] = []
+        try KeychainSecretStore.deleteAll(of: mine, delete: { query in
+            #expect(query[kSecAttrService] as? String == BuildIdentifiers.base)
+            deleted.append(query[kSecAttrAccount] as? String ?? "every item")
+            return deleted.count == 1 ? errSecItemNotFound : errSecSuccess
+        }, accounts: { query in
+            #expect(query[kSecReturnData] == nil && query[kSecAttrAccount] == nil)
+            return own + [foreign]
+        })
+        #expect(deleted == own)
+        #expect(throws: SecretStoreError.locked) {
+            try KeychainSecretStore.deleteAll(of: mine, delete: { _ in errSecInteractionNotAllowed }, accounts: { _ in own })
+        }
+    }
 }

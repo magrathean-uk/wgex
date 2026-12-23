@@ -80,5 +80,10 @@
             termination.start(flush: flush) { sender.reply(toApplicationShouldTerminate: true) }
             return .terminateLater
         }
+
+        /// The timer that clears a copied key ends with the app, so the key goes now.
+        public func applicationWillTerminate(_: Notification) {
+            SecretCopyController.clearPendingCopy()
+        }
     }
 #endif

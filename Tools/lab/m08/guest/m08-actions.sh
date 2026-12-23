@@ -56,12 +56,14 @@ case "$action" in
     dig +time=3 +tries=1 +short "@$server" "$name" A 2>/dev/null | grep -E '^[0-9.]+$' || true
     ;;
   anchor)
-    # The daemon's anchor and its sub-anchors, rules only (evidence).
-    sudo -n pfctl -a com.apple/wgex -sr 2>/dev/null || true
-    for sub in $(sudo -n pfctl -a com.apple/wgex -sA 2>/dev/null); do
+    # The daemon's anchor and its sub-anchors, rules only (evidence). A failed read prints `# error SECTION`: it is never an
+    # anchor without rules.
+    sudo -n pfctl -a com.apple/wgex -sr 2>/dev/null || echo '# error rules'
+    subs="$(sudo -n pfctl -a com.apple/wgex -sA 2>/dev/null)" || echo '# error anchors'
+    for sub in $subs; do
       [[ "$sub" =~ ^[A-Za-z0-9/._-]+$ ]] || continue
       printf '# anchor %s\n' "$sub"
-      sudo -n pfctl -a "$sub" -sr 2>/dev/null || true
+      sudo -n pfctl -a "$sub" -sr 2>/dev/null || printf '# error %s\n' "$sub"
     done
     ;;
   probe)

@@ -67,7 +67,6 @@ type Resolver interface {
 type FilterIntent struct {
 	Resource        Resource
 	Block           bool
-	AllowLAN        bool
 	TunnelInterface string
 	Endpoints       []netip.AddrPort
 	DNSServers      []netip.Addr
@@ -94,9 +93,12 @@ type Principal struct {
 	Owner         contract.OwnerID
 	Administrator bool
 	// ConsoleEligible is established by the trusted transport, never a request.
+	// It is true only at the moment the transport was asked.
 	ConsoleEligible bool
 }
 type Connection interface {
+	// Principal reads the console right anew. Call it for every request and every
+	// secret request: the login session can change while the connection is open.
 	Principal() Principal
 	Receive(context.Context) (contract.Request, error)
 	Reply(context.Context, contract.Reply) error

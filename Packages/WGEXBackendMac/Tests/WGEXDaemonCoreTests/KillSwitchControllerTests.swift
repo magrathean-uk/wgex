@@ -34,6 +34,19 @@ private struct KillSwitchControllerTests {
         await on.controller.cancelBackgroundWork()
     }
 
+    /// A service that goes away, for good or for an update that macOS has to allow first, leaves no block behind that nobody can
+    /// remove; a kill switch keeps its block.
+    @Test(arguments: [false, true], [false, true])
+    func `an orderly termination keeps the block only with the kill switch on`(killSwitch: Bool, update: Bool) async throws {
+        let rig = try await harness { $0.protection.killSwitch = killSwitch }
+        _ = try await rig.start()
+        await rig.controller.cancelBackgroundWork()
+        if update { try await rig.controller.prepareForUpdate() } else { try await rig.controller.shutdownCleanly() }
+        #expect(await rig.ports.policy == (killSwitch ? .error : .disconnecting))
+        #expect(rig.journal.snapshot().intent != nil)
+        #expect(rig.journal.snapshot().pfToken != nil)
+    }
+
     /// Lead decision on worker note 7: a kill-switch-off tunnel that has failed for good (secrets missing, nothing retries)
     /// renders as disconnected, no blocks. A kill switch keeps blocking there, and a tunnel still reconnecting keeps the
     /// failure text either way.
@@ -109,6 +122,39 @@ private struct KillSwitchControllerTests {
         await rig.controller.cancelBackgroundWork()
     }
 
+    /// The same failed start as the service runs it: the word comes through the liveness adapter from the enforcer and its rules.
+    @Test(arguments: [false, true])
+    func `a failed start behind the real enforcer is called blocked only when its rules block`(killSwitch: Bool) async throws {
+        let system = PFNATSystem()
+        let rig = try ControllerHarness(
+            policyFactory: { journal in
+                let runner = PFCtl(system: system)
+                return try PolicyLivenessAdapter(
+                    policy: PolicyEnforcer(
+                        runner: runner, journal: DaemonPFTokenJournal(journal: journal),
+                        context: PFContext(underlay: PFInterface("en0"), consoleUID: 501),
+                        canaryProbe: { @Sendable in await system.probe() },
+                    ),
+                    runner: runner,
+                )
+            },
+            underlay: PortNATFixture.underlay(), killSwitch: killSwitch,
+        )
+        try await rig.install()
+        rig.trace.fail(at: "engine.create")
+        await #expect(throws: HostTestError.injected) { _ = try await rig.start() }
+        let loaded = await system.loaded, status = await rig.controller.status
+        // Rules are loaded either way (the DNS and IPv6 blocks stay), so "something is loaded" cannot stand for "blocked".
+        #expect(!loaded.isEmpty)
+        #expect(loaded.hasSuffix(PFNATSystem.finalDrop + "\n") == killSwitch)
+        guard case let .failed(_, blockedByPolicy, _) = status.phase else {
+            Issue.record("Expected a failed phase, got \(status.phase)"); return
+        }
+        #expect(blockedByPolicy == killSwitch)
+        #expect(status.protection == (killSwitch ? .blocked : .unprotected))
+        await rig.controller.cancelBackgroundWork()
+    }
+
     /// The sign-in window opens and closes the same way with the kill switch on or off; what differs is only the rules.
     @Test(arguments: [false, true])
     func `the sign-in window opens and closes with the kill switch on or off`(killSwitch: Bool) async throws {
@@ -146,16 +192,22 @@ private struct KillSwitchControllerTests {
     }
 
     @Test
-    func `starting a tunnel with always-on lockdown arms the persisted Lockdown only once it is committed`() async throws {
+    func `a tunnel with always-on lockdown arms the persisted Lockdown on its first handshake and not before`() async throws {
         let plain = try await harness { $0.protection.killSwitch = false }
-        _ = try await plain.start()
+        let open = try await plain.start()
+        await plain.handshake(open)
         #expect(await plain.controller.settings.lockdown == false)
         #expect(try await plain.controller.publicationMeasurement(nextSequence: { 1 }).status.lockdownActive == false)
         await plain.controller.cancelBackgroundWork()
 
         let locked = try await harness { $0.protection.alwaysOnLockdown = true }
         #expect(await locked.controller.settings.lockdown == false)
-        _ = try await locked.start()
+        let epoch = try await locked.start()
+        // The start committed, but a wrong key or a dead server gets this far too: the Mac must not be cut off for it.
+        #expect(await locked.controller.status.phase == .active(epoch))
+        #expect(await locked.controller.settings.lockdown == false)
+        #expect(locked.journal.snapshot().settings.lockdown == false)
+        await locked.handshake(epoch)
         #expect(await locked.controller.settings.lockdown)
         #expect(locked.journal.snapshot().settings.lockdown)
         // The app learns it through the status it already receives (S1).
@@ -163,6 +215,12 @@ private struct KillSwitchControllerTests {
         // Lockdown holds after a stop: the failure policy is the lockdown text.
         #expect(await locked.controller.failurePolicy == .lockdown)
         #expect(await locked.controller.policyBlocksTraffic)
+        // The Lockdown switch is the way off, and a later rekey of the same tunnel does not turn it on again.
+        var settings = await locked.controller.settings
+        settings.lockdown = false
+        try await locked.controller.setGlobalSettings(settings)
+        await locked.handshake(epoch)
+        #expect(await locked.controller.settings.lockdown == false)
         await locked.controller.cancelBackgroundWork()
     }
 
@@ -185,6 +243,7 @@ private struct KillSwitchControllerTests {
             profileID: rig.profile.id, connectionUID: ControllerHarness.uid, confirmWithin: 600, secrets: ControllerHarness.bundle(),
         )
         #expect(await rig.controller.cutoverIsArmed)
+        await rig.handshake(rig.controller.currentGeneration)
         #expect(await rig.controller.settings.lockdown == false)
         await rig.controller.cancelBackgroundWork()
     }

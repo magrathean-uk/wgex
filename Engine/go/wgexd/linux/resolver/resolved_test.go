@@ -171,6 +171,11 @@ func TestFullTunnelAddsRoutingRootBeforeDNS(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got.Domains, []string{"~."}) {
 			t.Fatalf("observe: %+v %v", got, err)
 		}
+		// Without the root domain the link no longer takes every name.
+		peer.links[7] = LinkState{Servers: intent.Servers, DefaultRoute: true}
+		if got, err = r.Observe(ctx, res); err != nil || got.DefaultRoute {
+			t.Fatalf("lost root domain reads as a default route: %+v %v", got, err)
+		}
 	}
 	for _, step := range []string{"default", "domains"} {
 		peer := &fakePeer{links: map[int32]LinkState{}, fail: step}

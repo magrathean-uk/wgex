@@ -18,6 +18,23 @@ private struct RequestDeadlineTests {
         #expect(RequestDeadline.duration(for: .stop(profileID: UUID(), reason: .userRequested)) == .seconds(30))
     }
 
+    /// The daemon runs these behind, or as, a stop and does not end them with the client's wait, so a short budget would
+    /// report a failure for a change that happens.
+    @Test
+    func `requests that stop a tunnel or wait behind a stop have at least the stop budget`() {
+        let stop = RequestDeadline.duration(for: .stop(profileID: UUID(), reason: .userRequested))
+        for request in [
+            Request.setGlobalSettings(.defaults), .openCaptiveWindow(seconds: 60), .extendCaptiveWindow(seconds: 60), .closeCaptiveWindow,
+        ] {
+            #expect(RequestDeadline.duration(for: request) == stop)
+        }
+        // A whole stop with its two hooks of 30 s runs inside these.
+        for request in [Request.removeProfile(UUID(), purgeSecrets: true), .prepareForUpdate] {
+            #expect(RequestDeadline.duration(for: request) > .seconds(60))
+        }
+        #expect(RequestDeadline.duration(for: .uninstall(purgeState: true)) > RequestDeadline.duration(for: .prepareForUpdate))
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func `a disarm or arm behind a slow stop is not timed out`() async throws {
         for request in [Request.disarmOnDemand(profileID: UUID()), .armOnDemand(profileID: UUID(), hasSecrets: false)] {

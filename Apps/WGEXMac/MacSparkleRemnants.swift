@@ -6,27 +6,31 @@
     import Foundation
 
     /// What Sparkle leaves on this Mac between "downloaded" and "installed": the download and extracted update in
-    /// `~/Library/Caches/<bundle id>/org.sparkle-project.Sparkle`, and its installer process, which waits for WGEX to quit and
-    /// then replaces the app. An uninstall removes both so that the quit that ends it cannot install anything.
+    /// `~/Library/Caches/<bundle id>/org.sparkle-project.Sparkle`, and its processes, which wait for WGEX to quit and then
+    /// replace the app. An uninstall removes both so that the quit that ends it cannot install anything. The installer and its
+    /// progress app run from inside the app's own Sparkle framework, not from the cache. With a root-owned app the installer runs
+    /// as root and cannot be stopped here, but it gives up when the progress app, which always runs as the user, ends before WGEX.
     internal enum MacSparkleRemnants {
-        /// Stops a waiting Sparkle installer of this app (SIGTERM; same user only) and removes the update cache.
+        /// Stops the waiting Sparkle processes of this app (SIGTERM; same user only) and removes the update cache.
         /// Best effort: whatever cannot be stopped or removed is left, and the uninstall goes on.
         internal static func discard(
             bundleIdentifier: String?,
             caches: URL? = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
+            frameworks: URL? = Bundle.main.privateFrameworksURL,
         ) {
             guard let bundleIdentifier, !bundleIdentifier.isEmpty, !bundleIdentifier.contains("/"), let caches else { return }
             let directory = caches.appendingPathComponent(bundleIdentifier, isDirectory: true)
                 .appendingPathComponent("org.sparkle-project.Sparkle", isDirectory: true)
-            for pid in waitingInstallers(under: directory.path) {
+            let framework = frameworks?.appendingPathComponent("Sparkle.framework", isDirectory: true)
+            for pid in waitingInstallers(under: [directory, framework].compactMap { $0?.path }) {
                 kill(pid, SIGTERM)
             }
             try? FileManager.default.removeItem(at: directory)
         }
 
-        /// Processes of this user that run an executable from inside the update cache (Sparkle starts its installer from there).
-        private static func waitingInstallers(under directory: String) -> [pid_t] {
-            let prefix = directory.hasSuffix("/") ? directory : directory + "/"
+        /// Processes of this user that run an executable from inside one of the folders.
+        private static func waitingInstallers(under directories: [String]) -> [pid_t] {
+            let prefixes = directories.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
             let capacity = proc_listallpids(nil, 0)
             guard capacity > 0 else { return [] }
             var pids = [pid_t](repeating: 0, count: Int(capacity) * 2)
@@ -38,7 +42,7 @@
                 let length = Int(proc_pidpath(pid, &path, UInt32(path.count)))
                 guard length > 0 else { continue }
                 let executable = String(decoding: path.prefix(length).map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                if executable.hasPrefix(prefix) { matches.append(pid) }
+                if prefixes.contains(where: { executable.hasPrefix($0) }) { matches.append(pid) }
             }
             return matches
         }

@@ -17,7 +17,7 @@ package final class OrderedEventPump: Sendable {
     package init(deliver: @escaping @Sendable (Data) async -> Void) {
         let state = PumpState()
         self.state = state
-        let pair = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(32))
+        let pair = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(DaemonDispatcher.maximumQueuedEvents))
         continuation = pair.continuation
         task = Task {
             for await bytes in pair.stream {

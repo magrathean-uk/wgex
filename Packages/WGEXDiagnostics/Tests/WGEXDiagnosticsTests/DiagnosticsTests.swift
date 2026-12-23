@@ -7,9 +7,9 @@ import WGEXCore
 
 private struct DiagnosticsTests {
     @Test
-    func `RT-08 all 340 seeded leaks are absent from ring dumps and stored zip entries`() throws {
+    func `RT-08 all 380 seeded leaks are absent from ring dumps and stored zip entries`() throws {
         let corpus = RedactionCorpus.leaks
-        #expect(corpus.count == 340)
+        #expect(corpus.count == 380)
         let redactor = Redactor(exactMatches: corpus.filter(\.exact).map(\.value))
         let ring = LogRing()
         for leak in corpus {
@@ -113,11 +113,26 @@ private struct DiagnosticsTests {
     @Test(arguments: [
         "192.0.2.1", "192.0.2.0/24", "10/8", "172.16/12", "192.168.1/24", "::", "::/0", "::1", "2001:db8::1",
         "2001:db8::/32", "fe80::1%en0", "::ffff:192.0.2.1", "[2001:db8::1]:51820",
+        "2001:db8:1:2:3:4:5:6",
     ])
     func `endpoints are private by default and preserved only by explicit option`(value: String) {
         let privateValue = Redactor().redact(value)
         #expect(!privateValue.contains(value))
         #expect(Redactor(includeEndpoints: true).redact(value) == value)
+    }
+
+    @Test(arguments: ["2001:db8::1", "2001:db8:1:2:3:4:5:6", "2001:db8::/32", "::ffff:192.0.2.1"])
+    func `a colon on either side does not hide an IPv6 address`(address: String) {
+        for line in [
+            "add host \(address): gateway", "\(address):", "\(address):\nnext", "address:\(address)", "prefix:\(address): x",
+        ] {
+            let hidden = Redactor().redact(line)
+            #expect(!hidden.contains(address))
+            // "host ::ffff:…" also reads as "host:" with a value, so that rule takes the sentence's colon along.
+            if !(address.hasPrefix("::") && line.hasPrefix("add host")) {
+                #expect(hidden == line.replacingOccurrences(of: address, with: "<secret:1>"))
+            }
+        }
     }
 
     @Test(arguments: [

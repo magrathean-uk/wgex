@@ -222,7 +222,6 @@ try:
              and ids and all(value == appid for value in ids)
              and ent.get("com.apple.developer.team-identifier") == team
              and covers(ent["keychain-access-groups"], appid)
-             and covers(ent["com.apple.security.application-groups"], appid)
              and expires > now
              and cert[0] in data["DeveloperCertificates"])
     if not valid:
@@ -235,6 +234,8 @@ python3 -I Engine/scripts/source-digest.py --verify "$root/Packages/WGEXEngine/B
 private_paths allocate "$attempt_name" >/dev/null || exit 1
 # xcodegen itself does not resolve packages or call xcodebuild.
 xcodegen generate --spec project.yml --quiet 2>&1 | redact | tee "$attempt/generation.log"
+# The committed Package.resolved goes in before Xcode looks, and what Xcode resolved is compared after the build.
+python3 -I Config/Scripts/verify-package-resolved.py --install 2>&1 | tee -a "$attempt/generation.log" || fail 'the reviewed package pins could not be installed'
 bash Config/Scripts/generate-build-identifiers.sh --configuration Release 2>&1 | redact | tee -a "$attempt/generation.log"
 # The pinned team and leaf reach the daemon requirement only through this generated, git-ignored file.
 identity_dir=Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Generated
@@ -282,6 +283,7 @@ if ((results[0] != 0)); then
   fail 'xcodebuild failed'
 fi
 ((results[1] == 0 && results[2] == 0)) || fail 'redacted build log failed'
+python3 -I Config/Scripts/verify-package-resolved.py --generated 2>&1 | tee "$attempt/packages.log" || fail 'the resolved packages differ from Config/Package.resolved'
 
 products="$attempt/derived-data/Build/Products"
 app="$products/Release/WGEX.app"
@@ -349,9 +351,6 @@ done
 cmp -s "$attempt/embedded-daemon.dr" "$attempt/daemon.dr" || fail 'daemon requirements differ'
 cmp -s "$attempt/embedded-cli.dr" "$attempt/cli.dr" || fail 'CLI requirements differ'
 security cms -D -i "$profile_path" | bash Tools/lint/check-entitlements.sh --configuration Release --products "$products" --require mac --variant full --own-mac --profile - 2>&1 | redact | tee "$attempt/entitlements.log" || fail 'entitlement check failed'
-# The existing link checker appends the worktree basename to WGEX_BUILD_ROOT.
-mkdir -p "$attempt/link-check/$(basename "$root")"
-ln -s "$attempt/derived-data" "$attempt/link-check/$(basename "$root")/derived-data"
-WGEX_BUILD_ROOT="$attempt/link-check" bash Engine/scripts/check-link.sh --release mac own-mac 2>&1 | redact | tee "$attempt/link.log" || fail 'Release link check failed'
+bash Engine/scripts/check-link.sh --release mac own-mac "$products" 2>&1 | redact | tee "$attempt/link.log" || fail 'Release link check failed'
 echo "build-own-mac: checks complete; recording success ($attempt_name)"
 printf 'passed\n' >"$attempt/PASSED"

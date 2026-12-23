@@ -63,7 +63,8 @@
             guard case let .daemonStore(id) = victim.secrets.privateKey else { Issue.record("unexpected reference"); return }
             try await rig.secrets.delete(SecretID(profileID: victim.id, kind: .privateKey, id: id))
             #expect(await !rig.app.exportAll(to: archive))
-            #expect(rig.app.exportAllOutcome == .failed(.generic))
+            #expect(rig.app.exportAllOutcome == .failed(.archiveTunnelUnreadable(name: "Office")))
+            #expect(rig.app.exportAllMessage?.contains("“Office”") == true, "the message names the tunnel that stopped it")
             #expect(try Data(contentsOf: archive) == before)
             #expect(try RoundTripKit.leftovers(rig.root).isEmpty)
             #expect(!rig.app.exportAllRunning)
@@ -119,7 +120,7 @@
             defer { try? FileManager.default.removeItem(at: rig.root) }
             let names = (0 ..< 600).map { "T\($0)" }
             for part in ["a.zip", "b.zip"] {
-                try await MacTunnelArchive
+                try await TunnelArchive
                     .write(names: names, to: rig.root.appendingPathComponent(part)) { _ in try RoundTripKit.secret("x") }
             }
             rig.app.importURLs([rig.root.appendingPathComponent("a.zip"), rig.root.appendingPathComponent("b.zip")])

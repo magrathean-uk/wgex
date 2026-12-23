@@ -7,16 +7,30 @@ import Foundation
 public nonisolated struct IOSFirstTunnelOffer: Codable, Hashable, Sendable {
     /// The person's answer; false is the default.
     public private(set) var killSwitchChosen: Bool
-    /// The tunnel still waiting for its first connection before the kill switch is saved.
+    /// The tunnels still waiting for their first connection before the kill switch is saved.
     public private(set) var pending: [UUID]
     /// Pending tunnels whose save failed; they stay visible until a later launch saves them.
     public private(set) var failed: [UUID]
 
-    /// The answer for `tunnel`. Off waits for nothing.
-    public init(killSwitch: Bool, tunnel: UUID) {
+    /// The answer for `tunnels`. Off waits for nothing.
+    public init(killSwitch: Bool, tunnels: [UUID]) {
         killSwitchChosen = killSwitch
-        pending = killSwitch ? [tunnel] : []
+        pending = killSwitch ? tunnels : []
         failed = []
+    }
+
+    /// The answer for `tunnel` alone.
+    public init(killSwitch: Bool, tunnel: UUID) {
+        self.init(killSwitch: killSwitch, tunnels: [tunnel])
+    }
+
+    /// The tunnels the question is about: the first one added, or all that a stopped set-up brought in.
+    public static func tunnels(profileIDs: [UUID], migration: IOSMigrationProgress?) -> [UUID] {
+        if let migration, migration.phase == .stopped {
+            let brought = migration.imported(in: profileIDs)
+            if !brought.isEmpty { return brought }
+        }
+        return Array(profileIDs.prefix(1))
     }
 
     public mutating func applied(to id: UUID) {
@@ -30,15 +44,15 @@ public nonisolated struct IOSFirstTunnelOffer: Codable, Hashable, Sendable {
 
     /// Whether to ask now. Asked once ever (`offer` is nil until answered), for a person who just added the first tunnel to an
     /// empty list: `sawEmptyList` says the list was empty after the stored tunnels were read, so a person who already has
-    /// tunnels is never asked. Tunnels the migration brought in were offered the choice on its own step, and nothing is
-    /// offered while the first-run screen, an add or an edit is open.
+    /// tunnels is never asked. Tunnels the migration brought in were offered the choice on its own step, unless the run was
+    /// stopped, which drops that choice. Nothing is offered while the first-run screen, an add or an edit is open.
     public static func isDue(
         offer: IOSFirstTunnelOffer?, sawEmptyList: Bool, profileIDs: [UUID], migration: IOSMigrationProgress?,
         onboardingComplete: Bool, restorationPending: Bool, addSheetOpen: Bool, editorOpen: Bool,
     ) -> Bool {
         guard offer == nil, sawEmptyList, !profileIDs.isEmpty, onboardingComplete, !restorationPending,
               !addSheetOpen, !editorOpen else { return false }
-        if let migration, migration.resumesOnLaunch || !migration.imported(in: profileIDs).isEmpty { return false }
-        return true
+        guard let migration, migration.phase != .stopped else { return true }
+        return !migration.resumesOnLaunch && migration.imported(in: profileIDs).isEmpty
     }
 }

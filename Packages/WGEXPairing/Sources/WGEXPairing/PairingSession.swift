@@ -73,6 +73,12 @@ public actor PairingSession {
         mode == .qr ? PairingQRCodec.encode(invitation.pin) : nil
     }
 
+    /// True while the announced invitation can still be used, so the TV must keep showing it: before the first connection, after
+    /// one that failed, and until an encapsulation spends it.
+    public var invitationIsPending: Bool {
+        advertising && invitationKEM != nil && !spent && attempts < Self.maximumAttempts
+    }
+
     /// True while a KEM private key, HPKE context or exporter-derived material is held.
     package var retainsKeyMaterial: Bool {
         invitationKEM != nil || recipient != nil || keys != nil

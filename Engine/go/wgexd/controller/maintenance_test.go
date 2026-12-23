@@ -88,6 +88,78 @@ func TestMaintenanceUnknownAndBackoff(t *testing.T) {
 		now = d
 	}
 }
+func TestMaintenanceVerdictEndsWithTheTunnel(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(100, 0)
+	t.Run("protected", func(t *testing.T) {
+		c, l, _, m, q := maintenanceFixture(t)
+		defer l.Close()
+		if err := m.Rebind(ctx, q, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if p, due := m.Status(); p != MaintenanceUnknown || !due.IsZero() {
+			t.Fatal(p, due)
+		}
+	})
+	for _, stop := range []string{"", "engine:stop"} {
+		t.Run("blocked"+stop, func(t *testing.T) {
+			c, l, f, m, q := maintenanceFixture(t)
+			defer l.Close()
+			q.Satisfied = false
+			if err := m.Rebind(ctx, q, now); err == nil {
+				t.Fatal("missing error")
+			}
+			if p, due := m.Status(); p != MaintenanceBlocked || due.IsZero() {
+				t.Fatal(p, due)
+			}
+			f.fail = stop
+			if err := c.Stop(ctx); (err != nil) != (stop != "") {
+				t.Fatal(err)
+			}
+			if ran, err := m.Retry(ctx, now.Add(time.Hour)); ran || err != nil {
+				t.Fatal(ran, err)
+			}
+			if p, due := m.Status(); p != MaintenanceUnknown || !due.IsZero() {
+				t.Fatal(p, due)
+			}
+		})
+	}
+}
+func TestMaintenanceRetrySurvivesACancelledStop(t *testing.T) {
+	c, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	now := time.Unix(100, 0)
+	f.fail = "routes:apply"
+	if err := m.Rebind(context.Background(), q, now); err == nil {
+		t.Fatal("missing error")
+	}
+	f.fail = ""
+	before := len(calls(f))
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Stop(gone); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if got := calls(f); len(got) != before {
+		t.Fatal("teardown began", got[before:])
+	}
+	p, due := m.Status()
+	if p != MaintenanceBlocked || !due.Equal(now.Add(5*time.Second)) {
+		t.Fatal(p, due)
+	}
+	if ran, err := m.Retry(context.Background(), due); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if !c.Protected() {
+		t.Fatal("retry did not restore protection")
+	}
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestMaintenanceUnavailableAndStale(t *testing.T) {
 	c, l, _, m, q := maintenanceFixture(t)
 	defer l.Close()

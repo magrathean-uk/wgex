@@ -35,14 +35,14 @@ internal final class FlowApp {
         XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 20))
     }
 
-    /// A launch whose fake scenario stores one tunnel, "Imported profile", and finishes onboarding; it skips the onboarding walk
+    /// A launch whose fake scenario stores one tunnel, "Imported tunnel", and finishes onboarding; it skips the onboarding walk
     /// and the first import for tests about something else. The first tunnel's kill-switch offer is answered Off.
     internal func launchSeeded() {
         app.launchArguments += ["-WGEXFakeScenario", "unprotected"]
         app.launch()
         answerKillSwitchOffer(on: false)
         showList()
-        XCTAssertTrue(row(named: "Imported profile").waitForExistence(timeout: 45))
+        XCTAssertTrue(row(named: "Imported tunnel").waitForExistence(timeout: 45))
     }
 
     /// Stops the app and starts it again on the same container; onboarding is done, so the list comes first.
@@ -53,15 +53,16 @@ internal final class FlowApp {
         XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 45), "the list shows after a relaunch")
     }
 
-    /// Steps forward with Continue, or Skip on the optional import step, until Finish setup is offered.
+    /// Steps forward with Continue to the import step; Skip there ends the setup, since nothing was brought in.
     internal func passOnboarding() {
-        let finish = app.buttons["Finish setup"]
-        let step = app.buttons.matching(NSPredicate(format: "label IN {'Continue', 'Skip'}")).firstMatch
-        for _ in 0 ..< 10 where !finish.exists {
-            if step.waitForExistence(timeout: 20) { step.tap() }
+        let skip = app.buttons["Skip"]
+        let next = app.buttons["Continue"]
+        for _ in 0 ..< 5 where !skip.exists {
+            if next.waitForExistence(timeout: 20) { next.tap() }
         }
-        XCTAssertTrue(finish.waitForExistence(timeout: 20))
-        finish.tap()
+        XCTAssertTrue(skip.waitForExistence(timeout: 20))
+        skip.tap()
+        XCTAssertTrue(waitForGone(skip), "Skip closes the setup")
     }
 
     /// iPhone starts on the list and pages push onto it; on iPad the list is the sidebar, shown if it is collapsed.
@@ -163,6 +164,14 @@ internal final class FlowApp {
         XCTAssertTrue(row.waitForExistence(timeout: 30), "\(name) is listed")
         row.tap()
         XCTAssertTrue(app.switches["wgex.tunnel.switch"].waitForExistence(timeout: 20), "the tunnel page opens")
+    }
+
+    /// Turns the tunnel whose page is open on or off with its switch.
+    internal func setOpenTunnel(on: Bool) {
+        let toggle = app.switches["wgex.tunnel.switch"]
+        XCTAssertTrue(waitForEnabled(toggle))
+        toggle.tap()
+        XCTAssertTrue(waitForValue(of: toggle, on ? "1" : "0"), "the switch turns the tunnel \(on ? "on" : "off")")
     }
 
     /// Deletes the tunnel whose page is open, through its confirmation.

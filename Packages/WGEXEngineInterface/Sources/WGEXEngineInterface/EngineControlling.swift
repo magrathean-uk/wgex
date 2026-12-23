@@ -23,6 +23,8 @@ public protocol EngineControlling: Actor {
     func setTransport(_ spec: TransportSpec) throws(EngineError)
     /// Expires current keypairs and initiates a handshake with every peer.
     func forceHandshake() throws(EngineError)
+    /// The same for one peer; the sessions of the other peers go on.
+    func forceHandshake(with peer: PublicKey) throws(EngineError)
     /// A statistics sample.
     func statistics() throws(EngineError) -> TunnelStatistics
     /// Engine log lines.
@@ -31,4 +33,11 @@ public protocol EngineControlling: Actor {
     var events: AsyncStream<EngineEvent> { get }
     /// Destroys the instance after draining callbacks; idempotent.
     func shutdown() async
+}
+
+public extension EngineControlling {
+    /// For a test engine that does not tell its peers apart; the real engine renews the one session.
+    func forceHandshake(with _: PublicKey) throws(EngineError) {
+        try forceHandshake()
+    }
 }

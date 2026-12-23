@@ -18,6 +18,7 @@ public nonisolated extension WGEXAccessibility {
         // Edit sheet (SPEC 6.3): click-to-reveal keys, Edit as Text and the problem list.
         Entry(screen: .editor, id: "wgex.editor.privateKey", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.presharedKey", requiredAtLaunch: false),
+        Entry(screen: .editor, id: "wgex.editor.pasteKey", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.editAsText", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.editAsForm", requiredAtLaunch: false),
         Entry(screen: .editor, id: "wgex.editor.configurationText", requiredAtLaunch: false),

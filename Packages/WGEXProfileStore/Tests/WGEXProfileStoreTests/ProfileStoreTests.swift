@@ -16,7 +16,7 @@ private struct ProfileStoreTests {
         #expect(try document.encoded() == encoded)
         #expect(document.profile.schemaVersion == TunnelProfile.currentSchemaVersion)
         let object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        #expect(object["schemaVersion"] as? Int == 3)
+        #expect(object["schemaVersion"] as? Int == 4)
         #expect(String(decoding: encoded, as: UTF8.self).hasPrefix("{\"profile\":"))
     }
 
@@ -121,6 +121,30 @@ private struct ProfileStoreTests {
     }
 
     @Test
+    func `a full disk does not make a tunnel of an earlier version unreadable`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let profile = try ProfileQuarantineTests.fixture(name: "Version three")
+        let url = Self.profileURL(profile.id, in: directory)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let previous = try ProfileDocument(profile: profile, schemaVersion: 3).encoded()
+        try previous.write(to: url)
+        let full = ProfileStore(container: directory, writeHook: { point, _ in
+            if case .temporaryFileSynced = point {
+                throw ProfileStoreError.system(ENOSPC)
+            }
+        })
+        #expect(try await full.list() == [profile])
+        #expect(await full.takeQuarantinedProfiles().isEmpty)
+        #expect(try Data(contentsOf: url) == previous)
+        // A save says that it failed, and the version is written once there is room.
+        await #expect(throws: ProfileStoreError.system(ENOSPC)) { try await full.save(profile) }
+        #expect(try await ProfileStore(container: directory).load(profile.id) == profile)
+        let migrated = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: url))
+        #expect(migrated.schemaVersion == ProfileDocument.currentSchemaVersion)
+    }
+
+    @Test
     func `serialized concurrent writers leave a complete document`() async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -137,7 +161,7 @@ private struct ProfileStoreTests {
         #expect(try await store.list().count == 1)
     }
 
-    @Test(arguments: [0, 4])
+    @Test(arguments: [0, ProfileDocument.currentSchemaVersion + 1])
     func `unknown schema versions never overwrite disk`(version: Int) async throws {
         let directory = try Self.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -176,15 +200,20 @@ private struct ProfileStoreTests {
     }
 
     @Test
-    func `journal vocabulary and references round trip without secret material`() throws {
-        let profileID = UUID()
-        let journal = Journal(entries: [JournalEntry(
-            profileID: profileID, operation: .rotateSecret, completedSteps: JournalEntry.Step.allCases,
-            oldSecret: SecretID(profileID: profileID, kind: .privateKey),
-            stagedSecret: SecretID(profileID: profileID, kind: .privateKey),
-        )])
-        #expect(JournalEntry.Step.allCases == [.stageSecret, .writeProfile, .installIntoBackend, .verify, .retireOldSecret])
-        #expect(try JSONDecoder().decode(Journal.self, from: JSONEncoder().encode(journal)) == journal)
+    func `settings with the retired relay switch open, and the written file still opens in an older version`() async throws {
+        let directory = try Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ProfileStore(container: directory)
+        let selected = UUID()
+        try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selected)))
+        let url = directory.appendingPathComponent("settings.json")
+        var settings = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var app = try #require(settings["app"] as? [String: Any])
+        #expect(app["featureFlags"] as? [String: Bool] == ["relayTransports": false])
+        app["featureFlags"] = ["relayTransports": true]
+        settings["app"] = app
+        try JSONSerialization.data(withJSONObject: settings).write(to: url)
+        #expect(try await store.loadSettings().app.selectedProfileID == selected)
     }
 
     @Test

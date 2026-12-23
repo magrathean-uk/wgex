@@ -229,32 +229,19 @@ public final class MobileProfileRepository {
 
     /// The caller has already stopped a tunnel that may be running. The intent is journalled before the manager, the items or
     /// the document are touched; a failure leaves it for `restore()`, and the document goes last so the references survive.
+    /// An unfinished save of the tunnel is not resolved first: that would install its VPN configuration again, and a person who
+    /// refuses the system's prompt could never delete the tunnel. The items it wrote go with the tunnel's.
     public func delete(_ profile: TunnelProfile, manager: Manager) async throws {
         try begin()
         defer { working = false }
         var journal = try readJournal()
-        let known = journal.pendingSaves.first { $0.profileID == profile.id }
-        if let known {
-            var resolved = journal
-            try await resolve(known, in: &resolved, manager: manager)
-            try writeJournal(resolved)
-            journal = resolved
-        }
         if !journal.deleting.contains(where: { $0.id == profile.id }) {
             journal.deleting.append(Self.publicCopy(profile) ?? profile)
             try writeJournal(journal)
         }
         try crashPoint?(.deletionIntentWritten)
-        try await finishDeletion(profile, manager: manager)
-        journal.deleting.removeAll { $0.id == profile.id }
+        try await finishDeletion(profile, in: &journal, manager: manager)
         try writeJournal(journal)
-    }
-
-    private func finishDeletion(_ profile: TunnelProfile, manager: Manager) async throws {
-        try await removeManager(profile.id, manager)
-        try await composition.deleteSecrets(of: profile)
-        do { try await store.delete(profile.id) }
-        catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
     }
 
     // MARK: Restore
@@ -262,7 +249,9 @@ public final class MobileProfileRepository {
     /// Resolves what an earlier process left, then lists the profiles: the visible profile, its manager and its items agree
     /// before the list is shown. A locked Keychain, an unreadable store or journal is reported as unavailable instead of an
     /// empty list, and nothing is deleted while it holds. Safe to run again; unfinished work stays pending.
-    public func restore(manager: Manager) async -> Restoration {
+    /// `protectedDataAvailable` is true only when the caller knows that the device is unlocked: a document that cannot be read
+    /// then is at fault itself, so it is named in `unreadable` even when no other can be read. Otherwise the store counts as locked.
+    public func restore(manager: Manager, protectedDataAvailable: Bool = false) async -> Restoration {
         guard !working else { return .unavailable(.journalUnreadable) }
         working = true
         defer { working = false }
@@ -272,19 +261,19 @@ public final class MobileProfileRepository {
         catch { return .unavailable(.profilesUnreadable) }
         await quarantined.formUnion(store.takeQuarantinedProfiles())
         quarantined.subtract(listed.map(\.id))
-        let unreadable = quarantined.sorted { $0.uuidString < $1.uuidString }
-        if listed.isEmpty, !unreadable.isEmpty { return .unavailable(.profilesUnreadable) }
+        if listed.isEmpty, !quarantined.isEmpty, !protectedDataAvailable { return .unavailable(.profilesUnreadable) }
         if !(listed.isEmpty && journal.isEmpty), await keychainDenied(listed) { return .unavailable(.keychainUnavailable) }
         var pending = Pending()
-        for intent in journal.pendingSaves {
+        // A save of a tunnel that is being deleted ends with the deletion.
+        for intent in journal.pendingSaves where !journal.deleting.contains(where: { $0.id == intent.profileID }) {
             do { try await resolve(intent, in: &journal, manager: manager) }
             catch { pending.saves.append(intent.profileID) }
             try? writeJournal(journal)
         }
         for profile in journal.deleting {
             do {
-                try await finishDeletion(profile, manager: manager)
-                journal.deleting.removeAll { $0.id == profile.id }
+                try await finishDeletion(profile, in: &journal, manager: manager)
+                quarantined.remove(profile.id)
             } catch { pending.deletions.append(profile.id) }
             try? writeJournal(journal)
         }
@@ -292,6 +281,7 @@ public final class MobileProfileRepository {
         try? writeJournal(journal)
         pending.retiringItems = journal.retiring.count
         guard let visible = try? await store.list() else { return .unavailable(.profilesUnreadable) }
+        let unreadable = quarantined.sorted { $0.uuidString < $1.uuidString }
         return await .ready(profiles: visible, unreadable: unreadable, pending: pending, keyMissing: keysMissing(visible))
     }
 
@@ -306,16 +296,51 @@ public final class MobileProfileRepository {
         return false
     }
 
-    /// Profiles whose save or deletion is unfinished.
-    public func pendingProfiles() throws -> [UUID] {
-        let journal = try readJournal()
-        return journal.pendingSaves.map(\.profileID) + journal.deleting.map(\.id)
-    }
-
     // MARK: Resolution
 }
 
 extension MobileProfileRepository {
+    /// Everything of the tunnel goes, the document last: its manager, the items of the document the caller holds and of the
+    /// stored one, and those an unfinished save wrote or was to replace. On success the journal holds nothing about it; the
+    /// caller writes it.
+    private func finishDeletion(_ profile: TunnelProfile, in journal: inout Journal, manager: Manager) async throws {
+        try await removeManager(profile.id, manager)
+        let saves = journal.pendingSaves.filter { $0.profileID == profile.id }
+        let stored = try? await storedDocument(profile.id)
+        let documents = [profile, stored].compactMap(\.self) + saves.flatMap { [$0.previous, $0.saved].compactMap(\.self) }
+        for document in documents {
+            try await composition.deleteSecrets(of: document)
+        }
+        for id in saves.flatMap(\.newKeys) {
+            do { try await keychain.delete(id) }
+            catch SecretStoreError.notFound { /* Already gone. */ }
+        }
+        do { try await store.delete(profile.id) }
+        catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
+        journal.pendingSaves.removeAll { $0.profileID == profile.id }
+        journal.deleting.removeAll { $0.id == profile.id }
+    }
+
+    /// Deletes a tunnel whose document cannot be read (`unreadable` of a restoration). The caller has stopped a tunnel that may be
+    /// running. The document cannot name its items, so `purgeKeys` deletes every item stored for the identity. The document goes
+    /// last: until then a failure leaves the tunnel reported, and the deletion can be asked for again.
+    public func deleteUnreadable(_ id: UUID, manager: Manager, purgeKeys: (UUID) async throws -> Void) async throws {
+        try begin()
+        defer { working = false }
+        var journal = try readJournal()
+        let readable = try? await store.load(id)
+        guard quarantined.contains(id), readable == nil else { throw Failure.revisionChanged }
+        try await removeManager(id, manager)
+        try await purgeKeys(id)
+        // Before the document goes, so no later launch finishes or undoes a save of a tunnel that is gone.
+        journal.pendingSaves.removeAll { $0.profileID == id }
+        journal.deleting.removeAll { $0.id == id }
+        try writeJournal(journal)
+        do { try await store.delete(id) }
+        catch ProfileStoreError.notFound { /* Already gone. */ }
+        quarantined.remove(id)
+    }
+
     /// The listed profiles whose private-key item does not exist. Only a plain "not found" counts: any other answer (locked,
     /// denied, unavailable) says nothing about the item, and the profile is not flagged.
     private func keysMissing(_ profiles: [TunnelProfile]) async -> [UUID] {
@@ -447,11 +472,11 @@ extension MobileProfileRepository {
     /// that leaves the document the caller based its edit on.
     private func settlePending(_ id: UUID, previous: TunnelProfile?, manager: Manager) async throws {
         var journal = try readJournal()
+        if journal.deleting.contains(where: { $0.id == id }) { throw Failure.operationInProgress }
         if let intent = journal.pendingSaves.first(where: { $0.profileID == id }) {
             try await resolve(intent, in: &journal, manager: manager)
             try writeJournal(journal)
         }
-        if journal.deleting.contains(where: { $0.id == id }) { throw Failure.operationInProgress }
         let stored = try await storedDocument(id)
         guard Self.publicCopy(stored) == Self.publicCopy(previous) else { throw Failure.revisionChanged }
     }

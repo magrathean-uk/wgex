@@ -19,8 +19,10 @@
         private final class Person {
             var answer = false
             var prompts: [MacCLIRequestServer.Prompt] = []
-            /// Runs while the alert is up, as other work does under a modal alert.
-            var whileAsking: (() -> Void)?
+            /// What the person says when it is not a plain yes or no: nothing, until the command stopped waiting.
+            var expires = false
+            /// Runs while the alert is up, as other work does then.
+            var whileAsking: (() async -> Void)?
         }
 
         private struct Setup {
@@ -39,12 +41,13 @@
             let spool = CLIAppSpool(directory: rig.root.appendingPathComponent("spool"))
             let server = MacCLIRequestServer(model: rig.app, spool: spool)
             let person = Person()
-            server.confirm = { prompt in
+            server.confirm = { prompt, _ in
                 person.prompts.append(prompt)
-                person.whileAsking?()
-                return person.answer
+                await person.whileAsking?()
+                return person.expires ? .expired : person.answer ? .approved : .declined
             }
             server.present = {}
+            rig.app.mainWindowVisibility(true)
             server.pollInterval = .milliseconds(10)
             return Setup(rig: rig, server: server, spool: spool, person: person)
         }
@@ -129,7 +132,10 @@
             setup.person.answer = true
 
             // Another change lands while the alert is up: only the kill switch changes, on top of what is there now.
-            setup.person.whileAsking = { setup.rig.app.shell.profiles[0].interface.mtu = 1280 }
+            setup.person.whileAsking = {
+                setup.rig.app.shell.profiles[0].interface.mtu = 1280
+                try? await setup.rig.app.profileStore.save(setup.rig.app.shell.profiles[0])
+            }
             #expect(try await ask(killSwitch(first.id, false), setup) == .done)
             let saved = try await stored(setup, first.id)
             #expect(!saved.protection.killSwitch && saved.interface.mtu == 1280)
@@ -167,6 +173,62 @@
             #expect(try JSONDecoder().decode(CLIAppResponse.self, from: data).status == .busy)
             #expect(!FileManager.default.fileExists(atPath: answer.deletingPathExtension().appendingPathExtension("request").path))
             #expect(!setup.rig.app.exportAllConfirming)
+        }
+
+        /// The same through the real folder watcher, which is served by the main queue: the app is not held up by the question.
+        @Test
+        func `the folder watcher works while the alert is up, so a second request is answered busy at once`() async throws {
+            let setup = try await setUp()
+            defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            let profile = try #require(setup.rig.app.shell.profiles.first)
+            #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
+            let planted = CLIAppRequest(action: .openExportAll)
+            let request = setup.spool.directory.appendingPathComponent("\(planted.id.uuidString).request")
+            let answer = setup.spool.directory.appendingPathComponent("\(planted.id.uuidString).response")
+            var answeredWhileAsking = false
+            setup.person.whileAsking = {
+                try? JSONEncoder().encode(planted).write(to: request)
+                for _ in 0 ..< 500 where !answeredWhileAsking {
+                    try? await Task.sleep(for: .milliseconds(10))
+                    answeredWhileAsking = FileManager.default.fileExists(atPath: answer.path)
+                }
+            }
+            setup.server.start()
+            defer { setup.server.stop() }
+            #expect(try await setup.spool.submit(killSwitch(profile.id, false), wait: 30, poll: .milliseconds(5)).status == .declined)
+            #expect(answeredWhileAsking)
+            let data = try Data(contentsOf: answer)
+            #expect(try JSONDecoder().decode(CLIAppResponse.self, from: data).status == .busy)
+            #expect(setup.person.prompts.count == 1)
+        }
+
+        @Test
+        func `a question nobody answered in time changes nothing and is not a refusal`() async throws {
+            let setup = try await setUp()
+            defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            let profile = try #require(setup.rig.app.shell.profiles.first)
+            #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
+            setup.person.expires = true
+            #expect(try await ask(killSwitch(profile.id, false), setup) == .failed)
+            #expect(try await ask(CLIAppRequest(action: .openExport, profileID: profile.id), setup) == .failed)
+            #expect(try await stored(setup, profile.id).protection.killSwitch && setup.rig.app.exportModel == nil)
+            // No quiet period: nobody refused, so the next request is shown.
+            setup.person.expires = false
+            setup.person.answer = true
+            #expect(try await ask(killSwitch(profile.id, false), setup) == .done)
+            #expect(setup.person.prompts.count == 3)
+        }
+
+        @Test
+        func `a yes after the command stopped waiting changes nothing`() async throws {
+            let setup = try await setUp()
+            defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            let profile = try #require(setup.rig.app.shell.profiles.first)
+            #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
+            setup.person.answer = true
+            let longAgo = Date().addingTimeInterval(-CLIAppSpool.defaultWait - 1)
+            #expect(await setup.server.handle(killSwitch(profile.id, false), received: longAgo) == .failed)
+            #expect(try await stored(setup, profile.id).protection.killSwitch)
         }
 
         @Test

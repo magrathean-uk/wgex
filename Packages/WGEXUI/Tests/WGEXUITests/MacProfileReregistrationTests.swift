@@ -52,6 +52,138 @@
             #expect(again == [lost.id])
         }
 
+        /// A save while the service is away reports success, and starts without the app use the service's copy: the mark outlives
+        /// the app, and only a pass that sent the tunnel, or a save the service took, clears it.
+        @Test
+        func `an edit the service did not take is marked and sent on the next connection`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            let secrets = InMemorySecretStore()
+            var ready = false
+            var failure: TunnelError?
+            var installed: [String] = []
+            let access = MacProfileDaemonAccess(permitted: true, prepare: { _ in }, install: { profile in
+                if let failure { throw failure }
+                installed.append(profile.name)
+            }, remove: { _, _ in })
+            access.isReady = { ready }
+            let repository = MacProfileRepository(
+                container: root, store: store, secrets: secrets, installProfile: access.install, isAcknowledged: access.isAcknowledged,
+            )
+            let parsed = try EditorFixtures.parsed()
+            let saved = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            #expect(installed.isEmpty)
+
+            let relaunched = MacProfileRepository(container: root, store: store, secrets: secrets)
+            #expect(relaunched.isUnacknowledged(saved.id))
+            try await relaunched.registerMissing { _ in throw TunnelError.busy }
+            #expect(relaunched.isUnacknowledged(saved.id))
+            let sent = try await relaunched.registerMissing { _ in true }
+            #expect(sent == [saved.id])
+            #expect(!relaunched.isUnacknowledged(saved.id))
+
+            ready = true
+            failure = .timedOut
+            var edited = parsed.profile
+            edited.name = "Edited"
+            let unanswered = try await repository.save(edited, secrets: parsed.secrets, previous: saved)
+            #expect(repository.isUnacknowledged(saved.id))
+            failure = nil
+            edited.name = "Edited again"
+            _ = try await repository.save(edited, secrets: parsed.secrets, previous: unanswered)
+            #expect(installed == ["Edited again"])
+            #expect(!repository.isUnacknowledged(saved.id))
+        }
+
+        @Test
+        func `the mark stays when a later save is cut off before it changed anything`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            let secrets = InMemorySecretStore()
+            let parsed = try EditorFixtures.parsed()
+            let away = MacProfileRepository(container: root, store: store, secrets: secrets, isAcknowledged: { _ in false })
+            let saved = try await away.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            #expect(away.isUnacknowledged(saved.id))
+            let cutOff = MacProfileRepository(container: root, store: store, secrets: secrets, crashPoint: { point in
+                if point == .intentWritten { throw MacProfileRepository.SimulatedTermination() }
+            })
+            var edited = parsed.profile
+            edited.name = "Edited"
+            await #expect(throws: MacProfileRepository.SimulatedTermination.self) {
+                try await cutOff.save(edited, secrets: parsed.secrets, previous: saved)
+            }
+            // The app that starts next has sent nothing itself, so it does not know the service's copy.
+            let relaunched = MacProfileRepository(container: root, store: store, secrets: secrets)
+            try await relaunched.reconcile()
+            #expect(try relaunched.pendingRepairs().isEmpty)
+            #expect(try await store.load(saved.id) == saved)
+            #expect(relaunched.isUnacknowledged(saved.id))
+        }
+
+        /// Secure Install with a new wrapping key removes the service's copies of the keys and leaves its registrations, so the pass
+        /// for lost tunnels sends nothing. A running tunnel needs its keys there too, for its next start.
+        @Test(arguments: [true, false], [true, false])
+        func `secure install sends the keys of a tunnel the service starts by itself`(armed: Bool, running: Bool) async throws {
+            let options = armed ? MacProfileOptions() : MacStartupOption.boot.profileOptions
+            let automatic = try EditorFixtures.profile().importedCopy(id: UUID(), macOptions: options)
+            let manual = automatic.importedCopy(id: UUID(), macOptions: MacProfileOptions())
+            var sent: [UUID] = []
+            let model = MacShellModel(dependencies: MacShellDependencies(
+                backend: FakeTunnelBackend(), service: FakeServiceController(initial: .enabled), simulated: false,
+                operations: MacShellOperations(
+                    saveStartup: { profile, option in
+                        #expect(!armed && option == .boot)
+                        sent.append(profile.id)
+                    },
+                    secureInstall: { .verified },
+                    armOnDemand: { profile in
+                        #expect(armed)
+                        sent.append(profile.id)
+                    },
+                ),
+            ), profiles: [automatic, manual])
+            model.receiveService(.enabled)
+            model.receiveConnection(.connected(daemonBuild: 1))
+            let phase: TunnelPhase = running ? .active(Generation(rawValue: 4)) : .idle
+            model.receive(MacActiveEditRig.status(
+                active: running ? automatic.id : nil, phase: phase, armed: armed ? automatic.id : nil,
+            ), at: Date())
+            await model.verifySecureInstall()
+            #expect(model.secureInstall == .verified)
+            #expect(sent == [automatic.id])
+        }
+
+        /// Another copy of WGEX changed the tunnel: the save says so instead of passing for complete, and nothing sends this
+        /// copy's version later, before the person has reviewed the tunnel.
+        @Test
+        func `a revision conflict fails the save and leaves nothing to send`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            var conflicts = false
+            let access = MacProfileDaemonAccess(permitted: true, prepare: { _ in }, install: { _ in
+                if conflicts { throw TunnelError.revisionConflict }
+            }, remove: { _, _ in })
+            access.isReady = { true }
+            let repository = MacProfileRepository(
+                container: root, store: store, secrets: InMemorySecretStore(),
+                installProfile: access.install, isAcknowledged: access.isAcknowledged,
+            )
+            let parsed = try EditorFixtures.parsed()
+            let saved = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
+            conflicts = true
+            var edited = parsed.profile
+            edited.name = "Stale edit"
+            await #expect(throws: TunnelError.revisionConflict) {
+                try await repository.save(edited, secrets: parsed.secrets, previous: saved)
+            }
+            #expect(try await store.load(saved.id) == saved)
+            #expect(try repository.pendingRepairs().isEmpty)
+            #expect(!repository.isUnacknowledged(saved.id))
+        }
+
         /// A tunnel an earlier version registered, and that no longer counts as complete, would fail the service's check for
         /// ever and hold up its start-up recovery. The pass removes its registration and nothing else: the saved tunnel and
         /// its keys stay (no purge), and complete tunnels are left alone.

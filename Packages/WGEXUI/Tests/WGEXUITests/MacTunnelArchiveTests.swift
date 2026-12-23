@@ -58,7 +58,7 @@
         }
 
         @Test func `entry names follow the official flat layout and never collide`() {
-            let names = MacTunnelArchive.entryNames(for: ["Home", "Home", "", "a/b", "A/B", "Tab\tName", "1"])
+            let names = TunnelArchive.entryNames(for: ["Home", "Home", "", "a/b", "A/B", "Tab\tName", "1"])
             #expect(names == ["Home.conf", "1.conf", "2.conf", "a_b.conf", "3.conf", "Tab_Name.conf", "4.conf"])
             #expect(Set(names.map { $0.lowercased() }).count == names.count)
             #expect(names.allSatisfy { !$0.contains("/") && $0.hasSuffix(".conf") })
@@ -108,30 +108,30 @@
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let destination = root.appendingPathComponent("limit.zip")
-            #expect(MacTunnelArchive.maximumEntries == 1024)
-            #expect(MacTunnelArchive.maximumBytes == MacTunnelArchive.maximumEntries * MacTunnelArchive.maximumEntryBytes)
-            await #expect(throws: MacTunnelArchive.Failure.empty) {
-                try await MacTunnelArchive.write(names: [], to: destination) { _ in try zeroText(1) }
+            #expect(TunnelArchive.maximumEntries == 1024)
+            #expect(TunnelArchive.maximumBytes == TunnelArchive.maximumEntries * TunnelArchive.maximumEntryBytes)
+            await #expect(throws: TunnelArchive.Failure.empty) {
+                try await TunnelArchive.write(names: [], to: destination) { _ in try zeroText(1) }
             }
-            let many = (0 ... MacTunnelArchive.maximumEntries).map { "T\($0)" }
-            await #expect(throws: MacTunnelArchive.Failure.tooManyTunnels) {
-                try await MacTunnelArchive.write(names: many, to: destination) { _ in
+            let many = (0 ... TunnelArchive.maximumEntries).map { "T\($0)" }
+            await #expect(throws: TunnelArchive.Failure.tooManyTunnels) {
+                try await TunnelArchive.write(names: many, to: destination) { _ in
                     Issue.record("no configuration may be read once the count is refused")
                     return try zeroText(1)
                 }
             }
-            await #expect(throws: MacTunnelArchive.Failure.tooLarge) {
-                try await MacTunnelArchive.write(names: ["Big"], to: destination) { _ in
-                    try zeroText(MacTunnelArchive.maximumEntryBytes + 1)
+            await #expect(throws: TunnelArchive.Failure.tooLarge) {
+                try await TunnelArchive.write(names: ["Big"], to: destination) { _ in
+                    try zeroText(TunnelArchive.maximumEntryBytes + 1)
                 }
             }
             // The total bound, exercised with a small limit instead of 256 MiB of key text.
-            await #expect(throws: MacTunnelArchive.Failure.tooLarge) {
-                try await MacTunnelArchive.write(names: ["A", "B", "C"], to: destination, byteLimit: 200) { _ in try zeroText(60) }
+            await #expect(throws: TunnelArchive.Failure.tooLarge) {
+                try await TunnelArchive.write(names: ["A", "B", "C"], to: destination, byteLimit: 200) { _ in try zeroText(60) }
             }
             struct Boom: Error {}
             await #expect(throws: Boom.self) {
-                try await MacTunnelArchive.write(names: ["A", "B"], to: destination) { index in
+                try await TunnelArchive.write(names: ["A", "B"], to: destination) { index in
                     if index == 1 {
                         throw Boom()
                     }
@@ -146,8 +146,8 @@
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let destination = root.appendingPathComponent("full.zip")
-            let names = (0 ..< MacTunnelArchive.maximumEntries).map { "T\($0)" }
-            try await MacTunnelArchive.write(names: names, to: destination) { _ in try zeroText(16) }
+            let names = (0 ..< TunnelArchive.maximumEntries).map { "T\($0)" }
+            try await TunnelArchive.write(names: names, to: destination) { _ in try zeroText(16) }
             let entries = try MacImportSources.archive(Data(contentsOf: destination))
             #expect(entries.map(\.0) == names)
         }
@@ -171,7 +171,7 @@
             let harness = try await harness([("Solo", "ipv6-dual-stack")])
             defer { try? FileManager.default.removeItem(at: harness.root) }
             let solo = try #require(harness.app.shell.profiles.first)
-            harness.app.shell.profiles = (0 ... MacTunnelArchive.maximumEntries).map { index in
+            harness.app.shell.profiles = (0 ... TunnelArchive.maximumEntries).map { index in
                 var copy = solo; copy.name = "T\(index)"; return copy
             }
             let before = try FileManager.default.contentsOfDirectory(atPath: harness.out.path)
@@ -204,19 +204,6 @@
             harness.app.shell.profiles = []
             harness.app.requestExportAll()
             #expect(!harness.app.exportAllConfirming)
-        }
-
-        @Test func `menu bar import opens the window importer and brings the window forward`() {
-            let root = MacWorkflowTests.scratch()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let app = MacAppModel(arguments: ["-WGEXFakeBackend"], container: root)
-            var shown = 0
-            app.openImportInMainWindow { shown += 1 }
-            #expect(shown == 1)
-            #expect(app.importing)
-            #expect(app.importReviews.isEmpty)
-            #expect(app.importErrorMessage == nil)
-            #expect(MacStrings.importTunnelsCommand == "Import Tunnels…")
         }
     }
 #endif

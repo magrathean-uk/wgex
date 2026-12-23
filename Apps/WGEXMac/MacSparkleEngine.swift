@@ -6,8 +6,8 @@
     import Sparkle
     import WGEXPolicy
 
-    /// Sparkle 2.9.6 behind ``MacUpdateEngine``. Release builds only. The feed URL and EdDSA public key come from the
-    /// bundle (build settings WGEX_SPARKLE_FEED_URL and WGEX_SPARKLE_PUBLIC_ED_KEY); without a valid pair there is no
+    /// Sparkle (the version in Toolchain.lock) behind ``MacUpdateEngine``. Release builds only. The feed URL and EdDSA public key
+    /// come from the bundle (build settings WGEX_SPARKLE_FEED_URL and WGEX_SPARKLE_PUBLIC_ED_KEY); without a valid pair there is no
     /// engine and nothing is started. Sparkle verifies every download against the key before it extracts anything.
     @MainActor
     internal final class MacSparkleEngine: NSObject, MacUpdateEngine, SPUUpdaterDelegate {
@@ -25,7 +25,7 @@
             feed = configuration.feed
             self.controller = controller
             super.init()
-            let standard = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
+            let standard = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: self, userDriverDelegate: self)
             sparkle = standard
             canCheckObservation = standard.updater.observe(\.canCheckForUpdates) { [weak controller] _, _ in
                 Task { @MainActor in controller?.refreshCanCheck() }
@@ -51,8 +51,9 @@
 
         // MARK: SPUUpdaterDelegate
 
-        /// The update is downloaded and will install when WGEX quits. Taking control (returning true) lets the controller
-        /// run the block at an idle moment or on the user's say; Sparkle still installs on quit either way.
+        /// The update is downloaded and will install when WGEX quits. Sparkle calls this only where it could start its installer
+        /// silently, so never for a root-owned bundle (see the user driver delegate below). Taking control (returning true)
+        /// lets the controller run the block at an idle moment or on the user's say; Sparkle still installs on quit either way.
         internal func updater(
             _: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void,
         ) -> Bool {
@@ -69,6 +70,29 @@
             _: SPUUpdater, shouldPostponeRelaunchForUpdate _: SUAppcastItem, untilInvokingBlock installHandler: @escaping () -> Void,
         ) -> Bool {
             controller?.postponeRelaunch(installHandler) ?? false
+        }
+    }
+
+    /// A scheduled update that needs Sparkle's window: after secure install its installer needs an administrator, so the silent
+    /// flow ends with "authorise later" and Sparkle asks to show the update. WGEX offers it in its menus instead of letting a
+    /// window open by itself; the menu command is a check by the user, and Sparkle then brings its window forward.
+    extension MacSparkleEngine: SPUStandardUserDriverDelegate {
+        internal nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+        internal nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(
+            _: SUAppcastItem, andInImmediateFocus _: Bool,
+        ) -> Bool { false }
+
+        internal nonisolated func standardUserDriverWillHandleShowingUpdate(
+            _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state _: SPUUserUpdateState,
+        ) {
+            guard !handleShowingUpdate else { return }
+            let version = update.displayVersionString
+            Task { @MainActor in self.controller?.updateOffered(version: version) }
+        }
+
+        internal nonisolated func standardUserDriverWillFinishUpdateSession() {
+            Task { @MainActor in self.controller?.updateOfferEnded() }
         }
     }
 #endif

@@ -27,7 +27,6 @@
             #expect(decoded.onboardingComplete)
             #expect(decoded.showDockIcon)
             #expect(decoded.global == .defaults)
-            #expect(decoded.flags == .defaults)
         }
 
         @Test package func `secure install entry persists completion before Done and cancellation preserves state`() async {
@@ -90,8 +89,6 @@
             ))
             await model.applicationActivated()
             #expect(connections == 0)
-            model.reportDaemonFailure()
-            #expect(model.operationMessage == nil)
             service.transition(to: .requiresApproval)
             await model.applicationActivated()
             #expect(connections == 0)

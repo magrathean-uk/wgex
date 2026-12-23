@@ -32,11 +32,33 @@ package extension ProtectionPolicy {
     }
 }
 
+package extension ProfileEditorModel {
+    /// Changes the DNS policy as the menu does. The domains of Split DNS live inside that choice, so they are put aside when it
+    /// is left and come back with it.
+    func chooseDNSPolicy(_ policy: DNSPolicy) {
+        if case let .split(domains) = draft.protection.dnsPolicy {
+            parkedSplitDomains = domains
+        }
+        if case .split = policy {
+            draft.protection.dnsPolicy = .split(parkedSplitDomains)
+        } else {
+            draft.protection.dnsPolicy = policy
+        }
+    }
+}
+
 /// The copy beside the switches; nil where the platform cannot enforce the option.
 package enum EditorProtectionCopy {
     /// Beside the kill switch: it blocks the local network too.
     package static func killSwitchWarning(platform: ProtectionContext.Platform) -> String? {
         ProtectionWarnings.killSwitchTurnedOn(platform: platform)
+    }
+
+    /// Beside a Mac kill switch that is on: the network's own resolver stays reachable for a tunnel without DNS servers, and
+    /// with System DNS or Split DNS. Nil when the tunnel's servers answer every name.
+    package static func systemResolverNote(_ policy: ProtectionPolicy, dnsServers: [String]) -> String? {
+        guard policy.killSwitchInForce, dnsServers.isEmpty || policy.dnsPolicy != .tunnelAll else { return nil }
+        return MacStrings.killSwitchSystemResolver
     }
 
     /// The one line under always-on lockdown.

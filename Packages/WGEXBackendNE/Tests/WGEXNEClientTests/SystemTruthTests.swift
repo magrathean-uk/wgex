@@ -59,6 +59,7 @@ private struct SystemTruthTests {
         let profile = try GoldenFixture.profile()
         let system = ParitySystem(records: [record(profile, .connected)])
         let client = NEManagerClient(system: system, platform: .iOS)
+        #expect(await client.savedTunnels()?.count == 1)
         await system.failLoads(1)
         #expect(try await client.stopTunnel(profile.id) == .onDemandMayRestart)
         let calls = await system.calls
@@ -72,6 +73,59 @@ private struct SystemTruthTests {
     }
 
     @Test
+    func `a stop before the first successful read fails, as the system has no manager to stop, and reports nothing false`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await system.failLoads(1)
+        await #expect(throws: TunnelError.backendUnavailable) { try await client.stopTunnel(profile.id) }
+        #expect(await system.running[profile.id] != nil)
+        // The next read finds the tunnel up, and then it can be stopped.
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        #expect(updates.seen.allSatisfy { if case .stopping = $0.phase { false } else { true } })
+        #expect(try await client.stopTunnel(profile.id) == .stopped)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a stop that is not confirmed returns the report to the state the tunnel is in`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        await system.failStop(.timedOut)
+        await #expect(throws: TunnelError.timedOut) { try await client.stopTunnel(profile.id) }
+        #expect(await updates.until { if case .stopping = $0.phase { true } else { false } } != nil)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a server change saved while the tunnel is coming up is reloaded into it once it is connected`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connecting)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        var edited = profile
+        edited.peers[0].endpoint = try Endpoint("192.0.2.9:51820")
+        #expect(try await client.installProfile(edited) == false)
+        #expect(await system.messages.isEmpty)
+        await system.emit(profile.id, .connected)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        var spins = 0
+        while await system.messages.isEmpty, spins < 10000 {
+            spins += 1; await Task.yield()
+        }
+        #expect(await system.messages == [.reload(profileID: profile.id)])
+        #expect(await system.running[profile.id]?.profileRevision == NEManagerClient.profileRevision(edited))
+        let calls = await system.calls
+        #expect(!calls.contains("stop") && !calls.contains("start"))
+        await client.shutdown()
+    }
+
+    @Test
     func `a save the system accepted is a success even when reading it back fails, and the next read is fresh`() async throws {
         let profile = try GoldenFixture.profile()
         let system = ParitySystem(records: [record(profile, .disconnected)])
@@ -81,7 +135,7 @@ private struct SystemTruthTests {
         #expect(await system.calls.filter { $0 == "save" }.count == 1)
         #expect(await system.stored.first?.configuration.ios?.includeAllNetworks == true)
         await system.failLoads(0)
-        #expect(await client.savedConfiguration(profile.id)?.ios?.includeAllNetworks == true)
+        #expect(await client.savedTunnels()?.first?.configuration.ios?.includeAllNetworks == true)
         await client.shutdown()
     }
 
@@ -92,7 +146,7 @@ private struct SystemTruthTests {
         idle.isEnabled = false; idle.isOnDemandEnabled = false
         let system = ParitySystem(records: [idle])
         let client = NEManagerClient(system: system, platform: .iOS)
-        #expect(await client.isIdle(profile.id) == true)
+        #expect(await client.savedTunnels()?.first?.isIdle == true)
         // Settings > VPN selects and starts it; the client's copy still says "not enabled".
         await system.changeBehind(profile.id) { $0.isEnabled = true }
         await system.emit(profile.id, .connected, stream: false)
@@ -122,13 +176,13 @@ private struct SystemTruthTests {
         var updates = Updates(client)
         #expect(await updates.until { $0.phase == .idle } != nil)
         await system.holdNextLoad()
-        let read = Task { await client.isIdle(profile.id) }
+        let read = Task { await client.savedTunnels() }
         await system.waitUntilLoadHeld()
         await system.emit(profile.id, .connected)
         await system.releaseLoad()
         _ = await read.value
         #expect(await updates.until { isActive($0, profile) } != nil)
-        #expect(await client.isIdle(profile.id) == false)
+        #expect(await client.savedTunnels()?.first?.isIdle == false)
         await client.shutdown()
     }
 }

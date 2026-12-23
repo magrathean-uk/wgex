@@ -74,7 +74,7 @@ else: print(name, version)
         vendor = self.tree / "Engine/go/vendor"
         vendor.mkdir(parents=True)
         (vendor / "modules.txt").write_text("# golang.zx2c4.com/wireguard v0.0.0\n")
-        (vendor.parent / "go.mod").write_text("module fixture\ngo 1.27\ntoolchain go1.27.3\n")
+        (vendor.parent / "go.mod").write_text("module fixture\ngo 1.27\ntoolchain go1.27.5\n")
 
     def run_command(self, command, versions=None):
         try:
@@ -146,24 +146,24 @@ else: print(name, version)
             with self.subTest(versions=versions):
                 result = self.run_command(command, versions)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-        # Lexical order puts go1.27.10 below go1.27.3 and 27.10 below 27.2; both are newer.
+        # Lexical order puts go1.27.10 below go1.27.5 and 27.10 below 27.2; both are newer.
         for versions in (self.versions | {"go": "go1.27.10"}, self.versions | {"xcode": "27.10"}):
             with self.subTest(versions=versions):
                 result = self.run_command(command, versions)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # The go.mod toolchain is a separate minimum, never an equality with the lock floor.
         path = self.tree / "Toolchain.lock"
-        path.write_text(path.read_text().replace('version = "go1.27.3"', 'version = "go1.28.0"'))
+        path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.28.0"'))
         self.assertEqual(self.run_command(command, self.versions | {"go": "go1.28.10"}).returncode, 0)
-        path.write_text(path.read_text().replace('version = "go1.28.0"', 'version = "go1.27.3"'))
+        path.write_text(path.read_text().replace('version = "go1.28.0"', 'version = "go1.27.5"'))
         gomod = self.tree / "Engine/go/go.mod"
-        gomod.write_text("module fixture\ngo 1.27\ntoolchain go1.27.4\n")
-        for found, expected in (("go1.27.3", 1), ("go1.27.4", 0), ("go1.27.10", 0)):
-            with self.subTest(gomod_floor="go1.27.4", found=found):
+        gomod.write_text("module fixture\ngo 1.27\ntoolchain go1.27.6\n")
+        for found, expected in (("go1.27.5", 1), ("go1.27.6", 0), ("go1.27.10", 0)):
+            with self.subTest(gomod_floor="go1.27.6", found=found):
                 result = self.run_command(command, self.versions | {"go": found})
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected:
-                    self.assertIn("go.mod toolchain minimum is 'go1.27.4'", result.stderr)
+                    self.assertIn("go.mod toolchain minimum is 'go1.27.6'", result.stderr)
 
     def engine_fixture(self):
         """A tree whose real build-xcframework.sh runs with the toolchain preflight and the compile stubbed."""
@@ -241,6 +241,60 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertEqual(provenance["xcode"], "28.0 (99Z999)")
         self.assertIn("go go1.28.10, Xcode 28.0 (99Z999)", result.stdout)
 
+    def test_engine_output_overrides_keep_what_the_named_folder_holds(self):
+        self.engine_fixture()
+        versions = self.versions | {"go": "go1.28.10", "xcode": "28.0"}
+        outside = Path(self.temporary.name) / "chosen"
+        inside = self.tree / "chosen"
+        for folder in (outside, inside):
+            folder.mkdir()
+            (folder / "keep").write_text("mine")
+        for variable, build in (("WGEX_ENGINE_OUT", self.engine_build), ("WGEX_ENGINE_TEST_OUT", self.support_build)):
+            with self.subTest(variable=variable):
+                self.env[variable] = str(outside)
+                result = build(versions, "--clean")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue((outside / "wgex-engine-out/macos/libwgex.a").is_file())
+                built = self.engine_builds()
+                for refused, message in (("chosen", "must be an absolute path"), (str(inside), "must be outside the repository")):
+                    self.env[variable] = refused
+                    result = build(versions, "--clean")
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                self.assertEqual(self.engine_builds(), built)
+                for folder in (outside, inside):
+                    self.assertEqual((folder / "keep").read_text(), "mine")
+                del self.env[variable]
+
+    def test_engine_output_override_refuses_the_repository_in_another_letter_case(self):
+        tree = self.tree.resolve()
+        alias = tree.with_name(tree.name.upper())
+        if not alias.exists():
+            # A case-sensitive volume: python3 sees the alias as the tree through os.stat, as a case-insensitive one would.
+            prelude = ("import os\nreal_stat = os.stat\n"
+                       "os.stat = lambda path, **options: "
+                       f"real_stat(os.fspath(path).replace({str(alias)!r}, {str(tree)!r}), **options)\n")
+            python = self.bin / "python3"
+            python.unlink()  # a link to the shared mock
+            python.write_text(f"#!{sys.executable}\nimport os, sys\nisolated, command, code, *rest = sys.argv[1:]\n"
+                              f"os.execv(sys.executable, [sys.executable, isolated, command, {prelude!r} + code, *rest])\n")
+            python.chmod(0o755)
+        command = ["bash", "-c", "source Engine/scripts/lib.sh; engine_out_override WGEX_ENGINE_OUT"]
+        for path in (tree, tree / "new/deeper", alias, alias / "Engine", alias / "new/deeper"):
+            with self.subTest(refused=str(path)):
+                self.env["WGEX_ENGINE_OUT"] = str(path)
+                result = self.run_command(command)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("must be outside the repository", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        for path in (tree.parent, tree.with_name(tree.name + "-other"), tree.parent / "new/deeper"):
+            with self.subTest(accepted=str(path)):
+                self.env["WGEX_ENGINE_OUT"] = str(path)
+                result = self.run_command(command)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"{path}/wgex-engine-out")
+
     def test_engine_cache_key_includes_the_compiling_toolchain(self):
         # M1-46 F1: a toolchain change rebuilds once; the same toolchain, or a floor edit, reuses the archive.
         self.engine_fixture()
@@ -253,7 +307,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertIn("using existing", result.stdout)
         # A floor edit in Toolchain.lock is eligibility policy, not a rebuild trigger.
         path = self.tree / "Toolchain.lock"
-        path.write_text(path.read_text().replace('version = "go1.27.3"', 'version = "go1.27.9"')
+        path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.27.9"')
                         .replace('version = "27.2"', 'version = "27.3"'))
         self.assertEqual(self.engine_build(base).returncode, 0)
         self.assertEqual(self.engine_builds(), 5, "a floor edit must not rebuild")
@@ -312,7 +366,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertEqual(self.engine_builds(), 1, "same toolchain must reuse the test-support archive")
         self.assertIn("using existing", result.stdout)
         path = self.tree / "Toolchain.lock"
-        path.write_text(path.read_text().replace('version = "go1.27.3"', 'version = "go1.27.9"')
+        path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.27.9"')
                         .replace('version = "27.2"', 'version = "27.3"'))
         self.assertEqual(self.support_build(base).returncode, 0)
         self.assertEqual(self.engine_builds(), 1, "a floor edit must not rebuild the test-support archive")
@@ -371,7 +425,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         original = self.run_command(command)
         self.assertEqual(original.returncode, 0, original.stderr)
         path = self.tree / "Toolchain.lock"
-        path.write_text(path.read_text().replace('version = "go1.27.3"', 'version = "go1.28.0"')
+        path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.28.0"')
                        .replace('version = "27.2"', 'version = "28.0"'))
         self.assertEqual(self.run_command(command).stdout, original.stdout)
         source = self.tree / "Engine/go/new.go"

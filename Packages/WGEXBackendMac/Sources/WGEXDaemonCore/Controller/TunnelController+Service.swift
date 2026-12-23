@@ -131,10 +131,14 @@ extension TunnelController: DaemonService {
                         id, enabled: false, connectionUID: context.peer.uid, admission: controller.readmit(lineage),
                     )
                 }
+                scheduleUnclaimedBundleRemoval(id)
                 return .ok
             }
             try await setBootIntent(id, enabled: enabled, uid: context.peer.uid, payload: payload, admission: admission)
             await onDemandProfileChanged(id, admission: admission)
+            if !enabled {
+                scheduleUnclaimedBundleRemoval(id)
+            }
             return .ok
         }
     }
@@ -227,7 +231,7 @@ extension TunnelController: DaemonService {
                 profileID: id, connectionUID: context.peer.uid, confirmWithin: seconds,
                 secrets: bundle, expectedGeneration: context.expectedGeneration, appSecrets: context.appSecrets,
             ))
-        case .confirmCutover: try await confirmCutover(connectionUID: context.peer.uid)
+        case .confirmCutover: try await confirmCutover(connectionUID: context.peer.uid, onlyTrial: context.onlyCutoverTrial)
         case .abortCutover: try await abortCutover(connectionUID: context.peer.uid, onlyTrial: context.onlyCutoverTrial)
         default: throw DaemonError.malformedMessage
         }
@@ -315,15 +319,13 @@ extension TunnelController: DaemonService {
         case .statistics:
             return try await .statistics(sampleStatistics())
         case let .logs(since, limit):
-            let lines = try await diagnostics.logs(
-                since: since,
-                limit: max(0, min(limit, 512)),
-                visibleProfileIDs: context.visibleProfileIDs,
+            let lines = try await OffActor.logs(
+                diagnostics, since: since, limit: max(0, min(limit, 512)), visibleProfileIDs: context.visibleProfileIDs,
             )
             return .logs(lines.filter { $0.profileID.map(context.visibleProfileIDs.contains) ?? true })
         case let .diagnostics(options):
             let visible = context.visibleProfileIDs.intersection(options.profileIDs)
-            return try await .diagnostics(diagnostics.bundle(options, visibleProfileIDs: visible))
+            return try await .diagnostics(OffActor.bundle(diagnostics, options, visibleProfileIDs: visible))
         default: throw DaemonError.malformedMessage
         }
     }
@@ -392,6 +394,7 @@ extension TunnelController: DaemonService {
                 operationLog("hooks consent revoke failed")
             }
             dropFinishedCutoverOutcome(of: id)
+            await forgetUnusedEndpointAddresses()
             await refreshArmedSelection()
             // The armed retention goes with the profile: its release finds no other retention reason left.
             _ = try? await completeReleases(of: [id], for: admission)
@@ -441,11 +444,14 @@ extension TunnelController: DaemonService {
             _ = try Self.pack(SecretsWireLayout.decode(payload.copy()), profile: record.registration.profile)
             guard try await publishBundle(payload, for: record.registration) else { throw DaemonFailure.registryRevisionConflict }
         } else {
-            // No payload (the CLI holds no Keychain): the daemon's stored key is the key, and none is a refusal the caller can name.
+            // No payload (the CLI holds no Keychain): the daemon's stored key is the key, and none, or one of replaced keys, is
+            // a refusal the caller can name.
+            let profile = record.registration.profile
             let stored: SecretBytes
-            do { stored = try await secrets.loadBundle(profileID: id) }
+            do { stored = try await secrets.loadBundle(profileID: id, binding: SecretBundleBinding(profile)) }
             catch SecretStoreError.notFound { throw DaemonError.secretsUnavailable }
-            _ = try Self.pack(SecretsWireLayout.decode(stored), profile: record.registration.profile)
+            do { _ = try Self.pack(SecretsWireLayout.decode(stored), profile: profile) }
+            catch { throw DaemonError.secretsUnavailable }
         }
         guard !cutoverIsArmed else { return false }
         try admission.requireLive()
@@ -499,8 +505,8 @@ extension TunnelController: DaemonService {
         if let failure = error as? DaemonFailure {
             return failure.wireError(profileID: profileID, protectionFailureReason: protectionFailureReason)
         }
-        if (error as? EngineError) == .deviceClosed {
-            return .tunnel(.engine(code: -9))
+        if let engine = Self.engineFailure(error) {
+            return .tunnel(engine)
         }
         if let protectionFailureReason {
             return .protectionUnknown(reason: protectionFailureReason)

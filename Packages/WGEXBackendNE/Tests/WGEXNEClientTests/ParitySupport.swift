@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import Foundation
+import NetworkExtension
 import WGEXCore
 @testable import WGEXNEClient
 
@@ -24,15 +25,18 @@ package enum RestartScript: Sendable {
 /// tunnel actually runs: a start or an accepted reload takes the saved record, a stop, a rejected reload (the provider
 /// ends the tunnel itself) or a manager reported down leaves nothing, and every other failure leaves the tunnel as it was.
 /// `current` is each manager's status as the system would read it now, whether or not the status stream carried it.
+/// As the real adapter, it starts, stops and messages only a manager that a successful read or a save has given it.
 package actor ParitySystem: VPNManagerSystem {
     package private(set) var stored: [VPNManagerRecord]
     package private(set) var running: [UUID: VPNManagerRecord] = [:]
     package private(set) var current: [UUID: VPNStatus] = [:]
-    /// Managers whose provider has a statistics subscription.
-    package private(set) var subscribed: Set<UUID> = []
     package private(set) var calls: [String] = []
     package private(set) var messages: [ProviderMessage] = []
     package private(set) var targets: [UUID] = []
+    /// The managers asked for the provider's own status, kept apart from `messages`: the client asks by itself.
+    package private(set) var statusRequests: [UUID] = []
+    private var providerStatus: TunnelStatus?
+    private var known: Set<UUID> = []
     private var reload = ReloadOutcome.reply(.ok)
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
@@ -44,12 +48,9 @@ package actor ParitySystem: VPNManagerSystem {
     private let loadHeldSignal = AsyncStream<Void>.makeStream()
     private var saveError = TunnelError.backendUnavailable
     private var disconnectReason: TunnelError?
-    private var subscribeHold: SubscribeHold?
     private var restart = RestartScript.connectsAtOnce
     private var confirmations: [UUID: Confirmation] = [:]
     private let armedSignal = AsyncStream<Void>.makeStream()
-    private var held: [UUID: CheckedContinuation<Void, Never>] = [:]
-    private let heldSignal = AsyncStream<Void>.makeStream()
     private var sequence: UInt64 = 0
     private let events = AsyncStream<VPNStatusEvent>.makeStream()
     package static let sample = TunnelStatistics(
@@ -91,6 +92,15 @@ package actor ParitySystem: VPNManagerSystem {
         reload = outcome
     }
 
+    /// What the provider answers when it is asked for its status; nil answers with an error.
+    package func script(providerStatus status: TunnelStatus?) {
+        providerStatus = status
+    }
+
+    private func requireKnown(_ id: UUID) throws {
+        guard known.contains(id) else { throw NEVPNError(.configurationInvalid) }
+    }
+
     package func failStart(_ error: TunnelError?) {
         startFailure = error
     }
@@ -119,33 +129,6 @@ package actor ParitySystem: VPNManagerSystem {
         disconnectReason
     }
 
-    /// From now on a subscribe request is taken by the provider at once but answered only on `releaseHeld()`. A send
-    /// cancelled meanwhile returns at once without the reply, as the real adapter's does.
-    package func holdSubscribeReplies() {
-        subscribeHold = .reply
-    }
-
-    /// From now on a subscribe request waits before the provider takes it until `releaseHeld()`. With
-    /// `checksCancellation` a send cancelled meanwhile returns at once and is never delivered, as the real adapter's
-    /// does; without it the request is delivered on release whatever happened to its sender.
-    package func holdSubscribeDelivery(checksCancellation: Bool) {
-        subscribeHold = .delivery(checksCancellation: checksCancellation)
-    }
-
-    package func releaseHeld() {
-        subscribeHold = nil
-        let all = held.values; held = [:]
-        for continuation in all {
-            continuation.resume()
-        }
-    }
-
-    /// Suspends until a subscribe request is held, before or after the provider took it.
-    package func waitUntilSubscribeHeld() async {
-        var iterator = heldSignal.stream.makeAsyncIterator()
-        _ = await iterator.next()
-    }
-
     /// On-demand or Settings brings the tunnel back up; it reads the saved record.
     package func reconnect(_ manager: UUID) {
         running[manager] = stored.first { $0.id == manager }
@@ -156,6 +139,7 @@ package actor ParitySystem: VPNManagerSystem {
     /// on MainActor; the waiter is fed by `emit`, never by the status stream.
     package func startConfirmed(_ id: UUID, revision: String?) async throws {
         calls.append("start")
+        try requireKnown(id)
         if let startFailure {
             throw startFailure
         }
@@ -229,6 +213,7 @@ package actor ParitySystem: VPNManagerSystem {
                 loadHeldSignal.continuation.yield()
             }
         }
+        known = Set(snapshot.map(\.id))
         return snapshot
     }
 
@@ -239,14 +224,16 @@ package actor ParitySystem: VPNManagerSystem {
             throw saveError
         }
         stored.removeAll { $0.configuration.profileID == record.configuration.profileID }; stored.append(record)
+        known.insert(record.id)
     }
 
     package func remove(_ id: UUID) {
-        calls.append("remove"); stored.removeAll { $0.id == id }
+        calls.append("remove"); stored.removeAll { $0.id == id }; known.remove(id)
     }
 
     package func start(_ id: UUID, transport _: UUID?) throws {
         calls.append("start")
+        try requireKnown(id)
         if let startFailure {
             throw startFailure
         }
@@ -255,10 +242,11 @@ package actor ParitySystem: VPNManagerSystem {
 
     package func stop(_ id: UUID) throws {
         calls.append("stop")
+        try requireKnown(id)
         if let stopFailure {
             throw stopFailure
         }
-        running[id] = nil; subscribed.remove(id); current[id] = .disconnected
+        running[id] = nil; current[id] = .disconnected
     }
 
     package func statusEvents() -> AsyncStream<VPNStatusEvent> {
@@ -277,7 +265,7 @@ package actor ParitySystem: VPNManagerSystem {
     package func emit(_ manager: UUID, _ status: VPNStatus, stream: Bool = true) {
         current[manager] = status
         if status == .disconnected || status == .invalid {
-            running[manager] = nil; subscribed.remove(manager)
+            running[manager] = nil
         }
         if stream {
             sequence += 1
@@ -298,22 +286,17 @@ package actor ParitySystem: VPNManagerSystem {
         }
     }
 
-    package func sendProviderMessage(_ id: UUID, data: Data) async throws -> Data {
+    package func sendProviderMessage(_ id: UUID, data: Data) throws -> Data {
+        try requireKnown(id)
         let message = try ProviderCodec.decode(ProviderMessage.self, from: data)
-        if case .subscribeStats = message, case let .delivery(checksCancellation)? = subscribeHold {
-            await park(cancellable: checksCancellation)
-            if checksCancellation {
-                try Task.checkCancellation()
-            }
+        if message == .status {
+            statusRequests.append(id)
+            return try ProviderCodec.encode(providerStatus.map(ProviderReply.status) ?? .error(.backendUnavailable))
         }
         calls.append("message"); messages.append(message); targets.append(id)
         switch message {
         case .reload: return try reloadReply(id)
         case .statistics: return try ProviderCodec.encode(ProviderReply.statistics(Self.sample))
-        case let .subscribeStats(interval): return try await ProviderCodec.encode(subscribe(id, interval: interval))
-        case .unsubscribeStats:
-            subscribed.remove(id)
-            return try ProviderCodec.encode(ProviderReply.ok)
         default: return try ProviderCodec.encode(ProviderReply.error(.backendUnavailable))
         }
     }
@@ -326,45 +309,12 @@ extension ParitySystem {
             if case .ok = scripted {
                 running[id] = stored.first { $0.id == id }
             } else if case .error = scripted {
-                running[id] = nil; subscribed.remove(id)
+                running[id] = nil
             }
             return try ProviderCodec.encode(scripted)
         case .undelivered: throw TunnelError.backendUnavailable
         case .unreadable: return Data("not a reply".utf8)
         }
-    }
-
-    private func subscribe(_ id: UUID, interval: TimeInterval) async throws -> ProviderReply {
-        guard (2 ... 3600).contains(interval) else { return .error(.invalidConfiguration(.statisticsInterval)) }
-        subscribed.insert(id)
-        if case .reply? = subscribeHold {
-            await park(cancellable: true)
-            try Task.checkCancellation()
-        }
-        return .ok
-    }
-
-    /// Waits until `releaseHeld()`, or, when `cancellable`, until the send is cancelled.
-    private func park(cancellable: Bool) async {
-        let hold = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                heldSignal.continuation.yield()
-                if cancellable, Task.isCancelled {
-                    continuation.resume()
-                } else {
-                    held[hold] = continuation
-                }
-            }
-        } onCancel: {
-            if cancellable {
-                Task { await self.unpark(hold) }
-            }
-        }
-    }
-
-    private func unpark(_ hold: UUID) {
-        held.removeValue(forKey: hold)?.resume()
     }
 }
 
@@ -373,12 +323,6 @@ private struct Confirmation {
     let manager: UUID
     var observation: StartObservation
     let continuation: CheckedContinuation<Void, any Error>
-}
-
-/// Where the fake holds a subscribe request.
-private enum SubscribeHold {
-    case reply
-    case delivery(checksCancellation: Bool)
 }
 
 package enum Profiles {

@@ -15,21 +15,25 @@ public nonisolated extension MacStrings {
     static let unavailable = "Unavailable"
     /// Shares the Core inactive label with other platforms.
     static let inactive = UserStrings.inactive
-    /// Copy used in the Mac details grid.
-    /// Shares the Core unsupported label with other platforms.
-    static let unsupported = UserStrings.unsupported
     /// Shares the Core protected label with other platforms.
     static let protected = UserStrings.protected
     /// Copy used in the shared protection presenter and verdict chip labels.
     static let connecting = StatusWords.connecting
     /// Copy used in the shared protection presenter.
     static let checkingTheTunnelAndProtection = "Checking the tunnel and protection"
+    /// The tunnel is set up on this Mac, but its server has not answered yet.
+    static let waitingForTheServer = "Waiting for the server to answer"
     /// Copy used in the shared protection presenter and verdict chip labels.
     static let reconnecting = StatusWords.reconnecting
     /// Copy used in the shared protection presenter.
     static let openWGEXToReconnectTraffic = "Open WGEX to reconnect. Traffic stays blocked until then"
     /// Copy used in the shared protection presenter.
     static let theConnectionFailedTheKill = "The connection failed. The kill switch is blocking traffic"
+    /// A failed tunnel that blocks nothing, with its short cause.
+    static func theConnectionFailed(_ cause: String) -> String {
+        "The connection failed: \(cause)"
+    }
+
     /// Copy used in the shared protection presenter.
     static let disconnectingTheKillSwitchIs = "Disconnecting. The kill switch is blocking traffic"
     /// Copy used in the shared protection presenter.

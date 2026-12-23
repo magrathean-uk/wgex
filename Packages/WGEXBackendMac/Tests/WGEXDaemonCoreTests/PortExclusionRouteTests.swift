@@ -224,7 +224,9 @@ private struct PortExclusionRouteTests {
         #expect(stack.model.owned.isEmpty)
         await stack.controller.cancelBackgroundWork()
     }
+}
 
+private extension PortExclusionRouteTests {
     @Test
     func `a full tunnel keeps the scoped halves when its endpoint is re-resolved`() async throws {
         let stack = try await ModelStack()
@@ -247,14 +249,137 @@ private struct PortExclusionRouteTests {
         }
     }
 
+    /// The underlay of `ModelStack` with IPv6 on the same interface, or with another local network.
+    private static func moved(_ stack: ModelStack, ipv6Router: String? = nil, lan: [String] = []) async throws {
+        try await stack.controller.pathChanged(UnderlaySnapshot(
+            v4: 4, v6: ipv6Router == nil ? nil : 4, resolvers: ["192.0.2.53"], interfaceNames: ["en0"], interfaceV4Name: "en0",
+            interfaceV6Name: ipv6Router == nil ? nil : "en0", lanSubnets: lan.map(IPAddressRange.init), ipv4Router: "192.0.2.254",
+            ipv6Router: ipv6Router,
+        ), satisfied: true)
+    }
+
+    /// The engine's IPv6 socket is bound to en0 as the IPv4 one is; under ::/1 and 8000::/1 it needs a scoped route too.
+    /// `refused`: a system that does not take those routes leaves the tunnel as it was without them.
+    @Test(arguments: [false, true])
+    func `a full tunnel to an IPv6 endpoint owns scoped IPv6 halves through the IPv6 router`(refused: Bool) async throws {
+        let stack = try await ModelStack()
+        try stack.model.assign([IPAddressRange("2001:db8:2::10/64")], to: "en0")
+        if refused {
+            try stack.model.failAdds(of: "::", error: ENETUNREACH, scoped: true)
+        }
+        try await Self.moved(stack, ipv6Router: "fe80::1")
+        await stack.host.ports.setAnswers(["2001:db8:1::7"])
+        var profile = stack.host.profile
+        profile.interface.addresses = try ["10.77.0.2/24", "fd77::2/64"].map(IPAddressRange.init)
+        profile.peers[0].allowedIPs = try ["0.0.0.0/0", "::/0"].map(IPAddressRange.init)
+        profile.protection.ipv6Policy = .tunnel
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+        let generation = try await stack.start()
+        #expect(await stack.controller.status.phase == .active(generation))
+        let resources = try #require(stack.journal.snapshot().resources.first)
+        #expect(resources.canaryRoute?.ipv6Router == (refused ? nil : "fe80::1"))
+        let expected: Set<String> = refused ? ["192.0.2.1/host@4"] : ["192.0.2.1/host@4", "::/1@4", "8000::/1@4"]
+        #expect(Self.scoped(stack) == expected)
+        #expect(try stack.model.boundSend(to: "2001:db8:1::7", interfaceIndex: 4) == (refused ? ENETUNREACH : 0))
+        let underlayRoutes = try #require(resources.canaryRoute?.routes)
+        #expect(Array(resources.routes.prefix(underlayRoutes.count)) == underlayRoutes)
+        try await stack.controller.stop(profileID: stack.host.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(stack.model.owned.isEmpty)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    /// The Mac's own on-link route for a local network with one of the tunnel's ranges is no other VPN: the tunnel comes up
+    /// without that route, says so, and takes the route back on the next network.
     @Test
-    func `only the canary host and the two IPv4 halves may carry a scoped router gateway`() throws {
-        func build(_ destination: String, _ prefix: UInt8) throws -> Data {
+    func `a local network with one of the tunnel's ranges leaves out that route alone, until the Mac moves on`() async throws {
+        let stack = try await ModelStack()
+        try stack.model.seed("192.168.1.0", prefix: 24, scope: 0, index: 4, flags: 0x101, gateway: "192.168.1.10")
+        try await Self.moved(stack, lan: ["192.168.1.0/24"])
+        try await Self.split(stack)
+        let generation = try await stack.start()
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(await stack.controller.status.localNetworkOverlaps == ["192.168.1.0/24"])
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@4", "10.77.0.0/24@0"])
+        #expect(stack.model.entries.contains { Self.key($0) == "192.168.1.0/24@0" })
+        try stack.model.drop("192.168.1.0")
+        try await Self.moved(stack, lan: ["198.51.100.0/24"])
+        #expect(await stack.controller.status.localNetworkOverlaps.isEmpty)
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@4", "10.77.0.0/24@0", "192.168.1.0/24@0"])
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    /// Wi-Fi with one of the tunnel's ranges stays connected while Ethernet is the primary interface: its own route is no other
+    /// VPN there either. When Wi-Fi goes, only the route table changes, and the tunnel takes its route back.
+    @Test(arguments: [false, true])
+    func `a second network with one of the tunnel's ranges leaves out that route too`(pluggedInLater: Bool) async throws {
+        let stack = try await ModelStack()
+        stack.model.attach("en5", index: 5)
+        try stack.model.assign([IPAddressRange("203.0.113.10/24")], to: "en5")
+        try stack.model.seed("192.168.1.0", prefix: 24, scope: 0, index: 4, flags: 0x101, gateway: "192.168.1.10")
+        try await Self.split(stack)
+        let ethernet = try UnderlaySnapshot(
+            v4: 5, v6: nil, resolvers: ["203.0.113.53"], interfaceNames: ["en5"], interfaceV4Name: "en5",
+            lanSubnets: [IPAddressRange("203.0.113.0/24")], ipv4Router: "203.0.113.1",
+        )
+        if pluggedInLater {
+            try await Self.moved(stack, lan: ["192.168.1.0/24"])
+        } else {
+            try await stack.controller.pathChanged(ethernet, satisfied: true)
+        }
+        let generation = try await stack.start()
+        await stack.host.handshake(generation, on: stack.controller)
+        if pluggedInLater {
+            try await stack.controller.pathChanged(ethernet, satisfied: true)
+        }
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(await stack.controller.status.localNetworkOverlaps == ["192.168.1.0/24"])
+        #expect(await stack.controller.policyUnroutedRanges.map(\.stringRepresentation) == ["192.168.1.0/24"])
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@5", "10.77.0.0/24@0"])
+
+        try stack.model.drop("192.168.1.0")
+        try await stack.controller.networkChanged(trigger: .route)
+        #expect(await stack.controller.status.localNetworkOverlaps.isEmpty)
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@5", "10.77.0.0/24@0", "192.168.1.0/24@0"])
+        #expect(await stack.controller.status.phase == .active(generation))
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `another VPN's route for a range the local network also uses is still refused`() async throws {
+        let stack = try await ModelStack()
+        try stack.model.seed("192.168.1.0", prefix: 24, scope: 0, index: 9, flags: 0x801, gateway: "10.77.0.1")
+        try await Self.moved(stack, lan: ["192.168.1.0/24"])
+        try await Self.split(stack)
+        await #expect(throws: DaemonFailure.foreignRoute) { try await stack.start() }
+        #expect(await stack.controller.status.localNetworkOverlaps.isEmpty)
+        await stack.controller.cancelBackgroundWork()
+    }
+
+    private static func split(_ stack: ModelStack) async throws {
+        var profile = stack.host.profile
+        profile.interface.addresses = try [IPAddressRange("10.77.0.2/24")]
+        profile.peers[0].allowedIPs = try ["10.77.0.0/24", "192.168.1.0/24"].map(IPAddressRange.init)
+        profile.protection.ipv6Policy = .allowOutside
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+    }
+
+    @Test
+    func `only the canary host and the halves of each family may carry a scoped router gateway`() throws {
+        func build(_ destination: String, _ prefix: UInt8, _ gateway: String = "192.0.2.254") throws -> Data {
             try RouteMessageCodec.build(
                 .add, route: RouteSpec(destination: destination, prefixLength: prefix, interfaceName: "en0"),
-                index: 4, sequence: 1, pid: 1, gateway: "192.0.2.254",
+                index: 4, sequence: 1, pid: 1, gateway: gateway,
             )
         }
+        for destination in ["::", "8000::"] {
+            let message = try RouteMessageCodec.parse(build(destination, 1, "fe80::1"))
+            #expect(message.flags & 0x1000002 == 0x1000002)
+            // A link-local router travels with its interface and is compared without it.
+            #expect(try RouteMessageCodec.address(#require(message.addresses[1]))?.address == "fe80:4::1")
+            #expect(RouteMessageCodec.router(message)?.address == "fe80::1")
+        }
+        #expect(throws: DaemonFailure.routeInvalidRoute) { try build("2001:db8::", 32, "fe80::1") }
+        #expect(throws: DaemonFailure.routeInvalidRoute) { try build("0.0.0.0", 1, "fe80::1") }
         for (destination, prefix) in [("192.0.2.1", UInt8(32)), ("0.0.0.0", 1), ("128.0.0.0", 1)] {
             let message = try RouteMessageCodec.parse(build(destination, prefix))
             #expect(message.flags & 0x1000002 == 0x1000002)
@@ -275,5 +400,10 @@ private struct PortExclusionRouteTests {
         let withHalves = canary.withPortRoutes(true)
         #expect(withHalves != canary && withHalves.routes.count == 3 && withHalves.routes.first == canary.route)
         #expect(try JSONDecoder().decode(OwnedCanaryRoute.self, from: JSONEncoder().encode(withHalves)) == withHalves)
+        // The IPv6 router is absent from an older record and from one without IPv6 halves.
+        #expect(object["ipv6Router"] == nil && canary.ipv6Router == nil)
+        let both = withHalves.withIPv6Router("fe80::1")
+        #expect(both.routes.count == 5 && both.withPortRoutes(false).routes.count == 3 && both.withIPv6Router(nil) == withHalves)
+        #expect(try JSONDecoder().decode(OwnedCanaryRoute.self, from: JSONEncoder().encode(both)) == both)
     }
 }

@@ -2,10 +2,10 @@
 
 /// Validates without constructing String, including secret values. Everything after a `#` on a line is a comment and may be
 /// any bytes (wg-quick reads it that way): nothing in it refuses the file. What a comment holds that is not plain text
-/// (bytes that are not UTF-8, control and format characters) is noted, and `cleaningComments` keeps it out of the stored
+/// (bytes that are not UTF-8, control and format characters, line separators) is noted, and `cleaningComments` keeps it out of the stored
 /// copy. Keys, values and section headers stay strict.
 package enum ConfigurationUTF8 {
-    /// - Returns: true when a comment holds bytes that are not UTF-8, or a control or format character.
+    /// - Returns: true when a comment holds bytes that are not UTF-8, a control or format character, or a line separator.
     /// - Throws: a diagnostic naming the line of a key, value or header that is not UTF-8 text or holds a control character.
     package static func validate(_ raw: UnsafeRawBufferPointer) throws(ConfigParseError) -> Bool {
         var unreadableComment = false
@@ -28,11 +28,12 @@ package enum ConfigurationUTF8 {
 
     /// The stored copy of a file, and so everything WGEX later shows, exports or prints from it, carries no control or
     /// format character: a comment may hold any bytes, but an escape sequence or a lone carriage return there could redraw
-    /// what a terminal or the text editor shows, and a direction override could reorder it. Each becomes U+FFFD (bytes that
+    /// what a terminal or the text editor shows, a direction override could reorder it, and other WireGuard apps end the line,
+    /// and so the comment, at U+2028 or U+2029. Each becomes U+FFFD (bytes that
     /// were not UTF-8 already did when the text was decoded). A tab stays, and so does the carriage return of a CRLF line
     /// ending. Outside comments there is nothing to replace: `validate` refused it.
     package static func cleaningComments(_ text: String) -> String {
-        guard text.unicodeScalars.contains(where: { $0 != "\n" && $0 != "\t" && isControl($0) }) else { return text }
+        guard text.unicodeScalars.contains(where: { $0 != "\n" && $0 != "\t" && isUnsafe($0) }) else { return text }
         let scalars = Array(text.unicodeScalars)
         var cleaned = String.UnicodeScalarView()
         var inComment = false
@@ -41,7 +42,7 @@ package enum ConfigurationUTF8 {
                 inComment = false
             } else if !inComment {
                 inComment = scalar == "#"
-            } else if scalar != "\t", isControl(scalar) {
+            } else if scalar != "\t", isUnsafe(scalar) {
                 let endsLine = scalar == "\r" && (index + 1 == scalars.count || scalars[index + 1] == "\n")
                 if !endsLine { cleaned.append("\u{FFFD}"); continue }
             }
@@ -58,7 +59,7 @@ package enum ConfigurationUTF8 {
                 if first != 9, first < 32 || first == 127 { return false }
                 index += 1
             } else {
-                guard let (value, length) = scalar(raw, at: index, end: range.upperBound), !isControl(value) else { return false }
+                guard let (value, length) = scalar(raw, at: index, end: range.upperBound), !isUnsafe(value) else { return false }
                 index += length
             }
         }
@@ -76,7 +77,7 @@ package enum ConfigurationUTF8 {
                 index += 1
             } else {
                 guard let (value, length) = scalar(raw, at: index, end: range.upperBound) else { throw notText(line) }
-                if !(index == 0 && value.value == 0xFEFF), isControl(value) {
+                if !(index == 0 && value.value == 0xFEFF), isUnsafe(value) {
                     throw control(line)
                 }
                 index += length
@@ -101,8 +102,13 @@ package enum ConfigurationUTF8 {
         byte < 32 && ![9, 10, 13].contains(byte) || byte == 127
     }
 
-    private static func isControl(_ scalar: UnicodeScalar) -> Bool {
-        scalar.properties.generalCategory == .control || scalar.properties.generalCategory == .format
+    /// Control and format characters, and the line and paragraph separators (U+2028, U+2029), at which other parsers start a new
+    /// line.
+    private static func isUnsafe(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: true
+        default: false
+        }
     }
 
     private static func scalar(_ raw: UnsafeRawBufferPointer, at index: Int, end: Int) -> (UnicodeScalar, Int)? {

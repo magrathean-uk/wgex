@@ -86,4 +86,30 @@ private struct DNSConfiguratorTests {
         try await dns.apply(harness.configuration, generation: harness.generation)
         try await dns.verify(harness.resources)
     }
+
+    @Test
+    func `the regular check reads the resolver listing once a minute and after every change, and the key every time`() async throws {
+        let harness = try NetworkPortHarness(), clock = HostClock()
+        let session = try FakeDNSSession(listing: NetworkPortHarness.fixture("DNS/default.txt"))
+        let dns = DNSConfigurator(journal: harness.journal, session: session, clock: clock)
+        await session.setRevision(1)
+        try await dns.apply(harness.configuration, generation: harness.generation)
+        try await dns.verify(harness.resources)
+        for _ in 0 ..< 11 {
+            clock.advance(.seconds(5)); try await dns.verifyPeriodically(harness.resources)
+        }
+        #expect(await session.listingReads == 1)
+        clock.advance(.seconds(5)); try await dns.verifyPeriodically(harness.resources)
+        #expect(await session.listingReads == 2, "a minute has passed")
+        // Another resolver took the first place.
+        await session.setRevision(2); await session.setListing("")
+        await #expect(throws: (any Error).self) { try await dns.verifyPeriodically(harness.resources) }
+        await #expect(throws: (any Error).self) { try await dns.verifyPeriodically(harness.resources) }
+        #expect(await session.listingReads == 4, "a failed check is never remembered")
+        try await session.setListing(NetworkPortHarness.fixture("DNS/default.txt"))
+        try await dns.verify(harness.resources); try await dns.verify(harness.resources)
+        #expect(await session.listingReads == 6, "every other check reads the listing")
+        try await session.remove(key: #require(harness.resources.dnsKey))
+        await #expect(throws: DaemonFailure.portNotOwned) { try await dns.verifyPeriodically(harness.resources) }
+    }
 }

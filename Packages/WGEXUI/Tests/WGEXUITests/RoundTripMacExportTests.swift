@@ -125,7 +125,7 @@
             let archive = source.root.appendingPathComponent("WireGuard.zip")
             let profiles = source.app.shell.profiles
             // The same steps as AppModel.exportArchive: one tunnel's keys at a time, through the single-tunnel export.
-            try await IOSTunnelArchive.write(names: profiles.map(\.name), to: archive) { index in
+            try await TunnelArchive.write(names: profiles.map(\.name), to: archive) { index in
                 let model = try await ExportModel(profile: profiles[index], secrets: source.app.storedSecrets(profiles[index]))
                 model.request(.file); model.confirm()
                 return try model.confirmedFileText()
@@ -146,7 +146,7 @@
             let mac = source.root.appendingPathComponent("mac.zip")
             let ios = source.root.appendingPathComponent("ios.zip")
             #expect(await source.app.exportAll(to: mac))
-            try await IOSTunnelArchive.write(names: profiles.map(\.name), to: ios) { index in
+            try await TunnelArchive.write(names: profiles.map(\.name), to: ios) { index in
                 let model = try await ExportModel(profile: profiles[index], secrets: source.app.storedSecrets(profiles[index]))
                 model.request(.file); model.confirm()
                 return try model.confirmedFileText()
@@ -229,7 +229,7 @@
                 ("名前", RoundTripKit.config(seed: 4)),
             ]
             let archive = rig.root.appendingPathComponent("mixed.zip")
-            try await MacTunnelArchive.write(names: entries.map(\.0), to: archive) { index in try RoundTripKit.secret(entries[index].1) }
+            try await TunnelArchive.write(names: entries.map(\.0), to: archive) { index in try RoundTripKit.secret(entries[index].1) }
             rig.app.importURLs([archive])
             let reviews = rig.app.importReviews
             #expect(reviews.count == 6)

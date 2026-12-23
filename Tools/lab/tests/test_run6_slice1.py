@@ -197,9 +197,11 @@ class LossBlockedWaitTests(unittest.TestCase):
         _, result = replay.LiveReplayTests().run_recorded("M5.1-08", runner)
         entry = next(e for e in ledger(result) if "lossBlocked" in e)
         self.assertNotIn("configuring", [step[0] for step in entry["statusSequence"]])
-        self.assertEqual([s[1:3] for s in entry["statusStream"]],
+        # The runner adds the lines of its own start (its clock begins in 1970) after the recorded ones.
+        recorded = [s for s in entry["statusStream"] if s[0].startswith("2026-")]
+        self.assertEqual([s[1:3] for s in recorded],
                          [["preparing", "unknown"], ["configuring", "blocked"], ["active", "protected"], ["reasserting", "blocked"]])
-        self.assertEqual(entry["statusStream"][-1][3], "endpointRotation")
+        self.assertEqual(recorded[-1][3], "endpointRotation")
         self.assertNotIn("pf:", json.dumps(entry["statusStream"]))
 
     def test_polls_every_250_ms_and_records_each_transition(self):

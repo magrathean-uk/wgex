@@ -24,6 +24,25 @@
             !refusesIncompleteTunnels || profile.isComplete
         }
 
+        /// Whether the start at login may go ahead: no tunnel is armed for on-demand and none is wanted, by a status the service
+        /// measured once its own start-up was over. A service that gives none in time is asked to start all the same: it
+        /// refuses, and the refusal is shown.
+        internal func loginStartIsFree(wait: MacIdleWait) async -> Bool {
+            var measured = status
+            if let read = daemonHooks.currentStatus {
+                for attempt in 0 ..< wait.attempts {
+                    if let answer = try? await read(), answer.recoveryFailureReason == nil {
+                        measured = answer
+                        break
+                    }
+                    if attempt + 1 < wait.attempts {
+                        try? await wait.pause()
+                    }
+                }
+            }
+            return measured.onDemand?.armedProfileID == nil && measured.activeProfileID == nil
+        }
+
         /// False, with the reason as the window's message, when `profile` cannot be activated yet.
         package func admitsActivation(_ profile: TunnelProfile) -> Bool {
             guard let blocker = activationBlocker(profile) else { return true }

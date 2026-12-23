@@ -20,7 +20,7 @@ import (
 )
 
 func fixture() ports.FilterIntent {
-	return ports.FilterIntent{Resource: ports.Resource{ID: "filter-1", Identity: "identity-1", Fence: ports.Fence{Owner: "uid:1000", ProfileID: "profile-1", Generation: 7}}, Block: true, AllowLAN: true, TunnelInterface: "wg0", Endpoints: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.5:51820"), netip.MustParseAddrPort("10.0.0.53:53"), netip.MustParseAddrPort("[2001:db8::1]:51820")}, DNSServers: []netip.Addr{netip.MustParseAddr("10.0.0.53"), netip.MustParseAddr("2001:db8::53")}}
+	return ports.FilterIntent{Resource: ports.Resource{ID: "filter-1", Identity: "identity-1", Fence: ports.Fence{Owner: "uid:1000", ProfileID: "profile-1", Generation: 7}}, Block: true, TunnelInterface: "wg0", Endpoints: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.5:51820"), netip.MustParseAddrPort("10.0.0.53:53"), netip.MustParseAddrPort("[2001:db8::1]:51820")}, DNSServers: []netip.Addr{netip.MustParseAddr("10.0.0.53"), netip.MustParseAddr("2001:db8::53")}}
 }
 
 type fake struct {
@@ -56,10 +56,7 @@ func (f *fake) run(_ context.Context, args []string, input string) ([]byte, erro
 		return []byte(f.state), nil
 	case "-f -":
 		f.batches = append(f.batches, input)
-		if strings.HasPrefix(input, "delete table inet wgex_filter\n") {
-			input = strings.TrimPrefix(input, "delete table inet wgex_filter\n")
-		}
-		f.state = input
+		f.state = strings.TrimPrefix(input, "delete table inet wgex_filter\n")
 		return nil, nil
 	}
 	panic(key)
@@ -92,7 +89,7 @@ func TestFixtures(t *testing.T) {
 	}
 	old := f.state
 	f.fail = "-f -"
-	in.AllowLAN = false
+	in.DNSServers = nil
 	code(t, a.Apply(ctx, in), contract.PortSystem)
 	if f.state != old {
 		t.Fatal("failed transaction changed policy")
@@ -195,7 +192,7 @@ func TestRealRuleset(t *testing.T) {
 	if got, err := a.Observe(ctx, in.Resource); err != nil || !got.Block {
 		t.Fatalf("failed transaction did not retain block: %v", err)
 	}
-	in.AllowLAN = false
+	in.DNSServers = nil
 	previous := in.Resource
 	in.Resource.Fence.Generation++
 	if err = a.Apply(ctx, in); err != nil {
@@ -221,7 +218,7 @@ func TestGenerationHandoverIsOneTransaction(t *testing.T) {
 	}
 	previous := in.Resource
 	in.Resource.Fence.Generation++
-	in.AllowLAN = false
+	in.DNSServers = nil
 	if err := a.Apply(ctx, in); err != nil {
 		t.Fatal(err)
 	}
@@ -240,9 +237,27 @@ func TestExceptionsRequireRootSocket(t *testing.T) {
 		}
 	}
 }
+func TestBlockHasNoPassForPrivateRanges(t *testing.T) {
+	in := fixture()
+	f := &fake{}
+	a := &Filter{nft: f}
+	ctx := context.Background()
+	if err := a.Apply(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(f.state, "\n") {
+		if strings.Contains(line, " daddr ") && !strings.Contains(line, " dport ") {
+			t.Fatalf("destination pass without a port: %s", line)
+		}
+	}
+	// A table that carries such a pass is not a valid block on readback.
+	f.state = strings.Replace(f.state, "\t\toifname \"wg0\" accept\n", "\t\toifname \"wg0\" accept\n\t\tip daddr 192.168.0.0/16 accept\n", 1)
+	_, err := a.Observe(ctx, in.Resource)
+	code(t, err, contract.ProtectionUnknown)
+}
 func TestForwardHookBlocksUnderlay(t *testing.T) {
 	s := render(fixture())
-	if !strings.Contains(s, "chain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t\toifname \"wg0\" accept\n\t}") {
+	if !strings.Contains(s, "chain forward {\n\t\ttype filter hook forward priority filter; policy drop;\n\t\toifname \"wg0\" accept\n\t\tiifname \"wg0\" ct state established,related accept\n\t}") {
 		t.Fatalf("forward policy missing: %s", s)
 	}
 }

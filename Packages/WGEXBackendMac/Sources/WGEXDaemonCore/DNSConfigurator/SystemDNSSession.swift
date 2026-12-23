@@ -7,7 +7,13 @@ import WGEXDaemonProtocol
 /// All Core Foundation state stays on this actor. Nothing is created until a guarded method is called.
 public actor SystemDNSSession: DNSSession {
     #if os(macOS)
+        /// What configd builds its resolver list from: the DNS of every service, and the primary service of each family.
+        private static let resolverSources = [
+            "State:/Network/Service/.*/DNS", "Setup:/Network/Service/.*/DNS", "State:/Network/Global/.*", "Setup:/Network/Global/.*",
+        ]
         private var store: SCDynamicStore?
+        private var lastSources: CFDictionary?
+        private var revision: UInt64 = 0
 
         private func session() throws -> SCDynamicStore {
             #if WGEX_LAB_BUILD
@@ -64,6 +70,21 @@ public actor SystemDNSSession: DNSSession {
             guard SCDynamicStoreAddTemporaryValue(store, key as CFString, fields as CFDictionary) else {
                 throw DaemonFailure.hostSystem(SCError())
             }
+        #else
+            throw DaemonFailure.hostUnsupportedPlatform
+        #endif
+    }
+
+    /// Counts the changes of the keys the resolver list is built from; one read of the store, no process.
+    public func resolverRevision() throws -> UInt64? {
+        #if os(macOS)
+            let store = try session()
+            guard let sources = SCDynamicStoreCopyMultiple(store, nil, Self.resolverSources as CFArray) else { return nil }
+            if let lastSources, CFEqual(lastSources, sources) {
+                return revision
+            }
+            lastSources = sources; revision += 1
+            return revision
         #else
             throw DaemonFailure.hostUnsupportedPlatform
         #endif

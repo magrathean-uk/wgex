@@ -104,14 +104,18 @@ public extension TunnelController {
         try await checkpoint(.closeCaptive, generation: generation)
         try await applyPolicy(.error, generation: generation)
         try await requireSecureInstall()
-        let resources = resource(generation)
-        guard let engine = engines[generation], let identity = resources.identity else {
+        guard let engine = engines[generation], let identity = resource(generation).identity else {
             guard intended != nil else { throw DaemonFailure(code: .captiveUnavailable) }
             try journal.mutate(generation: generation) { $0.captiveWindow = nil }
             try entry(.closeCaptive, .didApply, generation: generation)
             transition(.reasserting(generation, reason: .pathChanged), protection: .blocked)
             return
         }
+        guard appliedPathSatisfied else { throw DaemonFailure.controllerOperationFailed }
+        let networkChanged = try await rebuildUnderlayRoutes(identity: identity, generation: generation)
+        // The sign-in network may hold one of the tunnel's ranges itself.
+        try await settleLocalNetworkRoutes(generation: generation)
+        let resources = resource(generation)
         try await ports.routes.install(resources.routes, generation: generation)
         try check(generation)
         if let dns = resources.dns {
@@ -119,10 +123,43 @@ public extension TunnelController {
         }
         try check(generation)
         try journal.mutate(generation: generation) { $0.captiveWindow = nil }
+        if networkChanged {
+            // The server is looked up again on this network; the refresh says whether the tunnel is active or reconnecting.
+            try entry(.closeCaptive, .didApply, generation: generation)
+            transition(.reasserting(generation, reason: .pathChanged), protection: .blocked)
+            try await performRefreshEndpoints(generation: generation)
+            return
+        }
         try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: generation)
         try await verifyOffActor(ProtectionExpectation(resources: resources, policy: journal.snapshot().pfPolicy, engine: engine))
         try await verifyPolicy()
         try check(generation); try entry(.closeCaptive, .didApply, generation: generation)
         transition(.active(generation), protection: .protected)
+    }
+}
+
+/// A network that changes while a sign-in window is open.
+package extension TunnelController {
+    /// A window is open and its time is not up.
+    var signInWindowOpen: Bool {
+        journal.snapshot().captiveWindow.map { !CaptiveWindowModel.isExpired($0, continuous: clock.now) } ?? false
+    }
+
+    /// Loads the open window's rules again for the network as it is now: its interface, resolvers and local subnets. The
+    /// deadline stays what it was, and routes and DNS stay withdrawn. Without a window, or once its time is up and its close
+    /// is due, nothing changes.
+    func renewCaptivePolicy(generation: Generation) async throws {
+        guard signInWindowOpen, let window = journal.snapshot().captiveWindow else { return }
+        try await applyCaptivePolicy(.captiveWindow(expires: window.expiresAtWall), generation: generation)
+    }
+
+    /// The routes the window withdrew were recorded for the router of that time. Records them for the router of now, before
+    /// they go in again, and says whether the network changed while the window was open.
+    private func rebuildUnderlayRoutes(identity: TunnelIdentity, generation: Generation) async throws -> Bool {
+        guard let profile = policyProfile else { return rotation.refreshPending }
+        let before = resource(generation).canaryRoute
+        try await reconcileUnderlayRoutes(profile, identity: identity, underlayChanged: true, epoch: generation)
+        try await reconcileIPv6Halves(profile, identity: identity, generation: generation)
+        return rotation.refreshPending || resource(generation).canaryRoute != before
     }
 }

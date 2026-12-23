@@ -123,4 +123,35 @@ private struct MacDaemonCompositionTests {
         await #expect(throws: DaemonError.secureInstallRequired) { try await app.openCaptiveWindow(seconds: 60) }
         await app.client.disconnect()
     }
+
+    @Test
+    func `a tunnel installed again gets its start-up choice and its keys back`() async throws {
+        let (service, _, transport, _) = clientFixture()
+        let store = InMemorySecretStore()
+        let account = SecretID(profileID: service.id, kind: .privateKey)
+        var fixture = Data(repeating: 0xA5, count: 32)
+        try await store.store(SecretBytes(wiping: &fixture), for: account)
+        var profile = TunnelProfile(id: service.id, name: "Kept")
+        profile.secrets.privateKey = .daemonStore(id: account.id)
+        let app = MacDaemonComposition(
+            transport: transport, clientVersion: "1.0", clientBuild: 10,
+            secretStore: store, systemOperationsPermitted: true,
+        )
+        try await app.start(profiles: [profile])
+        let connection = try #require(try await app.verifiedConnection())
+        #expect(try await app.installMissing(profile, onConnection: connection))
+        try await app.restoreAutomaticStart(profile)
+        #expect(await !transport.secretsObserved, "a tunnel that never starts without the app sends no key")
+        profile.macOptions.startBeforeLogin = true
+        try await app.restoreAutomaticStart(profile)
+        #expect(await transport.requests.last == .setStartBeforeLoginIntent(profileID: profile.id, enabled: true))
+        #expect(await transport.secretsObserved)
+        var status = TunnelStatus.idle
+        status.onDemand = OnDemandStatus(armedProfileID: profile.id)
+        await service.setStatus(status)
+        profile.macOptions.startBeforeLogin = false
+        try await app.restoreAutomaticStart(profile)
+        #expect(await transport.requests.last == .armOnDemand(profileID: profile.id, hasSecrets: true))
+        await app.client.disconnect()
+    }
 }

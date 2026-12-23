@@ -5,8 +5,10 @@ title = "WGEX gitleaks"
 useDefault = true
 
 # P0-19: Tests/Fixtures holds committed, deliberately fake WireGuard test keys
-# (Tests/Fixtures/keys) and the .conf vectors that embed them
-# (Tests/Fixtures/conf). Every key file starts with a "NOT A REAL KEY" line.
+# (Tests/Fixtures/keys) and the .conf, JSON and ZIP samples that embed them or
+# keys made from fixed labels (Tests/Fixtures/roundtrip/make-corpus.py). This
+# scan skips the folder, so Tools/lint/check-fixture-keys.py reads it instead:
+# it refuses every key-shaped value that Tools/lint/fixture-keys.tsv does not list.
 # Tools/lint/tests/secrets holds the secret-scanner negative fixtures.
 # Nothing else is allowed here; the same key-shaped strings in any other path
 # are still reported (see Tools/lint/run-selftests.sh).

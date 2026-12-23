@@ -65,12 +65,13 @@
             #expect(applied == [ids[0]], "the second tunnel has not connected: nothing is saved on it")
             #expect(shell.preferences.migration.killSwitchPending == [ids[1]])
             #expect(shell.preferences.migration.firstConnectIDs == [ids[1]])
-            #expect(shell.preferences.migration.suggestionPending)
+            #expect(!shell.showsOldSetupSuggestion, "one tested tunnel says nothing about the other")
             #expect(shell.migrationWork() == nil, "and nothing offers to save it before it connects")
             receiveActive(shell, ids[1])
             await shell.firstConnectReached(ids[1], applyKillSwitch: save)
             #expect(applied == ids)
             #expect(shell.preferences.migration.killSwitchPending.isEmpty && shell.preferences.migration.firstConnectIDs.isEmpty)
+            #expect(shell.showsOldSetupSuggestion)
             #expect(!shell.killSwitchNotApplied)
         }
 
@@ -117,9 +118,90 @@
             #expect(shell.preferences.migration.firstConnectIDs == ids)
             #expect(!shell.preferences.migration.suggestionPending)
             receiveActive(shell, ids[0])
-            #expect(shell.firstConnectCandidate == nil, "it does not offer itself again until the notice is dismissed")
+            #expect(shell.firstConnectCandidate == nil, "the connection that was tested is not tested again")
+            shell.migration.selfTestFailure = nil
+            #expect(shell.firstConnectCandidate == nil, "and dismissing the notice does not drop it for another test")
         }
 
+        /// A connection that begins now: a new generation, after whatever ended before.
+        private func connectAgain(_ shell: MacShellModel, _ id: UUID, generation: UInt64, handshake: Bool = true) {
+            shell.receive(.idle, at: Date())
+            var status = TunnelStatus.idle
+            status.phase = .active(Generation(rawValue: generation)); status.protection = .protected; status.activeProfileID = id
+            status.measuredAt = Date()
+            shell.receive(status, at: Date())
+            if handshake { status.health.lastHandshake = Date().addingTimeInterval(1) }
+            shell.receive(status, at: Date())
+        }
+
+        @Test func `after a failed test the next connection of any waiting tunnel is tested, and the old notice goes`() async {
+            let ids = [UUID(), UUID()]
+            let shell = finished(killSwitch: true, ids: ids)
+            shell.migration.selfTest = SelfTestLog(.failed(reason: "no handshake with the server"))
+            receiveActive(shell, ids[0])
+            await shell.firstConnectReached(ids[0]) { _ in .saved }
+            #expect(shell.migration.selfTestFailure != nil)
+            // Nothing was dismissed. The other tunnel connects: it is tested and gets its own kill switch.
+            let log = SelfTestLog(.passed)
+            shell.migration.selfTest = log
+            connectAgain(shell, ids[1], generation: 2)
+            #expect(shell.firstConnectCandidate == ids[1])
+            var applied: [UUID] = []
+            await shell.firstConnectReached(ids[1]) { applied.append($0); return .saved }
+            #expect(applied == [ids[1]] && shell.migration.selfTestFailure == nil)
+            // And so is the one that failed, on its next connection.
+            connectAgain(shell, ids[0], generation: 3)
+            #expect(shell.firstConnectCandidate == ids[0])
+            await shell.firstConnectReached(ids[0]) { applied.append($0); return .saved }
+            #expect(await log.ran == [ids[1], ids[0]])
+            #expect(applied == [ids[1], ids[0]])
+        }
+
+        // MARK: A trial the service does not arm
+
+        @Test func `with Lockdown on or a tunnel that starts before login the handshake counts and no test touches the connection`() async {
+            for cause in ["lockdown", "before login"] {
+                let id = UUID()
+                let shell = finished(killSwitch: true, ids: [id])
+                let log = SelfTestLog(.passed)
+                shell.migration.selfTest = log
+                if cause == "lockdown" {
+                    shell.preferences.global.lockdown = true
+                } else {
+                    var other = TunnelProfile(name: "Office")
+                    other.macOptions.startBeforeLogin = true
+                    shell.profiles = [other]
+                }
+                receiveActive(shell, id, handshake: false)
+                #expect(shell.migrationWork() == nil, Comment(rawValue: cause))
+                connectAgain(shell, id, generation: 2)
+                #expect(shell.migrationWork() == .firstConnect(id), Comment(rawValue: cause))
+                var applied = 0
+                await shell.firstConnectReached(id) { _ in applied += 1; return .saved }
+                #expect(await log.ran.isEmpty, Comment(rawValue: cause))
+                #expect(applied == 1 && shell.preferences.migration.firstConnectIDs.isEmpty, Comment(rawValue: cause))
+            }
+        }
+
+        @Test func `a trial the service refuses is not asked for again, and the ordinary connection's handshake counts`() async {
+            let id = UUID()
+            let shell = finished(killSwitch: true, ids: [id])
+            let log = SelfTestLog(.notRun)
+            shell.migration.selfTest = log
+            receiveActive(shell, id, handshake: false)
+            #expect(shell.migrationWork() == .firstConnect(id))
+            var applied = 0
+            await shell.firstConnectReached(id) { _ in applied += 1; return .saved }
+            #expect(shell.migrationWork() == nil && shell.migration.selfTestFailure == nil)
+            connectAgain(shell, id, generation: 2)
+            #expect(shell.migrationWork() == .firstConnect(id))
+            await shell.firstConnectReached(id) { _ in applied += 1; return .saved }
+            #expect(await log.ran == [id])
+            #expect(applied == 1)
+        }
+    }
+
+    private extension MacMigrationFirstConnectTests {
         // MARK: A connect in flight (S3)
 
         @Test func `nothing is offered while a connect or a restart is still in flight`() {
@@ -279,8 +361,8 @@
             receiveActive(shell, ids[0])
             await shell.firstConnectReached(ids[0]) { _ in .saved }
             #expect(shell.preferences.migration.suggestionPending)
-            #expect(MigrationCopy.removeOldSetup.contains("1. Open the WireGuard app and choose Manage Tunnels."))
-            #expect(MigrationCopy.removeOldSetup.contains("2. Open the WireGuard app and turn your tunnel on"))
+            #expect(MigrationCopy.removeOldSetup(keep: []).contains("1. Open the WireGuard app and choose Manage Tunnels."))
+            #expect(MigrationCopy.removeOldSetup(keep: []).contains("2. Open the WireGuard app and turn your tunnel on"))
             shell.dismissOldSetupSuggestion()
             #expect(!shell.preferences.migration.suggestionPending)
             shell.finishMigrationSetup()

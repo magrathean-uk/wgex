@@ -109,7 +109,10 @@ private struct VerifierRecoveryTests {
         }
         if corrupt {
             try repository.remove(second.id)
-            try harness.directory.directory("profiles").replace(first.id.uuidString + ".json", with: Data("corrupt".utf8))
+            let left = #"{"ownerUID":501,"startBeforeLoginOverride":true,"registration":{"profile":{"id":"\#(first.id.uuidString)"}}}"#
+            for suffix in [".json", ".repair"] {
+                try harness.directory.directory("profiles").replace(first.id.uuidString + suffix, with: Data(left.utf8))
+            }
         }
         let runtime = DaemonRuntime(clock: harness.clock)
         let composition = DaemonComposition(
@@ -136,8 +139,6 @@ private struct VerifierRecoveryTests {
             #expect(try await call(.installProfileCAS(first, expectedRevision: nil)) == .error(.multipleBootProfiles))
             #expect(try await call(.setStartBeforeLoginIntent(profileID: second.id, enabled: false)) == .ok)
         } else {
-            var repaired = first; repaired.macOptions.startBeforeLogin = false
-            #expect(try await call(.installProfileCAS(repaired, expectedRevision: 1)) == .profileRevision(1))
             #expect(try await call(.removeProfile(first.id, purgeSecrets: false)) == .ok)
         }
         await waitForRecovery(runtime)

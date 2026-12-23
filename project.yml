@@ -35,11 +35,10 @@ packages:
   WGEXPolicy: { path: Packages/WGEXPolicy }
   WGEXEngineInterface: { path: Packages/WGEXEngineInterface }
   WGEXEngine: { path: Packages/WGEXEngine }
-  WGEXBackendMac: { path: Packages/WGEXBackendMac } # products WGEXDaemonProtocol, WGEXDaemonClient, WGEXDaemonCore
+  WGEXBackendMac: { path: Packages/WGEXBackendMac } # products WGEXDaemonProtocol, WGEXDaemonClient, WGEXDaemonCore, WGEXDaemonDiagnostics
   WGEXBackendNE: { path: Packages/WGEXBackendNE } # products WGEXNEClient, WGEXNEProvider
   WGEXPairing: { path: Packages/WGEXPairing }
   WGEXUI: { path: Packages/WGEXUI }
-  WGEXActivityShared: { path: Packages/WGEXActivityShared }
   WGEXDiagnostics: { path: Packages/WGEXDiagnostics }
   WGEXTesting: { path: Packages/WGEXTesting }
   WGEXUITesting: { path: Packages/WGEXUITesting }
@@ -47,7 +46,7 @@ packages:
   # Sparkle is pinned to the exact version in Toolchain.lock [sparkle]. The committed Config/Package.resolved holds the
   # reviewed revision; gen.sh installs it into the generated project and Config/Scripts/verify-package-resolved.py
   # fails when the version, the URL or the revision differ from the pin (P0-23). Only the Mac app links it (ADR-020).
-  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.9.6 }
+  Sparkle: { url: "https://github.com/sparkle-project/Sparkle", exactVersion: 2.11.1 }
 
 settingGroups:
   signing:
@@ -138,6 +137,8 @@ targets:
     dependencies:
       - package: WGEXBackendMac
         product: WGEXDaemonCore
+      - package: WGEXBackendMac
+        product: WGEXDaemonDiagnostics
       - package: WGEXDiagnostics
       - package: WGEXEngine
         product: WGEXEngine
@@ -189,12 +190,9 @@ targets:
       - package: WGEXProfileStore
       - package: WGEXAppComposition
       - package: WGEXDiagnostics
-      - package: WGEXActivityShared
       - package: WGEXTesting
         link: false # Build-order dependency; appTesting links objects only in Debug/Lab.
       - target: WGEXTunnel-iOS
-        embed: true
-      - target: WGEXLiveActivity
         embed: true
 
   WGEXTunnel-iOS:
@@ -220,32 +218,15 @@ targets:
         product: WGEXEngine
       - package: WGEXDiagnostics
 
-  WGEXLiveActivity:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Extensions/WGEXLiveActivity
-        excludes: ["Info.plist"]
-    settings:
-      groups: [signing]
-      base:
-        PRODUCT_NAME: WGEXLiveActivity
-        PRODUCT_BUNDLE_IDENTIFIER: $(WGEX_BUNDLE_ID_BASE).liveactivity
-        INFOPLIST_FILE: Extensions/WGEXLiveActivity/Info.plist
-        APPLICATION_EXTENSION_API_ONLY: YES
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        TARGETED_DEVICE_FAMILY: "1,2"
-    dependencies:
-      - package: WGEXActivityShared
-      - sdk: SwiftUI.framework
-      - sdk: WidgetKit.framework
-
   WGEXTV:
     type: application
     platform: tvOS
     sources:
       - path: Apps/WGEXTV
         excludes: ["*.entitlements", "Info.plist"]
+      # The extension links the engine, so the app carries the notices too (Settings > About > Acknowledgements).
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     settings:
       groups: [signing, appTesting]
       base:
@@ -382,7 +363,6 @@ schemes:
       targets:
         WGEXiOS: all
         WGEXTunnel-iOS: all
-        WGEXLiveActivity: all
       preActions:
         - name: Generate build identifiers
           script: bash "${SRCROOT}/Config/Scripts/generate-build-identifiers.sh"

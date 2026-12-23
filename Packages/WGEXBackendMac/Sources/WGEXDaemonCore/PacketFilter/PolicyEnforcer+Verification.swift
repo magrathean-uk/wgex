@@ -17,6 +17,13 @@ internal extension PolicyEnforcer {
         }
     }
 
+    /// The canary rule's count right before a canary is sent. pf counts every packet that reaches the rule, so an older count
+    /// could be passed by ordinary traffic from before something stopped pf from evaluating the anchor. A count that rises
+    /// above this one proves evaluation, and with it that pf is enabled.
+    func freshCanaryBaseline() async throws -> UInt64 {
+        try await runner.canaryEvaluations()
+    }
+
     func measureCanary(after baseline: UInt64, checkingEnabled: Bool) async throws -> UInt64 {
         let readback = try await runner.command(["-a", PacketFilterRenderer.anchor, "-vsr"])
         guard PacketFilterReadback.canonical(readback.stdout) == loadedCanonical else { throw DaemonFailure.pfVerification }
@@ -25,7 +32,6 @@ internal extension PolicyEnforcer {
         }
         let count = try PacketFilterReadback.canaryEvaluations(readback.stdout)
         guard count > baseline else { throw DaemonFailure.pfVerification }
-        canaryBaseline = count
         recoveryStep(.verified)
         switch loadedPolicy {
         case .connected: verificationStatus = .protected
@@ -41,6 +47,13 @@ internal extension PolicyEnforcer {
         if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity {
             try await runner.killStates(.interface(context.underlay))
             try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
+            for interface in signInInterfaces.subtracting(interfaces).sorted(by: { $0.name < $1.name }) {
+                try await runner.killStates(.interface(interface))
+            }
+            signInInterfaces = []
+        }
+        if enforcing, modifiers.captiveWindow, modifiers.canary != .loopback {
+            signInInterfaces.formUnion(interfaces)
         }
         if blocking {
             blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity

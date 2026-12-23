@@ -7,7 +7,6 @@ public nonisolated extension MacStrings {
     static let selectedTunnel = "Selected tunnel"
     static let selectedTunnelNote = "The tunnel the window shows. Choose how a tunnel starts on its own page."
     static let menuNeedsEditing = "Needs editing: add an address and a server"
-    static let commandNoTunnel = "No tunnel"
 
     /// "Disconnect “Home”": one-off action on a named tunnel.
     static func commandTitle(_ verb: String, tunnel: String) -> String {
@@ -79,6 +78,6 @@ public nonisolated extension MacStrings {
     }
 
     static let commandsCatalogue: [String] = [
-        selectedTunnel, selectedTunnelNote, menuNeedsEditing, commandNoTunnel,
+        selectedTunnel, selectedTunnelNote, menuNeedsEditing,
     ]
 }

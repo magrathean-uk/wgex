@@ -179,6 +179,28 @@ private struct ServiceControllerTests {
         #expect(calls.withLock { $0 } == ["register", "status"])
     }
 
+    /// While macOS still removes the old registration its status reads as before, so a register that throws then did not work.
+    @Test(arguments: [ServiceState.enabled, .requiresApproval])
+    func `a failed register during a pending removal is not taken for success`(_ before: ServiceState) async throws {
+        let failing = Mutex(true)
+        let operations = ServiceController.Operations(
+            register: {
+                if failing.withLock({ $0 }) {
+                    throw NSError(domain: "fixture", code: 1)
+                }
+            },
+            unregister: {}, status: { before }, openApproval: {}, plistExists: { true },
+        )
+        let controller = ServiceController(operations: operations, isDebugBuild: false)
+        try await controller.unregister()
+        await #expect(throws: ServiceError.system(code: 1)) { try await controller.register() }
+        failing.withLock { $0 = false }
+        try await controller.register()
+        // Registered since: the status counts again.
+        failing.withLock { $0 = true }
+        try await controller.register()
+    }
+
     @Test
     func `failed registration preserves an existing service error`() async {
         let operations = ServiceController.Operations(

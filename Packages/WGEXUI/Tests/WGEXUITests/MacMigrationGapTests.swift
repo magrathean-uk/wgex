@@ -197,10 +197,117 @@
         }
 
         @Test func `the old-tunnel steps are numbered and cover both removing and going back`() {
-            let text = MigrationCopy.removeOldSetup
+            let text = MigrationCopy.removeOldSetup(keep: [])
             #expect(text.contains("1. ") && text.contains("2. "))
             #expect(text.contains(MigrationCopy.goBackTitle))
             #expect(text.contains("Manage Tunnels") && text.contains("turn your tunnel on"))
+        }
+    }
+
+    private extension MacMigrationGapTests {
+        @Test func `before it suggests deleting, WGEX names every WireGuard tunnel it does not have`() async {
+            let profile = TunnelProfile(name: "home")
+            let shell = shell(with: profile)
+            shell.migration.wireGuardInstalled = { true }
+            #expect(shell.tunnelsToKeepInWireGuard == nil, "no look yet: nothing is promised")
+            #expect(MigrationCopy.removeOldSetup(keep: nil).contains(MigrationCopy.removeOldSetupNotCompared))
+            shell.migration.scan = {
+                scan(official: ["Home", "a", "b", "c", "d"].map { official($0, .disconnected) })
+            }
+            shell.preferences.migration.firstConnectIDs = [profile.id]
+            receiveActive(shell, profile.id, handshake: true)
+            await shell.firstConnectReached(profile.id) { _ in .saved }
+            #expect(shell.showsOldSetupSuggestion)
+            #expect(shell.tunnelsToKeepInWireGuard == ["a", "b", "c", "d"], "the look is made after the test")
+            let text = MigrationCopy.removeOldSetup(keep: shell.tunnelsToKeepInWireGuard)
+            #expect(text.contains("Keep these tunnels in WireGuard") && text.contains("a, b, c, d"), "none is hidden behind a count")
+            #expect(text.contains("private key"))
+        }
+
+        // MARK: A Mac without WireGuard
+
+        @Test func `without WireGuard the turn-off step, the way back to it and the clean-up advice are left out`() async {
+            let id = UUID()
+            let shell = MigrationTestScan.shell(path: [id])
+            #expect(!shell.migration.wireGuardAbsent, "not looked yet is not absent")
+            shell.migration.scan = { scan() }
+            await shell.enteredOnboardingStep(.bringTunnels)
+            #expect(shell.migration.wireGuardAbsent)
+            #expect(shell.onboardingPath == [.welcome, .backgroundService, .bringTunnels, .killSwitch])
+            await shell.advanceOnboarding()
+            #expect(shell.onboardingStep == .killSwitch)
+            shell.finishSetupLater()
+            #expect(shell.resumeMigrationSetup() && shell.onboardingStep == .bringTunnels, "Continue there looks again")
+            await shell.advanceOnboarding()
+            shell.finishMigrationSetup()
+            shell.migration.selfTest = FailingSelfTest()
+            receiveActive(shell, id, handshake: true)
+            await shell.firstConnectReached(id) { _ in .saved }
+            #expect(shell.migration.selfTestFailure?.contains("Check that the server is running") == true)
+            #expect(shell.migration.selfTestFailure?.contains("WireGuard") == false)
+            shell.migration.selfTestFailure = nil
+            shell.migration.selfTest = NoOpFirstConnectSelfTest()
+            await shell.firstConnectReached(id) { _ in .saved }
+            #expect(shell.preferences.migration.firstConnectIDs.isEmpty && !shell.showsOldSetupSuggestion)
+        }
+
+        @Test func `an installed app, one of its tunnels or a failed look keeps the turn-off step`() async {
+            let looks: [(MigrationScanResult, Bool)] = [
+                (scan(), true), (scan(official: [official("home", .disconnected)]), false), (.unavailable, false),
+            ]
+            for (result, installed) in looks {
+                let shell = MigrationTestScan.shell(path: [UUID()])
+                shell.migration.scan = { result }
+                shell.migration.wireGuardInstalled = { installed }
+                await shell.enteredOnboardingStep(.bringTunnels)
+                await shell.advanceOnboarding()
+                #expect(shell.onboardingStep == .turnOffWireGuard)
+            }
+        }
+
+        // MARK: On-Demand in WireGuard
+
+        @Test func `tunnels seen with On-Demand on are named again after setup until WGEX has a rule for them`() async {
+            let home = TunnelProfile(name: "home")
+            let shell = shell(with: home)
+            shell.migration.wireGuardInstalled = { true }
+            shell.beginMigrationRun()
+            shell.recordMigrationImport(id: home.id, name: home.name)
+            shell.migration.scan = { scan(official: [official("home", .disconnected, onDemand: .armed)]) }
+            await shell.enteredOnboardingStep(.bringTunnels)
+            shell.moveSetup(to: .turnOffWireGuard)
+            // The person switches it off: the new look no longer shows it, the run still knows.
+            shell.migration.scan = { scan(official: [official("home", .disconnected)]) }
+            await shell.enteredOnboardingStep(.turnOffWireGuard)
+            #expect(shell.preferences.migration.setupOnDemandNames == ["home"])
+            shell.moveSetup(to: .killSwitch)
+            shell.finishMigrationSetup()
+            #expect(shell.preferences.migration.setupOnDemandNames.isEmpty)
+            #expect(shell.onDemandReminders == [.init(name: "home", profileID: home.id)])
+            #expect(MacMigrationNotices(model: shell).showsAny)
+            shell.profiles[0].onDemand = .interfaces(.wifiOnly(.anySSID))
+            #expect(shell.onDemandReminders.isEmpty, "set up in WGEX: nothing left to remind of")
+            shell.profiles[0].onDemand = home.onDemand
+            shell.dismissOnDemandReminder()
+            #expect(shell.onDemandReminders.isEmpty)
+        }
+
+        @Test func `coming back to WGEX on a migration step looks at WireGuard again`() async {
+            let shell = MigrationTestScan.shell(path: [UUID()])
+            var looks = 0
+            shell.migration.scan = { looks += 1; return scan(official: [official("home", .connected)]) }
+            await shell.returnedToApp()
+            #expect(looks == 0, "setup is not on screen and nothing is suggested")
+            shell.showsOnboarding = true
+            shell.moveSetup(to: .turnOffWireGuard)
+            await shell.returnedToApp()
+            #expect(looks == 1 && shell.migration.turnOffState == .tunnelActive(["home"]))
+            shell.askToContinueAnyway()
+            await shell.returnedToApp()
+            #expect(looks == 1, "the question on screen is not disturbed")
+            shell.confirmContinueAnyway()
+            await shell.returnedToApp()
+            #expect(looks == 1, "the protection step has nothing to look at")
         }
 
         // MARK: 4. Found versus imported
@@ -231,6 +338,18 @@
             guard case let .scanned(found) = result else { throw ReconciliationError.noScan }
             let one = try #require(MigrationReconciliation(scan: found, importedNames: ["dup"]))
             #expect(one.importedCount == 1 && one.notImportedNames == ["dup"])
+        }
+
+        /// "home 2" is a tunnel of its own in WireGuard as well as the name a second "home" would get.
+        @Test func `a tunnel whose own name ends in a number is never taken for a renumbered one`() throws {
+            let result = scan(official: [official("home", .disconnected), official("home 2", .disconnected)])
+            guard case let .scanned(found) = result else { throw ReconciliationError.noScan }
+            let one = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2"]))
+            #expect(one.notImportedNames == ["home"])
+            let both = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2", "home"]))
+            #expect(both.isComplete)
+            let renumbered = try #require(MigrationReconciliation(scan: found, importedNames: ["home 2", "home 3"]))
+            #expect(renumbered.isComplete, "home was imported as home 3")
         }
 
         @Test func `no reconciliation without a readable look or without official tunnels`() async {

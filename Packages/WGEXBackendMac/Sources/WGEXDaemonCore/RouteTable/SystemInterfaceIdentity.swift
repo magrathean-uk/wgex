@@ -34,6 +34,13 @@ public struct SystemInterfaceIdentity: InterfaceIdentityReading {
         #endif
     }
 
+    /// Reads the current name of the interface with this index.
+    public func nameOfInterface(at index: UInt32) async -> String? {
+        var name = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+        guard if_indextoname(index, &name) != nil else { return nil }
+        return String(decoding: name.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
     /// Reads the IPv4 and IPv6 addresses currently assigned to the named interface.
     public func addresses(named name: String) async throws -> [IPAddressRange] {
         #if os(macOS)

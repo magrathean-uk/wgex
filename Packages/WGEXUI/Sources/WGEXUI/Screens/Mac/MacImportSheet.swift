@@ -28,7 +28,7 @@
         /// Setup's migration import: the final buttons only add (nothing connects before the turn-off check).
         internal let addOnly: Bool
         /// The stored properties are read by the extensions in MacImportSheet+Rows.swift and MacImportSheet+Review.swift.
-        @State internal var selection = MacImportSelection()
+        @State internal var selection = MacImportSelection(leavesOutSavedKeys: true)
 
         /// No review shows Add a Tunnel; one review shows Review Tunnel; several show the ticked list, whose Add button passes
         /// the ticked reviews to `confirmAll`. Saving prevents dismissal and duplicate actions.
@@ -116,15 +116,11 @@
                         if review.replacementCandidate != nil {
                             duplicateChoice(review)
                         }
-                        problems(MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty))
-                        if review.nameHasError {
-                            Text(MacImportGuidance.nameStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                                .fixedSize(horizontal: false, vertical: true)
+                        if showsHooks(review) {
+                            hookReview(review).frame(maxWidth: .infinity, alignment: .leading).padding(12).macCard(padding: 0)
                         }
-                        if MacImportGuidance.needsNextStep(review) {
-                            Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        problems(MacTunnelProblems.lines(review.diagnostics, nameIsEmpty: review.name.isEmpty, numbered: true))
+                        nextSteps(review)
                         skippedList
                     }
                 }.frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true)
@@ -159,6 +155,7 @@
 
         private var listContent: some View {
             let ticked = selection.ticked(in: reviews)
+            let plan = ImportBatchPlan(reviews, existing: reviews.first?.existingProfiles ?? []) { selection.isTicked($0) }
             let addTitle = selection.buttonTitle(in: reviews)
             let blocked = reviews.count { !$0.canImport && $0.saveState != .saving }
             return VStack(alignment: .leading, spacing: 14) {
@@ -171,12 +168,12 @@
                                 if review !== reviews.first {
                                     Divider().padding(.leading, 12)
                                 }
-                                listRow(review, index: reviews.firstIndex { $0 === review } ?? 0)
+                                listRow(review, index: reviews.firstIndex { $0 === review } ?? 0, item: plan[review])
                             }
                         }.macCard(padding: 0)
                         skippedList
-                        if MacImportGuidance.needsNextStep(reviews) {
-                            Text(MacImportGuidance.nextStep).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                        if let step = MacImportGuidance.listStep(reviews) {
+                            Text(step).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -281,6 +278,12 @@
 
         public static func needsNextStep(_ reviews: [ImportReviewModel]) -> Bool {
             reviews.contains { needsNextStep($0) }
+        }
+
+        /// The list's own sentence: the tunnels that can be added are not lost because of one that cannot.
+        public static func listStep(_ reviews: [ImportReviewModel]) -> String? {
+            guard needsNextStep(reviews) else { return nil }
+            return ImportCopy.cannotBeAdded(reviews.count { needsNextStep($0) }, othersCan: reviews.contains(where: \.canImport))
         }
     }
 

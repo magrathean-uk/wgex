@@ -32,6 +32,7 @@ package final class FakeSecureInstallSystem: SecureInstallSystem {
         package var ownershipCalls: [String] = []
         package var modeCalls: [(String, UInt16)] = []
         package var identityChecks = 0
+        package var walks = 0
         package var failRepair = false
         package var skipModeRepair = false
     }
@@ -42,7 +43,7 @@ package final class FakeSecureInstallSystem: SecureInstallSystem {
     }
 
     package func entries(bundlePath _: String) -> [SecureInstallEntry] {
-        state.withLock { $0.entries }
+        state.withLock { $0.walks += 1; return $0.entries }
     }
 
     package func ancestors(bundlePath _: String) -> [SecureInstallEntry] {

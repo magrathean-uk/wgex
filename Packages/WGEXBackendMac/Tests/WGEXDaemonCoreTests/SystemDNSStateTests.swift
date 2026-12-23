@@ -154,6 +154,53 @@ private struct SystemDNSStateTests {
         #expect(journal.readState().dnsDestinations == (blocked ? [Self.resolver] : [ipv6, Self.resolver].sorted()))
     }
 
+    /// System DNS and Split DNS leave some or all names to the network's resolver, whatever servers the profile lists.
+    @Test(arguments: [DNSPolicy.systemDefault, .split(["corp.example"]), .tunnelAll], [false, true])
+    func `the DNS policy decides whether the system resolvers pass on the link`(policy: DNSPolicy, killSwitch: Bool) async throws {
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(journal, system)
+        var profile = try ControllerHarness.makeProfile(killSwitch: killSwitch)
+        profile.protection.dnsPolicy = policy
+        try await enforcer.configureProfile(profile)
+        try await enforcer.setModifiers(underlay([Self.resolver]))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        let text = await system.loaded, asksSystem = policy != .tunnelAll
+        for proto in ["udp", "tcp"] {
+            for port in [53, 853] {
+                #expect(Self.passes(text, on: "en0", proto: proto, to: Self.resolver, port: port) == asksSystem)
+            }
+            #expect(Self.passes(text, on: "utun7", proto: proto, to: "10.77.0.1"))
+        }
+        #expect(journal.readState().dnsDestinations == (asksSystem ? [Self.resolver] : nil))
+    }
+
+    /// A split tunnel whose DNS server AllowedIPs do not carry: the server is reached outside the tunnel, and nothing else on
+    /// port 53 is. An IPv6 server stays closed while IPv6 outside the tunnel is blocked.
+    @Test(arguments: [IPv6Policy.tunnel, .blockOutside])
+    func `a DNS server outside AllowedIPs passes on the link`(ipv6Policy: IPv6Policy) async throws {
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(journal, system)
+        let server = "198.51.100.53", ipv6 = "2001:db8:53::53"
+        var profile = try ControllerHarness.makeProfile()
+        profile.protection.ipv6Policy = ipv6Policy
+        profile.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
+        profile.interface.dns = try [DNSServer("10.77.0.1"), DNSServer(server), DNSServer(ipv6)]
+        try await enforcer.configureProfile(profile)
+        try await enforcer.setModifiers(underlay([Self.resolver]))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        let text = await system.loaded, reachesIPv6 = ipv6Policy == .tunnel
+        #expect(Self.passes(text, on: "en0", to: server) && Self.passes(text, on: "en0", proto: "tcp", to: server))
+        #expect(Self.passes(text, on: "en0", to: ipv6) == reachesIPv6)
+        #expect(!Self.passes(text, on: "en0", to: "10.77.0.1") && !Self.passes(text, on: "en0", to: Self.resolver))
+        #expect(text.split(separator: "\n").first?.contains(server) == false)
+        #expect(journal.readState().dnsDestinations == (reachesIPv6 ? [server, ipv6].sorted() : [server]))
+        try await enforcer.apply(.lockdown)
+        #expect(await !Self.passes(system.loaded, on: "en0", to: server))
+        #expect(await system.calls.contains(["-k", "0.0.0.0/0", "-k", server]))
+    }
+}
+
+private extension SystemDNSStateTests {
     @Test
     func `moving the same resolver to another interface kills its floating states`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())

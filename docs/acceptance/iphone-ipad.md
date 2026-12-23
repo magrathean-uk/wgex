@@ -18,7 +18,9 @@ just device install <device>
 just device record --device iphone --out ~/wgex-acceptance
 ```
 
-Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`; a record made from a dirty tree says so.
+Every command takes `--dry-run` and prints the exact commands without running them. `just device check` needs your Apple Developer team in the git-ignored local xcconfig (copy `Config/Local.xcconfig.example` to the same name without `.example` and set `WGEX_TEAM`). `just device build` refuses a dirty tree unless you pass `--allow-dirty`. It leaves a small build file beside the app with the revision, the state of the tree and a digest of the app. `just device install` refuses an app that this file does not describe, and `just device record` reads the revision from it, so the record names the build and not what you have checked out by then. A record made from a dirty tree says so.
+
+A record belongs to one build. If you build again before the sitting is complete, resuming is refused: start a new record in another folder, or pass `--sha` with the recorded revision if the device still holds the old build. A new record whose revision you state by hand with `--sha` says that the tree was not checked, and the decision record does not accept it.
 
 On the device: turn on Developer Mode (Settings > Privacy & Security > Developer Mode, then restart), unlock it and trust the Mac when asked.
 
@@ -67,11 +69,11 @@ Look for: the app opens (no immediate crash), the icon is the WGEX icon, and `ju
 
 **Needs:** none
 
-1. On the first screen read "Welcome to WGEX" and tap Continue.
-2. On the next screen read the explanation that WGEX uses the iOS VPN configuration; "Read the warning" opens the warning sheet with "What changes", "What can go wrong" and "How to recover". Close it and tap Continue.
+1. On the first screen ("Welcome to WGEX" in the bar, "Your connection. Your server." as the heading) read the text and tap Continue.
+2. On the next screen, "Allow a VPN connection", read that iOS will ask to add a VPN configuration when you first save a tunnel, and tap Continue.
 3. You are now at "Bring your WireGuard tunnels" (step A3).
 
-Look for: the text says "No accounts. No provided servers. No analytics." and iOS has not yet asked to add a VPN (it only asks when a tunnel is first saved). After the first run finishes, open the Settings group at the bottom of the tunnel list > About and check that "Version … (build)" matches the version and build number printed by `just device build`, and that "WireGuard backend" shows a revision.
+Look for: the text says "No accounts. No provided servers. No analytics." and iOS has not yet asked to add a VPN (it only asks when a tunnel is first saved). After the first run finishes, open the Settings group at the bottom of the tunnel list > About and check that "Version … (build)" matches the version and build number printed by `just device build`, and that "Tunnel engine (wireguard-go)" shows a revision.
 
 #### A3. Migration from the official WireGuard app (guided)
 
@@ -80,8 +82,8 @@ Look for: the text says "No accounts. No provided servers. No analytics." and iO
 This is part of the first run, so do it now, on a fresh install. If you are not testing it, tap Skip, answer "not available" and continue; you can run it again after deleting the app (E3) and reinstalling.
 
 1. In the official WireGuard app: Settings > Export Tunnels to Zip, save the zip in Files.
-2. In WGEX at "Bring your WireGuard tunnels" tap Choose Files and pick that zip. iOS asks to add a VPN: read "iOS will ask to add a VPN", tap Continue and approve with Face ID, Touch ID or your passcode.
-3. Look for "N tunnels added." and the names under "Added to WGEX". Tap Continue.
+2. In WGEX at "Bring your WireGuard tunnels" tap Choose Files and pick that zip. On "Review Tunnels" ("Review Tunnel" if the zip holds one) tap the add button. iOS asks to add a VPN: approve with Face ID, Touch ID or your passcode. WGEX explained this one page earlier, so it does not show "iOS will ask to add a VPN" here.
+3. Look for "N tunnels added." with the names under it. Answer "Did any of these tunnels come from the WireGuard app on this device?" with "Yes, from the WireGuard app" and tap Continue.
 4. At "Turn off WireGuard": in the WireGuard app turn off each tunnel and its On-Demand, then switch on "I turned off every tunnel in the WireGuard app" and "I turned off On-Demand for each tunnel". If a hint says a VPN may be on, wait and tap Check Again. Continue.
 5. At "Block traffic if the tunnel drops" leave "Kill switch" off for now (steps C9 and C12 cover it), or switch it on and read the local-network warning. Continue through the remaining first-run steps to "Finish setup".
 6. Activate an imported tunnel. Look for the alert "WGEX is connected" and its three numbered steps back to WireGuard; tap OK.
@@ -116,17 +118,17 @@ Look for: the test passes on a working tunnel in both cases and no "no handshake
 **Needs:** none
 
 1. Put the scratch `.conf` in Files (AirDrop from the Mac, or iCloud Drive).
-2. In WGEX tap + ("Add Tunnel…"), then "Import from File…", and pick the file.
-3. On "Review Tunnels" leave the tunnel ticked and tap the add button.
+2. In WGEX tap "Add Tunnel…" at the end of the list. If the list holds no tunnel yet, read "iOS will ask to add a VPN" and tap Continue. Then tap "Import from File…" and pick the file.
+3. On "Review Tunnel" read what will take effect and tap Add. For the first tunnel iOS then asks to add a VPN: approve it.
 
-Look for: "… was saved." and, if this is the first tunnel saved, the "iOS will ask to add a VPN" notice before iOS asks (Continue, then approve). The tunnel appears in the list.
+Look for: the notice comes before iOS asks, the sheet closes and the tunnel appears in the list. (From eight tunnels on, a + in the bar of the list opens the same sheet.)
 
 #### B2. Import a ZIP
 
 **Needs:** none
 
 1. Put the two-config `.zip` in Files.
-2. Tap + > "Import from File…" and pick the zip.
+2. Tap "Add Tunnel…" > "Import from File…" and pick the zip.
 3. On "Review Tunnels" check both tunnels are listed and ticked; untick one and add.
 
 Look for: only the ticked tunnel is added; an entry that cannot be imported is listed as left out with its reason, and nothing is half-added.
@@ -145,9 +147,10 @@ Look for: WGEX is offered for `.conf` and `.zip`, the review shows the right tun
 **Needs:** second-device
 
 1. Show the scratch `.conf` text as a QR code on a second screen (any QR generator on your own Mac; keep it local and off the web).
-2. In WGEX tap + > "Scan QR Code…". On the first use iOS asks for camera access; allow it.
+2. In WGEX tap "Add Tunnel…" > "Scan QR Code…". On the first use iOS asks for camera access; allow it.
 3. Fit the code inside the frame ("Fit the QR code inside the frame.").
 4. Repeat once with camera access refused (Settings > WGEX > Camera off): look for "Camera access is off" with "Open Settings" and "Choose Another Source".
+5. On an iPad open the scanner again with another app beside WGEX, then with the Camera app open there: either the scan works, or the page says "The camera is paused" and goes on by itself when WGEX has the screen again.
 
 Look for: the review opens with the scanned tunnel; an unreadable code says "That code could not be read".
 
@@ -156,7 +159,7 @@ Look for: the review opens with the scanned tunnel; an unreadable code says "Tha
 **Needs:** none
 
 1. Copy the scratch `.conf` text on the Mac (Universal Clipboard) or in Notes.
-2. Tap + > "Paste Configuration…", paste, tap Done on the keyboard bar, then "Review Configuration".
+2. Tap "Add Tunnel…" > "Paste Configuration…", paste, tap Done on the keyboard bar, then "Review Configuration".
 
 Look for: the review opens; a configuration without an IPv6 address shows "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
 
@@ -164,7 +167,7 @@ Look for: the review opens; a configuration without an IPv6 address shows "IPv6 
 
 **Needs:** wireguard-server
 
-1. Tap + > "Create Empty Tunnel". Enter a name.
+1. Tap "Add Tunnel…" > "Create Empty Tunnel". Enter a name.
 2. Tap Generate under the interface key; the new key appears as a public key only.
 3. Add a peer with the server's public key, endpoint, allowed addresses and Keepalive 25, then Save.
 4. Open the tunnel and, under Advanced, read "This iPhone's public key" (or "This iPad's public key"). Add that as a throwaway peer on the lab Linux peer.
@@ -186,7 +189,7 @@ Look for: "The archive is ready…", the zip appears in Files, and the deleted t
 **Needs:** none
 
 1. Open the tunnel's page and find the export section (Share, Save as a file with keys, Show as a QR code with keys). Read the lines under it: if the tunnel was imported from a file, a note says when the saved file cannot repeat the original exactly ("Comments and unsupported lines from the original file are not included.") or keeps lines WGEX does not use.
-2. Tap "Save as .conf file with keys" (the wording on screen may differ slightly), read the warning that the file holds private keys and confirm. Save to Files; the suggested name is `WireGuard.conf`.
+2. Tap "Save as .conf file with keys" (the wording on screen may differ slightly), read the warning that the file holds private keys and confirm. Save to Files; the suggested name is the tunnel's name with `.conf`.
 3. Delete the tunnel in the app (E2 describes it) and import the saved file (B1).
 
 Look for: the notes appear before you confirm, the file saves, and it re-imports with the same addresses, peers and settings (the name comes from the file name). Delete the saved file afterwards: it holds throwaway keys, but treat it as secret anyway. Settings > General > "Export all tunnels with keys…" shows the same notes for the tunnels together.
@@ -196,7 +199,7 @@ Look for: the notes appear before you confirm, the file saves, and it re-imports
 **Needs:** second-device
 
 1. Open the tunnel's page and tap "Show as a QR code with keys". Read the warning and confirm.
-2. The code shows on its own sheet and the screen stays awake. On the second device open WGEX and scan it as in B4 (+ > "Scan QR Code…").
+2. The code shows on its own sheet and the screen stays awake. On the second device open WGEX and scan it as in B4 ("Add Tunnel…" > "Scan QR Code…").
 3. Back on the first device, tap Done. Show the code again and send WGEX to the Home Screen or lock the device.
 
 Look for: the code appears only after the confirmation, the second device opens the review with the same tunnel, and the code is gone when the app leaves the foreground or you tap Done.
@@ -228,7 +231,7 @@ Look for: the tunnel connects with a handshake and reaches the subnet. Record wh
 
 **Needs:** wireguard-server
 
-1. Open the working tunnel's page and turn on the switch at the top. If another tunnel is active the app asks to switch.
+1. Open the working tunnel's page and turn on the switch at the top. If another tunnel is active the app asks to switch. The switch at the end of its row in the list does the same.
 2. Wait for the status word to read Active.
 3. Open a page in Safari that you reach only through the tunnel (or note your public address changes with a full-tunnel config).
 4. Read the page: Traffic > "Latest handshake", "Data received", "Data sent".
@@ -592,7 +595,7 @@ Look for: the tunnel is deactivated and gone; no WGEX configuration (no orphaned
 
 1. With one or more tunnels saved, restart the device. Do not unlock it yet. Wake the screen: the lock screen shows. (Nothing opens WGEX on its own; an on-demand tunnel may start without the app.)
 2. Unlock and open WGEX at once, and again after the device has been unlocked for a while.
-3. If you can catch the app open while protected data is not yet readable (for example opened from a notification or Live Activity right after the restart), read what it shows.
+3. If you can catch the app open while protected data is not yet readable (for example opened right after the restart), read what it shows.
 
 Look for: on every open the saved tunnels are listed and the welcome pages are never shown to a person who has tunnels. If the app shows "Locked" (a lock symbol and "Your tunnels cannot be read while this device is locked…"), it leaves that state by itself after unlock without a relaunch. Nothing is saved or deleted while it shows. Most devices cannot be made to show the locked state by hand; if you did not see it, say so in the note and answer pass for the rest. The locked state is covered in unit tests; this step records the device.
 

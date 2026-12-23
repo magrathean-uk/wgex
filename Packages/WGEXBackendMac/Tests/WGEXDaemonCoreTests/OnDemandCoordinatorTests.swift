@@ -312,6 +312,25 @@ private struct OnDemandCoordinatorTests {
         #expect(rig.intent?.startedOnDemand == true)
     }
 
+    /// The stop that failed never reported the end of the intent; the retry that finishes it does.
+    @Test
+    func `an armed profile connects when the periodic retry finishes another tunnel's failed stop`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.wifiOrEthernet(.anySSID)))
+        let other = try await rig.installOther()
+        _ = try await rig.controller.start(profileID: other.id, connectionUID: OnDemandRig.uid, secrets: ControllerHarness.bundle())
+        try await rig.arm(); await rig.idle()
+        rig.harness.trace.fail(at: "dns.remove")
+        await #expect(throws: (any Error).self) {
+            try await rig.controller.stop(profileID: other.id, connectionUID: OnDemandRig.uid)
+        }
+        await rig.idle()
+        #expect(rig.intent == nil)
+        rig.harness.clock.advance(.seconds(5)); try await rig.controller.tick()
+        await rig.idle()
+        #expect(rig.intent == TunnelIntent(profileID: rig.profile.id, ownerUID: OnDemandRig.uid, origin: .onDemand))
+        #expect(await rig.controller.status.phase == .active(rig.controller.currentGeneration))
+    }
+
     @Test
     func `rule 7 an install setting the policy to off disarms and leaves the tunnel`() async throws {
         let rig = try await OnDemandRig(.interfaces(.ethernetOnly))
@@ -526,5 +545,35 @@ private struct OnDemandSSIDAndRestartTests {
         #expect(intent?.profileID == rig.profile.id)
         #expect(intent?.startedOnDemand == true)
         #expect(await replacement.status.onDemand?.decision == .connect)
+    }
+
+    @Test
+    func `the wait for the app at a service start outlives the first console report`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.wifiOrEthernet(.exceptSSIDs(["Home"]))), underlay: OnDemandRig.wifi)
+        rig.reporters.withLock { $0 = 1 }
+        try await rig.arm(); try await rig.settling()
+        await rig.report(.ssid("Home")); await rig.idle()
+        #expect(rig.intent == nil)
+        await rig.controller.cancelBackgroundWork()
+        let replacement = try rig.harness.replacementController(
+            interfaces: StaticInterfaceClassifier(wifi: ["en0"]), underlay: OnDemandRig.wifi,
+        )
+        let gate = PointGate { $0 == .recoveryRead }
+        await replacement.setOnDemandPause(gate.pause)
+        let reconcile = Task { try await replacement.reconcileAtStartup() }
+        try await gate.reached()
+        // As in the runtime: the console report waits for the reconciliation and is applied right after it.
+        let console = Task { try await replacement.consoleUserChanged(OnDemandRig.uid) }
+        gate.open()
+        try await reconcile.value
+        try await console.value
+        // No app has reconnected, so a decision now would raise the tunnel on the trusted network.
+        try await rig.settling(10)
+        #expect(await replacement.status.onDemand?.ssid == .settling)
+        #expect(try DaemonJournal(directory: rig.harness.directory).snapshot().intent == nil)
+        rig.harness.clock.advance(.seconds(10))
+        await replacement.awaitOnDemandIdle()
+        #expect(try DaemonJournal(directory: rig.harness.directory).snapshot().intent?.startedOnDemand == true)
+        #expect(await replacement.status.onDemand?.ssid == .unavailable(.noReporter))
     }
 }

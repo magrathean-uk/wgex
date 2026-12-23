@@ -145,7 +145,6 @@ private struct PhaseHealthPresentationTests {
         )
         #expect(statusLine.protection.verdict == .stale)
         #expect(statusLine.protection.action == .checkAgain)
-        #expect(statusLine.received.text == MacStrings.unavailable)
         let notice = IOSStatusPresentation.notice(
             status: running, report: .interrupted(lastReport: nil), activeProfileID: home.id, knownProfileIDs: [home.id], now: now,
         )

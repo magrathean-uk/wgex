@@ -12,14 +12,20 @@ public struct RequestDeadline: Sendable {
     }
 
     /// Wire request budgets, including the stop-current cancellation path. Arming and disarming on-demand share the stop budget:
-    /// a disarm stops the tunnel and any control command can wait behind a slow stop on the serial lane (DEC-008, DEC-012).
+    /// a disarm stops the tunnel and any control command can wait behind a slow stop on the serial lane (DEC-008, DEC-012); the
+    /// settings and the sign-in window wait there too. A removal and an update preparation run a whole stop inside the request,
+    /// with up to two consented hooks of 30 s each, and an uninstall also drains running work and removes everything else.
+    /// Too short a budget is worse than a long one: the daemon carries on while the app reports a failure.
     public static func duration(for request: Request) -> Duration {
         switch request {
         case .hello: .seconds(10)
         // The test's own budget (the daemon clamps it to 10...300), plus the stop a failed test performs.
         case let .runSelfTest(seconds): .seconds(min(max(seconds, 10), 300) + 35)
-        case .startIntent, .startCutover, .abortCutover, .stop, .stopCurrent, .performSecureInstall, .armOnDemand, .disarmOnDemand:
+        case .startIntent, .startCutover, .abortCutover, .stop, .stopCurrent, .performSecureInstall, .armOnDemand, .disarmOnDemand,
+             .setGlobalSettings, .openCaptiveWindow, .extendCaptiveWindow, .closeCaptiveWindow:
             .seconds(30)
+        case .removeProfile, .prepareForUpdate: .seconds(90)
+        case .uninstall: .seconds(180)
         default: .seconds(5)
         }
     }

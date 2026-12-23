@@ -20,7 +20,9 @@ public struct SecureInstallEntry: Sendable, Hashable {
     /// Ancestors may grant mutation only to root or known admin principals.
     public var aclAdminOnly = false
 
-    /// Evaluates the shared ancestor policy without relaxing bundle entry permissions.
+    /// Evaluates the shared ancestor policy without relaxing bundle entry permissions. A folder that the admin group can
+    /// write to (macOS ships /Applications as root:admin 0775) passes: refusing it would refuse every Mac. An administrator's
+    /// process can therefore still rename the whole bundle (ADR-025, threat model section 7).
     public var ancestorWritable: Bool {
         uid != 0 || mode & 0o002 != 0 || (mode & 0o020 != 0 && gid != 80) || (aclWritable && !aclAdminOnly)
     }
@@ -46,7 +48,8 @@ public struct SecureInstallEntry: Sendable, Hashable {
 public protocol SecureInstallSystem: Sendable {
     func daemonExecutablePath() throws -> String
     func entries(bundlePath: String) throws -> [SecureInstallEntry]
-    /// Includes /Applications, which must not permit replacing the bundle.
+    /// Includes /Applications, which must not let anyone but root and administrators replace the bundle. Administrators can:
+    /// see `SecureInstallEntry.ancestorWritable`.
     func ancestors(bundlePath: String) throws -> [SecureInstallEntry]
     /// Strips ACLs and unsafe mode bits before changing ownership, on a single no-follow descriptor.
     func repair(_ entry: SecureInstallEntry, bundlePath: String) throws
@@ -76,9 +79,21 @@ public extension SecureInstallChecking {
 
 /// Fail closed when a composition has not supplied the guarded adapter.
 public struct UnavailableSecureInstall: SecureInstallChecking {
-    public init() {}
+    private let reason: SecureInstallReport.Reason
+
+    public init() {
+        reason = .inspectionFailed
+    }
+
+    /// The daemon's own path, when it is known: anywhere but the installed place is the reason itself, and no repair can
+    /// succeed until the app has been moved.
+    package init(daemonExecutablePath: String?) {
+        let misplaced = daemonExecutablePath.map { $0 != "/Applications/WGEX.app/Contents/MacOS/WGEXDaemon" } ?? false
+        reason = misplaced ? .notInApplications : .inspectionFailed
+    }
+
     public func status() async -> SecureInstallReport {
-        SecureInstallReport(state: .needsAttention(.inspectionFailed), bundlePath: "", isUnderApplications: false)
+        SecureInstallReport(state: .needsAttention(reason), bundlePath: "", isUnderApplications: false)
     }
 
     public func perform() async -> SecureInstallReport {

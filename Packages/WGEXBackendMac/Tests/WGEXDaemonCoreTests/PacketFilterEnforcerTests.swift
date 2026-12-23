@@ -291,6 +291,212 @@ private extension PacketFilterEnforcerTests {
     }
 }
 
+/// Traffic outside the tunnel: the "allow IPv6 outside" pass, wide AllowedIPs, a lost network and the canary's own evidence.
+private struct OutsideTrafficTests {
+    private static let outsideIPv6 = "pass out quick on en0 inet6 all flags S/SA keep state (if-bound)"
+    private static let kill = ["-i", "en0", "-F", "states"]
+    private static let load = ["-o", "none", "-a", "com.apple/wgex", "-f", "-"]
+    private static let blockAll = "block drop quick all\n"
+    private static let halves = ["0.0.0.0/1", "128.0.0.0/1"]
+    /// What the editor's "Exclude private networks" writes.
+    private static var withoutPrivate: [String] {
+        IPAddressRange.subtracting([.allIPv4], excluding: IPAddressRange.privateIPv4).map(\.stringRepresentation)
+    }
+
+    private func make(
+        _ system: PFScriptedSystem, canaryProbe: (@Sendable () async throws -> Void)? = nil,
+    ) throws -> PolicyEnforcer {
+        try PolicyEnforcer(
+            runner: PFCtl(system: system), journal: PFMemoryJournal(),
+            context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: canaryProbe,
+        )
+    }
+
+    private func configure(
+        _ enforcer: PolicyEnforcer, _ profile: TunnelProfile, online: Bool = true, lockdown: Bool = false,
+        window: CaptiveWindowRecord? = nil,
+    ) async throws {
+        try await enforcer.configureProfile(profile)
+        try await enforcer.setModifiers(PolicyModifiers(
+            allowLAN: false, captiveWindow: window, consoleUID: 501,
+            underlay: online ? UnderlaySnapshot(
+                v4: 4, v6: 6, resolvers: ["192.168.20.1"], interfaceNames: ["en0"], interfaceV4Name: "en0", interfaceV6Name: "en0",
+            ) : UnderlaySnapshot(v4: nil, v6: nil, resolvers: [], interfaceNames: []),
+            lockdown: lockdown,
+        ))
+    }
+
+    /// Connects a full IPv4 tunnel that allows IPv6 outside, and returns how often en0's states were flushed so far.
+    private func connectAllowingIPv6(_ enforcer: PolicyEnforcer, _ system: PFScriptedSystem) async throws -> (TunnelProfile, Int) {
+        var profile = try ControllerHarness.makeProfile()
+        profile.protection.ipv6Policy = .allowOutside
+        try await configure(enforcer, profile)
+        try await enforcer.apply(.connecting(resolvers: [], endpoints: []))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        #expect(await system.loaded.contains(Self.outsideIPv6))
+        return await (profile, system.calls.filter { $0 == Self.kill }.count)
+    }
+
+    @Test
+    func `a stop under Lockdown ends the IPv6 connections the tunnel let outside`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        let (profile, before) = try await connectAllowingIPv6(enforcer, system)
+        try await configure(enforcer, profile, lockdown: true)
+        try await enforcer.apply(.lockdown)
+        #expect(await !system.loaded.contains(Self.outsideIPv6))
+        let calls = await system.calls
+        #expect(calls.filter { $0 == Self.kill }.count == before + 1)
+        #expect(try #require(calls.lastIndex(of: Self.kill)) > #require(calls.lastIndex(of: Self.load)))
+    }
+
+    /// Saving an edit goes from connected to error to connecting on the same interface.
+    @Test(arguments: [(IPv6Policy.blockOutside, false, 1), (.allowOutside, true, 1), (.allowOutside, false, 0)])
+    func `a saved edit ends outside IPv6 connections only when it withdraws or narrows the pass`(
+        _ edit: (policy: IPv6Policy, routesMore: Bool, kills: Int),
+    ) async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        var (profile, before) = try await connectAllowingIPv6(enforcer, system)
+        try await enforcer.apply(.error)
+        #expect(await system.calls.filter { $0 == Self.kill }.count == before)
+        profile.protection.ipv6Policy = edit.policy
+        if edit.routesMore { try profile.peers[0].allowedIPs.append(IPAddressRange("2001:db8:5::/48")) }
+        try await configure(enforcer, profile)
+        try await enforcer.apply(.connecting(resolvers: [], endpoints: []))
+        #expect(await system.loaded.contains(Self.outsideIPv6) == (edit.policy == .allowOutside))
+        before += edit.kills
+        #expect(await system.calls.filter { $0 == Self.kill }.count == before)
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        #expect(await system.calls.filter { $0 == Self.kill }.count == before)
+    }
+
+    @Test(arguments: [Self.halves, Self.withoutPrivate, ["10.0.0.0/8"]], [false, true])
+    func `the sign-in window reaches addresses inside AllowedIPs`(routes: [String], killSwitch: Bool) async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        var profile = try ControllerHarness.makeProfile(killSwitch: killSwitch)
+        profile.peers[0].allowedIPs = try routes.map(IPAddressRange.init)
+        let window = try CaptiveWindowModel.open(seconds: 60, maximum: 300, continuous: .zero, wall: Date())
+        try await configure(enforcer, profile, window: window)
+        try await enforcer.apply(.captiveWindow(expires: window.expiresAtWall))
+        let text = await system.loaded
+        #expect(text.contains("to any port 443 user 501"))
+        #expect(!text.contains("<wgex_"))
+        #expect(text.hasSuffix(Self.blockAll) == killSwitch)
+    }
+
+    /// Wi-Fi to Ethernet while the window is open: what it let out on the first interface ends with it too.
+    @Test
+    func `the end of a sign-in window ends its connections on every interface it was open on`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        let window = try CaptiveWindowModel.open(seconds: 60, maximum: 300, continuous: .zero, wall: Date())
+        try await enforcer.configureProfile(ControllerHarness.makeProfile())
+        for name in ["en0", "en1"] {
+            try await enforcer.setModifiers(PolicyModifiers(
+                allowLAN: false, captiveWindow: window, consoleUID: 501,
+                underlay: UnderlaySnapshot(v4: 4, v6: nil, resolvers: [], interfaceNames: [name], interfaceV4Name: name),
+            ))
+            try await enforcer.apply(.captiveWindow(expires: window.expiresAtWall))
+        }
+        #expect(await !system.calls.contains { $0.contains("states") })
+        try await enforcer.apply(.error)
+        let kills = await system.calls.filter { $0.contains("states") }
+        #expect(kills == [["-i", "en1", "-F", "states"], Self.kill])
+    }
+
+    /// With the kill switch off, AllowedIPs that carry the whole internet as ranges block no more than 0.0.0.0/0 does while the
+    /// tunnel is not up. A kill switch, and the connected state, keep every range in the block.
+    @Test(arguments: [Self.halves, Self.withoutPrivate], [false, true])
+    func `ranges that cover the internet are treated like the default route while connecting`(
+        routes: [String], killSwitch: Bool,
+    ) async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        var profile = try ControllerHarness.makeProfile(killSwitch: killSwitch)
+        profile.peers[0].allowedIPs = try (routes + ["192.168.77.0/24"]).map(IPAddressRange.init)
+        try await configure(enforcer, profile)
+        for policy in [PacketFilterPolicy.connecting(resolvers: [], endpoints: []), .error] {
+            try await enforcer.apply(policy)
+            let table = await system.loaded.split(separator: "\n").first.map(String.init) ?? ""
+            #expect(table.contains("192.168.77.0/24"))
+            // The tunnel's DNS server stays blocked outside it, unless no route carries it: then it is asked outside.
+            #expect(table.contains("10.77.0.1/32") == (routes == Self.halves), "\(table)")
+            #expect(table.contains("128.0.0.0/") == killSwitch, "\(table)")
+        }
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        #expect(await system.loaded.split(separator: "\n").first?.contains("128.0.0.0/") == true)
+    }
+
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func `losing the network blocks everything only with a kill switch or Lockdown`(_ flags: (Bool, Bool)) async throws {
+        let (killSwitch, lockdown) = flags
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        try await configure(enforcer, ControllerHarness.makeProfile(killSwitch: killSwitch), online: false, lockdown: lockdown)
+        try await enforcer.apply(.error)
+        let text = await system.loaded, blocks = killSwitch || lockdown
+        #expect(text.hasSuffix(Self.blockAll) == blocks)
+        #expect(await enforcer.blocksTraffic() == blocks)
+        #expect(text.contains("block drop out quick proto udp from any to any port 53"))
+    }
+
+    /// pf counts every packet that reaches the canary's rule. Packets from before another program took the anchor out of the main
+    /// ruleset must not stand in for this check's own canary.
+    @Test(arguments: [false, true])
+    func `ordinary traffic from before a check never proves its canary`(reapplies: Bool) async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), evaluated = Mutex(true)
+        let enforcer = try make(system, canaryProbe: {
+            if evaluated.withLock({ $0 }) { await system.probe() }
+        })
+        try await enforcer.apply(.lockdown)
+        #expect(await enforcer.verification() == .blocked)
+        await system.setCanary(40)
+        try await enforcer.verifyEvaluation()
+        #expect(await enforcer.verification() == .blocked)
+        await system.setCanary(90)
+        evaluated.withLock { $0 = false }
+        await #expect(throws: (any Error).self) {
+            if reapplies { try await enforcer.apply(.lockdown) } else { try await enforcer.verifyEvaluation() }
+        }
+        #expect(await enforcer.verification() == .unknown)
+    }
+}
+
+/// `blocksTraffic` is what the status word `blocked` rests on, so it has to follow the rules that are really loaded.
+private extension OutsideTrafficTests {
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func `the enforcer says it blocks exactly when the loaded rules end in the final block`(_ flags: (Bool, Bool)) async throws {
+        let (killSwitch, lockdown) = flags, blocks = killSwitch || lockdown
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        try await configure(enforcer, ControllerHarness.makeProfile(killSwitch: killSwitch), lockdown: lockdown)
+        #expect(await enforcer.blocksTraffic() == false, "nothing is loaded yet")
+        let phases: [(policy: PacketFilterPolicy, blocks: Bool)] = [
+            (.connecting(resolvers: [], endpoints: []), blocks),
+            (.connected(interfaceName: "utun7", endpoints: []), blocks),
+            (.error, blocks),
+            (.captiveWindow(expires: Date().addingTimeInterval(60)), blocks),
+            (.lockdown, true),
+            (.disconnecting, blocks),
+            (.disconnected, false),
+        ]
+        for phase in phases {
+            try await enforcer.apply(phase.policy)
+            #expect(await system.loaded.hasSuffix(Self.blockAll) == phase.blocks, "\(phase.policy)")
+            #expect(await enforcer.blocksTraffic() == phase.blocks, "\(phase.policy)")
+        }
+    }
+
+    /// Taking the reference loads the fail-safe text, which blocks everything even for a tunnel without a kill switch.
+    @Test
+    func `the fail-safe load counts as blocking with the kill switch off, and only until the next policy`() async throws {
+        let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
+        try await configure(enforcer, ControllerHarness.makeProfile(killSwitch: false))
+        _ = try await enforcer.acquireToken(existing: nil)
+        #expect(await system.loaded.hasSuffix(Self.blockAll))
+        #expect(await enforcer.blocksTraffic())
+        try await enforcer.apply(.error)
+        #expect(await !system.loaded.isEmpty)
+        #expect(await !system.loaded.hasSuffix(Self.blockAll))
+        #expect(await enforcer.blocksTraffic() == false)
+    }
+}
+
 private struct PacketFilterLifecycleTests {
     private func make(_ journal: PFMemoryJournal, _ recording: PFScriptedSystem) throws -> PolicyEnforcer {
         try PolicyEnforcer(

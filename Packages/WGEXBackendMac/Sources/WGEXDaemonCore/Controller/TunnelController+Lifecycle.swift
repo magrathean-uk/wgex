@@ -19,13 +19,10 @@ public extension TunnelController {
         let payload = try Self.pendingSecrets(consume bundle)
         return try await withCommand(origin == .onDemand ? .onDemandStart : .start, profile: profileID, input: false) { admission in
             try await prepareStart(admission, profileID: profileID)
-            let started = try await start(
+            return try await start(
                 profileID: profileID, connectionUID: connectionUID, payload: payload, transport: transport,
                 expectedGeneration: expectedGeneration, origin: origin, admission: admission,
             )
-            // A committed ordinary start supersedes the last trial's reported outcome (a cutover's own start does not come here).
-            dropFinishedCutoverOutcome(of: profileID)
-            return started
         }
     }
 
@@ -93,7 +90,6 @@ internal extension TunnelController {
         if origin == .manual || !consoleSnapshotReceived {
             loginModel = LoginSessionMonitorModel(consoleUID: record.ownerUID); consoleSnapshotReceived = true
         }
-        try journal.mutate(generation: allocated) { $0.loginSuspended = false }
         let previous = operation
         previous?.cancel(); cancelBackgroundWork()
         let task = Task { [self] in
@@ -105,22 +101,37 @@ internal extension TunnelController {
         }
         operation = task
         try await awaitOperation(task, generation: allocated)
+        // A committed ordinary start (the app's, the API's or on-demand's) supersedes the last trial's reported outcome. A
+        // cutover's own start and an automatic restart do not: the trial may be confirmed before this start resumes.
+        if admission.kind != .cutover, admission.kind != .restart {
+            dropFinishedCutoverOutcome()
+        }
         return allocated
     }
 }
 
-extension TunnelController {
-    package func performStart(_ registration: DaemonProfile, payload: PendingDaemonSecrets?, generation: Generation) async throws {
+package extension TunnelController {
+    func performStart(_ registration: DaemonProfile, payload: PendingDaemonSecrets?, generation: Generation) async throws {
         defer { payload?.wipe() }
         try await requireSecureInstall()
+        let hookBudget = makeHookBudget()
         do {
+            // The tunnel this start replaces gets its down hooks around the undo, as a stop runs them.
+            if owesDownHooks {
+                transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
+                await runDownHooks(.preDown, budget: hookBudget); try check(generation)
+            }
             // A completed older connection is drained too; an in-flight predecessor already undid itself.
             for old in journal.snapshot().resources
                 where old.generation != generation
             {
                 try await undo(old.generation); try check(generation)
             }
+            await runDownHooks(.postDown, budget: hookBudget); try check(generation)
+            hookSession = nil
             clearPolicyFailure()
+            snapshot.health = .idle // The last session's handshake says nothing about this one's server.
+            snapshot.localNetworkOverlaps = []
             transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
             try await checkpoint(.validateSecrets, generation: generation)
             try ProfileRegistry.validate(registration)
@@ -139,8 +150,6 @@ extension TunnelController {
             try entry(.validateSecrets, .didApply, generation: generation)
 
             try await prepareEndpoints(profile, generation: generation)
-            let hookBudget = makeHookBudget()
-            hookSession = nil
             let created = try await startEngine(profile, parsed: parsed, generation: generation, hookBudget: hookBudget)
 
             try await configureNetwork(profile, identity: created.identity, engine: created.engine, generation: generation)
@@ -152,7 +161,7 @@ extension TunnelController {
     }
 
     /// Undoes a failed start and publishes the failed phase; returns the error to rethrow.
-    package func failStart(
+    func failStart(
         _ failure: any Error, generation: Generation, cleanupGeneration: Generation? = nil,
         retiredEngine: any EngineControlling? = nil,
     ) async -> any Error {
@@ -168,17 +177,13 @@ extension TunnelController {
         }
         let failedNote = snapshot.protectionNote
         let cleanup = cleanupGeneration ?? generation
-        let engineFailure: TunnelError? = if (failure as? EngineError) == .deviceClosed {
-            .engine(code: -9)
-        } else if let tunnel = failure as? TunnelError, case .engine = tunnel {
-            tunnel
-        } else {
-            nil
-        }
+        let engineFailure = Self.engineFailure(failure)
+        // The closed device alone (or the fatal event that retired the handle) leaves nothing to take down.
+        let closed = (failure as? EngineError).map { $0 == .deviceClosed } ?? (engineFailure != nil)
         // A fatal handle must never receive down/configuration while the existing rollback path drains resources.
-        let retired = retiredEngine ?? (engineFailure == nil ? nil : engines.removeValue(forKey: cleanup))
+        let retired = retiredEngine ?? (closed ? engines.removeValue(forKey: cleanup) : nil)
         do {
-            if engineFailure != nil {
+            if closed {
                 try journal.mutate(generation: generation) { $0.captiveWindow = nil }
             }
             try await undo(cleanup)
@@ -201,6 +206,17 @@ extension TunnelController {
         }
         await publishStartFailure(failure, engineFailure: engineFailure, generation: generation)
         return failure
+    }
+
+    /// The published form of an engine failure, with the engine's own code; nil for any other error.
+    static func engineFailure(_ failure: any Error) -> TunnelError? {
+        if let engine = failure as? EngineError {
+            return .engine(code: engine.code)
+        }
+        if let tunnel = failure as? TunnelError, case .engine = tunnel {
+            return tunnel
+        }
+        return nil
     }
 
     private func publishStartFailure(_ failure: any Error, engineFailure: TunnelError?, generation: Generation) async {
@@ -242,10 +258,11 @@ extension TunnelController {
         try entry(.blocking, .didApply, generation: generation)
 
         try await checkpoint(.resolve, generation: generation)
+        rotation.clearEndpoints()
         do { rotation.candidates = try await resolve(profile, generation: generation) }
         catch is CancellationError { throw CancellationError() }
         catch { throw DaemonFailure.startup(.resolverUnavailable) }
-        rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.handshakePeers = []; rotation.backoffSeconds = 5
+        rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.backoffSeconds = 5
         try check(generation)
         // Excluded host names resolve on the physical resolvers before tunnel DNS applies; a failure only warns (DEC-087).
         try await resolveExclusions(profile, generation: generation)
@@ -323,14 +340,16 @@ extension TunnelController {
         try check(generation); try entry(.killStates, .didApply, generation: generation)
         try await checkpoint(.commit, generation: generation)
         try entry(.commit, .didApply, generation: generation)
-        // Always-on lockdown arms only once the tunnel is proven and committed (S1): a failed first start (bad key,
-        // unreachable endpoint) must not leave the Mac offline behind the app's back.
-        if let profile = policyProfile {
-            try armAlwaysOnLockdown(for: profile, generation: generation)
-        }
-        health = .init(clock: ControllerHealthClock(clock: clock))
-        transition(.active(generation), protection: .protected)
+        // The last call to the engine: once the tunnel is published as active, nothing of its start is left to wait for.
         rotation.attemptStarted = clock.now
+        await askQuietPeers(created.engine, generation: generation)
+        try check(generation)
+        // Always-on lockdown arms only once a server has answered this tunnel (S1): nothing above proves that one does, and a
+        // bad key or an unreachable endpoint must not leave the Mac offline behind the app's back.
+        lockdownAwaitsHandshake = armsLockdown(policyProfile) ? generation : nil
+        health = .init(clock: ControllerHealthClock(clock: clock))
+        snapshot.health.level = healthLevel(health.evaluate())
+        transition(.active(generation), protection: .protected)
     }
 
     /// A supplied bundle is used for this start and published only while its registration is still current (`publishBundle`).
@@ -342,11 +361,10 @@ extension TunnelController {
             _ = try await publishBundle(payload, for: registration)
             return bundle
         }
-        do { return try await SecretsWireLayout.decode(secrets.loadBundle(profileID: profile.id)) }
-        catch { throw DaemonFailure.controllerSecretsUnavailable }
+        return try await storedBundle(for: profile)
     }
 
-    package static func pack(_ bundle: borrowing SecretBundle, profile: TunnelProfile) throws -> ParsedSecrets {
+    static func pack(_ bundle: borrowing SecretBundle, profile: TunnelProfile) throws -> ParsedSecrets {
         let privateKey = try PrivateKey(bytes: bundle.privateKey())
         guard try privateKey.publicKey() == profile.interface.publicKey,
               Set(bundle.presharedKeyPeers) == Set(profile.secrets.presharedKeys.keys),
@@ -368,8 +386,8 @@ extension TunnelController {
         _ profile: TunnelProfile, identity: TunnelIdentity, engine: any EngineControlling, generation: Generation,
     ) async throws {
         try await checkpoint(.configureInterface, generation: generation)
-        let tunnelRoutes = Self.routes(profile, interfaceName: identity.name, excluding: exclusionRanges(for: profile))
-        var resources = resource(generation); resources.addresses = try Self.tunnelAddresses(profile, routes: tunnelRoutes)
+        let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionRanges(for: profile))
+        var resources = resource(generation); resources.addresses = try Self.tunnelAddresses(profile, routes: planned)
         try updateResource(resources, generation: generation)
         try await configureOffActor(
             identity: identity, addresses: resources.addresses,
@@ -382,6 +400,8 @@ extension TunnelController {
         try check(generation); try entry(.configureInterface, .didApply, generation: generation)
 
         try await checkpoint(.installRoutes, generation: generation)
+        let tunnelRoutes = await withoutLocalNetwork(planned, identity: identity)
+        try check(generation)
         resources.canaryRoute = try await ports.routes.canaryRoute(underlay: underlay)?
             .withPortRoutes(needsScopedHalves(profile, routes: tunnelRoutes))
         // The scoped canary route goes in before the tunnel's routes: a later route failure must never leave the /1
@@ -390,9 +410,12 @@ extension TunnelController {
         resources.routes = (resources.canaryRoute?.routes ?? []) + tunnelRoutes
         try updateResource(resources, generation: generation)
         try await ports.routes.install(resources.routes, generation: generation)
-        try check(generation); try entry(.installRoutes, .didApply, generation: generation)
+        try check(generation)
+        try await reconcileIPv6Halves(profile, identity: identity, generation: generation)
+        try entry(.installRoutes, .didApply, generation: generation)
 
         try await checkpoint(.installDNS, generation: generation)
+        resources = resource(generation)
         if let dns = networkDNS(profile) {
             resources.dns = dns; resources.dnsKey = DNSConfigurator.key(profileID: profile.id)
             try updateResource(resources, generation: generation)
@@ -408,7 +431,7 @@ extension TunnelController {
     /// to that interface (M1-05 D4): an endpoint behind the router (not on link) got the connect's first exchange out,
     /// sent before installRoutes, and nothing after (EHOSTUNREACH before pf). Unbound traffic never uses a scoped route,
     /// so this is no endpoint escape.
-    package static func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec], endpoints: [Endpoint]) -> Bool {
+    static func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec], endpoints: [Endpoint]) -> Bool {
         if !profile.exclusions.ports.isEmpty {
             return true
         }
@@ -420,24 +443,26 @@ extension TunnelController {
     }
 
     /// `needsScopedHalves` for the resolved endpoints of the current start.
-    package func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec]) -> Bool {
+    func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec]) -> Bool {
         Self.needsScopedHalves(profile, routes: routes, endpoints: rotation.candidates.values.flatMap(\.self))
     }
 
     /// The IPv6 host address a utun carries when its profile routes IPv6 but has no IPv6 address: the same unique-local
     /// address the Network Extension backend assigns (NESettingsGenerator).
-    package static let ipv6RouteAddress = "fdf0:7765:7800::1/128"
+    static let ipv6RouteAddress = "fdf0:7765:7800::1/128"
 
-    /// The profile's addresses, plus `ipv6RouteAddress` when IPv6 routes would otherwise reach a utun without an IPv6
-    /// address. XNU answers RTM_ADD with ENETUNREACH when the AF_LINK gateway's interface has no address of the
-    /// destination's family, which is what a v4-only full tunnel's blockOutside ::/1 and 8000::/1 hit (M1-19 D14).
-    package static func tunnelAddresses(_ profile: TunnelProfile, routes: [RouteSpec]) throws -> [IPAddressRange] {
-        let addresses = profile.interface.addresses
+    /// The profile's addresses, IPv6 ones as single hosts, plus `ipv6RouteAddress` when IPv6 routes would otherwise reach a
+    /// utun without an IPv6 address. XNU answers RTM_ADD with ENETUNREACH when the AF_LINK gateway's interface has no address of the
+    /// destination's family, which is what a v4-only full tunnel's blockOutside ::/1 and 8000::/1 hit (M1-19 D14). With a
+    /// shorter IPv6 prefix macOS adds a route for that network by itself, without the daemon's mark, and the same network in
+    /// AllowedIPs then meets it as a foreign route. AllowedIPs alone decide the routes, as they do for IPv4.
+    static func tunnelAddresses(_ profile: TunnelProfile, routes: [RouteSpec]) throws -> [IPAddressRange] {
+        let addresses = try profile.interface.addresses.map { try $0.isIPv6 ? IPAddressRange($0.address) : $0 }
         guard routes.contains(where: { $0.destination.contains(":") }), !addresses.contains(where: \.isIPv6) else { return addresses }
         return try addresses + [IPAddressRange(ipv6RouteAddress)]
     }
 
-    package func configureChangedUnderlay(_ profile: TunnelProfile, identity: TunnelIdentity) async throws {
+    func configureChangedUnderlay(_ profile: TunnelProfile, identity: TunnelIdentity) async throws {
         // The maintenance epoch is taken before the first await, so every resumption below is fenced against it.
         let epoch = generation
         // The tunnel transports both families even when its physical endpoint uses only IPv4.
@@ -448,6 +473,10 @@ extension TunnelController {
         )
         try check(epoch)
         try await confirmOwnTunnel(identity, engine: engines[epoch], generation: epoch)
+        if journal.snapshot().captiveWindow == nil {
+            try await reconcileIPv6Halves(profile, identity: identity, generation: epoch)
+            try await settleLocalNetworkRoutes(generation: epoch)
+        }
         if let dns = resources.dns, journal.snapshot().captiveWindow == nil {
             try await ports.dns.apply(dns, generation: epoch)
             try check(epoch)
@@ -471,7 +500,10 @@ extension TunnelController {
         let halves = needsScopedHalves(profile, routes: tunnelRoutes)
         let next: OwnedCanaryRoute?
         if underlayChanged {
-            next = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(halves)
+            let found = try await ports.routes.canaryRoute(underlay: underlay)?.withPortRoutes(halves)
+            // On the same interface the IPv6 halves stay as they are; `reconcileIPv6Halves` then compares their own router.
+            next = found?.identity == resources.canaryRoute?.identity
+                ? found?.withIPv6Router(resources.canaryRoute?.ipv6Router) : found
             try check(epoch)
         } else {
             next = resources.canaryRoute?.withPortRoutes(halves)
@@ -491,10 +523,12 @@ extension TunnelController {
         if let old = resources.canaryRoute {
             resources.routes.removeAll(where: old.routes.contains)
         }
-        resources.routes += next?.routes ?? []
-        resources.canaryRoute = next
+        // The IPv6 halves went with the canary; `reconcileIPv6Halves` adds them again where they are still needed.
+        let rebuilt = next?.withIPv6Router(nil)
+        resources.routes += rebuilt?.routes ?? []
+        resources.canaryRoute = rebuilt
         try updateResource(resources, generation: epoch)
-        try await ports.routes.install(next?.routes ?? [], generation: epoch)
+        try await ports.routes.install(rebuilt?.routes ?? [], generation: epoch)
         try check(epoch)
         return resources
     }
@@ -509,15 +543,14 @@ extension TunnelController {
     }
 
     private func networkDNS(_ profile: TunnelProfile) -> DNSConfiguration? {
-        let servers = profile.interface.dns
-        guard profile.protection.dnsPolicy != .systemDefault, !servers.isEmpty else { return nil }
+        guard profile.installsTunnelDNS else { return nil }
         let domains: [String] = switch profile.protection.dnsPolicy {
         case let .split(values): values
         case .tunnelAll: [""]
         case .systemDefault: []
         }
         return DNSConfiguration(
-            servers: servers.map(\.stringRepresentation),
+            servers: profile.interface.dns.map(\.stringRepresentation),
             searchDomains: profile.interface.searchDomains,
             matchDomains: domains,
         )

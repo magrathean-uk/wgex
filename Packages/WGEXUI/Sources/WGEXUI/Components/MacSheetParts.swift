@@ -4,9 +4,10 @@
     import SwiftUI
 
     /// The design sheet's buttons as native AppKit controls: primary (`.borderedProminent`, for the one thing to press),
-    /// secondary (`.bordered`) and destructive (`.bordered` with error-colour text). Both are tinted with the sheet
-    /// accent. The system draws the shape, material, hover, pressed, disabled and key-window states, so there is no
-    /// custom radius, gradient, border or opacity. A secondary button whose role is destructive takes the destructive kind.
+    /// secondary (`.bordered`) and destructive (`.bordered` with error-colour text). They are tinted with the sheet
+    /// accent, the primary one with its darker fill. The system draws the shape, material, hover, pressed, disabled and
+    /// key-window states, so there is no custom radius, gradient, border or opacity. A secondary button whose role is
+    /// destructive takes the destructive kind.
     public struct MacSheetButtonStyle: PrimitiveButtonStyle {
         public enum Kind: Sendable {
             case primary, secondary, destructive
@@ -26,7 +27,7 @@
         public func makeBody(configuration: Configuration) -> some View {
             switch Self.resolvedKind(kind, role: configuration.role) {
             case .primary:
-                Button(configuration).buttonStyle(.borderedProminent).tint(MacDesign.accent)
+                Button(configuration).buttonStyle(.borderedProminent).prominentTint()
             case .secondary:
                 Button(configuration).buttonStyle(.bordered).tint(MacDesign.accent)
             case .destructive:

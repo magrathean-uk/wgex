@@ -111,22 +111,25 @@ private extension TunnelController {
         var plan = SelfTestPlan(
             interfaceIndex: identity.interfaceIndex, dnsServer: selfTestDNSServer(profile, routes: routes), routes: routes,
         )
-        // Peers that route all IPv4 and a tunnel that installed IPv4 routes: a full tunnel, whose test must pass a real HEAD.
-        plan.fullTunnel = routes.contains { !$0.isIPv6 }
-            && profile.peers.contains { $0.allowedIPs.contains { !$0.isIPv6 && $0.networkPrefixLength == 0 } }
+        // Peers that route all IPv4, as one default or in parts (0.0.0.0/1 and 128.0.0.0/1), and a tunnel that installed IPv4
+        // routes: a full tunnel, whose test must pass a real HEAD.
+        let allowedIPv4 = profile.peers.flatMap(\.allowedIPs).filter { !$0.isIPv6 }
+        plan.fullTunnel = routes.contains { !$0.isIPv6 } && IPAddressRange.merged(allowedIPv4).contains(.allIPv4)
         return SelfTestTarget(generation: active, profileID: intended.profileID, plan: plan)
     }
 
     /// The ranges a probe bound to the utun can really get an answer from: the installed routes (user exclusions carved out,
     /// a default as its two halves), without the underlay canary and its scoped halves, and only those the peers' AllowedIPs
-    /// cover (an IPv6 default is routed into the tunnel to black-hole it, and the engine drops what no peer accepts).
+    /// cover, joined as the exclusions join them (an IPv6 default is routed into the tunnel to black-hole it, and the engine
+    /// drops what no peer accepts).
     func installedTunnelRanges(_ generation: Generation, interfaceName: String, allowedIPs: [IPAddressRange]) -> [IPAddressRange] {
         let resources = resource(generation)
         let canary = Set(resources.canaryRoute?.routes ?? [])
+        let accepted = IPAddressRange.merged(allowedIPs)
         return resources.routes
             .filter { !canary.contains($0) && $0.interfaceName == interfaceName }
             .compactMap { try? IPAddressRange("\($0.destination)/\($0.prefixLength)") }
-            .filter { range in allowedIPs.contains { $0.contains(range) } }
+            .filter { range in accepted.contains { $0.contains(range) } }
     }
 
     /// The first DNS server a probe bound to the utun can reach, when the profile's DNS policy uses its servers at all. A

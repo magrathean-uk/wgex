@@ -25,7 +25,7 @@ private struct ContrastTests {
     }
 
     @Test
-    func `the high-contrast override is the one the script asked for`() {
+    func `only unknown has an override, white with increased contrast`() {
         let overridden = StateColor.unknown.contrast(in: .lightIncreased)
         #expect(overridden.text.hex == "#FFFFFF")
         #expect(StateColor.unknown.contrast(in: .light).text.hex == "#000000")

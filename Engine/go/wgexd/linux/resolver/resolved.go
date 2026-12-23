@@ -169,13 +169,15 @@ func (r *Resolved) Observe(ctx context.Context, resource ports.Resource) (ports.
 	if err != nil {
 		return ports.ResolverIntent{}, failure(err)
 	}
-	out := ports.ResolverIntent{Resource: resource, Servers: append([]netip.Addr(nil), s.Servers...), DefaultRoute: s.DefaultRoute}
+	out := ports.ResolverIntent{Resource: resource, Servers: append([]netip.Addr(nil), s.Servers...)}
 	for _, d := range s.Domains {
 		if d.RoutingOnly {
 			out.Domains = append(out.Domains, "~"+d.Name)
 		} else {
 			out.Domains = append(out.Domains, d.Name)
 		}
+		// A default route without the root domain does not send every name here.
+		out.DefaultRoute = out.DefaultRoute || (s.DefaultRoute && d == Domain{Name: ".", RoutingOnly: true})
 	}
 	return out, nil
 }

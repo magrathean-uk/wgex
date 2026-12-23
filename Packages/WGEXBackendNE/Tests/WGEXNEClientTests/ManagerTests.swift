@@ -82,7 +82,10 @@ private actor FakeVPNManagerSystem: VPNManagerSystem {
     }
 
     func sendProviderMessage(_: UUID, data: Data) throws -> Data {
-        #expect(try ProviderCodec.decode(ProviderMessage.self, from: data) == .statistics)
+        let message = try ProviderCodec.decode(ProviderMessage.self, from: data)
+        // The client asks a connected tunnel's provider for its status by itself; this one has nothing to say.
+        guard message != .status else { return try ProviderCodec.encode(ProviderReply.error(.backendUnavailable)) }
+        #expect(message == .statistics)
         return try ProviderCodec.encode(ProviderReply.statistics(TunnelStatistics(
             generation: 7, sampledAt: Date(timeIntervalSince1970: 0), interfaceName: "utun-test", listenPort: nil, peers: [],
         )))
@@ -272,7 +275,7 @@ private struct ManagerTests {
 
     @Test(arguments: VPNStatus.allCases)
     func `every NE status maps without unsupported protection claims`(_ status: VPNStatus) {
-        let mapped = NETunnelBackend.status(status)
+        let mapped = NEManagerClient.status(status)
         switch status {
         case .invalid: #expect(mapped.phase == .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false))
         case .disconnected: #expect(mapped.phase == .idle)
@@ -281,7 +284,12 @@ private struct ManagerTests {
         case .reasserting: #expect(mapped.phase == .reasserting(.initial, reason: .pathChanged))
         case .disconnecting: #expect(mapped.phase == .stopping(.initial, reason: .userRequested))
         }
-        #expect(mapped.protection != .blocked)
+        // Connected is the provider's word that its settings are applied; a session on its way up or down claims nothing more.
+        switch status {
+        case .connected: #expect(mapped.protection == .protected)
+        case .disconnected, .disconnecting: #expect(mapped.protection == .unprotected)
+        case .invalid, .connecting, .reasserting: #expect(mapped.protection == .unknown)
+        }
     }
 
     @Test

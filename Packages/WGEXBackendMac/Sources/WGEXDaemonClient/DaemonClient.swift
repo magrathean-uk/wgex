@@ -11,8 +11,15 @@ public actor DaemonClient: TunnelBackend {
     ]
 
     package let transport: any XPCTransport
-    private let version: String
+    /// The update hand-over is asking an older service to step aside on this transport; nothing else may connect meanwhile.
+    package var preparingOlderService = false
+    package let version: String
     private let build: Int
+    /// Version sent in the handshake; `wgex doctor` prints it.
+    public nonisolated var clientVersion: String {
+        version
+    }
+
     /// Build participating in update negotiation.
     public var clientBuild: Int {
         build
@@ -44,7 +51,7 @@ public actor DaemonClient: TunnelBackend {
     package var unregisterLease: UnregisterLease?
     package var surfaceVisible = true
     package var stalenessTask: Task<Void, Never>?
-    /// One-second pacing of the staleness evaluation; tests replace it so the evaluation runs on injected time.
+    /// The wait until the last status expires; tests replace it so the evaluation runs on injected time.
     package var stalenessSleep: @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }
     /// How long, and how often, `firstConnectWithSelfTest` retries a confirm the daemon refused as busy (a reassert at the
     /// moment of the pass); tests shorten both.
@@ -96,6 +103,7 @@ public actor DaemonClient: TunnelBackend {
     /// reconnect) but never inherits its failure: when it failed, and the client was not stopped, the caller connects on its
     /// own, so a failed status read never stops a request the daemon can serve.
     package func connect(observing: Bool) async throws -> HelloReply {
+        guard !preparingOlderService else { throw DaemonError.busy }
         while true {
             if connected, let lastHello {
                 return lastHello
@@ -214,13 +222,8 @@ public actor DaemonClient: TunnelBackend {
     }
 
     public func remove(_ id: UUID, purgeSecrets: Bool) async throws(TunnelError) {
-        do {
-            _ = try await request(.removeProfile(id, purgeSecrets: purgeSecrets))
-            secretReferences.removeValue(forKey: id)
-            revisions.removeValue(forKey: id)
-            conflictedProfiles.remove(id)
-            daemonDocuments.removeValue(forKey: id)
-        } catch { throw Self.map(error) }
+        do { try await removeRegistration(id, purgeSecrets: purgeSecrets) }
+        catch { throw Self.map(error) }
     }
 
     public func start(_ id: UUID, transport selection: TransportID?) async throws(TunnelError) {
@@ -288,6 +291,30 @@ public actor DaemonClient: TunnelBackend {
 }
 
 extension DaemonClient {
+    /// `remove` with the daemon's own refusal, which tells the app a permanent one from one to retry. What the client
+    /// remembered of the registration goes with it, also when the daemon had none: a revision kept past the removal would
+    /// refuse the next install of the same tunnel as a conflict.
+    public func removeRegistration(_ id: UUID, purgeSecrets: Bool) async throws {
+        do {
+            guard case .ok = try await request(.removeProfile(id, purgeSecrets: purgeSecrets)) else { throw DaemonError.malformedMessage }
+        } catch let error as DaemonError {
+            if case .profileNotFound = error {
+                forgetRegistration(id)
+            } else {
+                revisions[id] = nil // A lost reply leaves the outcome open: the next install reads the revision again.
+            }
+            throw error
+        }
+        forgetRegistration(id)
+    }
+
+    private func forgetRegistration(_ id: UUID) {
+        secretReferences.removeValue(forKey: id)
+        revisions.removeValue(forKey: id)
+        conflictedProfiles.remove(id)
+        daemonDocuments.removeValue(forKey: id)
+    }
+
     private func establish(epoch attemptEpoch: Int, observing: Bool) async throws -> HelloReply {
         do {
             let pump = OrderedEventPump { [weak self] bytes in await self?.receive(bytes, epoch: attemptEpoch) }
@@ -300,10 +327,7 @@ extension DaemonClient {
                 },
                 invalidated: { [weak self] in await self?.interrupted(epoch: attemptEpoch) },
             ))
-            let reply: Reply
-            do { reply = try await exchange(.hello(clientVersion: version, clientBuild: build)) }
-            catch DaemonError.appTooOld { throw DaemonClientError.appTooOld }
-            guard case let .hello(hello) = reply else { throw DaemonError.malformedMessage }
+            let hello = try await greet()
             try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
             guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
             if daemonInstanceID != hello.instanceID {

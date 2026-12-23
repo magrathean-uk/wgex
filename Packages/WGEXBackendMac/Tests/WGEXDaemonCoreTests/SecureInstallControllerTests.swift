@@ -79,6 +79,37 @@ private struct SecureInstallControllerTests {
     }
 
     @Test
+    func `an idle tick walks the bundle once a minute and a start always checks`() async throws {
+        let system = FakeSecureInstallSystem()
+        func walks() -> Int { system.state.withLock { $0.walks } }
+        let harness = try ControllerHarness(secureInstall: SecureInstall(system: system))
+        try await harness.install()
+        try await harness.controller.tick()
+        #expect(walks() == 1)
+        for _ in 0 ..< 11 {
+            harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        }
+        #expect(walks() == 1)
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(walks() == 2)
+        // The idle answer never admits a start.
+        system.state.withLock { $0.entries[1].mode = 0o757 }
+        try await harness.controller.tick()
+        await #expect(throws: DaemonError.secureInstallRequired) { _ = try await harness.start() }
+        #expect(walks() == 3)
+    }
+
+    @Test
+    func `every tick of an active tunnel still checks the bundle`() async throws {
+        let system = FakeSecureInstallSystem()
+        let harness = try ControllerHarness(secureInstall: SecureInstall(system: system))
+        try await harness.install(); _ = try await harness.start()
+        let started = system.state.withLock { $0.walks }
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(system.state.withLock { $0.walks } > started)
+    }
+
+    @Test
     func `missing secure install port refuses start`() async throws {
         let harness = try ControllerHarness(secureInstall: UnavailableSecureInstall())
         try await harness.install()

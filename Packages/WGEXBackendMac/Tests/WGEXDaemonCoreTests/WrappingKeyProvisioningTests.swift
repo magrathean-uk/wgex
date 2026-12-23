@@ -8,13 +8,67 @@ import WGEXProfileStore
 
 private struct WrappingKeyProvisioningTests {
     @Test
-    func `a missing key with retained encrypted state is never replaced`() {
-        let creates = Mutex(0)
-        let seam = WrappingKeyProvisioner(read: { throw SecretStoreError.notFound }, create: { _ in
-            creates.withLock { $0 += 1 }
-        }, generate: { try ControllerHarness.testKey() }, hasEncryptedState: { true })
-        #expect(throws: SecretStoreError.unavailable) { try seam.provision() }
+    func `a missing key replaces only what it had sealed, on Secure Install and never at boot`() async throws {
+        let harness = try ControllerHarness()
+        try await harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: harness.profile.id)
+        let sealed = try SealedStateFiles(directory: harness.directory)
+        let present = Mutex(false), creates = Mutex(0)
+        let seam = WrappingKeyProvisioner(
+            read: {
+                guard present.withLock({ $0 }) else { throw SecretStoreError.notFound }
+                return try ControllerHarness.testKey()
+            },
+            create: { _ in
+                present.withLock { $0 = true }; creates.withLock { $0 += 1 }
+            },
+            generate: { try ControllerHarness.testKey() },
+            hasEncryptedState: { try sealed.isPresent() },
+            discardEncryptedState: { try sealed.discard() },
+        )
+        // Boot only reads: the unreadable bundle stays until an administrator secures the app again.
+        #expect(throws: SecretStoreError.notFound) { _ = try seam.wrappingKey() }
+        #expect(try sealed.isPresent())
+        try seam.provision()
+        #expect(try !sealed.isPresent())
+        #expect(creates.withLock { $0 } == 1)
+        #expect(try await harness.store.storedBundleProfileIDs().isEmpty)
+        // With the key in place nothing sealed is removed any more.
+        try await harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: harness.profile.id)
+        try seam.provision()
+        #expect(try sealed.isPresent())
+        #expect(creates.withLock { $0 } == 1)
+    }
+
+    @Test(arguments: [SecretStoreError.locked, .unavailable])
+    func `a key that cannot be read, or sealed files that stay, create nothing`(error: SecretStoreError) {
+        let creates = Mutex(0), discards = Mutex(0)
+        let unreadable = WrappingKeyProvisioner(
+            read: { throw error }, create: { _ in creates.withLock { $0 += 1 } }, generate: { try ControllerHarness.testKey() },
+            hasEncryptedState: { true }, discardEncryptedState: { discards.withLock { $0 += 1 } },
+        )
+        #expect(throws: DaemonFailure.keyAccessRepairFailed) { try unreadable.provision() }
+        #expect(discards.withLock { $0 } == 0)
+        let stuck = WrappingKeyProvisioner(
+            read: { throw SecretStoreError.notFound }, create: { _ in creates.withLock { $0 += 1 } },
+            generate: { try ControllerHarness.testKey() }, hasEncryptedState: { true }, discardEncryptedState: {},
+        )
+        #expect(throws: SecretStoreError.unavailable) { try stuck.provision() }
         #expect(creates.withLock { $0 } == 0)
+    }
+
+    @Test
+    func `one refused key read is not remembered and a good one is`() async {
+        let reads = Mutex(0)
+        let installer = SecureInstall(system: FakeSecureInstallSystem(), validateKey: {
+            let read = reads.withLock { $0 += 1; return $0 }
+            if read == 1 {
+                throw SecretStoreError.locked
+            }
+        })
+        #expect(await installer.status().state == .needsAttention(.wrappingKeyUnavailable))
+        #expect(await installer.status().state == .verified)
+        #expect(await installer.status().state == .verified)
+        #expect(reads.withLock { $0 } == 2)
     }
 
     @Test

@@ -6,6 +6,7 @@ import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 
 /// Holds the first coordinator pause point that matches until `open()`, and records every matching point.
 internal final class PointGate: Sendable {
@@ -437,6 +438,27 @@ private struct OnDemandTransitionTests {
         #expect(rig.intent == nil)
         #expect(await rig.harness.ports.policy == .lockdown)
         #expect(await rig.controller.status.protection == .blocked)
+    }
+
+    /// The dropped stop left the tunnel up, so the fence it raised at admission goes with it.
+    @Test
+    func `DroppedStopKeepsRetry: an automatic restart is not refused after a dropped on-demand disconnect`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly))
+        try await rig.arm(); await rig.idle()
+        let gate = PointGate { $0 == .actionAdmitted(.disconnect) }
+        await rig.controller.setOnDemandPause(gate.pause)
+        try await rig.path(OnDemandRig.wifi)
+        try await gate.reached()
+        try await rig.path(OnDemandRig.ethernet)
+        gate.open(); await rig.idle()
+        #expect(rig.intent?.startedOnDemand == true)
+        let generation = await rig.controller.currentGeneration
+        await rig.controller.consume(.engine(.deviceClosed(.tunReadError)), generation: generation)
+        guard case .failed = await rig.controller.status.phase else { Issue.record("the engine's end was not published"); return }
+        rig.harness.clock.advance(.seconds(5)); try await rig.controller.tick()
+        await rig.idle()
+        #expect(await rig.controller.status.phase == .active(rig.controller.currentGeneration))
+        #expect(rig.intent?.startedOnDemand == true)
     }
 
     @Test(arguments: InterleavingOrder.allCases)

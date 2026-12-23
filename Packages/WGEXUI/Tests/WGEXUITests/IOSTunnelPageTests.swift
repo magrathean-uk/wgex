@@ -91,6 +91,24 @@ private struct IOSTunnelPageTests {
         #expect(row(page, "routes")?.value == MacStrings.allTraffic)
     }
 
+    @Test func `traffic adds up every server and an overflowing counter is unavailable, not wrong`() throws {
+        var profile = try home()
+        try profile.peers.append(PeerConfiguration(publicKey: PrivateKey.generate().publicKey(), allowedIPs: []))
+        let keys = profile.peers.map(\.publicKey)
+        func counters(_ received: [UInt64]) -> TunnelStatistics {
+            TunnelStatistics(generation: 7, sampledAt: now, interfaceName: "utun4", listenPort: nil, peers: zip(keys, received).map {
+                PeerStatistics(
+                    publicKey: $0, endpoint: nil, lastHandshake: nil, rxBytes: $1, txBytes: 500, persistentKeepalive: nil,
+                )
+            })
+        }
+        let both = page(profile, status: active(), active: profile.id, statistics: counters([1500, 2_000_000]))
+        #expect(row(both, "download")?.value == UIFormat.bytes(2_001_500))
+        #expect(row(both, "upload")?.value == UIFormat.bytes(1000))
+        let overflow = page(profile, status: active(), active: profile.id, statistics: counters([.max, 1]))
+        #expect(row(overflow, "download")?.value == MacStrings.unavailable)
+    }
+
     private func protectionNote(_ status: TunnelStatus, up: Bool = true) throws -> String? {
         let profile = try home()
         return page(profile, status: status, active: up ? profile.id : UUID()).groups.first { $0.id == "protection" }?.note

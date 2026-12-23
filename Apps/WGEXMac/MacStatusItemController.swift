@@ -35,6 +35,8 @@
             model.shell.confirmEndingTrial = { deadline in Self.confirmEndingTrial(until: deadline) }
             // Register Again when the service answers neither its lease nor a status read (M04-T37 fix round 1).
             model.shell.confirmRegisterAgainUnreached = { Self.confirmRegisterAgainUnreached() }
+            // Register Again under an active tunnel.
+            model.shell.confirmServiceRestart = { tunnel in Self.confirmServiceRestart(tunnel: tunnel) }
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             item.menu = controller.menu
             self.item = item
@@ -77,11 +79,22 @@
             case .about:
                 model.requestWindow(.about)
                 activate()
-            case .quit: model.shell.quit { NSApplication.shared.terminate(nil) }
-            case .openLoginItems, .updateService, .checkForUpdates, .reportProblem, .exportDiagnostics: performApp(command)
-            case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
-            case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
+            case .quit:
+                // An editor with unsaved changes asks in its own sheet: bring it forward.
+                if !model.quit() { activate() }
+            case .openLoginItems, .openServicePage, .updateService, .checkForUpdates, .reportProblem, .exportDiagnostics:
+                performApp(command)
+            case .signIn, .extendSignIn, .endSignIn: performSignIn(command)
+            }
+        }
+
+        /// The commands of the sign-in pause.
+        private func performSignIn(_ command: MacMenuPresentation.Command) {
+            switch command {
             case .signIn: confirmSignIn()
+            case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
+            case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
+            default: break
             }
         }
 
@@ -89,6 +102,10 @@
         private func performApp(_ command: MacMenuPresentation.Command) {
             switch command {
             case .openLoginItems: model.shell.openApproval()
+            case .openServicePage:
+                model.requestWindow(.settings)
+                model.shell.windowSelection = .settings(.service)
+                activate()
             case .updateService: Task { await model.shell.finishUpdate() }
             case .checkForUpdates: model.shell.runUpdateCommand?()
             case .reportProblem: model.reportProblem()
@@ -127,6 +144,20 @@
             alert.alertStyle = .warning
             alert.messageText = MacStrings.registerAgainUnreachedTitle
             alert.informativeText = MacStrings.registerAgainUnreachedWarning
+            alert.addButton(withTitle: MacStrings.cancel)
+            let register = alert.addButton(withTitle: MacStrings.registerAgain)
+            register.hasDestructiveAction = true
+            register.keyEquivalent = ""
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+
+        /// Registering again takes an active tunnel down for a moment. Return cancels (the default button).
+        private static func confirmServiceRestart(tunnel: String) -> Bool {
+            NSApplication.shared.activate()
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = MacStrings.restartServiceTitle
+            alert.informativeText = MacStrings.restartServiceWarning(tunnel: tunnel)
             alert.addButton(withTitle: MacStrings.cancel)
             let register = alert.addButton(withTitle: MacStrings.registerAgain)
             register.hasDestructiveAction = true

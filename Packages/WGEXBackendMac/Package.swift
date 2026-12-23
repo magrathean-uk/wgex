@@ -37,6 +37,7 @@ private let package = Package(
         .library(name: "WGEXDaemonProtocol", targets: ["WGEXDaemonProtocol"]),
         .library(name: "WGEXDaemonClient", targets: ["WGEXDaemonClient"]),
         .library(name: "WGEXDaemonCore", targets: ["WGEXDaemonCore"]),
+        .library(name: "WGEXDaemonDiagnostics", targets: ["WGEXDaemonDiagnostics"]),
         .library(name: "WGEXDaemonCoreTesting", targets: ["WGEXDaemonCoreTesting"]),
     ],
     dependencies: [
@@ -79,6 +80,16 @@ private let package = Package(
             swiftSettings: swiftSettings + variantSettings,
             linkerSettings: [.linkedFramework("SystemConfiguration", .when(platforms: [.macOS]))],
         ),
+        // The daemon's diagnostics adapter, apart from the core because it is the only part that needs WGEXDiagnostics.
+        .target(
+            name: "WGEXDaemonDiagnostics",
+            dependencies: [
+                "WGEXDaemonCore", "WGEXDaemonProtocol",
+                .product(name: "WGEXCore", package: "WGEXCore"),
+                .product(name: "WGEXDiagnostics", package: "WGEXDiagnostics"),
+            ],
+            swiftSettings: swiftSettings + variantSettings + [.strictMemorySafety()],
+        ),
         .target(
             name: "WGEXDaemonCoreTesting",
             dependencies: [
@@ -105,7 +116,7 @@ private let package = Package(
         .testTarget(
             name: "WGEXDaemonCoreTests",
             dependencies: [
-                "WGEXDaemonCore", "WGEXDaemonCoreTesting", "WGEXDaemonProtocol",
+                "WGEXDaemonCore", "WGEXDaemonCoreTesting", "WGEXDaemonDiagnostics", "WGEXDaemonProtocol",
                 // A real client and CLI against the daemon composition (M03-T01 review: the first observation of a cold CLI).
                 "WGEXDaemonClient",
                 .product(name: "WGEXEngine", package: "WGEXEngine"),

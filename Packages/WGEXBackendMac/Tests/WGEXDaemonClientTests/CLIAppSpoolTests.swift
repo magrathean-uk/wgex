@@ -169,7 +169,13 @@ private struct CLIAppSpoolTests {
         await #expect(throws: CLIAppSpoolError.unsafeDirectory) {
             try await spool.submit(CLIAppRequest(action: .openExportAll), wait: 0.1, poll: .milliseconds(10))
         }
+        // A valid, fresh request in the open folder is not read: another user could have written it.
+        let planted = try plant(CLIAppRequest(action: .openExportAll), in: spool)
         #expect(spool.pendingRequests().isEmpty)
+        #expect(FileManager.default.fileExists(atPath: planted.path), "nor is anything in that folder touched")
+        // The same request counts once the folder is private, so it was the folder that was refused.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: spool.directory.path)
+        #expect(spool.pendingRequests().count == 1)
         let real = root.appendingPathComponent("real", isDirectory: true)
         try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let linked = CLIAppSpool(directory: root.appendingPathComponent("linked", isDirectory: true))
@@ -177,5 +183,8 @@ private struct CLIAppSpoolTests {
         await #expect(throws: CLIAppSpoolError.unsafeDirectory) {
             try await linked.submit(CLIAppRequest(action: .openExportAll), wait: 0.1, poll: .milliseconds(10))
         }
+        _ = try plant(CLIAppRequest(action: .openExportAll), in: CLIAppSpool(directory: real))
+        #expect(linked.pendingRequests().isEmpty)
+        #expect(CLIAppSpool(directory: real).pendingRequests().count == 1)
     }
 }

@@ -52,13 +52,16 @@ public protocol VPNManagerSystem: Sendable {
     func save(_ record: VPNManagerRecord) async throws
     func remove(_ id: UUID) async throws
     func start(_ id: UUID, transport: UUID?) async throws
+    /// Asks the system to stop the manager's session and returns once that session has ended, judged by `StopObservation`; an
+    /// armed on-demand rule may have started the next one by then. Throws `.timedOut` when it has not ended in ten seconds.
     func stop(_ id: UUID) async throws
-    /// Starts a manager that `stop` has confirmed down and returns only once the system reports it connected after this
-    /// start, judged by `StartObservation`. The waiter is armed and the current status read in the same isolated step as
-    /// the start request, so a connection faster than any status event is never missed, and it never depends on
-    /// `statusEvents()`. Throws `TunnelError.cancelled` when the manager no longer carries `revision` (a newer save
-    /// superseded the edit) or the caller is cancelled, the start request's own error when it is refused, and any other
-    /// error when the manager went down again after this start. No timer ends it.
+    /// Starts a manager whose session `stop` has confirmed ended, unless on-demand has already begun the next one, which reads
+    /// the same saved configuration, and returns only once the system reports it connected after this call, judged by
+    /// `StartObservation`. The waiter is armed and the current status read in the same isolated step as the start request, so a
+    /// connection faster than any status event is never missed, and it never depends on `statusEvents()`. Throws
+    /// `TunnelError.cancelled` when the manager no longer carries `revision` (a newer save superseded the edit) or the caller
+    /// is cancelled, the start request's own error when it is refused, and any other error when the manager went down again
+    /// after this start. No timer ends it.
     func startConfirmed(_ id: UUID, revision: String?) async throws
     func statusEvents() async -> AsyncStream<VPNStatusEvent>
     func sendProviderMessage(_ id: UUID, data: Data) async throws -> Data
@@ -100,6 +103,31 @@ package struct StartObservation: Sendable {
         case .connecting, .reasserting, .disconnecting:
             wentUp = true
             return nil
+        }
+    }
+}
+
+/// Whether the session that ran when the stop was requested has ended, from each status the manager reports since. Down is the
+/// plain case. With on-demand armed the system may begin the next session at once, and a status is read only when a
+/// notification arrives, so the disconnected state can be missed: a manager that connects after it was seen disconnecting, or
+/// goes back to connecting after it was up, is in a new session too, as an established session only ever reasserts.
+package struct StopObservation: Sendable {
+    private var wasUp = false
+    private var wasLeaving = false
+
+    package init() {}
+
+    /// True once the session has ended.
+    package mutating func observe(_ status: VPNStatus) -> Bool {
+        switch status {
+        case .disconnected, .invalid: return true
+        case .disconnecting:
+            wasLeaving = true
+            return false
+        case .connected, .reasserting:
+            wasUp = true
+            return wasLeaving
+        case .connecting: return wasUp || wasLeaving
         }
     }
 }

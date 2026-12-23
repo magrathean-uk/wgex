@@ -20,6 +20,7 @@
             var original = try await rig.saved()
             original.protection.killSwitch = true
             original.protection.alwaysOnLockdown = true
+            try await rig.app.profileStore.save(original)
             rig.app.shell.profiles = [original]
             let fresh = try EditorFixtures.parsed("single-peer-full-tunnel").profile
             #expect(!fresh.protection.killSwitch && !fresh.protection.alwaysOnLockdown)

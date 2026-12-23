@@ -3,7 +3,7 @@
 // swiftformat:disable redundantInternal
 
 /// Plain-English import diagnostics. Messages never include input text; the only values they mention are
-/// validated addresses, CIDRs and fixed tool names.
+/// validated addresses, CIDRs, exclusion entries and fixed tool names.
 package enum ImportMessages {
     internal static func hook(_ classification: HookClassification) -> String {
         switch classification.category {
@@ -24,6 +24,13 @@ package enum ImportMessages {
     internal static let fwMark = "FwMark marks packets for Linux policy routing. WGEX does not use it, so it was ignored. If you relied on it to keep some traffic outside the tunnel, add those destinations as exclusions."
     internal static let saveConfig = "SaveConfig tells wg-quick to rewrite the file when the tunnel stops. WGEX never rewrites your imported file, so it was ignored. Edit the profile in WGEX instead."
     internal static let tableValue = "Table selects a Linux routing table, which WGEX does not use. Routes follow AllowedIPs instead. Use Table = off if you want no routes at all."
+    /// Names the entries, because the line itself reads as a comment and every review shows its warnings.
+    internal static func exclusionsInComment(_ entries: [String]) -> String {
+        "Exclusions: \(entries.joined(separator: ", ")). This line looks like a comment, but WGEX applies it: traffic to these leaves outside the tunnel, and on a Mac the kill switch does not stop it."
+    }
+
+    internal static let hookRouteNeedsOneServer = "A hook line that adds a route was not converted, because WGEX cannot tell which server the route belongs to. Add the range to that server's AllowedIPs yourself."
+    internal static let hookRouteTableOff = "A hook line that adds a route was not converted, because this tunnel has Table = off and WGEX installs no routes for it."
     internal static let emptyHook = "This hook directive was removed because it is empty. There is nothing to run."
 
     /// "This is an AmneziaWG configuration": the article follows the product name's first sound, whichever name it is.

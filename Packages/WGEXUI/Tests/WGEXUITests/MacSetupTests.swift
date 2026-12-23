@@ -13,11 +13,14 @@
         private func shell(
             service: FakeServiceController = FakeServiceController(),
             guarded: Bool = false,
+            install: SecureInstallState = .verified,
         ) -> MacShellModel {
-            MacShellModel(dependencies: MacShellDependencies(
+            let model = MacShellModel(dependencies: MacShellDependencies(
                 backend: FakeTunnelBackend(), service: service, simulated: false, hostGuarded: guarded,
-                operations: MacShellOperations(refreshDaemon: { true }),
+                operations: MacShellOperations(secureInstall: { .verified }, refreshDaemon: { true }),
             ))
+            model.daemonHooks.secureInstallStatus = { install }
+            return model
         }
 
         @Test func `the ordered steps carry the SPEC titles and texts`() {
@@ -41,6 +44,9 @@
                 "Step 4 of 5",
                 "Step 5 of 5",
             ])
+            #expect(MacOnboardingStep.path(imported: true, turnsOffWireGuard: false) == [
+                .welcome, .backgroundService, .bringTunnels, .killSwitch,
+            ])
             let skipped = MacOnboardingStep.path(imported: false)
             #expect(skipped == [.welcome, .backgroundService, .bringTunnels, .addTunnel])
             #expect(skipped.map { $0.progressLabel(in: skipped) } == ["Step 1 of 4", "Step 2 of 4", "Step 3 of 4", "Step 4 of 4"])
@@ -51,13 +57,15 @@
         }
 
         @Test(arguments: ServiceState.allCases, [false, true])
-        func `step 2 Continue waits until macOS reports the service running`(state: ServiceState, running: Bool) {
+        func `step 2 Continue waits until macOS reports the service running and secured`(state: ServiceState, running: Bool) async {
             let model = shell()
             model.revisit(.backgroundService)
             model.receiveService(state)
             if running {
                 model.receiveConnection(.connected(daemonBuild: 1))
             }
+            #expect(!model.canAdvance)
+            await model.refreshSecureInstall()
             #expect(model.canAdvance == (state == .enabled && running))
         }
 
@@ -69,9 +77,11 @@
             #expect(MacOnboardingStep.serviceWord(state: .notFound, running: false) == "Unavailable")
         }
 
-        @Test func `entering step 2 registers once and Continue then completes setup without secure install`() async {
+        /// No tunnel can connect before secure install, so setup does not finish without it.
+        @Test func `entering step 2 registers once, secure install enables Continue and Continue then completes setup`() async {
             let service = FakeServiceController()
-            let model = shell(service: service)
+            let model = shell(service: service, install: .needsAttention(.bundleWritable))
+            model.showsOnboarding = true
             await model.advanceOnboarding()
             #expect(model.onboardingStep == .backgroundService)
             #expect(service.calls == [.register])
@@ -83,18 +93,23 @@
             #expect(service.calls == [.register])
             service.transition(to: .enabled)
             await model.applicationActivated()
-            #expect(model.canAdvance)
+            await model.refreshSecureInstall()
+            #expect(model.daemonRunning && !model.canAdvance)
             #expect(service.calls == [.register])
+            await model.verifySecureInstall()
+            #expect(model.secureInstall == .verified && model.canAdvance)
+            // Only Continue completes setup: a quit here shows this step again.
+            #expect(!model.preferences.onboardingComplete)
             await model.advanceOnboarding()
             #expect(model.onboardingStep == .bringTunnels)
             #expect(model.preferences.onboardingComplete)
-            #expect(model.secureInstall != .verified)
         }
 
         @Test func `step 2 with the service already running offers Continue at once and registers nothing`() async {
             let service = FakeServiceController(initial: .enabled)
             let model = shell(service: service)
             await model.advanceOnboarding()
+            await model.refreshSecureInstall()
             #expect(model.onboardingStep == .backgroundService)
             #expect(model.canAdvance)
             #expect(service.calls.isEmpty)
@@ -110,6 +125,18 @@
             #expect(!model.canAdvance)
             #expect(model.setupServiceProblem == MacShellCopy.hostGuard)
             #expect(!model.setupOffersRegisterAgain)
+        }
+
+        @Test func `an app outside the Applications folder registers nothing and says to move it`() async {
+            let service = FakeServiceController()
+            let model = shell(service: service)
+            #expect(model.shownInstall == model.secureInstall)
+            model.daemonHooks.outsideApplications = true
+            await model.advanceOnboarding()
+            #expect(model.onboardingStep == .backgroundService)
+            #expect(service.calls.isEmpty)
+            #expect(!model.canAdvance)
+            #expect(model.shownInstall == .needsAttention(.notInApplications))
         }
 
         @Test func `a refused registration shows one line and Register Again, which retries`() async {
@@ -194,10 +221,10 @@
             #expect(!app.importing && app.editor == nil)
         }
 
-        @Test func `setup source has no QR, Back, Lockdown, start-up, secure install, icons or fixed colours`() throws {
+        @Test func `setup source has no QR, Back, Lockdown, start-up, icons or fixed colours`() throws {
             let view = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView.swift")
             for marker in [
-                "qr", "QR", "Lockdown", "lockdown", "startup", "Startup", "secureInstall", "SecureInstall",
+                "qr", "QR", "Lockdown", "lockdown", "startup", "Startup",
                 "Image(systemName", "Color.", "revisit",
             ] {
                 #expect(!view.contains(marker), "\(marker) in MacOnboardingView.swift")
@@ -206,6 +233,8 @@
             #expect(view.contains("MacAddTunnelView("))
             #expect(view.contains("dismissTitle: MacStrings.notNow, dismiss: finished"))
             #expect(!view.contains("Button(MacStrings.back"))
+            // The first two steps have a way out too, which Esc answers.
+            #expect(view.components(separatedBy: "                notNowButton\n                continueButton").count - 1 == 2)
             for retired in ["back", "connectionAtStartup", "lockdown", "refreshServiceState"] {
                 #expect(!WGEXAccessibility.catalogue.contains { $0.id == "wgex.onboarding.\(retired)" })
             }

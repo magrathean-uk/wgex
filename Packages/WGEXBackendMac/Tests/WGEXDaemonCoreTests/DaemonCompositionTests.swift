@@ -81,6 +81,40 @@ package final class CompositionFixture: Sendable {
 
 private struct DaemonCompositionTests {
     @Test
+    func `a service below the build floor names the downgrade in answer to every request`() async throws {
+        let transport = InMemoryXPCTransport(
+            daemon: RefusedDowngradeService.dispatcher(daemonVersion: "test", daemonBuild: 10), peer: CompositionFixture.peer(501),
+        )
+        try await transport.connect(callbacks: .init())
+        for request in [Request.hello(clientVersion: "test", clientBuild: 10), .status, .uninstall(purgeState: true)] {
+            let reply = try await WireCodec.decode(Reply.self, from: transport.send(Envelope(body: request).encoded(), secrets: nil))
+            #expect(reply == .error(.downgradeDetected))
+        }
+    }
+
+    @Test
+    func `the journal forgets the server names no registered tunnel uses`() async throws {
+        let fixture = try CompositionFixture(harness: ControllerHarness())
+        try await fixture.connect()
+        let harness = fixture.harness
+        #expect(try await fixture.call(.installProfileCAS(harness.profile, expectedRevision: nil)) == .profileRevision(1))
+        let hosts = harness.profile.peers.compactMap { $0.endpoint?.host }
+        let used = try #require(hosts.first)
+        func remember() throws {
+            try harness.journal.mutate(generation: nil) {
+                $0.lastGoodAddresses = [used: ["192.0.2.1"], "removed.example.test": ["192.0.2.2"]]
+            }
+        }
+        try remember()
+        var edited = harness.profile; edited.name = "Edited fixture"
+        #expect(try await fixture.call(.installProfileCAS(edited, expectedRevision: 1)) == .profileRevision(2))
+        #expect(harness.journal.snapshot().lastGoodAddresses == [used: ["192.0.2.1"]])
+        try remember()
+        #expect(try await fixture.call(.removeProfile(harness.profile.id, purgeSecrets: true)) == .ok)
+        #expect(harness.journal.snapshot().lastGoodAddresses.isEmpty)
+    }
+
+    @Test
     func `hello install start secrets status events stop idle with encrypted storage`() async throws {
         let fixture = try CompositionFixture(harness: ControllerHarness())
         try await fixture.connect()
@@ -171,9 +205,10 @@ private struct DaemonCompositionTests {
         try await fixture.harness.controller.tick()
         #expect(fixture.harness.journal.snapshot().captiveWindow != nil)
         fixture.harness.clock.advance(.seconds(3))
+        // The window's own timer and the tick both close it; the one that comes second leaves it to the other.
         try await fixture.harness.controller.tick()
+        try await waitForCondition { await fixture.harness.controller.status.protection == .protected }
         #expect(fixture.harness.journal.snapshot().captiveWindow == nil)
-        #expect(await fixture.harness.controller.status.protection == .protected)
         #expect(try await fixture.call(.prepareForUpdate) == .ok)
         #expect(fixture.harness.journal.snapshot().intent?.profileID == fixture.harness.profile.id)
         #expect(fixture.harness.journal.snapshot().resources.isEmpty)

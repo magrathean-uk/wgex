@@ -43,7 +43,8 @@ if ! /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/n
   WGEX_SWIFTPM_SANDBOX_FLAGS=(--disable-sandbox)
 fi
 
-# build_root: isolated output for this checkout, including on non-managed hosts.
+# build_root: isolated output for this checkout, including on non-managed hosts; two checkouts with the same folder name
+# have separate folders (build_root.py).
 build_root() {
   python3 -I -B "$WGEX_ROOT/Config/Scripts/build_root.py" "$WGEX_ROOT"
 }
@@ -103,12 +104,12 @@ derived_data() {
 }
 
 # project_inputs_digest: sha256 of project.yml's content and the sorted list of files under the directories XcodeGen
-# globs for sources (Apps, Extensions, Daemon). Adding, removing or renaming a source file changes it; editing a file's
+# globs for sources (Apps, Extensions, Daemon), links included. Adding, removing or renaming a source changes it; editing a file's
 # body does not (the project does not record bodies). Run from $WGEX_ROOT.
 project_inputs_digest() {
   {
     shasum -a 256 <project.yml
-    LC_ALL=C find Apps Extensions Daemon -type f ! -name .DS_Store | LC_ALL=C sort
+    LC_ALL=C find Apps Extensions Daemon \( -type f -o -type l \) ! -name .DS_Store | LC_ALL=C sort
   } | shasum -a 256 | cut -d' ' -f1
 }
 
@@ -253,8 +254,10 @@ xcodebuild_filter() {
 }
 
 # xcodebuild_finish <label> <xcodebuild status> [<filter status>]: after the formatter has exited, prints the lines
-# xcbeautify --quiet drops (run totals, failure blocks, banners) from the env-free log, the last 80 lines of that log
-# when xcodebuild failed, and a "formatter failed" line when the filter pipeline did. Returns xcodebuild's own status.
+# xcbeautify --quiet drops (run totals, failure blocks, banners) from the env-free log. When xcodebuild failed it also
+# prints the errors as the tools wrote them and each failed command on a line of its own (the formatter rewrites the first
+# and a reader that filters lines loses the second), then the last 80 lines of that log; a "formatter failed" line when
+# the filter pipeline did. Returns xcodebuild's own status.
 xcodebuild_finish() {
   local label="$1" status="$2" filter_status="${3:-0}" log=""
   log="$(xcodebuild_log_path "$label")" || log=""
@@ -271,6 +274,22 @@ xcodebuild_finish() {
       printf 'xcodebuild summary (%s):\n%s\n' "$label" "$summary"
     fi
     if [[ "$status" != 0 ]]; then
+      local errors
+      # Paths of this tree are printed relative to it: these lines are the ones that get pasted into a report.
+      errors="$(LC_ALL=C TREE="$WGEX_ROOT/" awk '
+        function relative(text,   at) {
+          while ((at = index(text, ENVIRON["TREE"])) > 0) {
+            text = substr(text, 1, at - 1) substr(text, at + length(ENVIRON["TREE"]))
+          }
+          return text
+        }
+        /^The following build commands failed:/ { block = 1; next }
+        block && /^[ \t]/ { sub(/^[ \t]+/, ""); print "error: build command failed: " relative($0); next }
+        { block = 0 }
+        /(^|[: ])error: / && !seen[$0]++ && ++count <= 40 { print relative($0) }' "$log")" || errors=""
+      if [[ -n "$errors" ]]; then
+        printf 'xcodebuild errors (%s):\n%s\n' "$label" "$errors"
+      fi
       printf 'xcodebuild failed with status %s; last 80 lines of the env-free log %s:\n' "$status" "$log"
       tail -n 80 "$log" || true
     fi
@@ -403,15 +422,15 @@ simulator_name() {
 # restart.
 #
 # prune [--apply]: manual housekeeping (`just sim-prune`; never part of a gate). Looks only at devices named
-# "WGEX (iPhone|Apple TV) ..." and deletes only the Shutdown ones (never Booted, Booting or Creating) that are
+# "WGEX (iPhone|Apple TV|Shots) ..." (Shots: `just screenshots`) and deletes only the Shutdown ones (never Booted, Booting or Creating) that are
 # duplicates of a surviving device of the same name on the same runtime (lowest UDID survives), sit on a runtime that is
 # no longer installed or available, or were not booted for more than 14 days (the newer of lastBootedAt and lastUsedAt;
 # a device without a usable one is kept). A dry run by default; --apply deletes. One line per WGEX device: decision,
 # name, UDID, reason.
 simulator_tool() {
   WGEX_SIMCTL_LIST_DEADLINE="$(simctl_limit WGEX_SIMCTL_LIST_DEADLINE 60 1 600)" \
-    WGEX_SIMCTL_CREATE_DEADLINE="$(simctl_limit WGEX_SIMCTL_CREATE_DEADLINE 180 1 900)" \
-    WGEX_SIMCTL_RETRY_SECONDS="$(simctl_limit WGEX_SIMCTL_RETRY_SECONDS 5 0 30)" \
+  WGEX_SIMCTL_CREATE_DEADLINE="$(simctl_limit WGEX_SIMCTL_CREATE_DEADLINE 180 1 900)" \
+  WGEX_SIMCTL_RETRY_SECONDS="$(simctl_limit WGEX_SIMCTL_RETRY_SECONDS 5 0 30)" \
     python3 -I - "$@" <<'PY'
 import datetime
 import json
@@ -427,7 +446,7 @@ CREATE_DEADLINE = int(os.environ["WGEX_SIMCTL_CREATE_DEADLINE"])
 RETRY_SECONDS = int(os.environ["WGEX_SIMCTL_RETRY_SECONDS"])
 STALE_DAYS = 14
 FAMILY = {"iOS": "iPhone", "tvOS": "Apple TV"}
-OWNED = re.compile(r"WGEX (iPhone|Apple TV) ")  # the only devices that are ever deleted
+OWNED = re.compile(r"WGEX (iPhone|Apple TV|Shots) ")  # the only devices that are ever deleted
 UDID = re.compile(r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
 
 

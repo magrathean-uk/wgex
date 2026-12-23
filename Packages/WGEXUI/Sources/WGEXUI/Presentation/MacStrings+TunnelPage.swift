@@ -8,8 +8,6 @@ public nonisolated extension MacStrings {
     static let activate = "Activate"
     /// Status row button for the active tunnel.
     static let deactivate = "Deactivate"
-    /// Second line while blocked.
-    static let trafficBlockedDetail = "The tunnel is down, so the kill switch is blocking all traffic."
     /// Extra status row while blocked.
     static let usingHotelWiFi = "Using hotel or café Wi-Fi?"
     /// Extra status row button while the background service is not answering.
@@ -70,11 +68,6 @@ public nonisolated extension MacStrings {
     static let editEllipsis = "Edit…"
     /// Foot button that asks to delete the tunnel.
     static let deleteTunnel = "Delete Tunnel…"
-
-    /// "Connected for 3 h 12 min".
-    static func connectedForDuration(_ duration: String) -> String {
-        "Connected for \(duration)"
-    }
 
     /// "3 h 12 min".
     static func hoursAndMinutes(_ hours: String, _ minutes: String) -> String {

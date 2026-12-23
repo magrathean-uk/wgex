@@ -201,11 +201,15 @@ package nonisolated enum TunnelPageRows {
         }
     }
 
-    /// Warning lines under the Exclusions row while the tunnel is up, all from the daemon's report: exclusions not applied
-    /// under Force all traffic, port exclusions this backend ignores, port exclusions held to IPv4 and host names that did not
-    /// resolve (DEC-087, DEC-127, DEC-189).
-    package static func exclusionNotes(_ status: TunnelStatus) -> [String] {
+    /// Warning lines under the Exclusions row while the tunnel is up, all from the daemon's report: routes left out because
+    /// the Mac's own network uses the same range, exclusions not applied under Force all traffic, port exclusions this backend
+    /// ignores, port exclusions held to IPv4 and host names that did not resolve (DEC-087, DEC-127, DEC-189). `profile` is the
+    /// tunnel that is up: its DNS servers and addresses decide what a left-out route means and what can be done about it.
+    package static func exclusionNotes(_ status: TunnelStatus, profile: TunnelProfile? = nil) -> [String] {
         var notes: [String] = []
+        if !status.localNetworkOverlaps.isEmpty {
+            notes.append(localNetworkNote(status.localNetworkOverlaps, profile: profile))
+        }
         if !status.forceAllIgnoredExclusions.isEmpty {
             notes.append(UserStrings.exclusionsForceAllTraffic)
         }
@@ -219,6 +223,22 @@ package nonisolated enum TunnelPageRows {
             notes.append(UserStrings.exclusionUnresolved(status.unresolvedExclusions))
         }
         return notes
+    }
+
+    /// An exclusion may not hold the tunnel's own addresses, DNS servers or server (`ProfileValidation`), so it is not advised
+    /// for a range that does.
+    private static func localNetworkNote(_ overlaps: [String], profile: TunnelProfile?) -> String {
+        guard let profile else { return MacStrings.localNetworkOverlap(overlaps) }
+        let ranges = overlaps.compactMap { try? IPAddressRange($0) }
+        let servers = profile.interface.dns.map(\.address)
+        let endpoints = profile.peers.compactMap { peer in peer.endpoint.flatMap { try? IPAddressRange($0.host) } }
+        let own = profile.interface.addresses.map(\.network) + servers + endpoints
+        return MacStrings.localNetworkOverlap(
+            overlaps,
+            losesDNS: profile.protection.dnsPolicy != .systemDefault && !servers.isEmpty
+                && servers.allSatisfy { server in ranges.contains { $0.contains(server) } },
+            excludable: !own.contains { address in ranges.contains { $0.overlaps(address) } },
+        )
     }
 
     /// The note for a running Table = off tunnel that has no kill switch: the daemon installs no route, so only the packet

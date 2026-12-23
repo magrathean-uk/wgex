@@ -117,6 +117,47 @@ private struct DaemonClientTests {
         await client.disconnect()
     }
 
+    /// A service below the build floor refuses everything and ends within a minute; the installed one answers after it, so the
+    /// open window must not stop at the refusal.
+    @Test
+    func `reconnect goes on past a service that refuses itself as a downgrade`() async throws {
+        let clock = AdvancingClock()
+        let (_, _, transport, client) = clientFixture(clock: clock.clock)
+        _ = try await client.connect()
+        var connections = await client.connectionStates().makeAsyncIterator()
+        #expect(await connections.next() == .connected(daemonBuild: 10))
+        await transport.queue([.error(.downgradeDetected), .error(.downgradeDetected)], for: .hello)
+        await transport.interrupt()
+        #expect(await connections.next() == .disconnected(lastError: .unavailable))
+        for _ in 0 ..< 2 {
+            #expect(await connections.next() == .connecting)
+            #expect(await connections.next() == .disconnected(lastError: .downgradeDetected))
+        }
+        #expect(await connections.next() == .connecting)
+        #expect(await connections.next() == .connected(daemonBuild: 10))
+        await client.disconnect()
+    }
+
+    /// After a daemon restart on an unchanged network only the running app can say which Wi-Fi this is, so an armed rule that
+    /// lists networks keeps the hidden app reconnecting, with ever longer waits; showing the window starts the short ones.
+    @Test
+    func `a hidden app reconnects while the armed rule needs the Wi-Fi name, at most once a minute`() async throws {
+        let clock = AdvancingClock()
+        let (service, _, transport, client) = clientFixture(clock: clock.clock)
+        var status = TunnelStatus.idle
+        status.onDemand = OnDemandStatus(armedProfileID: service.id, network: .wifi, ssid: .known)
+        await service.setStatus(status)
+        _ = try await client.connect()
+        await client.setSurfaceVisible(false)
+        var connections = await client.connectionStates().makeAsyncIterator()
+        #expect(await connections.next() == .connected(daemonBuild: 10))
+        await transport.failConnections(8)
+        await transport.interrupt()
+        while await connections.next() != .connected(daemonBuild: 10) {}
+        #expect(clock.delays == [1, 2, 4, 8, 16, 32, 60, 60, 60].map { .seconds($0) })
+        await client.disconnect()
+    }
+
     /// After a daemon restart the daemon can fetch secrets only over the app's live connection, so the app must be back
     /// within seconds, not after a 30 s backoff (about a minute of `secretsUnavailable` seen on a real VM).
     @Test

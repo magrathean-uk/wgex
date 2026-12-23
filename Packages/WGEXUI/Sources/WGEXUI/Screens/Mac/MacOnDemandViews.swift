@@ -4,7 +4,7 @@
     import SwiftUI
     import WGEXCore
 
-    /// The tunnel page's Connect on demand sheet: the only place that arms and disarms (ADR-030 rule 1 as the menu does),
+    /// The tunnel page's Connect on demand sheet: it arms and disarms, as the Tunnel menu's command does (ADR-030 rule 1),
     /// the daemon's state for this tunnel in words, the rule summary, and Edit… for the rules, which live in the editor.
     package struct MacOnDemandSheet: View {
         @Bindable private var model: MacShellModel

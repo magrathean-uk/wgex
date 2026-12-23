@@ -147,7 +147,12 @@
             #expect(view.contains("Button(MigrationCopy.back) { model.goBackFromTurnOff() }"))
             #expect(view.contains("Button(MigrationCopy.continueAnyway) { model.askToContinueAnyway() }"))
             #expect(view.contains("confirmingContinueAnyway"))
-            for id in ["stopMigration", "finishLater", "turnOffBack", "continueAnyway"] {
+            #expect(view.components(separatedBy: "\n            openWireGuardButton").count - 1 == 1, "on the turn-off step")
+            #expect(
+                view.contains("note(MigrationCopy.bringExportHint)\n                openWireGuardButton"),
+                "and where the export is asked for",
+            )
+            for id in ["stopMigration", "finishLater", "turnOffBack", "continueAnyway", "openWireGuard"] {
                 #expect(WGEXAccessibility.catalogue.contains { $0.id == "wgex.onboarding.\(id)" }, Comment(rawValue: id))
             }
             let onboarding = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView.swift")

@@ -85,6 +85,26 @@ package actor DispatcherService: DaemonService {
     }
 }
 
+/// The daemon side of one exported connection: records what was handed over and answers `ok`.
+package actor ReceivingDaemon: XPCDaemonTransport {
+    package private(set) var accepted = 0
+    package private(set) var secrets: [Data?] = []
+
+    package init() {}
+
+    package func accept(peer _: VerifiedPeerIdentity, callbacks _: XPCClientCallbacks) throws -> UUID {
+        accepted += 1
+        return UUID()
+    }
+
+    package func receive(connectionID _: UUID, envelope _: Data, secrets: Data?) -> Data {
+        self.secrets.append(secrets)
+        return (try? WireCodec.encode(Reply.ok)) ?? Data()
+    }
+
+    package func disconnect(connectionID _: UUID) {}
+}
+
 package func testPeer(uid: uid_t = 501, pid: pid_t = 7, accepted: Bool = true) -> VerifiedPeerIdentity {
     VerifiedPeerIdentity(uid: uid, pid: pid, auditSessionID: 10, codeSigningVerdict: accepted ? .requirementSatisfied : .rejected)
 }

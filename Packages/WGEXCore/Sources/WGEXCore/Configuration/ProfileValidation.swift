@@ -128,9 +128,13 @@ private struct ProfileValidator {
         {
             diagnostics.append(note)
         }
-        // Owner decision 6a: no question. A full IPv4-only tunnel blocks IPv6 outside it unless the person allows it.
-        if profile.isIPv4OnlyFullTunnel, !hasIPv6Address, profile.protection.ipv6Policy != .allowOutside {
-            issue(.ipv6BlockedIPv4Only, .warning, message: UserStrings.ipv6BlockedIPv4Only)
+        // Owner decision 6a: no question. A full IPv4-only tunnel blocks IPv6 outside it unless the person allows it, and the
+        // block says so whatever decided it: a stored block also holds on a split tunnel, such as one narrowed after import.
+        if profile.routesIPv6DefaultIntoTunnel {
+            issue(
+                .ipv6BlockedIPv4Only, .warning,
+                message: profile.isIPv4OnlyFullTunnel ? UserStrings.ipv6BlockedIPv4Only : UserStrings.ipv6BlockedByPolicy,
+            )
         }
         if publicKeysInUse.contains(profile.interface.publicKey) {
             issue(.keyInUseElsewhere, .warning)

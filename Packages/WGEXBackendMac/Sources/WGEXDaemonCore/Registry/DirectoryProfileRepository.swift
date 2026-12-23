@@ -49,24 +49,45 @@ public struct DirectoryProfileRepository: ProfileRepository {
 
     /// Reads only root-protected identity metadata when a legacy profile cannot be decoded and has no repair copy.
     public func legacyRemovalOwner(_ id: UUID, after _: any Error) throws -> UInt32? {
-        guard let bytes = try directory.read(id.uuidString + ".json") else { return nil }
-        let identity = try JSONDecoder().decode(LegacyRemovalIdentity.self, from: bytes)
-        guard identity.registration.profile.id == id else { throw DaemonFailure.stateInvalidDocument }
-        return identity.ownerUID
+        try identity(id, suffix: ".json")?.ownerUID
     }
 
     public func otherRecords(excluding id: UUID) throws -> [RegisteredProfile] {
-        try directory.filenames().compactMap { name in
-            guard name.hasSuffix(".json"), let candidate = UUID(uuidString: String(name.dropLast(5))), candidate != id else { return nil }
-            return try load(candidate)
-        }
+        try registeredIDs().filter { $0 != id }.compactMap { try? recordForRepair($0) }
     }
 
     public func all() throws -> [RegisteredProfile] {
-        try directory.filenames().compactMap { name in
-            guard name.hasSuffix(".json"), let id = UUID(uuidString: String(name.dropLast(5))) else { return nil }
-            return try load(id)
+        try registeredIDs().compactMap { try? recordForRepair($0) }
+    }
+
+    public func damagedRegistrations() throws -> [DamagedRegistration] {
+        try registeredIDs().filter { id in
+            do { _ = try load(id); return false } catch { return true }
+        }.map { id in
+            if let copy = try? repairRecord(id) {
+                return DamagedRegistration(
+                    profileID: id, ownerUID: copy.ownerUID, startsBeforeLogin: copy.startBeforeLoginOverride == true, hasRepairCopy: true,
+                )
+            }
+            // A document of a later build may not decode here and still say whose it is and whether it starts before login.
+            let left = [".json", ".repair"].compactMap { try? identity(id, suffix: $0) }.first
+            return DamagedRegistration(
+                profileID: id, ownerUID: left?.ownerUID, startsBeforeLogin: left?.startBeforeLoginOverride == true, hasRepairCopy: false,
+            )
         }
+    }
+
+    private func registeredIDs() throws -> [UUID] {
+        try directory.filenames().compactMap { name in
+            name.hasSuffix(".json") ? UUID(uuidString: String(name.dropLast(5))) : nil
+        }
+    }
+
+    private func identity(_ id: UUID, suffix: String) throws -> LegacyRemovalIdentity? {
+        guard let bytes = try directory.read(id.uuidString + suffix) else { return nil }
+        let identity = try JSONDecoder().decode(LegacyRemovalIdentity.self, from: bytes)
+        guard identity.registration.profile.id == id else { throw DaemonFailure.stateInvalidDocument }
+        return identity
     }
 }
 
@@ -85,9 +106,9 @@ public extension DirectoryProfileRepository {
     }
 
     func pendingPurges() throws -> [RegisteredProfile] {
-        try directory.filenames().filter { $0.hasSuffix(".purge") }.map { name in
-            guard let bytes = try directory.read(name) else { throw DaemonFailure.stateInvalidDocument }
-            return try JSONDecoder().decode(RegisteredProfile.self, from: bytes)
+        try directory.filenames().filter { $0.hasSuffix(".purge") }.compactMap { name in
+            guard let bytes = try? directory.read(name) else { return nil }
+            return try? JSONDecoder().decode(RegisteredProfile.self, from: bytes)
         }
     }
 
@@ -109,6 +130,7 @@ private struct LegacyRemovalIdentity: Decodable {
     struct Registration: Decodable { let profile: LegacyRemovalProfileIdentity }
 
     let ownerUID: UInt32
+    let startBeforeLoginOverride: Bool?
     let registration: Registration
 }
 

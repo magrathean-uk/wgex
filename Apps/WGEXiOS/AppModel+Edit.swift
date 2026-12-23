@@ -19,14 +19,17 @@ internal extension AppModel {
     func openEditor(_ profile: TunnelProfile) async {
         do {
             let packed = try await secretComposition.load(profile)
-            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: featureFlags)
+            editor = try ProfileEditorModel(
+                profile: profile, secrets: packed,
+                publicKeysInUse: Set(profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
+            )
         } catch SecretStoreError.notFound where usesFakeBackend {
-            operationMessage = "Profile keys are unavailable. Import the profile again."
-        } catch { operationMessage = "Profile keys are unavailable." }
+            report("The keys of this tunnel are unavailable. Import the tunnel again.", about: profile.id)
+        } catch { report("The keys of this tunnel are unavailable.", about: profile.id) }
     }
 
     func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
-        let saved = try ProfileEditorModel(profile: profile, secrets: secrets, featureFlags: featureFlags)
+        let saved = try ProfileEditorModel(profile: profile, secrets: secrets)
         guard !isBusy else {
             throw EditorSaveRejected(message: IOSEditFeedback.busy)
         }
@@ -72,10 +75,10 @@ internal extension AppModel {
         do {
             let previous = try await storedProfile(profile.id)
             let stored = try await persist(profile, model: saved)
+            markOlderSession(stored.id)
             // A new policy arms or disarms the manager. Existing policies only retry pending activation, so an ordinary
             // save never re-arms a tunnel the user turned off.
-            // Always-on lockdown compiles into the on-demand rules, so changing it changes them too.
-            let policyEdited = previous.map { Self.onDemandRulesChanged(from: $0, to: stored) }
+            let policyEdited = previous.map { Self.changesArming(from: $0, to: stored) }
                 ?? (IOSOnDemandForm(policy: stored.onDemand).isEnabled || stored.protection.alwaysOnLockdown)
             await adoptSaved(stored, replacing: profile.id)
             let abandoned = token.map { abandonedEdits.contains($0) } ?? false
@@ -85,28 +88,42 @@ internal extension AppModel {
                 editor = nil
             }
             let needsActivation = policyEdited || pendingOnDemandActivation.contains(stored.id)
-            let followed = needsActivation ? await settleOnDemandEdit(stored.id) : true
+            let onDemandMessage = needsActivation ? await settleOnDemandEdit(stored.id) : nil
             if let token {
                 if abandonedEdits.contains(token) {
-                    operationMessage = IOSEditFeedback.savedAfterWaiting(stored.name)
+                    report(IOSEditFeedback.savedAfterWaiting(stored.name), about: stored.id)
                 } else {
                     finishApply(token, message: nil)
                 }
             }
-            if !followed {
-                operationMessage = Self.onDemandFailedMessage
+            if let onDemandMessage {
+                report(onDemandMessage, about: stored.id)
             }
             return .saved
         } catch {
-            return failedEdit(error, token: token, listedName: listedName)
+            return failedEdit(error, of: profile.id, token: token, listedName: listedName)
         }
     }
 
-    /// True when the saved on-demand options, or the rules compiled from them and from always-on lockdown, differ.
-    static func onDemandRulesChanged(from old: TunnelProfile, to new: TunnelProfile) -> Bool {
-        old.onDemand != new.onDemand
-            || ProtocolConfigurationBuilder.build(old, platform: .iOS).onDemandRules
-            != ProtocolConfigurationBuilder.build(new, platform: .iOS).onDemandRules
+    /// True when a save must arm or disarm the manager: the on-demand options differ, or always-on lockdown, which compiles into
+    /// the on-demand rules, was turned on. Turning lockdown off only disarms, when no rule is left; with rules left the manager
+    /// stays as it is, so a tunnel the person switched off is not armed by it.
+    static func changesArming(from old: TunnelProfile, to new: TunnelProfile) -> Bool {
+        if old.onDemand != new.onDemand {
+            return true
+        }
+        let before = ProtocolConfigurationBuilder.build(old, platform: .iOS).onDemandRules
+        let after = ProtocolConfigurationBuilder.build(new, platform: .iOS).onDemandRules
+        let lockdownEnded = old.protection.alwaysOnLockdown && !new.protection.alwaysOnLockdown
+        return before != after && (!lockdownEnded || after.isEmpty)
+    }
+
+    /// Marks the tunnel as waiting for a restart when the save just made found it coming up or going down: its session read the
+    /// earlier protection flags, and the system's configuration already holds the new ones, so nothing later would notice.
+    private func markOlderSession(_ id: UUID) {
+        guard applied.takeOlderSession(id) else { return }
+        applied.pending.insert(id)
+        persistPending()
     }
 
     /// Puts the saved profile in the list (the first save of a new profile adds it) and follows its protection.
@@ -125,7 +142,7 @@ internal extension AppModel {
     }
 
     /// The outcome of an edit that threw, reported on the apply it was waiting on or on the page.
-    private func failedEdit(_ error: any Error, token: Int?, listedName: String) -> EditOutcome {
+    private func failedEdit(_ error: any Error, of id: UUID, token: Int?, listedName: String) -> EditOutcome {
         // The journalled repository rolls back on every error it throws, cancellation included, so none of them leaves an
         // edit saved: the outcome is "not saved", named by the list.
         let rolledBack = profileRepository != nil
@@ -136,10 +153,10 @@ internal extension AppModel {
             finishApply(token, message: message)
             if abandoned, case .notSaved = outcome {
                 // The wait already reported "not confirmed"; the late result now says what became of the edit.
-                operationMessage = message
+                report(message, about: id)
             }
         } else {
-            operationMessage = message
+            report(message, about: id)
         }
         return outcome
     }
@@ -168,11 +185,11 @@ internal extension AppModel {
     /// which `restartTunnel` does on request; the page says so for as long as that is true.
     func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
         guard !isBusy else {
-            operationMessage = IOSEditFeedback.busy
+            report(IOSEditFeedback.busy, about: id)
             return false
         }
         guard profilesUnavailable == nil, let listed = profiles.first(where: { $0.id == id }) else {
-            operationMessage = "Protection settings could not be saved."
+            report("Protection settings could not be saved.", about: id)
             return false
         }
         isBusy = true
@@ -191,7 +208,9 @@ internal extension AppModel {
                 throw TunnelError.invalidConfiguration(.invalidProfile)
             }
             let (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running)
-            notePending(id, changed: stored.protection != previous.protection, sessionPredates: running || predates)
+            // An install says it too, for a tunnel that the system had coming up while this app did not know of it yet.
+            let older = running || predates || applied.takeOlderSession(id)
+            notePending(id, changed: stored.protection != previous.protection, sessionPredates: older)
             // The mark goes to the shell file in this step, not with a later preference save.
             if !persistPending() {
                 message = "Settings could not be saved."
@@ -202,16 +221,16 @@ internal extension AppModel {
             if selectedProfileID == id {
                 protection = stored.protection
             }
-            rulesChanged = Self.onDemandRulesChanged(from: previous, to: stored)
+            rulesChanged = Self.changesArming(from: previous, to: stored)
         } catch {
-            operationMessage = "Protection settings for “\(listed.name)” could not be saved."
+            report("Protection settings for “\(listed.name)” could not be saved.", about: id)
             return false
         }
         // Always-on lockdown compiles into the on-demand rules: a change to them arms or disarms the manager.
-        if rulesChanged, await !settleOnDemandEdit(id) {
-            message = Self.onDemandFailedMessage
+        if rulesChanged, let onDemandMessage = await settleOnDemandEdit(id) {
+            message = onDemandMessage
         }
-        operationMessage = message
+        report(message, about: id)
         return true
     }
 

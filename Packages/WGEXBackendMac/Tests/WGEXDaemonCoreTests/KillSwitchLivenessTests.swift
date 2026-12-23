@@ -130,7 +130,8 @@ private struct KillSwitchLivenessTests {
         await h.ports.setInterfaceName("utun7")
         let controller = try activeController(h, system: system)
         try await h.install()
-        _ = try await controller.start(profileID: h.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        let epoch = try await controller.start(profileID: h.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        await h.handshake(epoch, on: controller)
         await system.setFault(.noCanary)
         await #expect(throws: (any Error).self) { try await controller.networkChanged(trigger: .buildChanged) }
         let updates = await controller.statusUpdates()

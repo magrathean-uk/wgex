@@ -16,7 +16,6 @@ internal final class TVAppModel {
     internal private(set) var profiles: [TunnelProfile] = []
     internal var selectedID: UUID?
     internal var settings = TVSettings()
-    internal var flags: FeatureFlags = .defaults
     internal private(set) var status = TunnelStatus.idle
     internal private(set) var sampledAt: Date?
     internal private(set) var message: String?
@@ -27,6 +26,8 @@ internal final class TVAppModel {
     internal let store: ProfileStore
     internal let secrets: any SecretStore
     internal let usesTemporaryStore: Bool
+    /// What this build can do; the screens word and offer their actions by it.
+    internal let capability: TVCapability
     #if DEBUG || WGEX_LAB_BUILD
         internal let service = FakeServiceController()
     #endif
@@ -48,22 +49,35 @@ internal final class TVAppModel {
         #endif
     }
 
-    internal init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+    internal static var buildCapability: TVCapability {
+        #if DEBUG || WGEX_LAB_BUILD
+            .simulated
+        #else
+            .unavailable
+        #endif
+    }
+
+    internal init(
+        arguments: [String] = ProcessInfo.processInfo.arguments, capability: TVCapability = TVAppModel.buildCapability,
+    ) {
+        self.capability = capability
         #if DEBUG || WGEX_LAB_BUILD
             usesTemporaryStore = Self.simulator || arguments.contains("-WGEXFakeBackend")
-            let fake = FakeTunnelBackend(capabilities: [.allowLAN])
-            fake.scriptStart([
-                .init(phase: .preparing(Generation(rawValue: 1)), protection: .unsupported),
-                .init(phase: .configuring(Generation(rawValue: 1)), protection: .unsupported),
-                .init(phase: .active(Generation(rawValue: 1)), protection: .unsupported),
-            ])
-            fake.scriptStop([.init(phase: .idle, protection: .unprotected)])
-            backend = fake
+            if capability.canUseTunnels {
+                let fake = FakeTunnelBackend(capabilities: [.allowLAN])
+                fake.scriptStart([
+                    .init(phase: .preparing(Generation(rawValue: 1)), protection: .unsupported),
+                    .init(phase: .configuring(Generation(rawValue: 1)), protection: .unsupported),
+                    .init(phase: .active(Generation(rawValue: 1)), protection: .unsupported),
+                ])
+                fake.scriptStop([.init(phase: .idle, protection: .unprotected)])
+                backend = fake
+            } else {
+                backend = TVUnwiredTunnelBackend()
+            }
         #else
             usesTemporaryStore = false
             backend = TVUnwiredTunnelBackend()
-            status = TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: [])
-            message = "Backend not wired. Protection is unknown."
         #endif
         let group = usesTemporaryStore ? nil : FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: BuildIdentifiers.current.appGroup)
@@ -76,6 +90,9 @@ internal final class TVAppModel {
         #else
             secrets = KeychainSecretStore()
         #endif
+        if !capability.canUseTunnels {
+            status = TVUnwiredTunnelBackend.status
+        }
     }
 
     internal var selected: TunnelProfile? {
@@ -90,7 +107,6 @@ internal final class TVAppModel {
             profiles = try await store.list()
             let saved = try await store.loadSettings()
             selectedID = profiles.first { $0.id == saved.app.selectedProfileID }?.id ?? profiles.first?.id
-            flags = saved.app.featureFlags
             let url = container.appendingPathComponent("tv-shell.json")
             if FileManager.default.fileExists(atPath: url.path) {
                 settings = try JSONDecoder().decode(TVSettings.self, from: Data(contentsOf: url))
@@ -98,15 +114,13 @@ internal final class TVAppModel {
             if let selected {
                 adoptPolicy(selected)
             }
-            for profile in profiles {
-                try await backend.install(profile)
+            if capability.canUseTunnels {
+                for profile in profiles {
+                    try await backend.install(profile)
+                }
             }
         } catch {
-            #if DEBUG || WGEX_LAB_BUILD
-                message = "Stored profiles could not be loaded. No VPN configuration has been installed."
-            #else
-                message = "Backend not wired. Protection is unknown."
-            #endif
+            message = "Stored profiles could not be loaded. No VPN configuration has been installed."
         }
         for await update in backend.statusUpdates() {
             if Task.isCancelled {
@@ -122,13 +136,13 @@ internal extension TVAppModel {
         guard storageAvailable, !busy else { return }
         busy = true; defer { busy = false }
         do {
-            if let selected {
+            if capability.canUseTunnels, let selected {
                 let updated = settings.applying(to: selected)
                 try await backend.install(updated)
                 try await store.save(updated)
                 profiles = profiles.map { $0.id == updated.id ? updated : $0 }
             }
-            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID, featureFlags: flags)))
+            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID)))
             try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
             try JSONEncoder().encode(settings).write(to: container.appendingPathComponent("tv-shell.json"), options: .atomic)
         } catch { message = "Settings could not be saved. Try again." }
@@ -140,15 +154,33 @@ internal extension TVAppModel {
         }
     }
 
-    func connect(_ profile: TunnelProfile? = nil) async {
-        guard !busy, let target = profile ?? selected else { return }
+    /// Does what the pressed button said. Connecting and disconnecting are separate requests, so a late press of Connect
+    /// never stops a tunnel that has come up meanwhile.
+    func perform(_ action: ProtectionAction, on profile: TunnelProfile? = nil) async {
+        switch action {
+        case .checkAgain: await refreshStatus()
+        case .connect, .reconnect: await connect(profile)
+        case .disconnect, .cancel, .endCaptiveWindow: await disconnect()
+        }
+    }
+
+    func disconnect() async {
+        guard capability.canUseTunnels, !busy, let selectedID else { return }
         busy = true; defer { busy = false }
         do {
-            if TVConnectionState.isRunning(status.phase), let selectedID {
+            try await backend.stop(selectedID)
+            message = nil
+        } catch { message = "The tunnel could not be disconnected. Try again." }
+    }
+
+    func connect(_ profile: TunnelProfile? = nil) async {
+        guard capability.canUseTunnels, !busy, let target = profile ?? selected else { return }
+        let running = TVConnectionState.isRunning(status.phase)
+        guard !running || target.id != selectedID else { return }
+        busy = true; defer { busy = false }
+        do {
+            if running, let selectedID {
                 try await backend.stop(selectedID)
-                if target.id == selectedID {
-                    return
-                }
             }
             if target.id != selectedID {
                 adoptPolicy(target)
@@ -158,7 +190,7 @@ internal extension TVAppModel {
             try await backend.install(updated)
             try await store.save(updated)
             profiles = profiles.map { $0.id == updated.id ? updated : $0 }
-            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID, featureFlags: flags)))
+            try await store.saveSettings(SettingsDocument(app: AppSettings(selectedProfileID: selectedID)))
             try await backend.start(target.id, transport: nil)
             message = nil
         } catch { message = "The connection request failed. Protection cannot be assumed." }
@@ -170,7 +202,6 @@ internal extension TVAppModel {
         pendingSave = try ProfileEditorModel(
             profile: applyDefaults ? settings.applying(to: profile) : profile,
             secrets: keys,
-            featureFlags: flags,
         )
         pendingConnect = connect
     }
@@ -197,17 +228,32 @@ internal extension TVAppModel {
     }
 
     func acceptPairing(_ parsed: consuming ParsedConfiguration) async throws {
-        guard !busy, storageAvailable else { throw TunnelError.cancelled }
-        var profile = settings.applying(to: parsed.profile.droppingSenderProtection())
-        if let existing = profiles.first(where: { $0.interface.publicKey == profile.interface.publicKey }) {
-            profile = profile.importedCopy(id: existing.id, macOptions: profile.macOptions)
+        guard capability.canUseTunnels, !busy, storageAvailable else { throw TunnelError.cancelled }
+        let profile = pairedProfile(parsed.profile.droppingSenderProtection())
+        let prepared = try ProfileEditorModel(profile: profile, secrets: parsed.secrets)
+        busy = true
+        do { try await persist(profile, editor: prepared) } catch { busy = false; throw error }
+        if !TVConnectionState.isRunning(status.phase) || selectedID == profile.id {
+            selectedID = profile.id; adoptPolicy(profile)
         }
-        let prepared = try ProfileEditorModel(profile: profile, secrets: parsed.secrets, featureFlags: flags)
-        busy = true; defer { busy = false }
-        try await persist(profile, editor: prepared)
-        if !TVConnectionState.isRunning(status.phase) {
-            selectedID = profile.id
+        busy = false
+        await saveSettings()
+    }
+
+    /// A profile received for a tunnel that is already here brings new keys, addresses and servers; the tunnel keeps its
+    /// identifier, name, always-on, Allow LAN and DNS policy. A new tunnel starts with the current settings and a free name.
+    private func pairedProfile(_ incoming: TunnelProfile) -> TunnelProfile {
+        guard let existing = profiles.first(where: { $0.interface.publicKey == incoming.interface.publicKey }) else {
+            var added = settings.applying(to: incoming)
+            added.name = ImportRules.uniqueName(incoming.name, among: profiles)
+            return added
         }
+        var replacement = incoming.importedCopy(id: existing.id, macOptions: incoming.macOptions)
+        replacement.name = existing.name
+        replacement.onDemand = existing.onDemand
+        replacement.protection.tv = existing.protection.tv
+        replacement.protection.dnsPolicy = existing.protection.dnsPolicy
+        return replacement
     }
 
     private func adoptPolicy(_ profile: TunnelProfile) {
@@ -238,7 +284,7 @@ internal extension TVAppModel {
         guard !busy else { return }
         do {
             let packed = try await secretComposition.load(profile)
-            editor = try ProfileEditorModel(profile: profile, secrets: packed, featureFlags: flags)
+            editor = try ProfileEditorModel(profile: profile, secrets: packed)
         } catch { message = "Profile keys are unavailable. Import the configuration again." }
     }
 
@@ -254,6 +300,10 @@ internal extension TVAppModel {
             profiles.removeAll { $0.id == profile.id }
             if selectedID == profile.id {
                 selectedID = profiles.first?.id
+                // The settings mirror the selected tunnel; without this the next save writes the deleted one's into it.
+                if let selected {
+                    adoptPolicy(selected)
+                }
             }
             message = nil
         } catch { message = "The profile could not be deleted. Try again." }
@@ -263,6 +313,7 @@ internal extension TVAppModel {
 
 /// M2-01 owns NetworkExtension composition. This placeholder never reports protection.
 private struct TVUnwiredTunnelBackend: TunnelBackend {
+    static let status = TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: [])
     let capabilities: BackendCapabilities = []
     func install(_ profile: TunnelProfile) async throws(TunnelError) {
         throw .backendUnavailable
@@ -286,7 +337,7 @@ private struct TVUnwiredTunnelBackend: TunnelBackend {
 
     func statusUpdates() -> AsyncStream<TunnelStatus> {
         AsyncStream { continuation in
-            continuation.yield(TunnelStatus(phase: .idle, protection: .unknown, transport: nil, health: .idle, recentEvents: []))
+            continuation.yield(Self.status)
             continuation.finish()
         }
     }

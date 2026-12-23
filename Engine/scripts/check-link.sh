@@ -1,11 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # Inspect built Mach-O files only. Never launches any product.
+# Usage: check-link.sh [Debug|Release]                                        engine placement in the ordinary build output
+#        check-link.sh --release [mac|all] [ordinary|own-mac] [PRODUCTS]      Release content; PRODUCTS (absolute) holds Release/WGEX.app
 set -euo pipefail
 # shellcheck source=Engine/scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 products="$(build_root)/derived-data/Build/Products"
+# The Mac-run script still writes derived data under WGEX_BUILD_ROOT/<checkout name>.
+if [[ ! -f "$products/Debug/WGEXDaemon" && ! -f "$products/Release/WGEXDaemon" && -n "${WGEX_BUILD_ROOT:-}" ]]; then
+  legacy="$WGEX_BUILD_ROOT/$(basename "$ROOT")/derived-data/Build/Products"
+  if [[ -f "$legacy/Debug/WGEXDaemon" || -f "$legacy/Release/WGEXDaemon" ]]; then
+    products="$legacy"
+  fi
+fi
 # Release checks inspect the Mac gate or every platform when requested.
 if [[ "${1:-}" == --release ]]; then
   release_platform="${2:-all}"
@@ -13,7 +22,9 @@ if [[ "${1:-}" == --release ]]; then
   [[ "$release_platform" == mac || "$release_platform" == all ]] || die "release platform must be mac or all"
   [[ "$release_mode" == ordinary || "$release_mode" == own-mac ]] || die "release mode must be ordinary or own-mac"
   [[ "$release_mode" != own-mac || "$release_platform" == mac ]] || die "own-Mac release mode requires mac"
-  (($# <= 3)) || die "unexpected release-link arguments"
+  (($# <= 4)) || die "unexpected release-link arguments"
+  products="${4:-$products}"
+  [[ "$products" == /* ]] || die "the products folder must be an absolute path"
   # The marker is the own-Mac leaf common name: WGEX_OWN_MAC_LEAF, else the value in the git-ignored
   # Config/Local.xcconfig. Without either (an ordinary check on a clean checkout), any Apple Development
   # leaf-shaped string counts as the marker; own-Mac mode needs the exact value.
@@ -24,7 +35,7 @@ if [[ "${1:-}" == --release ]]; then
   [[ "$release_mode" != own-mac || -n "$own_mac_leaf" ]] || die "own-Mac release mode needs WGEX_OWN_MAC_LEAF in Config/Local.xcconfig"
   work="$(mktemp -d "${TMPDIR:?}/wgex-release-link.XXXXXX")"
   trap 'rm -rf "$work"' EXIT
-  forbidden='labEscapeHatch|LabDiagnostics|LabFileSecretStore|FakeTunnelBackend|FakeServiceController|WGEXTesting|WGEXDaemonCoreTesting|InMemoryXPCTransport|InMemoryDaemonKeyProvider|TemporarySecureInstallSystem|PFFileTokenJournal|LabHooks|LabPowerInjector|LabAdminGrant|addingLabFixtureAdmin|WGEX-LAB-ADMIN-FIXTURE|labAdminFixtureGranted|wgex-lab-admin-grant|admin authorisation: lab fixture|FakeDNSSession|FakeRouteKernel|FakeEngineResolver|FakeKillSwitchMonitor|FakePowerMonitor|FakeLoginSessionMonitor|FakeRouteMonitor|FakeUnderlayMonitor|wgex_test_|CWGEXEngineTest|com\.magrathean\.WGEXApp\.lab'
+  forbidden='labEscapeHatch|LabDiagnostics|LabFileSecretStore|FakeTunnelBackend|FakeServiceController|WGEXTesting|WGEXDaemonCoreTesting|InMemoryXPCTransport|InMemoryDaemonKeyProvider|TemporarySecureInstallSystem|LabHooks|LabPowerInjector|LabAdminGrant|addingLabFixtureAdmin|WGEX-LAB-ADMIN-FIXTURE|labAdminFixtureGranted|wgex-lab-admin-grant|admin authorisation: lab fixture|FakeDNSSession|FakeRouteKernel|FakeEngineResolver|FakeKillSwitchMonitor|FakePowerMonitor|FakeLoginSessionMonitor|FakeRouteMonitor|FakeUnderlayMonitor|wgex_test_|CWGEXEngineTest|com\.magrathean\.WGEXApp\.lab'
   for binary in \
     "$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon" \
     "$products/Release/WGEX.app/Contents/MacOS/WGEX" \

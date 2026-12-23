@@ -24,6 +24,7 @@ Engine/build/
 Config/Local.xcconfig
 Config/Generated/
 Config/host-uuid.local
+/Tools/lint/private-prose-terms.local.txt
 
 # Python bytecode
 __pycache__/
@@ -32,11 +33,7 @@ __pycache__/
 # Local development records, design assets and test output
 /.plan/
 /Tests/Reports/
-/Design/*
-!/Design/.gitkeep
-!/Design/mac-v2/
-/Design/mac-v2/uploads/
-/Design/mac-v2/screenshots/
+/Design/
 /fuzz/
 /.clean-development.json
 /CLAUDE.md
@@ -46,10 +43,21 @@ __pycache__/
 /.env.local
 *.log
 
+# Release products, test results and packet captures
+*.dmg
+*.ipa
+*.xcarchive/
+*.xcresult/
+*.profraw
+*.pcap
+*.pcapng
+/Tools/testpeer/testpeer
+
 # Local signing and tunnel configuration
 *.mobileprovision
 *.provisionprofile
 *.p12
+*.p8
 *.pfx
 *.key
 *.pem

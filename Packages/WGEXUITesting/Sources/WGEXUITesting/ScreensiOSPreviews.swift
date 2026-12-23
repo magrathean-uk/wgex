@@ -15,10 +15,7 @@
         public var profiles: [TunnelProfile]
         public var selectedProfileID: UUID?
         public var status: TunnelStatus
-        public var featureFlags: FeatureFlags = .defaults
         public var protection = ProtectionPolicy(ipv6Policy: .tunnel)
-        public var automaticFailover = true
-        public var notifications = true
         public var onboardingComplete: Bool
         public var backendMessage = ""
         public var operationMessage: String?

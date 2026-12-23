@@ -15,12 +15,26 @@ public nonisolated extension MacStrings {
     /// Next step text while the first registration or a check is still in progress.
     static let nextStepRegistering = "Setting up the background service…"
     /// Next step text when nothing is needed.
-    static let nextStepReady = "The background service is allowed and running."
+    static let nextStepReady = "The background service is allowed and running. Register Again restarts it, and an active tunnel disconnects for a moment."
 
     /// Destructive uninstall button when tunnels and settings are also removed.
     static let uninstallAndRemoveTunnelsEllipsis = "Uninstall and Remove Tunnels…"
     /// Destructive retry button when tunnels and settings are also removed.
     static let tryAgainAndRemoveTunnels = "Try Again and Remove Tunnels"
+    /// Uninstall button once the background service turned out not to run: the rest can still be removed.
+    static let uninstallRemoveRest = "Remove the Rest"
+    /// The same button when tunnels and settings are also removed.
+    static let uninstallRemoveRestAndTunnels = "Remove the Rest and Tunnels"
+    /// Shown with that button: what cannot be done without the service, and what still can.
+    static let uninstallServiceNotRunning = "The background service is not running, so WGEX cannot remove the firewall rules, DNS settings and copies of your tunnels that it may still hold. You can remove the rest: the service's registration, the login item and, if you choose it, your tunnels and settings."
+    /// Final screen after such an uninstall.
+    static let uninstallServiceUnchecked = "The background service was not running, so what it holds could not be checked. If this Mac has no internet, restart it. The service's own files stay in /Library/Application Support/WGEX."
+    /// The service still answers after macOS removed its registration.
+    static let uninstallServiceRemains = "The tunnel and kill switch are off, but the background service is still running. Restart the Mac, then open WGEX and try again."
+    /// The service took the uninstall request and its answer never came.
+    static let uninstallResultUnknown = "The background service did not answer in time, so WGEX cannot tell whether it finished. Try again: it carries on where it stopped."
+    /// A new launch found an uninstall that did not finish.
+    static let uninstallNotFinished = "The last uninstall did not finish. Try again to remove the rest."
     /// Destructive finish button when the earlier uninstall also removes tunnels.
     static let finishUninstallAndClearServiceData = "Finish Uninstall and Clear Service Data"
     /// Consequence line of a finish that clears the background service's data; the app's tunnels stay.
@@ -41,6 +55,8 @@ public nonisolated extension MacStrings {
         nextStepRegistrationNeeded, nextStepApprovalPending, nextStepStarting, nextStepUpdatePending, nextStepRegistering, nextStepReady,
         uninstallAndRemoveTunnelsEllipsis, tryAgainAndRemoveTunnels, finishUninstallAndClearServiceData, finishUninstallConsequenceClear,
         uninstallConsequenceKeep, uninstallConsequenceRemove, uninstallKeepChoice, uninstallAfterLabel,
+        uninstallRemoveRest, uninstallRemoveRestAndTunnels, uninstallServiceNotRunning, uninstallServiceUnchecked,
+        uninstallServiceRemains, uninstallResultUnknown, uninstallNotFinished,
         finishUninstallRemovesExplanation,
     ]
 }

@@ -60,8 +60,6 @@
         public static let markerPath = "/var/db/wgex-lab-host"
         /// Root-owned fixture the lab operator creates on purpose for one run.
         public static let fixturePath = "/var/db/wgex-lab-admin-grant"
-        /// The line the daemon log, the daemon diagnostics and the evidence header carry for a fixture-granted step.
-        public static let recordedLine = "admin authorisation: lab fixture"
 
         private static let externalFormLength = 32 // AuthorizationExternalForm, without a Security import
 

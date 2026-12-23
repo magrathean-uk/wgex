@@ -118,6 +118,12 @@ private struct ExclusionLineTests {
         #expect(lines.allSatisfy { $0.stateText == ExclusionStateCopy.appliesWhenConnected })
     }
 
+    @Test func `a running tunnel that has not reported claims nothing about an entry`() {
+        let lines = ExclusionLine.lines(["10.0.0.0/8"], report: nil, up: true)
+        #expect(lines.map(\.state) == [.notKnown])
+        #expect(lines.first?.stateText == ExclusionStateCopy.notKnown)
+    }
+
     @Test func `a running tunnel's report decides each entry and names the reason`() {
         let report = status {
             $0.forceAllIgnoredExclusions = ["10.0.0.0/8"]
@@ -135,10 +141,11 @@ private struct ExclusionLineTests {
     @Test func `the tunnel page carries the lines only as applied while it is up`() throws {
         var profile = TunnelProfile(name: "Home")
         profile.exclusions = try TunnelExclusions(entries: ["192.168.50.0/24"])
-        func page(up: Bool) -> IOSTunnelPagePresentation {
+        func page(up: Bool, reported: Bool = true) -> IOSTunnelPagePresentation {
             var running = TunnelStatus.idle
             running.phase = .active(Generation(rawValue: 1))
             running.protection = .protected
+            running.measuredAt = reported ? Date(timeIntervalSince1970: 0) : nil
             return IOSTunnelPagePresentation(
                 profile: profile, status: running, activeProfileID: up ? profile.id : nil, userInitiated: true,
                 statistics: nil, protection: ProtectionPolicy(ipv6Policy: .tunnel), device: .iPhone,
@@ -146,6 +153,7 @@ private struct ExclusionLineTests {
         }
         #expect(page(up: false).exclusionLines.map(\.state) == [.appliesWhenConnected])
         #expect(page(up: true).exclusionLines.map(\.state) == [.applied])
+        #expect(page(up: true, reported: false).exclusionLines.map(\.state) == [.notKnown])
     }
 }
 

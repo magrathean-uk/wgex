@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 // swiftformat:disable redundantInternal
+import Darwin
 import Foundation
 import Network
 import Synchronization
 import WGEXUI
 
-/// The first-connect self-test's real probes. The app's own traffic leaves through the tunnel while the tunnel is on, so no
-/// interface is chosen; nothing uses a system proxy. Nothing is logged: the host and answers never leave this type. Only
+/// The first-connect self-test's real probes. No interface is chosen: the runner asks only for addresses inside the tunnel's
+/// routes; nothing uses a system proxy. Nothing is logged: the host and answers never leave this type. Only
 /// captive.apple.com is contacted, the host the Mac test uses and the system already contacts for captive-portal detection.
 internal nonisolated struct SystemSelfTestProbes: IOSSelfTestProbing {
     internal func resolve(host: String, server: String, timeout: Duration) async -> IOSSelfTestProbeOutcome {
@@ -24,28 +25,35 @@ internal nonisolated struct SystemSelfTestProbes: IOSSelfTestProbing {
         return IOSSelfTestDNS.isReply([UInt8](bytes), to: query) ? .success : .noAnswer
     }
 
-    internal func head(host: String, timeout: Duration) async -> IOSSelfTestProbeOutcome {
-        guard let url = URL(string: "https://\(host)/") else { return .noAnswer }
+    internal func addresses(host: String, timeout: Duration) async -> [String] {
+        let (answers, continuation) = AsyncStream.makeStream(of: [String].self)
+        DispatchQueue.global().async {
+            continuation.yield(Self.ipv4Addresses(host))
+            continuation.finish()
+        }
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = seconds
-        configuration.timeoutIntervalForResource = seconds
-        configuration.waitsForConnectivity = false
-        // An empty dictionary means no proxy: a proxy could carry the request outside a broken tunnel.
-        configuration.connectionProxyDictionary = [:]
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        do {
-            // Any HTTP status passes; the certificate is validated for the host name by the system.
-            let (_, response) = try await session.data(for: request)
-            return response is HTTPURLResponse ? .success : .noAnswer
-        } catch let error as URLError where error.code == .timedOut {
-            return .timedOut
-        } catch { return .noAnswer }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { continuation.finish() }
+        // The first answer; none when the time runs out or the test is cancelled.
+        return await answers.first { _ in true } ?? []
+    }
+
+    /// Connects by address, so neither the address family nor the route is left to chance; the system validates the
+    /// certificate for the host name.
+    internal func head(host: String, address: String, timeout: Duration) async -> IOSSelfTestProbeOutcome {
+        guard let literal = IPv4Address(address) else { return .noAnswer }
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
+        let parameters = Self.parameters(NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
+        let connection = ProbeConnection(host: .ipv4(literal), port: 443, parameters: parameters)
+        defer { connection.cancel() }
+        guard await connection.ready(timeout: timeout) else { return connection.timedOut ? .timedOut : .noAnswer }
+        let request = "HEAD / HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n"
+        guard await connection.send(Data(request.utf8)) else { return .noAnswer }
+        guard let bytes = await connection.receive(maximum: 512, timeout: timeout) else {
+            return connection.timedOut ? .timedOut : .noAnswer
+        }
+        // Any HTTP status line is a pass.
+        return bytes.starts(with: Data("HTTP/".utf8)) ? .success : .noAnswer
     }
 
     internal func nudge(address: String) async {
@@ -59,6 +67,21 @@ internal nonisolated struct SystemSelfTestProbes: IOSSelfTestProbing {
     private static func parameters(_ shape: NWParameters) -> NWParameters {
         shape.preferNoProxies = true
         return shape
+    }
+
+    /// A blocking lookup through the system's resolver, IPv4 only.
+    private static func ipv4Addresses(_ host: String) -> [String] {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_STREAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
+        defer { freeaddrinfo(first) }
+        return sequence(first: first, next: { $0.pointee.ai_next }).compactMap { entry in
+            guard let socketAddress = entry.pointee.ai_addr else { return nil }
+            let address = socketAddress.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            return withUnsafeBytes(of: address) { IPv4Address(Data($0)) }?.debugDescription
+        }
     }
 
     private static func endpointHost(_ literal: String) -> NWEndpoint.Host? {

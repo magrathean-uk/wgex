@@ -17,6 +17,8 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Entries in order.
     public var entries: [Entry]
     private var nextID: Int
+    /// Host routes the DNS helper added itself, by entry.
+    private var helperIDs: Set<Int> = []
 
     /// Creates a model from texts.
     public init(_ texts: [String] = []) {
@@ -27,6 +29,14 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Creates a model from a comma-separated list.
     public init(text: String) {
         self.init(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+    }
+
+    /// The list after its text was edited as a whole. An entry the DNS helper added stays its own while its text is unchanged.
+    public func edited(as text: String) -> AllowedIPsModel {
+        var result = AllowedIPsModel(text: text)
+        let added = Set(entries.filter { helperIDs.contains($0.id) }.map(\.text))
+        result.helperIDs = Set(result.entries.filter { added.contains($0.text) }.map(\.id))
+        return result
     }
 
     /// Entry texts.
@@ -52,6 +62,11 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// At least one entry, and no invalid entry.
     public var isValid: Bool {
         !blocks.isEmpty && !validations.contains { $0.message != nil }
+    }
+
+    /// Whether an address shows its own message under its field, so that the form need not repeat it.
+    public var namesItsProblem: Bool {
+        validations.contains { $0.message != nil }
     }
 
     /// State of the "Exclude private networks" control for a peer (DEC-020).
@@ -95,14 +110,18 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// so the DNS host routes for `dnsServers` do not change it.
     ///
     /// `ipv6Blocked` is the profile's effective IPv6 policy (IPv6 outside the tunnel is blocked), which lets a full IPv4 list say
-    /// "All traffic"; `installsNoRoutes` is Table = off. Both come from the profile; the default is the claim-nothing-more reading.
-    public func summaryText(dnsServers: [String], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false) -> String {
+    /// "All traffic"; `installsNoRoutes` is Table = off; with `hasExclusions` the list never reads as carrying everything. All
+    /// three come from the profile; the default is the claim-nothing-more reading.
+    public func summaryText(
+        dnsServers: [String], ipv6Blocked: Bool = false, installsNoRoutes: Bool = false, hasExclusions: Bool = false,
+    ) -> String {
         if installsNoRoutes { return MacStrings.noRoutesInstalled }
         switch privateNetworkExclusion(dnsServers: dnsServers) {
         case .off where coversAllIPv6 || ipv6Blocked:
-            return MacStrings.allTraffic
+            return hasExclusions ? MacStrings.exceptExclusions(MacStrings.allTraffic) : MacStrings.allTraffic
         case .on:
-            return coversAllIPv6 ? MacStrings.allTrafficExceptPrivateNetworks : MacStrings.allIPv4TrafficExceptPrivate
+            let traffic = coversAllIPv6 ? MacStrings.allTrafficExceptPrivateNetworks : MacStrings.allIPv4TrafficExceptPrivate
+            return hasExclusions ? MacStrings.andExclusions(traffic) : traffic
         default:
             let networks = Set(blocks.map(\.network))
             return networks.count == 1 ? MacStrings.singleRange : MacStrings.ranges(String(networks.count))
@@ -169,12 +188,19 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// no stale route; only while on does it append the missing host route of every current server.
     /// Removal cannot change the state, which ignores those routes. With no control nothing changes.
     /// Surviving entries keep their identity.
-    public mutating func reconcileDNSHostRoutes(from old: [String], to new: [String]) {
+    ///
+    /// `settled` narrows the removal while a server is being typed: an entry goes only when it is the host route of one of those
+    /// servers or the helper added it. Nil takes every server of `old` as settled.
+    public mutating func reconcileDNSHostRoutes(from old: [String], to new: [String], settled: [String]? = nil) {
         let state = privateNetworkExclusion(dnsServers: old)
         guard state != .unavailable else { return }
         let current = Self.dnsHostRoutes(new)
         let departed = Set(Self.dnsHostRoutes(old)).subtracting(current)
-        entries.removeAll { entry in (try? CIDRBlock(parsing: entry.text)).map(departed.contains) ?? false }
+        let owned = Set(Self.dnsHostRoutes(settled ?? old)), added = helperIDs
+        entries.removeAll { entry in
+            guard let block = try? CIDRBlock(parsing: entry.text), departed.contains(block) else { return false }
+            return owned.contains(block) || added.contains(entry.id)
+        }
         if state == .on {
             appendMissing(current)
         }
@@ -201,6 +227,7 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Appends each route that is not already an exact entry.
     private mutating func appendMissing(_ routes: [CIDRBlock]) {
         for route in routes where !blocks.contains(route) {
+            helperIDs.insert(nextID)
             add(route.description)
         }
     }

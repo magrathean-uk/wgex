@@ -6,13 +6,7 @@ import WGEXCore
 /// Event history controls, transition descriptions and redacted error copy.
 public nonisolated extension MacStrings {
     /// Copy used in the Mac events list and toast.
-    static let paused = "Paused"
-    /// Copy used in the Mac events list and toast.
-    static let live = "Live"
-    /// Copy used in the Mac events list and toast.
     static let eventsFormat = "Events format"
-    /// Copy used in the Mac events list and toast.
-    static let timeline = "Timeline"
     /// Copy used in the Mac events list and toast.
     static let rawLog = "Log"
     /// Copy used in the Mac events list and toast.
@@ -54,8 +48,8 @@ public nonisolated extension MacStrings {
     static let theConfigurationIsInvalid = "the configuration is invalid"
     /// Copy used in the event description presenter.
     static let keysAreUnavailable = "keys are unavailable"
-    /// Copy used in the event description presenter.
-    static let backgroundServiceUnavailable = "background service unavailable"
+    /// The service's general failure. The service itself reports it, so it never says that the service is missing.
+    static let backgroundServiceFailed = "the background service could not set it up"
     /// Copy used in the event description presenter.
     static let permissionDenied = "permission denied"
     /// Copy used in the event description presenter.

@@ -2,21 +2,24 @@
 import Foundation
 import WGEXCore
 
-/// The route a DNS-free profile's system resolvers take. The connected policy passes those resolvers on the underlay and
-/// the tunnel (useSystemDNS), so the kernel's route selection decides; the claim rests on that selection alone, never on
-/// the routes the daemon planned (dnsfree review Medium 3).
+/// The route that name lookups take when they need not use the tunnel: to the system resolvers (a profile without DNS
+/// servers, System DNS, the other names of Split DNS), which the connected policy passes on the underlay and the tunnel, and
+/// to a DNS server that AllowedIPs do not cover. The kernel's route selection decides; the claim rests on that selection
+/// alone, never on the routes the daemon planned (dnsfree review Medium 3).
 package extension TunnelController {
     /// Evaluated whenever the connected policy applies, so a resolver, LAN or exclusion change re-evaluates it.
     func connectedSystemDNSRoute(tunnel: String) async -> SystemDNSRoute? {
-        guard let profile = policyProfile, profile.id == policyProfileID, profile.interface.dns.isEmpty else { return nil }
+        guard let profile = policyProfile, profile.id == policyProfileID else { return nil }
+        let own = profile.installsTunnelDNS ? profile.dnsServersOutsideTunnel.map(\.stringRepresentation) : []
+        let resolvers = (profile.asksSystemResolvers ? underlay.resolvers : []) + own
         var selected: [String: String] = [:]
-        for resolver in underlay.resolvers where !resolver.contains("%") {
+        for resolver in resolvers where !resolver.contains("%") {
             if let name = await ports.routes.selectedInterface(for: resolver) {
                 selected[resolver] = name
             }
         }
         let physical = Set(underlay.interfaceNames + [underlay.interfaceV4Name, underlay.interfaceV6Name].compactMap(\.self))
-        return SystemDNSRouting.route(resolvers: underlay.resolvers, tunnel: tunnel, physical: physical, selected: selected)
+        return SystemDNSRouting.route(resolvers: resolvers, tunnel: tunnel, physical: physical, selected: selected)
     }
 }
 

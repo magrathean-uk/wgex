@@ -72,6 +72,10 @@ expect_caught secrets-hex64 "$T/secrets/hex64.go" 'secret-shaped string' \
   "$L/check-no-secrets-in-strings.sh" "$T/secrets/hex64.go"
 expect_caught public-prose "$T/prose/denylisted.md" 'denylisted term #' \
   "$L/check-public-prose.sh" "$T/prose/denylisted.md"
+expect_caught public-prose-home "$T/prose/home-folder.md" '^home folder path: .* line 3$' \
+  "$L/check-public-prose.sh" "$T/prose/home-folder.md"
+expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: .* line 4$' \
+  "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
 expect_caught package-deps "$T/package-deps/Packages/WGEXFixture/Package.swift" 'P0-04' \
@@ -101,6 +105,7 @@ expect_clean() {
   fi
 }
 
+expect_clean public-prose-shapes "$T/prose/clean-shapes.md" "$L/check-public-prose.sh" "$T/prose/clean-shapes.md"
 expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
 
@@ -167,6 +172,35 @@ real_keys() {
   fi
 }
 real_keys
+
+# The fixture folder itself, which every other secret check skips: a listed made-up key passes, an unlisted one fails and is
+# never printed, in a .conf and inside a ZIP. The unlisted keys are built at run time.
+fixture_keys() {
+  local root="$OUT/fixturekeys" name
+  for name in listed unlisted zipped; do mkdir -p "$root/$name/Tests/Fixtures/conf"; done
+  cp "$LINT_ROOT/Tests/Fixtures/conf/single-peer-full-tunnel.conf" "$root/listed/Tests/Fixtures/conf/"
+  python3 -I - "$root" <<'PY'
+import base64, hashlib, sys, zipfile
+from pathlib import Path
+root = Path(sys.argv[1])
+key = base64.b64encode(hashlib.sha256(b"wgex-lint-selftest-fixture-key").digest()).decode()
+text = f"[Interface]\nPrivateKey={key}\n"
+(root / "unlisted/Tests/Fixtures/conf/import.conf").write_text(text)
+with zipfile.ZipFile(root / "zipped/Tests/Fixtures/conf/import.zip", "w") as archive:
+    archive.writestr("sub/import.conf", text)
+(root / "value").write_text(key)
+PY
+  expect_clean fixture-keys-listed "$root/listed" python3 -I -B "$L/check-fixture-keys.py" "$root/listed"
+  expect_caught fixture-keys-unlisted "$root/unlisted" 'conf/import.conf line 2: unreviewed key-shaped value' \
+    python3 -I -B "$L/check-fixture-keys.py" "$root/unlisted"
+  expect_caught fixture-keys-zip "$root/zipped" 'conf/import.zip:sub/import.conf line 2: unreviewed key-shaped value' \
+    python3 -I -B "$L/check-fixture-keys.py" "$root/zipped"
+  if grep -qF -f "$root/value" "$OUT"/fixture-keys-*.log; then
+    printf 'FAIL  %-22s the value itself was printed\n' fixture-keys-output
+    fail=$((fail + 1))
+  fi
+}
+fixture_keys
 
 if bash "$T/govulncheck/run.sh" >"$OUT/govulncheck.log" 2>&1; then
   printf 'ok    %-22s seven offline fallback and failure-propagation cases\n' govulncheck
@@ -245,6 +279,21 @@ grep -v '^### Sparkle$' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-sp
 expect_caught notices-missing-sparkle "$OUT/notices-no-sparkle.md" 'Swift package notices stale' \
   python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-sparkle.md"
 expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
+# The Go modules linked into the engine: an allowed licence, and the vendored version of every one of them.
+go_notices="$LINT_ROOT/THIRD_PARTY_NOTICES.md"
+go_modules="$LINT_ROOT/Engine/go/vendor/modules.txt"
+sed -E '/^\| .golang\.org\/x\/net. /s/v[0-9.]+/v0.0.0/' "$go_notices" >"$OUT/go-notices-version.md"
+for licence in GPL-3.0 Unknown; do
+  sed -E '/^\| .golang\.org\/x\/net. /s/BSD-3-Clause/'"$licence/" "$go_notices" >"$OUT/go-notices-$licence.md"
+  expect_caught "go-licence-$licence" "$OUT/go-notices-$licence.md" "golang.org/x/net: licence $licence is not on the allowlist" \
+    "$LG" --go-modules "$OUT/go-notices-$licence.md" "$go_modules"
+done
+expect_caught go-licence-version "$OUT/go-notices-version.md" 'golang.org/x/net v0.0.0 does not match' \
+  "$LG" --go-modules "$OUT/go-notices-version.md" "$go_modules"
+{ cat "$go_modules" && printf '# example.invalid/newdep v1.0.0\n## explicit\n'; } >"$OUT/go-modules-new.txt"
+expect_caught go-licence-unlisted "$OUT/go-modules-new.txt" 'example.invalid/newdep has no distributed notice' \
+  "$LG" --go-modules "$go_notices" "$OUT/go-modules-new.txt"
+expect_clean go-licence-pass "$go_notices" "$LG" --go-modules "$go_notices" "$go_modules"
 # Generator keeps the Wintun section: regeneration must match the committed notices.
 # GOROOT is unset in the caller's environment, as under the gate wrapper: notices.py derives it from the local go.
 env -u GOROOT python3 -I "$LINT_ROOT/Tools/lint/notices.py" --output "$OUT/notices-regen.md" >/dev/null 2>&1 || true

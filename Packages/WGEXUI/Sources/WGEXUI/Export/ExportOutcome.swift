@@ -25,6 +25,8 @@ public nonisolated enum ExportOutcome: Equatable, Sendable {
         case qrNoRoom
         case archiveTooManyTunnels
         case archiveTooLarge
+        /// One tunnel of the archive could not be read; nothing was written.
+        case archiveTunnelUnreadable(name: String)
     }
 
     public var isFailure: Bool {
@@ -43,6 +45,7 @@ public nonisolated enum ExportOutcome: Equatable, Sendable {
         case .failed(.qrNoRoom): ExportCopy.qrNoRoom
         case .failed(.archiveTooManyTunnels): ExportCopy.archiveTooMany
         case .failed(.archiveTooLarge): ExportCopy.archiveTooLarge
+        case let .failed(.archiveTunnelUnreadable(name)): ExportCopy.archiveTunnelUnreadable(name)
         }
     }
 }
@@ -114,4 +117,7 @@ public nonisolated enum ExportCopy {
     public static let qrNoRoom = "There is not enough room to draw the QR code sharply. Enlarge the window and try again."
     public static let archiveTooMany = MacStrings.exportAllTooMany
     public static let archiveTooLarge = MacStrings.exportAllTooLarge
+    public static func archiveTunnelUnreadable(_ name: String) -> String {
+        "No archive was saved, because “\(name)” could not be exported. Check that the keys of that tunnel are available and try again."
+    }
 }

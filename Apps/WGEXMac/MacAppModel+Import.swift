@@ -26,11 +26,6 @@
             importReviews = []; importErrorMessage = nil; importing = true
         }
 
-        /// The menu bar and the File menu open the window's own importer, then bring the window forward.
-        func openImportInMainWindow(show: () -> Void) {
-            openImport(); show()
-        }
-
         /// Setup step 3 (SPEC 7): a row or a dropped file closes setup first; the main window runs the action once the
         /// setup sheet has gone (`setupSheetDismissed`), so its Review, Edit or picker never stacks on the setup sheet.
         func leaveSetup(then action: MacSetupAddAction) {
@@ -215,6 +210,7 @@
         private func refusedWhileSaving() -> Bool {
             guard importSaving else { return false }
             importErrorMessage = ImportCopy.busySaving
+            if !importing { shell.reportImportWhileSaving() }
             return true
         }
 
@@ -387,7 +383,7 @@
         }
 
         /// The file's bytes, bounded, and what identifies it. A regular file, and not over the limit, by its size: refused before a
-        /// byte is read; `readBounded` stays as the backstop for a file that grows in between. A folder's file is read only as
+        /// byte is read; `BoundedFile.read` stays as the backstop for a file that grows in between. A folder's file is read only as
         /// `MacImportFolder.readEntry` allows. The caller wipes `data`.
         private func readSource(_ item: ImportQueued, limit: Int, into data: inout Data) throws -> ImportFileIdentity {
             if let folder = item.folder {
@@ -397,7 +393,7 @@
             }
             let identity = try MacImportSources.identity(of: item.url)
             guard identity.size <= limit else { throw MacImportSources.Failure.tooLarge }
-            data = try MacImportSources.readBounded(item.url, limit: limit)
+            data = try BoundedFile.read(item.url, limit: limit)
             return identity
         }
 
@@ -540,10 +536,9 @@
         private func makeReview(_ bytes: inout [UInt8], name: String) -> ImportReviewModel {
             defer { _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
             do {
-                // The parser refuses an over-long name outright, which would leave nothing to rename. Parse under a
-                // short stand-in and put the real name back, so review flags it as a name error the user can fix.
-                let limit = ParseLimits.default.maximumNameCharacters
-                let parsed = try parseWgQuick(&bytes, name: name.count > limit ? String(name.prefix(limit)) : name)
+                // The parser refuses a name it cannot use (too long, shaped like a key) outright, which would leave nothing to
+                // rename. Parse under its stand-in and put the real name back, so review flags a name error the user can fix.
+                let parsed = try parseWgQuick(&bytes)
                 let review = ImportReviewModel(parsed: consume parsed, existingProfiles: shell.profiles)
                 review.name = name
                 review.admitsDrafts = true

@@ -136,6 +136,64 @@ private struct HealthEvaluatorTests {
     }
 
     @Test
+    func `a silent peer is asked once however often another one answers and lowers no level meanwhile`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let alive = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let silent = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: alive, at: Date()))
+        let first = evaluator.consume(.txWithoutRx(peer: silent, since: clock.now))
+        #expect(first.requests == [.forceHandshakeWith(silent)])
+        #expect(first.level == .healthy)
+        for _ in 0 ..< 8 {
+            clock.advance(.seconds(15))
+            #expect(evaluator.consume(.handshakeCompleted(peer: alive, at: Date())).requests.isEmpty)
+            #expect(evaluator.consume(.rx).requests.isEmpty)
+            let repeated = evaluator.consume(.txWithoutRx(peer: silent, since: .zero))
+            #expect(repeated.requests.isEmpty)
+            #expect(repeated.level == .healthy)
+        }
+        // Its own handshake ends the episode, so the next failure asks again.
+        #expect(evaluator.consume(.handshakeCompleted(peer: silent, at: Date())).txWithoutRxSince == nil)
+        #expect(evaluator.consume(.txWithoutRx(peer: silent, since: clock.now)).requests == [.forceHandshakeWith(silent)])
+    }
+
+    @Test
+    func `the tunnel is unresponsive only once the last answering peer is silent too`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let first = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let second = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: first, at: Date()))
+        _ = evaluator.consume(.txWithoutRx(peer: second, since: clock.now))
+        clock.advance(.seconds(30))
+        #expect(evaluator.evaluate().level == .healthy)
+        let lost = evaluator.consume(.txWithoutRx(peer: first, since: clock.now))
+        #expect(lost.level == .degraded(reason: "txWithoutRx"))
+        #expect(lost.requests == [.forceHandshakeWith(first)])
+        clock.advance(.seconds(15))
+        #expect(evaluator.evaluate().level == .unresponsive)
+    }
+
+    /// The session of an idle server ends after three minutes: its old handshake must not hide that the server in use is dead.
+    @Test
+    func `an expired handshake of an idle peer is asked again and vouches for nothing meanwhile`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let idle = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let used = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        _ = evaluator.consume(.handshakeCompleted(peer: idle, at: Date()))
+        clock.advance(.seconds(170))
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).level == .healthy)
+        clock.advance(.seconds(15))
+        // The same episode of the silent peer: only the idle one is asked.
+        let expired = evaluator.consume(.txWithoutRx(peer: used, since: clock.now))
+        #expect(expired.requests == [.forceHandshakeWith(idle)])
+        #expect(expired.level != .healthy)
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).requests.isEmpty)
+        #expect(evaluator.consume(.handshakeCompleted(peer: idle, at: Date())).level == .healthy)
+        clock.advance(.seconds(180))
+        #expect(evaluator.consume(.txWithoutRx(peer: used, since: clock.now)).requests.isEmpty)
+    }
+
+    @Test
     func `custom thresholds preserve the legacy initializer and control judgement`() {
         let clock = TestHealthClock()
         var thresholds = HealthThresholds(txWithoutRxWindow: .seconds(2), idleAfter: .seconds(5), unresponsiveWindows: 3)

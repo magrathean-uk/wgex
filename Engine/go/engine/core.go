@@ -68,9 +68,11 @@ type Engine struct {
 	cancel context.CancelFunc
 	bg     sync.WaitGroup // health sampler and socket bumps
 
-	bumpMu     sync.Mutex
-	bumpCancel context.CancelFunc
-	bumpDone   chan struct{}
+	bumpMu       sync.Mutex
+	bumpCancel   context.CancelFunc
+	bumpDone     chan struct{} // the newest bump's; closed when that bump has ended
+	bumping      bool          // the newest bump is still rebinding
+	handshakeDue bool          // ForceHandshake was called while bumping
 
 	closeOnce sync.Once
 	closedCh  chan struct{}
@@ -368,7 +370,9 @@ func (e *Engine) Down() error {
 // BumpSockets rebinds the UDP transport to new interface indexes. It returns
 // at once; a background attempt calls BindUpdate up to BumpAttempts times,
 // BumpInterval apart, then sends keepalives to peers with a current keypair.
-// A new call cancels the previous attempt; Close cancels it too.
+// A new call cancels the previous attempt; Close cancels it too. A
+// ForceHandshake that arrives before the sockets are rebound runs right after
+// they are, never on the sockets about to be closed.
 func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
 	if err := e.beginLive(); err != nil {
 		return err
@@ -381,7 +385,7 @@ func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
 	prev := e.bumpDone
 	ctx, cancel := context.WithCancel(e.ctx)
 	done := make(chan struct{})
-	e.bumpCancel, e.bumpDone = cancel, done
+	e.bumpCancel, e.bumpDone, e.bumping = cancel, done, true
 	e.bumpMu.Unlock()
 
 	e.bg.Add(1) // safe: Close cannot be waiting while we hold opMu shared
@@ -396,12 +400,12 @@ func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
 				return
 			}
 		}
-		e.bump(ctx, ifV4, ifV6)
+		e.bump(ctx, done, ifV4, ifV6)
 	}()
 	return nil
 }
 
-func (e *Engine) bump(ctx context.Context, ifV4, ifV6 uint32) {
+func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32) {
 	e.udp.SetInterfaces(ifV4, ifV6)
 	var err error
 	for attempt := 1; attempt <= BumpAttempts; attempt++ {
@@ -410,6 +414,11 @@ func (e *Engine) bump(ctx context.Context, ifV4, ifV6 uint32) {
 		}
 		if err = e.rebindUDP(); err == nil {
 			e.bind.ClearFailStreaks() // wake always bumps: a streak from before it is stale
+			if e.endBump(done) {
+				if err := e.ForceHandshake(); err != nil {
+					e.logf(LogError, "handshake after bump_sockets: %v", err)
+				}
+			}
 			e.dev.SendKeepalivesToPeersWithCurrentKeypair()
 			e.note("socketsBumped", map[string]any{"ok": true, "attempts": attempt})
 			return
@@ -423,7 +432,35 @@ func (e *Engine) bump(ctx context.Context, ifV4, ifV6 uint32) {
 		case <-t.C:
 		}
 	}
+	e.endBump(done) // no socket to send a waiting handshake on; the caller hears of the failure
 	e.note("socketsBumped", map[string]any{"ok": false, "attempts": BumpAttempts})
+}
+
+// endBump marks the bump that owns done as ended and reports whether a
+// handshake waits for it. When a newer bump has replaced it, that one takes
+// the waiting handshake over.
+func (e *Engine) endBump(done chan struct{}) bool {
+	e.bumpMu.Lock()
+	defer e.bumpMu.Unlock()
+	if e.bumpDone != done {
+		return false
+	}
+	due := e.handshakeDue
+	e.bumping, e.handshakeDue = false, false
+	return due
+}
+
+// deferHandshake leaves a forced handshake to a bump that is still rebinding
+// and reports whether there is one. Sent at once, the initiation could go out
+// on the socket about to be closed, and wireguard-go sends no other for
+// RekeyTimeout.
+func (e *Engine) deferHandshake() bool {
+	e.bumpMu.Lock()
+	defer e.bumpMu.Unlock()
+	if e.bumping {
+		e.handshakeDue = true
+	}
+	return e.bumping
 }
 
 // rebindUDP preserves the selected port across failed opens. IpcSetOperation
@@ -468,26 +505,53 @@ func (e *Engine) SetTransport(doc []byte) error {
 
 // ForceHandshake expires every peer's current keypairs and sends a fresh
 // handshake initiation, keeping peers and their (possibly roamed) endpoints.
+// While BumpSockets is rebinding, it runs once the sockets are open again.
 func (e *Engine) ForceHandshake() error {
 	if err := e.beginLive(); err != nil {
 		return err
 	}
 	defer e.end()
+	if e.deferHandshake() {
+		return nil
+	}
 	st, err := e.sample()
 	if err != nil {
 		return e.liveResult(EINTERNAL, err)
 	}
 	for _, p := range st.Peers {
-		peer := e.dev.LookupPeer(device.NoisePublicKey(p.PublicKey))
-		if peer == nil {
-			continue
-		}
-		peer.ExpireCurrentKeypairs()
-		if err := peer.SendHandshakeInitiation(false); err != nil {
-			e.logf(LogError, "%v - force_handshake: %v", peer, err)
-		}
+		e.forceHandshake(device.NoisePublicKey(p.PublicKey))
 	}
 	return e.liveResult(EINTERNAL, nil)
+}
+
+// ForceHandshakePeer is ForceHandshake for the one peer with this public key;
+// the sessions of the other peers go on. An unknown peer is ignored, as in
+// UpdateEndpoints. While BumpSockets is rebinding, every peer is asked once the
+// sockets are open again, because that is the one request that waits.
+func (e *Engine) ForceHandshakePeer(publicKey []byte) error {
+	if err := e.beginLive(); err != nil {
+		return err
+	}
+	defer e.end()
+	if len(publicKey) != device.NoisePublicKeySize {
+		return errorf(EINVAL, "public key must be %d bytes", device.NoisePublicKeySize)
+	}
+	if e.deferHandshake() {
+		return nil
+	}
+	e.forceHandshake(device.NoisePublicKey(publicKey))
+	return e.liveResult(EINTERNAL, nil)
+}
+
+func (e *Engine) forceHandshake(key device.NoisePublicKey) {
+	peer := e.dev.LookupPeer(key)
+	if peer == nil {
+		return
+	}
+	peer.ExpireCurrentKeypairs()
+	if err := peer.SendHandshakeInitiation(false); err != nil {
+		e.logf(LogError, "%v - force_handshake: %v", peer, err)
+	}
 }
 
 // sample reads the secret-free device state.
@@ -553,10 +617,4 @@ func (e *Engine) teardown() {
 	e.cfgMu.Unlock()
 	e.disp.stop()
 	close(e.closedCh)
-}
-
-// DroppedCallbacks reports log lines and events dropped because a queue was
-// full.
-func (e *Engine) DroppedCallbacks() (logs, events uint64) {
-	return e.disp.droppedLogs.Load(), e.disp.droppedEvents.Load()
 }

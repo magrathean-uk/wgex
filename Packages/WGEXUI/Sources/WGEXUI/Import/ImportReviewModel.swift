@@ -31,7 +31,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     @ObservationIgnored public var isRunning: (UUID) -> Bool = { _ in false }
     /// Policy saved by either import action; IPv4 full tunnels default to blocking IPv6 outside the tunnel.
     public var ipv6Policy: IPv6Policy { didSet { cached = nil } }
-    /// Whether the source needs an explicit IPv6 policy because its interface is IPv4-only with full IPv4 routes.
+    /// Whether the source gets the IPv6 choice, because it carries all IPv4 traffic and not the IPv6 default.
     public let showsIPv6PolicyChoice: Bool
     /// Where a tunnel may be stored without an address or a server (the Mac), a file that lacks one is offered with a warning and
     /// finished in the editor; elsewhere it is refused. The owner sets it before the review is shown.
@@ -51,6 +51,8 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     @ObservationIgnored private var cached: Evaluation?
     @ObservationIgnored private let parsed: ReviewedConfiguration?
     @ObservationIgnored private let sourceDiagnostics: [ConfigDiagnostic]
+    /// What Convert makes of the file, worked out once: the file does not change, and a view reads it many times.
+    @ObservationIgnored private lazy var conversion = parsed?.value.profile.convertingHooks()
 
     public init(parsed: consuming ParsedConfiguration, existingProfiles: [TunnelProfile] = []) {
         name = parsed.profile.name; self.existingProfiles = existingProfiles
@@ -88,10 +90,19 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
     }
 
     public var profile: TunnelProfile {
-        var profile = parsed?.value.profile ?? TunnelProfile(name: name)
+        var profile = (convertsHooks ? conversion?.profile : parsed?.value.profile) ?? TunnelProfile(name: name)
         profile.name = name; profile.protection.ipv6Policy = ipv6Policy
-        if convertsHooks { profile = profile.convertingHooks().profile }
         return profile
+    }
+
+    /// Whether Convert replaced or removed any line; false when every line it looked at stayed.
+    public var didConvertHooks: Bool {
+        convertsHooks && (conversion?.converted ?? 0) > 0
+    }
+
+    /// Why Convert left a line that adds a route.
+    private var hookNotes: [ConfigDiagnostic] {
+        convertsHooks ? conversion?.notes ?? [] : []
     }
 
     /// The hook lines that remain after the user's choices, shown verbatim in the review.
@@ -121,6 +132,7 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         let existing = existingProfiles
         let replacing = replacingID
         _ = ipv6Policy
+        _ = convertsHooks
         if let cached { return cached }
         evaluationCount += 1
         guard parsed != nil else {
@@ -132,8 +144,8 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
             cached = result; return result
         }
         let shared = ImportRules.evaluate(
-            profile: profile, name: name, sourceDiagnostics: sourceDiagnostics, existing: existing, replacing: replacing,
-            admitsDrafts: admitsDrafts,
+            profile: profile, name: name, sourceDiagnostics: sourceDiagnostics + hookNotes, existing: existing,
+            replacing: replacing, admitsDrafts: admitsDrafts,
         )
         let result = Evaluation(
             candidate: shared.candidate, target: shared.target,

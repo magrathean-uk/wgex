@@ -48,13 +48,14 @@ check $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py --enter bash Config/Scripts/check.sh
     python3 -I Config/Scripts/timed-step.py --done check
 
-# Full milestone gate: iOS hosted units may launch WGEX.app inside iOS Simulator
+# Full milestone gate: iOS hosted units and the UI smoke may launch WGEX.app inside iOS Simulator
 # only, without NE or host networking; host app/daemon/CLI launches remain forbidden [M1-13]
 check-full $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py --enter
     python3 -I Config/Scripts/timed-step.py full/check env WGEX_GO_RACE_COUNT=1 just check
     python3 -I Config/Scripts/timed-step.py full/packages-simulators just packages-matrix --simulators
     python3 -I Config/Scripts/timed-step.py full/ios-hosted just test ios
+    python3 -I Config/Scripts/timed-step.py full/ios-smoke just smoke ios
     python3 -I Config/Scripts/timed-step.py full/build-release just build mac release
     python3 -I Config/Scripts/timed-step.py full/entitlements-release bash Tools/lint/check-entitlements.sh --configuration Release --require mac
     python3 -I Config/Scripts/timed-step.py full/release-link just check-release-link mac
@@ -64,6 +65,7 @@ check-full $WGEX_GATE_LEDGER=join(env('TMPDIR', '/tmp'), 'wgex-gate-' + uuid()):
     python3 -I Config/Scripts/timed-step.py full/lab-scripts just lab-scripts-test
     python3 -I Config/Scripts/timed-step.py full/docs-tests just docs-test
     python3 -I Config/Scripts/timed-step.py full/device-scripts just device-test
+    python3 -I Config/Scripts/timed-step.py full/store-selftest just store selftest
     python3 -I Config/Scripts/timed-step.py full/lab-compile just lab-compile
     python3 -I Config/Scripts/timed-step.py full/backend-mac-lab env WGEX_LAB_BUILD=1 just test WGEXBackendMac
     python3 -I Config/Scripts/timed-step.py full/profile-store-lab env WGEX_LAB_BUILD=1 just test WGEXProfileStore
@@ -97,6 +99,10 @@ gen:
 engine *args:
     bash Engine/scripts/build-xcframework.sh {{args}}
 
+# Download the engine's Go modules afresh and compare them with Engine/go/vendor; needs the network (pin-bump checklist, Engine/README.md)
+vendor-check:
+    bash Tools/lint/check-go-vendor.sh
+
 # Build the test-support XCFramework [P0-05, P1-18]
 engine-test:
     bash Engine/scripts/build-test-support.sh
@@ -125,7 +131,7 @@ test target="all":
     bash Config/Scripts/test.sh {{target}}
     @if [ "{{target}}" = mac ]; then bash -c 'source Config/Scripts/lib.sh && cd "$WGEX_ROOT" && configure_caches && echo "test: compiling the Mac previews (WGEXUITesting)" && swift build -j "$WGEX_JOBS" ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"} --package-path Packages/WGEXUITesting --scratch-path "$(build_root)/spm/shared" --cache-path "$(dependency_cache)/swiftpm"'; fi
 
-# UI smoke test in the WGEX simulator: launch, onboarding, import, tunnel pages, relaunch. Only ios for now.
+# UI smoke and flow tests in the WGEX simulator: launch, onboarding, import, tunnel pages, relaunch. Part of check-full. Only ios for now.
 smoke platform="ios":
     @if [ "{{platform}}" != ios ]; then echo "smoke: only ios; the Mac smoke runs in the guest (Tools/lab/tart/guest/smoke-launch.sh)" >&2; exit 2; fi
     bash Config/Scripts/test.sh smoke
@@ -202,26 +208,6 @@ testpeer *args:
 release target *args:
     @exec /usr/bin/env -u ZDOTDIR -u TMPPREFIX -u NULLCMD -u READNULLCMD -u ARGV0 -u CDPATH -u TMOUT -u BASH_ENV -u ENV bash Config/Scripts/release-mac.sh "$@"
 
-# Release archives [P1-06]
-archive *args:
-    @echo "not implemented yet: see plan ticket P1-06" >&2; exit 2
-
-# Notarise a disk image [P7-03]
-notarize *args:
-    @echo "not implemented yet: see plan ticket P7-03" >&2; exit 2
-
-# Generate the Sparkle appcast [P7-04]
-appcast *args:
-    @echo "not implemented yet: see plan ticket P7-04" >&2; exit 2
-
-# Software bill of materials [P7-11]
-sbom *args:
-    @echo "not implemented yet: see plan ticket P7-11" >&2; exit 2
-
-# Bump the version [P7-01]
-bump *args:
-    @echo "not implemented yet: see plan ticket P7-01" >&2; exit 2
-
 # Assert engine placement in the built daemon/providers and its absence from apps/CLI [P1-02]
 engine-link-check:
     bash Engine/scripts/check-link.sh
@@ -235,7 +221,7 @@ check-release-link platform="all" mode="ordinary":
     bash Engine/scripts/check-link.sh --release {{platform}} {{mode}}
 
 # App Store readiness of the iPhone and iPad app, local files only: `just store check` (listing limits, banned marks,
-# privacy manifests, export-compliance key) or `just store selftest`. Sends nothing to Apple.
+# privacy manifests, export-compliance key; lint runs its source part) or `just store selftest`. Sends nothing to Apple.
 store action="check":
     python3 -I -B Tools/store/check.py {{action}}
 

@@ -22,6 +22,7 @@ public struct StatusAssessment: Sendable, Hashable {
     public enum Standing: String, CaseIterable, Sendable, Hashable {
         /// A verified tunnel carries traffic.
         case active
+        /// Being set up, or set up with a server that has not answered yet (`TunnelStatus.awaitsFirstHandshake`).
         case connecting
         case reconnecting
         /// The kill switch is blocking traffic outside the tunnel.
@@ -80,24 +81,28 @@ public struct StatusAssessment: Sendable, Hashable {
             return operation
         }
         switch status.protection {
-        case .unknown: return .unverified
+        // On iPhone and iPad the system itself reports the phase, so a tunnel on its way up reads as that and claims nothing
+        // about traffic meanwhile. Elsewhere a report without protection proves no phase either.
+        case .unknown: return platform == .iOS ? comingUp(status.phase) ?? .unverified : .unverified
         case .captiveWindow: return platform == .mac ? .signInWindow : .unverified
         case .protected, .blocked, .unprotected, .unsupported: break
         }
-        switch status.phase {
-        case .preparing, .configuring: return .connecting
-        case .reasserting: return .reconnecting
-        case .idle, .active, .captiveWindow, .stopping, .failed: return settled(status.protection, platform: platform)
-        }
+        // The rules hold, but nothing proves the server is there yet.
+        if case .active = status.phase, status.protection == .protected, status.awaitsFirstHandshake { return .connecting }
+        return comingUp(status.phase) ?? settled(status.protection, platform: platform)
     }
 
     /// A start or reconnect the service is still working on is shown as such whatever the last protection was.
     private static func inFlight(_ status: TunnelStatus) -> Standing? {
         guard status.serviceResponding, status.operationInFlight else { return nil }
-        switch status.phase {
-        case .preparing, .configuring: return .connecting
-        case .reasserting: return .reconnecting
-        default: return nil
+        return comingUp(status.phase)
+    }
+
+    private static func comingUp(_ phase: TunnelPhase) -> Standing? {
+        switch phase {
+        case .preparing, .configuring: .connecting
+        case .reasserting: .reconnecting
+        case .idle, .active, .captiveWindow, .stopping, .failed: nil
         }
     }
 
@@ -117,11 +122,13 @@ public struct StatusAssessment: Sendable, Hashable {
         let stopping = if case .stopping = status.phase { true } else { false }
         switch standing {
         case .active, .reconnecting: return .disconnect
-        case .connecting: return .cancel
+        case .connecting: return status.awaitsFirstHandshake ? .disconnect : .cancel
         case .signInWindow: return .endCaptiveWindow
         case .unprotected, .unsupported:
+            // A tunnel that failed is tried again, also when the failure blocks nothing.
+            let start = standing == .unprotected && status.phase.isFailed ? NextAction.reconnect : .connect
             // A stopping tunnel offers the way out, never a second connect.
-            return stopping || (standing == .unsupported && status.phase.isActive) ? .disconnect : .connect
+            return stopping || (standing == .unsupported && status.phase.isActive) ? .disconnect : start
         case .blocked:
             if case .failed = status.phase { return .disconnect }
             return .reconnect
@@ -165,7 +172,7 @@ public struct StatusAssessment: Sendable, Hashable {
     private static func headline(_ standing: Standing, status: TunnelStatus) -> String {
         switch standing {
         case .active: StatusWords.protected
-        case .connecting: StatusWords.connecting
+        case .connecting: status.awaitsFirstHandshake ? StatusWords.waitingForServer : StatusWords.connecting
         case .reconnecting: StatusWords.reconnecting
         case .blocked: StatusWords.trafficBlocked
         case .signInWindow: StatusWords.signInToThisNetwork
@@ -182,6 +189,10 @@ private extension TunnelPhase {
     var isActive: Bool {
         if case .active = self { true } else { false }
     }
+
+    var isFailed: Bool {
+        if case .failed = self { true } else { false }
+    }
 }
 
 /// Words shared by every surface that states a standing. The Mac strings and the command line both read these.
@@ -189,6 +200,7 @@ public enum StatusWords {
     public static let protected = UserStrings.protected
     public static let unprotected = UserStrings.unprotected
     public static let connecting = "Connecting"
+    public static let waitingForServer = "Waiting for the server"
     public static let reconnecting = "Reconnecting"
     public static let trafficBlocked = "Traffic blocked"
     public static let signInToThisNetwork = "Sign in to this network"

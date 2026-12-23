@@ -37,10 +37,14 @@ public struct ProfileEditorDraft: Hashable {
     /// A change reconciles the DNS host routes of every peer with an "Exclude private networks"
     /// control (DEC-020): departed servers lose their host routes whether it is on or off, and only
     /// while on are the current servers' routes added, so a private resolver stays routed however
-    /// the field is edited and no stale route survives an off, edit, on sequence.
+    /// the field is edited and no stale route survives an off, edit, on sequence. An address that only stood in the field while
+    /// another was typed loses its host route only when the helper added it, never an entry of the person's own.
     public var dns: String {
         didSet { syncDNSHostRoutes(from: oldValue) }
     }
+
+    /// The DNS servers the draft opened with, or took from Edit as Text: their host routes belong to the DNS setting.
+    private var settledDNS: [String]
 
     public var searchDomains: String
     public var peers: [PeerEditorDraft]
@@ -54,24 +58,33 @@ public struct ProfileEditorDraft: Hashable {
     public var exclusions: [String]
     /// wg-quick hook lines, kept verbatim. Convert edits them with the DNS and AllowedIPs fields; nothing here runs them.
     public var hooks: [HookLine]
+    /// wg-quick `Table = off`. The form has no control for it; Edit as Text changes it.
+    public var installsNoRoutes: Bool
 
     package init(_ profile: TunnelProfile) {
         name = profile.name; addresses = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
         listenPort = profile.interface.listenPort.map(String.init) ?? ""; mtu = profile.interface.mtu.map(String.init) ?? ""
         dns = profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")
+        settledDNS = profile.interface.dns.map(\.stringRepresentation)
         searchDomains = profile.interface.searchDomains.joined(separator: ", ")
         peers = profile.peers.map { PeerEditorDraft(peer: $0, reference: profile.secrets.presharedKeys[$0.publicKey]) }
         protection = profile.protection; onDemand = profile.onDemand; macOptions = profile.macOptions
         onDemandForm = MacOnDemandForm(policy: profile.onDemand)
         exclusions = profile.exclusions.entries.map(\.text)
         hooks = profile.hooks
+        installsNoRoutes = profile.interface.installsNoRoutes
+    }
+
+    /// Takes the current DNS servers as settled, when the DNS field and the routes were replaced together.
+    package mutating func settleDNS() {
+        settledDNS = ProfileEditorModel.parts(dns)
     }
 
     private mutating func syncDNSHostRoutes(from old: String) {
         guard dns != old else { return }
         let oldServers = ProfileEditorModel.parts(old), newServers = ProfileEditorModel.parts(dns)
         for index in peers.indices {
-            peers[index].allowedIPs.reconcileDNSHostRoutes(from: oldServers, to: newServers)
+            peers[index].allowedIPs.reconcileDNSHostRoutes(from: oldServers, to: newServers, settled: settledDNS)
         }
     }
 

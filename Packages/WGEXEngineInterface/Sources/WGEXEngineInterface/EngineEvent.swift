@@ -23,8 +23,8 @@ public enum EngineEvent: Sendable, Hashable {
 
     /// A handshake with `peer` completed.
     case handshakeCompleted(peer: PublicKey, at: Date)
-    /// Data or a handshake initiation was sent and nothing came back since `since`.
-    case txWithoutRx(since: Date)
+    /// Data or a handshake initiation was sent to `peer` and nothing came back since `since`; nil when the peer is not known.
+    case txWithoutRx(peer: PublicKey? = nil, since: Date)
     /// Data was received.
     case rx(at: Date)
     /// The engine observed a new endpoint for `peer`.

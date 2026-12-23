@@ -66,7 +66,7 @@ func TestHookDiagnosticsCarryClassificationAndAdvice(t *testing.T) {
 	if len(hooks) != 3 || hooks[0].Hook.Category != HookConvertible || hooks[1].Hook.Category != HookLinuxOnly || hooks[2].Hook.Category != HookNotConvertible {
 		t.Fatalf("%+v", hooks)
 	}
-	if !strings.Contains(hooks[0].Message, "10.77.0.1") || !strings.Contains(hooks[1].Message, "iptables") || !strings.Contains(hooks[1].Message, "macOS") ||
+	if !strings.Contains(hooks[0].Message, "10.77.0.1") || !strings.Contains(hooks[1].Message, "iptables") || strings.Contains(hooks[1].Message, "macOS") || strings.Contains(hooks[1].Message, "Linux") ||
 		strings.Contains(hooks[2].Message, "notify-admin") || strings.Contains(hooks[2].Message, "Apple") {
 		t.Fatalf("%+v", hooks)
 	}

@@ -5,16 +5,13 @@ import WGEXCore
 import WGEXDaemonProtocol
 import WGEXPolicy
 
-/// A connected tunnel whose hooks had consent at start: what the PreDown and PostDown runs need.
+/// A connected tunnel whose hooks had consent at start: what the PreDown and PostDown runs need. It stays until the next
+/// start, so an operation that takes over a teardown runs exactly the down hooks that have not begun.
 internal struct HookSession: Sendable {
     internal let profile: TunnelProfile
     internal let interface: String
-}
-
-/// The hooks one stop may still run: the session of the tunnel that had consent, and the stop's shared time budget.
-internal struct DownHooks: Sendable {
-    internal let session: HookSession?
-    internal let budget: HookBudget
+    /// The down phases already begun; each runs at most once.
+    internal var begun: Set<HookPhase> = []
 }
 
 internal extension TunnelController {
@@ -76,25 +73,31 @@ internal extension TunnelController {
         _ = await hooks.run(.postUp, profile: profile, interface: interface, budget: budget)
     }
 
-    /// The session of `profileID` (removed, so the down hooks run once) with the time budget of this stop.
-    func takeDownHooks(for profileID: UUID) -> DownHooks {
-        let budget = makeHookBudget()
-        guard let session = hookSession, session.profile.id == profileID else {
-            if hookSession == nil, hooks?.hasRecord(for: profileID) == true {
-                tunnelLog(profileID, "Down hooks skipped: the daemon restarted since the tunnel came up, so it has no record of them")
-            }
-            return DownHooks(session: nil, budget: budget)
-        }
-        hookSession = nil
-        return DownHooks(session: session, budget: budget)
+    /// Whether a tunnel that was up still has down hooks to run.
+    var owesDownHooks: Bool {
+        guard hooks != nil, let session = hookSession else { return false }
+        return !session.begun.isSuperset(of: [.preDown, .postDown])
     }
 
-    func runDownHooks(_ phase: HookPhase, _ down: DownHooks) async {
-        guard let hooks, let session = down.session else { return }
+    /// Says in the tunnel log why a stop runs no down hook for a tunnel with consent: this process did not bring it up.
+    func noteMissingHookSession(_ profileID: UUID) {
+        guard hookSession == nil, hooks?.hasRecord(for: profileID) == true else { return }
+        tunnelLog(profileID, "Down hooks skipped: the daemon restarted since the tunnel came up, so it has no record of them")
+    }
+
+    /// PreDown or PostDown of the tunnel that was up, once. The hook runs in its own task: a second stop or a newer start
+    /// cancels the operation it belongs to, and killing the hook half way would leave what PreUp and PostUp set up. The
+    /// operation that takes over waits for it. Its limits are the time budget and the shutdown (`shutdownCleanly`).
+    func runDownHooks(_ phase: HookPhase, budget: HookBudget) async {
+        guard let hooks, let session = hookSession, !session.begun.contains(phase) else { return }
+        hookSession?.begun.insert(phase)
         guard hooks.hasRecord(for: session.profile.id) else {
             tunnelLog(session.profile.id, "\(phase.directive) skipped: consent revoked")
             return
         }
-        _ = await hooks.run(phase, profile: session.profile, interface: session.interface, budget: down.budget)
+        let run = Task { await hooks.run(phase, profile: session.profile, interface: session.interface, budget: budget) }
+        downHookRun = run
+        _ = await run.value
+        downHookRun = nil
     }
 }

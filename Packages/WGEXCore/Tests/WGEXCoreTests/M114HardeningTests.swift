@@ -95,6 +95,18 @@ private struct M114HardeningTests {
         }
     }
 
+    @Test
+    func `a match for redaction takes the whole run around a key`() throws {
+        let key = try CodecFixtures.key("server.pub")
+        let data = try #require(Data(base64Encoded: key))
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        for token in [key, String(key.dropLast()), hex] {
+            let bytes = Array(("x=" + String(repeating: "a", count: 19) + token + " end").utf8)
+            let spans = bytes.withUnsafeBytes { KeyShape.matches(in: $0, includeFragments: true) }
+            #expect(spans.map(\.range) == [2 ..< bytes.count - 4])
+        }
+    }
+
     @Test(arguments: [
         "interop-repeated-address",
         "interop-repeated-dns",

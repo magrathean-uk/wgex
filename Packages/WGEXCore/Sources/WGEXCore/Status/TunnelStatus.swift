@@ -36,11 +36,12 @@ public enum ProtectionNote: Int, Codable, Sendable, Hashable {
     case canaryFailed = 4
 }
 
-/// Where a DNS-free profile's system resolvers are reached, from the routes and resolvers the daemon allowed at connect.
+/// Where name lookups that need not use the tunnel go: to the system resolvers of a profile without DNS servers, with System
+/// DNS or with Split DNS, and to DNS servers outside AllowedIPs. From the routes and resolvers the daemon allowed at connect.
 public enum SystemDNSRoute: String, Codable, Sendable, Hashable {
-    /// Every system resolver is routed into the tunnel.
+    /// Every such resolver is routed into the tunnel.
     case tunnel
-    /// Every system resolver is routed outside the tunnel (LAN, excluded or outside AllowedIPs).
+    /// At least one such resolver is routed outside the tunnel (LAN, excluded or outside AllowedIPs).
     case outsideTunnel
 }
 
@@ -205,8 +206,13 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     public var cutoverRollbackFailures: [String] = []
     /// Mac on-demand state; nil from backends without on-demand.
     public var onDemand: OnDemandStatus?
-    /// Excluded host names the last resolution could not look up; their traffic stays in the tunnel (DEC-087 warning).
+    /// Excluded host names the last resolution could not look up, or found no usable address for; their traffic stays in
+    /// the tunnel (DEC-087 warning).
     public var unresolvedExclusions: [String] = []
+    /// Tunnel routes left out because the Mac's own local network uses the same range (canonical text): with the tunnel up
+    /// those addresses reach neither the tunnel nor the local network. Empty elsewhere and from a service older than the
+    /// field. Additive optional field; the protocol version does not change.
+    public var localNetworkOverlaps: [String] = []
     /// Port exclusions this backend ignores (NetworkExtension devices, DEC-126), canonical text; shown with
     /// `UserStrings.exclusionPortsUnsupported`. Empty on the Mac, which applies them.
     public var unsupportedExclusionPorts: [String] = []
@@ -216,8 +222,8 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
     /// Address and host-name exclusions this backend does not apply because Force all traffic is on (iPhone and iPad,
     /// M08-R01 F2), canonical text; shown with `UserStrings.exclusionsForceAllTraffic`. Empty elsewhere.
     public var forceAllIgnoredExclusions: [String] = []
-    /// Route of the system resolvers for a connected DNS-free profile; nil when DNS is configured, nothing is connected,
-    /// or the evidence is mixed or missing (then no claim either way).
+    /// Route of the name lookups that need not use the tunnel (``SystemDNSRoute``); nil when the tunnel's own servers answer
+    /// every name through it, nothing is connected, or the evidence is mixed or missing (then no claim either way).
     public var systemDNSRoute: SystemDNSRoute?
     /// Most recent events, oldest first, at most ``recentEventLimit``.
     public private(set) var recentEvents: [TunnelEvent]
@@ -258,6 +264,7 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
         cutoverRollbackFailures = try container.decodeIfPresent([String].self, forKey: .cutoverRollbackFailures) ?? []
         onDemand = try container.decodeIfPresent(OnDemandStatus.self, forKey: .onDemand)
         unresolvedExclusions = try container.decodeIfPresent([String].self, forKey: .unresolvedExclusions) ?? []
+        localNetworkOverlaps = try container.decodeIfPresent([String].self, forKey: .localNetworkOverlaps) ?? []
         unsupportedExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedExclusionPorts) ?? []
         unsupportedIPv6ExclusionPorts = try container.decodeIfPresent([String].self, forKey: .unsupportedIPv6ExclusionPorts) ?? []
         forceAllIgnoredExclusions = try container.decodeIfPresent([String].self, forKey: .forceAllIgnoredExclusions) ?? []
@@ -293,6 +300,26 @@ public struct TunnelStatus: Codable, Sendable, Hashable {
 public extension TunnelStatus {
     /// Policy verification can take five seconds, followed by a tick and heartbeat; twenty seconds leaves scheduling margin.
     static let policyVerificationMaximumAge: TimeInterval = 20
+    /// The service reports every five seconds; a report this old no longer describes the present.
+    static let measurementMaximumAge: TimeInterval = 15
+
+    /// The tunnel is set up and verified on this Mac, but no server has answered it yet. Only a service that asked a server says
+    /// so: a tunnel whose peers all dial in is quiet without a handshake, and that is normal.
+    var awaitsFirstHandshake: Bool {
+        guard case .active = phase, health.lastHandshake == nil, case let .degraded(reason) = health.level else { return false }
+        return reason == TunnelHealth.awaitingFirstHandshake
+    }
+
+    /// This status as it may be claimed at `continuousNow`: without the evidence its policy needs, or measured too long ago, it
+    /// says nothing about protection or the kill switch. A status with no measurement time (an older service) is judged by its
+    /// evidence alone.
+    func claimable(at continuousNow: TimeInterval) -> TunnelStatus {
+        let current = measuredAtContinuous.map { (0 ..< Self.measurementMaximumAge).contains(continuousNow - $0) } ?? true
+        guard !current || !hasRequiredPolicyEvidence(at: continuousNow) else { return self }
+        var status = self
+        status.protection = .unknown; status.killSwitchActive = nil; status.verificationExpired = true
+        return status
+    }
 
     /// Settled PF-backed claims require evidence; an in-flight transition reports its pending phase independently.
     var requiresPolicyVerification: Bool {
@@ -329,6 +356,7 @@ public extension TunnelStatus {
             protectionNote == other.protectionNote &&
             cutover == other.cutover && cutoverTrialID == other.cutoverTrialID &&
             cutoverRollbackFailures == other.cutoverRollbackFailures && onDemand == other.onDemand &&
+            localNetworkOverlaps == other.localNetworkOverlaps &&
             unresolvedExclusions == other.unresolvedExclusions && unsupportedExclusionPorts == other.unsupportedExclusionPorts &&
             unsupportedIPv6ExclusionPorts == other.unsupportedIPv6ExclusionPorts &&
             forceAllIgnoredExclusions == other.forceAllIgnoredExclusions && systemDNSRoute == other.systemDNSRoute

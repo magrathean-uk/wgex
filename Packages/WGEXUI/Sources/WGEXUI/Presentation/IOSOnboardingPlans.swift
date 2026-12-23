@@ -8,11 +8,12 @@ public nonisolated enum IOSScanFailure: Sendable, Equatable {
 /// What the scan page shows. Waiting, a failure and a delivered code are different states; once a code is delivered
 /// or a failure is shown, later camera events change nothing, so one scan opens one review.
 public nonisolated enum IOSScanState: Sendable, Equatable {
-    case preparing, scanning, failed(IOSScanFailure), delivered
+    /// `interrupted`: the system withholds the camera (another app uses it, or WGEX is beside another app) and gives it back.
+    case preparing, scanning, interrupted, failed(IOSScanFailure), delivered
 
     /// A camera event.
     public enum Event: Sendable, Equatable {
-        case running, payload, failure(IOSScanFailure)
+        case running, payload, failure(IOSScanFailure), interrupted, resumed
     }
 
     /// The state after `event`.
@@ -21,16 +22,24 @@ public nonisolated enum IOSScanState: Sendable, Equatable {
         case (.delivered, _), (.failed, _): self
         case (_, .payload): .delivered
         case let (_, .failure(failure)): .failed(failure)
-        case (.preparing, .running): .scanning
-        case (.scanning, .running): self
+        case (_, .interrupted): .interrupted
+        // Only the end of the interruption ends it: a start that was reported late does not.
+        case (.interrupted, .running): self
+        case (_, .running), (_, .resumed): .scanning
         }
     }
 
     /// Whether to wait over the camera area.
     public var isPreparing: Bool { self == .preparing }
 
-    /// Title and explanation for a failure; nil while waiting or scanning.
+    /// The camera view stays in place: a failure ends it, an interruption only covers it, since scanning then goes on by itself.
+    public var keepsCamera: Bool {
+        if case .failed = self { false } else { true }
+    }
+
+    /// Title and explanation for a failure or an interruption; nil while waiting or scanning.
     public var explanation: (title: String, body: String)? {
+        if self == .interrupted { return (PlatformStrings.scanInterruptedTitle, PlatformStrings.scanInterruptedBody) }
         guard case let .failed(failure) = self else { return nil }
         switch failure {
         case .cameraDenied: return (PlatformStrings.scanDeniedTitle, PlatformStrings.scanDeniedBody)
@@ -62,12 +71,20 @@ public nonisolated enum IOSPendingReviewPlan {
     ) -> Bool {
         hasReview && onboardingComplete && !restorationPending && !addSheetOpen && !editorOpen
     }
+
+    /// During first-run setup the import step takes the queued review itself, so a file shared to WGEX there counts as part
+    /// of the set-up. On every other step it waits for the import step, or for the shell after setup.
+    public static func shouldOfferInSetup(
+        hasReview: Bool, step: IOSOnboardingStep, addSheetOpen: Bool, editorOpen: Bool,
+    ) -> Bool {
+        hasReview && step == .bringTunnels && !addSheetOpen && !editorOpen
+    }
 }
 
 /// The first-run steps in order. The migration steps (`bringTunnels`, `turnOffWireGuard`, `killSwitch`) belong to the guided
-/// migration off the official WireGuard app; `sequence(imported:)` is what a run actually shows.
+/// migration off the official WireGuard app; `sequence(imported:fromWireGuard:)` is what a run actually shows.
 public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
-    case welcome, explainVPN, bringTunnels, turnOffWireGuard, killSwitch, onDemand, forceAllTraffic
+    case welcome, explainVPN, bringTunnels, turnOffWireGuard, killSwitch, connect
 
     /// The step before it in the full order, if any.
     public var previous: IOSOnboardingStep? { Self(rawValue: rawValue - 1) }
@@ -75,44 +92,45 @@ public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
     public var next: IOSOnboardingStep? { Self(rawValue: rawValue + 1) }
     /// One-based position in the full order.
     public var position: Int { rawValue + 1 }
-    /// Steps that import or save must come after the explanation.
-    public var canRequestInstall: Bool { self == .bringTunnels }
     /// The brand mark shows once, on the first step; later steps give the decision the room.
     public var showsMark: Bool { self == .welcome }
-    /// The steps of the migration, which carry Finish Later and Stop Migration.
+    /// The steps that carry Finish Later, and Stop Migration once the tunnels are known to come from the WireGuard app.
     public var isMigrationStep: Bool { self == .bringTunnels || self == .turnOffWireGuard || self == .killSwitch }
 
     /// The stable name saved with the run's progress; the raw value may move when a step is added.
     public var name: String { String(describing: self) }
 
+    /// A run saved on one of the two closing steps of an earlier version comes back on the step that replaced them.
     public init?(name: String) {
-        guard let step = Self.allCases.first(where: { $0.name == name }) else { return nil }
+        let current = ["onDemand", "forceAllTraffic"].contains(name) ? Self.connect.name : name
+        guard let step = Self.allCases.first(where: { $0.name == current }) else { return nil }
         self = step
     }
 
-    /// The steps a run shows. Turning the other VPN off and the kill switch only make sense once a tunnel was brought in.
-    public static func sequence(imported: Bool) -> [IOSOnboardingStep] {
-        allCases.filter { imported || ($0 != .turnOffWireGuard && $0 != .killSwitch) }
+    /// The steps a run shows. The kill switch and the first connection need a tunnel that was brought in; turning WireGuard
+    /// off concerns only a person whose tunnels come from the WireGuard app on this device.
+    public static func sequence(imported: Bool, fromWireGuard: Bool) -> [IOSOnboardingStep] {
+        allCases.filter { step in
+            switch step {
+            case .welcome, .explainVPN, .bringTunnels: true
+            case .turnOffWireGuard: imported && fromWireGuard
+            case .killSwitch, .connect: imported
+            }
+        }
     }
 
-    /// The step after this one in `sequence(imported:)`; nil after the last.
-    public func following(imported: Bool) -> IOSOnboardingStep? {
-        Self.sequence(imported: imported).first { $0.rawValue > rawValue }
+    /// The step after this one in `sequence(imported:fromWireGuard:)`; nil after the last.
+    public func following(imported: Bool, fromWireGuard: Bool) -> IOSOnboardingStep? {
+        Self.sequence(imported: imported, fromWireGuard: fromWireGuard).first { $0.rawValue > rawValue }
     }
 
-    /// The step before this one in `sequence(imported:)`; nil before the first.
-    public func preceding(imported: Bool) -> IOSOnboardingStep? {
-        Self.sequence(imported: imported).last { $0.rawValue < rawValue }
+    /// The step before this one in `sequence(imported:fromWireGuard:)`; nil before the first.
+    public func preceding(imported: Bool, fromWireGuard: Bool) -> IOSOnboardingStep? {
+        Self.sequence(imported: imported, fromWireGuard: fromWireGuard).last { $0.rawValue < rawValue }
     }
 
-    /// One-based place in `sequence(imported:)` for the step label.
-    public func position(imported: Bool) -> Int {
-        Self.sequence(imported: imported).filter { $0.rawValue <= rawValue }.count
-    }
-
-    /// The order is valid when the explanation precedes every step that can request installation.
-    public static var explainsBeforeInstall: Bool {
-        guard let explain = allCases.firstIndex(of: .explainVPN) else { return false }
-        return allCases.enumerated().allSatisfy { index, step in !step.canRequestInstall || index > explain }
+    /// One-based place in `sequence(imported:fromWireGuard:)` for the step label.
+    public func position(imported: Bool, fromWireGuard: Bool) -> Int {
+        Self.sequence(imported: imported, fromWireGuard: fromWireGuard).filter { $0.rawValue <= rawValue }.count
     }
 }

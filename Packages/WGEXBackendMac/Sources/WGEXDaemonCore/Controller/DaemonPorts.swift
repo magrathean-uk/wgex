@@ -10,9 +10,16 @@ public protocol DaemonClock: HealthClock {
     /// Shared kernel continuous seconds in production; injected clocks keep tests in one time domain.
     var continuousNow: TimeInterval { get }
     func sleep(for duration: Duration) async throws
+    /// A periodic wait that may end up to `tolerance` late, so the system can combine it with other wake-ups.
+    func sleep(for duration: Duration, tolerance: Duration) async throws
 }
 
 public extension DaemonClock {
+    /// Injected clocks wake exactly on time.
+    func sleep(for duration: Duration, tolerance _: Duration) async throws {
+        try await sleep(for: duration)
+    }
+
     /// Uses the same kernel clock as XPC clients, rather than this controller's relative origin.
     var continuousNow: TimeInterval {
         XPCClock.continuousSeconds
@@ -32,6 +39,10 @@ public struct ContinuousDaemonClock: DaemonClock {
 
     public func sleep(for duration: Duration) async throws {
         try await ContinuousClock().sleep(for: duration)
+    }
+
+    public func sleep(for duration: Duration, tolerance: Duration) async throws {
+        try await ContinuousClock().sleep(for: duration, tolerance: tolerance)
     }
 }
 
@@ -105,17 +116,20 @@ public struct PolicyModifiers: Sendable, Hashable {
     /// The global Lockdown is on (ADR-009). It forces every blocking phase to end in `block all`, whatever the configured
     /// tunnel's own kill switch says.
     public let lockdown: Bool
+    /// The intended tunnel's ranges without a route, because a local network of this Mac holds their place.
+    public let unroutedRanges: [IPAddressRange]
     public init(
         allowLAN: Bool, captiveWindow: CaptiveWindowRecord?, consoleUID: UInt32?, underlay: UnderlaySnapshot,
         exclusions: [IPAddressRange] = [], exclusionPorts: [PortExclusion] = [], lockdown: Bool = false,
+        unroutedRanges: [IPAddressRange] = [],
     ) {
-        self.lockdown = lockdown
+        self.lockdown = lockdown; self.unroutedRanges = unroutedRanges
         self.allowLAN = allowLAN; self.captiveWindow = captiveWindow; self.consoleUID = consoleUID; self.underlay = underlay
         self.exclusions = exclusions; self.exclusionPorts = exclusionPorts
     }
 }
 
-/// Supplements PolicyEnforcing until Core's phase-0 policy shape carries modifiers and pf token management.
+/// Daemon port for the packet filter: policies, their modifiers and pf token management.
 public protocol DaemonPolicyManaging: Sendable {
     /// Applies the policy using the canonical daemon failure taxonomy.
     func apply(_ policy: PacketFilterPolicy) async throws(DaemonFailure)
@@ -138,7 +152,8 @@ public protocol DaemonPolicyManaging: Sendable {
     /// shrink to the clean ledger. After a disconnect whose own shrink failed, the record shrinks here too (M08-T19d).
     func finishTeardown() async throws
     /// Whether the loaded non-connected policy really blocks traffic: false for a kill-switch-off failure state, which
-    /// renders no final `block all` (the fail-safe block-all load always reports true).
+    /// renders no final `block all` (the fail-safe block-all load always reports true). It has no default: the status says
+    /// `blocked` on this answer, so a port or an adapter that forgets it must not compile.
     func blocksTraffic() async -> Bool
 }
 
@@ -151,11 +166,6 @@ public extension DaemonPolicyManaging {
     /// Ports without the translation hold nothing back.
     func ipv6PortTranslationHeld() async -> Bool {
         false
-    }
-
-    /// Ports that cannot tell report that the loaded policy blocks (fail closed).
-    func blocksTraffic() async -> Bool {
-        true
     }
 
     /// Ports without the translation keep no NAT record.
@@ -207,8 +217,10 @@ public struct ProtectionExpectation: Sendable {
     public let resources: GenerationResources
     public let policy: PacketFilterPolicy
     public let engine: any EngineControlling
-    public init(resources: GenerationResources, policy: PacketFilterPolicy, engine: any EngineControlling) {
-        self.resources = resources; self.policy = policy; self.engine = engine
+    /// The regular check of a tunnel nothing has happened to; every other check reads everything.
+    public let periodic: Bool
+    public init(resources: GenerationResources, policy: PacketFilterPolicy, engine: any EngineControlling, periodic: Bool = false) {
+        self.resources = resources; self.policy = policy; self.engine = engine; self.periodic = periodic
     }
 }
 

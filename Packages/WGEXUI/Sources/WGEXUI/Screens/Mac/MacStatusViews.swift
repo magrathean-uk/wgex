@@ -69,7 +69,7 @@
             .onChange(of: model.selectedProfileID) { model.repairSelection() }
             .macUninstallOffer(model.uninstall)
             .macDeleteTunnelAlert(model: model, pending: $pendingDeletion)
-            .frame(minWidth: 1000, minHeight: 700)
+            .frame(minWidth: 720, minHeight: 480) // Fits a 13-inch MacBook set to larger text; every page scrolls.
             .accessibilityElement(children: .contain)
             .wgexAX(.main, "surface", label: model.detailPresentation.accessibilityLabel)
         }

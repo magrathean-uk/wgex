@@ -75,6 +75,21 @@ private struct CutoverTrialGuardTests {
         await app.invalidate()
     }
 
+    /// A confirm that names a trial (the first-connection test) never confirms another one: that trial keeps its automatic
+    /// return. The named trial is confirmed, and the CLI's unnamed confirm is unchanged.
+    @Test
+    func `a confirm that names a trial confirms only that trial`() async throws {
+        let harness = try ControllerHarness()
+        try await arm(harness)
+        let armed = try #require(harness.journal.snapshot().cutover?.id)
+        let app = try await connectedApp(harness)
+        #expect(try await send(app, .confirmCutover, onlyCutoverTrial: UUID()) == .error(.cutoverTrialChanged))
+        #expect(harness.journal.snapshot().cutover?.isArmed == true)
+        #expect(try await send(app, .confirmCutover, onlyCutoverTrial: armed) == .ok)
+        #expect(harness.journal.snapshot().cutover?.state == .confirmed)
+        await app.invalidate()
+    }
+
     /// M04-T37 fix round 1 (REV-M04-T37 Medium): a guarded disarm held before its durable write, then a newer cutover start
     /// of the profile. The disarm passed its trial check, so no trial arms until it ends: the start is refused, and the
     /// disarm never clears the selection of a trial armed after its check.

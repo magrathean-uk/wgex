@@ -11,15 +11,20 @@
     public struct IOSTunnelPage<Model: IOSAppState>: View {
         private let model: Model
         private let profileID: UUID
+        /// Reports whether the protection page pushed from here has unsaved edits, so the window can ask before leaving it.
+        private let onDirtyChange: ((Bool) -> Void)?
         @State private var editing = false
         @State private var deletion: IOSDeletionRequest?
+        @State private var switching: IOSTunnelSwitching?
+        @State private var noReply = false
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.dismiss) private var dismiss
         @Environment(\.dynamicTypeSize) private var typeSize
 
-        public init(model: Model, profileID: UUID) {
+        public init(model: Model, profileID: UUID, onDirtyChange: ((Bool) -> Void)? = nil) {
             self.model = model
             self.profileID = profileID
+            self.onDirtyChange = onDirtyChange
         }
 
         public var body: some View {
@@ -63,6 +68,8 @@
                 guard scenePhase == .active, model.activeProfileID == profileID else { return }
                 await model.watchStatistics()
             }
+            .iosReplyWatcher(model: model, profileID: profileID, noReply: $noReply)
+            .iosSwitchDecision(model: model, switching: $switching)
             .iosEditorSheet(model: model, isPresented: $editing)
         }
 
@@ -89,6 +96,8 @@
             )
             return Form {
                 statusSection(page.status, profile: profile)
+                // Where the person turned the tunnel on, not only on the list, which this page covers on iPhone.
+                IOSTunnelNotices(model: model, profile: profile, noReply: noReply)
                 ForEach(page.groups) { group in
                     Section {
                         ForEach(group.rows) { row in rowView(row, profile: profile, page: page) }
@@ -118,7 +127,7 @@
             Section {
                 Toggle(isOn: Binding(
                     get: { model.isTunnelOn(profileID) },
-                    set: { on in Task { await model.setTunnel(profileID, on: on) } },
+                    set: { model.turn(profileID, on: $0, asking: $switching) },
                 )) {
                     IOSClockText(follows: status.followsClock) { now in
                         let live = status.followsClock ? IOSTunnelPagePresentation.liveStatus(
@@ -146,7 +155,7 @@
                     }
                     .accessibilityIdentifier("wgex.tunnel.applying")
                 }
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: profileID) {
                     Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                 }
             }
@@ -169,11 +178,10 @@
                 .buttonStyle(.plain)
                 .contextMenu { copyButton(row) }
             case .protectionPage:
-                NavigationLink { IOSProtectionPage(model: model, profileID: profileID).id(profileID) } label: { IOSRowLinkLabel { labelled(
-                    row,
-                    page: page,
-                ) } }
-                .buttonStyle(.plain)
+                NavigationLink {
+                    IOSProtectionPage(model: model, profileID: profileID, onDirtyChange: onDirtyChange).id(profileID)
+                } label: { IOSRowLinkLabel { labelled(row, page: page) } }
+                    .buttonStyle(.plain)
             case .onDemand:
                 NavigationLink {
                     IOSOnDemandPage(profile: profile) { edit(profile) }
@@ -188,11 +196,12 @@
         private func labelled(_ row: TunnelPageRow, page: IOSTunnelPagePresentation) -> some View {
             VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
                 LabeledContent(row.label) {
-                    // One line beside the label; at accessibility text sizes the value sits under the label and may wrap.
+                    // One line beside the label; at accessibility text sizes the value sits under the label and may wrap. What
+                    // waits for a restart is a sentence and is never cut: it says what is not in force yet.
                     rowValue(row, page: page)
                         .font(row.monospaced ? IOSDesign.body.monospaced() : IOSDesign.body)
                         .monospacedDigit()
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                        .lineLimit(row.link == .protectionPage ? nil : typeSize.isAccessibilitySize ? 3 : 1)
                         .truncationMode(.middle)
                 }
                 // An abbreviated value is read in full, one entry per line, without leaving the page.
@@ -270,6 +279,7 @@
             }
             .iosCardList()
             .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -315,6 +325,8 @@
                     if let ssids = form.ssidSummary {
                         LabeledContent(IOSOnDemandStrings.ssids, value: ssids).textSelection(.enabled)
                     }
+                } footer: {
+                    Text(PlatformStrings.onDemandNote)
                 }
                 Section {
                     Button(MacStrings.editEllipsis, action: edit)
@@ -323,6 +335,7 @@
             }
             .formStyle(.iosCards)
             .navigationTitle(MacStrings.connectOnDemand)
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -362,7 +375,7 @@
                                     .font(.footnote).padding().background(.background)
                                 } else if let stage = editor.saveStage.message {
                                     Text(stage).font(.footnote).padding().background(.background)
-                                } else if let message = model.operationMessage {
+                                } else if let message = model.operationMessage(for: editor.sourceProfile.id) {
                                     Text(message).font(.footnote).padding().background(.background)
                                 }
                             }

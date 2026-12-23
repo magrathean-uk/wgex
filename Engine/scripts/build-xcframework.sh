@@ -11,7 +11,7 @@
 #
 # Output: Packages/WGEXEngine/Binary/WGEXEngine.xcframework and provenance.json
 # beside it. Intermediate archives go to $(build_root)/engine/out
-# (override with WGEX_ENGINE_OUT). Run under 'zsh -lc' so build routing applies.
+# (or wgex-engine-out in the folder WGEX_ENGINE_OUT names). Run under 'zsh -lc' so build routing applies.
 # Every output is built under a temporary name in the same directory and renamed
 # into place (M1-28), so a symlink left at the final name is replaced, never
 # written through into another tree's build. A linked Binary directory or parent
@@ -65,10 +65,12 @@ SCRIPT_SHA="$(source_digest)"
 # Toolchain.lock floors.
 configure_caches
 BUILD="$(build_root)"
-OUT="${WGEX_ENGINE_OUT:-$BUILD/engine/out}"
+OUT="$BUILD/engine/out"
 if ((single)); then
   BIN_DIR="$BUILD/engine/slices/$slices"
   OUT="$BIN_DIR/out"
+elif [[ -n "${WGEX_ENGINE_OUT:-}" ]]; then
+  OUT="$(engine_out_override WGEX_ENGINE_OUT)"
 fi
 XCF="$BIN_DIR/WGEXEngine.xcframework"
 # One build per tree at a time: take the lock before the up-to-date check, so a waiting writer sees the winner's build.

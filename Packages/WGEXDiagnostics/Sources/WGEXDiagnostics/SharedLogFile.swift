@@ -80,6 +80,42 @@ public final class SharedLogFile: Sendable {
         snapshot().entries
     }
 
+    /// Tells one content of the file from another without reading it. Every writer appends or replaces the file, so an equal
+    /// version means an unchanged log.
+    public struct Version: Sendable, Hashable {
+        fileprivate let file: UInt64
+        fileprivate let size: Int64
+        fileprivate let seconds: Int
+        fileprivate let nanoseconds: Int
+    }
+
+    /// The version of the file now; nil while there is no file. Takes no lock.
+    public var version: Version? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return Version(
+            file: UInt64(info.st_ino), size: Int64(info.st_size),
+            seconds: Int(info.st_mtimespec.tv_sec), nanoseconds: Int(info.st_mtimespec.tv_nsec),
+        )
+    }
+
+    /// A changed log and the version to ask with next time.
+    public struct Change: Sendable, Hashable {
+        public let entries: [Entry]
+        /// Taken before the lines were read, so a line written meanwhile is read the next time. Nil after a read that failed, so
+        /// that the next call tries again.
+        public let version: Version?
+    }
+
+    /// ``read()`` away from the caller's actor, or nil when the file is still at `known`.
+    @concurrent
+    public func read(changedSince known: Version?) async -> Change? {
+        let current = version
+        guard current != known else { return nil }
+        let found = snapshot()
+        return Change(entries: found.entries, version: found.readable ? current : nil)
+    }
+
     /// Like ``read()``, with the facts needed to label a partial result. A file that does not exist yet is readable and empty.
     public func snapshot() -> Snapshot {
         // Without the lock (for example a read-only directory) the file is still read: eviction replaces it by an atomic

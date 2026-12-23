@@ -1095,6 +1095,12 @@ def stamp_fixture_project(root):
     (root / "WGEX.xcodeproj/wgex-inputs.sha256").write_text(result.stdout)
 
 
+def checkout_folder(root):
+    """The folder of checkout `root` under a build base (Config/Scripts/build_root.py)."""
+    resolved = Path(root).resolve()
+    return f"{resolved.name}-{hashlib.sha256(os.fsencode(resolved)).hexdigest()[:12]}"
+
+
 class ToolingTests(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory(prefix="wgex-tooling-", dir=os.environ["TMPDIR"],
@@ -1222,6 +1228,40 @@ class ToolingTests(unittest.TestCase):
         for base in ("relative", str(root), str(root.parent)):
             with self.assertRaises(ValueError):
                 helper.build_root(root, base_env | {"WGEX_BUILD_ROOT": base})
+        # Two checkouts whose folders have the same name never share output, and one checkout has one folder however it is named.
+        twin, alias = self.work / "elsewhere/renamed-tree", self.work / "alias"
+        twin.mkdir(parents=True)
+        alias.symlink_to(root)
+        self.assertNotEqual(helper.build_root(root, base_env), helper.build_root(twin, base_env))
+        self.assertEqual(helper.build_root(root, base_env), helper.build_root(alias, base_env))
+
+    def test_vendor_ledger_statuses_agree_with_the_adaptations_table(self):
+        """The notices in the apps say which vendored files WGEX adapted; the ledger check keeps that true both ways."""
+        notices = self.module("Tools/lint/notices.py")
+        ledger = notices.LEDGER.read_text()
+        self.assertEqual(notices.check_ledger(notices.parse_ledger()), [])
+        copy = self.work / "PATCHES.md"
+        hub = next(line for line in ledger.splitlines(keepends=True) if line.startswith("| `") and "/StatusHub.swift`" in line)
+        for changed, expected in ((ledger.replace("| reference only |", "| adapted |", 1), "Status must be 'reference only'"),
+                                  (ledger.replace("| adapted |", "| reference only |", 1), "Status must be 'adapted'"),
+                                  (ledger.replace(hub, ""), "StatusHub.swift: says it is adapted from firezone")):
+            with self.subTest(expected=expected), patch.object(notices, "LEDGER", copy):
+                self.assertNotEqual(changed, ledger)
+                copy.write_text(changed)
+                problems = notices.check_ledger(notices.parse_ledger())
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(expected, problems[0])
+
+    def test_every_app_with_an_engine_extension_bundles_the_notices(self):
+        """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""
+        targets = dict(re.findall(r"^  (WGEX[\w-]*):\n((?:    .*\n|\n)+)", (ROOT / "project.yml").read_text(), re.M))
+        engine = {name for name, body in targets.items() if "product: WGEXEngine\n" in body and "type: app-extension" in body}
+        apps = {name: body for name, body in targets.items()
+                if "type: application" in body and any(f"- target: {extension}\n" in body for extension in engine)}
+        self.assertLessEqual({"WGEXiOS", "WGEXTV"}, set(apps))
+        for name, body in apps.items():
+            with self.subTest(app=name):
+                self.assertIn("      - path: THIRD_PARTY_NOTICES.md\n        buildPhase: resources\n", body)
 
     def test_project_is_regenerated_when_the_source_file_set_changes(self):
         """A rebase that adds a Swift file under Apps/ must regenerate WGEX.xcodeproj; no change must not."""
@@ -1255,6 +1295,12 @@ class ToolingTests(unittest.TestCase):
         self.assertEqual(ensure(), 3, "removed file: regenerate")
         (root / "project.yml").write_text("name: WGEX2\n")
         self.assertEqual(ensure(), 4, "project.yml content changed: regenerate")
+        # Some test sources are links to app sources (WGEXUITests/AppComposition).
+        linked = root / "Apps/Linked.swift"
+        linked.symlink_to("WGEXMac/App.swift")
+        self.assertEqual(ensure(), 5, "added link: regenerate")
+        linked.unlink()
+        self.assertEqual(ensure(), 6, "removed link: regenerate")
 
     def test_lab_python_paths_and_helper_publication_use_tree_root(self):
         state = self.module("Tools/lab/state.py")
@@ -1263,7 +1309,7 @@ class ToolingTests(unittest.TestCase):
         # The lab resolves its build root and rejects symlinks in state paths.
         work = self.work.resolve()
         base = work / "override"
-        expected = base / ROOT.name
+        expected = base / checkout_folder(ROOT)
         with patch.dict(os.environ, {"WGEX_BUILD_ROOT": str(base)}):
             self.assertEqual(verdict.report_root(True, None), expected / "lab-verdict-replay")
             self.assertEqual(verdict.report_root(False, None), expected / "lab-verdict-failures")
@@ -1917,7 +1963,7 @@ class ToolingTests(unittest.TestCase):
                 self.assertEqual(original["routing"]["CLEAN_DEV_SESSION"], expected_stamp)
                 self.assertEqual(original["routing"]["TMPDIR"], str(cache / "scratch" / expected_stamp / "tmp"))
                 self.assertEqual(original["routing"]["CLEAN_DEV_BUILDS"], str(cache / "builds" / expected_stamp))
-                self.assertEqual(original["build_root"], str(cache / "builds" / expected_stamp / ROOT.name))
+                self.assertEqual(original["build_root"], str(cache / "builds" / expected_stamp / checkout_folder(ROOT)))
                 # Simulate the already-routed caller entering a real timed step; the login shell must keep these paths.
                 caller |= original["routing"] | {"CLAUDE_CODE_MESSAGING_TOKEN": "fixture", "CLAUDE_CODE_MESSAGING_SOCKET": "fixture"}
                 result = subprocess.run(self.GATE_STEP + ["probe/claude-routing"] + command, env=caller,
@@ -1925,18 +1971,6 @@ class ToolingTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("gate-step: probe/claude-routing exit=0", result.stderr)
                 self.assertEqual(json.loads(result.stdout), original)
-
-    def test_gate_allowlist_docs_cover_go_callers_and_drop_counts(self):
-        """F2/F4: the public rule states the caller Go policy and describes the conditional entry line accurately."""
-        text = " ".join((ROOT / "CONTRIBUTING.md").read_text().split())
-        with self.subTest(finding="F2"):
-            self.assertIn("`GOPROXY`, `GOTOOLCHAIN`, `GOSUMDB` and `GOVULNDB` pass with whatever value any caller exported", text)
-            self.assertIn("This is acceptable for the wrapped offline gate: its wrapper fixes these values and `WGEX_OFFLINE=1` skips the advisory database", text)
-            self.assertIn("an unwrapped caller with `WGEX_OFFLINE` unset still chooses these values", text)
-        with self.subTest(finding="F4"):
-            self.assertIn("Each step that drops anything prints one line with a count", text)
-        with self.subTest(finding="F1"):
-            self.assertIn("`CLAUDE_CODE_SESSION_ID`", text)
 
     def test_gate_entry_and_selftest_share_one_allowlist(self):
         """M1-44 item 2: the gate entry and the self-test use one definition (Config/Scripts/knobs.py), so they cannot drift:
@@ -2488,7 +2522,7 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         match = re.search(r"reproducer=(\S+) seed=123", crash.stdout)
         self.assertIsNotNone(match, crash.stdout)
         retained = Path(match.group(1))
-        self.assertTrue(retained.is_relative_to(self.work / "builds/fuzz-tree/fuzz-findings"))
+        self.assertTrue(retained.is_relative_to(self.work / "builds" / checkout_folder(root) / "fuzz-findings"))
         self.assertEqual(retained.read_bytes(), b"fixture crash")
 
     def test_build_roots_and_cache_fallback(self):
@@ -2511,13 +2545,19 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                     with self.subTest(library=library, tree=tree, overrides=overrides):
                         result = self.shell(f'source "{target}"; build_root', env | overrides)
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stdout, str(base / tree))
+                        self.assertEqual(result.stdout, str(base / checkout_folder(root)))
                         cached = self.shell(f'source "{target}"; dependency_cache', env | overrides)
                         self.assertEqual(cached.returncode, 0, cached.stderr)
-                        self.assertEqual(cached.stdout, str(base / tree / "wgex-deps"))
+                        self.assertEqual(cached.stdout, str(base / checkout_folder(root) / "wgex-deps"))
                         persistent = self.shell(f'source "{target}"; dependency_cache',
                                                 env | overrides | {"CLEAN_DEVELOPMENT_CACHE_ROOT": "/tmp/persistent"})
                         self.assertEqual(persistent.stdout, "/tmp/persistent/wgex-deps")
+
+    def test_release_script_tests_pass(self):
+        """The safety rules of release-mac.sh, against stand-ins for every tool that signs, uploads or contacts Apple."""
+        result = subprocess.run(["bash", str(ROOT / "Config/Scripts/tests/release-mac-test.sh")],
+                                capture_output=True, text=True, timeout=900)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def track_fixture(self, root):
         self.assertTrue(root.is_relative_to(self.work))
@@ -2553,8 +2593,14 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         source = root / "Engine/go/bridge/main.go"
         source.touch()
         self.assertEqual(self.digest(root).stdout, original.stdout)
+        # Vendored code is compiled into the archive: adding, editing or removing a file there changes the digest.
         vendor = root / "Engine/go/vendor/upstream.go"
-        vendor.write_text("not an input\n")
+        vendor.write_text("vendored\n")
+        added = self.digest(root).stdout
+        self.assertNotEqual(added, original.stdout)
+        vendor.write_text("edited\n")
+        self.assertNotIn(self.digest(root).stdout, (added, original.stdout))
+        vendor.unlink()
         self.assertEqual(self.digest(root).stdout, original.stdout)
         for name in ("Engine/go/bridge/main.go", "Engine/go/vendor/modules.txt", "Engine/scripts/build.sh"):
             path = root / name
@@ -2673,8 +2719,9 @@ create_xcframework() { mkdir -p "$1"; }
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(production.read_text(), "production must survive")
         self.assertEqual((xcf / "marker").read_text(), "five slices")
-        self.assertTrue((self.work / "builds/source/engine/slices/macos/provenance.json").is_file())
-        provenance = json.loads((self.work / "builds/source/engine/slices/macos/provenance.json").read_text())
+        built = self.work / "builds" / checkout_folder(root)
+        self.assertTrue((built / "engine/slices/macos/provenance.json").is_file())
+        provenance = json.loads((built / "engine/slices/macos/provenance.json").read_text())
         self.assertEqual(provenance["source_revision"], "unknown")
         self.assertEqual(shared.read_text(), "shared cache must survive")
         self.copy_source(ROOT / "Engine/scripts/build-test-support.sh", root / "Engine/scripts/build-test-support.sh")
@@ -4960,6 +5007,29 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertIn("pipeline=3", result.stderr)
         self.assertEqual(len(self.kept_logs("flood3")[0].read_text().splitlines()), 50000)
 
+    def test_xcodebuild_failure_names_its_errors_and_failed_commands_on_their_own_lines(self):
+        """An error far above the last 80 lines is still printed as the compiler wrote it, once and with its path relative
+        to the tree, and so is each failed command; a run that passed prints neither."""
+        library = self.filter_library()
+        root = subprocess.run(["bash", "-c", f'source "{library}"; printf %s "$WGEX_ROOT"'], check=True, capture_output=True,
+                              text=True, env=os.environ | {"PATH": "/usr/bin:/bin"}).stdout
+        error = "Screen.swift:12:9: error: cannot find 'missing' in scope"
+        transcript = "\n".join([
+            f"{root}/{error}", "a note about error handling", f"{root}/{error}", *(f"line {number}" for number in range(200)),
+            "** TEST BUILD FAILED **", "", "The following build commands failed:",
+            f"\tSwiftCompile normal arm64 {root}/A.swift {root}/B.swift (in target 'Fixture' from project 'Fixture')",
+            "(1 failure)", ""])
+        for status, wanted in ((65, 1), (0, 0)):
+            with self.subTest(status=status):
+                result = self.run_filter(transcript, script=f"xcodebuild_filter named >/dev/null; xcodebuild_finish named {status} 0")
+                self.assertEqual(result.returncode, status, result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines.count("xcodebuild errors (named):"), wanted, result.stdout)
+                self.assertEqual(lines.count(error), wanted, result.stdout)
+                self.assertEqual(lines.count("error: build command failed: SwiftCompile normal arm64 A.swift B.swift "
+                                             "(in target 'Fixture' from project 'Fixture')"), wanted, result.stdout)
+                self.assertNotIn("a note about error handling", lines)
+
     def test_every_xcodebuild_build_or_test_call_pipes_into_the_filter(self):
         """M1-23: no xcodebuild build/test invocation under Config/Scripts, Engine/scripts or Tools bypasses the filter."""
         self.assertEqual(xcodebuild_calls_without_filter("xcodebuild build -scheme A 2>&1 | xcodebuild_filter\n"), [])
@@ -5947,6 +6017,9 @@ else:
             "newer-used": d(udid(13), "WGEX iPhone newer-used", lastBootedAt=ago(30), lastUsedAt=ago(1)),
             "newer-booted": d(udid(14), "WGEX iPhone newer-booted", lastBootedAt=ago(1), lastUsedAt=ago(30)),
             "both-stale": d(udid(15), "WGEX iPhone both-stale", lastBootedAt=ago(20), lastUsedAt=ago(30)),
+            # the devices of `just screenshots` (Config/Scripts/test.sh shots_device)
+            "shots-stale": d(udid(16), "WGEX Shots ipad-13in fixturekey", lastBootedAt=ago(20)),
+            "shots-fresh": d(udid(17), "WGEX Shots iphone-6.9in fixturekey", lastBootedAt=ago(2)),
             "unavailable": d(udid(11), "WGEX iPhone unavailable", available=False, lastBootedAt=ago(1)),
             "booting-twin": d(udid(12), "WGEX iPhone fresh", state="Booted", lastBootedAt=ago(1)),
             "shared": d(self.SHARED_UDID, "iPhone 18 Pro", lastBootedAt=ago(100)),
@@ -5957,7 +6030,7 @@ else:
         }
         world = self.simulator_world(name, devices={
             self.IOS27: [zoo[k] for k in ("fresh", "stale", "booted", "creating", "dup-twin", "dup-kept", "no-time", "used-stale",
-                                          "newer-used", "newer-booted", "both-stale", "unavailable", "booting-twin", "shared", "lookalike-case", "lookalike-ipad",
+                                          "newer-used", "newer-booted", "both-stale", "shots-stale", "shots-fresh", "unavailable", "booting-twin", "shared", "lookalike-case", "lookalike-ipad",
                                           "lookalike-bare", "lookalike-glued")],
             old: [d(udid(10), "WGEX iPhone gone-runtime", lastBootedAt=ago(1))],
             tv: [d(udid(9), "WGEX Apple TV gone-runtime", lastBootedAt=ago(1))]})
@@ -5975,7 +6048,7 @@ else:
         dry = self.prune(root, world)
         self.assertEqual(dry.returncode, 0, dry.stderr)
         decisions = {line.split("\t")[2]: (line.split("\t")[0], line.split("\t")[3]) for line in dry.stdout.splitlines()[1:]}
-        expected_delete = {"stale", "used-stale", "both-stale", "dup-twin", "unavailable", "gone-ios", "gone-tv"}
+        expected_delete = {"stale", "used-stale", "both-stale", "shots-stale", "dup-twin", "unavailable", "gone-ios", "gone-tv"}
         self.assertEqual({udid for udid, (verdict, _) in decisions.items() if verdict == "would-delete"},
                          {ids[key] for key in expected_delete})
         # every WGEX device gets a line (name, UDID, reason); the non-WGEX ones get none
@@ -5985,7 +6058,7 @@ else:
             self.assertIn("not booted for", decisions[ids[key]][1])
         self.assertIn("lastUsedAt", decisions[ids["used-stale"]][1])
         self.assertIn("lastBootedAt", decisions[ids["both-stale"]][1])  # the newer of the two stamps is the one named
-        self.assertEqual({decisions[ids[key]][0] for key in ("newer-used", "newer-booted")}, {"keep"})
+        self.assertEqual({decisions[ids[key]][0] for key in ("newer-used", "newer-booted", "shots-fresh")}, {"keep"})
         self.assertIn("duplicate of " + ids["dup-kept"], decisions[ids["dup-twin"]][1])
         self.assertIn("no longer installed or available", decisions[ids["gone-ios"]][1])
         self.assertIn("no longer installed or available", decisions[ids["gone-tv"]][1])
@@ -6017,7 +6090,7 @@ else:
         self.assertEqual(self.verbs(world, "delete"), [])
         result = self.prune(root, world, "--apply", STUB_SIM="delete-fail")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(len(re.findall(r"(?m)^delete-failed\t", result.stdout)), 7)  # the seven stale, duplicate or orphaned devices
+        self.assertEqual(len(re.findall(r"(?m)^delete-failed\t", result.stdout)), 8)  # the eight stale, duplicate or orphaned devices
         self.assertEqual(len(self.sim_devices(world)), len(ids))
         # the recipe exists, and no gate runs it
         listing = subprocess.run(["just", "--dry-run", "sim-prune", "--apply"], cwd=ROOT, capture_output=True, text=True)
@@ -6658,23 +6731,6 @@ echo "$status $out"'''
         self.assertEqual((result.returncode, result.stdout), (1, ""), result.stderr)
         self.assertIn("2 gate steps recorded, failed: fixture/bad", result.stderr)
 
-    def test_knobs_module_states_the_allowlist_and_keeps_a_reason_for_every_corpus_entry(self):
-        """M1-44 and M1-10x: knobs.py states the allowlist, what it leaves to env.zsh and what it breaks, and keeps a reason
-        line for each corpus entry (each zsh name, each named tool knob, the GIT_ prefix) the self-test still builds
-        polluted callers from."""
-        text = (ROOT / "Config/Scripts/knobs.py").read_text()
-        for phrase in ("Gate entry is an allowlist", "The list (GATE_ALLOWED_NAMES", "GOFLAGS is not on the list",
-                       "What the list leaves to env.zsh", "What it breaks, on purpose", "Trusted inputs (TRUSTED_NAMES",
-                       "Nothing strips by it any more", "Corpus:"):
-            self.assertIn(phrase, text)
-        for name in sorted(knobs.ZSH_KNOB_NAMES - {"CDPATH", "TMOUT"}) + sorted(knobs.TOOL_KNOB_NAMES) + ["GIT_TEST_FSMONITOR"]:
-            self.assertIn(name, text, name)
-        for name in sorted(knobs.CONFIG_REDIRECT_NAMES | {"XDG_CONFIG_HOME", "GIT_OPTIONAL_LOCKS"}):
-            self.assertRegex(text, rf"\n  {name} +\S", name)  # a reason line of its own
-        self.assertIn("every GIT_* variable is hostile, not a list of names", text)
-        for name in ("ROUTED_DEFAULTS", "INERT_VALUES", "KNOB_EXEMPT", "GATE_KEPT_PREFIXES"):
-            self.assertNotIn(name, text, name)  # the per-value and per-prefix exceptions of the strip list are gone
-
     def require_ps(self):
         """These tests read process ids and groups with ps(1); an outer sandbox can forbid running it (Operation not
         permitted). Skipped there with that reason; they run on any host where ps works, as the gate runs them."""
@@ -6798,6 +6854,7 @@ echo "$status $out"'''
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = result.stdout + result.stderr
         self.assertIn("just test ios", commands)
+        self.assertIn("just smoke ios", commands)
         self.assertIn("WGEX_GO_RACE_COUNT=1", commands)
         packages = re.findall(r"WGEX_LAB_BUILD=1 just test (\w+)", commands)
         self.assertEqual(set(packages), {"WGEXBackendMac", "WGEXProfileStore", "WGEXUI"})
@@ -6845,7 +6902,7 @@ echo "$status $out"'''
             path = bins / name
             path.write_text(script)
             path.chmod(0o755)
-        products = self.work / "link-builds" / ROOT.name / "derived-data/Build/Products/Release/WGEX.app/Contents/MacOS"
+        products = self.work / "link-builds" / checkout_folder(ROOT) / "derived-data/Build/Products/Release/WGEX.app/Contents/MacOS"
         products.mkdir(parents=True)
         # The command line helper ships inside the app and is scanned for forbidden names like the two main binaries.
         helper = products.parent / "Helpers/wgex"
@@ -6930,7 +6987,7 @@ echo "$status $out"'''
         nm.write_text('#!/bin/bash\ncat "$1"\n')
         nm.chmod(0o755)
         base = self.work / "engine-link-builds"
-        products = base / ROOT.name / "derived-data/Build/Products"
+        products = base / checkout_folder(ROOT) / "derived-data/Build/Products"
         hosts = ("Debug/WGEXDaemon", "Debug-iphonesimulator/WGEXTunnel.appex/WGEXTunnel",
                  "Debug-appletvsimulator/WGEXTunnel.appex/WGEXTunnel")
         clients = ("Debug/WGEX.app/Contents/MacOS/WGEX", "Debug/wgex",
@@ -6998,7 +7055,14 @@ class OwnMacReleaseTests(unittest.TestCase):
         self.put("Config/Scripts/build-own-mac.sh", script)
         self.put("Config/Scripts/generate-build-identifiers.sh", "#!/bin/bash\nexit 0\n")
         self.put("Engine/scripts/source-digest.py", "import sys\nsys.exit(0)\n")
-        self.put("Engine/scripts/check-link.sh", '#!/bin/bash\nprintf "%s\\n" "$WGEX_BUILD_ROOT" "$@" >"$HOME/../link-call"\n'
+        # The pin check is recorded with its place in the build, and can be made to fail in either mode.
+        self.put("Config/Scripts/verify-package-resolved.py", """import json, pathlib, sys
+work = pathlib.Path(__file__).resolve().parents[3]
+with (work / "pin-calls").open("a") as f:
+    f.write(sys.argv[1] + (" after xcodebuild" if (work / "calls").exists() else " before xcodebuild") + "\\n")
+sys.exit(json.loads((work / "control.json").read_text()).get("WGEX_TEST_PINS") == sys.argv[1])
+""")
+        self.put("Engine/scripts/check-link.sh", '#!/bin/bash\nprintf "%s\\n" "$@" >"$HOME/../link-call"\n'
                  '[[ ! -e "$HOME/../WGEX_TEST_LINK_FAILURE" ]]\n')
         self.put("Tools/lint/check-entitlements.sh", '#!/bin/bash\ncat >/dev/null\n[[ ! -e "$HOME/../WGEX_TEST_ENT_FAILURE" ]]\n')
         self.put("Config/OwnMacRelease.xcconfig", "// synthetic\n")
@@ -7149,8 +7213,7 @@ elif "--verify" not in args:
                 "ApplicationIdentifierPrefix": [self.TEAM], "ExpirationDate": datetime.datetime(2090, 1, 1),
                 "DeveloperCertificates": [self.certificate], "Entitlements": {
                     "application-identifier": appid, "com.apple.developer.team-identifier": self.TEAM,
-                    "keychain-access-groups": [self.TEAM + ".*"],
-                    "com.apple.security.application-groups": [self.TEAM + ".*"]}}
+                    "keychain-access-groups": [self.TEAM + ".*"]}}
         data.update(updates)
         self.profile.write_bytes(plistlib.dumps(data))
 
@@ -7186,7 +7249,7 @@ elif "--verify" not in args:
         self.assertTrue((attempt / "PASSED").is_file())
         self.assertTrue((attempt / "app.dr").is_file())
         self.assertEqual((self.work / "link-call").read_text().splitlines(),
-                         [str(attempt / "link-check"), "--release", "mac", "own-mac"])
+                         ["--release", "mac", "own-mac", str(attempt / "derived-data/Build/Products")])
         self.assertFalse(self.output.exists())
 
     def test_private_paths_reject_a_different_device_before_security(self):
@@ -7230,8 +7293,7 @@ elif "--verify" not in args:
 
     def test_preflight_rejects_uncovered_groups_and_wrong_application_identifier(self):
         for key, value in (("keychain-access-groups", ["WRONGTEAM1.*"]),
-                           ("com.apple.security.application-groups", ["group." + self.BASE]),
-                           ("com.apple.security.application-groups", [self.TEAM + ".*extra"]),
+                           ("keychain-access-groups", [self.TEAM + ".*extra"]),
                            ("application-identifier", self.TEAM + ".wrong")):
             with self.subTest(key=key, value=value):
                 self.write_profile()
@@ -7244,7 +7306,6 @@ elif "--verify" not in args:
     def test_preflight_accepts_exact_profile_groups(self):
         profile = plistlib.loads(self.profile.read_bytes())
         appid = self.TEAM + "." + self.BASE
-        profile["Entitlements"]["com.apple.security.application-groups"] = [appid]
         profile["Entitlements"]["keychain-access-groups"] = [appid]
         self.profile.write_bytes(plistlib.dumps(profile))
         result = self.run_recipe()
@@ -7318,7 +7379,7 @@ elif "--verify" not in args:
             args = json.loads((self.work / "xcode-args.json").read_text())
             self.assertEqual(args[args.index("-derivedDataPath") + 1], str(self.output / name / "derived-data"))
             self.assertEqual((self.work / "link-call").read_text().splitlines(),
-                             [str(self.output / name / "link-check"), "--release", "mac", "own-mac"])
+                             ["--release", "mac", "own-mac", str(self.output / name / "derived-data/Build/Products")])
             security_calls = (self.work / "security-calls").read_text()
             xcode_calls = self.calls.read_text()
             self.assertNotEqual(self.run_recipe(name, extra=extra).returncode, 0)
@@ -7513,6 +7574,19 @@ elif "--verify" not in args:
             result = self.run_recipe(mode, extra={"WGEX_TEST_EMBEDDED": mode})
             self.assertNotEqual(result.returncode, 0, result.stdout)
 
+    def test_package_pins_are_installed_before_and_verified_after_the_build(self):
+        self.assertEqual(self.run_recipe("pinned").returncode, 0)
+        self.assertEqual((self.work / "pin-calls").read_text().splitlines(),
+                         ["--install before xcodebuild", "--generated after xcodebuild"])
+        self.calls.unlink()
+        for name, mode, built in (("not-installed", "--install", False), ("moved", "--generated", True)):
+            with self.subTest(mode=mode):
+                result = self.run_recipe(name, extra={"WGEX_TEST_PINS": mode})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("package", result.stderr)
+                self.assertEqual(self.calls.exists(), built)
+                self.assertFalse((self.output / name / "PASSED").exists())
+
     def test_build_database_and_activity_logs_are_removed_even_on_failure(self):
         for name, extra in (("success", {}), ("prompt", {"WGEX_TEST_PROMPT": "1"})):
             result = self.run_recipe(name, extra=extra)
@@ -7574,7 +7648,7 @@ printf''')
         self.assertIn("engine-test-symbol", result.stdout)
         self.assertIn("engine-test-module", result.stdout)
 
-    def test_entitlements_own_mac_and_default_group_expectations(self):
+    def test_entitlements_own_mac_and_developer_id_expectations(self):
         for name in ("Tools/lint/check-entitlements.sh", "Tools/lint/lib.sh", "Config/Scripts/lib.sh",
                      "Config/Scripts/build_root.py", "Config/Base.xcconfig", "Apps/WGEXMac/WGEXMac.entitlements",
                      "Apps/WGEXMac/WGEXMac.adhoc.entitlements"):
@@ -7598,8 +7672,8 @@ elif "--entitlements" in args:
             ent["com.apple.developer.team-identifier"] = team if tool == "team" else "WRONGTEAM1"
         if tool == "extra": ent["com.apple.security.network.client"] = True
     elif variant in ("full", "default", "own-mac", "extra"):
-        group = team + "." + base if variant in ("own-mac", "extra") else "group." + base
-        ent = {"com.apple.security.application-groups": [group], "keychain-access-groups": [team + "." + base]}
+        ent = {"keychain-access-groups": [team + "." + base]}
+        if group := os.environ.get("WGEX_TEST_ENT_GROUP"): ent["com.apple.security.application-groups"] = [group]
         if variant != "default":
             ent.update({"com.apple.application-identifier": team + "." + base,
                         "com.apple.developer.team-identifier": team})
@@ -7664,10 +7738,17 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
         self.assertNotEqual(check("full", own_args).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--profile", str(self.profile)]).returncode, 0)
         self.assertNotEqual(check("own-mac", ["--variant", "full", "--own-mac"]).returncode, 0)
+        release_args = ["--variant", "full", "--developer-id", "--profile", str(self.profile)]
+        release = check("own-mac", release_args)
+        self.assertEqual(release.returncode, 0, release.stderr)
+        # No Mac code uses an app group, so a signed app that holds one is refused.
+        for group in ("group." + self.BASE, self.TEAM + "." + self.BASE):
+            self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_GROUP": group}).returncode, 0)
+        self.assertNotEqual(check("own-mac", release_args, {"WGEX_TEST_ENT_TOOL": "bare"}).returncode, 0)
+        self.assertNotEqual(check("extra", release_args).returncode, 0)
+        self.assertEqual(check("own-mac", ["--variant", "full", "--developer-id"]).returncode, 2)
+        self.assertEqual(check("own-mac", release_args + ["--own-mac"]).returncode, 2)
         self.write_profile()
-        profile = plistlib.loads(self.profile.read_bytes())
-        profile["Entitlements"]["com.apple.security.application-groups"].append("group." + self.BASE)
-        self.profile.write_bytes(plistlib.dumps(profile))
         full = check("full", ["--variant", "full", "--profile", str(self.profile)])
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertNotEqual(check("extra", own_args).returncode, 0)
@@ -7676,7 +7757,7 @@ pathlib.Path(sys.argv[-1]).write_bytes(plistlib.dumps({"CFBundleIdentifier": bas
         self.assertNotEqual(check("full", ["--variant", "auto", "--profile", str(self.profile)]).returncode, 0)
         for key, value in (("TeamIdentifier", ["WRONGTEAM1"]), ("ApplicationIdentifierPrefix", ["WRONGTEAM1"]),
                            ("com.apple.developer.team-identifier", "WRONGTEAM1"), ("application-identifier", self.TEAM + ".wrong"),
-                           ("keychain-access-groups", ["WRONGTEAM1.*"]), ("com.apple.security.application-groups", ["group.wrong"])):
+                           ("keychain-access-groups", ["WRONGTEAM1.*"])):
             with self.subTest(profile_guard=key):
                 self.write_profile()
                 profile = plistlib.loads(self.profile.read_bytes())
@@ -7697,15 +7778,16 @@ class IOSDeviceBuildTests(unittest.TestCase):
     IDENTIFIER = "4C1E7A52-0B9D-4F35-9C1A-2D6B8E0F1A3C"
     SOURCES = ("Config/Scripts/build.sh", "Config/Scripts/lib.sh", "Config/Scripts/build_root.py",
                "Config/Scripts/install-ios-device.sh", "Config/Base.xcconfig", "Tools/lint/check-entitlements.sh",
-               "Tools/lint/lib.sh", "Apps/WGEXiOS/WGEXiOS.entitlements", "Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements")
+               "Tools/lint/lib.sh", "Apps/WGEXiOS/WGEXiOS.entitlements", "Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements",
+               "Tools/store/check.py")
     CODESIGN = '''#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys
 work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
 control = json.loads((work / "control.json").read_text())
 args = sys.argv[1:]
 path = pathlib.Path(args[-1])
-team, base = "ABCDE12345", "com.magrathean.WGEXApp.dev"
-identifier = {"WGEXTunnel.appex": base + ".tunnel", "WGEXLiveActivity.appex": base + ".liveactivity"}.get(path.name, base)
+team, base = "ABCDE12345", "com.magrathean.WGEXApp" + ("" if ".xcarchive/" in str(path) else ".dev")
+identifier = {"WGEXTunnel.appex": base + ".tunnel"}.get(path.name, base)
 signature = control.get("signature", "development")
 if "-dvv" in args:
     lines = ["Executable=" + str(path), "Identifier=" + identifier]
@@ -7721,22 +7803,17 @@ if "-dvv" in args:
 elif "--entitlements" in args:
     mode = control.get("entitlements", "good")
     ent = {"application-identifier": team + "." + identifier, "com.apple.developer.team-identifier": team,
-           "get-task-allow": True}
-    if path.name != "WGEXLiveActivity.appex":
-        ent.update({"com.apple.security.application-groups": ["group." + base],
-                    "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
-                    "keychain-access-groups": [team + "." + base]})
-        if path.name == "WGEX.app":
-            ent["com.apple.developer.networking.wifi-info"] = True
-    else:
-        ent["keychain-access-groups"] = [team + "." + identifier]
+           "get-task-allow": True, "com.apple.security.application-groups": ["group." + base],
+           "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+           "keychain-access-groups": [team + "." + base]}
+    if path.name == "WGEX.app": ent["com.apple.developer.networking.wifi-info"] = True
     if mode == "extra" and path.name == "WGEX.app": ent["com.apple.security.network.client"] = True
     if mode == "no-ne" and path.name == "WGEXTunnel.appex": del ent["com.apple.developer.networking.networkextension"]
     if mode == "wrong-group" and path.name == "WGEX.app": ent["com.apple.security.application-groups"] = ["group.com.magrathean.WGEXApp"]
     if mode == "wrong-keychain" and path.name == "WGEXTunnel.appex": ent["keychain-access-groups"] = [team + ".other"]
     if mode == "no-task-allow": del ent["get-task-allow"]
     if mode == "distribution-profile": ent["get-task-allow"] = False
-    if mode == "no-team-id" and path.name == "WGEXLiveActivity.appex": del ent["com.apple.developer.team-identifier"]
+    if mode == "no-team-id" and path.name == "WGEXTunnel.appex": del ent["com.apple.developer.team-identifier"]
     sys.stdout.buffer.write(plistlib.dumps(ent))
 else:
     sys.exit(1)
@@ -7779,10 +7856,13 @@ else:
         self.put("Engine/scripts/source-digest.py", "import sys\nsys.exit(0)\n")
         # The real verifier and pin files stay in the tree (build.sh runs it after every build); the stand-in gen.sh
         # records the call and installs the reviewed pin the way the real one does.
-        for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved", "project.yml"):
+        for name in ("Config/Scripts/verify-package-resolved.py", "Toolchain.lock", "Config/Package.resolved", "project.yml",
+                     "Engine/go/go.mod"):
             self.put(name, (ROOT / name).read_text())
         self.put("Config/Scripts/gen.sh", record + "python3 -I Config/Scripts/verify-package-resolved.py --install\n")
-        self.put("Config/Scripts/generate-build-identifiers.sh", record)
+        # The real generator, recorded: the store archive is compared with the identifiers it writes.
+        self.put("Config/Scripts/generate-build-identifiers.sh",
+                 record + (ROOT / "Config/Scripts/generate-build-identifiers.sh").read_text())
         self.stub("xcodebuild", '''#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys
 with (pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "xcodebuild-calls").open("a") as calls:
@@ -7800,8 +7880,15 @@ if args[0] == "build":
 if args[0] == "archive":
     # An archive holds the app and its tunnel under Products/Applications, with the same expanded engine revision.
     app = pathlib.Path(args[args.index("-archivePath") + 1]) / "Products/Applications/WGEX.app"
-    (app / "PlugIns/WGEXTunnel.appex").mkdir(parents=True, exist_ok=True)
-    (app / "Info.plist").write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
+    # It also carries what App Review needs: the export key and one privacy manifest for each of the two bundles.
+    missing = json.loads((pathlib.Path(os.environ["WGEX_TEST_WORK"]) / "control.json").read_text()).get("manifest_missing")
+    manifest = {"NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": []}
+    for bundle in (app, app / "PlugIns/WGEXTunnel.appex"):
+        bundle.mkdir(parents=True, exist_ok=True)
+        if bundle.name != missing:
+            (bundle / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps(manifest))
+    (app / "PlugIns/WGEXTunnel.appex/Info.plist").write_bytes(plistlib.dumps({"ITSAppUsesNonExemptEncryption": True}))
+    (app / "Info.plist").write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab", "ITSAppUsesNonExemptEncryption": True}))
 ''')
         (self.bin / "python3").symlink_to(sys.executable)  # the pin verifier needs tomllib; /usr/bin/python3 may predate it
         self.stub("codesign", self.CODESIGN)
@@ -7810,7 +7897,7 @@ if args[0] == "archive":
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("WGEX_")}
         self.env |= {"PATH": str(self.bin) + ":/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": str(self.scratch),
                      "CLEAN_DEV_BUILDS": str(self.builds), "WGEX_TEST_WORK": str(self.work)}
-        self.app = self.builds / "tree/derived-data/Build/Products/Debug-iphoneos/WGEX.app"
+        self.app = self.builds / checkout_folder(self.tree) / "derived-data/Build/Products/Debug-iphoneos/WGEX.app"
 
     def put(self, name, content):
         path = self.tree / name
@@ -7836,15 +7923,13 @@ if args[0] == "archive":
 
     def make_device_build(self, profile=True, missing_profile=None):
         info = {"CFBundleIdentifier": self.BASE, "CFBundleExecutable": "WGEX", "NSLocalNetworkUsageDescription": "fixture",
-                "NSCameraUsageDescription": "fixture", "NSSupportsLiveActivities": True,
+                "NSCameraUsageDescription": "fixture",
                 "CFBundleDocumentTypes": [{"LSItemContentTypes": ["com.wireguard.config"]}],
                 "UTImportedTypeDeclarations": [{"UTTypeIdentifier": "com.wireguard.config",
                                                 "UTTypeTagSpecification": {"public.filename-extension": ["conf"]}}]}
         bundles = {self.app: info,
                    self.app / "PlugIns/WGEXTunnel.appex": {"NSExtension": {
-                       "NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel"}},
-                   self.app / "PlugIns/WGEXLiveActivity.appex": {"NSExtension": {
-                       "NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}}}
+                       "NSExtensionPointIdentifier": "com.apple.networkextension.packet-tunnel"}}}
         for bundle, plist in bundles.items():
             bundle.mkdir(parents=True, exist_ok=True)
             (bundle / "Info.plist").write_bytes(plistlib.dumps(plist))
@@ -7967,6 +8052,28 @@ if args[0] == "archive":
                 self.assertEqual(self.calls("xcodebuild-calls"), [])
                 self.assertFalse((self.work / "steps").exists())
 
+    def test_store_archive_refuses_a_team_other_than_the_compiled_one(self):
+        self.put("Config/Local.xcconfig", "WGEX_TEAM = PERSONAL01\n")
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("is not the configured WGEX_TEAM", result.stderr)
+        self.assertEqual(self.calls("xcodebuild-calls"), [])
+        self.assertFalse((self.work / "steps").exists())
+
+    def test_store_archive_signed_for_another_keychain_group_fails(self):
+        self.control({"entitlements": "wrong-keychain"})
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("WGEXTunnel.appex is not signed for the compiled Keychain group", result.stderr)
+        self.assertNotIn("nothing was exported", result.stdout)
+
+    def test_store_archive_without_a_privacy_manifest_fails(self):
+        self.control({"manifest_missing": "WGEXTunnel.appex"})
+        result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("has no PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", result.stderr)
+        self.assertNotIn("nothing was exported", result.stdout)
+
     def test_store_archive_without_the_restricted_entitlements_fails(self):
         self.control({"entitlements": "no-ne"})
         result = self.run_script("Config/Scripts/build.sh", "ios-store", "release", self.TEAM)
@@ -8012,7 +8119,7 @@ if args[0] == "archive":
                 self.assert_nothing_installed(result, 1, "is not Development-signed on team " + self.TEAM)
                 self.assertEqual(self.calls("xcrun-calls"), [])
                 self.assertEqual(self.snapshot(self.app), before)
-        for missing in ("WGEX.app", "WGEXTunnel.appex", "WGEXLiveActivity.appex"):
+        for missing in ("WGEX.app", "WGEXTunnel.appex"):
             with self.subTest(missing_profile=missing):
                 shutil.rmtree(self.app)
                 self.make_device_build(missing_profile=missing)
@@ -8072,7 +8179,7 @@ if args[0] == "archive":
     # --- check-entitlements on the device build --------------------------------------------------------------------------
 
     def check(self, *extra):
-        products = self.builds / "tree/derived-data/Build/Products"
+        products = self.builds / checkout_folder(self.tree) / "derived-data/Build/Products"
         return self.run_script("Tools/lint/check-entitlements.sh", "--configuration", "Debug", "--products", str(products),
                                *extra)
 
@@ -8108,7 +8215,7 @@ if args[0] == "archive":
             ({"entitlements": "wrong-keychain"}, "keychain-access-groups is"),
             ({"entitlements": "no-task-allow"}, "get-task-allow is null"),
             ({"entitlements": "distribution-profile"}, "get-task-allow is false"),
-            ({"entitlements": "no-team-id"}, "WGEXLiveActivity.appex: device entitlements differ"),
+            ({"entitlements": "no-team-id"}, "WGEXTunnel.appex: device entitlements differ"),
         )
         for control, message in cases:
             with self.subTest(control=control):

@@ -10,7 +10,25 @@ package extension SecureBundleDescriptor {
     /// Bundle entries reject every ACL; ancestors allow mutation only for root/admin trustees.
     static func aclAssessment(_ descriptor: Int32, ancestor: Bool = false) throws -> (present: Bool, writable: Bool, adminOnly: Bool) {
         #if os(macOS)
-            guard let acl = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else {
+            try assess(acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED), ancestor: ancestor)
+        #else
+            (false, false, false)
+        #endif
+    }
+
+    /// Whether the list of the object at `path` itself (a symbolic link is not followed) lets anyone change it; not opened.
+    static func aclAllowsMutation(atPath path: String) throws -> Bool {
+        #if os(macOS)
+            try assess(acl_get_link_np(path, ACL_TYPE_EXTENDED), ancestor: false).writable
+        #else
+            false
+        #endif
+    }
+
+    #if os(macOS)
+        /// Reads the list `list`, which the caller has just fetched (nil leaves the reason in errno), and frees it.
+        private static func assess(_ list: acl_t?, ancestor: Bool) throws -> (present: Bool, writable: Bool, adminOnly: Bool) {
+            guard let acl = list else {
                 if errno == ENOENT {
                     return (false, false, false)
                 }
@@ -35,16 +53,8 @@ package extension SecureBundleDescriptor {
                     }
                 }
             }
-        #else
-            return (false, false, false)
-        #endif
-    }
+        }
 
-    static func aclAllowsMutation(_ descriptor: Int32) throws -> Bool {
-        try aclAssessment(descriptor).writable
-    }
-
-    #if os(macOS)
         private static func aclTrusteeIsAdmin(_ entry: acl_entry_t) -> Bool {
             guard let qualifier = acl_get_qualifier(entry) else { return false }
             defer { acl_free(qualifier) }

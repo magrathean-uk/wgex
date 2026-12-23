@@ -56,14 +56,30 @@
             let auditToken = Self.auditToken(of: connection)
             #if WGEX_LAB_BUILD
                 // The code behind the audit token must match the installed app or CLI as measured now.
-                guard let requirement = LabClientAdmission(reader: codeIdentity).requirement(auditToken: auditToken) else {
-                    return false
-                }
+                let requirement = LabClientAdmission(reader: codeIdentity).requirement(auditToken: auditToken)
             #else
-                guard let requirement = peerRequirement.withLock({ $0 }) else { return false }
+                let requirement = peerRequirement.withLock { $0 }
             #endif
-            connection.setCodeSigningRequirement(requirement)
-            // Foundation has already enforced the listener requirement before this delegate (Lab: the check above).
+            return Self.admit(
+                requirement: requirement, setRequirement: { connection.setCodeSigningRequirement($0) },
+                configure: { configure(connection, auditToken: auditToken) }, resume: { connection.resume() },
+            )
+        }
+
+        /// The one way a connection is admitted: without a requirement it is refused untouched, and with one the requirement is
+        /// set before anything is exported and before the connection can deliver its first message.
+        package static func admit(
+            requirement: String?, setRequirement: (String) -> Void, configure: () -> Void, resume: () -> Void,
+        ) -> Bool {
+            guard let requirement else { return false }
+            setRequirement(requirement)
+            configure()
+            resume()
+            return true
+        }
+
+        private func configure(_ connection: NSXPCConnection, auditToken: Data?) {
+            // Foundation has already enforced the listener requirement before the delegate (Lab: the delegate's own check).
             let peer = VerifiedPeerIdentity(
                 uid: connection.effectiveUserIdentifier, pid: connection.processIdentifier,
                 auditSessionID: UInt32(bitPattern: connection.auditSessionIdentifier), codeSigningVerdict: .requirementSatisfied,
@@ -73,12 +89,13 @@
             let callbacks = Self.callbacks(connection)
             let daemon = daemon
             let accepted = Task { try await daemon.accept(peer: peer, callbacks: callbacks) }
+            let replies = XPCConnectionBox(connection)
             connection.exportedInterface = NSXPCInterface(with: (any WGEXDaemonXPC).self)
             connection.exportedObject = DaemonExport(
                 daemon: daemon,
                 accepted: accepted,
                 afterUpdateReply: afterUpdateReply,
-                connection: XPCConnectionBox(connection),
+                afterReplies: { replies.connection.scheduleSendBarrierBlock($0) },
             )
             connection.invalidationHandler = {
                 Task {
@@ -87,8 +104,6 @@
                     }
                 }
             }
-            connection.resume()
-            return true
         }
 
         /// The connection's kernel audit token as `audit_token_t` bytes. Foundation exposes it only through key-value coding;
@@ -164,41 +179,43 @@
         }
     }
 
-    private final class DaemonExport: NSObject, WGEXDaemonXPC, Sendable {
+    /// The object the daemon exports on one connection. Tests call it directly: the in-memory transport bypasses it.
+    package final class DaemonExport: NSObject, WGEXDaemonXPC, Sendable {
         private let daemon: any XPCDaemonTransport
         private let accepted: Task<UUID, any Error>
         private let afterUpdateReply: @Sendable () -> Void
-        private let connection: XPCConnectionBox
+        private let afterReplies: @Sendable (@escaping @Sendable () -> Void) -> Void
 
-        init(
+        /// `afterReplies` runs its block once the replies sent so far have left the connection.
+        package init(
             daemon: any XPCDaemonTransport,
             accepted: Task<UUID, any Error>,
             afterUpdateReply: @escaping @Sendable () -> Void,
-            connection: XPCConnectionBox,
+            afterReplies: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void,
         ) {
             self.afterUpdateReply = afterUpdateReply
-            self.connection = connection
+            self.afterReplies = afterReplies
             self.daemon = daemon
             self.accepted = accepted
         }
 
-        func send(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
+        package func send(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
             receive(envelope, secrets: nil, kind: .send, reply: reply)
         }
 
-        func start(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
+        package func start(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
             receive(envelope, secrets: secrets, kind: .start, reply: reply)
         }
 
-        func setStartBeforeLogin(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
+        package func setStartBeforeLogin(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
             receive(envelope, secrets: secrets, kind: .login, reply: reply)
         }
 
-        func subscribe(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
+        package func subscribe(_ envelope: Data, reply: @escaping @Sendable (Data) -> Void) {
             receive(envelope, secrets: nil, kind: .subscribe, reply: reply)
         }
 
-        func armOnDemand(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
+        package func armOnDemand(_ envelope: Data, secrets: Data, reply: @escaping @Sendable (Data) -> Void) {
             receive(envelope, secrets: secrets, kind: .arm, reply: reply)
         }
 
@@ -206,19 +223,31 @@
 
         private func receive(_ envelope: Data, secrets: Data?, kind: Method, reply: @escaping @Sendable (Data) -> Void) {
             Task {
+                let body: Request
+                do { body = try Envelope.decode(envelope).body } catch {
+                    // The client tells another protocol version (an update to finish) from a damaged message.
+                    reply(Self.refusal(error as? DaemonError ?? .malformedMessage))
+                    return
+                }
                 // Prevent bypassing the separate-argument method contract.
-                guard let body = try? Envelope.decode(envelope).body, Self.matches(body, method: kind),
-                      let id = try? await accepted.value
-                else {
-                    reply((try? WireCodec.encode(Reply.error(.malformedMessage))) ?? Data())
+                guard Self.matches(body, method: kind) else {
+                    reply(Self.refusal(.malformedMessage))
+                    return
+                }
+                guard let id = try? await accepted.value else {
+                    reply(Self.refusal(.disconnected))
                     return
                 }
                 let bytes = await daemon.receive(connectionID: id, envelope: envelope, secrets: secrets)
                 reply(bytes)
                 if case .prepareForUpdate = body, (try? WireCodec.decode(Reply.self, from: bytes)) == .ok {
-                    connection.connection.scheduleSendBarrierBlock(afterUpdateReply)
+                    afterReplies(afterUpdateReply)
                 }
             }
+        }
+
+        private static func refusal(_ error: DaemonError) -> Data {
+            (try? WireCodec.encode(Reply.error(error))) ?? Data()
         }
 
         private static func matches(_ request: Request, method: Method) -> Bool {

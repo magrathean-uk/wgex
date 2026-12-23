@@ -14,9 +14,46 @@ private struct ZipArchiveScopeTests {
         #expect(entries.count == 1)
         #expect(entries.first?.0 == "a")
         #expect(entries.first?.1 == [65])
-        #expect(throws: ZipArchiveReader.Failure.invalid) {
-            try ZipArchiveReader.archive(Self.archive([Entry(name: [255] + Array(".conf".utf8), bytes: [65])]))
+    }
+
+    @Test
+    func `a configuration named in an old code page is read, with a name the person can change`() throws {
+        // "Büro" and "Café" as a Windows archiver writes them without the UTF-8 flag, and one byte outside any word.
+        let names: [[UInt8]] = [
+            [0x42, 0x81, 0x72, 0x6F], [0x43, 0x61, 0x66, 0x82], [0xFF], Array("Müller".utf8),
+        ]
+        let entries = names.map { Entry(name: Array("sub/".utf8) + $0 + Array(".conf".utf8), bytes: [65]) }
+        #expect(try ZipArchiveReader.archive(Self.archive(entries)).map(\.0) == ["Büro", "Café", "\u{A0}", "Müller"])
+    }
+
+    @Test(arguments: [false, true])
+    func `an oversized entry named like Finder metadata is judged by its first bytes and never expanded`(compressed: Bool) throws {
+        let size = ZipArchiveReader.maximumEntryBytes + 1
+        let config = Entry(name: Array("a.conf".utf8), bytes: [65])
+        func scan(_ name: String, _ head: [UInt8]) throws -> ([String], ZipArchiveReader.Accounting) {
+            let entry = Entry(
+                name: Array(name.utf8), bytes: head + [UInt8](repeating: 0, count: size - head.count), compressed: compressed,
+            )
+            let accounting = ZipArchiveReader.Accounting()
+            let skipped = try ZipArchiveReader.scanNamingSkipped(Self.archive([entry, config]), accounting: accounting) { _, bytes in
+                bytes[0] = 0
+            }
+            return (skipped, accounting)
         }
+        let magic: [UInt8] = [0, 5, 0x16, 7]
+        let (metadata, first) = try scan("__MACOSX/._photo.conf", magic)
+        #expect(metadata.isEmpty)
+        #expect(first.peak == 1, "only the configuration was decoded")
+        let (other, second) = try scan("._photo.jpg", [1, 2, 3, 4])
+        #expect(other == ["._photo.jpg"])
+        #expect(second.peak == 1)
+        #expect(throws: ZipArchiveReader.Failure.tooLarge) { _ = try scan("._big.conf", [1, 2, 3, 4]) }
+        // A small one is decoded, checked and counted like any other entry.
+        let accounting = ZipArchiveReader.Accounting()
+        let small = Entry(name: Array("._office.conf".utf8), bytes: magic + [9], compressed: compressed)
+        let skipped = try ZipArchiveReader.scan(Self.archive([small, config]), accounting: accounting) { _, bytes in bytes[0] = 0 }
+        #expect(skipped == 0)
+        #expect(accounting.peak == 5 && accounting.live == 0 && accounting.unwiped == 0)
     }
 
     @Test

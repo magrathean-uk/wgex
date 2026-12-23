@@ -54,8 +54,9 @@
                             set: { if !$0 { flow.close() } },
                         ),
                     ) {
-                        if case let .ready(url) = flow.phase { IOSArchiveActivitySheet(url: url) }
+                        if case let .ready(url) = flow.phase { IOSArchiveActivitySheet(url: url).onAppear { flow.sheetAppeared() } }
                     }
+                    .onDisappear { flow.leavePage() }
                 switch flow.phase {
                 case .preparing:
                     HStack { ProgressView(); Text(ExportCopy.archivePreparing) }

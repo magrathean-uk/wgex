@@ -248,6 +248,10 @@
             }
         }
 
+        func blocksTraffic() -> Bool {
+            true
+        }
+
         func resolve(host _: String, interfaceIndex _: UInt32) -> [String] {
             ["192.0.2.1"]
         }

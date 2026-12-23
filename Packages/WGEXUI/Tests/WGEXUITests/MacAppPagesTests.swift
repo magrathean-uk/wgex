@@ -19,12 +19,15 @@
             "MacLogPage.swift", "MacAboutPage.swift",
         ]
 
-        private func shell(_ protection: ProtectionState = .protected, events: [TunnelEvent] = []) -> MacShellModel {
+        private func shell(
+            _ protection: ProtectionState = .protected, killSwitch: Bool? = nil, events: [TunnelEvent] = [],
+        ) -> MacShellModel {
             let profile = TunnelProfile(name: "Home")
             let phase: TunnelPhase = protection == .unprotected ? .idle : .active(generation)
             var status = TunnelStatus(phase: phase, protection: protection, transport: nil, health: .idle, recentEvents: events)
             status.activeProfileID = protection == .unprotected ? nil : profile.id
             status.measuredAt = date
+            status.killSwitchActive = killSwitch
             return MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
                 profiles: [profile],
@@ -52,7 +55,8 @@
                 (MacStrings.killSwitch, "Kill switch"),
                 (
                     MacStrings.killSwitchNote,
-                    "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network.",
+                    "A tunnel's own option, off by default. Turn it on under Protection when you edit the tunnel. "
+                        + "When on, blocks all traffic outside the tunnel, including the local network.",
                 ),
                 (
                     MacStrings.killSwitchLocalNetworkWarning,
@@ -174,13 +178,18 @@
 
         @Test func `the Protection kill switch word follows protection and staleness`() throws {
             let cases: [(ProtectionState, String)] = [
-                (.protected, "On"), (.blocked, "Blocking"), (.captiveWindow(expires: date.addingTimeInterval(60)), "Paused"),
+                (.blocked, "Blocking"), (.captiveWindow(expires: date.addingTimeInterval(60)), "Paused"),
                 (.unprotected, "Off"), (.unsupported, "Unavailable"), (.unknown, "Unavailable"),
             ]
             for (protection, word) in cases {
                 #expect(shell(protection).killSwitchWord(for: nil) == word, "\(protection)")
             }
-            let stale = shell(.protected)
+            // A connected tunnel is protected with its kill switch on or off: only the service's own field says which, and an
+            // older service that does not send it leaves the page with nothing to claim.
+            #expect(shell(.protected, killSwitch: true).killSwitchWord(for: nil) == "On")
+            #expect(shell(.protected, killSwitch: false).killSwitchWord(for: nil) == "Off")
+            #expect(shell(.protected, killSwitch: nil).killSwitchWord(for: nil) == "Unavailable")
+            let stale = shell(.protected, killSwitch: true)
             stale.receiveConnection(.connected(daemonBuild: 42))
             stale.receive(stale.status, at: date)
             stale.receiveConnection(.disconnected(lastError: nil))

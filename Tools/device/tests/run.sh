@@ -86,14 +86,37 @@ expect "install needs a device" 2 "usage: just device" -- "${DEVICE[@]}" install
 expect "install refuses a name that is not an identifier" 1 "not a device identifier" -- "${DEVICE[@]}" install "iPhone; rm -rf"
 expect "install plans the install script" 0 "install-ios-device.sh 00008110-001A2B3C4D5E801E" -- \
   "${DEVICE[@]}" install 00008110-001A2B3C4D5E801E --dry-run
+expect "install checks the build file first" 0 "stamp.py verify --app" -- \
+  "${DEVICE[@]}" install 00008110-001A2B3C4D5E801E --dry-run
 expect "list prints the devicectl command" 0 "xcrun devicectl list devices" -- "${DEVICE[@]}" list --dry-run
 expect "build takes no unknown flag" 2 "usage: just device" -- "${DEVICE[@]}" build --force
 expect "clean tree: build prints the build number" 0 "build number 1" -- "${DEVICE[@]}" build --dry-run
 expect "clean tree: build prints the build command without running it" 0 "+ bash Config/Scripts/build.sh ios-device debug" -- \
   "${DEVICE[@]}" build --dry-run
+expect "clean tree: build writes the build file" 0 "--revision $(git -C "$WORK/repo" rev-parse HEAD) --tree clean" -- "${DEVICE[@]}" build --dry-run
 touch "$WORK/repo/uncommitted"
 expect "dirty tree: build refuses" 1 "uncommitted changes" -- "${DEVICE[@]}" build --dry-run
 expect "dirty tree: --allow-dirty says so" 0 "(dirty tree)" -- "${DEVICE[@]}" build --allow-dirty --dry-run
+
+expect "dirty tree: the build file will say so" 0 "--tree dirty" -- "${DEVICE[@]}" build --allow-dirty --dry-run
+
+# --- stamp.py: the build file beside the app ---------------------------------------------------------------------------------
+STAMP=(python3 -I "$ROOT/Tools/device/stamp.py")
+app="$WORK/products/WGEX.app"
+first="$(printf '1%.0s' {1..40})" second="$(printf '2%.0s' {1..40})"
+make_app() { # make_app <content>: a synthetic bundle
+  mkdir -p "$app/PlugIns"
+  python3 -I -c 'import plistlib, sys
+plistlib.dump({"CFBundleShortVersionString": "2026.12.0", "CFBundleVersion": "7"}, open(sys.argv[1], "wb"))' "$app/Info.plist"
+  printf '%s' "$1" >"$app/PlugIns/binary"
+}
+make_app one
+expect "an app without a build file is refused" 1 "no readable build file" -- "${STAMP[@]}" verify --app "$app"
+expect "a missing app gets no build file" 1 "WGEX.app" -- "${STAMP[@]}" write --app "$WORK/products/none/WGEX.app" --revision "$first" --tree clean
+expect "a build file is written" 0 "revision 111111111111 (clean tree)" -- "${STAMP[@]}" write --app "$app" --revision "$first" --tree clean
+expect "the app it was written for passes" 0 "build is revision 111111111111" -- "${STAMP[@]}" verify --app "$app"
+make_app two
+expect "an app that changed since is refused" 1 "is not the one that 'just device build' made" -- "${STAMP[@]}" verify --app "$app"
 
 # --- device record ---------------------------------------------------------------------------------------------------------
 rec() { # rec <out> <stdin text> [extra arguments]: one sitting with fixed facts
@@ -124,6 +147,26 @@ mkdir -p "$WORK/bad"
 printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
+
+# Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
+built() { # built <out>: one short sitting on the build at $app
+  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$1" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21
+}
+expect "a record refuses an app that its build file does not describe" 1 "is not the one that 'just device build' made" -- built "$WORK/b1"
+"${STAMP[@]}" write --app "$app" --revision "$first" --tree dirty >/dev/null
+expect "a record reads the build file" 3 "Saved." -- built "$WORK/b1"
+grep -qF "| Candidate revision | \`$first\` (working tree had uncommitted changes) |" "$WORK/b1/record-iphone.md" || fail "the build's revision or tree state is not in the record"
+grep -qF '| Version and build | 2026.12.0 (7) |' "$WORK/b1/record-iphone.md" || fail "the build's version is not in the record"
+expect "the same build resumes" 3 "Resuming" -- built "$WORK/b1"
+make_app three
+"${STAMP[@]}" write --app "$app" --revision "$first" --tree clean >/dev/null
+expect "another build of the same revision does not resume" 1 "belongs to another build" -- built "$WORK/b1"
+"${STAMP[@]}" write --app "$app" --revision "$second" --tree clean >/dev/null
+expect "a build of another revision does not resume" 1 "belongs to another build" -- built "$WORK/b1"
+expect "a record without a build file or --sha is refused" 1 "state it with --sha" -- \
+  "${RECORD[@]}" --device iphone --out "$WORK/b2" --no-devicectl --model "iPhone 17" --os "iOS 27.0"
+grep -qF '(working tree not checked)' "$WORK/r1/record-iphone.md" || fail "a revision given by hand must read as not checked"
+echo "ok: a revision given by hand reads as not checked"
 
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"

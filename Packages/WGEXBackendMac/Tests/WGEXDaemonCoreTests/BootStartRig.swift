@@ -371,6 +371,10 @@ package struct GatedPolicy: DaemonPolicyManaging {
         return await base.verification()
     }
 
+    package func blocksTraffic() async -> Bool {
+        await base.blocksTraffic()
+    }
+
     package func verifyEvaluation() async throws {
         try await base.verifyEvaluation()
     }

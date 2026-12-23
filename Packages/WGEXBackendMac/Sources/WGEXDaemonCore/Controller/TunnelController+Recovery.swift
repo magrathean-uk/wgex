@@ -337,7 +337,7 @@ public extension TunnelController {
     func shutdownCleanly() async throws {
         startup.controlID = UUID()
         acceptingRequests = false
-        operation?.cancel(); cancelBackgroundWork()
+        operation?.cancel(); downHookRun?.cancel(); cancelBackgroundWork()
         if let operation {
             _ = await operation.result
         }
@@ -346,7 +346,7 @@ public extension TunnelController {
         let held = !keep && teardownGateHeld
         let current = await ports.policy.current()
         if keep || held || requiresStartupProtection || current != .disconnected {
-            try await applyGated(keep ? .error : .disconnected, generation: generation, recovery: true)
+            try await applyGated(terminationPolicy, generation: generation, recovery: true)
         }
         if keep || held {
             try await acquireToken(generation)
@@ -456,7 +456,7 @@ package extension TunnelController {
         clearPolicyFailure()
         // The measured word, not an assumed one: `ensureStartupProtection` has just published what the loaded text does, and a
         // kill-switch-off tunnel's failure text blocks nothing.
-        snapshot.protection = await requiresStartupProtection ? (ports.policy.blocksTraffic() ? .blocked : .unprotected) : .unprotected
+        snapshot.protection = await requiresStartupProtection ? measuredBlockingProtection() : .unprotected
         publish()
     }
 
@@ -524,7 +524,7 @@ package extension TunnelController {
         clearPolicyFailure()
         // Honest word: the startup load is the block-all fail-safe, but once the profile is configured the failure policy of a
         // kill-switch-off tunnel renders no final `block all`.
-        let honest: ProtectionState = await ports.policy.blocksTraffic() ? .blocked : .unprotected
+        let honest = await measuredBlockingProtection()
         if snapshot.protection != honest {
             snapshot.protection = honest; publish()
         }

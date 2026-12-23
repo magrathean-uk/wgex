@@ -4,11 +4,11 @@
     import SwiftUI
     import WGEXCore
 
+    /// First-run setup. It covers the window only once the stored state has been read (see `IOSShellScreen`).
     public struct IOSOnboardingScreen<Model: IOSAppState>: View {
         private let model: Model
         @State private var step: IOSOnboardingStep
         @State private var importing = false
-        @State private var warning = false
         @State private var editing = false
         @State private var importSource = IOSImportSource.review
         @State private var turnOff = IOSTurnOffConfirmation()
@@ -24,18 +24,6 @@
             _killSwitchOn = State(initialValue: model.migration?.killSwitchChosen ?? false)
         }
 
-        public var body: some View {
-            if model.storageUnavailable {
-                IOSStorageUnavailableView()
-            } else if model.storeLocked {
-                IOSLockedView()
-            } else if model.restorationPending {
-                IOSRestoringView()
-            } else {
-                content
-            }
-        }
-
         private var imported: [TunnelProfile] {
             guard let progress = model.migration else { return [] }
             let ids = Set(progress.imported(in: model.profiles.map(\.id)))
@@ -43,8 +31,12 @@
         }
 
         private var hasImported: Bool { !imported.isEmpty }
+        private var fromWireGuard: Bool { model.migration?.isFromWireGuard ?? false }
+        private var origin: Binding<IOSMigrationProgress.Origin> {
+            Binding(get: { model.migration?.origin ?? .unanswered }, set: { model.migration?.answer($0) })
+        }
 
-        private var content: some View {
+        public var body: some View {
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: IOSDesign.Space.detail) {
@@ -52,21 +44,15 @@
                         if step.showsMark {
                             mark
                         }
-                        Text(title).font(.system(size: IOSDesign.TypeSize.welcome, weight: .bold))
+                        Text(title).font(IOSDesign.sheetTitle)
                             .foregroundStyle(IOSDesign.text)
                             .accessibilityAddTraits(.isHeader)
                         Text(message).font(IOSDesign.body).foregroundStyle(IOSDesign.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if step.isMigrationStep {
-                            migrationRows
-                        } else {
-                            IOSCardRows { accessory }
-                                .font(IOSDesign.body).foregroundStyle(IOSDesign.text)
-                                .labeledContentStyle(IOSRowLabeledContentStyle())
-                        }
+                        rows
                         actions
                         if step.isMigrationStep {
-                            IOSMigrationExits(finishLater: finishLater, stop: stopMigration)
+                            IOSMigrationExits(offersStop: hasImported && fromWireGuard, finishLater: finishLater, stop: stopMigration)
                         }
                     }
                     .padding(IOSDesign.Space.page)
@@ -76,8 +62,11 @@
                 .background(IOSDesign.pageBackground)
                 .tint(IOSDesign.accent)
                 .navigationTitle("Welcome to WGEX")
+                .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $importing, onDismiss: {
                     if model.editor == nil {
+                        // A swipe can leave reviews waiting; what they held was not added.
+                        model.noteLeftOut()
                         model.cancelImport()
                     } else {
                         editing = true
@@ -91,18 +80,29 @@
                 }
                 .iosEditorSheet(model: model, isPresented: $editing)
                 .task(id: model.restorationPending) { resumeIfNeeded() }
+                .iosMigrationKillSwitchApplier(model: model)
+                .iosFirstConnectTest(model: model)
+                .iosRefusedFileAlert(model: model, isBlocked: importing || editing || killSwitchWarning)
+                // A file shared to WGEX during setup is reviewed on the import step, as if it had been chosen there.
+                .onChange(of: model.review == nil, initial: true) { _, _ in offerQueuedReview() }
+                .onChange(of: step) { _, _ in offerQueuedReview() }
+                .onChange(of: editing) { _, _ in offerQueuedReview() }
                 .sheet(isPresented: $killSwitchWarning) {
                     WarningSheet(content: .forceAllTraffic, onConfirm: {
                         killSwitchOn = true; killSwitchWarning = false
                     }, onCancel: { killSwitchWarning = false })
                 }
-                .sheet(isPresented: $warning) {
-                    WarningSheet(content: .forceAllTraffic, onConfirm: {
-                        model.protection.ios.includeAllNetworks = true; warning = false
-                    }, onCancel: { warning = false })
-                }
             }
             .interactiveDismissDisabled()
+        }
+
+        private func offerQueuedReview() {
+            if IOSPendingReviewPlan.shouldOfferInSetup(
+                hasReview: model.review != nil, step: step, addSheetOpen: importing, editorOpen: editing,
+            ) {
+                importSource = .review
+                importing = true
+            }
         }
 
         private var mark: some View {
@@ -119,7 +119,7 @@
 
         private var stepIndicator: some View {
             HStack(spacing: IOSDesign.Space.small) {
-                ForEach(IOSOnboardingStep.sequence(imported: hasImported), id: \.self) { item in
+                ForEach(IOSOnboardingStep.sequence(imported: hasImported, fromWireGuard: fromWireGuard), id: \.self) { item in
                     RoundedRectangle(cornerRadius: 2).fill(item == step ? IOSDesign.accent : IOSDesign.hairline)
                         .frame(width: item == step ? 24 : 8, height: 8)
                 }
@@ -129,39 +129,24 @@
         }
 
         private var stepLabel: String {
-            let count = IOSOnboardingStep.sequence(imported: hasImported).count
-            return OnboardingCopy.stepLabel(index: step.position(imported: hasImported), count: count)
+            let count = IOSOnboardingStep.sequence(imported: hasImported, fromWireGuard: fromWireGuard).count
+            return OnboardingCopy.stepLabel(index: step.position(imported: hasImported, fromWireGuard: fromWireGuard), count: count)
         }
 
         private var actions: some View {
             VStack(spacing: IOSDesign.Space.medium) {
                 Button(continueTitle, action: advance)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).prominentTint()
                     .disabled(!canAdvance)
-                if let previous = step.preceding(imported: hasImported) {
+                if let previous = step.preceding(imported: hasImported, fromWireGuard: fromWireGuard) {
                     Button("Back") { go(to: previous) }.buttonStyle(.bordered)
                 }
             }.frame(maxWidth: .infinity)
         }
 
-        @ViewBuilder private var accessory: some View {
-            switch step {
-            case .bringTunnels, .turnOffWireGuard, .killSwitch:
-                EmptyView()
-            case .explainVPN:
-                #if DEBUG
-                    Label(model.backendMessage, systemImage: "info.circle")
-                #else
-                    Label("Your tunnel uses the iOS VPN configuration.", systemImage: "info.circle")
-                #endif
-            case .onDemand:
-                Label("Set on-demand rules with Edit on the tunnel's page.", systemImage: "antenna.radiowaves.left.and.right")
-            case .forceAllTraffic:
-                LabeledContent("Force all traffic", value: model.protection.effectiveIOS.includeAllNetworks ? "On" : "Off")
-                Button("Read the warning") { warning = true }.buttonStyle(.bordered)
-            case .welcome:
-                Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised")
-            }
+        /// One line in a card, on the steps that only explain.
+        private func card(_ row: some View) -> some View {
+            IOSCardRows { row }.font(IOSDesign.body).foregroundStyle(IOSDesign.text)
         }
 
         private var title: String {
@@ -171,48 +156,62 @@
             case .bringTunnels: PlatformStrings.migrationBringTitle
             case .turnOffWireGuard: PlatformStrings.migrationTurnOffTitle
             case .killSwitch: PlatformStrings.migrationKillSwitchTitle
-            case .onDemand: "Connect on demand"
-            case .forceAllTraffic: "Force all traffic is optional"
+            case .connect: PlatformStrings.connectTitle
             }
         }
 
         private var message: String {
             switch step {
-            case .welcome: "Import a configuration for your own WireGuard server. Your configuration stays on your device. Only your chosen VPN server receives tunnel traffic. WGEX does not collect analytics."
+            case .welcome: "Import a configuration for your own WireGuard server. Your configuration stays on your device. Only your chosen VPN server receives tunnel traffic. WGEX collects no data about you."
             case .explainVPN: "The first time you save a tunnel, iOS will ask to add a VPN configuration. This lets WGEX route traffic through your server. You confirm it with Face ID, Touch ID or your passcode, and you can manage it in system Settings. Nothing is saved before the next step, and you can skip adding a tunnel for now."
             case .bringTunnels: PlatformStrings.migrationBringBody
             case .turnOffWireGuard: PlatformStrings.migrationTurnOffBody
             case .killSwitch: PlatformStrings.migrationKillSwitchBody
-            case .onDemand: "Each tunnel can connect on its own on cellular, on Wi-Fi, or on chosen Wi-Fi networks. Set this in the tunnel's editor. A hostile network can imitate a listed Wi-Fi name."
-            case .forceAllTraffic: "Force all traffic starts off. It changes routing for system services and can interrupt connectivity during updates, CarPlay, Personal Hotspot and local DNS. Read the warning before enabling it."
+            case .connect: PlatformStrings.connectBody
             }
         }
 
         // MARK: Migration
 
-        @ViewBuilder private var migrationRows: some View {
+        @ViewBuilder private var rows: some View {
             switch step {
+            case .welcome:
+                card(Label("No accounts. No provided servers. No analytics.", systemImage: "hand.raised"))
+            case .explainVPN:
+                #if DEBUG
+                    card(Label(model.backendMessage, systemImage: "info.circle"))
+                #else
+                    card(Label("Your tunnel uses the iOS VPN configuration.", systemImage: "info.circle"))
+                #endif
             case .bringTunnels:
-                IOSBringTunnelsRows(importedNames: imported.map(\.name)) { source in
+                IOSBringTunnelsRows(importedNames: imported.map(\.name), origin: origin) { source in
                     importSource = source
                     importing = true
                 }
             case .turnOffWireGuard:
                 IOSTurnOffRows(confirmation: $turnOff, hint: hint)
-            default:
+            case .killSwitch:
                 IOSKillSwitchRows(isOn: killSwitchOn, setOn: { on in
                     if on { killSwitchWarning = true } else { killSwitchOn = false }
                 })
+            case .connect:
+                IOSConnectNowRows(model: model, tunnels: imported)
             }
         }
 
         private var continueTitle: String {
             if step == .bringTunnels, !hasImported { return PlatformStrings.migrationSkip }
-            return step.following(imported: hasImported) == nil ? PlatformStrings.migrationFinish : PlatformStrings.installNoticeContinue
+            let isLast = step.following(imported: hasImported, fromWireGuard: fromWireGuard) == nil
+            return isLast ? PlatformStrings.migrationFinish : PlatformStrings.installNoticeContinue
         }
 
         private var canAdvance: Bool {
-            step != .turnOffWireGuard || IOSVPNHint.canContinue(turnOff, hint: hint.seemsOn)
+            switch step {
+            // One question, about the tunnels just added; it decides which steps and which advice follow.
+            case .bringTunnels: !hasImported || origin.wrappedValue != .unanswered
+            case .turnOffWireGuard: IOSVPNHint.canContinue(turnOff, hint: hint.seemsOn)
+            case .welcome, .explainVPN, .killSwitch, .connect: true
+            }
         }
 
         /// A relaunch resumes the saved run once the stored state has been read.
@@ -222,7 +221,8 @@
             if var progress = model.migration, progress.resumesOnLaunch {
                 progress.resume()
                 model.migration = progress
-                step = progress.step
+                // The closing step needs a tunnel; a run without one goes back to the import.
+                step = progress.step == .connect && !hasImported ? .bringTunnels : progress.step
                 killSwitchOn = progress.killSwitchChosen
             }
         }
@@ -250,7 +250,7 @@
         }
 
         private func advance() {
-            if let next = step.following(imported: hasImported) {
+            if let next = step.following(imported: hasImported, fromWireGuard: fromWireGuard) {
                 if step == .killSwitch {
                     // Only the choice is kept here. Each tunnel's kill switch is saved after its first connection.
                     model.migration?.chooseKillSwitch(killSwitchOn, imported: imported.map(\.id))

@@ -66,6 +66,10 @@
             let home = model.profiles[0].id, office = model.profiles[1].id
             await model.setTunnel(home, on: true)
             try await TunnelListSupport.until { model.isTunnelOn(home) }
+            // The screens ask first, naming both; the tunnel that is on asks nothing.
+            #expect(model.switchQuestion(for: home) == nil)
+            #expect(model.switchQuestion(for: office)?.runningName == "Home")
+            #expect(model.switchQuestion(for: office)?.incomingName == "Office")
             await model.setTunnel(office, on: true)
             try await TunnelListSupport.until { model.isTunnelOn(office) && model.status.protection == .protected }
             #expect(!model.isTunnelOn(home))
@@ -98,6 +102,30 @@
             try await TunnelListSupport.until { !model.isTunnelOn(office) }
             #expect(model.activeProfileID == nil)
             #expect(!model.userInitiated)
+            await rig.finish()
+        }
+
+        @Test
+        func `a failed start is shown for its own tunnel and named in the list`() async throws {
+            let rig = try await rig(["Home", "Office"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) && model.status.protection == .protected }
+            // Settings > VPN brings Office up instead; the failure that follows names no tunnel.
+            var starting = TunnelStatus.idle
+            starting.phase = .preparing(Generation(rawValue: 7))
+            starting.activeProfileID = office
+            rig.fake.publish(starting)
+            try await TunnelListSupport.until { model.isTunnelOn(office) }
+            var failed = TunnelStatus.idle
+            failed.phase = .failed(.timedOut, blockedByPolicy: false, needsSecrets: false)
+            rig.fake.publish(failed)
+            try await TunnelListSupport.until { model.operationMessage != nil }
+            let message = IOSFailureCopy.startFailure(.timedOut)
+            #expect(model.operationMessage(for: office) == message)
+            #expect(model.operationMessage(for: home) == nil && model.operationMessage(for: nil) == nil)
+            #expect(model.listedOperationMessage == "“Office”: \(message)")
             await rig.finish()
         }
 
@@ -262,7 +290,7 @@
         }
     }
 
-    /// Statistics bound to their tunnel, and the backend subscription asked for once per tunnel.
+    /// Statistics bound to their tunnel.
     @MainActor @Suite(.serialized)
     private struct IOSTunnelStatisticsTests {
         private func rig(_ names: [String]) async throws -> (AppModel, FakeTunnelBackend, Task<Void, Never>) {
@@ -377,49 +405,6 @@
             await watcher.value
             await finish(model, runner)
         }
-
-        @Test
-        func `the subscription uses a supported interval, starts once per tunnel and stops when hidden`() async throws {
-            let (model, fake, runner) = try await rig(["Home"])
-            let home = try #require(model.profiles.first).id
-            let live = LiveRecorder(rejecting: false)
-            model.liveStatistics = live
-            await model.setTunnel(home, on: true)
-            try await TunnelListSupport.until { model.isTunnelOn(home) }
-            let watcher = Task { await model.watchStatistics() }
-            try await TunnelListSupport.until { fake.calls.count(where: { $0 == .statistics }) >= 4 }
-            #expect(await live.calls == [.start(2)])
-            #expect((2 ... 3600).contains(AppModel.statisticsSubscriptionInterval))
-            // The tunnel stops while watched: the subscription ends; it comes back with the tunnel.
-            await model.setTunnel(home, on: false)
-            try await TunnelListSupport.eventually { await live.calls == [.start(2), .stop] }
-            await model.setTunnel(home, on: true)
-            try await TunnelListSupport.eventually { await live.calls == [.start(2), .stop, .start(2)] }
-            watcher.cancel()
-            await watcher.value
-            #expect(await live.calls == [.start(2), .stop, .start(2), .stop])
-            await finish(model, runner)
-        }
-
-        @Test
-        func `a rejected subscription is not asked for again and reads go on`() async throws {
-            let (model, fake, runner) = try await rig(["Home"])
-            let home = try #require(model.profiles.first).id
-            try fake.setStatistics(Self.sample(7))
-            let live = LiveRecorder(rejecting: true)
-            model.liveStatistics = live
-            await model.setTunnel(home, on: true)
-            try await TunnelListSupport.until { model.isTunnelOn(home) }
-            let watcher = Task { await model.watchStatistics() }
-            try await TunnelListSupport.until { fake.calls.count(where: { $0 == .statistics }) >= 6 }
-            #expect(await live.calls == [.start(2)])
-            #expect(model.statistics?.peers.first?.rxBytes == 7)
-            watcher.cancel()
-            await watcher.value
-            // Nothing was subscribed, so nothing is stopped.
-            #expect(await live.calls == [.start(2)])
-            await finish(model, runner)
-        }
     }
 
     /// Holds statistics reads on demand, so a reply can arrive after the tunnel changed.
@@ -452,28 +437,6 @@
             next = sample
             held?.resume(returning: sample)
             held = nil
-        }
-    }
-
-    /// Records the live-statistics seam; rejects every start when asked, as the provider does an unsupported interval.
-    private actor LiveRecorder: LiveStatisticsSource {
-        enum Call: Equatable { case start(TimeInterval), stop }
-        private(set) var calls: [Call] = []
-        private let rejecting: Bool
-
-        init(rejecting: Bool) {
-            self.rejecting = rejecting
-        }
-
-        func startStatistics(interval: TimeInterval) async throws(TunnelError) {
-            calls.append(.start(interval))
-            if rejecting {
-                throw .invalidConfiguration(.statisticsInterval)
-            }
-        }
-
-        func stopStatistics() async {
-            calls.append(.stop)
         }
     }
 

@@ -48,7 +48,10 @@ var rules = []rule{
 	{regexp.MustCompile(`(?i)(?:[a-f0-9]{1,4}:){7}[a-f0-9]{1,4}|(?:[a-f0-9]{1,4}(?::[a-f0-9]{1,4})*)?::(?:(?:[a-f0-9]{1,4}:)*(?:(?:\d{1,3}\.){3}\d{1,3}|[a-f0-9]{1,4}))?(?:%[a-z0-9_.-]+)?(?:/\d{1,3})?`), 0, true},
 	{regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|\d{1,3}(?:\.\d{1,3}){0,2}/\d{1,2}`), 0, true},
 }
-var keyShapes = regexp.MustCompile(`[a-fA-F0-9]{64}|[a-zA-Z0-9+/]{42,44}=?|[a-zA-Z0-9_-]{42,44}=?`)
+
+// keyShapes takes the whole run of key characters: letters, digits or slashes that
+// stand directly before a key start the match, and the key's own end must not stay.
+var keyShapes = regexp.MustCompile(`(?:[a-zA-Z0-9+/]{42}|[a-zA-Z0-9_-]{42})[a-zA-Z0-9+/_-]*=?`)
 
 // Redactor retains keyed fingerprints, never the registered values themselves.
 // Use one instance for an export to keep replacement labels consistent.

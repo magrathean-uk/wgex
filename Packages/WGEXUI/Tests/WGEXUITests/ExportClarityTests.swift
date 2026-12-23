@@ -25,10 +25,10 @@ private struct ExportClarityTests {
         let outcomes: [ExportOutcome] = [
             .qrShown, .fileSaved(name: "Home.conf"), .archiveSaved(tunnels: 2, name: "all.zip"), .cancelled,
             .failed(.generic), .failed(.qrTooLarge), .failed(.qrGeneration), .failed(.qrNoRoom),
-            .failed(.archiveTooManyTunnels), .failed(.archiveTooLarge),
+            .failed(.archiveTooManyTunnels), .failed(.archiveTooLarge), .failed(.archiveTunnelUnreadable(name: "Home")),
         ]
         #expect(Set(outcomes.map(\.message)).count == outcomes.count)
-        #expect(outcomes.filter(\.isFailure).count == 6)
+        #expect(outcomes.filter(\.isFailure).count == 7)
         #expect(ExportOutcome.fileSaved(name: "Home.conf").message.contains("Home.conf"))
         #expect(ExportOutcome.archiveSaved(tunnels: 1, name: "a.zip").message.contains("1 tunnel to"))
         for outcome in outcomes {
@@ -106,6 +106,27 @@ private struct ExportClarityTests {
         await work?.value
         #expect(flow.phase == .idle)
         #expect(recorder.discarded.count == 1)
+    }
+
+    @Test func `leaving the page discards a late archive but not one in the share sheet`() async {
+        let recorder = Recorder()
+        let flow = flow(recorder)
+        flow.request()
+        let late = flow.confirm()
+        flow.leavePage()
+        await late?.value
+        #expect(flow.phase == .idle && recorder.discarded.count == 1)
+        flow.request()
+        await flow.confirm()?.value
+        flow.leavePage()
+        #expect(flow.phase == .idle && recorder.discarded.count == 2, "finished, but the share sheet never appeared")
+        flow.request()
+        await flow.confirm()?.value
+        flow.sheetAppeared()
+        flow.leavePage()
+        #expect(flow.phase == .ready(URL(filePath: "/tmp/wgex-test/WireGuard.zip")) && recorder.discarded.count == 2)
+        flow.close()
+        #expect(flow.phase == .idle && recorder.discarded.count == 3)
     }
 
     @Test func `the Mac sheet no longer has a second Done in the hosting scene`() throws {

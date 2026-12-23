@@ -33,8 +33,7 @@ def build_base(root=ROOT, environment=None):
 
 def app_path(root=ROOT, environment=None):
     """Where tart/build.sh leaves the update bundle when WGEX_BUILD_ROOT is build_base()."""
-    root = Path(root)
-    return build_base(root, environment) / root.name / "derived-data/Build/Products/Lab/WGEX.app"
+    return _build_root()(root, {"WGEX_BUILD_ROOT": str(build_base(root, environment))}) / "derived-data/Build/Products/Lab/WGEX.app"
 
 
 def base_version(root=ROOT):

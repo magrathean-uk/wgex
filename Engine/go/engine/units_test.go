@@ -364,3 +364,18 @@ func TestProcessParamsValidate(t *testing.T) {
 		t.Fatal("queue profile must be a no-op on macOS")
 	}
 }
+
+// The peers without a session must leave buffers for the one that has one:
+// wireguard-go blocks its reader and its receivers on an empty pool.
+func TestConstrainedProfileLeavesBuffersForLivePeers(t *testing.T) {
+	const upstreamStagedSize, upstreamPoolSize = 128, 1024 // queueconstants_ios.go
+	if ConstrainedPoolSize < upstreamPoolSize || ConstrainedStagedSize > upstreamStagedSize {
+		t.Fatalf("pool %d, staged %d: worse than upstream for silent peers", ConstrainedPoolSize, ConstrainedStagedSize)
+	}
+	if ConstrainedSilentPeers < 16 {
+		t.Fatalf("%d silent peers can use up the pool", ConstrainedSilentPeers)
+	}
+	if waiting := ConstrainedSilentPeers * ConstrainedStagedSize; waiting+ConstrainedQueueSize > ConstrainedPoolSize {
+		t.Fatalf("%d waiting packets and a full queue exceed the pool of %d", waiting, ConstrainedPoolSize)
+	}
+}

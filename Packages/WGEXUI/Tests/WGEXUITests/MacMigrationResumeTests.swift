@@ -10,10 +10,10 @@
     /// An unfinished migration comes back (S5, S7), and the watcher and the notices stay true (S1, S6, N3).
     @MainActor @Suite(.timeLimit(.minutes(1)))
     private struct MacMigrationResumeTests {
-        private func shell(preferences: MacPreferences = MacPreferences()) -> MacShellModel {
+        private func shell(preferences: MacPreferences = MacPreferences(), profiles: [TunnelProfile] = []) -> MacShellModel {
             MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
-                preferences: preferences,
+                profiles: profiles, preferences: preferences,
             )
         }
 
@@ -29,7 +29,7 @@
 
         private func relaunched(from shell: MacShellModel) throws -> MacShellModel {
             let stored = try JSONDecoder().decode(MacPreferences.self, from: JSONEncoder().encode(shell.preferences))
-            return self.shell(preferences: stored)
+            return self.shell(preferences: stored, profiles: shell.profiles)
         }
 
         // MARK: Progress is saved
@@ -146,6 +146,44 @@
             shell.beginMigrationRun()
             #expect(shell.migration.importedIDs.isEmpty && shell.migrationRunActive)
             #expect(shell.preferences.migration.firstConnectIDs.count == 1, "the finished run's tunnel still waits for its connection")
+        }
+
+        // MARK: A tunnel deleted in the meantime
+
+        @Test func `a tunnel deleted during an unfinished run is no longer counted as imported`() async throws {
+            let ids = [UUID(), UUID()]
+            let shell = MigrationTestScan.shell(path: ids)
+            shell.setKillSwitchChoice(true)
+            shell.moveSetup(to: .turnOffWireGuard)
+            shell.finishSetupLater()
+            try await shell.deleteProfile(#require(shell.profiles.first))
+            #expect(shell.profiles.map(\.id) == [ids[1]])
+            #expect(shell.resumeMigrationSetup())
+            #expect(shell.migration.importedIDs == [ids[1]] && shell.migration.importedNames.count == 1)
+            #expect(shell.preferences.migration.setupImportedIDs == [ids[1]])
+            shell.finishMigrationSetup()
+            #expect(shell.preferences.migration.firstConnectIDs == [ids[1]])
+            // Deleted after setup: nothing waits for its first connection or its kill switch any more.
+            try await shell.deleteProfile(#require(shell.profiles.first))
+            #expect(shell.preferences.migration.firstConnectIDs.isEmpty && shell.preferences.migration.killSwitchPending.isEmpty)
+        }
+
+        @Test func `deleting every imported tunnel ends the unfinished run`() async throws {
+            let shell = MigrationTestScan.shell(path: [UUID()])
+            shell.moveSetup(to: .turnOffWireGuard)
+            shell.finishSetupLater()
+            try await shell.deleteProfile(#require(shell.profiles.first))
+            #expect(!shell.migrationRunActive && !shell.migrationSetupUnfinished && !shell.resumeMigrationSetup())
+        }
+
+        @Test func `a resume after a relaunch drops an import that is no longer in WGEX`() throws {
+            let kept = UUID(), gone = UUID()
+            let before = MigrationTestScan.shell(path: [kept, gone])
+            before.moveSetup(to: .turnOffWireGuard)
+            before.profiles.removeAll { $0.id == gone }
+            let after = try relaunched(from: before)
+            #expect(after.resumeMigrationSetup())
+            #expect(after.migration.importedIDs == [kept] && after.migration.importedNames.count == 1)
         }
 
         // MARK: Watcher (S1, S6)

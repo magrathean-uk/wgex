@@ -65,8 +65,6 @@ public nonisolated extension MacStrings {
         "Add an address, and a server with an AllowedIPs range, before choosing on-demand or start-up options."
     /// Edit sheet title for a tunnel that has not been saved yet.
     static let newTunnelTitle = "New Tunnel"
-    /// Edit sheet button that adds a server group.
-    static let addServer = "Add Server"
     /// Edit sheet button that removes one server group.
     static let removeServer = "Remove Server"
     /// Edit sheet button that swaps the form for the WireGuard file.
@@ -105,7 +103,11 @@ public nonisolated extension MacStrings {
     static let textChangesDiscarded = "Your text changes could not be applied and were discarded."
     /// Tooltip and accessibility hint of a revealed key.
     static let keyRowHelp = "Click to hide. Paste a key to replace it."
-    /// A paste into a revealed key row that is not a WireGuard key; nothing changed.
+    /// Tooltip and accessibility hint of a hidden key.
+    static let hiddenKeyRowHelp = "Click to show. Paste Key puts the key on the clipboard here."
+    /// Button beside a key that takes the key on the clipboard.
+    static let pasteKey = "Paste Key"
+    /// A paste into a key row that is not a WireGuard key; nothing changed.
     static let clipboardHoldsNoKey = "The clipboard does not hold a WireGuard key."
     /// Second line of the delete alert.
     static let deleteCannotBeUndone = "This cannot be undone."
@@ -115,6 +117,11 @@ public nonisolated extension MacStrings {
     static let addAConfigurationMadeForThisMac = "Add a WireGuard configuration made for this Mac."
     /// Small line under the empty window's buttons.
     static let orDropAConfFileHere = "or drop a .conf file here"
+
+    /// Accessibility label of the Paste Key button beside one key.
+    static func pasteKeyLabel(_ title: String) -> String {
+        "\(pasteKey), \(title)"
+    }
 
     /// Edit sheet title for a saved tunnel.
     static func editTunnelTitle(_ name: String) -> String {
@@ -135,6 +142,11 @@ public nonisolated extension MacStrings {
     static func tunnelNotDeletedNotDeactivated(_ name: String, reason: String?) -> String {
         let lead = "\(name) could not be deactivated, so it was not deleted."
         return reason.map { lead + " " + $0 } ?? lead
+    }
+
+    /// A saved start-before-login choice could not be restored after a reinstall and was turned off.
+    static func startBeforeLoginTurnedOff(_ name: String) -> String {
+        "\(name) no longer starts before login, because another tunnel on this Mac already does."
     }
 
     /// Review list button when some tunnels are unticked: "Add 2".

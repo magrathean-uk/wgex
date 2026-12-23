@@ -93,6 +93,8 @@ public actor TunnelController {
         }
     }
 
+    /// The committed generation whose first handshake arms the always-on lockdown of its tunnel (`armAwaitedLockdown`).
+    internal var lockdownAwaitsHandshake: Generation?
     internal var snapshot = TunnelStatus.idle
     internal var generation: Generation
     internal var intended: TunnelIntent?
@@ -142,8 +144,10 @@ public actor TunnelController {
     internal let interfaces: any NetworkInterfaceClassifying
     /// Consent and execution of wg-quick hooks (Mac only); nil runs none. See `TunnelController+Hooks`.
     internal let hooks: HookService?
-    /// The connected tunnel whose consented hooks must run again on the way down; set once PostUp has run.
+    /// The connected tunnel whose consented hooks must run again on the way down; set before PostUp runs.
     internal var hookSession: HookSession?
+    /// The PreDown or PostDown run under way, which only the daemon's shutdown cuts short.
+    internal var downHookRun: Task<HookPhaseOutcome, Never>?
 
     /// Creates the mutation owner. The watchdog uses an awake-time clock; tests may inject that clock independently.
     public init(
@@ -223,9 +227,16 @@ public actor TunnelController {
 
     /// `endedBy` is the receipt of the command that ends the intent; omitted, the end is newer than every received command.
     /// Lifecycle re-reservations of the current intent (a fence after an engine failure, a recovery repair) use this form;
-    /// a control command reserves through `reserve(intent:deletingSecretsOf:by:)`.
-    package func reserve(intent: TunnelIntent?, deletingSecretsOf: UUID? = nil, endedBy: UInt64? = nil) throws -> Generation {
-        let next = try journal.allocate(intent: intent, deletingSecretsOf: deletingSecretsOf)
+    /// a control command reserves through `reserve(intent:deletingSecretsOf:by:)`. `resuming` marks the reservation of a new
+    /// start, which ends a logout's suspension.
+    package func reserve(
+        intent: TunnelIntent?, deletingSecretsOf: UUID? = nil, endedBy: UInt64? = nil, resuming: Bool = false,
+    ) throws -> Generation {
+        let next = if resuming, let intent, journal.snapshot().loginSuspended == true {
+            try allocateResuming(intent)
+        } else {
+            try journal.allocate(intent: intent, deletingSecretsOf: deletingSecretsOf)
+        }
         if let intent, intent != intended {
             intentClaims &+= 1
         }
@@ -234,6 +245,20 @@ public actor TunnelController {
         }
         lastProfileID = intent?.profileID ?? intended?.profileID ?? lastProfileID
         generation = next; intended = intent
+        return next
+    }
+
+    /// `journal.allocate` for a start over a suspended intent: the suspension goes in the same transaction. Startup trusts the
+    /// mark alone, so a crash must leave either the old suspended intent or the new one without the mark.
+    private func allocateResuming(_ intent: TunnelIntent) throws -> Generation {
+        var next = generation
+        try journal.mutate(generation: nil) {
+            guard $0.generation.rawValue < UInt64.max else { throw DaemonFailure.journalExhausted }
+            next = Generation(rawValue: $0.generation.rawValue + 1)
+            $0.generation = next; $0.intent = intent; $0.loginSuspended = false
+            $0.protectionOwnerUID = intent.ownerUID
+            $0.pendingSecretDeletions.remove(intent.profileID)
+        }
         return next
     }
 
@@ -294,12 +319,14 @@ public actor TunnelController {
         guard !abandonedGenerations.contains(generation), generation == self.generation,
               journal.snapshot().generation == generation else { throw DaemonFailure.journalStaleGeneration }
     }
+}
 
-    package func cancelBackgroundWork() {
+package extension TunnelController {
+    func cancelBackgroundWork() {
         pendingEvents = []
         eventTask?.cancel(); eventTask = nil; rotation.retryTask?.cancel(); rotation.retryTask = nil
-        rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil; captiveTask?
-            .cancel(); captiveTask = nil
+        rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
+        captiveTask?.cancel(); captiveTask = nil
     }
 }
 

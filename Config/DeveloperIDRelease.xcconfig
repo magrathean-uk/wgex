@@ -7,8 +7,5 @@ DEVELOPMENT_TEAM = $(WGEX_TEAM)
 WGEX_RESTRICTED_ENTITLEMENTS = YES
 // The app target reads its profile through this name (project.yml); here it is the Developer ID profile for the app identifier.
 WGEX_OWN_MAC_PROFILE = $(WGEX_RELEASE_PROFILE)
-// Xcode does not expose this prefix in showBuildSettings; it matches the team-prefixed groups in the profile.
-TeamIdentifierPrefix = $(DEVELOPMENT_TEAM).
-WGEX_MAC_APP_GROUP = $(TeamIdentifierPrefix)$(WGEX_BUNDLE_ID_BASE)
 // A secure timestamp is required for notarisation.
 OTHER_CODE_SIGN_FLAGS = $(inherited) --timestamp

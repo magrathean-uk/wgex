@@ -59,17 +59,6 @@ public extension PreviewFixtures {
         }
     }()
 
-    /// A deterministic 30-second download series ending at ``referenceDate``.
-    static let downloadSeries: SparklineSeries = {
-        var series = SparklineSeries()
-        for tenth in 0 ..< 300 {
-            let time = referenceDate.addingTimeInterval(Double(tenth - 300) / 10)
-            let wave = sin(Double(tenth) / 18) * 400_000 + 600_000
-            series.append(tenth == 210 ? 2_400_000 : wave, at: time)
-        }
-        return series
-    }()
-
     /// Profile summaries, one per verdict plus an unselected profile.
     static let profileSummaries: [ProfileSummary] = {
         guard let endpoint = try? Endpoint(validatingHost: "vpn.example.com", port: 51820),

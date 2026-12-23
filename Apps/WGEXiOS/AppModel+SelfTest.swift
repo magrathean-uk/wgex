@@ -7,7 +7,8 @@ import WGEXUI
 
 /// The first-connect self-test of a migrated tunnel (docs/design/migration.md 4.6): handshake (a provider message), a DNS
 /// query and one small HTTPS request through the tunnel, within two minutes. A pass is recorded; a failure stops our tunnel and
-/// tells the person how to switch WireGuard back on. The kill switch is never saved before a pass.
+/// tells the person why, what to check and, after a migration, how to switch WireGuard back on. The kill switch is never saved
+/// before a pass.
 internal extension AppModel {
     func runSelfTest(_ id: UUID, connectionStart: Date) async {
         guard backend != nil, let profile = profiles.first(where: { $0.id == id }) else { return }
@@ -16,6 +17,7 @@ internal extension AppModel {
         let epoch = watch.selfTestEpoch
         watch.selfTestFailure = nil
         watch.selfTestProgress = IOSSelfTestProgress()
+        watch.selfTestProfileID = id
         var plan = IOSSelfTestPlan(profile: profile, connectionStart: connectionStart)
         plan.budget = selfTestTiming.budget
         plan.retryInterval = selfTestTiming.retry
@@ -44,7 +46,12 @@ internal extension AppModel {
     }
 
     private func conclude(_ result: IOSSelfTestResult, for id: UUID, epoch: Int) async {
-        defer { if epoch == watch.selfTestEpoch { watch.selfTestProgress = nil } }
+        defer {
+            if epoch == watch.selfTestEpoch {
+                watch.selfTestProgress = nil
+                watch.selfTestProfileID = nil
+            }
+        }
         switch IOSSelfTestVerdict(result) {
         case .recordPass:
             migration?.passedSelfTest(id)
@@ -55,9 +62,11 @@ internal extension AppModel {
             var disconnected = true
             if let backend, activeProfileID == id, isTunnelOn(id) {
                 manualStopRequested = true
-                do { try await backend.stop(id) } catch { disconnected = false }
+                do {
+                    if let message = try await stopTunnel(id, using: backend) { report(message, about: id) }
+                } catch { disconnected = false }
             }
-            watch.selfTestFailure = IOSSelfTestFailureNotice(failure: cause, disconnected: disconnected)
+            watch.selfTestFailure = IOSSelfTestFailureNotice(profileID: id, failure: cause, disconnected: disconnected)
         case .leaveForLater:
             break
         }

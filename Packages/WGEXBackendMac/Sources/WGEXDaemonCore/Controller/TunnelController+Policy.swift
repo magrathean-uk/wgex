@@ -14,6 +14,7 @@ package extension TunnelController {
         if case .idle = phase {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
+            snapshot.localNetworkOverlaps = []
             snapshot.unsupportedExclusionPorts = []
             snapshot.unsupportedIPv6ExclusionPorts = []
             snapshot.systemDNSRoute = nil
@@ -33,7 +34,17 @@ package extension TunnelController {
             scheduleMaintenanceRetry()
         }
         snapshot.phase = phase; snapshot.protection = protectionFailureReason == nil ? protection : .unknown
-        snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
+        recordPhase(); publish()
+    }
+
+    /// The event of the phase just taken: a failure carries its cause, so the log names it.
+    private func recordPhase() {
+        let kind: TunnelEvent.Kind = if case let .failed(error, _, _) = snapshot.phase {
+            .failed(error)
+        } else {
+            .phaseChanged
+        }
+        snapshot.record(TunnelEvent(date: clock.wallNow, kind: kind, generation: generation))
     }
 
     /// Table = off with the kill switch off installs no route and renders only the unbound blocks: part of the protection
@@ -81,7 +92,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: Self.isCaptive(policy) ? document.captiveWindow : nil,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown, unroutedRanges: policyUnroutedRanges,
             ))
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
             // Record the target first; a crash must never restore a former tun pass.
@@ -158,7 +169,7 @@ package extension TunnelController {
         snapshot.recoveryFailureReason = .blockingPolicyFailed
         snapshot.phase = .failed(missing ? .secretsUnavailable : .backendUnavailable, blockedByPolicy: blocked, needsSecrets: missing)
         snapshot.protection = blocked ? .blocked : (measured == .unprotected && protectionFailureReason == nil ? .unprotected : .unknown)
-        snapshot.record(TunnelEvent(date: clock.wallNow, kind: .phaseChanged, generation: generation)); publish()
+        recordPhase(); publish()
     }
 
     func verifyNetwork(_ expectation: ProtectionExpectation) async throws {
@@ -194,15 +205,7 @@ package extension TunnelController {
             try await applyGated(journal.snapshot().pfPolicy, generation: generation)
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
-            switch await ports.policy.verification() {
-            case .protected: snapshot.protection = honest(.protected)
-            case .blocked: snapshot.protection = await ports.policy.blocksTraffic() ? .blocked : .unprotected
-            case .captiveWindow:
-                if let window = journal.snapshot().captiveWindow {
-                    snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
-                }
-            default: snapshot.protection = .unknown
-            }
+            snapshot.protection = await measuredProtection()
             publish()
         }
     }
@@ -260,6 +263,24 @@ package extension TunnelController {
         return await ports.policy.blocksTraffic() ? .blocked : .unprotected
     }
 
+    /// The one step from what the packet filter measured to the protection the status shows, for every path that reads the
+    /// filter again outside a transition: a repair, a recovered network read, a finished rollback. Protected needs a tunnel
+    /// that is up, a sign-in window needs its record, and while the monitor cannot vouch for the network nothing is claimed.
+    func measuredProtection() async -> ProtectionState {
+        let measured = await ports.policy.verification()
+        guard protectionFailureReason == nil else { return .unknown }
+        switch measured {
+        case .protected:
+            guard case .active = snapshot.phase else { return .unknown }
+            return honest(.protected)
+        case .captiveWindow:
+            return journal.snapshot().captiveWindow.map { ProtectionState.captiveWindow(expires: $0.expiresAtWall) } ?? .unknown
+        case .blocked: return await measuredBlockingProtection()
+        case .unprotected: return .unprotected
+        case .rulesVerified, .unknown: return .unknown
+        }
+    }
+
     static func isCaptive(_ policy: PacketFilterPolicy) -> Bool {
         if case .captiveWindow = policy {
             return true
@@ -280,6 +301,14 @@ package extension TunnelController {
         if settings.lockdown { return .lockdown }
         guard intended != nil else { return .disconnected }
         return givesUpBlocking ? .disconnecting : .error
+    }
+
+    /// What an orderly termination leaves loaded. With the kill switch (or Lockdown) on, the blocking text stays. With it off,
+    /// the failure text would go on blocking the lookups of every program with no process left to remove it, so only the
+    /// canary and loopback stay; the next start loads the blocks again. Names can be looked up outside the tunnel meanwhile.
+    var terminationPolicy: PacketFilterPolicy {
+        guard intended != nil || settings.lockdown else { return .disconnected }
+        return policyBlocksTraffic ? .error : .disconnecting
     }
 
     /// A kill-switch-off tunnel that has failed for good: the state waits for the user (the secrets are missing, so no retry
@@ -429,7 +458,7 @@ package extension TunnelController {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: journal.snapshot().captiveWindow,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
-                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown,
+                exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown, unroutedRanges: policyUnroutedRanges,
             ))
             let token = try await ports.policy.acquireToken(existing: journal.snapshot().pfToken)
             // Retain returned token even if superseded while the adapter was suspended.
@@ -469,19 +498,29 @@ public struct DaemonDiagnosticChanges: Sendable {
 }
 
 package extension TunnelController {
-    /// A tunnel with the always-on lockdown option arms the daemon's persisted Lockdown (owner decision 20 Dec 2026), after
-    /// the tunnel is verified and committed and never while a cutover trial is armed. The status reports it
+    /// Whether a tunnel that just came up arms the daemon's persisted Lockdown once a server answers it. Never while a cutover
+    /// trial is armed: Lockdown and an armed trial exclude each other (`setGlobalSettings`).
+    func armsLockdown(_ profile: TunnelProfile?) -> Bool {
+        profile?.protection.alwaysOnLockdown == true && !settings.lockdown && !cutoverIsArmed
+            && journal.snapshot().cutover?.rollbackPending != true
+    }
+
+    /// A tunnel with the always-on lockdown option arms the daemon's persisted Lockdown (owner decision 20 Dec 2026) on the
+    /// first completed handshake of the generation that was committed, never while a cutover trial is armed. Only the first
+    /// one: a later rekey must not switch Lockdown on again after the user switched it off. The status reports it
     /// (`TunnelStatus.lockdownActive`) so the app's settings cache learns it. From now
     /// on, until Lockdown is switched off, nothing leaves this Mac unless a WGEX tunnel is up, across a stop, a logout, a
     /// reboot and a daemon restart (the startup reconciliation loads the `.lockdown` text from the journalled settings). The
     /// existing global Lockdown switch is the only way off; turning the option off on a tunnel does not release it.
-    func armAlwaysOnLockdown(for profile: TunnelProfile, generation: Generation) throws {
-        // Never while a cutover trial is armed: Lockdown and an armed trial exclude each other (`setGlobalSettings`).
-        guard profile.protection.alwaysOnLockdown, !settings.lockdown, !cutoverIsArmed,
-              journal.snapshot().cutover?.rollbackPending != true else { return }
-        var armed = settings
-        armed.lockdown = true
-        try journal.mutate(generation: generation) { $0.settings = armed }
-        settings = armed
+    func armAwaitedLockdown(generation: Generation) {
+        guard lockdownAwaitsHandshake == generation else { return }
+        if armsLockdown(policyProfile) {
+            var armed = settings
+            armed.lockdown = true
+            do { try journal.mutate(generation: generation) { $0.settings = armed } }
+            catch { return /* A failed write arms nothing, and the next handshake tries again. */ }
+            settings = armed
+        }
+        lockdownAwaitsHandshake = nil
     }
 }

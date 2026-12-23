@@ -55,13 +55,17 @@ public final class HookService: Sendable {
     private let timeout: Duration
     /// One tunnel-log line for a profile; the diagnostics ring redacts it when a client reads it.
     private let log: @Sendable (UUID, String) -> Void
+    /// One line that may hold anything a hook printed or a path in its text; kept out of the diagnostics export.
+    private let output: @Sendable (UUID, String) -> Void
 
     public init(
         store: any HookConsentStoring, shell: any HookShelling = SystemHookShell(), paths: HookPathSafety = HookPathSafety(),
         timeout: Duration = HookService.defaultTimeout,
         log: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
+        output: (@Sendable (UUID, String) -> Void)? = nil,
     ) {
         self.store = store; self.shell = shell; self.paths = paths; self.timeout = timeout; self.log = log
+        self.output = output ?? log
     }
 
     // MARK: Consent
@@ -129,7 +133,8 @@ public final class HookService: Sendable {
             // The same rule as at consent, applied to this command right before it runs: an earlier hook of the phase may have
             // created or changed what it names. A refusal ends the phase.
             if let unsafe = paths.firstUntrustedPath(in: command) {
-                log(profile.id, "\(phase.directive) hook \(index + 1) not run: \(unsafe) is not owned by root or can be written by others")
+                log(profile.id, "\(phase.directive) hook \(index + 1) not run: a path in it is not owned by root or others can write to it")
+                output(profile.id, "\(phase.directive): refused path \(unsafe)")
                 return .refused
             }
             log(profile.id, "\(phase.directive) hook \(index + 1) of \(commands.count) started")
@@ -141,7 +146,7 @@ public final class HookService: Sendable {
                 continue
             }
             let result = await shell.run(command, timeout: allowed)
-            Self.lines(of: result.output).forEach { log(profile.id, "\(phase.directive): \($0)") }
+            Self.lines(of: result.output).forEach { output(profile.id, "\(phase.directive): \($0)") }
             if result.succeeded {
                 log(profile.id, "\(phase.directive) hook \(index + 1) finished")
                 continue
@@ -167,7 +172,8 @@ public final class HookService: Sendable {
         return "was stopped"
     }
 
+    /// At most 200 lines, whole: the diagnostics adapter shortens a long one without leaving half a key behind.
     private static func lines(of output: String) -> [String] {
-        output.split(whereSeparator: \.isNewline).prefix(200).map { String($0.prefix(500)) }
+        output.split(whereSeparator: \.isNewline).prefix(200).map(String.init)
     }
 }

@@ -23,6 +23,11 @@
     /// when the user chooses "Install Update and Restart…". Sparkle also installs when the user quits WGEX; quitting never
     /// stops a tunnel (the daemon keeps it), and the running daemon is replaced afterwards by the existing explicit
     /// "Update service" step, never by this controller.
+    ///
+    /// Sparkle has a silent flow only for an app the user may replace without an administrator. After secure install the
+    /// bundle belongs to root: Sparkle downloads the update, does not start its installer silently and wants to show its
+    /// window instead. The engine holds that window back and reports the update here (``updateOffered(version:)``); the
+    /// menu then says "Install Update…", which opens the window, and the administrator is asked after Install there.
     @MainActor @Observable
     internal final class MacUpdateController {
         /// An update that is downloaded and waiting for a safe moment.
@@ -35,12 +40,18 @@
         internal private(set) var engine: any MacUpdateEngine?
         internal private(set) var pending: Pending?
         internal private(set) var canCheckForUpdates = false
+        /// An update that can only be installed from Sparkle's window, because installing it needs an administrator.
+        internal private(set) var offeredVersion: String?
         /// Sparkle's own window already installed and now waits to relaunch; held while the policy waits (see `postponeRelaunch`).
         @ObservationIgnored private var postponedRelaunch: (() -> Void)?
         @ObservationIgnored private var lastStatus = TunnelStatus.unreported
         /// Bumped whenever an idle-install timer starts or is withdrawn; a timer fires only for the current value.
         @ObservationIgnored private var settleToken = 0
         @ObservationIgnored private var settling = false
+        /// The install block has run and WGEX is still open (something refused the quit). The update stays on offer; the idle
+        /// install tries again only after the next busy moment.
+        @ObservationIgnored private var installAttempted = false
+        @ObservationIgnored private let sheetIsOpen: @MainActor () -> Bool
         @ObservationIgnored private let idleDelay: Duration
         @ObservationIgnored private let after: @MainActor (Duration, @escaping @MainActor () -> Void) -> Void
         @ObservationIgnored private let discardRemnants: @MainActor () -> Void
@@ -56,6 +67,7 @@
             after: @escaping @MainActor (Duration, @escaping @MainActor () -> Void) -> Void = MacUpdateController.afterDelay,
             confirm: @escaping @MainActor (String) -> Bool = MacUpdateController.confirmInstall,
             explain: @escaping @MainActor (String) -> Void = MacUpdateController.explainWait,
+            sheetIsOpen: @escaping @MainActor () -> Bool = MacUpdateController.windowShowsSheet,
             discardRemnants: @escaping @MainActor () -> Void = {
                 MacSparkleRemnants.discard(bundleIdentifier: Bundle.main.bundleIdentifier)
             },
@@ -64,11 +76,25 @@
             self.after = after
             self.confirm = confirm
             self.explain = explain
+            self.sheetIsOpen = sheetIsOpen
             self.discardRemnants = discardRemnants
         }
 
         internal var isAvailable: Bool { engine != nil }
         internal var readyVersion: String? { pending?.version }
+
+        /// The update command for the menus and the General page; nil for a build without an engine.
+        internal var command: MacUpdateCommand? {
+            guard engine != nil else { return nil }
+            if readyVersion != nil { return MacUpdateCommand(title: MacStrings.installUpdateAndRestartEllipsis, enabled: true) }
+            if offeredVersion != nil { return MacUpdateCommand(title: MacStrings.installUpdateEllipsis, enabled: true) }
+            return MacUpdateCommand(title: MacStrings.checkForUpdates, enabled: canCheckForUpdates)
+        }
+
+        /// Runs what ``command`` says. For an offered update a check brings up Sparkle's window with that update in it.
+        internal func runCommand() {
+            if readyVersion != nil { installReadyUpdate() } else { checkForUpdates() }
+        }
 
         /// Creates the Sparkle engine when this build and bundle allow one, and wires the General switch.
         internal func configure(shell: MacShellModel, bundle: Bundle = .main) {
@@ -78,17 +104,8 @@
             refreshCanCheck()
             shell.automaticUpdateChecks = engine.automaticChecks
             // The menu bar item and Settings show the command only for a build that got this far (an engine exists).
-            shell.updateCommandProvider = { [weak self] in
-                guard let self, self.engine != nil else { return nil }
-                if readyVersion != nil {
-                    return MacUpdateCommand(title: MacStrings.installUpdateAndRestartEllipsis, enabled: true)
-                }
-                return MacUpdateCommand(title: MacStrings.checkForUpdates, enabled: canCheckForUpdates)
-            }
-            shell.runUpdateCommand = { [weak self] in
-                guard let self else { return }
-                if readyVersion != nil { installReadyUpdate() } else { checkForUpdates() }
-            }
+            shell.updateCommandProvider = { [weak self] in self?.command }
+            shell.runUpdateCommand = { [weak self] in self?.runCommand() }
             shell.setAutomaticUpdateChecks = { [weak self, weak shell] value in
                 self?.engine?.automaticChecks = value
                 shell?.automaticUpdateChecks = self?.engine?.automaticChecks
@@ -110,6 +127,7 @@
         internal func receive(status: TunnelStatus, userIsBusy: Bool) {
             lastStatus = status
             userIsMidEdit = userIsBusy
+            if userIsBusy || UpdateInstallPolicy.decision(for: status) != .install { installAttempted = false }
             installIfAllowed()
         }
 
@@ -124,6 +142,7 @@
         internal func discardForUninstall() {
             stop()
             pending = nil
+            offeredVersion = nil
             postponedRelaunch = nil
             discardRemnants()
         }
@@ -135,7 +154,18 @@
         /// Sparkle finished downloading and extracting; the block installs and relaunches without further UI.
         internal func updateReady(version: String, install: @escaping () -> Void) {
             pending = Pending(version: version, install: install)
+            installAttempted = false
             installIfAllowed()
+        }
+
+        /// Sparkle has an update it can only install through its window; the menu offers it and nothing opens by itself.
+        internal func updateOffered(version: String) {
+            offeredVersion = version
+        }
+
+        /// Sparkle's window is done with the offered update: installed, put off or failed. A later check offers it again.
+        internal func updateOfferEnded() {
+            offeredVersion = nil
         }
 
         internal func refreshCanCheck() {
@@ -158,7 +188,6 @@
                UpdateInstallPolicy.decision(for: lastStatus, userApproved: true) == .install
             {
                 postponedRelaunch = nil
-                pending = nil
                 withdrawSettle()
                 relaunch()
                 return
@@ -171,12 +200,13 @@
             after(idleDelay) { [weak self] in
                 guard let self, token == settleToken else { return }
                 settling = false
-                if idleInstallAllowed { run() }
+                // A sheet that no model state reports (a tunnel page's, the uninstall question) is open work too: wait again.
+                if idleInstallAllowed, !sheetIsOpen() { run() } else { installIfAllowed() }
             }
         }
 
         private var idleInstallAllowed: Bool {
-            pending != nil && !userIsMidEdit && UpdateInstallPolicy.decision(for: lastStatus) == .install
+            pending != nil && !installAttempted && !userIsMidEdit && UpdateInstallPolicy.decision(for: lastStatus) == .install
         }
 
         private func withdrawSettle() {
@@ -195,11 +225,18 @@
             run()
         }
 
+        /// The update stays pending until WGEX really quits: a sheet can refuse the quit, and Sparkle allows a second try.
         private func run() {
             guard let pending else { return }
-            self.pending = nil
+            installAttempted = true
             withdrawSettle()
             pending.install()
+        }
+
+        /// A sheet on any window, or a modal panel.
+        private static func windowShowsSheet() -> Bool {
+            let app = NSApplication.shared
+            return app.modalWindow != nil || app.windows.contains { $0.attachedSheet != nil }
         }
 
         private static func afterDelay(_ delay: Duration, _ work: @escaping @MainActor () -> Void) {

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/magrathean-uk/wgex/engine/wgexd/journal"
 	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
@@ -98,6 +100,53 @@ func TestRecoverInterruptedEngineAndStopped(t *testing.T) {
 	}
 	if len(calls(f)) != before {
 		t.Fatal("stopped record changed resources")
+	}
+}
+func TestRecoverAcceptsStoppedRecordOfEarlierGeneration(t *testing.T) {
+	c, l, f, r, _ := recoveryFixture(t)
+	defer l.Close()
+	if err := l.Do(context.Background(), func(s *Lane) { _, _ = s.Advance() }); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func(attempted string) journal.Checkpoint {
+		r.Attempted = attempted
+		s := recoverySnapshot(t, r)
+		s.Document["generation"] = json.RawMessage(`5`) // reserved, but its intent was never written
+		return s
+	}
+	if err := c.Recover(context.Background(), snapshot("stopped")); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Recover(context.Background(), snapshot("verify")); !errors.Is(err, ErrRecoveryOwnership) {
+		t.Fatalf("unfinished earlier generation: %v", err)
+	}
+	if len(calls(f)) != 0 {
+		t.Fatal(calls(f))
+	}
+}
+func TestRecoverAfterEveryMaintenanceStep(t *testing.T) {
+	_, l, f, m, q := maintenanceFixture(t)
+	defer l.Close()
+	if err := m.Rebind(context.Background(), q, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	steps := 0
+	for _, call := range calls(f) {
+		step, ok := strings.CutPrefix(call, "journal:")
+		if !ok || !strings.HasPrefix(step, "maintenance-") {
+			continue
+		}
+		steps++
+		c, loop, fake, r, _ := recoveryFixture(t)
+		r.Attempted = step
+		err := c.Recover(context.Background(), recoverySnapshot(t, r))
+		loop.Close()
+		if err != nil || !containsOrder(calls(fake), []string{"engine:stop", "filter:remove", "journal:stopped"}) {
+			t.Fatalf("%s: %v %v", step, err, calls(fake))
+		}
+	}
+	if steps != 6 {
+		t.Fatalf("maintenance steps: %d", steps)
 	}
 }
 func TestRecoverRemovalFailureRetainsBlock(t *testing.T) {

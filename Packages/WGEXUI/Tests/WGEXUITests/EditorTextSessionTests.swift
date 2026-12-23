@@ -64,6 +64,40 @@ private struct EditorTextSessionTests {
         #expect(model.draft.peers.map { model.presharedKeyForField(peerID: $0.id) } == presharedKeys)
     }
 
+    @Test func `the text shows the comments the tunnel keeps, and only looking at it changes nothing`() throws {
+        let model = try editor()
+        let original = try #require(model.sourceProfile.original)
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasPrefix("# WGEX TEST FIXTURE"))
+        let returned = session.returnToForm(model)
+        #expect(returned && !model.isDirty)
+        #expect(model.sourceProfile.original == original)
+    }
+
+    @Test func `the text says when the edits cannot be put into the imported file`() throws {
+        let model = try editor()
+        model.draft.peers.reverse()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasPrefix("[Interface]"))
+        #expect(session.problems == [ExportCopy.originalLinesOmitted])
+    }
+
+    @Test func `a comment typed in the text is an unsaved change and is there when the text opens again`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.text += "# my note\n"
+        let returned = session.returnToForm(model)
+        #expect(returned && model.isDirty)
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.hasSuffix("# my note\n"))
+        session.close()
+        model.markSaved()
+        #expect(!model.isDirty)
+    }
+
     @Test func `a masked preshared key follows its server when the servers are reordered in the text`() throws {
         let model = try editor()
         let withKeys = model.draft.peers.filter { model.presharedKeyForField(peerID: $0.id) != nil }
@@ -123,6 +157,62 @@ private struct EditorTextSessionTests {
         #expect(MacStrings.textHooksNote.contains("Run anyway"))
     }
 
+    /// The save after `apply` can fail with the text view still open; what the screen then shows is what the next Save applies.
+    @Test func `the first text typed back after an applied edit is applied again`() throws {
+        let model = try editor("ipv6-dual-stack")
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        let first = session.text
+        session.text = first.replacingOccurrences(of: "MTU = 1380", with: "MTU = 1400")
+        let edited = session.apply(to: model)
+        #expect(edited && model.draft.mtu == "1400")
+        #expect(session.isActive && !session.isEdited && model.isDirty)
+        session.text = first
+        let restored = session.apply(to: model)
+        #expect(restored && model.draft.mtu == "1380")
+    }
+
+    @Test func `a command removed for its key stays removed when another line of the text is edited`() throws {
+        let key = try #require(EditorFixtures.keys().last)
+        let commands = "PostUp = /opt/notify up\nPostUp = wg set %i peer X preshared-key <(echo \(key))\n"
+        let file = try String(decoding: EditorFixtures.bytes(), as: UTF8.self)
+            .replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n" + commands)
+        let parsed = try parseWgQuick(Array(file.utf8), name: "Home")
+        let approved = try #require(parsed.profile.hooksConsentHash)
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets, allowsIncomplete: true)
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.contains("<(echo $WGEX_REDACTED$)"))
+        session.text = session.text.replacingOccurrences(of: "MTU = 1380", with: "MTU = 1400")
+        let returned = session.returnToForm(model)
+        #expect(returned)
+        #expect(try model.validatedProfile().hooksConsentHash == approved, "the approval of the other command stands")
+        #expect(try model.validatedProfile().hooks.map(\.retained) == [true, false])
+        // The file's own lines are still there, also after a further edit in the form.
+        model.draft.mtu = "1390"
+        #expect(try planWgQuickExport(model.validatedProfile()).fidelity == .originalWithEdits)
+        try session.open(model, hidingKeys: true)
+        #expect(session.problems.isEmpty && session.text.hasPrefix("# WGEX TEST FIXTURE"))
+    }
+
+    @Test func `adding and removing Table off in the text changes the tunnel`() throws {
+        let model = try editor()
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        session.text = session.text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nTable = off\n")
+        let added = session.returnToForm(model)
+        #expect(added && model.isDirty)
+        #expect(try model.validatedProfile().interface.installsNoRoutes)
+        try session.open(model, hidingKeys: true)
+        #expect(session.text.contains("Table = off\n"))
+        session.text = session.text.replacingOccurrences(of: "Table = off\n", with: "")
+        let removed = session.returnToForm(model)
+        #expect(removed)
+        #expect(try !model.validatedProfile().interface.installsNoRoutes)
+    }
+}
+
+private extension EditorTextSessionTests {
     @Test func `text that does not parse lists the same problems as the Mac, with line numbers`() throws {
         let model = try editor()
         let key = model.privateKeyForField()
@@ -162,6 +252,9 @@ private struct EditorTextSessionTests {
         #expect(revealed == text)
         let unmatched = EditorKeyMask.revealed(hidden, privateKey: { nil }, presharedKey: { _ in nil })
         #expect(unmatched == hidden, "A mask with no key stays")
+        // An imported file's own spacing, line ends and trailing comments stay around the value.
+        let odd = EditorKeyMask.hidden("PrivateKey=abc=  # the laptop\r\nPresharedKey =\txyz#x\r\n")
+        #expect(odd == "PrivateKey=\(EditorKeyMask.token)  # the laptop\r\nPresharedKey =\t\(EditorKeyMask.token)#x\r\n")
     }
 
     // MARK: The iPhone and iPad view

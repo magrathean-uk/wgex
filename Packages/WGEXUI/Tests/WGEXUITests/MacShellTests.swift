@@ -142,9 +142,10 @@
         }
 
         @Test
-        func `setup registers on step 2, holds Continue until running and no longer waits for secure install`() async {
+        func `setup registers on step 2 and holds Continue until the service runs and the app is secured`() async {
             let service = FakeServiceController()
             let model = shell(service: service, operations: MacShellOperations(secureInstall: { .verified }, refreshDaemon: { true }))
+            model.daemonHooks.secureInstallStatus = { .needsAttention(.bundleWritable) }
             await model.advanceOnboarding(); #expect(model.onboardingStep == .backgroundService)
             #expect(service.calls == [.register])
             #expect(model.serviceState == .requiresApproval)
@@ -152,9 +153,6 @@
             #expect(!model.canAdvance)
             await model.advanceOnboarding(); #expect(model.onboardingStep == .backgroundService)
             #expect(service.calls == [.register])
-            let progress = ServiceSetupProgress(state: model.serviceState, daemonRunning: model.daemonRunning)
-            #expect(progress.steps.first?.state == .done)
-            #expect(progress.needsApproval)
             model.openApproval(); #expect(service.calls.last == .openApproval)
             service.transition(to: .enabled)
             model.receiveService(.enabled)
@@ -162,8 +160,9 @@
             #expect(!model.canAdvance)
             await model.refreshService()
             #expect(model.daemonRunning)
+            #expect(!model.canAdvance)
+            await model.verifySecureInstall()
             #expect(model.canAdvance)
-            #expect(model.secureInstall != .verified)
             await model.advanceOnboarding()
             #expect(model.onboardingStep == .bringTunnels)
             #expect(model.preferences.onboardingComplete)
@@ -206,17 +205,18 @@
         }
 
         @Test(arguments: WGEXCore.SecureInstallState.all)
-        func `secure install no longer gates setup and only a verified install completes it`(
+        func `only a verified install opens setup's Continue and completes it from the service page`(
             _ result: WGEXCore.SecureInstallState,
         ) async {
             let model = shell(
                 service: FakeServiceController(initial: .enabled),
                 operations: MacShellOperations(secureInstall: { result }, refreshDaemon: { true }),
             )
+            model.daemonHooks.secureInstallStatus = { result }
             model.revisit(.backgroundService)
             await model.refreshService(); await model.verifySecureInstall()
             #expect(model.secureInstall == result)
-            #expect(model.canAdvance)
+            #expect(model.canAdvance == (result == .verified))
             #expect(model.preferences.onboardingComplete == (result == .verified))
         }
 
@@ -260,6 +260,21 @@
             status.activeProfileID = UUID()
             model.receive(status, at: Self.date)
             #expect(model.signInOffered)
+        }
+
+        /// The service has stopped trying and holds nothing back: the keys are missing, not a sign-in page.
+        @Test
+        func `sign-in is not offered to a tunnel without its keys unless traffic is blocked`() {
+            let model = shell()
+            for blocked in [false, true] {
+                var status = TunnelStatus(
+                    phase: .failed(.secretsUnavailable, blockedByPolicy: blocked, needsSecrets: true),
+                    protection: blocked ? .blocked : .unprotected, transport: nil, health: .idle, recentEvents: [],
+                )
+                status.activeProfileID = UUID()
+                model.receive(status, at: Self.date)
+                #expect(model.signInOffered == blocked)
+            }
         }
 
         /// After a stop that failed part-way, or a rolled-back cutover, the phase reads failed while no tunnel is meant to be
@@ -314,12 +329,10 @@
             var saved: MacPreferences?
             let model = shell(operations: MacShellOperations(savePreferences: { saved = $0 }))
             model.settingsTab = tab
-            model.preferences.flags.relayTransports = true
             model.preferences.global.notifications = false
             await model.savePreferences()
             #expect(model.settingsTab == tab)
             let snapshot = try #require(saved)
-            #expect(snapshot.flags.relayTransports)
             #expect(!snapshot.global.notifications)
             #expect(try JSONDecoder().decode(MacPreferences.self, from: JSONEncoder().encode(snapshot)) == snapshot)
         }
@@ -425,34 +438,6 @@
     private struct NonVM: SysctlReading {
         func integer(named _: String) -> Int64? {
             0
-        }
-
-        @MainActor private func shell(allowed: [String]) throws -> MacShellModel {
-            var profile = try EditorFixtures.profile()
-            profile.peers[0].allowedIPs = try allowed.map { try IPAddressRange($0) }
-            profile.peers = [profile.peers[0]]
-            return MacShellModel(
-                dependencies: MacShellDependencies(
-                    backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true, operations: MacShellOperations(),
-                ),
-                profiles: [profile], status: .idle, now: Date(timeIntervalSince1970: 1_800_000_000),
-            )
-        }
-
-        @MainActor @Test func `menu networks joins a short list, summarises a long one and says none`() throws {
-            #expect(try shell(allowed: ["10.0.0.0/24", "fd00::/64"]).menuNetworks == "Allowed networks: 10.0.0.0/24, fd00::/64")
-            #expect(try shell(allowed: ["0.0.0.0/0", "::/0"]).menuNetworks == "Allowed networks: 0.0.0.0/0, ::/0")
-            #expect(try shell(allowed: ["10.0.0.0/24", "10.0.0.0/24"]).menuNetworks == "Allowed networks: 10.0.0.0/24")
-            #expect(try shell(allowed: ["10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24", "10.0.4.0/24"]).menuNetworks
-                == "Allowed networks: 4 ranges")
-            #expect(try shell(allowed: ["0.0.0.0/0", "::/0", "10.0.0.0/8", "192.168.0.0/16"]).menuNetworks
-                == "Allowed networks: All traffic")
-            #expect(try shell(allowed: []).menuNetworks == "Allowed networks: none")
-        }
-
-        @MainActor @Test func `menu networks is nil without a profile`() {
-            let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true))
-            #expect(model.menuNetworks == nil)
         }
     }
 

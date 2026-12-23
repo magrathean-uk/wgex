@@ -12,7 +12,8 @@ public nonisolated extension MacStrings {
     // MARK: Protection
 
     /// Kill switch state row note.
-    static let killSwitchNote = "A tunnel's own option, off by default. When on, blocks all traffic outside the tunnel, including the local network."
+    static let killSwitchNote = "A tunnel's own option, off by default. Turn it on under Protection when you edit the tunnel. "
+        + "When on, blocks all traffic outside the tunnel, including the local network."
     /// Shown where a kill switch is turned on (owner decision 20 Dec 2026).
     static let killSwitchLocalNetworkWarning = "Printers, NAS and other local devices will be unreachable while this tunnel is active."
     /// The per-tunnel kill switch option in the editor (owner decision 20 Dec 2026).

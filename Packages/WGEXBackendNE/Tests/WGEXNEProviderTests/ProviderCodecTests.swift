@@ -9,8 +9,7 @@ private struct ProviderCodecTests {
     @Test
     func `all messages and replies round trip with version one`() throws {
         let messages: [ProviderMessage] = [
-            .status, .statistics, .subscribeStats(interval: 2), .unsubscribeStats,
-            .reload(profileID: UUID()), .setTransport(.udp), .logs(since: Date(timeIntervalSince1970: 0)),
+            .status, .statistics, .reload(profileID: UUID()), .setTransport(.udp), .logs(since: Date(timeIntervalSince1970: 0)),
         ]
         for message in messages {
             let bytes = try ProviderCodec.encode(message)

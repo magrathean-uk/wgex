@@ -14,7 +14,7 @@ private struct ResilienceSafetyTests {
         if step == .retryBackoff {
             await harness.ports.setAnswers(["192.0.2.1"])
         }
-        _ = try await harness.start()
+        let epoch = try await harness.start()
         if step == .closeCaptive {
             try await harness.controller.openCaptiveWindow(seconds: 30, connectionUID: ControllerHarness.uid)
             await #expect(throws: (any Error).self) { try await harness.controller.closeCaptiveWindow() }
@@ -29,13 +29,15 @@ private struct ResilienceSafetyTests {
         #expect(harness.journal.snapshot().captiveWindow == nil)
         #expect(await harness.ports.modifiers.last?.captiveWindow == nil)
         #expect(await harness.controller.status.protection == .blocked)
+        await harness.handshake(epoch)
         harness.clock.advance(.seconds(5)); try await harness.controller.tick()
         #expect(await harness.controller.status.protection == .protected)
     }
 
     @Test(arguments: [true, false])
     func `maintenance retry waits five fifteen and sixty seconds then heals`(killSwitch: Bool) async throws {
-        let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); _ = try await harness.start()
+        let harness = try ControllerHarness(killSwitch: killSwitch); try await harness.install(); let epoch = try await harness.start()
+        await harness.handshake(epoch)
         harness.trace.fail(at: "pf.canary")
         await #expect(throws: (any Error).self) { try await harness.controller.networkChanged(trigger: .route) }
         for delay in [5, 15, 60] {

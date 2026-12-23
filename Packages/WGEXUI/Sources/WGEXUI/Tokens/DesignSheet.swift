@@ -52,14 +52,18 @@ public nonisolated enum DesignSheet {
             light: ContrastColour(rgb: 0x000000, opacity: 0.18),
             dark: ContrastColour(rgb: 0xFFFFFF, opacity: 0.2),
         )
-        /// Text on the solid (primary) button.
+        /// The fill of a system prominent button. The system writes its label in white in both appearances, which the light blue
+        /// that `accent` takes in dark appearance does not carry.
+        public static let accentFill = Pair(0x1C5DBB, 0x1C5DBB)
+        /// Text on a state's fill.
         public static let onAccent = Pair(0xFFFFFF, 0x06101F)
 
         /// Every named colour, keyed as in the JSON.
         public static let all: [String: Pair] = [
             "accent": accent, "indigo": indigo, "success": success, "error": error, "caution": caution,
             "pageBackground": pageBackground, "sidebarBackground": sidebarBackground, "card": card, "text": text,
-            "textSecondary": textSecondary, "hairline": hairline, "cardBorder": cardBorder, "onAccent": onAccent,
+            "textSecondary": textSecondary, "hairline": hairline, "cardBorder": cardBorder, "accentFill": accentFill,
+            "onAccent": onAccent,
         ]
     }
 
@@ -69,7 +73,6 @@ public nonisolated enum DesignSheet {
         public static let controlRadius = 7.0
         public static let sidebarRowRadius = 6.0
         public static let cardBorderWidth = 0.5
-        public static let buttonBorderWidth = 0.8
     }
 
     /// Spacing, in points.
@@ -91,10 +94,8 @@ public nonisolated enum DesignSheet {
         public static let caption = 11.0
     }
 
-    /// Opacities the parts apply to their colours.
+    /// Sizes of single parts.
     public enum Parts {
-        public static let secondaryFillOpacity = 0.12
-        public static let secondaryBorderOpacity = 0.3
         public static let sidebarStatusSize = 11.0
     }
 
@@ -117,8 +118,6 @@ public nonisolated enum DesignSheet {
         /// Above and below a row's content: a 36 pt field box fills a 44 pt row.
         public static let rowPaddingVertical = 4.0
         public static let groupGap = 12.0
-        /// Primary and secondary buttons.
-        public static let buttonRadius = 8.0
         public static let body = IOSFace(role: .body, weight: "regular")
         /// "Tunnels" and "Settings" on the first screen, in the text colour over a rule.
         public static let firstScreenHeading = IOSFace(role: .subheadline, weight: "bold")

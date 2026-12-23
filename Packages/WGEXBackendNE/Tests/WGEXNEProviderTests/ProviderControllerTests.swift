@@ -125,7 +125,6 @@ private struct ProviderControllerTests {
         try await h.start(); await h.handshake()
         await h.controller.sleep()
         #expect(await !h.engine.calls.contains(.down))
-        #expect(await h.system.quiesced)
         h.clock.advance(seconds)
         try await h.controller.wake()
         #expect(await h.engine.calls.contains(.forceHandshake) == (seconds > 5))
@@ -160,53 +159,35 @@ private struct ProviderControllerTests {
     }
 
     @Test
-    func `offline over 30 seconds quiesces and recovery resumes and resolves endpoints`() async throws {
+    func `without a network nothing runs on a timer, and recovery resolves the endpoints and asks for a handshake`() async throws {
         let h = try Harness()
         try await h.start()
+        try await h.controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 4))
+        await h.handshake()
         try await h.controller.pathChanged(ProviderPath(satisfied: false))
-        await eventually { h.clock.sleeperCount >= 1 }
-        h.clock.advance(30)
-        #expect(await !h.system.quiesced)
-        await eventually { h.clock.sleeperCount >= 1 }
-        h.clock.advance(0.01)
-        await eventually { await h.system.quiesced }
+        // The interface may be gone, so the sockets are bound to none meanwhile.
+        #expect(await h.engine.calls.last == .bumpSockets(v4: nil, v6: nil))
+        await eventually { h.clock.sleeperCount == 0 }
+        h.clock.advance(3600)
+        #expect(await h.resolver.queries == [nil, 4])
         try await h.controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 7))
-        #expect(await !h.system.quiesced)
-        #expect(await h.resolver.queries == [nil, 7])
-        #expect(await h.engine.calls.contains(.updateEndpoints(count: 1)))
-        #expect(await h.engine.calls.contains(.bumpSockets(v4: 7, v6: 7)))
-        #expect(await !h.engine.calls.contains(.forceHandshake))
+        #expect(await h.resolver.queries == [nil, 4, 7])
+        #expect(await h.engine.calls.suffix(3) == [.updateEndpoints(count: 1), .bumpSockets(v4: 7, v6: 7), .forceHandshake])
         #expect(await h.system.settings.compactMap(\.self).count == 1)
         await h.controller.stopTunnel(reason: 1)
     }
 
     @Test
-    func `recovery before deadline cancels quiescence`() async throws {
-        let h = try Harness()
-        try await h.start()
-        try await h.controller.pathChanged(ProviderPath(satisfied: false))
-        try await h.controller.pathChanged(ProviderPath(satisfied: true))
-        h.clock.advance(31)
-        #expect(await !h.system.quiesced)
-        await h.controller.stopTunnel(reason: 1)
-    }
-
-    @Test
-    func `an idle tunnel runs no timer and the subscribed timer runs only while armed`() async throws {
+    func `an idle tunnel runs no timer and samples only when asked`() async throws {
         let h = try Harness()
         try await h.start()
         #expect(h.clock.sleeperCount == 0)
-        _ = try await h.controller.statistics()
+        h.clock.advance(3600)
+        #expect(await !h.engine.calls.contains(.statistics))
+        let reply = try await #require(h.controller.handle(ProviderCodec.encode(ProviderMessage.statistics)))
+        guard case .statistics = try ProviderCodec.decode(ProviderReply.self, from: reply) else { Issue.record("No sample"); return }
         #expect(await h.engine.calls.filter { $0 == .statistics }.count == 1)
-        let subscribe = try ProviderCodec.encode(ProviderMessage.subscribeStats(interval: 2))
-        let reply = try #require(await h.controller.handle(subscribe))
-        #expect(try ProviderCodec.decode(ProviderReply.self, from: reply) == .ok)
-        await eventually { h.clock.sleeperCount == 1 }
-        h.clock.advance(2)
-        await eventually { await h.controller.subscriptionSample() != nil }
-        _ = try await h.controller.handle(ProviderCodec.encode(ProviderMessage.unsubscribeStats))
-        await eventually { h.clock.sleeperCount == 0 }
-        #expect(await h.controller.subscriptionSample() == nil)
+        #expect(h.clock.sleeperCount == 0)
         await h.controller.stopTunnel(reason: 1)
     }
 
@@ -240,7 +221,6 @@ private struct ProviderControllerTests {
         await eventually { h.clock.sleeperCount == 2 }
         await h.controller.sleep(); try await h.controller.wake()
         try await h.controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 7))
-        #expect(await !h.system.quiesced)
         #expect(await h.engine.calls.isEmpty)
         #expect(await h.resolver.queries == [nil])
         await h.controller.stopTunnel(reason: 1)

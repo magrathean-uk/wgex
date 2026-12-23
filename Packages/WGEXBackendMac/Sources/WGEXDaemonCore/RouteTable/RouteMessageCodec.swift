@@ -43,8 +43,8 @@ public enum RouteMessageCodec {
         var bytes = [UInt8](repeating: 0, count: headerLength)
         bytes[2] = 5; bytes[3] = operation.rawValue
         put(UInt32(shortIndex), at: 4, count: 2, into: &bytes)
-        // UP | STATIC | PROTO2. Tunnel routes use AF_LINK; only the TEST-NET-1 canary and the
-        // port-exclusion /1 halves (OwnedCanaryRoute) may use a scoped IPv4 router gateway (validated below).
+        // UP | STATIC | PROTO2. Tunnel routes use AF_LINK; only the TEST-NET-1 canary and the scoped /1 halves
+        // (OwnedCanaryRoute) may use a scoped router gateway of their own family (validated below).
         let host = range.prefixLength == range.bytes.count * 8
         put(0x4801 | (host ? 4 : 0) | (gateway == nil ? 0 : 0x1000002), at: 8, into: &bytes)
         // A host route has no radix mask. RTM_GET matches the key-mask pair, so a /32 or /128
@@ -54,10 +54,10 @@ public enum RouteMessageCodec {
         put(UInt32(bitPattern: sequence), at: 20, into: &bytes)
         bytes += sockaddr(range.bytes, ipv6: range.isIPv6)
         if let gateway {
-            guard let address = try? IPAddressRange(gateway), !address.isIPv6, !range.isIPv6,
+            guard let address = try? IPAddressRange(gateway), address.isIPv6 == range.isIPv6,
                   !gateway.contains("/"), scopedUnderlay(range)
             else { throw DaemonFailure.routeInvalidRoute }
-            bytes += sockaddr(address.bytes, ipv6: false)
+            bytes += sockaddr(scoped(address.bytes, index: shortIndex), ipv6: address.isIPv6)
         } else {
             var link = [UInt8](repeating: 0, count: 8)
             link[0] = 8; link[1] = 18
@@ -97,10 +97,28 @@ public enum RouteMessageCodec {
         return String(bytes: link[8 ..< 8 + length], encoding: .utf8)
     }
 
-    /// The only destinations a gatewayed (scoped underlay) route may have: the canary host and the two IPv4 /1 halves.
+    /// Routing messages carry the interface of an IPv6 link-local address inside the address, in its third and fourth byte
+    /// (as route(8) sends it). Other addresses are returned unchanged; `index` 0 takes the interface out again.
+    private static func scoped(_ bytes: [UInt8], index: UInt16) -> [UInt8] {
+        guard bytes.count == 16, bytes[0] == 0xFE, bytes[1] & 0xC0 == 0x80 else { return bytes }
+        var result = bytes
+        result[2] = UInt8(truncatingIfNeeded: index >> 8); result[3] = UInt8(truncatingIfNeeded: index)
+        return result
+    }
+
+    /// The router in a message's gateway, without the interface a link-local address carries; nil for an AF_LINK gateway.
+    package static func router(_ message: RouteMessage) -> IPAddressRange? {
+        guard let gateway = message.addresses[1].flatMap(address) else { return nil }
+        return try? IPAddressRange(validatingBytes: scoped(gateway.bytes, index: 0), prefixLength: gateway.prefixLength)
+    }
+
+    /// The only destinations a gatewayed (scoped underlay) route may have: the canary host and the /1 halves of each family.
     package static func scopedUnderlay(_ range: IPAddressRange) -> Bool {
-        !range.isIPv6 && ((range.address == "192.0.2.1" && range.prefixLength == 32)
-            || (["0.0.0.0", "128.0.0.0"].contains(range.address) && range.prefixLength == 1))
+        if range.isIPv6 {
+            return ["::", "8000::"].contains(range.address) && range.prefixLength == 1
+        }
+        return (range.address == "192.0.2.1" && range.prefixLength == 32)
+            || (["0.0.0.0", "128.0.0.0"].contains(range.address) && range.prefixLength == 1)
     }
 
     public static func parse(_ data: Data) throws -> RouteMessage {

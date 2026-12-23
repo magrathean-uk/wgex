@@ -70,7 +70,7 @@ while True:
     echo "echo server on $tunnel_address:$port"
     ;;
   echo-stop) stop_pid echo ;;
-  echo-log) cat "$dir/echo.log" 2>/dev/null || true ;;
+  echo-log) cat "$dir/echo.log" 2>/dev/null || echo 'FAIL the echo log could not be read' ;;
   wg-counters)
     # dump: interface line first; then per peer: public-key preshared endpoint allowed-ips latest-handshake rx tx keepalive.
     wg show wg0 dump | awk -F'\t' -v now="$(date +%s)" 'NR == 2 {printf "peer handshake=%s rx=%s tx=%s now=%s\n", $5, $6, $7, now; found = 1} END {exit !found}' ||
@@ -92,7 +92,11 @@ while True:
     stop_pid "cap-$label"
     sleep 1
     printf '== wg0 %s\n' "$label"
-    tcpdump -nn -tt -r "$dir/$label.pcap" 2>&1 | awk 'NR <= 2000' || echo 'FAIL the peer capture could not be read'
+    # With the tunnel down any packet counts; in the other windows only DNS and the outside probe do.
+    filter='port 53 or port 853 or host 203.0.113.9'
+    [[ "$label" != down ]] || filter=''
+    tcpdump -nn -tt -r "$dir/$label.pcap" ${filter:+"$filter"} 2>&1 |
+      awk 'NR <= 2000 {print} END {if (NR > 2000) print "FAIL the capture was cut after 2000 lines"}' || echo 'FAIL the peer capture could not be read'
     ;;
   cleanup)
     for pidfile in "$dir"/*.pid; do

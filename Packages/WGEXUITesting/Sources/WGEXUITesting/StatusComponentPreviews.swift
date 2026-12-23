@@ -4,8 +4,7 @@ import SwiftUI
 import WGEXCore
 import WGEXUI
 
-/// Status components in every state: chips, stat tiles, sparkline, events,
-/// captive window banner, profile rows and cards.
+/// Status components in every state: chips, stat tiles, events and profile cards.
 public struct StatusComponentsGallery: View {
     /// Creates the gallery.
     public init() {}
@@ -15,12 +14,7 @@ public struct StatusComponentsGallery: View {
         VStack(alignment: .leading, spacing: 24) {
             chips
             tiles
-            Sparkline(title: "Download", series: PreviewFixtures.downloadSeries, now: PreviewFixtures.referenceDate)
-                .frame(height: 48)
             EventsTimeline(events: PreviewFixtures.events, timeZone: .gmt, locale: Locale(identifier: "en_GB"))
-            ForEach(PreviewFixtures.profileSummaries) { summary in
-                ProfileRow(summary: summary)
-            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), alignment: .top)], spacing: 16) {
                 ForEach(PreviewFixtures.profileSummaries) { summary in
                     ProfileCard(summary: summary)

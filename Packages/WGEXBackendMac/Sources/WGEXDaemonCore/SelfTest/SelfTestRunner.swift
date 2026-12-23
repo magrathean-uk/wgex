@@ -181,7 +181,11 @@ package struct SelfTestRunner: Sendable {
         case .gone: return down(&progress)
         }
         if progress.handshake != .passed {
-            guard sample.lastHandshake != nil else { progress.handshake = .failed(.noHandshake); return }
+            guard sample.lastHandshake != nil else {
+                // The engine starts a handshake only when it has something to send, and a quiet tunnel sends nothing.
+                progress.handshake = .failed(.noHandshake)
+                return await sendDatagram(deadline: deadline)
+            }
             progress.handshake = .passed
             progress.baselineRx = sample.rxBytes
         }
@@ -272,14 +276,18 @@ package struct SelfTestRunner: Sendable {
     /// then received bytes must have grown since the handshake.
     private func idleGrowthStep(_ progress: inout Progress, _ sample: SelfTestSample, deadline: Duration) async {
         guard progress.fallback != .passed else { return }
-        if progress.baselineRx.map({ sample.rxBytes > $0 }) != true, let target = plan.datagramTarget,
-           let timeout = probeTimeout(deadline)
-        {
-            _ = await bounded(timeout, otherwise: ()) {
-                await probes.sendDatagram(to: target, interfaceIndex: plan.interfaceIndex, timeout: timeout)
-            }
+        if progress.baselineRx.map({ sample.rxBytes > $0 }) != true {
+            await sendDatagram(deadline: deadline)
         }
         growth(&progress, sample)
+    }
+
+    /// One datagram into the tunnel, when it routes IPv4 at all.
+    private func sendDatagram(deadline: Duration) async {
+        guard let target = plan.datagramTarget, let timeout = probeTimeout(deadline) else { return }
+        _ = await bounded(timeout, otherwise: ()) {
+            await probes.sendDatagram(to: target, interfaceIndex: plan.interfaceIndex, timeout: timeout)
+        }
     }
 
     /// Received bytes grew since the handshake.

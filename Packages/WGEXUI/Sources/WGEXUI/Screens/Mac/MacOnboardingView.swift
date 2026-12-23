@@ -5,9 +5,10 @@
     import WGEXCore
 
     /// First-run setup (SPEC 7): sheets on the main window with progress dots. Welcome; Allow WGEX in the Background, whose
-    /// Continue waits for macOS to report the service running; then the guided migration off the official WireGuard app
-    /// (bring tunnels, turn WireGuard off, one kill-switch choice, in `MacOnboardingView+Migration.swift`); a skipped import
-    /// ends on Add a Tunnel, the SPEC 6.1 content with "Not Now". Install checks and start-up live on their own pages.
+    /// Continue waits for macOS to report the service running and for the app to be secured; then the guided migration off the
+    /// official WireGuard app (bring tunnels, turn WireGuard off, one kill-switch choice, in
+    /// `MacOnboardingView+Migration.swift`); a skipped import ends on Add a Tunnel, the SPEC 6.1 content with "Not Now".
+    /// Start-up lives on its own page.
     public struct MacOnboardingView: View {
         @Bindable package var model: MacShellModel
         package let finished: () -> Void
@@ -74,15 +75,21 @@
 
         @ViewBuilder private func welcomeStep(_ step: MacOnboardingStep) -> some View {
             message(step)
-            footer { continueButton }
+            footer {
+                notNowButton
+                continueButton
+            }
         }
 
-        /// Next step for the service, then the footer: Continue is the default once macOS reports the service running,
-        /// and until then the step's own lead action is (Open Login Items Settings…, Register Again, Finish Update…).
+        /// Next step for the service, then the footer: Continue is the default once the service runs and the app is secured,
+        /// and until then the step's own lead action is (Open System Settings…, Register Again, Secure install, Finish Update…).
         @ViewBuilder private func serviceStep(_ step: MacOnboardingStep) -> some View {
             message(step)
             serviceGroup
-            footer { continueButton }
+            footer {
+                notNowButton
+                continueButton
+            }
         }
 
         private func addTunnelStep() -> some View {
@@ -118,7 +125,7 @@
 
         /// Display only: the filled dot is the current step.
         package var progressDots: some View {
-            let path = MacOnboardingStep.path(imported: model.migration.importedCount > 0)
+            let path = model.onboardingPath
             return HStack(spacing: 6) {
                 ForEach(path) { step in
                     Circle().fill(step == model.onboardingStep ? MacDesign.label : MacDesign.label3).frame(width: 7, height: 7)
@@ -126,6 +133,18 @@
             }
             .accessibilityElement(children: .ignore)
             .wgexAX(.onboarding, "step", label: model.onboardingStep.progressLabel(in: path))
+        }
+
+        /// The way out of the first two steps, also with Esc. Setup counts as done, so it does not open again by itself; the
+        /// notice in the main window goes on saying what the background service still needs.
+        private var notNowButton: some View {
+            Button(MacStrings.notNow) {
+                Task { await model.completeOnboarding() }
+                finished()
+            }
+            .wgexControl(.onboarding, "notNow", label: MacStrings.notNow)
+            .keyboardShortcut(.cancelAction)
+            .lineLimit(1).fixedSize()
         }
 
         private var continueButton: some View {
@@ -139,10 +158,10 @@
         /// One grouped row, "Background service", with its state in words, then the one next step for that state.
         private var serviceGroup: some View {
             let word = MacOnboardingStep.serviceWord(state: model.serviceState, running: model.daemonRunning)
-            let next = MacAppPagesPresentation.nextStep(
-                state: model.serviceState, running: model.daemonRunning, install: .verified,
+            let next = MacAppPagesPresentation.setupStep(MacAppPagesPresentation.nextStep(
+                state: model.serviceState, running: model.daemonRunning, install: model.setupInstall,
                 updateAvailable: model.updateAvailable, needsRegistration: model.setupOffersRegisterAgain,
-            )
+            ), install: model.setupInstall)
             return VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text(MacStrings.backgroundService).lineLimit(1)
@@ -159,7 +178,7 @@
                         .fixedSize(horizontal: false, vertical: true)
                         .wgexAX(.onboarding, "registrationProblem", label: problem)
                 }
-                if !model.canAdvance || next.step == .updatePending {
+                if !model.canAdvance || next.step == .updatePending || next.step == .installAttention {
                     MacServiceNextStepView(
                         step: next,
                         simulateApproval: model.simulated && model.serviceState == .requiresApproval ? simulateApproval : nil,
@@ -174,7 +193,7 @@
             switch action {
             case .registerAgain: Task { await model.registerFromSetup() }
             case .openSettings: model.openApproval()
-            case .verifyInstall: break // Setup never reports an install problem; the Background Service page owns it.
+            case .verifyInstall: Task { await model.verifySecureInstall() }
             case .finishUpdate: Task { await model.finishUpdate() }
             }
         }

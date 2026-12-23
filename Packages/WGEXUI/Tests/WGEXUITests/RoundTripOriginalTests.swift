@@ -31,7 +31,7 @@
                     #expect(done)
                 case .ios:
                     let profiles = rig.app.shell.profiles
-                    try await IOSTunnelArchive.write(names: profiles.map(\.name), to: url) { index in
+                    try await TunnelArchive.write(names: profiles.map(\.name), to: url) { index in
                         let model = try await ExportModel(profile: profiles[index], secrets: rig.app.storedSecrets(profiles[index]))
                         model.request(.file); model.confirm()
                         return try model.confirmedFileText()
@@ -93,11 +93,11 @@
                     if parts.count == 2, ["privatekey", "presharedkey"].contains(parts[0].lowercased()) { keys.append(parts[1]) }
                 }
             }
-            #expect(keys.count >= 8)
+            #expect(keys.count >= 8 && keys.contains { $0.contains("/") })
             var needles: [Data] = []
             for key in keys {
                 let raw = try #require(Data(base64Encoded: key))
-                needles.append(Data(key.utf8))
+                needles += EditorFixtures.storedForms(key)
                 needles.append(Data(raw.map { String(format: "%02x", $0) }.joined().utf8))
                 needles.append(Data(
                     key.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
@@ -180,7 +180,10 @@
             for path in try FileManager.default.subpathsOfDirectory(atPath: first.root.path) {
                 let url = first.root.appendingPathComponent(path)
                 guard let data = try? Data(contentsOf: url) else { continue }
-                for token in tokens { #expect(data.range(of: Data(token.utf8)) == nil, "\(token.prefix(4))… in \(url.lastPathComponent)") }
+                for token in tokens {
+                    let found = EditorFixtures.storedForms(token).contains { data.range(of: $0) != nil }
+                    #expect(!found, "\(token.prefix(4))… in \(url.lastPathComponent)")
+                }
             }
             let second = try MacRig(root: first.root, secrets: first.secrets)
             await second.app.start()
@@ -194,7 +197,7 @@
         }
 
         @Test
-        func `after Edit as Text the export is the text that was saved, and says what it keeps that the tunnel does not use`() async throws {
+        func `Edit as Text shows the imported file, and after an edit the export is that file with the edit`() async throws {
             let source = Self.corpus("conf/legacy-settings.conf")
             let text = try String(contentsOf: source, encoding: .utf8)
             let rig = try MacRig()
@@ -206,10 +209,10 @@
             #expect(before.unusedLinesNotice == ExportCopy.unusedLinesKept(2)) // FwMark and SaveConfig
             // The tunnel page shows the same note before any key is read.
             #expect(ExportModel.notices(for: [profile]) == [ExportCopy.unusedLinesKept(2)])
-            // Edit as Text shows neither line; saving the text drops them from what is kept and exported.
+            // Edit as Text shows the file as it was imported, the comment and the two unused lines included.
             let editor = try await ProfileEditorModel(profile: profile, secrets: rig.app.storedSecrets(profile))
             var shown = try editor.configurationTextForEditing()
-            #expect(!shown.contains("FwMark") && !shown.contains("SaveConfig"))
+            #expect(shown == text)
             shown = shown.replacingOccurrences(of: "DNS = 10.77.0.1", with: "DNS = 10.77.0.9")
             var bytes = Array(shown.utf8)
             try editor.applyConfigurationText(&bytes)
@@ -219,13 +222,10 @@
             defer { second.app.stopObserving() }
             let saved = try #require(second.app.shell.profiles.first)
             let model = try await ExportModel(profile: saved, secrets: second.app.storedSecrets(saved))
-            #expect(model.unusedLinesNotice == nil)
+            #expect(model.unusedLinesNotice == ExportCopy.unusedLinesKept(2))
             model.request(.file); model.confirm()
             let exported = try RoundTripKit.string(model.confirmedFileText())
-            #expect(!exported.contains("FwMark") && !exported.contains("SaveConfig") && !exported.contains("$WGEX_SECRET:"))
-            #expect(exported.contains("DNS = 10.77.0.9"))
-            let privateLine = try #require(text.split(separator: "\n").first { $0.hasPrefix("PrivateKey = ") })
-            #expect(exported.contains(privateLine), "the key comes back on its key line")
+            #expect(exported == text.replacingOccurrences(of: "DNS = 10.77.0.1", with: "DNS = 10.77.0.9"))
         }
 
         @Test

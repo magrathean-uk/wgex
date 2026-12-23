@@ -22,6 +22,38 @@ private struct VerifierDeadlineTests {
         await gate.release()
     }
 
+    /// The person gives up on a network whose DNS never answers: the stop waits for neither the resolver nor its deadline.
+    @Test
+    func `a stop during a lookup that never answers ends at once`() async throws {
+        let harness = try ControllerHarness(), gate = StepGate(point: .resolve)
+        try await harness.install(); await harness.ports.suspend(using: gate)
+        let start = Task { try await harness.start() }; await gate.wait()
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+        #expect(harness.clock.now == .zero)
+        #expect(await harness.controller.status.phase == .idle)
+        #expect(await harness.controller.status.protection == .unprotected)
+        #expect(await harness.controller.status.recoveryFailureReason == nil)
+        await #expect(throws: (any Error).self) { _ = try await start.value }
+        await gate.release()
+        // The late answer is refused, and a new start works.
+        _ = try await harness.start()
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["2001:db8::1"])
+    }
+
+    @Test
+    func `a lookup's first result wins, also before anyone waits`() async throws {
+        let wait = LookupWait<Int>()
+        #expect(wait.finish(.success(1)))
+        #expect(!wait.finish(.success(2)))
+        #expect(try await wait.result().get() == 1)
+        let later = LookupWait<Int>()
+        let waiting = Task { await later.result() }
+        await Task.yield()
+        #expect(later.finish(.failure(CancellationError())))
+        let outcome = await waiting.value
+        #expect(throws: CancellationError.self) { try outcome.get() }
+    }
+
     @Test
     func `watchdog uses awake clock independently from captive continuous time`() async throws {
         let awake = HostClock(), gate = StepGate(point: .installRoutes)

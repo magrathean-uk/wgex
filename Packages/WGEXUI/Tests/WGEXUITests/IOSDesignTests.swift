@@ -37,15 +37,14 @@ private struct IOSDesignTests {
     }
 
     /// Layout C: 16 pt page margins, 12 pt between groups, rows 44 pt tall with 12 pt side padding, radius 10 cards with a
-    /// 0.5 pt border, radius 8 buttons with a 0.8 pt border, a 1 pt rule under first-screen headings.
+    /// 0.5 pt border, a 1 pt rule under first-screen headings. Buttons are the system's.
     @Test func `layout C sizes come from the design sheet`() {
         #expect(IOSDesignScale.Space.page == 16 && IOSDesignScale.Space.page == CGFloat(DesignSheet.Space.pagePadding))
         #expect(IOSDesignScale.Space.groupGap == 12 && IOSDesignScale.Space.groupGap == CGFloat(DesignSheet.IOS.groupGap))
         #expect(IOSDesignScale.Space.rowHorizontal == 12)
         #expect(IOSDesignScale.Space.rowVertical == CGFloat(DesignSheet.IOS.rowPaddingVertical))
         #expect(IOSDesignScale.Radius.card == CGFloat(DesignSheet.Shape.cardRadius))
-        #expect(IOSDesignScale.Radius.button == 8 && IOSDesignScale.Radius.button == CGFloat(DesignSheet.IOS.buttonRadius))
-        #expect(IOSDesignScale.Stroke.card == 0.5 && IOSDesignScale.Stroke.button == 0.8)
+        #expect(IOSDesignScale.Stroke.card == 0.5)
         #expect(IOSDesignScale.Stroke.headingRule == 1)
         #expect(IOSDesignScale.minimumTouchHeight == CGFloat(DesignSheet.IOS.rowMinHeight))
     }

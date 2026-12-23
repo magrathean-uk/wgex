@@ -9,16 +9,6 @@ public nonisolated extension MacStrings {
     /// Copy used in the shared profile editor string facade.
     static let exportProfile = "Export Tunnel"
     /// Copy used in the shared profile editor string facade.
-    static let shareWithoutKeys = "Share without keys"
-    /// Copy used in the shared profile editor string facade.
-    static let exportConfigurationFile = "Export configuration file"
-    /// Copy used in the shared profile editor string facade.
-    static let exportPrivateKey = "Export private key?"
-    /// Copy used in the shared profile editor string facade.
-    static let thisFileContainsThePrivateKey = "This file contains the private key and any preshared keys. Anyone with the file can use this tunnel. Save it only to a location you trust."
-    /// Copy used in the shared profile editor string facade.
-    static let exportFileWithKeys = "Export file with keys"
-    /// Copy used in the shared profile editor string facade.
     static let showQRCode = "Show QR code"
     /// Copy used in the shared profile editor string facade.
     static let thisQRCodeContainsThePrivate = "This QR code contains the private key. Anyone who scans it can use this tunnel."
@@ -38,8 +28,6 @@ public nonisolated extension MacStrings {
     static let exportAllTooMany = "There are more tunnels than one .zip can hold (1,024). Export fewer tunnels and try again."
     /// Shown when the tunnels together exceed the archive size limit.
     static let exportAllTooLarge = "The tunnels are too large for one .zip. Export fewer tunnels and try again."
-    /// Menu bar command that opens the same importer as the main window.
-    static let importTunnelsCommand = "Import Tunnels…"
     /// Copy used in the shared profile editor string facade.
     static let theConfigurationCouldNotBe = "The configuration could not be exported. Check that its keys are available and try again."
 }

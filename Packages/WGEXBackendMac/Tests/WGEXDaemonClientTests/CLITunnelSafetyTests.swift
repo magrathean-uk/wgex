@@ -72,6 +72,10 @@ private struct CLITunnelSafetyTests {
         #expect(await core.run(["export", "Home", "--out", folder.appendingPathComponent("no/such/x.conf").path]).exitCode == 23)
         let printed = await core.run(["export", home.id.uuidString])
         #expect(printed.exitCode == 0 && printed.output == text)
+        // A mistyped name must not end up inside the file the export is redirected to.
+        let mistyped = await core.run(["export", "Hme"])
+        #expect(mistyped.exitCode == 21 && mistyped.isError && mistyped.output.hasPrefix("tunnelNotFound"))
+        #expect(!printed.isError)
         let json = try #require(await JSONSerialization.jsonObject(
             with: Data(core.run(["export", "Home", "--json"]).output.utf8),
         ) as? [String: Any])
@@ -167,10 +171,32 @@ private struct CLITunnelSafetyTests {
         await client.disconnect()
     }
 
+    /// The characters are written out here, so the clean-up is not judged by the function that decides what it replaces.
+    @Test(arguments: [
+        "\u{1B}", "\u{07}", "\u{08}", "\u{0D}", "\u{7F}", "\u{85}", "\u{9B}", "\u{200B}", "\u{200F}", "\u{202A}", "\u{202E}", "\u{2066}",
+        "\u{2069}", "\u{FEFF}", "\u{2028}", "\u{2029}", "\u{E0041}",
+    ])
+    func `every character that can drive a terminal or reorder a name is replaced`(_ character: String) {
+        #expect(CLIText.plain("a\(character)b") == "a?b")
+        #expect(CLIText.plainKeepingLines("a\(character)b") == "a?b")
+        #expect(CLIText.shortName("a\(character)b") == "a?b")
+    }
+
+    @Test
+    func `ordinary text is left alone, and only the multi-line form keeps lines`() {
+        let name = "Büro 東京 – café 🙂 (home)"
+        #expect(CLIText.plain(name) == name)
+        #expect(CLIText.plain("a\nb\tc") == "a?b?c")
+        #expect(CLIText.plainKeepingLines("a\nb\tc") == "a\nb\tc")
+    }
+
     @Test
     func `terminal and JSON output never carry control, format or separator characters raw`() async throws {
         let (_, _, _, client) = clientFixture()
         let hostile = "A\u{9B}31m\u{202E}B\u{200F}\u{200B}C\u{2028}D\u{7F}E\u{E0041}F"
+        let hostileScalars: Set<Unicode.Scalar> = [
+            "\u{9B}", "\u{202E}", "\u{200F}", "\u{200B}", "\u{2028}", "\u{7F}", "\u{E0041}",
+        ]
         // The importer refuses control characters, so a hostile name reaches the store another way: set it directly.
         var tunnel = try Sample.tunnel("Plain")
         tunnel.name = hostile
@@ -179,7 +205,9 @@ private struct CLITunnelSafetyTests {
         let json = await core.run(["list", "--json"])
         for output in [text.output, json.output] {
             #expect(!output.unicodeScalars.contains { CLIText.isUnsafe($0) && $0 != "\n" }, "\(output.debugDescription)")
+            #expect(output.contains("A") && !output.unicodeScalars.contains { hostileScalars.contains($0) })
         }
+        #expect(text.output.contains("A?31m?B??C?D?E?F"))
         // JSON still says exactly what the name is, once decoded.
         let rows =
             try #require((JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])?["tunnels"] as? [[String: Any]])

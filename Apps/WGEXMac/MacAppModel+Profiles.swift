@@ -12,15 +12,37 @@
     // swiftformat:disable:next redundantInternal
     internal struct ProtectionSaveDeferred: Error {}
 
+    /// One tunnel of Add All, ready to save: its keys are copied out of the review, which may go away meanwhile.
+    private struct StagedImport {
+        fileprivate let review: ImportReviewModel
+        fileprivate let profile: TunnelProfile
+        fileprivate let keys: MacImportKeyPack
+        /// The saved tunnel it replaces, and whether that one is running (and armed) and so restarts.
+        fileprivate let previous: TunnelProfile?
+        fileprivate let running: Bool
+        fileprivate let armed: Bool
+    }
+
     public extension MacAppModel {
         /// Create Empty Tunnel (SPEC 6.1, DEC-088): the editor opens on a new tunnel with a generated key pair, as the official
         /// app does; a name and Save store it, and a missing address or server blocks only activation.
         func openNewProfile() {
-            let editor = ProfileEditorModel(featureFlags: shell.preferences.flags, allowsIncomplete: true)
+            // The Edit sheet would stay up with its unsaved edits gone: only closing it may drop them.
+            guard editor == nil else { return }
+            let editor = ProfileEditorModel(
+                publicKeysInUse: Set(shell.profiles.map(\.interface.publicKey)),
+                allowsIncomplete: true,
+            )
             editor.generateKeypair()
             // The generated pair is the new tunnel's starting point, not an edit: Cancel closes without asking.
             editor.markSaved()
             self.editor = editor
+        }
+
+        /// File > Create Empty Tunnel (Command-N) works only while no sheet of the window is up, one with unsaved edits above all.
+        var canCreateEmptyTunnel: Bool {
+            editor == nil && !importing && exportModel == nil && !shell.showsOnboarding && !exportAllConfirming
+                && !exportAllChoosingFile && !pendingEmptyTunnel && pendingSetupAction == nil
         }
 
         func openEditor() {
@@ -29,10 +51,13 @@
                 do {
                     // A protection save may land while the keys load: the editor opens on what is stored when it is ready.
                     await waitForProtectionSaves()
+                    await reloadListed(selected.id)
                     let profile = shell.profiles.first { $0.id == selected.id } ?? selected
                     let secrets = try await storedSecrets(profile)
                     let opened = try ProfileEditorModel(
-                        profile: profile, secrets: secrets, featureFlags: shell.preferences.flags, allowsIncomplete: true,
+                        profile: profile, secrets: secrets,
+                        publicKeysInUse: Set(shell.profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
+                        allowsIncomplete: true,
                     )
                     if !profile.hooks.isEmpty {
                         switch await shell.hooksConsent(profile.id) {
@@ -40,13 +65,32 @@
                         case .unknown: opened.hookConsentUnknown = true
                         }
                     }
+                    // A new tunnel may have been opened while the keys loaded; its editor stays.
+                    guard editor == nil else { return }
                     editor = opened
                 } catch { shell.reportError(error) }
             }
         }
 
+        /// Another copy of WGEX changed the tunnel: opening it here is the review that lifts the conflict, so the stored document
+        /// takes the place of the listed one, unless that one changed meanwhile.
+        private func reloadListed(_ id: UUID) async {
+            let listed = shell.profiles.first { $0.id == id }
+            var stored = await shell.daemonHooks.reloadConflicted?(id)
+            if stored == nil {
+                stored = try? await profileStore.load(id)
+            }
+            guard let current = stored, current != listed,
+                  let index = shell.profiles.firstIndex(where: { $0.id == id }), shell.profiles[index] == listed else { return }
+            shell.profiles[index] = current
+        }
+
         func closeEditor() {
+            let quits = editor?.quitsAfterDiscard == true
             editor = nil
+            if quits {
+                quit()
+            }
         }
 
         func closeExport() {
@@ -82,9 +126,8 @@
                 let saved = try await repository.save(profile, secrets: secrets, previous: previous) { saved in
                     // The daemon takes the edit before startup changes, which roll themselves back if they fail.
                     restarts = running && (keysChanged || Self.tunnelChanged(from: previous, to: saved))
-                    if restarts {
-                        try await self.shell.installRunningEdit(saved)
-                    }
+                    if restarts { try await self.shell.installRunningEdit(saved) }
+                    try await self.withdrawHooksConsent(hookEditor, of: saved.id)
                     if previous?.macOptions != saved.macOptions {
                         var startupProfile = saved
                         startupProfile.macOptions = previous?.macOptions ?? MacProfileOptions()
@@ -103,22 +146,35 @@
                     shell.selectByAction(saved.id)
                 }
                 editor = nil
+                await applyHookRequest(of: hookEditor, to: saved)
                 if restarts {
                     await shell.restartRunningTunnel(saved, rearming: armed)
+                } else {
+                    await resendReplacedKeys(saved, previous: previous)
                 }
-                await applyHookRequest(of: hookEditor, to: saved)
                 await onDemandAfterSave(saved, previous: previous)
             } catch { shell.reportError(error); throw error }
         }
 
-        /// The hook decision made in the editor, carried out once its tunnel is saved: consent for the saved text needs the
-        /// administrator prompt. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
+        /// A replaced key has a fresh reference (keys are copy-on-write), so the documents tell whether the service still holds
+        /// old ones for a tunnel it starts without the app.
+        private func resendReplacedKeys(_ saved: TunnelProfile, previous: TunnelProfile?) async {
+            guard let previous, previous.secrets != saved.secrets else { return }
+            await shell.resendKeys(of: saved)
+        }
+
+        /// Hooks the person has just turned off must not run again, least of all in the restart of an edit. When the service cannot
+        /// withdraw them, the save fails and everything stays as it was. It comes after the install, so that an edit the service
+        /// refuses changes no consent.
+        private func withdrawHooksConsent(_ editor: ProfileEditorModel?, of id: UUID) async throws {
+            guard let editor, editor.profileID == id, editor.hooksRevokeRequested else { return }
+            try await shell.revokeHooksConsent(id)
+        }
+
+        /// The consent asked for in the editor, carried out once its tunnel is saved: it needs the administrator prompt for the
+        /// saved text. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
         internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile) async {
-            guard let editor, editor.profileID == saved.id else { return }
-            if editor.hooksRevokeRequested {
-                do { try await shell.revokeHooksConsent(saved.id) } catch { shell.reportError(error) }
-            }
-            guard editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
+            guard let editor, editor.profileID == saved.id, editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
             do { try await shell.grantHooksConsent(saved) } catch { shell.reportError(error) }
         }
 
@@ -187,6 +243,7 @@
             guard let previous else { return true }
             return previous.interface != saved.interface || previous.peers != saved.peers || previous.secrets != saved.secrets
                 || previous.transport != saved.transport || previous.protection != saved.protection
+                || previous.exclusions != saved.exclusions
         }
 
         /// Whether the editor's keys differ from the stored ones under the same references; unreadable counts as changed.
@@ -254,43 +311,57 @@
             let running = replacing.map(shell.isRunningTunnel) ?? false
             let armed = running && replacing.map(shell.isOnDemandArmed) == true
             let previous = shell.profiles.first { $0.id == (replacing ?? profile.id) }
-            var saved = try importedProfile(profile, replacing: replacing, keepingRulesOf: running ? previous : nil)
+            let imported = try importedProfile(profile, replacing: replacing, keepingRulesOf: replacing == nil ? nil : previous)
             let packed = try MacImportKeyPack(profile: profile, secrets: secrets)
             importSaving = true
             importErrorMessage = nil
             let reviewed = importReviews.first
             reviewed?.markSaving()
             return Task {
-                defer { importSaving = false }
-                do {
-                    let secrets = try packed.secrets()
-                    saved = try await repository.save(saved, secrets: secrets, previous: previous) { saved in
-                        if running {
-                            try await self.shell.installRunningEdit(saved)
-                        }
-                    }
-                    storeImported(saved)
-                    if let reviewed {
-                        await applyImportHookChoice(reviewed, to: saved)
-                        importDidAdd(reviewed, as: saved.name, id: saved.id)
-                    }
-                    if !importReviews.isEmpty {
-                        importReviews.removeFirst()
-                    }
-                    refreshReviewedProfiles()
-                    if importReviews.isEmpty, !offerTrashForAddedSources() {
-                        importing = false
-                    }
-                    if running {
-                        await shell.restartRunningTunnel(saved, rearming: armed)
-                    } else if connect {
+                let saved = await saveImport(imported, keys: packed, previous: previous, running: running, reviewed: reviewed)
+                // The tunnel is saved or the reason is shown: the next import need not wait for the connection.
+                importSaving = false
+                guard let saved else { return }
+                if running {
+                    await shell.restartRunningTunnel(saved, rearming: armed)
+                } else {
+                    await resendReplacedKeys(saved, previous: previous)
+                    if connect {
                         await connectUnlessSetupOpen()
                     }
-                } catch {
-                    importErrorMessage = MacAppErrorCopy.resolve(error).message
-                    reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
-                    shell.reportError(error)
                 }
+            }
+        }
+
+        /// The save of one reviewed tunnel and the list as it is afterwards. Nil when the save failed; the review says why.
+        private func saveImport(
+            _ profile: TunnelProfile, keys: MacImportKeyPack, previous: TunnelProfile?, running: Bool, reviewed: ImportReviewModel?,
+        ) async -> TunnelProfile? {
+            do {
+                let secrets = try keys.secrets()
+                let saved = try await repository.save(profile, secrets: secrets, previous: previous) { saved in
+                    if running {
+                        try await self.shell.installRunningEdit(saved)
+                    }
+                }
+                storeImported(saved)
+                if let reviewed {
+                    await applyImportHookChoice(reviewed, to: saved)
+                    importDidAdd(reviewed, as: saved.name, id: saved.id)
+                }
+                if !importReviews.isEmpty {
+                    importReviews.removeFirst()
+                }
+                refreshReviewedProfiles()
+                if importReviews.isEmpty, !offerTrashForAddedSources() {
+                    importing = false
+                }
+                return saved
+            } catch {
+                importErrorMessage = MacAppErrorCopy.resolve(error).message
+                reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
+                shell.reportError(error)
+                return nil
             }
         }
 
@@ -318,65 +389,109 @@
             await shell.toggleConnection()
         }
 
-        /// Add All (SPEC 6.2): saves every reviewed configuration without errors under a unique name, one after another; the
-        /// ones with errors are left out (the list names them). Keys are copied out of each review before the first save. Each
-        /// review leaves the list as soon as its tunnel is saved, so after a failure a second Add All retries only what failed;
-        /// a review whose tunnel is already in the list is never saved again. `only` limits the saves to the ticked reviews
-        /// (DEC-110 item 21); once every ticked one is saved the sheet closes and the unticked ones are dropped.
+        /// Add All (SPEC 6.2): saves every reviewed configuration without errors, one after another, as `ImportBatchPlan` says: under
+        /// a unique name, or over the saved tunnel chosen for it, with the rules of the single save. The ones with errors are left
+        /// out (the list names them). Keys are copied out of each review before the first save. Each review leaves the list as
+        /// soon as its tunnel is saved, so after a failure a second Add All retries only what failed; a review whose tunnel is
+        /// already in the list is never saved again. `only` limits the saves to the ticked reviews (DEC-110 item 21); once every
+        /// ticked one is saved the sheet closes and the unticked ones are dropped.
         @discardableResult
         func confirmAllImports(only selected: [ImportReviewModel]? = nil) -> Task<Void, Never>? {
-            guard !shell.hostGuarded else { shell.reportError(ServiceError.hostGuard); return nil }
-            guard shell.canSelectProfile, !importSaving else { return nil }
-            var staged: [(ImportReviewModel, TunnelProfile, MacImportKeyPack)] = []
-            var known = shell.profiles
+            guard !shell.hostGuarded else { refuseImports(ServiceError.hostGuard); return nil }
+            guard shell.canSelectProfile, !importSaving else { refuseImports(MacWorkflowError.operationInProgress); return nil }
             let atStart = importReviews
             let chosen = importReviews.filter { review in selected?.contains { $0 === review } ?? true }
-            for review in chosen where review.canImport && !shell.profiles.contains(where: { $0.id == review.profile.id }) {
-                review.confirm { profile, secrets in
-                    var profile = profile
-                    profile.name = MacImportNaming.unique(profile.name, among: known)
-                    let saved = try importedProfile(profile, replacing: nil, keepingRulesOf: nil)
-                    try staged.append((review, saved, MacImportKeyPack(profile: profile, secrets: secrets)))
-                    known.append(saved)
-                }
-            }
+            let staged = stagedImports(chosen)
             guard !staged.isEmpty else { return nil }
             importSaving = true
             importErrorMessage = nil
-            for (review, _, _) in staged {
-                review.markSaving()
+            for item in staged {
+                item.review.markSaving()
             }
             return Task {
-                defer { importSaving = false }
-                for (review, profile, pack) in staged {
-                    do {
-                        let secrets = try pack.secrets()
-                        let saved = try await repository.save(profile, secrets: secrets, previous: nil)
-                        storeImported(saved)
-                        await applyImportHookChoice(review, to: saved)
-                        importDidAdd(review, as: saved.name, id: saved.id)
-                        importReviews.removeAll { $0 === review }
-                    } catch {
-                        importErrorMessage = MacAppErrorCopy.resolve(error).message
-                        review.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
-                        shell.reportError(error)
-                    }
+                var restart: (profile: TunnelProfile, armed: Bool)?
+                var replaced: [(saved: TunnelProfile, previous: TunnelProfile?)] = []
+                for item in staged {
+                    guard let saved = await saveStaged(item) else { continue }
+                    if item.running { restart = (saved, item.armed) } else { replaced.append((saved, item.previous)) }
                 }
-                refreshReviewedProfiles()
-                // Only reviews with errors or unticked ones left: the list named them and they are not added.
-                if !importReviews.contains(where: { review in review.canImport && chosen.contains { $0 === review } }) {
-                    // The unticked and blocked ones go with the sheet; nothing added since the save began is touched.
-                    importReviews.removeAll { review in atStart.contains { $0 === review } }
-                    if !offerTrashForAddedSources() {
-                        importing = false
-                    }
+                closeSavedBatch(chosen, listed: atStart)
+                importSaving = false
+                for item in replaced {
+                    await resendReplacedKeys(item.saved, previous: item.previous)
+                }
+                if let restart {
+                    await shell.restartRunningTunnel(restart.profile, rearming: restart.armed)
                 }
             }
         }
 
+        /// After Add All: the sheet closes, or asks about the files, unless a tunnel that was to be saved still waits for a retry.
+        private func closeSavedBatch(_ chosen: [ImportReviewModel], listed: [ImportReviewModel]) {
+            refreshReviewedProfiles()
+            // Only reviews with errors or unticked ones left: the list named them and they are not added.
+            guard !importReviews.contains(where: { review in review.canImport && chosen.contains { $0 === review } }) else { return }
+            // The unticked and blocked ones go with the sheet; nothing added since the save began is touched.
+            importReviews.removeAll { review in listed.contains { $0 === review } }
+            if !offerTrashForAddedSources() {
+                importing = false
+            }
+        }
+
+        /// Add All that cannot start now says so in the sheet and in the window, as the single review's buttons do.
+        private func refuseImports(_ error: any Error) {
+            importErrorMessage = MacAppErrorCopy.resolve(error).message
+            shell.reportError(error)
+        }
+
+        /// What Add All will save, in list order. A review whose keys cannot be copied keeps its place with its reason.
+        private func stagedImports(_ chosen: [ImportReviewModel]) -> [StagedImport] {
+            let unsaved = chosen.filter { review in review.canImport && !shell.profiles.contains { $0.id == review.profile.id } }
+            let plan = ImportBatchPlan(unsaved, existing: shell.profiles) { _ in true }
+            var staged: [StagedImport] = []
+            for review in unsaved {
+                guard let item = plan[review] else { continue }
+                review.confirm { profile, secrets in
+                    var profile = profile
+                    profile.name = item.name
+                    let previous = item.replacing.flatMap { id in shell.profiles.first { $0.id == id } }
+                    let imported = try importedProfile(profile, replacing: item.replacing, keepingRulesOf: previous)
+                    let running = item.replacing.map(shell.isRunningTunnel) ?? false
+                    try staged.append(StagedImport(
+                        review: review, profile: imported, keys: MacImportKeyPack(profile: profile, secrets: secrets),
+                        previous: previous, running: running, armed: running && shell.isOnDemandArmed(imported.id),
+                    ))
+                }
+            }
+            return staged
+        }
+
+        /// One save of Add All. A failure stays with its review, and the others go on.
+        private func saveStaged(_ item: StagedImport) async -> TunnelProfile? {
+            do {
+                let secrets = try item.keys.secrets()
+                let saved = try await repository.save(item.profile, secrets: secrets, previous: item.previous) { saved in
+                    // The daemon takes the edit inside the save; the restart follows once every tunnel is saved.
+                    if item.running {
+                        try await self.shell.installRunningEdit(saved)
+                    }
+                }
+                storeImported(saved)
+                await applyImportHookChoice(item.review, to: saved)
+                importDidAdd(item.review, as: saved.name, id: saved.id)
+                importReviews.removeAll { $0 === item.review }
+                return saved
+            } catch {
+                importErrorMessage = MacAppErrorCopy.resolve(error).message
+                item.review.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
+                shell.reportError(error)
+                return nil
+            }
+        }
+
         /// The profile an import saves, under the id of the profile it replaces. On-demand rules are not part of the official
-        /// app's tunnel configuration, so its `modify` keeps them: a file without rules that replaces the running profile keeps
-        /// that profile's rules, and an armed profile stays armed across the restart. A file carries no startup options and an
+        /// app's tunnel configuration, so its `modify` keeps them: a file without rules that replaces a profile keeps that
+        /// profile's rules, running or not, and an armed profile stays armed. A file carries no startup options and an
         /// import never runs the startup transaction, so the replaced profile's options are kept: the saved document then
         /// agrees with the login item and the daemon's boot intent, which the replacement leaves as they were. The reserved id
         /// is refused before anything is saved (M08-T19e). A file has no kill switch or always-on Lockdown either (the official
@@ -384,7 +499,7 @@
         /// profile's two flags over: importing a newer config never silently drops protection the user had turned on.
         // swiftformat:disable:next redundantInternal
         internal func importedProfile(
-            _ profile: TunnelProfile, replacing: UUID?, keepingRulesOf running: TunnelProfile?,
+            _ profile: TunnelProfile, replacing: UUID?, keepingRulesOf previous: TunnelProfile?,
         ) throws -> TunnelProfile {
             let id = replacing ?? profile.id
             guard id != TunnelProfile.reservedID else { throw TunnelError.invalidConfiguration(.invalidProfile) }
@@ -396,8 +511,8 @@
                 saved.protection.killSwitch = replaced.protection.killSwitch
                 saved.protection.alwaysOnLockdown = replaced.protection.alwaysOnLockdown
             }
-            if let running, !shell.isOnDemandConfigured(saved) {
-                saved.onDemand = running.onDemand
+            if let previous, !shell.isOnDemandConfigured(saved) {
+                saved.onDemand = previous.onDemand
             }
             return saved
         }
@@ -424,6 +539,7 @@
             installFirstConnectSelfTest()
             startUpdates()
             repository.operationEnded = { [weak self] in self?.refreshPendingRepairs() }
+            repository.journalSetAside = { [weak self] in self?.shell.reportTransactionsSetAside() }
         }
 
         func refreshPendingRepairs() {

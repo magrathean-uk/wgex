@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import Foundation
 import SwiftUI
 import UIKit
 import WGEXCore
@@ -9,7 +10,11 @@ import WGEXUI
 public struct WGEXiOSApp: App {
     @State private var model = AppModel()
 
-    public init() {}
+    /// Runs once for each process, before any window: no share sheet can hold an archive yet, so an export folder that is there
+    /// was left by a run that was ended, whatever its age.
+    public init() {
+        IOSExportFolders.reclaimStale(in: FileManager.default.temporaryDirectory, olderThan: -.infinity)
+    }
 
     public var body: some Scene {
         WindowGroup {
@@ -51,12 +56,11 @@ private struct IOSRootView: View {
                 Task { await model.loadStoredState() }
             }
         }
-        .onChange(of: model.featureFlags) { _, _ in Task { await model.savePreferences() } }
         .onChange(of: model.preferenceSnapshot) { _, _ in Task { await model.savePreferences() } }
         .onOpenURL { url in
-            // Open In, the share sheet and Files hand over a .conf or .zip; the shell shows its review.
+            // Open In, the share sheet and Files hand over a .conf or .zip; the shell or setup shows its review.
             guard url.isFileURL else { return }
-            model.importFile(at: url)
+            model.openIncomingFile(at: url)
         }
     }
 }

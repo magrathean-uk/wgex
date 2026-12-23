@@ -24,6 +24,8 @@ public actor FakeEngine: EngineControlling {
         case setTransport(TransportSpec)
         /// `forceHandshake`.
         case forceHandshake
+        /// `forceHandshake(with:)`.
+        case forceHandshakeWith(PublicKey)
         /// `statistics`.
         case statistics
         /// `shutdown`.
@@ -116,6 +118,11 @@ public actor FakeEngine: EngineControlling {
     /// Records the handshake request.
     public func forceHandshake() throws(EngineError) {
         try record(.forceHandshake, point: "forceHandshake")
+    }
+
+    /// Records the handshake request for one peer.
+    public func forceHandshake(with peer: PublicKey) throws(EngineError) {
+        try record(.forceHandshakeWith(peer), point: "forceHandshake")
     }
 
     /// The configured sample.

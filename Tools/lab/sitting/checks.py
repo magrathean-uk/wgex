@@ -5,10 +5,12 @@
 Usage: python3 -I checks.py [--cli PATH] SUBCOMMAND [ARGS]
 
 Every subcommand ends with one verdict line, `<name>: PASS - <why>` or `<name>: FAIL - <why>`, and exits 0 on PASS,
-1 on FAIL and 2 on a usage error. Every external command goes through `Runner`, which prints `[exit N] <command>` for
-each one and keeps the exit code, so no failed command can read as success. There are no shell pipelines: each
-command runs on its own and its output is parsed here. Privileged commands use `sudo -n`, so the maintainer authenticates once with
-`sudo -v` in the same terminal beforehand (a cached ticket is fine) and the helper never asks for or sees a password.
+1 on FAIL and 2 on a usage error. s2 and s123 have a third result, `<name>: NOT PROVEN - <why>` with exit 3: nothing
+failed, but the link could not show that IPv6 is blocked. Every external command goes through `Runner`, which prints
+`[exit N] <command>` for each one and keeps the exit code, so no failed command can read as success. There are no shell
+pipelines: each command runs on its own and its output is parsed here. Privileged commands use `sudo -n`, so the
+maintainer authenticates once with `sudo -v` in the same terminal beforehand (a cached ticket is fine) and the helper
+never asks for or sees a password.
 The helper changes nothing on the network; it reads status, routes, resolvers and packets, and the only changes it
 makes are the ones the step names (E1 worktree and builds, E2 install and daemon restart, WGEX's own on-demand and
 cutover requests, the rollback's daemon bootout, and stopping the captures it spawned, by their recorded PIDs).
@@ -154,7 +156,7 @@ class Check:
     """Collects detail lines and problems for one subcommand and prints its single verdict line."""
 
     def __init__(self, name, out):
-        self.name, self.out, self.problems = name, out, []
+        self.name, self.out, self.problems, self.unproven = name, out, [], []
 
     def say(self, text):
         print(text, file=self.out)
@@ -164,10 +166,19 @@ class Check:
         self.say("%s-FAIL: %s" % (self.name.upper(), why))
         return False
 
+    def not_proven(self, why):
+        """Neither a pass nor a failure: the reading that would decide was not there."""
+        self.unproven.append(why)
+        self.say("%s-NOT-PROVEN: %s" % (self.name.upper(), why))
+        return False
+
     def verdict(self, why_ok):
         if self.problems:
             self.say("%s: FAIL - %s" % (self.name, self.problems[0]))
             return 1
+        if self.unproven:
+            self.say("%s: NOT PROVEN - %s" % (self.name, self.unproven[0]))
+            return 3
         self.say("%s: PASS - %s" % (self.name, why_ok))
         return 0
 
@@ -531,6 +542,20 @@ class Probe:
                 found.append(address)
         return found
 
+    @property
+    def connection_refused(self):
+        """True when a service's name resolved and the connection to it failed or timed out without an answer. A failed
+        lookup, a time-out while resolving or a service that was never asked says nothing about the IPv6 path."""
+        return any(attempt["rc"] == 7 or (attempt["rc"] == 28 and attempt["status"] in (None, "000")
+                                          and not attempt["body"].strip() and "resolving" not in attempt["err"].lower())
+                   for attempt in self.attempts)
+
+    @property
+    def answered(self):
+        """True when any service sent an HTTP status or some body, whatever curl's exit: a transfer cut off part way was
+        still a server answering, so another service's failed connection does not show a blocked path."""
+        return any(attempt["status"] not in (None, "000") or attempt["body"].strip() for attempt in self.attempts)
+
     def reasons(self):
         parts = []
         for attempt in self.attempts:
@@ -602,6 +627,13 @@ def ipv4(text):
         raise argparse.ArgumentTypeError("not an IPv4 address: %r" % text)
 
 
+def ipv6(text):
+    try:
+        return str(ipaddress.IPv6Address(text))
+    except ValueError:
+        raise argparse.ArgumentTypeError("not an IPv6 address: %r" % text)
+
+
 def ipv6_or_none(text):
     if text == "none":
         return text
@@ -644,11 +676,12 @@ def s1_into(runner, check, vps4):
     return True
 
 
-def s2_into(runner, check, vps6):
+def s2_into(runner, check, vps6, direct6=None):
     """IPv6 must not reach out (VPS6=none) or must leave through the VPS: an IPv6 address from any service other than
-    VPS6 is a leak. With VPS6=none, IPv4-only replies leave native IPv6 unproven. Any other successful reply
-    or IPv6 body (even after a failed transfer) fails. With a VPS6
-    address IPv6 must exit there: no IPv6 egress cannot pass (M04-T48, S9's full import once accepted it), and any
+    VPS6 is a leak. With VPS6=none, "blocked" needs `direct6`, the address that `direct6` read on this link before the
+    tunnel started, and a connection that failed now while no service answered, even in part; without these, and with
+    IPv4-only replies, S2 is not proven. Any other successful reply or IPv6 body (even after a failed transfer) fails.
+    With a VPS6 address IPv6 must exit there: no IPv6 egress cannot pass (M04-T48, S9's full import once accepted it), and any
     other IPv6 body from any service, a failed transfer included, fails even when a later service printed VPS6
     (M04-T50, as the VPS6=none check)."""
     result = probe(runner, 6, 10)
@@ -664,10 +697,18 @@ def s2_into(runner, check, vps6):
             if answered and all(parse_address(4, a["body"]) is not None for a in answered):
                 # A resolver can return an IPv4-mapped address to curl -6.
                 # An IPv4 reply cannot establish what happens to native IPv6.
-                check.say("S2: no native IPv6 path; the -6 probe was answered over IPv4 (v4-mapped), recorded as "
-                          "S2 not proven on this link")
-                return True
+                return check.not_proven("S2 not proven on this link: no native IPv6 path; the -6 probe was answered "
+                                        "over IPv4 (v4-mapped)")
             return check.fail("S2 exited 0 with no address although IPv6 must fail (%s)" % result.reasons())
+        if direct6 is None:
+            return check.not_proven("S2 not proven on this link: no direct IPv6 reading from before the tunnel "
+                                    "(run direct6 first and pass its address as --direct6)")
+        if not result.connection_refused:
+            return check.not_proven("S2 not proven on this link: no connection over IPv6 was tried (%s)"
+                                    % result.reasons())
+        if result.answered:
+            return check.not_proven("S2 not proven on this link: a service answered the -6 probe before its transfer "
+                                    "failed (%s)" % result.reasons())
         return True
     vps6 = str(ipaddress.IPv6Address(vps6))
     foreign = result.ipv6_replies_other_than(vps6)
@@ -948,6 +989,16 @@ def cmd_direct(args, runner, out):
     return check.verdict("direct address %s, not VPS4" % address)
 
 
+def cmd_direct6(args, runner, out):
+    """Before the tunnel starts: the link has IPv6 of its own. S2 can only show "blocked" on such a link."""
+    check = Check("direct6", out)
+    result = probe(runner, 6, 10)
+    check.say("printed %r, exit=%s" % (result.address or "", result.rc))
+    if result.address is None:
+        check.fail("no direct IPv6 address: %s" % result.unmeasured())
+    return check.verdict("direct IPv6 address %s" % result.address)
+
+
 def cmd_s1(args, runner, out):
     check = Check("s1", out)
     s1_into(runner, check, args.vps4)
@@ -956,7 +1007,7 @@ def cmd_s1(args, runner, out):
 
 def cmd_s2(args, runner, out):
     check = Check("s2", out)
-    s2_into(runner, check, args.vps6)
+    s2_into(runner, check, args.vps6, args.direct6)
     if args.vps6 == "none":
         return check.verdict("IPv6 blocked outside the tunnel")
     return check.verdict("IPv6 through the VPS")
@@ -994,7 +1045,7 @@ def cmd_s123(args, runner, out):
         check.fail("the physical interface is %s, not %s" % (phys, args.phys))
     if not check.problems:
         s1_into(runner, check, args.vps4)
-        s2_into(runner, check, args.vps6)
+        s2_into(runner, check, args.vps6, args.direct6)
         dns_capture_into(runner, check, phys, utun, args.dns, args.workdir or default_workdir("s123"))
     doc, problem = read_status(runner, args.cli)
     if problem:
@@ -1775,10 +1826,12 @@ def parser():
     p = sub.add_parser("direct")
     p.add_argument("--vps4", type=ipv4, required=True)
     p.add_argument("--expect", type=ipv4)
+    sub.add_parser("direct6")
     p = sub.add_parser("s1")
     p.add_argument("--vps4", type=ipv4, required=True)
     p = sub.add_parser("s2")
     p.add_argument("--vps6", type=ipv6_or_none, required=True)
+    p.add_argument("--direct6", type=ipv6, help="the address direct6 printed on this link before the tunnel started")
     p = sub.add_parser("s3")
     p.add_argument("--phys", type=interface_name, required=True)
     p.add_argument("--dns", type=ipv4, required=True)
@@ -1791,6 +1844,7 @@ def parser():
     p = sub.add_parser("s123")
     p.add_argument("--vps4", type=ipv4, required=True)
     p.add_argument("--vps6", type=ipv6_or_none, required=True)
+    p.add_argument("--direct6", type=ipv6, help="the address direct6 printed on this link before the tunnel started")
     p.add_argument("--dns", type=ipv4, required=True)
     p.add_argument("--phys", type=interface_name)
     p.add_argument("--workdir")
@@ -1843,6 +1897,7 @@ def parser():
 
 COMMANDS = {
     "ready": cmd_ready, "status": cmd_status, "doctor": cmd_doctor, "physif": cmd_physif, "ethernet": cmd_ethernet, "direct": cmd_direct,
+    "direct6": cmd_direct6,
     "s1": cmd_s1, "s2": cmd_s2, "s3": cmd_s3, "baseline": cmd_baseline, "s123": cmd_s123,
     "leakwatch": cmd_leakwatch, "phasewatch": cmd_phasewatch, "arm": cmd_arm, "disarm": cmd_disarm,
     "abort": cmd_abort, "cutover-start": cmd_cutover_start, "cutover-confirm": cmd_cutover_confirm,

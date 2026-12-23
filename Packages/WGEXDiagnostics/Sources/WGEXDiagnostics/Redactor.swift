@@ -194,9 +194,10 @@ public final class Redactor: Sendable, CustomStringConvertible, CustomDebugStrin
         Rule(expression: #"(?i)\b(?:path|sni|host)\s*[:=]\s*([^\s,"'}]+)"#, group: 1, address: false),
         Rule(expression: #"(?i)\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b"#, group: 0, address: false),
         // IPv6 runs before IPv4 so an embedded IPv4 tail stays inside one token. Only the full
-        // eight-group form or a form containing "::" qualifies, so clock times are left alone.
+        // eight-group form or a form containing "::" qualifies, so clock times are left alone. A colon may
+        // stand on either side ("host 2001:db8::1: gateway", "address:2001:db8::1"): it belongs to the sentence.
         Rule(
-            expression: #"(?i)(?<![a-f0-9:.])(?:(?:[a-f0-9]{1,4}:){7}[a-f0-9]{1,4}|(?:[a-f0-9]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}|(?:[a-f0-9]{1,4}(?::[a-f0-9]{1,4})*)?::(?:(?:[a-f0-9]{1,4}:)*(?:(?:\d{1,3}\.){3}\d{1,3}|[a-f0-9]{1,4}))?)(?:%[a-z0-9_.-]+)?(?:/\d{1,3})?(?![a-f0-9:])"#,
+            expression: #"(?i)(?<![a-f0-9.])(?:(?:[a-f0-9]{1,4}:){7}[a-f0-9]{1,4}|(?:[a-f0-9]{1,4}:){6}(?:\d{1,3}\.){3}\d{1,3}|(?:[a-f0-9]{1,4}(?::[a-f0-9]{1,4})*)?::(?!:)(?:(?:[a-f0-9]{1,4}:)*(?:(?:\d{1,3}\.){3}\d{1,3}|[a-f0-9]{1,4}))?)(?:%[a-z0-9_.-]+)?(?:/\d{1,3})?(?![a-f0-9])"#,
             group: 0,
             address: true,
         ),

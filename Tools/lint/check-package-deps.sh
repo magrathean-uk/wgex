@@ -8,10 +8,11 @@
 #   - client products (WGEXDaemonClient, WGEXNEClient) never reach WGEXEngine;
 #   - no SwiftUI import outside WGEXUI and WGEXUITesting, and WGEXCore imports
 #     only Foundation, CryptoKit, Network and Synchronization, with Security
-#     limited to the preshared key generator;
+#     limited to the preshared key generator and Darwin to the access-control
+#     entries of a key file;
 #   - Swift 6 mode with the four upcoming features; MainActor default
 #     isolation only in WGEXUI and WGEXUITesting; strict memory safety in
-#     the WGEXEngine package;
+#     the WGEXEngine package and the WGEXDaemonDiagnostics target;
 #   - every Swift file of every target (sources and tests) imports only own modules (this repository's package
 #     products and targets) that the target lists directly in its manifest; a test target's dependencies do not
 #     cover the source target it tests, and transitive dependencies do not count;
@@ -170,12 +171,12 @@ TABLE = {
     "WGEXDaemonCore": ("WGEXBackendMac",
                        ["WGEXDaemonProtocol", "WGEXEngineInterface", "WGEXProfileStore", "WGEXPolicy", "CWGEXSysShim"],
                        ["WGEXEngine"]),
+    "WGEXDaemonDiagnostics": ("WGEXBackendMac", ["WGEXDaemonCore", "WGEXDiagnostics"], []),
     "WGEXDaemonCoreTesting": ("WGEXBackendMac", ["WGEXDaemonCore"], []),
     "WGEXNEClient": ("WGEXBackendNE", ["WGEXCore", "WGEXPolicy", "WGEXProfileStore"], []),
     "WGEXNEProvider": ("WGEXBackendNE", ["WGEXCore", "WGEXPolicy", "WGEXProfileStore", "WGEXEngineInterface"], []),
     "WGEXPairing": ("WGEXPairing", ["WGEXCore"], []),
     "WGEXUI": ("WGEXUI", ["WGEXCore", "WGEXPolicy"], []),
-    "WGEXActivityShared": ("WGEXActivityShared", ["WGEXCore"], []),
     "WGEXDiagnostics": ("WGEXDiagnostics", ["WGEXCore"], []),
     "WGEXTesting": ("WGEXTesting", ["WGEXCore", "WGEXPolicy", "WGEXEngineInterface"], []),
     "WGEXUITesting": ("WGEXUITesting", ["WGEXUI", "WGEXTesting"], []),
@@ -184,7 +185,8 @@ TABLE = {
 BINARY_TARGETS = {"WGEXEngineBinary": "WGEXEngine"}
 PRODUCTS = {
     "WGEXEngine": {"WGEXEngine"},
-    "WGEXBackendMac": {"WGEXDaemonProtocol", "WGEXDaemonClient", "WGEXDaemonCore", "WGEXDaemonCoreTesting"},
+    "WGEXBackendMac": {"WGEXDaemonProtocol", "WGEXDaemonClient", "WGEXDaemonCore", "WGEXDaemonDiagnostics",
+                       "WGEXDaemonCoreTesting"},
     "WGEXBackendNE": {"WGEXNEClient", "WGEXNEProvider"},
 }
 PACKAGES = sorted({package for package, _, _ in TABLE.values()})
@@ -193,7 +195,10 @@ ENGINE_MODULES = {"WGEXEngine", "WGEXEngineBinary"}
 SWIFTUI_ALLOWED = {"WGEXUI", "WGEXUITesting"}
 MAIN_ACTOR_TARGETS = {"WGEXUI", "WGEXUITesting"}
 STRICT_MEMORY_PACKAGES = {"WGEXEngine"}
+STRICT_MEMORY_TARGETS = {"WGEXDaemonDiagnostics"}
 CORE_IMPORTS = {"Foundation", "CryptoKit", "Network", "Synchronization"}
+# SecRandomCopyBytes fills the preshared key buffer directly; only Darwin has the access-control calls, and only for macOS.
+CORE_EXTRA_IMPORTS = {"Secrets/PresharedKey.swift": {"Security"}, "Secrets/FileAccessControl.swift": {"Darwin"}}
 UPCOMING = {"NonisolatedNonsendingByDefault", "InferIsolatedConformances", "MemberImportVisibility", "ExistentialAny"}
 PLATFORMS = [("macos", "26.0"), ("ios", "27.0"), ("tvos", "27.0")]
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
@@ -255,8 +260,9 @@ def check_settings(where, package, target, has_swift):
     main_actor = kinds.get("defaultIsolation") == ["MainActor"]
     if main_actor != (target["name"].removesuffix("Tests") in MAIN_ACTOR_TARGETS):
         fail(where, "MainActor default isolation is allowed only in WGEXUI and WGEXUITesting (and required there)")
-    if package in STRICT_MEMORY_PACKAGES and "strictMemorySafety" not in kinds:
-        fail(where, "strict memory safety is required in the WGEXEngine package")
+    strict = package in STRICT_MEMORY_PACKAGES or target["name"] in STRICT_MEMORY_TARGETS
+    if strict and "strictMemorySafety" not in kinds:
+        fail(where, "strict memory safety is required in the WGEXEngine package and in WGEXDaemonDiagnostics")
 
 
 def check_imports(where, name, directory):
@@ -267,8 +273,7 @@ def check_imports(where, name, directory):
         if "SwiftUI" in modules and name not in SWIFTUI_ALLOWED:
             fail(where, f"imports SwiftUI ({relative}); only WGEXUI and WGEXUITesting may")
         if name == "WGEXCore":
-            # SecRandomCopyBytes fills the preshared key buffer directly.
-            allowed = CORE_IMPORTS | {"Security"} if relative == "Secrets/PresharedKey.swift" else CORE_IMPORTS
+            allowed = CORE_IMPORTS | CORE_EXTRA_IMPORTS.get(relative, set())
             extra = sorted(set(modules) - allowed)
             if extra:
                 fail(where, f"WGEXCore imports {', '.join(extra)} ({relative}); allowed: {', '.join(sorted(allowed))}")

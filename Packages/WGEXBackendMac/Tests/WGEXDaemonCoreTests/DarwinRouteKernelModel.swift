@@ -91,6 +91,10 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         state.withLock { state in state.interfaces[name].map { Self.identity(name, $0) } }
     }
 
+    package func nameOfInterface(at index: UInt32) -> String? {
+        state.withLock { $0.interfaces.first { $0.value.index == index }?.key }
+    }
+
     package func addresses(named name: String) -> [IPAddressRange] {
         state.withLock { $0.interfaces[name]?.addresses ?? [] }
     }
@@ -144,13 +148,26 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         state.withLock { $0.interfaces[name]?.linkAddress = address }
     }
 
-    /// SIOCAIFADDR as SystemTunnelDevice applies it.
+    /// SIOCAIFADDR as SystemTunnelDevice applies it. An IPv6 address with a prefix shorter than /128 on a utun also makes the
+    /// kernel add its own, unmarked route for that network (an IPv4 one does not: it is point to point with itself).
     package func assign(_ addresses: [IPAddressRange], to name: String) {
         state.withLock { state in
             for address in addresses where state.interfaces[name]?.addresses.contains(address) == false {
                 state.interfaces[name]?.addresses.append(address)
+                guard name.hasPrefix("utun"), address.isIPv6, address.prefixLength < 128, let index = state.interfaces[name]?.index
+                else { continue }
+                state.entries.append(Entry(
+                    destination: address.network.bytes, prefix: address.prefixLength, scope: 0, index: UInt16(index), flags: 0x101,
+                    gateway: Self.sockaddr(address.bytes),
+                ))
             }
         }
+    }
+
+    /// The kernel drops an entry it holds for this destination, for example the on-link route of a network the Mac left.
+    package func drop(_ destination: String) throws {
+        let bytes = try IPAddressRange(destination).bytes
+        state.withLock { $0.entries.removeAll { $0.destination == bytes } }
     }
 
     /// An assigned address disappears from the interface.
@@ -282,8 +299,11 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         let mask = mask(width(entry), count: destination.count)
         return destination.indices.allSatisfy { destination[$0] & mask[$0] == entry.destination[$0] & mask[$0] }
     }
+}
 
-    private static func reply(_ header: [UInt8], _ entry: Entry) -> [UInt8] {
+/// The wire form of a route reply.
+private extension DarwinRouteKernelModel {
+    static func reply(_ header: [UInt8], _ entry: Entry) -> [UInt8] {
         var bytes = header, bits: UInt32 = 3
         bytes += padded(sockaddr(entry.destination)) + padded(entry.gateway)
         if let prefix = entry.prefix {
@@ -297,7 +317,7 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         return bytes
     }
 
-    private static func sockaddr(_ address: [UInt8]) -> [UInt8] {
+    static func sockaddr(_ address: [UInt8]) -> [UInt8] {
         let ipv6 = address.count == 16
         var result = [UInt8](repeating: 0, count: ipv6 ? 28 : 16)
         result[0] = UInt8(result.count); result[1] = ipv6 ? 30 : 2
@@ -305,18 +325,18 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         return result
     }
 
-    private static func padded(_ bytes: [UInt8]) -> [UInt8] {
+    static func padded(_ bytes: [UInt8]) -> [UInt8] {
         bytes + [UInt8](repeating: 0, count: (4 - bytes.count % 4) % 4)
     }
 
-    private static func mask(_ prefix: Int, count: Int) -> [UInt8] {
+    static func mask(_ prefix: Int, count: Int) -> [UInt8] {
         (0 ..< count).map { index in
             let bits = min(max(prefix - index * 8, 0), 8)
             return bits == 0 ? 0 : UInt8(truncatingIfNeeded: 0xFF << (8 - bits))
         }
     }
 
-    private static func prefix(_ mask: [UInt8]) -> Int {
+    static func prefix(_ mask: [UInt8]) -> Int {
         mask.reduce(0) { $0 + $1.nonzeroBitCount }
     }
 
@@ -388,6 +408,11 @@ package extension DarwinRouteKernelModel {
         }
         guard entry.flags & 0x1000002 == 0x1000002, let gateway = RouteMessageCodec.address(entry.gateway) else { return nil }
         let interface = state.interfaces.values.first { $0.index == UInt32(entry.scope) }
+        if ipv6 {
+            // A link-local router is on link wherever IPv6 is up; its address carries the interface, as XNU stores it.
+            let carried = UInt16(gateway.bytes[2]) << 8 | UInt16(gateway.bytes[3])
+            return interface?.addresses.contains(where: \.isIPv6) == true && carried == entry.scope ? nil : ENETUNREACH
+        }
         return interface?.addresses.contains { !$0.isIPv6 && $0.contains(gateway) } == true ? nil : ENETUNREACH
     }
 }

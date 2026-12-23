@@ -9,8 +9,10 @@ The Mac app with its root launch daemon and optional `pf` kill switch, and the i
 Product rules a change must keep:
 
 - Standard WireGuard `.conf` only.
-- Hooks are off by default. On the Mac the choices are convert to a native setting or run anyway after consent; nothing runs a hook today.
-- No telemetry, accounts or update check.
+- Hooks are off by default. On the Mac the choices are to convert them to native settings or to run them anyway. The daemon then runs them as root
+  through `/bin/sh`, only after the person and an administrator agreed to the exact text; any change to the text withdraws the consent. Hooks
+  never run on iPhone or iPad. Review a change to this path as a change to root code.
+- No telemetry and no accounts. Only a signed Mac release with an update feed checks for updates, and the user can turn that off; Debug and Lab builds and the iPhone and iPad app never do.
 - English only, native platform controls only.
 - A new tunnel has its kill switch off.
 
@@ -30,7 +32,7 @@ just lint-new      # the same linters over tracked files plus untracked, non-ign
 just lint-selftest # proves each linter rejects its fixture in Tools/lint/tests/
 just bootstrap     # doctor, engine, engine-test, gen; first checkout
 just check         # fast gate: doctor, lint, macOS matrix, debug build, unit/race tests
-just check-full    # milestone gate: simulator matrix, release checks, TSan, fuzz, scripts and Lab compile
+just check-full    # milestone gate: simulator matrix, iOS unit and UI tests, release checks, TSan, fuzz, scripts and Lab compile
 just docs-check    # docs/ source present and non-empty, cited paths and relative links resolve
 just store check   # App Store listing limits, banned marks, privacy manifests, export key; `just store selftest` proves it (docs/store/)
 just packages-matrix   # every package for macOS, iOS Simulator and tvOS Simulator
@@ -113,14 +115,14 @@ to `check-verdicts.py --run-id`, and runs the reader even after a failed or kill
 ## Public revision evidence
 
 Apple build and Mac VM evidence names one commit: a full SHA that a remote branch contains, checked out clean. No tag stands in for it
-(`chk e1 --candidate SHA` takes the SHA; the historical `M04-rc` tag is not public and is not a candidate). Use a separate scratch
+(`python3 -I Tools/lab/sitting/checks.py e1 --candidate SHA` takes the SHA; the historical `M04-rc` tag is not public and is not a candidate). Use a separate scratch
 root per guest and per class, never the daily Mac's own build, and no hosted job. Keep three classes apart: **Lab** (guest, `WGEX_LAB_BUILD`),
 **signed test** and **Release** (which must carry no Lab code: `just check-release-link`). `Tools/lab/gate-ledger.py` records, for one class
 and guest OS, the candidate, OS and Xcode/Swift versions, every step's exit (kept when non-zero), omissions with reasons, digests of the
 installed app, helper and CLI before and after, and the hosted tests actually executed (names and counts; a build-for-testing log executed
 none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and run
 `gate-ledger.py verify --qualification --initial FIRST --require-tests NAME`; changed binaries, stale logs, omissions and a missing step fail.
-Before any matrix row is credited, `chk protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
+Before any matrix row is credited, `python3 -I Tools/lab/sitting/checks.py protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
 `Tools/lab/corpus/corpus.py` and the corpus client.
 
 ## Hooks
@@ -136,7 +138,8 @@ pre-commit run --all-files
 
 The repository also ships opt-in hooks in [`.githooks/`](.githooks):
 `pre-commit` (calls the global `pre-commit` hook first, then the
-pre-commit framework on staged files) and `pre-push` (runs `just check`).
+pre-commit framework on staged files) and `pre-push` (runs `just check`; it refuses first when a pushed commit is not the
+one checked out or when the checkout has uncommitted or new files, because the gate would then test something else).
 They are not enabled automatically. To enable them for this clone only:
 
 ```sh
@@ -148,11 +151,30 @@ which is why `.githooks/pre-commit` calls the global hook itself. Undo with
 `git config --unset core.hooksPath`. Never change the global setting for this
 repository.
 
+## Hosted checks
+
+`.github/workflows/checks.yml` runs on every pull request and on `main`, on a Linux runner with a read-only token and no secret:
+
+- gitleaks over the tree and over the new commits, the fixture-key, secret-shape and public-prose checks;
+- ShellCheck, shfmt, typos, the licence, notices, launchd and daemon-print checks, `just docs-check`, the source part of
+  `just store check`, and the `just device` tests;
+- vet, staticcheck, govulncheck and the tests of `Engine/go`, with the Linux adapters that no Mac runs, and vet and staticcheck of
+  `Tools/testpeer`.
+
+A secret is public as soon as it is pushed, so the hosted scan only shows that it must be revoked. Run `just lint-new` first.
+
+Nobody but you runs the rest. By hand, on a Mac, before a change goes in: SwiftLint, SwiftFormat and the package dependency check
+(`just lint-new`), every Swift build and test, the C ABI and Go tests under the race detector and the test peer's tests
+(`just check`), the lab-script and tooling suites, and whatever `just check-full` adds. State the results in the pull request.
+
 ## Commits
 
 One commit per reviewed change, imperative subject of at most 72 characters,
 and a body naming the commands that prove it and where the evidence lives (a test log, or
 a path in the pull request).
+
+Sign off every commit (`git commit -s`); see the
+[legal notice](https://github.com/magrathean-uk/.github/blob/main/LEGAL.md).
 
 ## Linter fixtures
 
@@ -160,20 +182,24 @@ a path in the pull request).
 excluded from `just lint` and pre-commit. The code linters also skip the
 vendored Go module tree (`Engine/go/vendor/`) and the design tool's scratch
 directories (`Design/.work/`, `Design/.taste-skill/`); the public-prose check
-still checks every indexed file. Add a fixture and a case in
+still checks every indexed file. That check knows home folder paths and private host names by their shape; your own names,
+servers and key profiles go one a line into the git-ignored list that it names when it runs without one. A made-up key under
+`Tests/Fixtures/` needs a line in `Tools/lint/fixture-keys.tsv`. Add a fixture and a case in
 `Tools/lint/run-selftests.sh` whenever a linter or rule is added.
 
 ## Build output and caches
 
-All builds use `<base>/<checkout-name>`; base is `WGEX_BUILD_ROOT`, then
-`CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`. Worktrees therefore have
-separate DerivedData and SwiftPM scratch. Swift package tests share one scratch
+All builds use `<base>/<checkout-name>-<12 hex digits of its path>`; base is
+`WGEX_BUILD_ROOT`, then `CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`.
+Worktrees and clones therefore have separate DerivedData and SwiftPM scratch,
+also when their folders have the same name. A checkout that moves gets a new
+folder; `just clean` removes only the current one. Swift package tests share one scratch
 path; engine integration, TSan and Lab flags use separate paths. Go and SwiftPM
 dependency caches live under `${CLEAN_DEVELOPMENT_CACHE_ROOT:-<build-root>}/wgex-deps`.
 
 `just engine` hashes tracked and non-ignored unstaged engine sources and scripts,
-vendor module metadata and the resolved APP_VERSION/APP_BUILD values passed to
-the Go linker. Toolchain.lock minimum versions are eligibility policy, so floor
+the vendored modules (their metadata and their files) and the resolved
+APP_VERSION/APP_BUILD values passed to the Go linker. Toolchain.lock minimum versions are eligibility policy, so floor
 edits do not invalidate engine sources; preflight enforces the floors before reuse.
 Provenance and build logs record the found tool versions. Unrelated Base.xcconfig
 settings also leave the digest unchanged. It reuses a complete archive only when provenance and
@@ -257,7 +283,7 @@ A gate result is the set of `gate-step:` lines (every step of `just check` or
 all exit=0)` or `check-full: passed (N gate steps, all exit=0)` with N equal to
 the number of that recipe's own `gate-step:` lines (check-full's `full/check` step
 runs `just check`, which prints its own 12-step `check: passed` line and its own
-steps; check-full's N counts its 16 `full/` steps), and the command's exit status. Never accept the text
+steps; check-full's N counts its 18 `full/` steps), and the command's exit status. Never accept the text
 `check: passed` alone, and never a run with zero `gate-step:` lines: `JUST_DRY_RUN`
 and similar `just` variables make the outer `just` echo the recipe and run
 nothing. The recipes' first line (`timed-step.py --enter`) refuses to start with
@@ -265,7 +291,8 @@ such a `JUST_*` variable in the environment (exit 2, error names the variable),
 and the final line is printed by `timed-step.py --done` from a ledger that only
 the executed steps write, so a dry run cannot print it. Gate entry also names,
 on one `kept from caller:` line, any verdict-changing `WGEX_*` opt-out it passed
-on (`WGEX_OFFLINE`); record those with a green result.
+on (`WGEX_OFFLINE`); record those with a green result. `just release mac green`
+refuses `WGEX_OFFLINE`, so a release never rests on a run without the vulnerability check.
 
 `JUST_QUIET` (or `just --quiet`) also silences that refusal text: the run still
 exits 2 with zero `gate-step:` lines, so the rule above rejects it, but the
@@ -320,8 +347,9 @@ own account: a caller who can set HOME can already set PATH and edit every
 dotfile, so pinning HOME buys nothing real and would break the routing
 `~/.config/wgex/env.zsh` derives from it; both are on the list and pass
 unchanged. The rule, the reason for the list and the record of the earlier strip
-list's names are in `Config/Scripts/knobs.py`, and the tooling self-test pins
-them; change all three together.
+list's names are in `Config/Scripts/knobs.py`. The tooling self-test runs the
+gate entry with hostile environments but does not read these texts; keep them in
+step with the code.
 
 The print convention applies to Apps, Daemon, Extensions and package Sources.
 Command-line tools under Tools and tests may print their public output. The
@@ -341,9 +369,9 @@ as well as the explicit advisory-database skip.
 The build-root override must be an absolute path outside this repository,
 including after symlink resolution. BuildIdentifiers generation renames a
 same-directory temporary file to keep replacement atomic across volumes.
-Full gates run hosted iOS simulator unit tests explicitly and use fresh Go
+Full gates run hosted iOS simulator unit tests and the UI smoke explicitly and use fresh Go
 race runs (-count=1). Lab flags apply to WGEXBackendMac, WGEXProfileStore and WGEXUI.
-Contributors run the iOS WGEX.app test host inside iOS Simulator for these unit
+Contributors run the iOS WGEX.app test host inside iOS Simulator for these
 tests: no Network Extension runs and host networking cannot be changed. Do not
 launch the Mac app, daemon or CLI on your own machine; use the lab guests.
 

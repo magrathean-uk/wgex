@@ -170,6 +170,13 @@
             #expect(other?.hasPrefix("Another VPN, or the official WireGuard app, seems to be connected.") == true)
             #expect(other?.contains("Choose Deactivate") == true)
 
+            // Without the keys the service has lifted its lookup block, and signing in to a Wi-Fi would not help.
+            let keys = page(.failed(.secretsUnavailable, blockedByPolicy: false, needsSecrets: true), protection: .unprotected)
+            #expect(keys == ReconnectingCopy.failedWithoutKeys)
+            #expect(keys?.contains("look up names") == false)
+            let blocked = page(.failed(.secretsUnavailable, blockedByPolicy: true, needsSecrets: true), protection: .blocked)
+            #expect(blocked?.contains("Sign In to This Network…") == true)
+
             #expect(page(.active(Generation(rawValue: 1)), protection: .protected) == nil)
         }
     }

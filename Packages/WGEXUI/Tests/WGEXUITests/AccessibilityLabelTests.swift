@@ -24,7 +24,7 @@ private struct AccessibilityLabelTests {
     }
 
     @Test
-    func `stat tiles and sparklines`() {
+    func `stat tiles`() {
         let values: [StatValue] = [
             .rate(1500),
             .bytes(42),
@@ -39,7 +39,6 @@ private struct AccessibilityLabelTests {
                 #expect(label.hasSuffix(", stale") == stale)
             }
         }
-        #expect(!Sparkline.accessibilityLabel(title: "Upload", series: SparklineSeries(), now: now).isEmpty)
     }
 
     @Test
@@ -63,33 +62,13 @@ private struct AccessibilityLabelTests {
         }
     }
 
-    @Test(arguments: ServiceState.allCases, [false, true])
-    func `service state card rows`(_ state: ServiceState, _ running: Bool) {
-        let progress = ServiceSetupProgress(state: state, daemonRunning: running)
-        #expect(progress.steps.map(\.id) == ["registered", "approval", "enabled", "running"])
-        for step in progress.steps {
-            #expect(ServiceStateCard.accessibilityLabel(for: step).hasPrefix("\(step.title): \(step.state.spoken)"))
-        }
-        #expect(progress.needsApproval == (state == .requiresApproval))
-        #expect(progress.steps[3].state == (state == .enabled && running ? .done : (state == .enabled ? .current : .pending)))
-    }
-
-    @Test
-    func `unregistered service and missing plist have distinct copy and attention states`() {
-        let unregistered = ServiceSetupProgress(state: .notRegistered, daemonRunning: false)
-        #expect(unregistered.steps[0].state == .current)
-        #expect(unregistered.steps[0].detail == "Register the background service to continue")
-        let missing = ServiceSetupProgress(state: .notFound, daemonRunning: false)
-        #expect(missing.steps[0].state == .attention)
-        #expect(missing.steps[0].detail == "The background service's launchd plist is missing from this copy of WGEX. Reinstall WGEX")
-    }
-
     @Test
     func `secure install, warning sheet and onboarding`() {
         for state in SecureInstallState.all {
-            #expect(SecureInstallCard.accessibilityLabel(for: state).hasPrefix(state.title))
+            #expect(!state.title.isEmpty)
             #expect(!state.detail.isEmpty)
-            #expect((state.actionTitle == nil) == (state == .checking || state == .verified))
+            let noAction: [SecureInstallState] = [.checking, .verified, .needsAttention(.notInApplications)]
+            #expect((state.actionTitle == nil) == noAction.contains(state))
         }
         #expect(WarningSheet.accessibilityLabel(for: .forceAllTraffic) == "Warning: Force all traffic")
         #expect(OnboardingCopy.stepLabel(index: 2, count: 7) == "Step 2 of 7")
@@ -110,7 +89,7 @@ private struct AccessibilityLabelTests {
     }
 
     @Test(arguments: [nil] + ProtectionVerdict.allCases.map(Optional.some))
-    func `profile rows and cards`(_ verdict: ProtectionVerdict?) throws {
+    func `profile cards`(_ verdict: ProtectionVerdict?) throws {
         let endpoints: [(Endpoint?, Int)] = try [
             (#require(try? Endpoint(validatingHost: "vpn.example.com", port: 51820)), 1),
             (#require(try? Endpoint(validatingHost: "2001:db8::1", port: 1)), 3),

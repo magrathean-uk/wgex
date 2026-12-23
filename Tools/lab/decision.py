@@ -9,19 +9,24 @@
 
 Inputs: the Mac gate ledgers per guest OS (Tools/lab/gate-ledger.py), the scope rows of Tools/lab/scope-v2.txt with one status
 each (passed, failed, waived or unavailable) per guest OS, the iPhone and iPad records of Tools/device, and a stated Linux status.
+A row's `passed` counts only with its `evidence`: the path of the row's verdict.json, from the folder of the scope file or
+absolute. That verdict is opened and must be of the row, of this commit, of this guest OS and accepted live (check-verdicts.py).
 A track's verdict is read off its inputs by fixed rules and decides nothing else:
 
-    withheld            a ledger step failed, was omitted or changed binaries; a row or step failed or is unavailable;
-                        a required ledger, scope file or record is missing
+    withheld            a ledger step failed, was omitted or changed binaries, or the ledger lists no executed tests; a row
+                        or step failed or is unavailable, or a passed row names no evidence; a required ledger, scope file or
+                        record is missing
     pass-with-waivers   nothing failed or is unavailable, and at least one waiver (with its reason) is in force
     pass                everything stated passed
     invalid             an input is faulty (see below), so the track says nothing
 
 The exit status is 1 when an input is faulty: it names a different commit, a row or step has no status or an unknown one, a
-waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
+passed row's evidence cannot be read or does not show a pass, a device record does not say that its build came from a clean tree,
+a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
 owner sign-off line is printed empty and stays the owner's. Nothing is tagged, signed or published by this tool.
 """
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -34,6 +39,10 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 OS = re.compile(r"2[67]")
 DEVICE_STATUS = {"pass": "passed", "fail": "failed", "not-available": "unavailable"}
 TRACKS = ("mac", "mobile", "experimental")
+LEDGER_CLASSES = ("lab", "signed-test", "release")  # gate-ledger.CLASSES
+_verdicts_spec = importlib.util.spec_from_file_location("decision_check_verdicts", HERE / "check-verdicts.py")
+VERDICTS = importlib.util.module_from_spec(_verdicts_spec)
+_verdicts_spec.loader.exec_module(VERDICTS)
 TITLES = {"mac": "Mac", "mobile": "iPhone and iPad", "experimental": "Experimental (Linux)"}
 
 
@@ -92,6 +101,8 @@ def ledger_findings(ledger, commit, os_name, track):
     if not isinstance(steps, list) or not isinstance(omissions, list) or not isinstance(tests, list) or not isinstance(ledger.get("binaries"), dict):
         track.problems.append(f"{where} is not a gate ledger (steps, omissions, tests or binaries missing)")
         return
+    if ledger.get("evidenceClass") not in LEDGER_CLASSES:
+        track.problems.append(f"{where} has evidence class {ledger.get('evidenceClass')!r}; use " + ", ".join(LEDGER_CLASSES))
     bad = [s.get("name") for s in steps if s.get("exit") != 0]
     if not steps:
         track.withheld.append(f"macOS {os_name} ledger has no steps")
@@ -99,6 +110,8 @@ def ledger_findings(ledger, commit, os_name, track):
         track.withheld.append(f"macOS {os_name} ledger step(s) failed: " + ", ".join(map(str, bad)))
     if omissions:
         track.withheld.append(f"macOS {os_name} ledger omitted: " + ", ".join(str(o.get("name")) for o in omissions))
+    if not tests:
+        track.withheld.append(f"macOS {os_name} ledger lists no executed tests")
     failing = [t.get("name") for t in tests if t.get("failed") or not t.get("executed")]
     if failing:
         track.withheld.append(f"macOS {os_name} hosted tests failing or not executed: " + ", ".join(map(str, failing)))
@@ -111,7 +124,21 @@ def ledger_findings(ledger, commit, os_name, track):
                        f"{len(omissions)} omission(s), began {ledger.get('began')}")
 
 
-def scope_findings(data, commit, os_name, rows, track):
+def evidence_problems(path, row, commit, os_name):
+    """Why the verdict.json at `path` does not show that `row` passed for this commit and guest OS ([] when it does)."""
+    try:
+        record = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        return [f"cannot read its verdict ({type(error).__name__})"]
+    if not isinstance(record, dict):
+        return ["its verdict is not a JSON object"]
+    problems = VERDICTS.acceptance_errors(record, row) + VERDICTS.recorded_errors(record, os_name)
+    if record.get("sourceCommit") != commit:
+        problems.append(f"its verdict is of commit {str(record.get('sourceCommit'))[:12]}, not {commit[:12]}")
+    return problems
+
+
+def scope_findings(data, commit, os_name, rows, track, folder):
     where = f"scope status for macOS {os_name}"
     if data.get("commit") != commit:
         track.problems.append(f"{where} names commit {str(data.get('commit'))[:12]}, not {commit[:12]}")
@@ -131,13 +158,18 @@ def scope_findings(data, commit, os_name, rows, track):
             track.problems.append(f"{where}: row {row} has status {status!r}; use passed, failed, waived or unavailable")
         elif status == "waived" and not str(entry.get("reason", "")).strip():
             track.problems.append(f"{where}: row {row} is waived without a reason")
+        elif status == "passed" and not str(entry.get("evidence") or "").strip():
+            track.withheld.append(f"macOS {os_name} row {row} is marked passed without evidence (the path of its verdict.json)")
+        elif status == "passed" and (found := evidence_problems(folder / str(entry["evidence"]).strip(), row, commit, os_name)):
+            track.problems.append(f"{where}: row {row} is marked passed, but " + "; ".join(found))
         else:
             counts[status].append(row)
     for extra in sorted(set(given) - set(rows)):
         track.problems.append(f"{where}: row {extra} is not a scope row")
     for status in STATUSES:
         track.counts[status] += len(counts[status])
-    track.lines.append(f"macOS {os_name} scope rows: {len(rows)} rows, " + ", ".join(f"{len(counts[s])} {s}" for s in STATUSES))
+    track.lines.append(f"macOS {os_name} scope rows: {len(rows)} rows, " + ", ".join(f"{len(counts[s])} {s}" for s in STATUSES)
+                       + " (passed: with its verdict checked)")
     for row in counts["failed"]:
         track.withheld.append(f"macOS {os_name} row {row} failed")
     for row in counts["unavailable"]:
@@ -158,8 +190,8 @@ def mac_track(commit, ledgers, scopes, ledger_os, scope_os, rows):
             track.withheld.append(f"no scope status for macOS {os_name}")
     for os_name, data in sorted(ledgers.items()):
         ledger_findings(data, commit, os_name, track)
-    for os_name, data in sorted(scopes.items()):
-        scope_findings(data, commit, os_name, rows, track)
+    for os_name, (data, folder) in sorted(scopes.items()):
+        scope_findings(data, commit, os_name, rows, track, folder)
     return track
 
 
@@ -175,8 +207,9 @@ def mobile_track(commit, devices, waivers):
             track.problems.append(f"{where} is for {record.get('device')}")
         if not same_commit(record.get("candidate_sha"), commit):
             track.problems.append(f"{where} names commit {str(record.get('candidate_sha'))[:12]}, not {commit[:12]}")
-        if record.get("tree_clean") is False:
-            track.problems.append(f"{where} was made from a working tree with uncommitted changes")
+        if record.get("tree_clean") is not True:
+            track.problems.append(f"{where} was made from a working tree with uncommitted changes" if record.get("tree_clean") is False
+                                  else f"{where} does not say whether its build came from a clean tree (made with --sha, without a build file)")
         steps = record.get("steps")
         if not isinstance(steps, list) or not steps:
             track.problems.append(f"{where} has no steps")
@@ -270,7 +303,7 @@ def build(args):
         os_name, path = split_assignment(text, "--scope", loose)
         data = load(path, mac_issues.problems, f"macOS {os_name} scope status") if path else None
         if data is not None and OS.fullmatch(os_name or ""):
-            scopes[os_name] = data
+            scopes[os_name] = (data, Path(path).resolve().parent)
         elif data is not None:
             loose.append(f"--scope OS must be 26 or 27, got {os_name!r}")
     mobile_issues = Track("mobile")

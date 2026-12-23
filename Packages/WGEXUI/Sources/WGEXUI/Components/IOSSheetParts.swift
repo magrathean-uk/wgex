@@ -20,7 +20,7 @@
                 content
                     .labeledContentStyle(IOSRowLabeledContentStyle())
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(IOSDesign.footer.weight(.semibold))
                     .foregroundStyle(IOSDesign.label3)
                     .accessibilityHidden(true)
@@ -213,9 +213,11 @@
         }
     }
 
-    /// The first text of a label in body and the text colour, every later text as a footnote note in textSecondary.
+    /// The first text of a label in body and the text colour, every later text as a footnote note in textSecondary. In a
+    /// disabled row the first text is quiet, as in a system form, unless it sets its own colour (a status word).
     public struct IOSRowLabel<Content: View>: View {
         private let content: Content
+        @Environment(\.isEnabled) private var isEnabled
 
         public init(@ViewBuilder content: () -> Content) {
             self.content = content()
@@ -225,7 +227,7 @@
             Group(subviews: content) { lines in
                 VStack(alignment: .leading, spacing: 1) {
                     if let first = lines.first {
-                        first.foregroundStyle(IOSDesign.text)
+                        first.foregroundStyle(isEnabled ? IOSDesign.text : IOSDesign.label3)
                     }
                     ForEach(lines.dropFirst()) { note in
                         note.font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)

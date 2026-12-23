@@ -262,6 +262,11 @@ class ExportRestoreTests(unittest.TestCase):
         self.assertFalse(M.fresh_handshake(0, 1700000100, 1700000400)[0], "too old")
         self.assertFalse(M.fresh_handshake(0, 0, 1700000400)[0], "none at all")
 
+    def test_the_log_scan_passes_only_when_it_read_lines_and_found_no_key(self):
+        self.assertTrue(M.no_key_logged("log-secret-hits 0 lines 42\n"))
+        for text in ("log-secret-hits 1 lines 42", "log-secret-hits 0 lines 0", "log-secret-hits 0", ""):
+            self.assertFalse(M.no_key_logged(text), text)
+
     def test_the_row_is_catalogued_and_its_guest_helpers_are_staged(self):
         self.assertIn("M07-EXPORT-RESTORE", M.ROWS)
         self.assertIs(M.RUNS["M07-EXPORT-RESTORE"], M.Rows.export_restore)

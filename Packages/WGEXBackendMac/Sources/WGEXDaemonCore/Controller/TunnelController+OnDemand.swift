@@ -136,10 +136,20 @@ internal extension TunnelController {
         }
         guard invalidates else { return }
         onDemand.invalidateSSID(at: clock.continuousNow)
+        if trigger == .daemonStart {
+            onDemand.startupSettleEnds = clock.now + .seconds(OnDemandCoordinator.startupSettleSeconds)
+        }
+        // Arming and the loss of a reporter have their own rule (section 4): the startup wait is for an app not seen yet.
+        let startup = trigger != .armed && trigger != .reporterLost && startupSettleLeft > .zero
         // Recovery pauses evaluation and sends no Wi-Fi request (ADR-030 section 8); its end invalidates again.
         onDemand.ask = armed.requiresSSID && network == .wifi && !needsRecovery && primary != nil
-            ? (trigger == .daemonStart ? .startup : .normal)
+            ? (startup ? .startup : .normal)
             : nil
+    }
+
+    /// What is left of the wait at the daemon start (ADR-030 section 4); zero once it is over.
+    private var startupSettleLeft: Duration {
+        onDemand.startupSettleEnds.map { max(.zero, $0 - clock.now) } ?? .zero
     }
 
     /// A queued run: asks for a fresh reading when one is wanted, else evaluates unless a settle is pending.
@@ -168,7 +178,8 @@ internal extension TunnelController {
             await evaluateOnDemand()
             return
         }
-        let startup = ask == .startup && onDemandOwnerIsConsole(armed)
+        // Reconciliation can end before the first console report: until then the owner may be the console user.
+        let startup = ask == .startup && startupSettleLeft > .zero && (!consoleSnapshotReceived || onDemandOwnerIsConsole(armed))
         guard reporters > 0 || startup else {
             await evaluateOnDemand()
             return
@@ -177,16 +188,16 @@ internal extension TunnelController {
             wireEvents.yield(DaemonServiceEvent(event: .wifiNetworkRequested(interfaceName: primary), profileID: nil, ownerUID: nil))
         }
         beginSettling(
-            seconds: startup ? OnDemandCoordinator.startupSettleSeconds : OnDemandCoordinator.settleSeconds,
+            for: startup ? startupSettleLeft : .seconds(OnDemandCoordinator.settleSeconds),
             asked: reporters > 0,
         )
     }
 
-    private func beginSettling(seconds: Int, asked: Bool) {
+    private func beginSettling(for duration: Duration, asked: Bool) {
         let token = UUID()
         onDemand.settleToken = token
         let task = Task { [weak self, clock] in
-            do { try await clock.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await clock.sleep(for: duration) } catch { return }
             await self?.settlingEnded(token, asked: asked)
         }
         onDemand.settleTask = task
@@ -224,6 +235,7 @@ internal extension TunnelController {
         case .unreadable, .notAssociated: .unavailable(.unreadable)
         }
         onDemand.lastAcceptedAt = observed
+        onDemand.startupSettleEnds = nil
         onDemand.primaryInterface = primary
         onDemand.ask = nil
         if let token = onDemand.settleToken {

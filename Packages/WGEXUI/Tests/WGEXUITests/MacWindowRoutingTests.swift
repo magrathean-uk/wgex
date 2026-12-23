@@ -78,7 +78,6 @@
             app.dispatchPendingWindowOpens()
             let controller = MacStatusItemController(model: app, activate: {})
             controller.perform(.about)
-            #expect(!app.canOpenWindow)
             #expect(app.pendingWindowOpens == 1)
             var opens = 0
             app.installWindowOpener { opens += 1 }

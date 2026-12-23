@@ -181,6 +181,41 @@ public final class DaemonComposition: Sendable {
     deinit { forwarding.cancel(); reporting.cancel(); fence.open(first: nil) }
 }
 
+/// The service of a daemon that refuses to run below the build floor: it holds nothing and serves nothing. The dispatcher
+/// answers every request with `downgradeDetected` before it reaches this type.
+package struct RefusedDowngradeService: DaemonService {
+    package static func dispatcher(daemonVersion: String, daemonBuild: Int) -> DaemonDispatcher {
+        DaemonDispatcher(
+            service: RefusedDowngradeService(), daemonVersion: daemonVersion, daemonBuild: daemonBuild,
+            minimumClientBuild: ProtocolCompatibility.minimumClientBuild, minimumDaemonBuild: .max,
+        )
+    }
+
+    package func ownerUID(for _: UUID) async -> uid_t? {
+        nil
+    }
+
+    package func profileIDs(ownedBy _: uid_t) async -> Set<UUID> {
+        []
+    }
+
+    package func protectionOwnerUID() async -> uid_t? {
+        nil
+    }
+
+    package func activeProfileID() async -> UUID? {
+        nil
+    }
+
+    package func currentSettings() async -> MacGlobalSettings {
+        .defaults
+    }
+
+    package func handle(_: Request, context _: DaemonRequestContext, secrets _: consuming SecretBundle?) async -> Reply {
+        .error(.downgradeDetected)
+    }
+}
+
 /// Per-run status publication counter (DEC-011): the first publication of a daemon run is 1 and each later one is one
 /// higher. Nothing is persisted: a client tells a new run from the daemon instance identity of its hello, not from a number
 /// that keeps rising across runs, and the lab drivers read 1 as the first publication after a restart.

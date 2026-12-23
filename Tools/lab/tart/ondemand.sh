@@ -65,7 +65,9 @@ fi
 file="$out/$row.txt"
 record="$out/$row.record"
 log() { printf '%s\n' "$*" | tee -a "$file"; }
-run() { guest_run ondemand.sh "$@"; }
+# Written into the record when the guest starts it: a record left by an earlier run never counts for this one.
+run_id="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+run() { guest_run ondemand.sh "$run_id" "$@"; }
 evidence_begin "$file" ondemand/scenarios.py tart/ondemand.sh tart/guest/ondemand.sh
 run baseline "$name" 120 >>"$file" 2>&1 || {
   log 'baseline: FAIL the armed profile is not active and activated by on-demand; see the lines above'
@@ -83,6 +85,7 @@ cleanup() {
 trap cleanup EXIT
 # A guest call can fail after the guest wrote its record (the exec call dropped): read the record back before giving up.
 collect() {
+  log 'note the guest action failed or its call dropped; reading its record back'
   run collect "$label" >"$record" 2>>"$file" || true
 }
 case "$row" in
@@ -126,7 +129,7 @@ case "$row" in
     run signin-run "$name" "$loss" "$window" "$label" >>"$file" 2>&1 || {
       log 'signinRun: FAIL the sign-in window steps did not complete; see the lines above'
       collect
-      python3 -I -B "$scenarios" check "$row" "$record" | tee -a "$file" || true
+      python3 -I -B "$scenarios" check "$row" "$record" "$run_id" | tee -a "$file" || true
       exit 1
     }
     bash "$MEASURE_DIR/lab.sh" relay start >>"$file" 2>&1
@@ -135,7 +138,7 @@ case "$row" in
     ;;
 esac
 log '== result'
-if python3 -I -B "$scenarios" check "$row" "$record" | tee -a "$file"; then
+if python3 -I -B "$scenarios" check "$row" "$record" "$run_id" | tee -a "$file"; then
   log "ok: evidence in $file"
 else
   log "FAIL $row"

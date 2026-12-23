@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -373,5 +374,34 @@ func TestLifecycleJournalStore(t *testing.T) {
 	record.Fence.Generation++
 	if !errors.Is(store.Save(context.Background(), record), journal.ErrStaleGeneration) {
 		t.Fatal("stale record accepted")
+	}
+}
+
+// rootReadback reads back the root routing domain, as the resolved adapter does.
+type rootReadback struct{ fakeResolver }
+
+func (f rootReadback) Observe(ctx context.Context, r ports.Resource) (ports.ResolverIntent, error) {
+	v, err := f.fakeResolver.Observe(ctx, r)
+	if v.DefaultRoute {
+		v.Domains = append(slices.Clone(v.Domains), "~.")
+	}
+	return v, err
+}
+
+func TestLifecycleAcceptsImpliedRootDomain(t *testing.T) {
+	c, l, f, q := fixtureLifecycle(t)
+	defer l.Close()
+	c.ports.Resolver = rootReadback{fakeResolver{f}}
+	q.Resolver.Domains = []string{"example.test"}
+	q.Resolver.DefaultRoute = true
+	if err := c.Start(context.Background(), q); err != nil || !c.Protected() {
+		t.Fatal(err)
+	}
+	a := ports.ResolverIntent{DefaultRoute: true, Domains: []string{"example.test", "~."}}
+	if b := (ports.ResolverIntent{DefaultRoute: true, Domains: []string{"other.test"}}); sameResolver(a, b) {
+		t.Fatal("different domains accepted")
+	}
+	if b := (ports.ResolverIntent{Domains: []string{"example.test"}}); sameResolver(a, b) {
+		t.Fatal("missing default route accepted")
 	}
 }

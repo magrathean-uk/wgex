@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import SwiftUI
+import WGEXCore
 
 /// A message line of the editor. iOS: a caption in the error colour (or textSecondary for a note); elsewhere the plain
 /// text it was, a note in caption and the secondary colour.
@@ -58,5 +59,16 @@ package extension View {
         #else
             self
         #endif
+    }
+}
+
+package extension AllowedIPsEditor {
+    /// The editor of one server's ranges; the summary line follows the tunnel as the form holds it.
+    init(_ ranges: Binding<AllowedIPsModel>, in model: ProfileEditorModel) {
+        let profile = model.candidateProfile
+        self.init(
+            model: ranges, dnsServers: ProfileEditorModel.parts(model.draft.dns), ipv6Blocked: profile.effectiveIPv6Policy == .blockOutside,
+            installsNoRoutes: profile.interface.installsNoRoutes, hasExclusions: !profile.exclusions.isEmpty,
+        )
     }
 }

@@ -17,6 +17,9 @@
             case serviceNotAnswering
             /// Unknown although the service answers: what it reports cannot be verified; lead to the same page.
             case serviceUnverified
+            /// Unknown for a cause WGEX can name (where the app is, the install check, versions that do not fit): say it and lead
+            /// to the same page, which has the button that resolves it.
+            case serviceNeedsAttention(String)
         }
 
         public typealias Link = TunnelPageLink
@@ -73,8 +76,8 @@
                 ]))
             }
             var addresses = TunnelPageRows.addresses(profile, routes: routes)
-            if up, profile.interface.dns.isEmpty {
-                addresses.append(Row("dns", MacStrings.dns, MacStrings.dnsRoute(model.status.systemDNSRoute)))
+            if up, let lookups = Self.lookups(profile, route: model.status.systemDNSRoute) {
+                addresses.append(lookups)
             }
             if !addresses.isEmpty {
                 groups.append(Group(id: "addresses", title: MacStrings.addresses, rows: addresses))
@@ -84,12 +87,12 @@
                 let rows = TunnelPageRows.server(peer, index: index, up: up, sample: sample)
                 groups.append(Group(id: "server.\(index)", title: title, rows: rows))
             }
-            let notes = up ? TunnelPageRows.routeNotes(profile) + TunnelPageRows.exclusionNotes(model.status) : []
+            let notes = up ? TunnelPageRows.routeNotes(profile) + TunnelPageRows.exclusionNotes(model.status, profile: profile) : []
             groups.append(Group(id: "protection", title: MacStrings.protection, rows: [
                 Row("killSwitch", MacStrings.killSwitch, model.killSwitchWord(for: profile), link: .protectionPage),
                 Row(
                     "localNetwork", MacStrings.localNetwork,
-                    profile.protection.killSwitchInForce ? MacStrings.localNetworkNotAllowed : MacStrings.localNetworkAllowed,
+                    model.blocksLocalNetwork(for: profile) ? MacStrings.localNetworkNotAllowed : MacStrings.localNetworkAllowed,
                     link: .protectionPage,
                 ),
                 TunnelPageRows.exclusionsRow(plainExclusions, shown: exclusions.map { MacStrings.exclusionEntry($0.entry, $0.stateText) }),
@@ -104,6 +107,13 @@
             advanced.append(TunnelPageRows.keyRow("publicKey", MacStrings.thisMacsPublicKey, profile.interface.publicKey))
             groups.append(Group(id: "advanced", title: MacStrings.advancedGroup, rows: advanced))
             self.groups = groups
+        }
+
+        /// Where name lookups go: the DNS row itself without DNS servers, or a row beside the listed ones when some lookups do not
+        /// use them through the tunnel.
+        private static func lookups(_ profile: TunnelProfile, route: SystemDNSRoute?) -> Row? {
+            guard !profile.interface.dns.isEmpty else { return Row("dns", MacStrings.dns, MacStrings.dnsRoute(route)) }
+            return MacStrings.lookupRoute(profile.protection.dnsPolicy, route: route).map { Row("nameLookups", MacStrings.nameLookups, $0) }
         }
 
         // MARK: Status
@@ -150,9 +160,11 @@
         }
 
         /// The way out of a failed start, in the sentence the user needs: Deactivate, or Sign In to This Network… where the
-        /// service offers it. With another VPN in the way it says to turn that off first.
+        /// service offers it. With another VPN in the way it says to turn that off first, and without the keys how to hand them
+        /// over.
         private static func failedNote(_ model: MacShellModel) -> String? {
-            guard case let .failed(error, _, _) = model.status.phase else { return nil }
+            guard case let .failed(error, _, needsSecrets) = model.status.phase else { return nil }
+            if needsSecrets, model.status.protection == .unprotected { return ReconnectingCopy.failedWithoutKeys }
             let wayOut = model.signInOffered ? ReconnectingCopy.failedWayOutWithSignIn : ReconnectingCopy.failedWayOut
             return error == .anotherVPNActive ? MigrationCopy.anotherVPNFailedNote + " " + wayOut : wayOut
         }
@@ -171,9 +183,14 @@
                 model.signInOffered
                     ? .signIn(note: MacStrings.signInOffer(minutes(model.preferences.global.captiveWindowSeconds))) : nil
             case .signInWindow: .signInOpen(model.signInExtension)
+            // The notice above every page already names the cause, with its button.
+            case .unknown where model.serviceNotice != nil: nil
             case .unknown:
-                // Answering with unverified information is not the same as no answer (#30).
-                model.status.serviceResponding && !model.presentation.isStale ? .serviceUnverified : .serviceNotAnswering
+                switch model.serviceObstacle {
+                case .notAnswering: .serviceNotAnswering
+                case .unverified: .serviceUnverified
+                case let .needsAttention(_, detail): .serviceNeedsAttention(detail)
+                }
             default: nil
             }
         }
@@ -271,8 +288,8 @@
     }
 
     public extension MacShellModel {
-        /// The kill switch as a state word (SPEC 5.2; the Mac has no kill switch setting). With a tunnel it is Off while
-        /// never from another tunnel's state; without one it reads the app-wide state (the Protection page, M07-T05).
+        /// The kill switch as a state word (SPEC 5.2). With a tunnel it is that tunnel's own, never from another tunnel's state;
+        /// without one it reads the app-wide state (the Protection page, M07-T05).
         func killSwitchWord(for profile: TunnelProfile?) -> String {
             if let profile {
                 return effectiveKillSwitchWord(for: profile)
@@ -281,7 +298,9 @@
                 return MacStrings.unavailable
             }
             return switch status.protection {
-            case .protected: MacStrings.killSwitchOn
+            // A connected tunnel is protected with its kill switch on or off, so only the service's own field answers. An older
+            // service does not send it, and the page then claims nothing.
+            case .protected: status.killSwitchActive.map { $0 ? MacStrings.killSwitchOn : MacStrings.off } ?? MacStrings.unavailable
             case .blocked: MacStrings.killSwitchBlocking
             case .captiveWindow: MacStrings.killSwitchPaused
             case .unprotected: MacStrings.off
@@ -307,11 +326,25 @@
             // force (`killSwitchActive`, answered with fresh verification), it says so in words. A service that does not report
             // the field (older) adds nothing. The global Lockdown blocks whatever the tunnel's own setting says, so with it on
             // the row says On: that is what is enforced.
-            guard activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired,
-                  let applied = status.killSwitchActive, applied != inForce
-            else { return saved }
+            guard let applied = appliedKillSwitch(for: profile), applied != inForce else { return saved }
             if applied, status.lockdownActive == true { return MacStrings.killSwitchOn }
             return applied ? MacStrings.killSwitchOffAfterReconnect : MacStrings.killSwitchOnAfterReconnect
+        }
+
+        /// Whether a blocking kill switch (the tunnel's own or Lockdown) is in force for the connected `profile` right now, as the
+        /// service reports it with fresh verification; nil for any other tunnel and when the service does not say.
+        private func appliedKillSwitch(for profile: TunnelProfile) -> Bool? {
+            guard activeProfileID == profile.id, tunnelState.isUp, status.serviceResponding, !status.verificationExpired else { return nil }
+            return status.killSwitchActive
+        }
+
+        /// The Local network row, from the same facts as the Kill switch row: what is enforced for the connected tunnel, else the
+        /// tunnel's own kill switch or the global Lockdown, which blocks the local network whatever the tunnel says.
+        func blocksLocalNetwork(for profile: TunnelProfile) -> Bool {
+            if let applied = appliedKillSwitch(for: profile) {
+                return applied
+            }
+            return profile.protection.killSwitchInForce || status.lockdownActive ?? preferences.global.lockdown
         }
     }
 #endif

@@ -52,6 +52,25 @@ public nonisolated enum ImportCopy {
         count == 1 ? "1 more file will be read after you choose." : "\(count) more files will be read after you choose."
     }
 
+    public static func destinationNamed(_ name: String) -> String {
+        "New tunnel. The name is in use, so it is added as “\(name)”."
+    }
+
+    /// Several-tunnels list on the Mac: a review that starts unticked, and one that an earlier review gets in the way of.
+    public static let keyAlreadySaved = "A saved tunnel already has this key. Open Details to replace it, or tick this one to keep both."
+    public static let alreadyReplaced = "Another tunnel in this list already replaces it, so this one is added as a new tunnel."
+    public static func sameKeyInList(_ name: String) -> String {
+        "“\(name)” in this list has the same key. Using one key twice can interrupt both tunnels."
+    }
+
+    /// Several-tunnels list on the Mac: `count` configurations have errors, and whether others can still be added.
+    public static func cannotBeAdded(_ count: Int, othersCan: Bool) -> String {
+        guard othersCan else { return "None of these tunnels can be added. Cancel, then choose corrected .conf files." }
+        return count == 1
+            ? "1 tunnel cannot be added. Add the others now and import a corrected file later."
+            : "\(count) tunnels cannot be added. Add the others now and import corrected files later."
+    }
+
     public static func destinationReplaces(_ name: String) -> String { "Replaces “\(name)”" }
     public static func servers(_ count: Int) -> String { count == 1 ? "1 server" : "\(count) servers" }
     public static func reading(_ done: Int, of total: Int) -> String { "Reading file \(done) of \(total)" }

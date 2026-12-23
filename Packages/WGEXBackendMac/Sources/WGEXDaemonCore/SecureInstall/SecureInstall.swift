@@ -9,7 +9,8 @@ public actor SecureInstall: SecureInstallChecking {
     private let provisionKey: @Sendable () throws -> Void
     private let validateKey: @Sendable () throws -> Void
     private var keyRepairFailed = false
-    private var keyValidated: Bool?
+    /// Only a successful check is remembered. A failure may be a momentary refusal of the Keychain, so the next call reads again.
+    private var keyValidated = false
     private var identityCache: (entries: [SecureInstallEntry], identity: SecureInstallIdentity)?
 
     /// Separates bundle repair, missing-key provisioning and noninteractive key validation.
@@ -29,12 +30,9 @@ public actor SecureInstall: SecureInstallChecking {
             if keyRepairFailed {
                 report.state = .needsAttention(.wrappingKeyRepairFailed); return report
             }
-            if keyValidated == nil {
+            if !keyValidated {
                 do { try validateKey(); keyValidated = true }
-                catch { keyValidated = false }
-            }
-            if keyValidated != true {
-                report.state = .needsAttention(.wrappingKeyUnavailable)
+                catch { report.state = .needsAttention(.wrappingKeyUnavailable) }
             }
         }
         return report
@@ -42,11 +40,11 @@ public actor SecureInstall: SecureInstallChecking {
 
     /// Explicit installation changes invalidate the bounded boot validation result.
     public func invalidate() async {
-        keyValidated = nil; keyRepairFailed = false
+        keyValidated = false; keyRepairFailed = false
     }
 
     public func perform() -> SecureInstallReport {
-        keyValidated = nil
+        keyValidated = false
         let before = inspect()
         // Structural inspection failures return no entries; incorrect modes remain repairable.
         guard before.report.isUnderApplications, before.report.bundleIdentity == .matched,

@@ -19,9 +19,6 @@ private struct EditorBoundaryTests {
         #expect(model.presharedKeyForField(peerID: peers[0].id) == first)
         model.rotatePresharedKey(peerID: peers[0].id)
         #expect(model.presharedKeyForField(peerID: peers[0].id) != first)
-        model.useExistingServer(peerID: peers[0].id)
-        #expect(model.presharedKeyForField(peerID: peers[0].id) == nil)
-        #expect(model.draft.peers.first { $0.id == peers[0].id }?.linkIntent == .existingServer)
         var data = Data(second.utf8)
         let supplied = try SecretBytes(wiping: &data)
         try model.setPresharedKey(supplied, peerID: peers[2].id)
@@ -129,8 +126,9 @@ private struct EditorBoundaryTests {
         #expect(profile.peers[0].persistentKeepalive == 65535)
         model.draft.peers[0].keepalive = "0"
         #expect(model.canSave)
+        // 0 is no fixed port, as in a file.
         model.draft.listenPort = "0"
-        #expect(!model.canSave)
+        #expect(try model.validatedProfile().interface.listenPort == nil)
     }
 
     @Test(arguments: ["+1280", "1280.0", "-1", "12 80", "0x500"])

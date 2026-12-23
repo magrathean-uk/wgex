@@ -16,18 +16,34 @@ internal final class ProtectionApplyState {
     /// other than idle is pending for that tunnel until that session ends (it is seen idle) or the app starts a new session
     /// after the write. No clock is compared. Persisted in `ios-shell.json`, in the same step as the change.
     internal var pending: Set<UUID> = []
-    /// True while the kill switch is being turned on by a restart of the tunnel.
-    internal var killSwitchRestarting = false
+    /// The tunnel being restarted to turn its kill switch on; nil otherwise.
+    internal var killSwitchRestartingID: UUID?
     /// The system's saved configurations; tests substitute fixed values.
     @ObservationIgnored internal var access = SavedConfigurationAccess.none
     @ObservationIgnored internal var reconciling = false
     /// How long a restart for the kill switch waits for the tunnel to be up again. Tests shorten it.
     @ObservationIgnored internal var settleTimeout: Duration = .seconds(45)
 
+    /// The tunnels whose last install left a session running that lacks the saved flags, until the save that made it asks.
+    @ObservationIgnored private var olderSessions: Set<UUID> = []
+
     internal init() {}
 
     internal func forget(_ id: UUID) {
         pending.remove(id)
+        olderSessions.remove(id)
+    }
+
+    internal func noteInstall(_ id: UUID, leftOlderSession: Bool) {
+        guard leftOlderSession else {
+            olderSessions.remove(id)
+            return
+        }
+        olderSessions.insert(id)
+    }
+
+    internal func takeOlderSession(_ id: UUID) -> Bool {
+        olderSessions.remove(id) != nil
     }
 }
 
@@ -35,7 +51,8 @@ internal final class ProtectionApplyState {
 internal enum RestartResult: Equatable {
     /// The tunnel was stopped and a start was requested.
     case started
-    /// The tunnel could not be stopped, or the request was refused before anything was done: it runs as it did.
+    /// The request was refused before anything was done, or the stop was not confirmed in time: the tunnel may still run with
+    /// the settings it had, or go down later.
     case unchanged
     /// The tunnel was stopped and the start was refused or failed: it is off.
     case off
@@ -51,7 +68,7 @@ internal extension AppModel {
         return id
     }
 
-    var killSwitchRestarting: Bool { applied.killSwitchRestarting }
+    var killSwitchRestartingID: UUID? { applied.killSwitchRestartingID }
 
     func connectedDate(of id: UUID) async -> Date? { await applied.access.connectedDate(id) }
 
@@ -113,16 +130,17 @@ internal extension AppModel {
     /// them, so a restart is offered. A mark kept from an earlier launch ends when the system says the tunnel is idle. Skipped
     /// while another change is under way, which saves its own result; the next launch or disconnect checks again.
     func reconcileInstalledConfigurations() async {
-        guard backend != nil, profilesUnavailable == nil, !restorationPending, !isBusy, !applied.reconciling else { return }
+        guard backend != nil, profilesUnavailable == nil, !restorationPending, !isBusy, !applied.reconciling,
+              !profiles.isEmpty || !applied.pending.isEmpty else { return }
         applied.reconciling = true
         isBusy = true
         defer { isBusy = false; applied.reconciling = false }
-        var marks = applied.pending
-        for id in marks where await applied.access.idle(id) == true {
-            marks.remove(id)
-        }
+        // One read of the system for every tunnel: the connection switch is off for as long as this takes.
+        guard let tunnels = await applied.access.tunnels() else { return }
+        let installed = Dictionary(tunnels.map { ($0.profileID, $0) }, uniquingKeysWith: { first, _ in first })
+        var marks = applied.pending.filter { installed[$0]?.isIdle == false }
         for profile in profiles {
-            guard let saved = await applied.access.installed(profile.id) else { continue }
+            guard let saved = installed[profile.id]?.configuration else { continue }
             let wanted = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
             guard saved != wanted, let predates = try? await applied.access.write(profile) else { continue }
             if predates, saved.ios != wanted.ios {
@@ -171,19 +189,19 @@ internal extension AppModel {
     func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
         guard await saveProtection(policy, for: id) else { return false }
         guard protectionRestartID == id else { return true }
-        applied.killSwitchRestarting = true
-        defer { applied.killSwitchRestarting = false }
+        applied.killSwitchRestartingID = id
+        defer { applied.killSwitchRestartingID = nil }
         switch await performRestart(id) {
         case .started:
             let up = await waitUntilUp(id)
             if operationMessage != nil || !up {
-                operationMessage = isTunnelOn(id) ? PlatformStrings.killSwitchNextConnect : PlatformStrings.killSwitchTunnelOff
+                report(isTunnelOn(id) ? PlatformStrings.killSwitchNextConnect : PlatformStrings.killSwitchTunnelOff, about: id)
             }
         case .off:
             // The start was refused: nothing is coming up, so nothing is waited for.
-            operationMessage = PlatformStrings.killSwitchTunnelOff
+            report(PlatformStrings.killSwitchTunnelOff, about: id)
         case .unchanged:
-            operationMessage = PlatformStrings.killSwitchNextConnect
+            report(PlatformStrings.killSwitchNextConnect, about: id)
         }
         return true
     }
@@ -196,7 +214,7 @@ internal extension AppModel {
 
     func performRestart(_ id: UUID) async -> RestartResult {
         guard !isBusy else {
-            operationMessage = IOSEditFeedback.busy
+            report(IOSEditFeedback.busy, about: id)
             return .unchanged
         }
         guard let backend else {
@@ -209,11 +227,17 @@ internal extension AppModel {
         manualStopRequested = true
         do { try await backend.stop(id) }
         catch {
-            operationMessage = IOSEditFeedback.restartFailed(name)
+            report(IOSEditFeedback.restartFailed(name), about: id)
+            // The stop turned connect on demand off before it asked the tunnel to go down, which can still happen. The saved
+            // rules, always-on lockdown among them, are armed again so that they bring it back; a newer start or stop decides
+            // for itself.
+            if Self.reason(error) != .cancelled, await followOnDemandRules(id) == nil {
+                report(IOSEditFeedback.restartFailedOnDemandOff(name), about: id)
+            }
             return .unchanged
         }
         if case .failed = await startTunnel(id, using: backend) {
-            operationMessage = IOSEditFeedback.restartFailed(name)
+            report(IOSEditFeedback.restartFailed(name), about: id)
             return .off
         }
         operationMessage = nil

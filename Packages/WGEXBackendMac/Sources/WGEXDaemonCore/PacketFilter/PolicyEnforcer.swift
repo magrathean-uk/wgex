@@ -24,12 +24,14 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     private var loadedText: String?
     private var appliedText: String?
     internal private(set) var loadedCanonical: [String] = []
-    internal var canaryBaseline: UInt64 = 0
     private var referenceTick = 0
     private var stockCheckedForApply = false
     /// Interfaces that may still hold state from a connected split IPv4 pass.
-    internal var splitIPv4StateInterfaces: Set<PFInterface> = []
+    internal var splitIPv4StateInterfaces: Set<PFInterface> = [], outsideIPv6States = PFOutsideIPv6Ledger()
     internal var blockingInterfaces: Set<PFInterface> = []
+    /// Interfaces a sign-in window let traffic out on; its connections there end with the next blocking rules, also when the
+    /// Mac moved to another interface meanwhile.
+    internal var signInInterfaces: Set<PFInterface> = []
     internal private(set) var underlayIdentity: PFUnderlayIdentity?
     internal var blockingUnderlayIdentity: PFUnderlayIdentity?
     /// A previous process's reference or attempt was journalled; cleared once a recovery load is verified (M1-20).
@@ -37,7 +39,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
     /// The main ruleset lacks `nat-anchor "com.apple/*"` (custom pf.conf): listed ports keep the DEC-126 bound-only form.
     private var natAnchorMissing = false
     internal var nat = PFNATLedger()
-    internal var dnsStates = PFDNSStateLedger(), journalledDNS: [String] = [] // System-resolver exception (dnsfree High 1).
+    internal var dnsStates = PFDNSStateLedger(), journalledDNS: [String] = [] // Physical resolver passes (dnsfree High 1).
     internal let journal: any PFTokenJournalling
     /// The recovery record as last written (M08-T19).
     internal var journalledNAT: [String] = [], journalledInterfaces: [String] = []
@@ -214,7 +216,12 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
 
     private func configureNoUnderlay(_ modifiers: PolicyModifiers) throws {
         let next = try PFContext(underlay: PFInterface("lo0"), consoleUID: modifiers.consoleUID ?? context.consoleUID)
-        try configureContext(preserveLabContext(next, original: context), modifiers: PFModifiers(canary: .loopback))
+        // As in `configuredProfile`: losing the network never turns a kill switch on. The tunnel-range and IPv6 blocks have no
+        // interface to hold on and no default route to leave by, so only the DNS blocks remain with the kill switch off.
+        let killSwitch = modifiers.lockdown || (profile?.protection.killSwitchInForce ?? true)
+        try configureContext(
+            preserveLabContext(next, original: context), modifiers: PFModifiers(canary: .loopback, killSwitch: killSwitch),
+        )
     }
 
     public func acquireToken(existing: String?) async throws -> String {
@@ -257,7 +264,6 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
             throw DaemonFailure.integrationNotImplemented("pf canary sender")
         }
         do {
-            let baseline = canaryBaseline
             referenceTick = (referenceTick + 1) % 6
             if referenceTick == 0 {
                 token = try await lifecycle.reconcile(force: true)
@@ -266,8 +272,9 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
                     try await runner.verifyNAT(loadedText)
                 }
             }
+            let baseline = try await freshCanaryBaseline()
             try await sendCanary(canaryProbe)
-            _ = try await measureCanary(after: baseline, checkingEnabled: referenceTick != 0)
+            _ = try await measureCanary(after: baseline, checkingEnabled: false)
         } catch {
             appliedText = nil; verificationStatus = .unknown
             throw error
@@ -328,7 +335,7 @@ private extension PolicyEnforcer {
         guard errors.isEmpty else { return errors }
         labRecordLoaded(text)
         nat.record(text, sources: [])
-        loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = PacketFilterReadback.canonicalFilter(text); canaryBaseline = 0
+        loadedPolicy = .error; loadedFailSafe = true; loadedCanonical = PacketFilterReadback.canonicalFilter(text)
         recoveryStep(.rendered)
         if checkingEvaluation {
             errors += await evaluationErrors()
@@ -396,8 +403,8 @@ private extension PolicyEnforcer {
         }
         // A pending disconnect may have committed the empty text: back to (b) as well, unless the anchor still holds the
         // verified (b) with clean states that this apply published.
-        guard nat.involved || emptyPending || !splitIPv4StateInterfaces.isEmpty || !dnsStates.pending.isEmpty else { return }
-        if !nat.involved, splitIPv4StateInterfaces.isEmpty, dnsStates.pending.isEmpty, let loadedText, !loadedText.isEmpty {
+        guard nat.involved || emptyPending || withdrawnStatesPending else { return }
+        if !nat.involved, !withdrawnStatesPending, let loadedText, !loadedText.isEmpty {
             return
         }
         let errors = await loadBlocking(attempts: Self.blockingLoadAttempts, checkingEvaluation: true)
@@ -443,8 +450,11 @@ private extension PolicyEnforcer {
         let natRules = PacketFilterRenderer.natRules(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
         nat.use(natRules)
         let splitUnderlay = PFPolicyModel.splitIPv4Underlay(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
-        let dns = PacketFilterRenderer.systemDNSUnderlayResolvers(phase: phase, modifiers: effectiveModifiers, context: effectiveContext)
-        let reloaded = try await loadTransition(text, natSources: natRules.map(\.source), splitIPv4Underlay: splitUnderlay, systemDNS: dns)
+        let reloaded = try await loadTransition(
+            text, natSources: natRules.map(\.source), splitIPv4Underlay: splitUnderlay,
+            physicalDNS: PacketFilterRenderer.physicalResolvers(phase: phase, modifiers: effectiveModifiers, context: effectiveContext),
+            outsideIPv6: PFPolicyModel.outsideIPv6Pass(phase: phase, modifiers: effectiveModifiers, context: context),
+        )
         // The table is written only when a rule refers to it (kill switch off at `.disconnecting` renders none), so there is
         // nothing in the kernel to read back for such a text.
         if text.contains("table <\(PacketFilterRenderer.tunnelTable(effectiveContext))>") {
@@ -513,20 +523,19 @@ private extension PolicyEnforcer {
     private func completeApply(_ policy: PacketFilterPolicy, text: String, reloaded: Bool) async throws {
         loadedPolicy = policy; loadedText = text; loadedFailSafe = false
         loadedCanonical = PacketFilterReadback.canonicalFilter(text)
-        if reloaded {
-            canaryBaseline = 0
-        }
         verificationStatus = text.isEmpty ? .unprotected : .rulesVerified
         if !text.isEmpty, let canaryProbe {
+            // A reload starts the rule's count at zero; a kept text needs a fresh count.
+            let baseline: UInt64 = if reloaded { 0 } else { try await freshCanaryBaseline() }
             try await sendCanary(canaryProbe)
-            _ = try await measureCanary(after: canaryBaseline, checkingEnabled: false)
+            _ = try await measureCanary(after: baseline, checkingEnabled: false)
         }
     }
 
     /// A positive canary measures both the calling stock anchor and the loaded ordered rules.
     func loadTransition(
         _ text: String, natSources: [PFAddress], readingNAT: Bool = false, splitIPv4Underlay: PFInterface? = nil,
-        systemDNS: [PFResolver] = [],
+        physicalDNS: [PFResolver] = [], outsideIPv6: PFOutsideIPv6Pass? = nil,
     ) async throws -> Bool {
         if !text.isEmpty, canaryProbe != nil, text == appliedText {
             recoveryStep(.kept)
@@ -535,7 +544,7 @@ private extension PolicyEnforcer {
         // The anchor is about to change: the verifier holds no text until this load completes.
         let previousSplitInterfaces = text == appliedText ? [] : splitIPv4StateInterfaces
         appliedText = nil; loadedText = nil
-        nat.attempt(natSources); dnsStates.attempt(systemDNS)
+        nat.attempt(natSources); dnsStates.attempt(physicalDNS); outsideIPv6States.attempt(outsideIPv6)
         // Journalled before the commit that may install them, so a crash leaves them for the restart to kill.
         try persistNATRecovery(); try persistDNSRecovery()
         // A disconnect's empty load reads `-sn` back too: it must show the nat ruleset flushed (M08-T15 section 2).
@@ -557,7 +566,8 @@ private extension PolicyEnforcer {
         labRecordLoaded(text)
         try await killReplacedNATStates(text, sources: natSources)
         try await killSplitIPv4States(on: previousSplitInterfaces)
-        try await killWithdrawnDNSStates(recording: systemDNS)
+        try await killWithdrawnIPv6States(recording: outsideIPv6)
+        try await killWithdrawnDNSStates(recording: physicalDNS)
         if let splitIPv4Underlay {
             splitIPv4StateInterfaces.insert(splitIPv4Underlay)
         }

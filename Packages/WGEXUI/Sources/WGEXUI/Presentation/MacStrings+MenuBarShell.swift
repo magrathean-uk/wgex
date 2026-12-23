@@ -4,6 +4,12 @@ import Foundation
 
 /// The menu bar app shape: the background-service notice, Help, Quit, and the exclusions' explicit state.
 public nonisolated extension MacStrings {
+    /// Register Again under an active tunnel: the question, its consequence by the tunnel's name, and the confirming button.
+    static let restartServiceTitle = "Restart the background service?"
+    static func restartServiceWarning(tunnel: String) -> String {
+        "Registering again restarts the background service. “\(tunnel)” disconnects and then reconnects, and what uses it is interrupted."
+    }
+
     /// One line in the menu and the window while macOS has not approved the background service.
     /// After an update: the app is newer than the background service, which an administrator must update before connecting works.
     static let serviceNeedsUpdate = "WGEX was updated. The background service must be updated before a tunnel can connect."
@@ -42,6 +48,7 @@ public nonisolated extension MacStrings {
 
     /// Static copy of this file, appended to ``catalogue``.
     static let menuBarShellCatalogue: [String] = [
+        restartServiceTitle,
         serviceNeedsUpdate, updateServiceEllipsis, serviceNotApproved, serviceNotInstalled, reportAProblemEllipsis, reportAProblemHelp,
         revealInFinder, diagnosticsAttachNote,
         quitWGEXTunnelStaysUp, exclusionApplied, exclusionAppliesWhenConnected, exclusionReasonForceAll,

@@ -22,7 +22,7 @@
         /// Row dividers inside a card.
         public nonisolated static let hairline = Color(sheet: DesignSheet.Colours.hairline)
         public nonisolated static let cardBorder = Color(sheet: DesignSheet.Colours.cardBorder)
-        /// Text on the primary button's gradient.
+        /// Text on a state's fill.
         public nonisolated static let onAccent = Color(sheet: DesignSheet.Colours.onAccent)
 
         // MARK: Names the screens already use
@@ -53,7 +53,6 @@
 
         public enum Stroke {
             public static let card = CGFloat(DesignSheet.Shape.cardBorderWidth)
-            public static let button = CGFloat(DesignSheet.Shape.buttonBorderWidth)
             public static let sidebarHeadingRule = CGFloat(DesignSheet.TypeScale.sidebarHeadingRuleWidth)
         }
 

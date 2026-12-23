@@ -330,6 +330,11 @@ def archive_checks(fields, tunnels):
             check("archiveKeys", bool(fields) and fields.get("keys") == tunnels, f"{fields.get('keys')} of {tunnels} configurations carry a private key")]
 
 
+def no_key_logged(text):
+    """The log scan read at least one line of the app or the daemon and found no key; a scan that read nothing is no pass."""
+    return re.fullmatch(r"log-secret-hits 0 lines [1-9][0-9]*", text.strip()) is not None
+
+
 def lab_names_in(names, wanted):
     """The wanted tunnel names (file stems) that the archive does not contain."""
     stems = {name.strip().removesuffix(".conf") for name in names}
@@ -1234,7 +1239,7 @@ class Rows:
         self.checks.append(check("peerHandshake", *fresh_handshake(peer_before, peer_after, peer_now)))
         # 6. The archive's keys must not be in the app's or the daemon's log; then the temporary archive goes.
         hits = self.session.ssh(shlex.join(["bash", script, "log-scan", "1800", archive]), check=False).decode(errors="replace")
-        self.checks.append(check("keysNotInLogs", hits.strip() == "log-secret-hits 0", f"the archive's private keys appear in the app and daemon logs: {hits.strip() or 'not read'}"))
+        self.checks.append(check("keysNotInLogs", no_key_logged(hits), f"the archive's private keys appear in the app and daemon logs: {hits.strip() or 'not read'}"))
         self.session.guest_action("down", check=False)
         self.session.ssh(shlex.join(["bash", script, "remove", archive]), check=False)
         self.notes.append(f"{total} tunnels exported and restored; the diagnostics export is not driven by this row")

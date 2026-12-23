@@ -58,6 +58,22 @@ private struct ImportReviewTests {
     }
 
     @Test
+    func `exclusions in the file are a row of their own and the routes no longer say all traffic`() throws {
+        #expect(try ImportReviewModel(parsed: EditorFixtures.parsed()).summary.exclusions == nil)
+        let text = try String(decoding: EditorFixtures.bytes(), as: UTF8.self)
+            .replacingOccurrences(of: "[Interface]\n", with: "[Interface]\n# WGEX-Exclude = 192.0.2.0/24, files.example, 8080/tcp\n")
+        let model = try ImportReviewModel(parsed: parseWgQuick(Array(text.utf8), name: "Home"))
+        #expect(model.summary.exclusions == "192.0.2.0/24, files.example, 8080/tcp")
+        #expect(model.summary.routes == "All traffic except exclusions")
+        let warning = try #require(model.warnings.first { $0.code == .exclusionsInComment && $0.line != nil })
+        #expect(model.canImport)
+        // The row of a list of several tunnels names both as well.
+        #expect(model.listNotes.first == "Exclusions: 192.0.2.0/24, files.example, 8080/tcp")
+        #expect(model.listNotes.contains { $0.hasSuffix(warning.message) })
+        #expect(Set(model.listNotes).count == model.listNotes.count)
+    }
+
+    @Test
     func `clean import invokes only the selected injected action`() throws {
         let model = try ImportReviewModel(parsed: EditorFixtures.parsed())
         #expect(model.canImport)

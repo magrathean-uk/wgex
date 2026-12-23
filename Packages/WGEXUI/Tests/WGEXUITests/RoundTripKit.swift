@@ -77,31 +77,6 @@
         }
     }
 
-    /// Both platforms' archive writers behind one shape, so every check runs against each.
-    package nonisolated struct ArchiveWriterUnderTest: Sendable, CustomStringConvertible {
-        package let description: String
-        package let entryNames: @Sendable ([String]) -> [String]
-        package let maximumEntries: Int
-        package let maximumEntryBytes: Int
-        package let write: @Sendable ([String], URL, Int?, @Sendable (Int) async throws -> SecretText) async throws -> URL
-
-        package static let mac = ArchiveWriterUnderTest(
-            description: "Mac", entryNames: { MacTunnelArchive.entryNames(for: $0) },
-            maximumEntries: MacTunnelArchive.maximumEntries, maximumEntryBytes: MacTunnelArchive.maximumEntryBytes,
-        ) { names, url, limit, text in
-            try await MacTunnelArchive.write(names: names, to: url, byteLimit: limit ?? MacTunnelArchive.maximumBytes, text: text)
-        }
-
-        package static let ios = ArchiveWriterUnderTest(
-            description: "iOS", entryNames: { IOSTunnelArchive.entryNames(for: $0) },
-            maximumEntries: IOSTunnelArchive.maximumEntries, maximumEntryBytes: IOSTunnelArchive.maximumEntryBytes,
-        ) { names, url, limit, text in
-            try await IOSTunnelArchive.write(names: names, to: url, byteLimit: limit ?? IOSTunnelArchive.maximumBytes, text: text)
-        }
-
-        package static let both = [mac, ios]
-    }
-
     /// One Mac app instance over a container and a secret store. Reusing both is a restart; fresh ones are a new Mac.
     @MainActor
     package struct MacRig {

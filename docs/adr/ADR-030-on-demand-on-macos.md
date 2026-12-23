@@ -109,7 +109,7 @@ Decisions act only through the existing controller:
 
 Manual action always wins and stays in force until the user arms again. The official rules are kept where they exist:
 
-1. The Mac app's window toggle and menu bar item, for a profile with a policy, arm and disarm (official "Enable On-Demand", "Disable On-Demand", "Disable On-Demand and Deactivate").
+1. The Mac app's window toggle and menu bar item, for a profile with a policy, arm and disarm (official "Enable On-Demand", "Disable On-Demand", "Disable On-Demand and Deactivate"). *Superseded for the tunnel page's button and a tunnel's row in the status item's menu: they start and stop by hand, so a start there disarms (rule 4), and on an armed running tunnel they disarm and deactivate. The Tunnel menu's command and the Connect on demand sheet arm and disarm.*
 2. `disarmOnDemand` stops the profile if it is intended, whatever started it.
 3. A manual disconnect (`stop` or `stopCurrent` with `userRequested`) of the armed profile disarms it first, then follows the existing explicit-stop path.
 4. A manual connect (`startIntent`) of the armed profile disarms it and connects with origin `manual`; the CLI `up` reaches this (WGEX addition: the official app has no force-connect for a profile with rules).

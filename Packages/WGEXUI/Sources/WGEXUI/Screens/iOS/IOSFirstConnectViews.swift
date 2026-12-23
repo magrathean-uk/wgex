@@ -13,6 +13,7 @@
     /// starts it again from the beginning, so a suspended app never leaves the tunnel half-judged.
     private struct IOSFirstConnectTester<Model: IOSAppState>: ViewModifier {
         let model: Model
+        let isEnabled: Bool
         @State private var start = IOSMigrationConnectionStart()
         @Environment(\.scenePhase) private var scenePhase
 
@@ -27,6 +28,7 @@
         }
 
         private var toTest: UUID? {
+            guard isEnabled else { return nil }
             let active = isActive
             return IOSSelfTestGate.tunnelToTest(
                 progress: model.migration, runningID: runningID, isActive: active,
@@ -59,48 +61,136 @@
         internal let isActive: Bool
     }
 
-    /// The test's visible progress, and the notice of a failed test with the three steps back to WireGuard.
-    internal struct IOSSelfTestSection<Model: IOSAppState>: View {
+    /// The first connection of one tunnel, as rows: the running test, the restart for the kill switch, and the notice of a
+    /// failed test. It stands on the tunnel's page and on the last page of setup, where the person turned the tunnel on.
+    internal struct IOSFirstConnectRows<Model: IOSAppState>: View {
         internal let model: Model
+        internal let profileID: UUID
 
         internal var body: some View {
-            if let progress = model.selfTestProgress {
-                Section {
-                    VStack(alignment: .leading, spacing: IOSDesign.Space.small) {
-                        HStack {
-                            ProgressView()
-                            Text(PlatformStrings.selfTestTitle).font(IOSDesign.body.weight(.semibold))
-                        }
-                        Text(PlatformStrings.selfTestRunning).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                        ForEach(Array(PlatformStrings.selfTestRows(progress).enumerated()), id: \.offset) { _, row in
-                            LabeledContent(row.title, value: row.state).font(IOSDesign.footer)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.selfTest.progress")
-                }
-            }
-            if model.killSwitchRestarting {
-                Section {
+            if model.selfTestProfileID == profileID, let progress = model.selfTestProgress {
+                VStack(alignment: .leading, spacing: IOSDesign.Space.small) {
                     HStack {
                         ProgressView()
-                        Text(PlatformStrings.killSwitchTurningOn).font(IOSDesign.body.weight(.semibold))
+                        Text(PlatformStrings.selfTestTitle).font(IOSDesign.body.weight(.semibold))
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.killSwitch.restarting")
+                    Text(PlatformStrings.selfTestRunning).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    ForEach(Array(PlatformStrings.selfTestRows(progress).enumerated()), id: \.offset) { _, row in
+                        LabeledContent(row.title, value: row.state).font(IOSDesign.footer)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("wgex.selfTest.progress")
             }
-            if let failure = model.selfTestFailure {
+            if model.killSwitchRestartingID == profileID {
+                HStack {
+                    ProgressView()
+                    Text(PlatformStrings.killSwitchTurningOn).font(IOSDesign.body.weight(.semibold))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("wgex.killSwitch.restarting")
+            }
+            if let failure = model.selfTestFailure, failure.profileID == profileID {
+                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                    Text(PlatformStrings.selfTestFailedTitle).font(IOSDesign.body.weight(.semibold))
+                    Text(PlatformStrings.selfTestFailureMessage(
+                        failure.failure, disconnected: failure.disconnected,
+                        fromWireGuard: model.migration?.isFromWireGuard ?? false,
+                    ))
+                    .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("wgex.selfTest.failure")
+                IOSServerHelpButton(model: model, profileID: profileID)
+                Button(PlatformStrings.selfTestDismiss) { model.dismissSelfTestFailure() }
+                    .accessibilityIdentifier("wgex.selfTest.dismiss")
+            }
+        }
+    }
+
+    /// Everything a tunnel's page says about its connection under the switch: another VPN took over, the first connection,
+    /// and a server that has not answered.
+    internal struct IOSTunnelNotices<Model: IOSAppState>: View {
+        internal let model: Model
+        internal let profile: TunnelProfile
+        /// The tunnel has been on for a while without a handshake (see `iosReplyWatcher`).
+        internal let noReply: Bool
+
+        internal var body: some View {
+            IOSTakeoverSection(model: model, profileID: profile.id)
+            if model.hasFirstConnectNotice(for: profile.id) {
+                Section { IOSFirstConnectRows(model: model, profileID: profile.id) }
+            } else if noReply {
                 Section {
                     VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                        Text(PlatformStrings.selfTestFailedTitle).font(IOSDesign.body.weight(.semibold))
-                        Text(PlatformStrings.selfTestFailureMessage(failure.failure, disconnected: failure.disconnected))
+                        Text(PlatformStrings.noReplyTitle).font(IOSDesign.body.weight(.semibold))
+                        Text(IOSImportOutcome.staysQuiet(profile) ? PlatformStrings.noReplyQuietNote : PlatformStrings.noReplyNote)
                             .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.selfTest.failure")
-                    Button(PlatformStrings.selfTestDismiss) { model.dismissSelfTestFailure() }
-                        .accessibilityIdentifier("wgex.selfTest.dismiss")
+                    .accessibilityIdentifier("wgex.tunnel.noReply")
+                    IOSServerHelpButton(model: model, profileID: profile.id)
+                }
+            }
+        }
+    }
+
+    /// Sets `noReply` once the tunnel has been on for 15 seconds and its own samples show no handshake, and clears it with the
+    /// first one. The page that shows it samples the tunnel; nothing is read here.
+    private struct IOSReplyWatcher<Model: IOSAppState>: ViewModifier {
+        let model: Model
+        let profileID: UUID
+        @Binding var noReply: Bool
+
+        private var isWaiting: Bool {
+            guard model.activeProfileID == profileID, model.reportState == .current, case .active = model.status.phase,
+                  model.statisticsProfileID == profileID, let sample = model.statistics else { return false }
+            return !sample.peers.contains { $0.lastHandshake != nil }
+        }
+
+        func body(content: Content) -> some View {
+            content.task(id: isWaiting) {
+                noReply = false
+                guard isWaiting else { return }
+                try? await Task.sleep(for: .seconds(15))
+                if !Task.isCancelled { noReply = true }
+            }
+        }
+    }
+
+    /// The first screen's one row about a first connection. It says only that a test runs or failed and opens the tunnel's
+    /// page, which shows the rest.
+    internal struct IOSFirstConnectListSection<Model: IOSAppState>: View {
+        internal let model: Model
+
+        private var row: (id: UUID, title: String, note: String?)? {
+            if let id = model.selfTestProfileID {
+                return (id, PlatformStrings.selfTestTitle, PlatformStrings.selfTestRunningNote)
+            }
+            if let id = model.killSwitchRestartingID {
+                return (id, PlatformStrings.killSwitchTurningOn, nil)
+            }
+            if let failure = model.selfTestFailure {
+                return (failure.profileID, PlatformStrings.selfTestFailedTitle, PlatformStrings.selfTestFailedNote)
+            }
+            return nil
+        }
+
+        internal var body: some View {
+            if let row, let name = model.profiles.first(where: { $0.id == row.id })?.name {
+                Section {
+                    NavigationLink(value: IOSPage.tunnel(row.id)) {
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(row.title).font(IOSDesign.body.weight(.semibold)).foregroundStyle(IOSDesign.text)
+                            Text(name).foregroundStyle(IOSDesign.text).lineLimit(1).truncationMode(.middle)
+                            if let note = row.note {
+                                Text(note).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("wgex.firstConnect.row")
+                    .iosCardRow(.only)
                 }
             }
         }
@@ -108,8 +198,9 @@
 
     // MARK: First tunnel's kill switch
 
-    /// Offers the kill switch once, as one switch off by default, at the first tunnel added outside the migration. Turning it
-    /// on shows the same warning sheet as everywhere. The choice is applied after the tunnel's first successful connection.
+    /// Offers the kill switch once, as one switch off by default, at the first tunnel added outside the migration, or for the
+    /// tunnels of a set-up that was stopped. Turning it on shows the same warning sheet as everywhere. The choice is applied
+    /// after a tunnel's first successful connection.
     private struct IOSFirstTunnelOfferModifier<Model: IOSAppState>: ViewModifier {
         let model: Model
         let sheetOpen: Bool
@@ -117,7 +208,7 @@
         @State private var asking = false
         @State private var killSwitchOn = false
         @State private var warning = false
-        @State private var tunnel: UUID?
+        @State private var tunnels: [UUID] = []
 
         private var due: Bool {
             IOSFirstTunnelOffer.isDue(
@@ -136,7 +227,7 @@
                 }
                 .onChange(of: due, initial: true) { _, due in
                     guard due, !asking else { return }
-                    tunnel = model.profiles.first?.id
+                    tunnels = IOSFirstTunnelOffer.tunnels(profileIDs: model.profiles.map(\.id), migration: model.migration)
                     killSwitchOn = false
                     asking = true
                 }
@@ -145,7 +236,7 @@
                         ScrollView {
                             VStack(alignment: .leading, spacing: IOSDesign.Space.detail) {
                                 Text(PlatformStrings.firstTunnelKillSwitchTitle)
-                                    .font(.system(size: IOSDesign.TypeSize.welcome, weight: .bold))
+                                    .font(IOSDesign.sheetTitle)
                                     .accessibilityAddTraits(.isHeader)
                                 Text(PlatformStrings.firstTunnelKillSwitchBody).font(IOSDesign.body)
                                     .foregroundStyle(IOSDesign.textSecondary)
@@ -153,7 +244,7 @@
                                     if on { warning = true } else { killSwitchOn = false }
                                 })
                                 Button(PlatformStrings.firstTunnelKillSwitchDone, action: answer)
-                                    .buttonStyle(.borderedProminent)
+                                    .buttonStyle(.borderedProminent).prominentTint()
                                     .accessibilityIdentifier("wgex.firstTunnel.killSwitch.done")
                             }
                             .padding(IOSDesign.Space.page)
@@ -171,9 +262,18 @@
         }
 
         private func answer() {
-            if let tunnel { model.firstTunnelOffer = IOSFirstTunnelOffer(killSwitch: killSwitchOn, tunnel: tunnel) }
+            let killSwitch = killSwitchOn, tunnels = tunnels
             asking = false
-            Task { await model.savePreferences() }
+            Task { await model.answerFirstTunnelOffer(killSwitch: killSwitch, for: tunnels) }
+        }
+    }
+
+    public extension IOSAppState {
+        /// Keeps the answer to the first tunnel's question and saves it at once, so it is not asked again. On is applied to each
+        /// of the tunnels after its first successful connection (`applyPendingKillSwitch`).
+        func answerFirstTunnelOffer(killSwitch: Bool, for tunnels: [UUID]) async {
+            if !tunnels.isEmpty { firstTunnelOffer = IOSFirstTunnelOffer(killSwitch: killSwitch, tunnels: tunnels) }
+            await savePreferences()
         }
     }
 
@@ -182,27 +282,40 @@
     /// The warning that another VPN reappeared, with the one action that turns WGEX back on.
     internal struct IOSTakeoverSection<Model: IOSAppState>: View {
         internal let model: Model
+        /// On a tunnel's page, that tunnel: only its own warning shows there. Nil on the list, which shows any.
+        internal var profileID: UUID?
 
         internal var body: some View {
-            if let notice = model.takeoverNotice, let name = model.profiles.first(where: { $0.id == notice.profileID })?.name {
+            if let notice = model.takeoverNotice, profileID == nil || notice.profileID == profileID,
+               let name = model.profiles.first(where: { $0.id == notice.profileID })?.name
+            {
                 Section {
-                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                        Label(PlatformStrings.takeoverTitle, systemImage: "exclamationmark.triangle")
-                            .font(IOSDesign.body.weight(.semibold))
-                        Text(PlatformStrings.takeoverDetail(notice.cause, tunnelName: name))
-                            .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    if profileID == nil {
+                        // The page's form draws its own cards; the list's rows take theirs here.
+                        IOSListCardRows { rows(notice, name: name) }
+                    } else {
+                        rows(notice, name: name)
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.takeover.notice")
-                    Button(PlatformStrings.takeoverAction) {
-                        Task {
-                            await model.setTunnel(notice.profileID, on: true)
-                            await model.checkTakeover()
-                        }
-                    }
-                    .accessibilityIdentifier("wgex.takeover.reenable")
                 }
             }
+        }
+
+        @ViewBuilder private func rows(_ notice: IOSVPNTakeover.Notice, name: String) -> some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                Label(PlatformStrings.takeoverTitle, systemImage: "exclamationmark.triangle")
+                    .font(IOSDesign.body.weight(.semibold))
+                Text(PlatformStrings.takeoverDetail(notice.cause, tunnelName: name))
+                    .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("wgex.takeover.notice")
+            Button(PlatformStrings.takeoverAction) {
+                Task {
+                    await model.setTunnel(notice.profileID, on: true)
+                    await model.checkTakeover()
+                }
+            }
+            .accessibilityIdentifier("wgex.takeover.reenable")
         }
     }
 
@@ -227,15 +340,46 @@
         }
     }
 
+    // MARK: Refused files
+
+    /// A refused file has no review, so without this the app would only come forward and say nothing.
+    private struct IOSRefusedFileAlert<Model: IOSAppState>: ViewModifier {
+        let model: Model
+        let isBlocked: Bool
+
+        func body(content: Content) -> some View {
+            content.alert(PlatformStrings.refusedFileTitle, isPresented: Binding(
+                get: { !isBlocked && model.refusedFile != nil }, set: { if !$0 { model.dismissRefusedFile() } },
+            )) {
+                Button(PlatformStrings.migrationCleanupDismiss, role: .cancel) {}
+            } message: {
+                Text(model.refusedFile ?? "")
+            }
+        }
+    }
+
+    internal extension View {
+        /// Sets `noReply` when this tunnel is on and its server has not answered; see the watcher for the rules.
+        func iosReplyWatcher(model: some IOSAppState, profileID: UUID, noReply: Binding<Bool>) -> some View {
+            modifier(IOSReplyWatcher(model: model, profileID: profileID, noReply: noReply))
+        }
+    }
+
     public extension View {
-        /// Tests a migrated tunnel after its first connection; see the tester for the rules.
-        func iosFirstConnectTest(model: some IOSAppState) -> some View {
-            modifier(IOSFirstConnectTester(model: model))
+        /// Tests a migrated tunnel after its first connection; see the tester for the rules. The window and the setup screen
+        /// over it both carry it, and `isEnabled` leaves it to the one that is showing.
+        func iosFirstConnectTest(model: some IOSAppState, isEnabled: Bool = true) -> some View {
+            modifier(IOSFirstConnectTester(model: model, isEnabled: isEnabled))
         }
 
         /// Offers the kill switch once at the first tunnel a person adds outside the migration.
         func iosFirstTunnelOffer(model: some IOSAppState, sheetOpen: Bool) -> some View {
             modifier(IOSFirstTunnelOfferModifier(model: model, sheetOpen: sheetOpen))
+        }
+
+        /// Says why a file opened from another app was refused, once nothing else is on screen (`isBlocked`).
+        func iosRefusedFileAlert(model: some IOSAppState, isBlocked: Bool) -> some View {
+            modifier(IOSRefusedFileAlert(model: model, isBlocked: isBlocked))
         }
 
         /// Warns when another VPN took over from WGEX's tunnel.

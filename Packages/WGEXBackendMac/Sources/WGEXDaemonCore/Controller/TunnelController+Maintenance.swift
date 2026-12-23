@@ -59,25 +59,12 @@ extension TunnelController {
         rotation.awaitingIPv6 = false
         for peer in profile.peers {
             guard let endpoint = peer.endpoint else { continue }
-            let addresses: [String]
-            if let literal = try? IPAddressRange(endpoint.host), !endpoint.host.contains("/") {
-                addresses = [literal.address]
+            let answer: UnderlayAnswer = if let literal = try? IPAddressRange(endpoint.host), !endpoint.host.contains("/") {
+                UnderlayAnswer(addresses: [literal.address])
             } else {
-                let cached = journal.snapshot().lastGoodAddresses[endpoint.host] ?? []
-                do {
-                    let fresh = try await ports.resolver.resolve(host: endpoint.host, underlay: underlay)
-                    try check(generation)
-                    let preferred = UnderlayResolver.validLiterals(cached).filter { fresh.contains($0) }
-                    addresses = preferred + Self.orderCandidates(fresh, prefersIPv6: underlay.ipv6DefaultRouteAvailable)
-                        .filter { !preferred.contains($0) }
-                } catch {
-                    try check(generation)
-                    guard allowLastGoodOnFailure, !cached.isEmpty else { throw error }
-                    addresses = UnderlayResolver.validLiterals(cached)
-                }
-                guard !addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
+                try await lookUp(endpoint.host, generation: generation, allowLastGoodOnFailure: allowLastGoodOnFailure)
             }
-            let reachable = reachableEndpoints(addresses)
+            let reachable = try reachableEndpoints(answer)
             guard !reachable.isEmpty else { continue }
             result[peer.publicKey] = try reachable.map {
                 guard let literal = try? IPAddressRange($0), !$0.contains("/") else { throw DaemonFailure.portNoAnswer }
@@ -87,16 +74,42 @@ extension TunnelController {
         rotation.awaitingIPv6 = rotation.awaitingIPv6 && result.isEmpty
         guard !result.isEmpty || profile.peers.allSatisfy({ $0.endpoint == nil }) else { throw DaemonFailure.portNoAnswer }
         try check(generation)
-        rotation.hosts = Dictionary(uniqueKeysWithValues: profile.peers.compactMap { peer in
-            peer.endpoint.map { (peer.publicKey, $0.host) }
-        })
+        for peer in profile.peers {
+            rotation.hosts[peer.publicKey] = peer.endpoint?.host
+        }
         return result
     }
 
-    private func reachableEndpoints(_ addresses: [String]) -> [String] {
-        let ordered = Self.orderCandidates(addresses, prefersIPv6: underlay.ipv6DefaultRouteAvailable)
-        let reachable = ordered.filter { underlay.ipv6DefaultRouteAvailable || !$0.contains(":") }
-        if reachable.isEmpty, !ordered.isEmpty, !underlay.ipv6DefaultRouteAvailable {
+    /// The addresses of a server name, the ones that worked last first. When the lookup failed, or failed for a family this
+    /// network can use, the last known good addresses fill the gap.
+    private func lookUp(_ host: String, generation: Generation, allowLastGoodOnFailure: Bool) async throws -> UnderlayAnswer {
+        let cached = UnderlayResolver.validLiterals(journal.snapshot().lastGoodAddresses[host] ?? [])
+        var answer: UnderlayAnswer
+        do {
+            answer = try await ports.resolver.answer(host: host, underlay: underlay)
+            try check(generation)
+            let fresh = answer.addresses
+            let preferred = cached.filter { fresh.contains($0) }
+            answer.addresses = preferred + Self.orderCandidates(fresh, prefersIPv6: underlay.ipv6DefaultRouteAvailable)
+                .filter { !preferred.contains($0) }
+            if !answer.complete, allowLastGoodOnFailure {
+                answer.addresses += cached.filter { !fresh.contains($0) }
+            }
+        } catch {
+            try check(generation)
+            guard allowLastGoodOnFailure, !cached.isEmpty else { throw error }
+            // What worked before says nothing about the addresses this lookup would have found.
+            answer = UnderlayAnswer(addresses: cached, complete: false)
+        }
+        guard !answer.addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
+        return answer
+    }
+
+    /// The addresses this network can reach, in the order given. Only a complete answer proves that a server has IPv6 alone.
+    private func reachableEndpoints(_ answer: UnderlayAnswer) throws -> [String] {
+        let reachable = answer.addresses.filter { underlay.ipv6DefaultRouteAvailable || !$0.contains(":") }
+        if reachable.isEmpty, !answer.addresses.isEmpty {
+            guard answer.complete else { throw DaemonFailure.portNoAnswer }
             snapshot.protectionNote = .ipv6Unavailable
             rotation.awaitingIPv6 = true
         }
@@ -106,92 +119,6 @@ extension TunnelController {
     /// RFC 8305 family interleaving, preserving resolver order within each family and preferring IPv6 only on an IPv6 underlay.
     package static func orderCandidates(_ addresses: [String], prefersIPv6: Bool) -> [String] {
         UnderlayResolver.order(addresses, prefersIPv6: prefersIPv6)
-    }
-
-    package func scheduleRetry(_ generation: Generation) {
-        let delay = rotation.backoffSeconds; rotation.backoffSeconds = min(60, delay * 2)
-        rotation.retryTask = Task { [weak self, clock] in
-            do {
-                try await clock.sleep(for: .seconds(delay))
-                try Task.checkCancellation()
-                try await self?.refreshEndpoints(generation: generation)
-            } catch {
-                if !Task.isCancelled {
-                    await self?.retryFailed(generation)
-                }
-            }
-        }
-    }
-
-    private func retryFailed(_ generation: Generation) {
-        guard generation == self.generation else { return }
-        rotation.retryTask = nil
-        scheduleRetry(generation)
-    }
-
-    public func refreshEndpoints(generation: Generation) async throws {
-        try check(generation)
-        do { try await maintenance { controller, epoch in try await controller.performRefreshEndpoints(generation: epoch) } }
-        catch { await consumeEngineFailure(error, generation: generation); throw error }
-    }
-
-    private func performRefreshEndpoints(generation: Generation) async throws {
-        guard let intended, let engine = engines[generation] else { return }
-        try check(generation)
-        // A new primary/service may have different resolvers. Permit bound root DNS there before querying it.
-        try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: generation)
-        await ports.resolver.invalidate()
-        let registration = try await registry.profile(intended.profileID, connectionUID: intended.ownerUID)
-        let previousCandidates = rotation.candidates, previousIndices = rotation.indices, previousPeers = rotation.handshakePeers,
-            previousHosts = rotation.hosts
-        let resolved = try await resolve(registration.profile, generation: generation, allowLastGoodOnFailure: true)
-        try check(generation)
-        // Network change and reconnect re-resolve excluded host names and re-carve the tunnel routes (DEC-087).
-        try await refreshExclusions(registration.profile, generation: generation)
-        let changed = resolved != rotation.candidates
-        let retrying = rotation.retryTask != nil
-        rotation.candidates = resolved
-        if changed || retrying {
-            rotation.indices = resolved.mapValues { _ in 0 }; rotation.handshakePeers = []
-        }
-        try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: generation)
-        // New answers can move an endpoint under or out of the tunnel's routes: the scoped halves follow before the engine
-        // sends to them (M04-T43 review); unchanged candidates touch no route.
-        try await followEndpointRoutes(registration.profile, generation: generation)
-        if changed || retrying {
-            do { try await engine.updateEndpoints(selectedEndpoints) }
-            catch {
-                if generation == self.generation, error == .config {
-                    rotation.candidates = previousCandidates; rotation.indices = previousIndices
-                    rotation.handshakePeers = previousPeers; rotation.hosts = previousHosts
-                    try? await followEndpointRoutes(registration.profile, generation: generation)
-                }
-                throw error
-            }
-        }
-        try check(generation)
-        if !changed, !retrying, rotation.candidates.keys.allSatisfy({ rotation.handshakePeers.contains($0) }),
-           let identity = resource(generation).identity
-        {
-            try await applyPolicy(.connected(interfaceName: identity.name, endpoints: endpointAddresses), generation: generation)
-            try await verifyOffActor(ProtectionExpectation(
-                resources: resource(generation),
-                policy: journal.snapshot().pfPolicy,
-                engine: engine,
-            ))
-            try await verifyPolicy(refresh: false)
-            try check(generation)
-            transition(.active(generation), protection: .protected)
-        } else {
-            transition(.reasserting(generation, reason: .endpointRotation), protection: .blocked)
-        }
-        rotation.attemptStarted = clock.now; rotation.retryTask = nil
-    }
-
-    /// The scoped halves for the current candidates on the same canary (`reconcileUnderlayRoutes`), once routes exist.
-    private func followEndpointRoutes(_ profile: TunnelProfile, generation: Generation) async throws {
-        guard let identity = resource(generation).identity else { return }
-        try await reconcileUnderlayRoutes(profile, identity: identity, underlayChanged: false, epoch: generation)
     }
 
     public func pathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {
@@ -204,15 +131,29 @@ extension TunnelController {
     private func performPathChanged(_ underlay: UnderlaySnapshot, satisfied: Bool) async throws {
         self.underlay = underlay
         appliedPathSatisfied = satisfied
-        snapshot.health.level = health.updatePath(satisfied ? .satisfied : .unsatisfied).level
+        let evaluation = health.updatePath(satisfied ? .satisfied : .unsatisfied)
+        snapshot.health.level = healthLevel(evaluation)
+        forgetSilentPeers(evaluation.requests)
         snapshot.record(TunnelEvent(date: clock.wallNow, kind: .pathChanged, generation: generation)); publish()
         guard satisfied else {
+            // Whoever opens a sign-in window often joins the network it is for afterwards: a lost path does not end it.
+            if signInWindowOpen {
+                rotation.refreshPending = engines[generation] != nil
+                try await renewCaptivePolicy(generation: generation)
+                return
+            }
             if intended != nil {
                 throw DaemonFailure.controllerOperationFailed
             }
             return
         }
-        guard let engine = engines[generation] else { return }
+        guard let engine = engines[generation] else {
+            try await renewCaptivePolicy(generation: generation)
+            return
+        }
+        // Whatever step fails below, a maintenance retry still owes this network its endpoints; the close of a sign-in window
+        // looks them up otherwise.
+        rotation.refreshPending = true
         try await engine.bumpSockets(v4: underlay.socketV4, v6: underlay.socketV6)
         if let intended, let identity = resource(generation).identity {
             let registration = try await registry.profile(intended.profileID, connectionUID: intended.ownerUID)
@@ -221,18 +162,21 @@ extension TunnelController {
                 try await ports.routes.install(resource(generation).routes, generation: generation)
             }
         }
-        // Captive windows must retain withdrawn routes and DNS throughout path changes.
-        guard journal.snapshot().captiveWindow == nil else { return }
+        // Captive windows must retain withdrawn routes and DNS throughout path changes; only their rules follow the network.
+        guard journal.snapshot().captiveWindow == nil else {
+            try await renewCaptivePolicy(generation: generation)
+            return
+        }
         try await performRefreshEndpoints(generation: generation)
     }
 }
 
 public extension TunnelController {
     /// A daemon bookkeeping tick, independent of UI statistics subscriptions. It never resolves successful peers on a timer.
+    /// It publishes changes only: the dispatcher's own timer reports the status at rest.
     func tick() async throws {
-        publish()
         guard !uninstallFenced else { return } // Inert during and after an uninstall (M05-T07).
-        try await requireSecureInstall()
+        try await requireSecureInstallOnTick()
         if needsRecovery || startup.reconciliationPending {
             try await retryStartupOnTick()
             return
@@ -273,19 +217,14 @@ extension TunnelController {
         let epoch = generation
         let before = snapshot
         try await verifyPeriodically(epoch: epoch)
-        // Tick publications carry health/policy changes. The dispatcher owns the independent reporting heartbeat.
         guard let engine = engines[generation] else {
             publishIfChanged(from: before)
             return
         }
-        let evaluation = health.evaluate()
-        snapshot.health.level = evaluation.level
+        snapshot.health.level = healthLevel(health.evaluate())
         try await checkPeerLost(epoch: epoch)
         publishIfChanged(from: before)
-        guard rotation.retryTask == nil, let started = rotation.attemptStarted, clock.now - started >= .seconds(10) else { return }
-        let pending = rotation.candidates.keys.filter { !rotation.handshakePeers.contains($0) }
-        guard !pending.isEmpty else { return }
-        try await rotateCandidates(pending, engine: engine, epoch: epoch)
+        try await rotateOverduePeers(engine: engine, epoch: epoch)
     }
 
     /// Periodic verification runs on the liveness cadence; a connected engine also gets the full verifier.
@@ -296,43 +235,9 @@ extension TunnelController {
         try await verifyPolicy(refresh: true)
         if let engine = engines[epoch], resource(epoch).identity != nil, journal.snapshot().captiveWindow == nil {
             try await verifyOffActor(ProtectionExpectation(
-                resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine,
+                resources: resource(epoch), policy: journal.snapshot().pfPolicy, engine: engine, periodic: true,
             ))
             try check(epoch)
-        }
-    }
-
-    /// Advances every peer without a handshake to its next endpoint candidate, or backs off when exhausted.
-    private func rotateCandidates(_ pending: [PublicKey], engine: any EngineControlling, epoch: Generation) async throws {
-        let previousIndices = rotation.indices
-        var exhausted = false
-        for peer in pending {
-            let next = (rotation.indices[peer] ?? 0) + 1
-            if next < (rotation.candidates[peer]?.count ?? 0) {
-                rotation.indices[peer] = next
-            } else {
-                exhausted = true
-            }
-        }
-        if exhausted {
-            try await checkpoint(.retryBackoff, generation: generation)
-            try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: generation)
-            transition(.reasserting(generation, reason: .endpointRotation), protection: .blocked)
-            scheduleRetry(generation)
-            try entry(.retryBackoff, .didApply, generation: generation)
-        } else {
-            try await checkpoint(.rotateCandidate, generation: generation)
-            try await applyPolicy(.connecting(resolvers: underlay.resolvers, endpoints: endpointAddresses), generation: generation)
-            transition(.reasserting(generation, reason: .endpointRotation), protection: .blocked)
-            do { try await engine.updateEndpoints(selectedEndpoints) }
-            catch {
-                if epoch == generation, error == .config {
-                    rotation.indices = previousIndices
-                }
-                throw error
-            }
-            try check(generation); try entry(.rotateCandidate, .didApply, generation: generation)
-            rotation.attemptStarted = clock.now
         }
     }
 
@@ -527,27 +432,75 @@ package extension TunnelController {
         _ profile: TunnelProfile, generation: Generation, allowLastGoodOnFailure: Bool = true,
     ) async throws -> [PublicKey: [Endpoint]] {
         let task = Task { try await performResolve(profile, generation: generation, allowLastGoodOnFailure: allowLastGoodOnFailure) }
-        let result: Result<[PublicKey: [Endpoint]], any Error> = await withCheckedContinuation { continuation in
-            let completion = ControllerCompletion(continuation)
-            let deadline = Task { [operationClock] in
-                do {
-                    try await operationClock.sleep(for: .seconds(12)); try Task.checkCancellation()
-                    guard let waiter = completion.take() else { return }
-                    task.cancel(); waiter.resume(returning: .failure(DaemonFailure.portTimedOut))
-                } catch { /* A completed resolution cancels this deadline. */ }
-            }
-            Task {
-                let result = await task.result
-                guard let waiter = completion.take() else { return }
-                deadline.cancel(); waiter.resume(returning: result)
-            }
-        }
+        let result = await boundedLookup(task, seconds: 12)
         do { return try result.get() }
         catch {
-            if generation == self.generation {
+            if generation == self.generation, !(error is CancellationError) {
                 snapshot.recoveryFailureReason = .resolverUnavailable
             }
             throw error
+        }
+    }
+
+    /// Waits for a name lookup no longer than `seconds` of awake time, and no longer than its caller: a stop that cancels the
+    /// start or refresh behind the lookup goes on at once, although the resolver itself ignores cancellation. Its late answer
+    /// is refused by the generation check, as it is after the deadline.
+    func boundedLookup<Value: Sendable>(_ task: Task<Value, any Error>, seconds: Int) async -> Result<Value, any Error> {
+        let wait = LookupWait<Value>()
+        let deadline = Task { [operationClock] in
+            do { try await operationClock.sleep(for: .seconds(seconds)) } catch { return }
+            if !Task.isCancelled, wait.finish(.failure(DaemonFailure.portTimedOut)) {
+                task.cancel()
+            }
+        }
+        Task { await wait.finish(task.result) }
+        let result = await withTaskCancellationHandler {
+            await wait.result()
+        } onCancel: {
+            if wait.finish(.failure(CancellationError())) {
+                task.cancel()
+            }
+        }
+        deadline.cancel()
+        return result
+    }
+}
+
+/// One lookup's outcome, whichever comes first: its answer, its deadline or its caller's cancellation. The first result wins,
+/// also when it arrives before anyone waits.
+package final class LookupWait<Value: Sendable>: Sendable {
+    private struct State {
+        var outcome: Result<Value, any Error>?
+        var waiter: CheckedContinuation<Result<Value, any Error>, Never>?
+    }
+
+    private let state = Mutex(State())
+    package init() {}
+
+    /// Returns whether this result was the first one.
+    @discardableResult
+    package func finish(_ outcome: Result<Value, any Error>) -> Bool {
+        let (first, waiter) = state.withLock { state -> (Bool, CheckedContinuation<Result<Value, any Error>, Never>?) in
+            guard state.outcome == nil else { return (false, nil) }
+            state.outcome = outcome
+            defer { state.waiter = nil }
+            return (true, state.waiter)
+        }
+        waiter?.resume(returning: outcome)
+        return first
+    }
+
+    package func result() async -> Result<Value, any Error> {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> Result<Value, any Error>? in
+                if state.outcome == nil {
+                    state.waiter = continuation
+                }
+                return state.outcome
+            }
+            if let ready {
+                continuation.resume(returning: ready)
+            }
         }
     }
 }

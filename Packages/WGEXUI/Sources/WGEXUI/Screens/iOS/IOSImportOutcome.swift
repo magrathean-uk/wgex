@@ -6,10 +6,13 @@ import WGEXCore
 public struct IOSImportOutcome: Equatable, Sendable {
     public enum Start: Equatable, Sendable {
         case starting
-        /// The start was requested; live status decides whether it became active or failed.
+        /// The start was requested; live status says whether it came up, and a handshake whether the server answered.
         case connecting
+        /// The server answered: a handshake of this connection was seen.
         case started
-        /// The start did not happen; `connection` says what is connected now.
+        /// The tunnel is on and no handshake came in time. `quiet` is a tunnel for which that is normal.
+        case noReply(quiet: Bool)
+        /// The start did not happen; `connection` says why, when that is known, and what is connected now.
         case failed(connection: String)
     }
 
@@ -20,6 +23,9 @@ public struct IOSImportOutcome: Equatable, Sendable {
     public let previousName: String?
     /// True once live status showed this tunnel on its way up, so a later idle means the start did not hold.
     public private(set) var sawProgress = false
+    /// True once live status showed this tunnel on. The system says so as soon as the settings are applied, whether or not the
+    /// server answers.
+    public private(set) var isUp = false
 
     public init(profileID: UUID, name: String, start: Start, previousName: String? = nil) {
         self.profileID = profileID; self.name = name; self.start = start; self.previousName = previousName
@@ -28,22 +34,61 @@ public struct IOSImportOutcome: Equatable, Sendable {
     /// Follows live status for this tunnel after the start was requested. Only a status that names this tunnel, or none
     /// while it was the one asked for, should be passed in.
     public mutating func observe(_ phase: TunnelPhase) {
-        guard start == .connecting else { return }
+        guard isAwaited else { return }
         switch phase {
         case .active:
-            start = .started
-        case .failed:
-            fail()
+            sawProgress = true
+            isUp = true
+        case let .failed(reason, _, _):
+            fail(reason)
         case .idle:
-            if sawProgress { fail() }
+            if sawProgress { fail(nil) }
+        case .stopping:
+            // The tunnel that ran before, on its way down: no step of this one.
+            break
         default:
             sawProgress = true
         }
     }
 
-    private mutating func fail() {
+    /// The start was requested and the server has not answered: the outcome is still open.
+    public var isAwaited: Bool {
+        switch start {
+        case .connecting, .noReply: true
+        case .starting, .started, .failed: false
+        }
+    }
+
+    /// The tunnel is on and only the server's answer is missing.
+    public var awaitsReply: Bool { isAwaited && isUp }
+
+    /// A handshake of this connection was seen, in time or late.
+    public mutating func answered() {
+        if awaitsReply { start = .started }
+    }
+
+    /// No handshake came in time. The wait goes on: a late one still counts.
+    public mutating func unanswered(quiet: Bool) {
+        if awaitsReply { start = .noReply(quiet: quiet) }
+    }
+
+    /// A split tunnel without a keepalive sends nothing until something uses one of its addresses, so no handshake is no sign
+    /// of a fault there.
+    public static func staysQuiet(_ profile: TunnelProfile) -> Bool {
+        let allowed = profile.peers.flatMap(\.allowedIPs)
+        let full = IPAddressRange.merged(allowed.filter { !$0.isIPv6 }).contains(.allIPv4)
+            || IPAddressRange.merged(allowed.filter(\.isIPv6)).contains(.allIPv6)
+        return !full && !profile.peers.contains { ($0.persistentKeepalive ?? 0) > 0 }
+    }
+
+    private mutating func fail(_ reason: TunnelError?) {
         let note = Self.connectionNote(previous: previousName, stoppedPrevious: previousName != nil, stopFailed: false)
-        start = .failed(connection: note)
+        start = .failed(connection: Self.explained(reason, note))
+    }
+
+    /// The cause of a failed start, when one is known, before the note on what is connected now.
+    public static func explained(_ reason: TunnelError?, _ note: String) -> String {
+        [reason.flatMap(IOSFailureCopy.cause), note].compactMap(\.self).joined(separator: " ")
     }
 
     public var savedLine: String {
@@ -55,6 +100,8 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case .starting: "Starting “\(name)”…"
         case .connecting: "Connecting…"
         case .started: "“\(name)” is active."
+        case .noReply(quiet: true): "“\(name)” is on, no reply yet. \(PlatformStrings.noReplyQuietNote)"
+        case .noReply(quiet: false): "“\(name)” is on, but the server has not answered."
         case let .failed(connection): "“\(name)” could not be started. It is saved and stays in the list. \(connection)"
         }
     }
@@ -79,13 +126,15 @@ public struct IOSImportOutcome: Equatable, Sendable {
     }
 }
 
-/// Add and Activate while another tunnel is running: named before anything is saved.
+/// Turning a tunnel on, or Add and Activate, while another one is running: both are named before anything is stopped or saved.
 public struct IOSSwitchRequest: Equatable, Sendable {
     public let runningName: String
     public let incomingName: String
+    /// False for a tunnel that is in the list already: it is only started.
+    public let savesIncoming: Bool
 
-    public init(runningName: String, incomingName: String) {
-        self.runningName = runningName; self.incomingName = incomingName
+    public init(runningName: String, incomingName: String, savesIncoming: Bool = true) {
+        self.runningName = runningName; self.incomingName = incomingName; self.savesIncoming = savesIncoming
     }
 
     public var title: String {
@@ -93,7 +142,7 @@ public struct IOSSwitchRequest: Equatable, Sendable {
     }
 
     public var message: String {
-        "“\(runningName)” is connected. Only one tunnel can be active, so “\(runningName)” will be turned off and “\(incomingName)” saved and started."
+        "“\(runningName)” is connected. Only one tunnel can be active, so “\(runningName)” will be turned off and “\(incomingName)” \(savesIncoming ? "saved and started" : "started")."
     }
 
     public var confirmTitle: String {

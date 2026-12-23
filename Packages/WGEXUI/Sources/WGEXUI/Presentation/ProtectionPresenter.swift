@@ -68,11 +68,11 @@ public nonisolated extension ProtectionPresentation {
     private static func fresh(_ status: TunnelStatus, verdict: ProtectionVerdict, context: ProtectionContext) -> ProtectionPresentation {
         switch verdict {
         case .protected: protected(status.health, now: context.now)
-        case .connecting: connecting(status.protection)
+        case .connecting: connecting(status)
         case .reasserting: reasserting(status)
         case .blocked: blocked(status.phase)
         case .captiveWindow: captiveWindow(status.protection, now: context.now, userInitiated: context.userInitiated)
-        case .unprotected: unprotected(userInitiated: context.userInitiated)
+        case .unprotected: unprotected(status.phase, userInitiated: context.userInitiated)
         case .unsupported: unsupported(status, context: context)
         case .unknown, .stale, .inactive: unknown(unknownReason(status, context: context), context: context)
         }
@@ -98,14 +98,15 @@ public nonisolated extension ProtectionPresentation {
         )
     }
 
-    private static func connecting(_ protection: ProtectionState) -> ProtectionPresentation {
+    private static func connecting(_ status: TunnelStatus) -> ProtectionPresentation {
         ProtectionPresentation(
             verdict: .connecting,
             glyph: ProtectionVerdict.connecting.glyph,
             ring: .indeterminate,
             colour: .unknown,
             primary: MacStrings.connecting,
-            secondary: MacStrings.checkingTheTunnelAndProtection + meanwhile(protection),
+            secondary: status.awaitsFirstHandshake
+                ? MacStrings.waitingForTheServer : MacStrings.checkingTheTunnelAndProtection + meanwhile(status.protection),
         )
     }
 
@@ -163,14 +164,19 @@ public nonisolated extension ProtectionPresentation {
         )
     }
 
-    private static func unprotected(userInitiated: Bool) -> ProtectionPresentation {
-        ProtectionPresentation(
+    /// With the kill switch off a failed tunnel is unprotected, not blocked; the line then says that it failed, and why.
+    private static func unprotected(_ phase: TunnelPhase, userInitiated: Bool) -> ProtectionPresentation {
+        var secondary = MacStrings.trafficCanLeaveOutsideTheTunnel
+        if case let .failed(error, _, _) = phase {
+            secondary = joinSentences([MacStrings.theConnectionFailed(EventDescription.errorText(error)), secondary])
+        }
+        return ProtectionPresentation(
             verdict: .unprotected,
             glyph: ProtectionVerdict.unprotected.glyph,
             ring: .none,
             colour: .unprotected,
             primary: MacStrings.unprotected,
-            secondary: MacStrings.trafficCanLeaveOutsideTheTunnel,
+            secondary: secondary,
             feedback: userInitiated ? .none : .warning,
         )
     }

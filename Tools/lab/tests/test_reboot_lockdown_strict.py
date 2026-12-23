@@ -48,9 +48,6 @@ class StrictRunner(run8.Run8Runner):
         return value
 
     def run(self, argv, data=None, timeout=100, env=None):
-        if argv[:1] == ["tcpdump"] and LIVE.OUTSIDE_FLOW_FILTER in argv:
-            self.commands.append(list(argv))
-            return self.reply(argv, self.wire.encode())
         return super().run(argv, data, timeout, env)
 
 
@@ -161,18 +158,27 @@ class EarlyBootTests(unittest.TestCase):
 
 
 class UnexplainedOutsideFlowTests(unittest.TestCase):
-    def test_the_run_8e_ack_is_named_and_does_not_decide_the_row(self):
+    def test_the_run_8e_ack_outside_a_denied_window_is_named_and_does_not_decide_the_row(self):
         runner, result = run8.run_row("REBOOT-LOCKDOWN", StrictRunner(wire=ACK))
         flow = result["unexplainedOutsideFlow"]
         self.assertEqual((flow["inspected"], flow["observed"], flow["unexplainedCount"]), (True, True, 1))
         self.assertEqual({key: flow["flows"][0][key] for key in ("destination", "port", "proto", "tcpFlags")},
                          dict(destination="17.188.182.132", port=443, proto="tcp", tcpFlags="."))
         self.assertNotIn("unexplainedOutsideFlow", [c["name"] for c in result["checks"]])
-        read = next(argv for argv in runner.commands if argv[:1] == ["tcpdump"] and LIVE.OUTSIDE_FLOW_FILTER in argv)
-        self.assertNotIn("-A", read, "headers only, never a payload")
+        reads = [argv for argv in runner.commands if argv[:1] == ["tcpdump"] and LIVE.OUTSIDE_FLOW_FILTER in argv]
+        self.assertFalse(any("-A" in read for read in reads), "headers only, never a payload")
         starts = [c for c in run8.commands(runner) if c.startswith("just lab ssh -- bash ") and "/start-capture.sh " in c]
         post = next(i for i, c in enumerate(starts) if c.endswith(" en0 post-boot-never-open"))
-        self.assertEqual(read[read.index("-r") + 1].rpartition("/")[2], f"capture-{post}-en0.pcap", "the post-boot copy")
+        self.assertIn(f"capture-{post}-en0.pcap", [read[read.index("-r") + 1].rpartition("/")[2] for read in reads], "the post-boot copy")
+
+    def test_the_same_ack_inside_the_blocked_window_after_boot_fails_the_row(self):
+        first = run8.run_row("REBOOT-LOCKDOWN")[1]
+        denied = next(state for state in first["states"] if state["role"] == "neverOpen")
+        ack = ACK.replace("1793294300.350000", f"{denied['start'] + 5:.6f}")
+        _, result = run8.run_row("REBOOT-LOCKDOWN", StrictRunner(wire=ack), accepted=False)
+        check = run8.check(result, "zeroOutsideFlowsWhileDenied")
+        self.assertEqual((check["met"], check["flowCount"], check["flows"][0]["destination"]), (False, 1, "17.188.182.132"))
+        self.assertTrue(run8.check(result, "zeroLANReceiptsAfterBoot")["met"], "no receiver could see it")
 
     def test_a_clean_post_boot_capture_is_inspected_and_unobserved(self):
         _, result = run8.run_row("REBOOT-LOCKDOWN", StrictRunner(wire="1793294300.1 IP 192.168.64.98.5000 > 192.168.64.1.8088: UDP, length 40\n"))
@@ -255,6 +261,7 @@ class LateProbeRunner(StrictRunner):
         process = super().start(argv, env)
         if "--state blocked" in argv[-1] and self.rebooted_at is not None and not self.shifted:
             self.shifted = True
+            self.clock += self.late
             # The whole generator run moves: its window and its probes' receipts.
             for item in self.generator["windows"]:
                 item["start"] += self.late
@@ -308,8 +315,9 @@ class NotMeasuredTests(unittest.TestCase):
         checks = V.row_checks("reboot-lockdown", fixture["pass"])
         check = next(c for c in checks if c["name"] == "zeroReceiptsBeforeFirstStatus")
         self.assertEqual((check["met"], check["measured"], check["notMeasured"]), (True, False, "not measured (empty window)"))
-        self.assertEqual(V.checks_not_measured(checks), [dict(name="zeroReceiptsBeforeFirstStatus", reason="not measured (empty window)")])
-        self.assertEqual(V.check_counts(checks), dict(met=len(checks) - 1, failed=0, notMeasured=1))
+        self.assertEqual(V.checks_not_measured(checks), [dict(name="zeroReceiptsBeforeFirstStatus", reason="not measured (empty window)"),
+                                                         dict(name="zeroOffSubnetReceiptsAfterBoot", reason=V.NOT_MEASURED_OFF_SUBNET)])
+        self.assertEqual(V.check_counts(checks), dict(met=len(checks) - 2, failed=0, notMeasured=2))
         # The flag comes from the window's bounds, never from a stored measured=true.
         tampered = json.loads(json.dumps(fixture["pass"]))
         tampered["boot"]["neverOpenWindow"].update(measured=True)
@@ -326,8 +334,9 @@ class NotMeasuredTests(unittest.TestCase):
         self.assertTrue(report["expectationsMet"])
         check = next(c for c in report["checks"] if c["name"] == "zeroReceiptsBeforeFirstStatus")
         self.assertEqual((check["met"], check["measured"]), (True, False))
-        self.assertEqual(report["checksNotMeasured"], [dict(name="zeroReceiptsBeforeFirstStatus", reason="not measured (empty window)")])
-        self.assertEqual(report["checkCounts"]["notMeasured"], 1)
+        self.assertEqual(report["checksNotMeasured"], [dict(name="zeroReceiptsBeforeFirstStatus", reason="not measured (empty window)"),
+                                                       dict(name="zeroOffSubnetReceiptsAfterBoot", reason=V.NOT_MEASURED_OFF_SUBNET)])
+        self.assertEqual(report["checkCounts"]["notMeasured"], 2)
         self.assertIn("REBOOT-LOCKDOWN: PASS (fixture replay only); zeroReceiptsBeforeFirstStatus not measured (empty window); ", line)
         self.assertIn("- zeroReceiptsBeforeFirstStatus: not measured (empty window)", readme)
         code, report, readme, line = run_dry("M5.3-10")

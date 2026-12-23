@@ -53,7 +53,7 @@ private final class LogSink: Sendable {
 @Suite(.timeLimit(.minutes(1)))
 private struct HookServiceTests {
     private func service(
-        _ store: InMemoryHookConsentStore = InMemoryHookConsentStore(), timeout: Duration = .seconds(10), sink: LogSink = LogSink(),
+        _ store: any HookConsentStoring = InMemoryHookConsentStore(), timeout: Duration = .seconds(10), sink: LogSink = LogSink(),
     ) -> HookService {
         // These tests run real commands that name scratch files in a user-owned temp folder; path safety has its own tests.
         HookService(
@@ -62,7 +62,7 @@ private struct HookServiceTests {
         )
     }
 
-    private func consented(_ lines: [HookLine], store: InMemoryHookConsentStore = InMemoryHookConsentStore()) throws
+    private func consented(_ lines: [HookLine], store: any HookConsentStoring = InMemoryHookConsentStore()) throws
         -> (HookService, TunnelProfile)
     {
         let subject = profile(lines)
@@ -80,10 +80,10 @@ private struct HookServiceTests {
         #expect(try store.load(subject.id) == nil)
     }
 
-    @Test
-    func `a profile whose hook text changed after consent runs nothing and drops the consent`() async throws {
+    @Test(arguments: ConsentStoreKind.allCases)
+    func `a profile whose hook text changed after consent runs nothing and drops the consent`(kind: ConsentStoreKind) async throws {
         let scratch = try Scratch(); let marker = scratch.path("ran")
-        let store = InMemoryHookConsentStore()
+        let store = try kind.make(in: scratch.directory)
         let (hooks, original) = try consented([hook(.postUp, "touch \(marker)")], store: store)
         var edited = original
         edited.hooks = [hook(.postUp, "touch \(marker); echo extra")]
@@ -95,10 +95,10 @@ private struct HookServiceTests {
         #expect(await hooks.run(.postUp, profile: edited, interface: "utun1", budget: ample) == .nothingToRun)
     }
 
-    @Test
-    func `a consent record whose text no longer matches its hash is refused`() async throws {
+    @Test(arguments: ConsentStoreKind.allCases)
+    func `a consent record whose text no longer matches its hash is refused`(kind: ConsentStoreKind) async throws {
         let scratch = try Scratch(); let marker = scratch.path("ran")
-        let store = InMemoryHookConsentStore()
+        let store = try kind.make(in: scratch.directory)
         let (hooks, subject) = try consented([hook(.postUp, "true")], store: store)
         var record = try #require(try store.load(subject.id))
         record.hooks = [.init(phase: .postUp, text: "touch \(marker)")] // the file altered, its hash kept
@@ -164,6 +164,25 @@ private struct HookServiceTests {
     }
 
     @Test
+    func `what a hook prints goes to its own place, whole, and the started and finished lines to the log`() async throws {
+        let log = LogSink(), output = LogSink()
+        struct Printing: HookShelling {
+            func run(_: String, timeout _: Duration) async -> HookShellResult {
+                HookShellResult(exitStatus: 0, output: String(repeating: "x", count: 900) + "\nsecond")
+            }
+        }
+        let hooks = HookService(
+            store: InMemoryHookConsentStore(), shell: Printing(), paths: HookPathSafety(inspect: { _ in nil }, resolve: { $0 }),
+            log: { _, line in log.add(line) }, output: { _, line in output.add(line) },
+        )
+        let subject = profile([hook(.postUp, "tool")])
+        try hooks.grant(profile: subject, hash: #require(subject.hooksConsentHash))
+        #expect(await hooks.run(.postUp, profile: subject, interface: "utun1", budget: ample) == .completed)
+        #expect(output.all == ["PostUp: " + String(repeating: "x", count: 900), "PostUp: second"])
+        #expect(log.all == ["PostUp hook 1 of 1 started", "PostUp hook 1 finished"])
+    }
+
+    @Test
     func `a hook naming a file root does not own, or a folder others can write, is refused at consent and at run time`() async throws {
         // Ownership of the paths a hook names, as a table: "/ok" chain is root 755; "/home/u/tool" is the user's.
         let table: [String: HookPathMetadata] = [
@@ -175,11 +194,13 @@ private struct HookServiceTests {
                 mode: 0o755,
             ),
             "/opt": .init(owner: 0, mode: 0o755), "/opt/app": .init(owner: 0, mode: 0o775), "/opt/app/tool": .init(owner: 0, mode: 0o755),
+            "/opt/acl": .init(owner: 0, mode: 0o755, aclWritable: true), "/opt/acl/tool": .init(owner: 0, mode: 0o755),
         ]
         let safety = HookPathSafety(inspect: { table[$0] }, resolve: { $0 })
         #expect(safety.firstUntrustedPath(in: "/usr/bin/true >/dev/null 2>&1; echo /not/there") == nil)
         #expect(safety.firstUntrustedPath(in: "/home/u/tool up") == "/home/u/tool")
         #expect(safety.firstUntrustedPath(in: "FOO=/opt/app/tool run") == "/opt/app", "a group-writable folder above a root file")
+        #expect(safety.firstUntrustedPath(in: "/opt/acl/tool up") == "/opt/acl", "a folder an access control list opens")
 
         let store = InMemoryHookConsentStore()
         let hooks = HookService(store: store, shell: TracingShellStub(), paths: safety)
@@ -318,6 +339,20 @@ private struct TracingShell: HookShelling {
     }
 }
 
+/// Holds PreDown until the gate opens and reports a hook whose task was cancelled as killed, as the real shell does.
+private struct HeldShell: HookShelling {
+    let trace: HostTrace
+    let gate: StepGate
+    func run(_ command: String, timeout _: Duration) async -> HookShellResult {
+        if command.hasPrefix("pre-down") {
+            try? await gate.adapterCall(.stopBlocking, generation: .initial)
+        }
+        guard !Task.isCancelled else { return HookShellResult(exitStatus: nil) }
+        try? trace.record("hook: " + command)
+        return HookShellResult(exitStatus: 0)
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 private struct HookControllerTests {
     private static let lines = [
@@ -353,6 +388,43 @@ private struct HookControllerTests {
         #expect(try index("hook: post-up utun-test") < index("hook: pre-down utun-test"))
         #expect(try index("hook: pre-down utun-test") < index("pf.disconnecting"))
         #expect(try index("pf.disconnected") < index("hook: post-down utun-test"))
+    }
+
+    @Test
+    func `a start in place runs the old tunnel's down hooks around its undo, before the new PreUp`() async throws {
+        let harness = try harness(); try await harness.install(); try await consent(harness)
+        _ = try await harness.start()
+        let epoch = try await harness.start()
+        #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(harness.trace.calls.filter { $0.hasPrefix("hook:") || $0 == "engine.shutdown" } == [
+            "hook: pre-up utun-test", "hook: post-up utun-test",
+            "hook: pre-down utun-test", "engine.shutdown", "hook: post-down utun-test",
+            "hook: pre-up utun-test", "hook: post-up utun-test",
+        ])
+    }
+
+    @Test
+    func `a second stop during PreDown lets it finish, and each down hook runs once`() async throws {
+        let log = CapturingDiagnostics(), gate = StepGate(point: .stopBlocking)
+        let harness = try ControllerHarness(diagnostics: log, hookLines: Self.lines, hooks: { trace in
+            HookService(store: InMemoryHookConsentStore(), shell: HeldShell(trace: trace, gate: gate))
+        })
+        try await harness.install(); try await consent(harness)
+        _ = try await harness.start()
+        let first = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
+        await gate.wait()
+        let fenced = await harness.controller.currentGeneration
+        #expect(await harness.controller.status.phase == .stopping(fenced, reason: .userRequested), "not connected while PreDown runs")
+        let second = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
+        while await harness.controller.currentGeneration == fenced {
+            await Task.yield()
+        }
+        await gate.release()
+        _ = try await second.value
+        _ = await first.result
+        #expect(await harness.controller.status.phase == .idle)
+        #expect(harness.trace.calls.filter { $0.contains("-down") } == ["hook: pre-down utun-test", "hook: post-down utun-test"])
+        #expect(!log.all.contains { $0.contains("the daemon restarted") })
     }
 
     @Test

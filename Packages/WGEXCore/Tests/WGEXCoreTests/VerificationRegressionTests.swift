@@ -7,7 +7,7 @@ import WGEXCore
 private struct VerificationRegressionTests {
     /// Synthetic fixtures are generated here; assertions report booleans, never key values.
     private var shapes: [String] {
-        let padded = Data(repeating: 0xFB, count: 32).base64EncodedString()
+        let padded = Data((0 ..< 32).map { UInt8(truncatingIfNeeded: 0xFB + $0 * 37) }).base64EncodedString()
         return [
             padded,
             String(padded.dropLast()),
@@ -56,6 +56,55 @@ private struct VerificationRegressionTests {
         }
     }
 
+    @Test
+    func `long host names, file names and script paths are not keys`() throws {
+        let host = "my-internal-load-balancer-prod01-0123456789abcdef.elb.example.test"
+        let domain = String(repeating: "a", count: 63) + ".example"
+        let script = "/usr/local/etc/wireguard/scripts/office/network/post-up up"
+        let name = "office-london-second-floor-laptop-of-the-reception"
+        let text = try CodecFixtures.minimal(
+            interface: "DNS = 10.77.0.1, \(domain)\nPostUp = \(script)\n# WGEX-Exclude = files-\(host)", peer: "Endpoint = \(host):51820",
+        )
+        let parsed = try parseWgQuick(Array(text.utf8), name: name)
+        #expect(parsed.profile.name == name)
+        #expect(parsed.profile.peers.first?.endpoint?.host == host)
+        #expect(parsed.profile.interface.searchDomains == [domain])
+        #expect(parsed.profile.exclusions.hostNames == ["files-" + host])
+        #expect(parsed.profile.hooks.map(\.text) == [script])
+        #expect(!parsed.profile.validate().contains { $0.code == .invalidKey })
+        // The kept original masks none of them, so an export is the imported file.
+        #expect(!parsed.original.wasRedacted)
+        #expect(planWgQuickExport(parsed.profile).fidelity == .original)
+    }
+
+    @Test
+    func `a key inside a hook line is found however it is written`() throws {
+        for key in shapes {
+            for hook in ["tool \(key)", "tool --psk=\(key) up", "KEY=\"\(key)\" tool", "curl https://example.test/?k=\(key)"] {
+                let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = \(hook)").utf8))
+                #expect(parsed.profile.hooks.map(\.retained) == [false])
+                #expect(!parsed.original.text.contains(key))
+            }
+        }
+    }
+
+    @Test
+    func `a padded key between slashes in a hook line is found, and a long name before a value is not one`() throws {
+        let key = shapes[0]
+        for hook in [
+            "sed -i s/@@KEY@@/\(key)/ /etc/vpn/x.conf",
+            "sed -i s/KEYHERE/\(key)/g /etc/vpn/x.conf",
+            "curl https://api.example.test/v1/\(key)/up",
+        ] {
+            let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = \(hook)").utf8))
+            #expect(parsed.profile.hooks.map(\.retained) == [false])
+            #expect(!parsed.original.text.contains(key))
+        }
+        let name = String(repeating: "LONGNAME", count: 6)
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: "PostUp = env \(name)=1 /opt/up").utf8))
+        #expect(parsed.profile.hooks.map(\.retained) == [true])
+    }
+
     @Test(arguments: ["127.1", "010.0.0.1", "::ffff:010.0.0.1", "::ffff:127.1"])
     func `all literal consumers reject historical IPv4 forms including IPv6 tails`(host: String) {
         let endpoint = host.contains(":") ? "[\(host)]:1" : "\(host):1"
@@ -95,7 +144,7 @@ private struct VerificationRegressionTests {
         #expect(profile.validate().contains { $0.code == .limitExceeded })
     }
 
-    @Test(arguments: ["", "bad_domain", "-bad.example", "a..example", "192.0.2.999", "x\n.example"])
+    @Test(arguments: ["bad domain", "-bad.example", "a..example", "192.0.2.999", "x\n.example"])
     func `search domain validation agrees with import`(domain: String) throws {
         let parsed = try parseWgQuick(Array(CodecFixtures.minimal().utf8))
         var profile = parsed.profile; profile.interface.searchDomains = [domain]

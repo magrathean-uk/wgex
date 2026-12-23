@@ -5,7 +5,7 @@ import WGEXDaemonProtocol
 
 /// Which resolvers and listed-port translations a phase puts in force, and the nat rules they become.
 extension PacketFilterRenderer {
-    /// The system resolvers a connected DNS-free profile passes on the physical link on ports 53 and 853 (useSystemDNS). An
+    /// The system resolvers a connected profile passes on the physical link on ports 53 and 853 (useSystemDNS). An
     /// IPv6 resolver gets no physical pass while "Block IPv6 outside the tunnel" is on (dnsfree review High 2); it keeps
     /// the tunnel pass. The enforcer kills the states of every resolver a later load drops from this list.
     package static func systemDNSUnderlayResolvers(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFResolver] {
@@ -18,6 +18,17 @@ extension PacketFilterRenderer {
                 interface: $0.interface ?? ($0.address.isIPv6 ? (modifiers.ipv6Underlay ?? context.underlay) : context.underlay),
             )
         }
+    }
+
+    /// Every resolver the connected policy passes on the physical link for any user: the system resolvers above and the
+    /// profile's own servers on the local network or outside AllowedIPs. pf keeps these states floating, so the enforcer
+    /// kills them by destination once a load drops a resolver.
+    package static func physicalResolvers(phase: PFPhase, modifiers: PFModifiers, context: PFContext) -> [PFResolver] {
+        guard phase == .connected, !modifiers.captiveWindow else { return [] }
+        let own = (context.lanTunnelDNS + context.outsideDNS).map {
+            PFResolver(address: $0, interface: $0.isIPv6 ? (modifiers.ipv6Underlay ?? context.underlay) : context.underlay)
+        }
+        return systemDNSUnderlayResolvers(phase: phase, modifiers: modifiers, context: context) + own
     }
 
     /// The listed-port translation in force for this phase, or nil: connected (not captive) with a tunnel, an IPv4

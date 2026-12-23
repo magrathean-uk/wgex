@@ -78,7 +78,7 @@ public actor DaemonRuntime {
         if let check = ports.heartbeat {
             heartbeat = Task { [clock] in
                 while !Task.isCancelled {
-                    do { try await clock.sleep(for: .seconds(5)); try Task.checkCancellation() }
+                    do { try await clock.sleep(for: .seconds(5), tolerance: Self.tickTolerance); try Task.checkCancellation() }
                     catch { return }
                     do { try await check() } catch { /* The controller publishes measurement failure and retries next tick. */ }
                 }
@@ -212,8 +212,11 @@ public actor DaemonRuntime {
 }
 
 package extension DaemonRuntime {
+    /// The five-second loops run for the life of the daemon, so they let the system combine their wake-ups with others.
+    static let tickTolerance = Duration.milliseconds(500)
+
     func sleepForTick() async throws {
-        try await clock.sleep(for: .seconds(5))
+        try await clock.sleep(for: .seconds(5), tolerance: Self.tickTolerance)
     }
 
     func waitForShutdownRetry() async {

@@ -163,7 +163,9 @@ public struct CaptiveWindowRecord: Codable, Sendable, Hashable {
 }
 
 public struct DaemonJournalDocument: Codable, Sendable, Hashable {
-    /// Version two requires append-log replay; version-one snapshots migrate before any new append.
+    /// Version two requires append-log replay; version-one snapshots migrate before any new append. Version three is a version
+    /// two whose resources hold an IPv6 router (`OwnedCanaryRoute.ipv6Router`), so that an older build refuses it instead of
+    /// losing the two routes that go through it (`DaemonJournal.version`).
     public var schemaVersion = 2
     public var generation = Generation(rawValue: 0)
     public var pendingSecretDeletions: Set<UUID> = []
@@ -314,8 +316,13 @@ public final class DaemonJournal: DaemonJournalling {
     private let directory: StateDirectory
     private let state: Mutex<JournalState>
     private let transactions = NSLock()
-    public init(directory: StateDirectory) throws {
+    /// This launch found the stored files damaged and replaced them (`DaemonJournal.repairIfDamaged`).
+    public let replacedDamagedFiles: Bool
+
+    /// `repairingDamage` is the daemon's start: a damaged journal is replaced by a safe one instead of refusing every launch.
+    public init(directory: StateDirectory, repairingDamage: Bool = false) throws {
         self.directory = directory
+        replacedDamagedFiles = try repairingDamage && Self.repairIfDamaged(directory)
         var (restored, migrate) = try Self.load(directory)
         state = Mutex(restored)
         if migrate {
@@ -324,14 +331,15 @@ public final class DaemonJournal: DaemonJournalling {
         }
     }
 
-    /// The one load path, shared by `init` and in-place recovery: reads journal.json and journal.log, replays, truncates a
-    /// torn tail and compacts. `migrate` is true when the result must be rewritten as a version-2 checkpoint.
-    private static func load(_ directory: StateDirectory) throws -> (state: JournalState, migrate: Bool) {
+    /// The one load path, shared by `init`, the damage check and in-place recovery: reads journal.json and journal.log,
+    /// replays, truncates a torn tail and compacts. `migrate` is true when the result must be rewritten as a checkpoint of the
+    /// version it needs.
+    package static func load(_ directory: StateDirectory) throws -> (state: JournalState, migrate: Bool) {
         let checkpoint: JournalCheckpoint
         let stored = try directory.read("journal.json")
         if let bytes = stored {
             checkpoint = try JSONDecoder().decode(JournalCheckpoint.self, from: bytes)
-            guard [1, 2].contains(checkpoint.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
+            guard readableVersions.contains(checkpoint.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
         } else {
             checkpoint = JournalCheckpoint(document: .init(), sequence: 0)
         }
@@ -340,11 +348,19 @@ public final class DaemonJournal: DaemonJournalling {
         if restored.logBytes < bytes.count {
             try directory.truncate("journal.log", to: restored.logBytes, durable: true)
         }
-        guard [1, 2].contains(restored.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
-        let migrate = stored == nil || checkpoint.document.schemaVersion == 1 || restored.document.schemaVersion == 1
-        restored.document.schemaVersion = 2
+        guard readableVersions.contains(restored.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
+        let version = Self.version(for: restored.document)
+        let migrate = stored == nil || checkpoint.document.schemaVersion == 1 || restored.document.schemaVersion != version
+        restored.document.schemaVersion = version
         restored.document = compact(restored.document)
         return (restored, migrate)
+    }
+
+    private static let readableVersions = 1 ... 3
+
+    /// The version a document is written with: the lowest one that says everything it holds.
+    package static func version(for document: DaemonJournalDocument) -> Int {
+        document.resources.contains { $0.canaryRoute?.ipv6Router != nil } ? 3 : 2
     }
 
     /// After a checkpoint write whose outcome is ambiguous, re-reads the files through `load` and adopts them, so the
@@ -413,7 +429,9 @@ public final class DaemonJournal: DaemonJournalling {
     private func commit(_ value: DaemonJournalDocument) throws {
         let previous = state.withLock { $0 }
         guard !previous.failed else { throw DaemonFailure.stateInvalidDocument }
-        guard value.schemaVersion == 2 else { throw DaemonFailure.journalInvalidVersion }
+        guard Self.readableVersions.contains(value.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
+        var value = value
+        value.schemaVersion = Self.version(for: value)
         let next = Self.compact(value)
         guard next != previous.document else { return }
         guard previous.sequence < UInt64.max else { throw DaemonFailure.journalExhausted }

@@ -8,10 +8,11 @@ import XCTest
 public final nonisolated class WGEXiOSFlowTests: XCTestCase {
     // MARK: a. First tunnel
 
-    /// The first tunnel is asked once; On needs the warning read first; the answer survives a relaunch.
+    /// The first tunnel is asked once; On needs the warning read first and is in force once the tunnel has connected; the answer
+    /// and the kill switch survive a relaunch.
     @MainActor
     public func testKillSwitchOfferOnShowsTheWarningFirstAndIsNotAskedAgain() {
-        let flow = FlowApp()
+        let flow = FlowApp(extra: ["-WGEXFakeHandshake"])
         defer { flow.finish() }
         flow.launchFresh()
         XCTAssertFalse(flow.app.buttons["wgex.firstTunnel.killSwitch.done"].exists, "no tunnel, no question")
@@ -19,8 +20,14 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         flow.reviewFixture(named: "Home", firstTunnel: true)
         flow.confirmReview()
         flow.answerKillSwitchOffer(on: true)
-        flow.showList()
-        XCTAssertTrue(flow.row(named: "Home").waitForExistence(timeout: 30))
+        let blocks = openProtection(flow)
+        XCTAssertTrue(flow.waitForValue(of: blocks, "0"), "nothing is blocked before the tunnel has connected")
+        flow.openTunnelPage("Home")
+        flow.setOpenTunnel(on: true)
+        openProtection(flow)
+        XCTAssertTrue(flow.waitForValue(of: blocks, "1", timeout: 60), "the kill switch is on after the first connection")
+        let pending = flow.app.staticTexts["wgex.protection.forceAllPending"]
+        XCTAssertTrue(flow.waitForGone(pending, timeout: 60), "the tunnel was restarted, so the kill switch is in force")
 
         flow.relaunch()
         XCTAssertTrue(flow.row(named: "Home").waitForExistence(timeout: 30), "the tunnel is back after the relaunch")
@@ -28,6 +35,17 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
             flow.app.buttons["wgex.firstTunnel.killSwitch.done"].waitForExistence(timeout: 2),
             "an answered question is not asked again after a relaunch",
         )
+        openProtection(flow)
+        XCTAssertTrue(flow.waitForValue(of: blocks, "1"), "the kill switch is still on after a relaunch")
+    }
+
+    /// Opens the Protection page and returns its Force all traffic switch, which the kill switch turns on.
+    @MainActor @discardableResult
+    private func openProtection(_ flow: FlowApp) -> XCUIElement {
+        let forceAll = flow.app.switches["wgex.protection.forceAllTraffic"]
+        flow.openSettings("Protection")
+        XCTAssertTrue(forceAll.waitForExistence(timeout: 20))
+        return forceAll
     }
 
     /// Off is an answer too: emptying the list and adding another tunnel does not bring the question back.
@@ -36,7 +54,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded() // the stored tunnel is the first one, offered the kill switch and answered Off
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         flow.deleteOpenTunnel()
         flow.showList()
         XCTAssertEqual(flow.rows.count, 0, "the list is empty again")
@@ -59,7 +77,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded()
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         let app = flow.app
 
         // Share without keys needs no question about keys: it prepares nothing and asks nothing. (The system share sheet is
@@ -114,7 +132,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded()
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         let app = flow.app
 
         openEditorAtExclusions(flow)

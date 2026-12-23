@@ -22,8 +22,13 @@
             ))
         }
 
+        /// Setup open on the import step; the imported tunnels exist in WGEX, as they do after an import.
         @MainActor package static func shell(path imported: [UUID] = []) -> MacShellModel {
-            let shell = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true))
+            let shell = MacShellModel(dependencies: .init(
+                backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true,
+                operations: MacShellOperations(deleteProfile: { _ in }),
+            ))
+            shell.profiles = imported.map { TunnelProfile(id: $0, name: "t\($0.uuidString.prefix(4))") }
             // A run is open on the first migration step, as when setup leaves the service step.
             shell.preferences.migration.setupStep = MacOnboardingStep.bringTunnels.storedName
             shell.revisit(.bringTunnels)

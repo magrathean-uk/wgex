@@ -36,6 +36,8 @@
 	<true/>
 	<key>SURequireSignedFeed</key>
 	<true/>
+	<key>SUAllowsPackageUpdates</key>
+	<false/>
 	<key>SUEnableSystemProfiling</key>
 	<false/>
 	<key>NSLocationUsageDescription</key>
@@ -58,7 +60,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>WireGuard export archive</string>
+			<string>ZIP archive of WireGuard configurations</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>

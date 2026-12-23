@@ -9,6 +9,12 @@ public enum ProfileStoreError: Error, Sendable, Equatable {
     case system(Int32)
 }
 
+/// The one field read from a document that does not decode as a whole.
+private struct NamedDocument: Decodable {
+    struct Profile: Decodable { let name: String }
+    let profile: Profile
+}
+
 /// Serialises writers within this store instance. Use one instance per container.
 /// The operation journal's cross-backend transaction and reconciliation belong to P2-09.
 public actor ProfileStore {
@@ -77,6 +83,17 @@ public actor ProfileStore {
         return pendingQuarantine
     }
 
+    /// The name in a document that `load` refuses, when its text still holds one: the only thing shown of such a tunnel. Cleaned as
+    /// every name from outside is, because nothing in the document was validated.
+    public func nameOfUnreadable(_ id: UUID) -> String? {
+        let file = try? FileHandle(forReadingFrom: profileURL(id))
+        defer { try? file?.close() }
+        guard let data = try? file?.read(upToCount: Self.maximumProfileBytes + 1), data.count <= Self.maximumProfileBytes,
+              let named = try? JSONDecoder().decode(NamedDocument.self, from: data) else { return nil }
+        let name = ZipArchiveReader.displayText(named.profile.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     /// Loads and validates a bounded document, migrating only recognised envelope versions.
     public func load(_ id: UUID) throws -> TunnelProfile {
         let url = profileURL(id)
@@ -106,14 +123,24 @@ public actor ProfileStore {
             throw ProfileStoreError.invalidDocument
         }
         if document != original {
-            let expected = document
+            try publishMigrated(document, from: original, to: url)
+        }
+        return document.profile
+    }
+
+    /// Replaces the stored document with its migrated form once that reads back. A write that the system refuses, on a full disk for
+    /// one, does not make a tunnel unreadable that was read without fault: while the steps changed only the version, the file stays
+    /// as it is and a later load tries again.
+    private func publishMigrated(_ document: ProfileDocument, from original: ProfileDocument, to url: URL) throws {
+        do {
             try atomicWrite(document.encoded(), to: url) { candidate in
                 try self.hook?(.beforeMigrationReadBack, candidate)
                 let readBack = try JSONDecoder().decode(ProfileDocument.self, from: Data(contentsOf: candidate))
-                guard readBack == expected else { throw ProfileStoreError.invalidDocument }
+                guard readBack == document else { throw ProfileStoreError.invalidDocument }
             }
+        } catch ProfileStoreError.system where document.profile == original.profile {
+            // The next load migrates it again.
         }
-        return document.profile
     }
 
     /// The profile as it can be stored: without its kept original when the encoded document would be over
@@ -155,6 +182,24 @@ public actor ProfileStore {
         return document
     }
 
+    /// `loadSettings` for an owner that must open without its settings. A file that was read but cannot be used (damaged, or written
+    /// by a newer version) is set aside and the defaults are returned, with `reset` true. A file that cannot be read still throws.
+    public func loadSettingsOrSetAside() throws -> (settings: SettingsDocument, reset: Bool) {
+        let url = container.appendingPathComponent("settings.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return (SettingsDocument(), false) }
+        let data = try Data(contentsOf: url)
+        if let document = try? JSONDecoder().decode(SettingsDocument.self, from: data),
+           document.schemaVersion == SettingsDocument.currentSchemaVersion { return (document, false) }
+        try Self.setAside(url)
+        return (SettingsDocument(), true)
+    }
+
+    /// Renames a preferences file this version cannot use to `<name>.unreadable`, over an earlier one: it is kept for recovery and
+    /// no longer read.
+    public static func setAside(_ url: URL) throws {
+        guard rename(url.path, url.appendingPathExtension("unreadable").path) == 0 else { throw ProfileStoreError.system(errno) }
+    }
+
     public func saveSettings(_ settings: SettingsDocument) throws {
         guard settings.schemaVersion == SettingsDocument.currentSchemaVersion else {
             throw ProfileStoreError.unsupportedVersion(settings.schemaVersion)
@@ -179,6 +224,15 @@ public actor ProfileStore {
     }
 
     private func atomicWrite(_ data: Data, to destination: URL, validate: ((URL) throws -> Void)? = nil) throws {
+        try Self.writeDurably(data, to: destination) { candidate in
+            try hook?(.temporaryFileSynced, candidate)
+            try validate?(candidate)
+        }
+    }
+
+    /// Replaces `destination` in one step with bytes that are already on disk: a temporary file beside it is flushed, then
+    /// renamed. The write of every document here, and of the Mac app's transaction file. `check` runs before the rename.
+    public static func writeDurably(_ data: Data, to destination: URL, check: (URL) throws -> Void = { _ in }) throws {
         let directory = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let candidate = directory.appendingPathComponent(".\(UUID().uuidString).tmp")
@@ -200,8 +254,7 @@ public actor ProfileStore {
             guard fsync(descriptor) == 0 else { throw ProfileStoreError.system(errno) }
         } catch { close(descriptor); throw error }
         guard close(descriptor) == 0 else { throw ProfileStoreError.system(errno) }
-        try hook?(.temporaryFileSynced, candidate)
-        try validate?(candidate)
+        try check(candidate)
         guard rename(candidate.path, destination.path) == 0 else { throw ProfileStoreError.system(errno) }
     }
 }

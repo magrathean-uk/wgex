@@ -3,7 +3,7 @@ import Foundation
 import WGEXCore
 import WGEXDaemonProtocol
 
-extension DaemonClient {
+public extension DaemonClient {
     package func installDocument(_ document: TunnelProfile) async throws {
         guard !conflictedProfiles.contains(document.id) else { throw DaemonError.tunnel(.revisionConflict) }
         if revisions[document.id] == nil {
@@ -22,8 +22,13 @@ extension DaemonClient {
         revisions[document.id] = revision
     }
 
+    /// Whether an install of the tunnel is refused until ``refreshRevision(_:)``, because another client changed it.
+    func isConflicted(_ id: UUID) -> Bool {
+        conflictedProfiles.contains(id)
+    }
+
     /// Explicit reload clears a conflict only after reading the revision; review the profile before saving.
-    @discardableResult public func refreshRevision(_ id: UUID) async throws -> UInt64? {
+    @discardableResult func refreshRevision(_ id: UUID) async throws -> UInt64? {
         guard case let .profileRevision(current) = try await request(.profileRevision(id)) else { throw DaemonError.malformedMessage }
         revisions[id] = current
         conflictedProfiles.remove(id)

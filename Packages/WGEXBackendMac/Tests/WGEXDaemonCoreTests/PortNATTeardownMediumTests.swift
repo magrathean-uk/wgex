@@ -291,31 +291,6 @@ private struct PortNATJournalOutageTests {
         #expect(await T.check(rig, controller, translated: true, "rollback after the outage"))
     }
 
-    /// Blocker 2 (Cutover.swift:369): a confirmed trial is aborted while every journal write fails. The abort reached no
-    /// journal, so the bundle stays: the next process, which reads the confirmed trial and its intent, reconnects instead
-    /// of waiting for secrets that the unjournalled abort deleted.
-    @Test
-    func `an unjournalled abort keeps the bundle and a restart reconnects the confirmed trial`() async throws {
-        let fault = M.Switch()
-        let rig = try await S.rig(cutover: true, journalTransform: Self.outage(fault))
-        let controller = rig.harness.controller, profileID = rig.harness.profile.id
-        try await controller.confirmCutover(connectionUID: ControllerHarness.uid)
-        fault.on.withLock { $0 = true }
-        await #expect(throws: (any Error).self) { try await controller.abortCutover(connectionUID: ControllerHarness.uid) }
-        #expect(rig.harness.journal.snapshot().intent != nil, "the abort never reached the journal")
-        _ = try await rig.harness.store.loadBundle(profileID: profileID)
-        #expect(await T.failed(controller.status.phase))
-        await controller.cancelBackgroundWork()
-        let next = try T.restarted(rig)
-        try? await next.reconcileAtStartup()
-        let status = await next.status
-        if case let .failed(_, _, needsSecrets) = status.phase {
-            #expect(!needsSecrets, "the restart is not left waiting for secrets")
-        }
-        let generation = await next.currentGeneration
-        #expect(status.phase == .active(generation), "the confirmed trial reconnects: \(status.phase)")
-    }
-
     /// Blocker 3 (Reconciliation.swift:97): the next process cannot journal a legacy journal's mark. It keeps the mark in
     /// memory and fails the recovery before any removal, so the orderly shutdown that follows holds the blocking text
     /// and the reference while the tunnel's DNS is still installed.

@@ -95,7 +95,6 @@ private struct SettingsStatusTests {
         let next = await updates.until { _ in true }
         #expect(next?.activeProfileID == first.id)
         guard case .reasserting = next?.phase else { Issue.record("A foreign manager took the report"); return }
-        try await client.startStatistics(interval: 2)
         _ = try await client.statistics()
         #expect(await Set(system.targets) == [first.id])
         await client.shutdown()
@@ -119,13 +118,13 @@ private struct SettingsStatusTests {
 
 /// Edits grouped by how a running tunnel takes them.
 private enum Edit: String, CaseIterable, Sendable {
-    case dns, mtu, peerEndpoint, keyReference, ipv6Policy, iosFlags, name, onDemand
+    case dns, mtu, peerEndpoint, keyReference, ipv6Policy, exclusions, iosFlags, name, onDemand
 
     enum Effect { case reload, restart, saveOnly }
 
     var effect: Effect {
         switch self {
-        case .dns, .mtu, .peerEndpoint, .keyReference, .ipv6Policy: .reload
+        case .dns, .mtu, .peerEndpoint, .keyReference, .ipv6Policy, .exclusions: .reload
         case .iosFlags: .restart
         case .name, .onDemand: .saveOnly
         }
@@ -138,6 +137,7 @@ private enum Edit: String, CaseIterable, Sendable {
         case .peerEndpoint: profile.peers[0].endpoint = try Endpoint("192.0.2.9:51820")
         case .keyReference: profile.secrets.privateKey = .keychain(persistentRef: Data([9, 9, 9]))
         case .ipv6Policy: profile.protection.ipv6Policy = .blockOutside
+        case .exclusions: profile.exclusions = try TunnelExclusions(entries: ["198.51.100.0/24"])
         case .iosFlags: profile.protection.ios.includeAllNetworks.toggle()
         case .name: profile.name = "Renamed"
         case .onDemand: profile.onDemand = .wifiOnly(exceptSSIDs: ["Home"])
@@ -322,185 +322,30 @@ private struct ActiveEditTests {
     }
 }
 
-/// How a start gives up on its subscribe request.
-private enum Withdrawal: CaseIterable, Sendable {
-    case cancellation, deadline
-}
-
-/// The first deadline passes once the subscribe request is held; every later one never passes by itself.
-private actor FirstDeadline {
-    private var passed = false
-
-    func claim() -> Bool {
-        defer { passed = true }
-        return !passed
-    }
-}
-
 @Suite(.timeLimit(.minutes(1)))
 private struct LiveStatisticsTests {
     @Test
-    func `the caller starts, samples and stops the statistics subscription of the active tunnel`() async throws {
+    func `the caller samples the statistics of the active tunnel and nothing else is asked of the provider`() async throws {
         let profile = try GoldenFixture.profile()
         let system = ParitySystem(records: [Profiles.record(profile, .connected)])
         let client = NEManagerClient(system: system, platform: .iOS)
         var updates = Updates(client)
         _ = await updates.until { isActive($0, profile) }
-        try await client.startStatistics(interval: 2)
-        #expect(await system.subscribed == [profile.id])
         let sample = try await client.statistics()
         #expect(sample.peers.map(\.rxBytes) == [1200])
         #expect(sample.peers.map(\.txBytes) == [3400])
         #expect(sample.peers.map(\.lastHandshake) == [Date(timeIntervalSince1970: 40)])
-        await client.stopStatistics()
-        await client.stopStatistics()
-        #expect(await system.messages == [.subscribeStats(interval: 2), .statistics, .unsubscribeStats])
-        #expect(await Set(system.targets) == [profile.id])
-        #expect(await system.subscribed.isEmpty)
-        await client.shutdown()
-    }
-
-    private func active(
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        system: ParitySystem,
-    ) async throws -> NEManagerClient {
-        let profile = try #require(await system.stored.first)
-        let client = NEManagerClient(system: system, platform: .iOS, sleep: sleep)
-        var updates = Updates(client)
-        _ = await updates.until { $0.activeProfileID == profile.configuration.profileID }
-        return client
-    }
-
-    @Test
-    func `a stop that arrives while the subscription awaits its reply still ends it`() async throws {
-        let system = try ParitySystem(records: [Profiles.record(GoldenFixture.profile(), .connected)])
-        let client = try await active(system: system)
-        await system.holdSubscribeReplies()
-        let start = Task { try await client.startStatistics(interval: 5) }
-        await system.waitUntilSubscribeHeld()
-        let stop = Task { await client.stopStatistics() }
-        var spins = 0
-        while await client.pendingStatisticsOperationCount == 0, spins < 10000 {
-            spins += 1; await Task.yield()
-        }
-        #expect(await client.pendingStatisticsOperationCount == 1)
-        await system.releaseHeld()
-        try await start.value
-        await stop.value
-        #expect(await system.messages == [.subscribeStats(interval: 5), .unsubscribeStats])
-        #expect(await system.subscribed.isEmpty)
+        #expect(await system.messages == [.statistics])
+        #expect(await system.targets == [profile.id])
         await client.shutdown()
     }
 
     @Test
-    func `a start cancelled after the provider took the request withdraws it`() async throws {
-        let system = try ParitySystem(records: [Profiles.record(GoldenFixture.profile(), .connected)])
-        let client = try await active(system: system)
-        await system.holdSubscribeReplies()
-        let start = Task { try await client.startStatistics(interval: 5) }
-        await system.waitUntilSubscribeHeld()
-        start.cancel()
-        await #expect(throws: TunnelError.cancelled) { try await start.value }
-        // The withdrawal runs behind the caller with the statistics gate held; a stop waits for it and adds nothing.
-        await client.stopStatistics()
-        #expect(await system.subscribed.isEmpty)
-        #expect(await system.messages == [.subscribeStats(interval: 5), .unsubscribeStats])
-        await system.releaseHeld()
-        await client.stopStatistics()
-        #expect(await system.messages.count == 2)
-        await client.shutdown()
-    }
-
-    @Test
-    func `a subscription whose reply misses the deadline is withdrawn`() async throws {
-        let system = try ParitySystem(records: [Profiles.record(GoldenFixture.profile(), .connected)])
-        let deadline = FirstDeadline()
-        let client = try await active(sleep: { duration in
-            if await deadline.claim() {
-                await system.waitUntilSubscribeHeld()
-            } else {
-                try await Task.sleep(for: duration)
-            }
-        }, system: system)
-        await system.holdSubscribeReplies()
-        await #expect(throws: TunnelError.timedOut) { try await client.startStatistics(interval: 5) }
-        await client.stopStatistics()
-        #expect(await system.subscribed.isEmpty)
-        #expect(await system.messages == [.subscribeStats(interval: 5), .unsubscribeStats])
-        await system.releaseHeld()
-        await client.stopStatistics()
-        #expect(await system.messages.count == 2)
-        await client.shutdown()
-    }
-
-    /// The request is held before the provider takes it while the start is withdrawn by cancellation or the deadline.
-    /// A system that checks cancellation drops it, so the withdrawal completes before the release; one that does not
-    /// delivers it on release, and the withdrawal's unsubscribe follows it instead of overtaking it.
-    @Test(arguments: Withdrawal.allCases, [true, false])
-    func `a subscribe still on its way when the start is withdrawn never outlives the withdrawal`(
-        withdrawal: Withdrawal, checksCancellation: Bool,
-    ) async throws {
-        let system = try ParitySystem(records: [Profiles.record(GoldenFixture.profile(), .connected)])
-        let deadline = FirstDeadline()
-        let client = try await active(sleep: { duration in
-            if withdrawal == .deadline, await deadline.claim() {
-                await system.waitUntilSubscribeHeld()
-            } else {
-                try await Task.sleep(for: duration)
-            }
-        }, system: system)
-        await system.holdSubscribeDelivery(checksCancellation: checksCancellation)
-        let start = Task { try await client.startStatistics(interval: 5) }
-        switch withdrawal {
-        case .cancellation:
-            await system.waitUntilSubscribeHeld()
-            start.cancel()
-            await #expect(throws: TunnelError.cancelled) { try await start.value }
-        case .deadline:
-            await #expect(throws: TunnelError.timedOut) { try await start.value }
-        }
-        if checksCancellation {
-            // The cancelled send ended undelivered, so the withdrawal completes before the release.
-            await client.stopStatistics()
-            #expect(await system.messages == [.unsubscribeStats])
-            await system.releaseHeld()
-            await client.stopStatistics()
-            #expect(await system.messages == [.unsubscribeStats])
-        } else {
-            // The caller is free, but nothing has overtaken the request still on its way, and a stop waits behind it.
-            #expect(await system.messages.isEmpty)
-            let stop = Task { await client.stopStatistics() }
-            var spins = 0
-            while await client.pendingStatisticsOperationCount == 0, spins < 10000 {
-                spins += 1; await Task.yield()
-            }
-            #expect(await client.pendingStatisticsOperationCount == 1)
-            #expect(await system.messages.isEmpty)
-            await system.releaseHeld()
-            await stop.value
-            #expect(await system.messages == [.subscribeStats(interval: 5), .unsubscribeStats])
-        }
-        #expect(await system.subscribed.isEmpty)
-        await client.stopStatistics()
-        #expect(await system.subscribed.isEmpty)
-        await client.shutdown()
-    }
-
-    @Test
-    func `a rejected interval or no active tunnel starts nothing`() async throws {
-        let idle = ParitySystem()
-        let idleClient = NEManagerClient(system: idle, platform: .iOS)
-        await #expect(throws: TunnelError.backendUnavailable) { try await idleClient.startStatistics(interval: 2) }
-        await idleClient.stopStatistics()
-        #expect(await idle.messages.isEmpty)
-        let profile = try GoldenFixture.profile()
-        let system = ParitySystem(records: [Profiles.record(profile, .connected)])
+    func `without an active tunnel there is nothing to sample`() async {
+        let system = ParitySystem()
         let client = NEManagerClient(system: system, platform: .iOS)
-        var updates = Updates(client)
-        _ = await updates.until { isActive($0, profile) }
-        await #expect(throws: TunnelError.invalidConfiguration(.statisticsInterval)) { try await client.startStatistics(interval: 1) }
-        await client.stopStatistics()
-        #expect(await system.messages == [.subscribeStats(interval: 1)])
-        await client.shutdown(); await idleClient.shutdown()
+        await #expect(throws: TunnelError.backendUnavailable) { try await client.statistics() }
+        #expect(await system.messages.isEmpty)
+        await client.shutdown()
     }
 }

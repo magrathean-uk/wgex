@@ -15,6 +15,9 @@
         public var setupImportedNames: [String] = []
         /// "Block internet if the tunnel drops" as last set on the protection step.
         public var setupKillSwitchChoice = false
+        /// Official tunnels the open run has seen with On-Demand on. The run has the person switch it off, so no later look
+        /// can tell which ones they were.
+        public var setupOnDemandNames: [String] = []
 
         // MARK: After Done
 
@@ -25,7 +28,8 @@
         public var killSwitchPending: [UUID] = []
         /// A save of the kill-switch choice failed and the user has not dismissed the notice.
         public var killSwitchNotApplied = false
-        /// The "remove the old WireGuard setup" suggestion is showing and not yet dismissed.
+        /// A migrated tunnel has passed its first connection and the "remove the old WireGuard setup" suggestion is not yet
+        /// dismissed. It shows once no migrated tunnel is left waiting (`MacShellModel.showsOldSetupSuggestion`).
         public var suggestionPending = false
         /// The suggestion was shown and dismissed once; it never returns.
         public var suggestionDismissed = false
@@ -35,6 +39,8 @@
         /// Tunnels in `firstConnectIDs` that were not migrated: they wait for a handshake of their own, with no self-test (there
         /// is no WireGuard setup to go back to) and no "remove the old setup" suggestion.
         public var plainFirstConnectIDs: [UUID] = []
+        /// Official tunnels that connected by themselves, named in the reminder to set on-demand activation up again.
+        public var onDemandReminder: [String] = []
 
         public init() {}
 
@@ -44,6 +50,7 @@
             setupImportedIDs = try values.decodeIfPresent([UUID].self, forKey: .setupImportedIDs) ?? []
             setupImportedNames = try values.decodeIfPresent([String].self, forKey: .setupImportedNames) ?? []
             setupKillSwitchChoice = try values.decodeIfPresent(Bool.self, forKey: .setupKillSwitchChoice) ?? false
+            setupOnDemandNames = try values.decodeIfPresent([String].self, forKey: .setupOnDemandNames) ?? []
             firstConnectIDs = try values.decodeIfPresent([UUID].self, forKey: .firstConnectIDs) ?? []
             killSwitchPending = try values.decodeIfPresent([UUID].self, forKey: .killSwitchPending) ?? []
             killSwitchNotApplied = try values.decodeIfPresent(Bool.self, forKey: .killSwitchNotApplied) ?? false
@@ -51,6 +58,7 @@
             suggestionDismissed = try values.decodeIfPresent(Bool.self, forKey: .suggestionDismissed) ?? false
             killSwitchOffered = try values.decodeIfPresent(Bool.self, forKey: .killSwitchOffered) ?? false
             plainFirstConnectIDs = try values.decodeIfPresent([UUID].self, forKey: .plainFirstConnectIDs) ?? []
+            onDemandReminder = try values.decodeIfPresent([String].self, forKey: .onDemandReminder) ?? []
         }
     }
 

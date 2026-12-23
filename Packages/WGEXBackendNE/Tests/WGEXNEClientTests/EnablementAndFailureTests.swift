@@ -54,6 +54,28 @@ private struct EnablementAndFailureTests {
         await client.shutdown()
     }
 
+    @Test(arguments: [VPNStatus.connected, .disconnected])
+    func `on-demand turned on for an idle tunnel never switches off one that is up or armed, and its next start arms it`(
+        _ other: VPNStatus,
+    ) async throws {
+        var (first, second) = try Profiles.pair()
+        first.onDemand = .wifiOnly(exceptSSIDs: []); second.onDemand = first.onDemand
+        // The first tunnel is the enabled one: up, or idle with its own rules armed.
+        var inUse = Profiles.record(first, other)
+        inUse.isOnDemandEnabled = other == .disconnected
+        var idle = Profiles.record(second, .disconnected)
+        idle.isEnabled = false
+        let system = ParitySystem(records: [inUse, idle])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        #expect(try await client.followOnDemandRules(second.id) == .waitsForStart)
+        #expect(await system.stored.first { $0.id == second.id }?.isEnabled == false)
+        #expect(await system.stored.first { $0.id == first.id }?.isEnabled == true)
+        try await client.start(second.id, transport: nil)
+        let started = try #require(await system.stored.first { $0.id == second.id })
+        #expect(started.isEnabled && started.isOnDemandEnabled)
+        await client.shutdown()
+    }
+
     @Test
     func `a refused permission prompt is not asked again and is reported as permission denied`() async throws {
         let (profile, _) = try Profiles.pair()

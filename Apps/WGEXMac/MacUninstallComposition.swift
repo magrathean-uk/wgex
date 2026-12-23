@@ -25,18 +25,29 @@
             removeKeychainItems: @escaping () async throws -> Void,
             removePreferences: @escaping () -> Void,
             quit: @escaping () -> Void,
+            memory: MacUninstallMemory = MacUninstallMemory(),
+            removalWait: MacIdleWait = MacIdleWait(attempts: 20) { try await Task.sleep(for: .milliseconds(250)) },
         ) -> MacUninstallSteps {
             MacUninstallSteps(
                 uninstallDaemon: { purge in
                     guard permitted else { throw ServiceError.hostGuard }
+                    // Asked first: without a service there is nothing to authorise, and the right itself is the daemon's.
+                    do { _ = try await client.connect() } catch DaemonError.disconnected where daemonService.currentStatus != .enabled {
+                        throw MacUninstallProblem.serviceAbsent
+                    }
                     // The grant stays alive until the daemon has verified the external form and replied.
                     let grant = try await authorize()
                     try await MacDaemonBridge.mapDaemonError(preservingCopy: true) {
-                        try await client.uninstall(purgeState: purge, authorization: grant.externalForm)
+                        do { try await client.uninstall(purgeState: purge, authorization: grant.externalForm) }
+                        catch DaemonError.disconnected { throw MacUninstallProblem.resultUnknown }
                     }
                     withExtendedLifetime(grant) {}
                 },
-                unregisterDaemon: { try await daemonService.unregisterIfRegistered() },
+                unregisterDaemon: {
+                    try await daemonService.unregisterIfRegistered()
+                    // macOS's record can differ from what runs, for example after the app was moved or replaced.
+                    guard await serviceIsGone(client, daemonService, wait: removalWait) else { throw MacUninstallProblem.serviceRemains }
+                },
                 unregisterLoginItem: { try await loginItem.unregisterIfRegistered() },
                 removeAppData: {
                     // No preference write may land after the container is gone: refuse new ones, wait out the active one.
@@ -52,6 +63,47 @@
                     )
                 },
                 quit: quit,
+                memory: memory,
+                allowPreferenceWrites: { persistence.resumeWrites() },
+            )
+        }
+
+        /// Waits, bounded, until macOS lists no service and nothing answers any more. The client stays disconnected then.
+        private static func serviceIsGone(_ client: DaemonClient, _ service: ServiceController, wait: MacIdleWait) async -> Bool {
+            for attempt in 0 ..< wait.attempts {
+                await client.disconnect()
+                let registered = service.currentStatus == .enabled || service.currentStatus == .requiresApproval
+                if !registered, await !answers(client) {
+                    await client.disconnect()
+                    return true
+                }
+                if attempt + 1 < wait.attempts {
+                    try? await wait.pause()
+                }
+            }
+            return false
+        }
+
+        /// Any reply counts, a refusal too: only a connection that nobody serves means that the service is gone.
+        private static func answers(_ client: DaemonClient) async -> Bool {
+            do {
+                _ = try await client.connect()
+                return true
+            } catch DaemonError.disconnected { return false } catch { return true }
+        }
+
+        /// The unfinished uninstall in the app's own defaults, which the uninstall's last step deletes with everything else.
+        internal static func defaultsMemory(_ defaults: UserDefaults = .standard) -> MacUninstallMemory {
+            let key = "unfinishedUninstall"
+            return MacUninstallMemory(
+                load: { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(MacUninstallRecord.self, from: $0) } },
+                save: { record in
+                    if let record, let data = try? JSONEncoder().encode(record) {
+                        defaults.set(data, forKey: key)
+                    } else {
+                        defaults.removeObject(forKey: key)
+                    }
+                },
             )
         }
 
@@ -63,18 +115,33 @@
         @discardableResult
         internal static func terminateAfterSheets(
             sheetsOpen: @escaping @MainActor () -> Bool = { NSApplication.shared.windows.contains { $0.attachedSheet != nil } },
-            endSheets: @escaping @MainActor () -> Void = {
-                for window in NSApplication.shared.windows {
-                    if let sheet = window.attachedSheet {
-                        window.endSheet(sheet)
-                    }
-                }
-            },
+            endSheets: @escaping @MainActor () -> Void = endAttachedSheets,
             schedule: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = onMainRunLoop,
             terminate: @escaping @MainActor () -> Void = { NSApplication.shared.terminate(nil) },
+            attempts: Int = 40,
         ) -> Task<Void, Never> {
             Task { @MainActor in
-                await quitAfterSheets(sheetsOpen: sheetsOpen, endSheets: endSheets, terminate: { schedule(terminate) })
+                await quitAfterSheets(
+                    sheetsOpen: sheetsOpen, endSheets: endSheets, terminate: { schedule(terminate) }, attempts: attempts,
+                )
+            }
+        }
+
+        /// Quit from the app menu or the menu bar item. A sheet such as setup would keep AppKit from terminating and does not close
+        /// by itself, so it is ended first. While a save is writing nothing is ended: its sheet closes when the save is done, and it
+        /// gets ten seconds for that.
+        internal static func quitFromMenu(saving: Bool) {
+            if !saving {
+                endAttachedSheets()
+            }
+            terminateAfterSheets(attempts: saving ? 200 : 40)
+        }
+
+        internal static func endAttachedSheets() {
+            for window in NSApplication.shared.windows {
+                if let sheet = window.attachedSheet {
+                    window.endSheet(sheet)
+                }
             }
         }
 
@@ -123,6 +190,23 @@
         internal static func removeDefaults() {
             guard let domain = Bundle.main.bundleIdentifier else { return }
             UserDefaults.standard.removePersistentDomain(forName: domain)
+        }
+    }
+
+    internal extension MacAppModel {
+        /// Quit WGEX, from the app menu and the menu bar item. An editor with unsaved changes asks first, in its own sheet, and
+        /// Discard Changes goes on quitting; false then, so the caller can bring the window forward. `end` gets whether a save is
+        /// writing.
+        @discardableResult
+        func quit(end: @escaping @MainActor (Bool) -> Void = { MacUninstallComposition.quitFromMenu(saving: $0) }) -> Bool {
+            let saving = editor?.isSaving == true || importSaving
+            if let editor, !saving, editor.isDirty || editor.hasUnsavedText {
+                editor.quitsAfterDiscard = true
+                editor.showsDiscardConfirmation = true
+                return false
+            }
+            shell.quit { end(saving) }
+            return true
         }
     }
 #endif

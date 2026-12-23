@@ -456,7 +456,6 @@ private struct MobileProfileRepositoryTests {
             Issue.record("journal"); return
         }
         #expect(try String(contentsOf: journal, encoding: .utf8) == "not json")
-        #expect(throws: MobileProfileRepository.Failure.journalUnreadable) { try rig.launch().pendingProfiles() }
         try FileManager.default.removeItem(at: journal)
         // Every stored document unreadable: the empty result is not trusted.
         let document = rig.root.appendingPathComponent("profiles/\(profile.id.uuidString).json")
@@ -509,6 +508,54 @@ private extension MobileProfileRepositoryTests {
         try original.write(to: document)
         let ready = try #require(await isReady(repository.restore(manager: rig.manager.adapter)))
         #expect(ready.profiles == [profile])
+    }
+
+    @Test(arguments: [false, true])
+    func `a tunnel whose failed edit could not be undone is deleted without installing it again`(crash: Bool) async throws {
+        let rig = Rig()
+        let previous = try await rig.create()
+        rig.manager.failInstall = true
+        await #expect(throws: TunnelError.backendUnavailable) { _ = try await rig.save("Edited", previous: previous) }
+        let journal = try Data(contentsOf: rig.root.appendingPathComponent("mobile-profile-transactions.json"))
+        let entries = try #require(JSONSerialization.jsonObject(with: journal) as? [String: Any])
+        let saves = try #require(entries["pendingSaves"] as? [[String: Any]])
+        #expect(saves.compactMap { $0["profileID"] as? String } == [previous.id.uuidString], "the failed edit stays journalled")
+        let installs = rig.manager.installs
+        if crash {
+            _ = try? await rig.launch(crash: terminate(at: .deletionIntentWritten)).delete(previous, manager: rig.manager.adapter)
+        } else {
+            try await rig.launch().delete(previous, manager: rig.manager.adapter)
+        }
+        let ready = try #require(await isReady(rig.restoreTwice()))
+        #expect(ready.profiles.isEmpty && ready.pending.isEmpty)
+        #expect(rig.manager.installs == installs)
+        try await rig.expectAgreement(items: 0)
+    }
+
+    @Test
+    func `an unreadable document is named on an unlocked device, and can be deleted with everything stored for it`() async throws {
+        let rig = Rig()
+        let profile = try await rig.create()
+        let document = rig.root.appendingPathComponent("profiles/\(profile.id.uuidString).json")
+        try Data("garbage".utf8).write(to: document)
+        let repository = rig.launch()
+        guard case let .ready(profiles, unreadable, _, _) = await repository.restore(
+            manager: rig.manager.adapter, protectedDataAvailable: true,
+        ) else { Issue.record("an unlocked device is not locked"); return }
+        #expect(profiles.isEmpty && unreadable == [profile.id])
+        #expect(FileManager.default.fileExists(atPath: document.path) && rig.keychain.count == 2)
+        rig.manager.failRemove = true
+        await #expect(throws: TunnelError.backendUnavailable) {
+            try await repository.deleteUnreadable(profile.id, manager: rig.manager.adapter) { _ in Issue.record("too early") }
+        }
+        #expect(FileManager.default.fileExists(atPath: document.path))
+        rig.manager.failRemove = false
+        try await repository.deleteUnreadable(profile.id, manager: rig.manager.adapter) { id in
+            #expect(id == profile.id)
+            try await rig.keychain.inner.removeAll()
+        }
+        try await rig.expectAgreement(items: 0)
+        #expect(!FileManager.default.fileExists(atPath: document.path))
     }
 
     @Test

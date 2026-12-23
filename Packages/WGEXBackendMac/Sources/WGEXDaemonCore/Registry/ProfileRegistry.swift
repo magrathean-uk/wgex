@@ -64,13 +64,27 @@ public actor ProfileRegistry {
     }
 
     /// Startup registers metadata before any global diagnostics can be collected.
-    /// Loading each available bundle also invokes the secret-store fingerprint observer.
+    /// Loading each available bundle also invokes the secret-store fingerprint observer. Every profile is tried; what could
+    /// not be read is reported at the end, because the redactor is then incomplete.
     public func registerInstalledProfiles() async throws {
+        var failure: any Error?
         for record in try repository.all() {
             observeProfile(record.registration.profile)
             do { _ = try await bundles.loadBundle(profileID: record.registration.profile.id) }
             catch SecretStoreError.notFound { /* A profile may not have supplied secrets yet. */ }
+            catch { failure = failure ?? error }
         }
+        if try repository.damagedRegistrations().contains(where: { !$0.hasRepairCopy }) {
+            failure = failure ?? DaemonFailure.stateInvalidDocument
+        }
+        if let failure {
+            throw failure
+        }
+    }
+
+    /// The registrations whose record cannot be read, for their owners' tunnel logs.
+    public func damagedRegistrations() throws -> [DamagedRegistration] {
+        try repository.damagedRegistrations()
     }
 
     /// Allocates the next revision atomically in this actor. Identical content is an idempotent retry,
@@ -146,7 +160,7 @@ public actor ProfileRegistry {
     }
 
     public func profile(_ id: UUID, connectionUID: UInt32) async throws -> DaemonProfile {
-        guard let record = try repository.load(id) else { throw DaemonFailure.registryNotFound }
+        guard let record = try recordForRepair(id) else { throw DaemonFailure.registryNotFound }
         guard record.ownerUID == connectionUID else { throw DaemonFailure.registryNotOwner }
         try Self.validate(record.registration)
         observeProfile(record.registration.profile)
@@ -166,7 +180,7 @@ public actor ProfileRegistry {
     }
 
     internal func registrationForStartUnlocked(_ id: UUID, connectionUID: UInt32) throws -> RegisteredProfile {
-        guard let record = try repository.load(id) else { throw DaemonFailure.registryNotFound }
+        guard let record = try recordForRepair(id) else { throw DaemonFailure.registryNotFound }
         guard connectionUID == 0 || record.ownerUID == connectionUID else { throw DaemonFailure.registryNotOwner }
         try Self.validate(record.registration)
         observeProfile(record.registration.profile)
@@ -190,6 +204,9 @@ public actor ProfileRegistry {
         if !ownersComplete {
             let records = try repository.all()
             ownerCache = Dictionary(uniqueKeysWithValues: records.map { ($0.registration.profile.id, $0.ownerUID) })
+            for damaged in try repository.damagedRegistrations() where ownerCache[damaged.profileID] == nil {
+                ownerCache[damaged.profileID] = damaged.ownerUID
+            }
             ownersComplete = true
         }
         return Set(ownerCache.compactMap { $0.value == uid ? $0.key : nil })
@@ -246,7 +263,7 @@ public actor ProfileRegistry {
     }
 
     private func observeProfile(_ profile: TunnelProfile) {
-        dnsConfigured[profile.id] = !profile.interface.dns.isEmpty
+        dnsConfigured[profile.id] = profile.installsTunnelDNS
         profileRegistered(profile)
     }
 
@@ -268,12 +285,17 @@ public actor ProfileRegistry {
         let others = try repository.otherRecords(excluding: id)
         guard !others.contains(where: {
             $0.registration.profile.id != id && ($0.startBeforeLoginOverride == true)
-        }) else { throw DaemonFailure.registryMultipleBootProfiles }
+        }), try !repository.damagedRegistrations().contains(where: { $0.profileID != id && $0.startsBeforeLogin })
+        else { throw DaemonFailure.registryMultipleBootProfiles }
     }
 
+    /// The tunnel to start before login. A damaged record of another tunnel is left out; one of the tunnel that starts before
+    /// login answers from its repair copy, and without one it is reported, never taken as no choice.
     public func bootIntent() throws -> TunnelIntent? {
         let profiles = try repository.all().filter { $0.startBeforeLoginOverride == true }
         guard profiles.count <= 1 else { throw DaemonFailure.registryMultipleBootProfiles }
+        guard try !repository.damagedRegistrations().contains(where: { $0.startsBeforeLogin && !$0.hasRepairCopy })
+        else { throw DaemonFailure.stateInvalidDocument }
         guard let record = profiles.first else { return nil }
         try Self.validate(record.registration)
         return TunnelIntent(profileID: record.registration.profile.id, ownerUID: record.ownerUID)
@@ -304,6 +326,11 @@ public actor ProfileRegistry {
 
 /// Removal and two-phase purge.
 public extension ProfileRegistry {
+    /// The endpoint hosts of every registered tunnel, whoever owns it: what the journal may still remember addresses for.
+    internal func endpointHosts() throws -> Set<String> {
+        try Set(repository.all().flatMap { $0.registration.profile.peers.compactMap { $0.endpoint?.host } })
+    }
+
     func removeProfile(_ id: UUID, purgeSecrets: Bool, connectionUID: UInt32) async throws {
         if let tombstone = try removeUnlocked(id, purgeSecrets: purgeSecrets, connectionUID: connectionUID) {
             try await deletePurged(tombstone)
@@ -460,7 +487,7 @@ public extension ProfileRegistry {
     /// Whether `expected` is still the profile's registration: the same revision and interface key. Read in one actor turn,
     /// so it never observes an install half done.
     func isCurrentRegistration(_ expected: DaemonProfile) async -> Bool {
-        guard let current = try? repository.load(expected.profile.id) else { return false }
+        guard let current = try? recordForRepair(expected.profile.id) else { return false }
         return current.registration.revision == expected.revision
             && current.registration.profile.interface.publicKey == expected.profile.interface.publicKey
     }
@@ -502,7 +529,9 @@ public extension ProfileRegistry {
     }
 
     internal func selectionUnlocked() throws -> ArmedSelection {
-        let armed = try onDemandRecordUnlocked().armed.flatMap { try repository.load($0) }
+        // A damaged registration of the armed profile answers from its repair copy. Without one it cannot be evaluated, and
+        // must not stop the other tunnels: its owner's log names it, and the record keeps it armed for its repair.
+        let armed = try onDemandRecordUnlocked().armed.flatMap { try? repository.recordForRepair($0) }
         return ArmedSelection(record: armed.flatMap { Self.armable($0.registration.profile) ? $0 : nil }, version: commitVersion)
     }
 

@@ -69,6 +69,8 @@ internal struct IOSAppComposition {
     internal let savedConfiguration: SavedConfigurationAccess
     /// Deletes every WGEX Keychain item, for the first launch after an install; nil without a real Keychain.
     internal let wipeKeychain: (@Sendable () async throws -> Void)?
+    /// Deletes every Keychain item stored for one tunnel, for a document that cannot be read; nil without a real Keychain.
+    internal let purgeKeychain: (@Sendable (UUID) async throws -> Void)?
     internal let logFile: SharedLogFile
     #if DEBUG || WGEX_LAB_BUILD
         internal let scenario: FakeScenario?
@@ -103,13 +105,14 @@ internal struct IOSAppComposition {
         #if DEBUG || WGEX_LAB_BUILD
             appearanceOverride = Self.appearance(arguments: arguments, enabled: fake)
             if fake {
-                backend = FakeTunnelBackend(capabilities: [.allowLAN])
+                backend = Self.fakeBackend(arguments: arguments)
                 let memory = InMemorySecretStore()
                 secrets = memory
                 secretComposition = ProfileComposition(strategy: .identities(memory))
                 persistentKeychain = nil
                 savedConfiguration = .none
                 wipeKeychain = nil
+                purgeKeychain = nil
                 scenario = FakeScenario.parse(arguments: arguments)
                 return
             }
@@ -119,6 +122,7 @@ internal struct IOSAppComposition {
         #endif
         let keychain = KeychainSecretStore()
         wipeKeychain = { try await keychain.deleteAll() }
+        purgeKeychain = { try await keychain.deleteAll(of: $0) }
         let bridge = ProfileComposition(strategy: .persistentReferences(keychain))
         secrets = keychain
         secretComposition = bridge
@@ -127,11 +131,8 @@ internal struct IOSAppComposition {
             backend = nil
             savedConfiguration = .none
         } else {
-            let client = NEManagerClient(
-                system: NetworkExtensionManagerSystem(),
-                platform: .iOS,
-                purgeSecrets: Self.purge(container: resolvedContainer, bridge: bridge),
-            )
+            let purge = Self.purge(container: resolvedContainer, bridge: bridge)
+            let client = NEManagerClient(system: NetworkExtensionManagerSystem(), platform: .iOS, purgeSecrets: purge)
             savedConfiguration = .over(client)
             backend = client
         }
@@ -141,9 +142,11 @@ internal struct IOSAppComposition {
     internal init(
         container: URL, keychain: any PersistentReferenceSecretStore, backend: any TunnelBackend?, simulator: Bool = false,
         savedConfiguration: SavedConfigurationAccess = .none, wipeKeychain: (@Sendable () async throws -> Void)? = nil,
+        purgeKeychain: (@Sendable (UUID) async throws -> Void)? = nil,
     ) {
         storageUnavailable = false
         self.wipeKeychain = wipeKeychain
+        self.purgeKeychain = purgeKeychain
         self.savedConfiguration = savedConfiguration
         usesFakeBackend = false
         vpnUnavailableOnSimulator = simulator
@@ -206,6 +209,18 @@ internal struct IOSAppComposition {
     }
 
     #if DEBUG || WGEX_LAB_BUILD
+        /// `-WGEXFakeHandshake` gives the fake a server that answers: its status names a handshake newer than any connection of the
+        /// run, so a UI test sees what the app does after a first successful connection.
+        private static func fakeBackend(arguments: [String]) -> FakeTunnelBackend {
+            let fake = FakeTunnelBackend(capabilities: [.allowLAN])
+            if arguments.contains("-WGEXFakeHandshake") {
+                var status = TunnelStatus.idle
+                status.health.lastHandshake = Date(timeIntervalSinceNow: 3600)
+                fake.publish(status)
+            }
+            return fake
+        }
+
         private static func appearance(arguments: [String], enabled: Bool) -> ColorScheme? {
             guard enabled, let index = arguments.firstIndex(of: "-WGEXAppearance"),
                   arguments.indices.contains(index + 1) else { return nil }

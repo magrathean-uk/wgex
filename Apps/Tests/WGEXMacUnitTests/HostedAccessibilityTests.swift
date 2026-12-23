@@ -8,7 +8,7 @@
     import WGEXTesting
     import WGEXUI
 
-    /// The runner launches only in the lab; these views always use fake dependencies.
+    /// For a lab guest only, and no recipe runs it yet; these views always use fake dependencies.
     @Suite(.enabled(if: HostedTestGate.enabled))
     @MainActor
     private struct HostedAccessibilityTests {
@@ -48,16 +48,9 @@
                 let window = hostWindow(MacSettingsView(model: model))
                 await Task.yield()
                 window.contentView?.layoutSubtreeIfNeeded()
-                readLabels(window)
+                // `collect` also expects a label on every control of the page that has an identifier.
+                #expect(collect(window).contains("wgex.settings.surface"), "\(tab.title) shows no page")
                 window.close()
-            }
-        }
-
-        private func readLabels(_ object: Any) {
-            guard let element = object as? any NSAccessibilityProtocol else { return }
-            _ = element.accessibilityLabel()
-            for child in element.accessibilityChildren() ?? [] {
-                readLabels(child)
             }
         }
 

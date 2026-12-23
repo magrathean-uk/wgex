@@ -49,6 +49,14 @@ private struct WgQuickLimitsTests {
         try check(&bytes, rejected: count > 64)
     }
 
+    @Test(arguments: [256, 257])
+    func `interface address cap counts every Address line`(count: Int) throws {
+        // The fixture has one address of its own.
+        let list = Array(repeating: "10.77.0.3/32", count: count - 1).joined(separator: ",")
+        var bytes = try Array(CodecFixtures.minimal(interface: "Address=\(list)").utf8)
+        try check(&bytes, rejected: count > 256)
+    }
+
     @Test(arguments: [1, 128, 129])
     func `profile name cap is applied by named overload`(count: Int) throws {
         var bytes = try Array(CodecFixtures.minimal().utf8)
@@ -84,6 +92,29 @@ private struct WgQuickLimitsTests {
         }
         var bytes = try Array(CodecFixtures.minimal().utf8)
         #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(&bytes, name: "XX", limits: limits) }
+    }
+
+    /// An empty item, as a trailing comma leaves one, adds nothing and so counts for nothing.
+    @Test(arguments: [("10.77.0.0/24,", 1), (" , 10.77.0.0/24, ,", 1), ("10.77.0.0/24, 10.78.0.0/24,", 2)])
+    func `empty items do not count towards a limit`(_ list: String, _ items: Int) throws {
+        for (maximum, accepted) in [(items, true), (items - 1, false)] where maximum > 0 {
+            let limits = try ParseLimits(
+                maximumBytes: 1024, maximumLines: 64, maximumPeers: 1, maximumAllowedIPs: maximum, maximumDNS: 1,
+                maximumNameCharacters: 32, maximumAddresses: maximum,
+            )
+            for text in try [
+                CodecFixtures.minimal().replacingOccurrences(of: "AllowedIPs = 10.77.0.0/24", with: "AllowedIPs = \(list)"),
+                CodecFixtures.minimal().replacingOccurrences(of: "Address = 10.77.0.2/32", with: "Address = \(list)"),
+            ] {
+                var bytes = Array(text.utf8)
+                do {
+                    let profile = try parseWgQuick(&bytes, limits: limits).profile
+                    #expect(accepted && max(profile.interface.addresses.count, profile.peers[0].allowedIPs.count) == items)
+                } catch let ConfigParseError.diagnostics(diagnostics) {
+                    #expect(!accepted && diagnostics.first?.code == .limitExceeded)
+                }
+            }
+        }
     }
 
     @Test

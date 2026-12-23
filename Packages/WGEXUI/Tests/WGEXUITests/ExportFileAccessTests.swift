@@ -5,6 +5,7 @@
     import Foundation
     import Testing
     import WGEXCore
+    import WGEXProfileStore
     import WGEXUI
 
     /// A key file is created inside a folder the person chose, and a folder can carry an inheritable access-control entry (a
@@ -54,7 +55,7 @@
             let model = try await ExportModel(profile: profile, secrets: rig.app.storedSecrets(profile))
             model.request(.file); model.confirm()
             let conf = try model.writeConfirmedFile(to: folder.appendingPathComponent("Home.conf"))
-            let archive = try await MacTunnelArchive.write(names: ["Home"], to: folder.appendingPathComponent("all.zip")) { _ in
+            let archive = try await TunnelArchive.write(names: ["Home"], to: folder.appendingPathComponent("all.zip")) { _ in
                 let again = try await ExportModel(profile: profile, secrets: rig.app.storedSecrets(profile))
                 again.request(.file); again.confirm()
                 return try again.confirmedFileText()

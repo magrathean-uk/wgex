@@ -48,13 +48,17 @@ private struct IOSEditDeleteImportTests {
     func `a draft the save would refuse is not valid, so Save stays disabled for it`() {
         var draft = IOSProtectionDraft(profile: profile("A"))
         #expect(draft.isValid)
-        // Split DNS with an empty field, and with a domain that is not one.
+        #expect(draft.splitProblem == nil)
+        // Split DNS with an empty field, and with a domain that is not one: the page says which.
         draft.dnsPolicy = .split([])
         #expect(!draft.isValid)
-        draft.splitText = "not a domain"
+        #expect(draft.splitProblem == PlatformStrings.splitDomainsNeeded)
+        draft.splitText = "corp.example, not a domain"
         #expect(!draft.isValid)
+        #expect(draft.splitProblem == PlatformStrings.splitDomainInvalid("not a domain"))
         draft.splitText = "corp.example"
         #expect(draft.isValid)
+        #expect(draft.splitProblem == nil)
     }
 
     @Test
@@ -83,6 +87,24 @@ private struct IOSEditDeleteImportTests {
         #expect(request.title.contains("Home"))
         #expect(request.message.contains("Office") && request.message.contains("Home"))
         #expect(request.confirmTitle.contains("Home"))
+        #expect(request.message.hasSuffix("“Home” saved and started."))
+        // A tunnel that is in the list already is not saved again.
+        let listed = IOSSwitchRequest(runningName: "Office", incomingName: "Home", savesIncoming: false)
+        #expect(listed.message.hasSuffix("“Office” will be turned off and “Home” started."))
+    }
+
+    @Test
+    func `a message about one tunnel shows on its own page and is named in the list`() {
+        let home = UUID(), office = UUID()
+        let message = "The tunnel could not start. Try again."
+        #expect(IOSOperationMessage.shown(message, about: home, on: home) == message)
+        #expect(IOSOperationMessage.shown(message, about: home, on: office) == nil)
+        #expect(IOSOperationMessage.shown(message, about: home, on: nil) == nil)
+        #expect(IOSOperationMessage.shown(message, about: nil, on: office) == message)
+        #expect(IOSOperationMessage.listed(message, name: "Home") == "“Home”: \(message)")
+        #expect(IOSOperationMessage.listed(message, name: nil) == message)
+        #expect(IOSOperationMessage.listed(nil, name: "Home") == nil)
+        #expect(IOSOperationMessage.listed(IOSEditFeedback.restartFailed("Home"), name: "Home") == IOSEditFeedback.restartFailed("Home"))
     }
 
     @Test
@@ -117,10 +139,71 @@ private struct IOSEditDeleteImportTests {
         #expect(connection.contains("“Office” was turned off"))
         var active = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
         active.observe(.active(generation))
+        // On says only that the settings are applied; a handshake says that the server answered.
+        #expect(active.start == .connecting && active.awaitsReply)
+        active.answered()
         #expect(active.startLine == "“Home” is active.")
+        // A failure that names its cause says it, before what is connected now.
+        var failed = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        failed.observe(.failed(.timedOut, blockedByPolicy: false, needsSecrets: false))
+        #expect(failed.startLine.contains("The network did not answer in time."))
+        #expect(failed.startLine.hasSuffix("Nothing is connected."))
         // A settled outcome is not rewritten by later status.
         active.observe(.idle)
         #expect(active.start == .started)
+    }
+
+    @Test
+    func `the tunnel that ran before going down is no failure of the new one`() {
+        let before = Generation(rawValue: 1), after = Generation(rawValue: 2)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting, previousName: "Home")
+        outcome.observe(.stopping(before, reason: .userRequested))
+        outcome.observe(.idle)
+        #expect(outcome.start == .connecting && !outcome.sawProgress)
+        outcome.observe(.preparing(after))
+        outcome.observe(.active(after))
+        #expect(outcome.awaitsReply)
+        outcome.observe(.stopping(after, reason: .userRequested))
+        outcome.observe(.idle)
+        guard case .failed = outcome.start else { Issue.record("its own end counts"); return }
+    }
+
+    @Test
+    func `a tunnel that is on without a handshake is never reported as active`() {
+        let generation = Generation(rawValue: 1)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        // Nothing is said about the server before the tunnel is on.
+        outcome.unanswered(quiet: false)
+        #expect(outcome.start == .connecting && !outcome.awaitsReply)
+        outcome.observe(.active(generation))
+        outcome.unanswered(quiet: false)
+        #expect(outcome.startLine.contains("has not answered") && !outcome.startLine.contains("active"))
+        // A late handshake still counts.
+        #expect(outcome.awaitsReply)
+        outcome.answered()
+        #expect(outcome.start == .started)
+
+        var ended = IOSImportOutcome(profileID: UUID(), name: "Home", start: .connecting)
+        ended.observe(.active(generation))
+        ended.unanswered(quiet: true)
+        #expect(ended.startLine.contains("no reply yet") && !ended.startLine.contains("active"))
+        ended.observe(.idle)
+        guard case .failed = ended.start else { Issue.record("expected a failed start"); return }
+    }
+
+    @Test
+    func `only a split tunnel without a keepalive is expected to stay quiet`() throws {
+        func tunnel(_ routes: [String], keepalive: UInt16? = nil) throws -> TunnelProfile {
+            var tunnel = profile("Home")
+            tunnel.peers = try [PeerConfiguration(
+                publicKey: tunnel.interface.publicKey, allowedIPs: routes.map { try IPAddressRange($0) }, persistentKeepalive: keepalive,
+            )]
+            return tunnel
+        }
+        #expect(try IOSImportOutcome.staysQuiet(tunnel(["10.0.0.0/24"])))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["10.0.0.0/24"], keepalive: 25)))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["0.0.0.0/0"])))
+        #expect(try !IOSImportOutcome.staysQuiet(tunnel(["0.0.0.0/1", "128.0.0.0/1"])))
     }
 
     @Test
@@ -184,10 +267,9 @@ private struct IOSEditDeleteImportTests {
 private struct IOSProtectionDecisionTests {
     @Test
     func `only a dirty protection page asks before it is left`() {
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: true) == .askToDiscard)
-        #expect(IOSProtectionDecisions.navigation(dirty: false, onProtection: true, leavesProtection: true) == .select)
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: false) == .select)
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: false, leavesProtection: true) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, leavesPage: true) == .askToDiscard)
+        #expect(IOSProtectionDecisions.navigation(dirty: false, leavesPage: true) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, leavesPage: false) == .select)
     }
 
     @Test

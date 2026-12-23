@@ -23,23 +23,16 @@ internal extension AppModel {
 
     func deleteProfiles(at offsets: IndexSet) async {
         let deleting = offsets.compactMap { profiles.indices.contains($0) ? profiles[$0] : nil }
-        guard !isBusy else {
-            operationMessage = IOSDeletionRequest.failureMessage(names: deleting.map(\.name), reason: IOSEditFeedback.busy)
-            return
-        }
+        guard !isBusy else { return reportNotDeleted(deleting, reason: IOSEditFeedback.busy) }
         guard profilesUnavailable == nil else {
-            operationMessage = IOSDeletionRequest.failureMessage(
-                names: deleting.map(\.name),
-                reason: Self.deletionReason(StorageUnavailable.profiles),
-            )
-            return
+            return reportNotDeleted(deleting, reason: Self.deletionReason(StorageUnavailable.profiles))
         }
         isBusy = true
         defer { isBusy = false }
         var failure: any Error?
         do {
             for profile in deleting {
-                try await stopForDeletion(profile)
+                try await stopForDeletion(profile.id)
                 try await removeStored(profile)
                 forgetDeleted(profile)
             }
@@ -48,24 +41,63 @@ internal extension AppModel {
         if !profiles.contains(where: { $0.id == selectedProfileID }) {
             selectedProfileID = profiles.first?.id
         }
+        // With no tunnel left the shared value is what the next one starts with, and that is never a deleted tunnel's policy.
+        if profiles.isEmpty {
+            protection = Self.defaultProtection
+        }
         await savePreferences()
         if let failure {
-            let remaining = deleting.filter { gone in profiles.contains { $0.id == gone.id } }.map(\.name)
-            operationMessage = IOSDeletionRequest.failureMessage(names: remaining, reason: Self.deletionReason(failure))
+            let remaining = deleting.filter { gone in profiles.contains { $0.id == gone.id } }
+            reportNotDeleted(remaining, reason: Self.deletionReason(failure))
         }
+    }
+
+    private func reportNotDeleted(_ remaining: [TunnelProfile], reason: String) {
+        report(
+            IOSDeletionRequest.failureMessage(names: remaining.map(\.name), reason: reason),
+            about: remaining.count == 1 ? remaining.first?.id : nil,
+        )
     }
 
     /// One VPN at a time on iOS: a tunnel known to run elsewhere means this one is down. Otherwise the app cannot rule out
     /// that this profile runs (unknown, idle or failed status), so it is stopped first.
-    private func stopForDeletion(_ profile: TunnelProfile) async throws {
-        guard activeProfileID == nil || activeProfileID == profile.id else { return }
-        if activeProfileID == profile.id {
+    private func stopForDeletion(_ id: UUID) async throws {
+        guard activeProfileID == nil || activeProfileID == id else { return }
+        if activeProfileID == id {
             manualStopRequested = true
         }
         // Tolerated like remove: with the iOS VPN configuration gone there is nothing to stop, and the profile must still be
         // deletable. Any other failure still blocks, as the tunnel may be running.
-        do { try await backend?.stop(profile.id) }
+        do { try await backend?.stop(id) }
         catch TunnelError.profileNotFound { /* No manager: nothing is running. */ }
+    }
+
+    /// Deletes a stored tunnel this version cannot read, with its VPN configuration and every key stored for it. Refused while the
+    /// device is locked: a document that only waits for the unlock is not unreadable.
+    func deleteUnreadable(_ id: UUID) async {
+        guard let tunnel = unreadableTunnels.first(where: { $0.id == id }), let profileRepository else { return }
+        guard !isBusy else {
+            report(IOSDeletionRequest.failureMessage(names: [tunnel.title], reason: IOSEditFeedback.busy), about: id)
+            return
+        }
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard launchMarker.protectedDataAvailable() else { throw StorageUnavailable.profiles }
+            try await stopForDeletion(id)
+            try await profileRepository.deleteUnreadable(id, manager: profileManager) { id in try await self.purgeKeychain?(id) }
+            unreadableTunnels.removeAll { $0.id == id }
+            if profiles.isEmpty, unreadableTunnels.isEmpty {
+                protection = Self.defaultProtection
+            }
+            pendingOnDemandActivation.remove(id)
+            if requestedProfileID == id {
+                requestedProfileID = nil
+            }
+            operationMessage = nil
+        } catch {
+            report(IOSDeletionRequest.failureMessage(names: [tunnel.title], reason: Self.deletionReason(error)), about: id)
+        }
     }
 
     private func removeStored(_ profile: TunnelProfile) async throws {
@@ -92,6 +124,9 @@ internal extension AppModel {
         }
         applied.forget(profile.id)
         keysMissing.remove(profile.id)
+        if operationMessageProfileID == profile.id {
+            operationMessage = nil
+        }
         if applyingProfileID == profile.id {
             endApply(message: IOSEditFeedback.interrupted(profile.name))
         }
@@ -101,7 +136,7 @@ internal extension AppModel {
     static func deletionReason(_ error: any Error) -> String {
         switch error {
         case StorageUnavailable.profiles:
-            "Profiles are locked or unavailable. Unlock the device and try again."
+            "Your tunnels are locked or unavailable. Unlock the device and try again."
         case is TunnelError:
             "The tunnel could not be stopped or removed from the device's VPN settings, so it may still be running."
         default:

@@ -8,6 +8,12 @@
   ],
   "defaultOptions": {
     "codeCoverage": false,
+    "environmentVariableEntries": [
+      {
+        "key": "WGEX_HOSTED_TESTS",
+        "value": "1"
+      }
+    ],
     "testTimeoutsEnabled": true
   },
   "testTargets": [

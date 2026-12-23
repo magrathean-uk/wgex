@@ -16,7 +16,7 @@ public enum ZipArchiveReader {
     public enum Failure: Error, Sendable { case invalid, unsupported, tooLarge }
 
     /// Reads `.conf` entries with CRC verification and the parser's per-entry byte cap.
-    /// Only configuration names must be valid UTF-8. Other entries are skipped without
+    /// A name is a label: one that is not UTF-8 is read as code page 437 (`label`). Other entries are skipped without
     /// decoding their payloads, but their advertised expanded bytes and entry count still count towards the archive caps.
     /// Stored and raw-deflate data are supported; encryption, ZIP64 and multi-disk ZIPs are rejected.
     public static func archive(_ data: Data) throws -> [(String, [UInt8])] {
@@ -67,19 +67,27 @@ public enum ZipArchiveReader {
         _ entry: Entry, in reader: Reader, accounting: Accounting?, visit: (String, inout [UInt8]) throws -> Void,
     ) throws -> (visited: Int, skipped: [String]) {
         guard let name = entry.name ?? entry.appleDoubleName else { return (0, []) }
+        let isNamedLikeMetadata = entry.name == nil
+        if isNamedLikeMetadata, entry.size > maximumEntryBytes {
+            // Too large for a configuration, so its first bytes decide and the rest is never expanded.
+            if prefix(reader.bytes[entry.payload], count: appleDoubleMagic.count, method: entry.method) == appleDoubleMagic {
+                return (0, [])
+            }
+            guard !Reader.isConfName(Data(name.utf8)) else { throw Failure.tooLarge }
+            return (0, [displayText(name)])
+        }
         var bytes = try decode(reader.bytes[entry.payload], size: entry.size, method: entry.method)
         guard checksum(bytes) == entry.crc else { throw Failure.invalid }
-        if entry.name != nil {
-            try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
-            return (1, [])
+        if isNamedLikeMetadata {
+            let isMetadata = bytes.starts(with: appleDoubleMagic)
+            if isMetadata || !Reader.isConfName(Data(name.utf8)) {
+                accounting?.acquire(bytes.count)
+                _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
+                accounting?.release(&bytes)
+                return (0, isMetadata ? [] : [displayText(name)])
+            }
+            // Only named like metadata: a real configuration.
         }
-        if bytes.starts(with: appleDoubleMagic) {
-            _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) }
-            return (0, [])
-        }
-        guard Reader.isConfName(Data(name.utf8)) else { return (0, [displayText(name)]) }
-        // Only named like metadata: a real configuration.
-        guard bytes.count <= maximumEntryBytes else { throw Failure.tooLarge }
         try visitConfiguration(name, &bytes, accounting: accounting, visit: visit)
         return (1, [])
     }
@@ -220,8 +228,9 @@ public enum ZipArchiveReader {
             let next = try range(cursor + 46, nameLength + extraLength + Int(u16(cursor + 32)), end: centralEnd).upperBound
             let nameBytes = try bytes[range(cursor + 46, nameLength, end: centralEnd)]
             let kind = Self.kind(of: nameBytes)
-            let name = kind == .configuration ? try configurationName(nameBytes, size: size) : nil
-            let candidate = kind == .appleDoubleCandidate ? String(bytes: nameBytes, encoding: .utf8) ?? "" : nil
+            if kind == .configuration, size > maximumEntryBytes { throw Failure.tooLarge }
+            let name = kind == .configuration ? ZipArchiveReader.label(nameBytes) : nil
+            let candidate = kind == .appleDoubleCandidate ? ZipArchiveReader.label(nameBytes) : nil
             try extra(cursor + 46 + nameLength, length: extraLength)
             _ = try range(local, 30, end: payloadEnd)
             guard try u32(local) == 0x0403_4B50, try u16(local + 6) == flags, try u16(local + 8) == method else { throw Failure.invalid }
@@ -269,15 +278,36 @@ public enum ZipArchiveReader {
         static func isConfName(_ bytes: Data) -> Bool {
             bytes.suffix(5).map { (65 ... 90).contains($0) ? $0 + 32 : $0 }.elementsEqual(".conf".utf8)
         }
+    }
+}
 
-        private func configurationName(_ bytes: Data, size: Int) throws -> String? {
-            guard let name = String(bytes: bytes, encoding: .utf8) else { throw Failure.invalid }
-            guard size <= maximumEntryBytes else { throw Failure.tooLarge }
-            return name
+private extension ZipArchiveReader {
+    /// The first `count` bytes of a payload, expanding no more than that. Fewer when the payload is shorter or does not decode.
+    static func prefix(_ payload: Data, count: Int, method: UInt16) -> [UInt8] {
+        if method == 0 { return Array(payload.prefix(count)) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let written = bytes.withUnsafeMutableBufferPointer { target in
+            payload.withUnsafeBytes { (source: UnsafeRawBufferPointer) -> Int in
+                guard let output = target.baseAddress, let raw = source.baseAddress else { return 0 }
+                let input = raw.assumingMemoryBound(to: UInt8.self)
+                var stream = compression_stream(dst_ptr: output, dst_size: target.count, src_ptr: input, src_size: source.count, state: nil)
+                guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK
+                else { return 0 }
+                defer { compression_stream_destroy(&stream) }
+                stream.dst_ptr = output; stream.dst_size = target.count
+                stream.src_ptr = input; stream.src_size = source.count
+                while stream.dst_size > 0 {
+                    let beforeSource = stream.src_size, beforeTarget = stream.dst_size
+                    guard compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue)) == COMPRESSION_STATUS_OK,
+                          stream.src_size < beforeSource || stream.dst_size < beforeTarget else { break }
+                }
+                return target.count - stream.dst_size
+            }
         }
+        return Array(bytes.prefix(written))
     }
 
-    private static func decode(_ payload: Data, size: Int, method: UInt16) throws -> [UInt8] {
+    static func decode(_ payload: Data, size: Int, method: UInt16) throws -> [UInt8] {
         if method == 0 {
             guard payload.count == size else { throw Failure.invalid }
             return Array(payload)
@@ -312,6 +342,23 @@ public enum ZipArchiveReader {
 }
 
 public extension ZipArchiveReader {
+    /// The upper half of code page 437, in which a ZIP entry without the UTF-8 flag names its file, from 0x80.
+    private static let codePage437 = Array(
+        "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}"
+            .unicodeScalars,
+    )
+
+    /// An entry's name as text. Only a label, which the person can change in the review: a name in an old code page must not refuse
+    /// the archive, so one that is not UTF-8 is read as code page 437, where every byte has a character.
+    fileprivate static func label(_ name: Data) -> String {
+        if let text = String(bytes: name, encoding: .utf8) { return text }
+        var scalars = String.UnicodeScalarView()
+        for byte in name {
+            scalars.append(byte < 0x80 ? Unicode.Scalar(byte) : codePage437[Int(byte) - 0x80])
+        }
+        return String(scalars)
+    }
+
     /// The longest cleaned name, in characters. A longer one keeps its start and its leaf and elides the middle.
     static let maximumDisplayCharacters = 80
 

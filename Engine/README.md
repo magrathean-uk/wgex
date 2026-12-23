@@ -12,7 +12,7 @@ imports as the Clang module `CWGEXEngine`.
 
 | Path | Contents |
 |---|---|
-| `go/go.mod`, `go/go.sum` | Module, `go 1.27`, `toolchain go1.27.3`, wireguard-go pin |
+| `go/go.mod`, `go/go.sum` | Module, `go 1.27`, `toolchain go1.27.5`, wireguard-go pin |
 | `go/vendor/` | Every dependency, committed; builds never touch the network |
 | `go/bridge/` | `package main` (required by `-buildmode=c-archive`): one-line `//export wgex_*` wrappers |
 | `go/bridge/wgex.h`, `go/bridge/module.modulemap` | Hand-written header and module map (`CWGEXEngine`); the header cgo generates is discarded |
@@ -44,9 +44,10 @@ differ, and every packaged slice exports exactly those 18 symbols.
 | `wgex_update_endpoints` | Only `public_key`, `update_only=true` (directly after each key) and one literal `endpoint`; sessions are kept. |
 | `wgex_up`, `wgex_down` | `device.Up` / `device.Down`. |
 | `wgex_destroy` | Idempotent. Returns once no callback of the engine is in flight. Called from inside a callback (detected with a C thread-local depth counter set around every callback), it starts the teardown and returns `WGEX_OK` at once; no further callback starts after the current one returns. |
-| `wgex_bump_sockets` | Returns at once. A background attempt sets the new interface indexes and calls `BindUpdate` up to 10 times, 500 ms apart, then `SendKeepalivesToPeersWithCurrentKeypair`; the selected listen port is retained across failed opens; a new call or destroy cancels it. Outcome: engine event `socketsBumped`. |
+| `wgex_bump_sockets` | Returns at once. A background attempt sets the new interface indexes and calls `BindUpdate` up to 10 times, 500 ms apart, then `SendKeepalivesToPeersWithCurrentKeypair`; the selected listen port is retained across failed opens; a new call or destroy cancels it. A `wgex_force_handshake` that arrives before the sockets are open again runs right after they are. Outcome: engine event `socketsBumped`. |
 | `wgex_set_transport` | `{"kind":"udp"}` only: udp→udp rebinds the sockets on the same port with `BindUpdate` and keeps sessions. Other kinds `WGEX_EINVAL` until phase 6. |
 | `wgex_force_handshake` | Per peer (keys from `IpcGetOperation`, peers through `LookupPeer`): `ExpireCurrentKeypairs` then `SendHandshakeInitiation(false)`. Peers and roamed endpoints are kept. |
+| `wgex_force_handshake_peer` | The same for the one peer whose raw 32-byte public key is given, so that one silent server does not cost the others their sessions. An unknown key is ignored, as in `wgex_update_endpoints`; any other length returns `WGEX_EINVAL`. |
 | `wgex_find_utun_fd` | `GOOS=ios`: scans descriptors 0...1024 with `getpeername` and `CTLIOCGINFO` for `com.apple.net.utun_control`. Always -1 on macOS. |
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
@@ -113,7 +114,8 @@ Engine/scripts/smoke-macos.sh
    `$(dependency_cache)/go-<slice>`, `CC=$(xcrun -f clang)`, and
    `CGO_CFLAGS`/`CGO_LDFLAGS` of `-isysroot <sdk> -target <triple>`.
    Intermediate archives go to `$(build_root)/engine/out/<slice>`
-   (override with `WGEX_ENGINE_OUT`).
+   (or to `wgex-engine-out` in the folder `WGEX_ENGINE_OUT` names: an absolute
+   path outside the repository).
 4. Runs `verify-slices.sh` on the archives, assembles the XCFramework, sorts
    its `Info.plist` library list, and verifies the packaged slices again.
 5. Writes `Packages/WGEXEngine/Binary/provenance.json`: Go and Xcode
@@ -124,7 +126,7 @@ Engine/scripts/smoke-macos.sh
 `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig`,
 else `0.0.0` / `0`. The engine build-info field `script_sha` carries the
 source digest (`source_sha256` in provenance): engine sources, engine scripts,
-`vendor/modules.txt` and the resolved app version/build. The compiling toolchain is keyed
+every file under `vendor/` and the resolved app version/build. The compiling toolchain is keyed
 separately (`toolchain_sha256`: the found `go version` output and the Xcode version and build), for
 the production and the test-support archive alike; the `Toolchain.lock` minimums are in neither key.
 The separate provenance field `script_sha256` remains the pipeline checksum of
@@ -133,7 +135,7 @@ Build and test entry points reject stale or incomplete archives; run `just engin
 and `just engine-test` after changing digest inputs. An unborn checkout records
 `source_revision` as `unknown`; content verification still applies.
 
-The canonical `build_root()` resolver uses `<base>/<checkout-name>`, with base
+The canonical `build_root()` resolver uses `<base>/<checkout-name>-<12 hex digits of its path>`, with base
 `WGEX_BUILD_ROOT`, then `CLEAN_DEV_BUILDS`, then `${TMPDIR:-/tmp}/wgex-build`.
 `--clean` rebuilds using a fresh cache under this tree's build root and preserves
 shared dependency caches used by other worktrees.
@@ -217,6 +219,19 @@ Test exports (`wgex_test.h`):
 The test archive also needs `Security.framework` (`net/http` brings in
 `crypto/x509`); the production archives do not.
 
+## Moving the wireguard-go pin
+
+The builds use `-mod=vendor`, which checks `vendor/modules.txt` against `go.mod` but never the vendored files themselves.
+`just vendor-check` (`Tools/lint/check-go-vendor.sh`) downloads the modules that `go.mod` and `go.sum` name into a temporary
+folder and fails on any difference. It needs the network, so it is not part of `just check`; `just release mac green` runs it.
+
+1. Read the upstream diff between the old and the new commit.
+2. In `Engine/go`, change `go.mod`, run `go mod tidy` and `go mod vendor`, and commit nothing else under `vendor/`.
+3. `just vendor-check`, then the vulnerability check (`just lint` without `WGEX_OFFLINE`).
+4. The full regression set: `just engine`, `just engine-test`, `just test engine`, `just test go-race`, `just test WGEXEngine`.
+5. Update the commit in this file, regenerate the notices (`python3 -I Tools/lint/notices.py`, and copy the result to
+   `Apps/WGEXMac/Resources/THIRD_PARTY_NOTICES.md`) and add a line to the history in `Vendor/PATCHES.md`.
+
 ## Testing
 
 All tests are unprivileged: no utun, routes, pf or sudo; loopback sockets,
@@ -240,7 +255,7 @@ go vet ./... && staticcheck ./... && govulncheck ./...   # also with -tags wgext
 | RT-12 | `engine`: a bump stuck in its retry wait (bad interface index) is cancelled by destroy well inside 100 ms. |
 | RT-07 | `engine`: statistics of a live engine with private and preshared keys contain neither; `FuzzPublicStatsNoSecrets` fuzzes the `IpcGet` parser. |
 | RT-03 (Go) | `engine`: three rejected documents (bad allowed IP, port in use, keepalive out of range) restore the previous configuration and the pair keeps passing traffic. |
-| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to the loopback interface keeps traffic flowing. |
+| Sessions | Netstack loopback pairs: `update_endpoints` with an unchanged endpoint causes no handshake; `force_handshake` yields a new handshake, keeps the peer and its roamed endpoint; `force_handshake_peer` leaves the session of another peer alone; udp→udp `set_transport` keeps the port and the session; `bump_sockets` to the loopback interface keeps traffic flowing. |
 | Health | Tracker unit tests; live pairs emit `handshakeCompleted` and `rx`; a vanished peer yields `txWithoutRx` windows 1 and 2. |
 | Callbacks | Destroy drains in-flight callbacks; destroy from inside a Go or C callback does not deadlock. |
 | P1-19 | Packet-descriptor echo through a socketpair; two engines over packet descriptors carry IP packets; tun_kind 0 with non-zero MTU returns `WGEX_EINVAL`. |

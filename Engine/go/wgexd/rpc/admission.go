@@ -12,6 +12,7 @@ import (
 // Authorise uses only transport-derived identity and owner from trusted state.
 // Portable clients have no verified app identity; Wi-Fi reports are denied.
 // Unknown operations fail closed. Administrators do not bypass owner isolation.
+// Pass the principal the connection reports for this request, not an earlier one.
 func Authorise(p ports.Principal, op contract.Operation, owner contract.OwnerID) error {
 	if p.Owner == "" {
 		return ErrDenied
@@ -66,7 +67,8 @@ func (a *SecretAdmissions) Grant(p ports.Principal, q contract.Request, owner co
 }
 
 // GrantSecretRequest admits a response only for the authenticated eligible
-// console session and the owner obtained from trusted profile state. Grant
+// console session and the owner obtained from trusted profile state. Pass the
+// principal the connection reports now, not one read for an earlier request. Grant
 // before sending the request; clear it on send failure or connection close.
 func (a *SecretAdmissions) GrantSecretRequest(p ports.Principal, q contract.SecretRequest, owner contract.OwnerID) error {
 	if !p.ConsoleEligible || p.Owner == "" || owner == "" || p.Owner != owner || (q.RequestID == "" || len(q.RequestID) > MaxRequestIDLength) || q.ProfileID == "" || !q.Deadline.After(time.Now()) {

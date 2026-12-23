@@ -23,12 +23,12 @@ package extension TunnelController {
         // no resource and no bundle, and fails; its retry writes the mark again before it tears anything down. The engine
         // still goes down, so none is left live under the blocking text.
         let marked = markTeardownPending(profileID)
+        transition(.stopping(generation, reason: reason), protection: .unknown)
         // PreDown runs while the tunnel is still up, before any teardown step.
-        let downHooks = takeDownHooks(for: profileID)
-        await runDownHooks(.preDown, downHooks)
+        let hookBudget = makeHookBudget(); noteMissingHookSession(profileID)
+        await runDownHooks(.preDown, budget: hookBudget)
         var failed = !marked || failedBefore
         do { try withdrawCaptiveException() } catch { failed = true }
-        transition(.stopping(generation, reason: reason), protection: .unknown)
         var blockingLoaded = false
         failed = await stopStep(.stopBlocking, generation: generation) {
             try await self.acquireToken(generation)
@@ -43,33 +43,39 @@ package extension TunnelController {
         }
         let finished = await finishStop(
             profileID: profileID, explicit: explicit && marked, generation: generation, holdBlocking: failed || !blockingLoaded,
+            update: reason == .update,
         )
         failed = finished || failed
-        await runDownHooks(.postDown, downHooks)
+        // A stop that was replaced leaves PostDown to the operation that finishes the teardown.
         try check(generation)
+        await runDownHooks(.postDown, budget: hookBudget); try check(generation)
         maintenanceState.retryAt = nil
         if !failed {
             failed = try await clearFinishedTeardown(generation)
         }
-        if failed {
-            // M08-T19 R2 rule 2: the failed stop publishes failed with what the enforcer measured (blocked over the held
-            // blocking text, unprotected over a verified empty anchor, otherwise unknown) and arms the periodic retry,
-            // which runs the teardown again (`retryMaintenanceIfDue`), so it heals without a user action. The teardown mark
-            // stays, journalled since the stop began (M08-T19c).
-            snapshot.recoveryFailureReason = .reconciliationFailed
-            scheduleMaintenanceRetry()
-            let protection: ProtectionState = switch await ports.policy.verification() {
-            case .blocked: .blocked
-            case .unprotected: .unprotected
-            default: .unknown
-            }
-            try check(generation)
-            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: protection)
+        guard !failed else {
+            try await publishFailedStop(generation)
             throw DaemonFailure.controllerOperationFailed
         }
         maintenanceState.retryAttempt = 0
         needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure()
         transition(.idle, protection: failurePolicy == .disconnected ? .unprotected : .blocked)
+    }
+
+    /// M08-T19 R2 rule 2: the failed stop publishes failed with what the enforcer measured (blocked over the held blocking
+    /// text, unprotected over a verified empty anchor, otherwise unknown) and arms the periodic retry, which runs the
+    /// teardown again (`retryMaintenanceIfDue`), so it heals without a user action. The teardown mark stays, journalled since
+    /// the stop began (M08-T19c).
+    private func publishFailedStop(_ generation: Generation) async throws {
+        snapshot.recoveryFailureReason = .reconciliationFailed
+        scheduleMaintenanceRetry()
+        let protection: ProtectionState = switch await ports.policy.verification() {
+        case .blocked: .blocked
+        case .unprotected: .unprotected
+        default: .unknown
+        }
+        try check(generation)
+        transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: protection)
     }
 
     /// The finished stop's last steps; returns whether one failed. A lockdown stop kept the NAT record past its blocking
@@ -166,8 +172,18 @@ package extension TunnelController {
     /// The empty anchor is the final policy only when every earlier step succeeded (M08-T19 R1, R2): after a failed step
     /// (the blocking policy, DNS or route removal, the engine, a checkpoint) the final step reloads the stop's blocking
     /// policy and keeps the reference, so the failed stop publishes failed over the blocking text and the retry finishes.
-    private func finishStop(profileID: UUID, explicit: Bool, generation: Generation, holdBlocking: Bool) async -> Bool {
-        let final = holdBlocking && failurePolicy == .disconnected ? PacketFilterPolicy.disconnecting : failurePolicy
+    /// A finished stop for an update leaves what an orderly termination leaves (`terminationPolicy`): the service may stay
+    /// away until macOS allows the new one.
+    private func finishStop(
+        profileID: UUID, explicit: Bool, generation: Generation, holdBlocking: Bool, update: Bool,
+    ) async -> Bool {
+        let final: PacketFilterPolicy = if holdBlocking, failurePolicy == .disconnected {
+            .disconnecting
+        } else if update, !holdBlocking, failurePolicy == .error {
+            terminationPolicy
+        } else {
+            failurePolicy
+        }
         let finalFailed = await stopStep(.finalPolicy, generation: generation) {
             try await self.applyPolicy(final, generation: generation)
         }
@@ -187,8 +203,7 @@ package extension TunnelController {
                 try await self.deletePendingSecrets(profileID, generation: generation)
             }
         } || failed
-        rotation.candidates = [:]; rotation.hosts = [:]; rotation.indices = [:]; rotation.handshakePeers = []; rotation
-            .attemptStarted = nil; rotation.peerLossCheckAt = nil
+        rotation.clearEndpoints()
         return failed
     }
 }

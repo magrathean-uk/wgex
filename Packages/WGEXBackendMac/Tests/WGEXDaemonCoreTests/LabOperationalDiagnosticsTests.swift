@@ -5,6 +5,7 @@
     import Testing
     import WGEXCore
     @testable import WGEXDaemonCore
+    import WGEXDaemonDiagnostics
     import WGEXDaemonProtocol
 
     private struct LabOperationalDiagnosticsTests {

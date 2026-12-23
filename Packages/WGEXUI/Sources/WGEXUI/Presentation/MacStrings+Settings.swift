@@ -11,21 +11,17 @@ public nonisolated extension MacStrings {
     static let sidebarBlocked = "Blocked"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let general = "General"
-    /// Copy used in Mac Settings.
-    static let hideDockIcon = "Hide Dock icon"
     /// Copy used in Mac setup and Settings navigation and the Mac protection controls.
     static let protection = "Protection"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     static let diagnostics = "Diagnostics"
-    /// Copy used in Mac Settings.
-    static let standard = "Standard"
     /// Diagnostics export sheet and its buttons.
     static let exportDiagnostics = "Export Diagnostics"
     static let exportDiagnosticsEllipsis = "Export Diagnostics…"
     static let exportEllipsis = "Export…"
     static let includeLogs = "Include logs"
     static let theArchiveHoldsTheseRedactedItems = "The archive is built by the background service. Keys, preshared keys and configuration text are removed from everything in it."
-    static let diagnosticsContentRedactedLogs = "Tunnel and service log lines (only with Include logs)"
+    static let diagnosticsContentRedactedLogs = "Tunnel and service log lines, without the output of hook commands (only with Include logs)"
     static let diagnosticsContentFirewall = "Firewall rules the service holds"
     static let diagnosticsContentRoutes = "Routes and DNS settings"
     static let diagnosticsContentManifest = "A manifest of the files in the archive"
@@ -39,8 +35,6 @@ public nonisolated extension MacStrings {
         "WGEX Diagnostics \(stamp)Z.zip"
     }
 
-    /// Copy used in Mac setup and Settings navigation and Mac Settings.
-    static let service = "Service"
     /// Copy used in Mac setup and Settings navigation and Mac Settings.
     /// Copy used in Mac Settings.
     static let automatic = "Automatic"

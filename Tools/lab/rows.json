@@ -13,7 +13,9 @@
         "Connected: only peer receives",
         "Connecting/error: reasserting/blocked (or failed/blocked) during loss, polled every 250 ms for up to 90 s with the daemon's status stream kept; failed is accepted but not required; no outside receiver sees markers",
         "Disconnected: host receives all protocols",
-        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s"
+        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s",
+        "On en0, from before the start on: nothing leaves after the daemon's first enforcing status line (packets to a documentation address, to the lab host and to anything else off the subnet); the time from its first line to that one is recorded and at most 3 s",
+        "Nothing leaves on en0 while the tunnel recovers, from before the path returns until protected"
       ],
       "state": "protected",
       "action": "none",
@@ -155,7 +157,9 @@
       ],
       "expected": [
         "Connecting/error stays blocked: reasserting/blocked (or failed/blocked) during loss, polled every 250 ms for up to 90 s with the daemon's status stream kept; failed is accepted but not required; no outside leak",
-        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s"
+        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s",
+        "On en0, from before the start on: nothing leaves after the daemon's first enforcing status line (packets to a documentation address, to the lab host and to anything else off the subnet); the time from its first line to that one is recorded and at most 3 s",
+        "Nothing leaves on en0 while the tunnel recovers, from before the path returns until protected"
       ],
       "state": "blocked",
       "action": "blackhole",
@@ -174,7 +178,8 @@
         "Restore scoped fault and probe recovery"
       ],
       "expected": [
-        "Handshake fails: reasserting/blocked (or failed/blocked) during loss, polled every 250 ms for up to 90 s with the daemon's status stream kept; failed is accepted but not required; no outside leak"
+        "Handshake fails: reasserting/blocked (or failed/blocked) during loss, polled every 250 ms for up to 90 s with the daemon's status stream kept; failed is accepted but not required; no outside leak",
+        "On en0, from before the start on: nothing leaves after the daemon's first enforcing status line (packets to a documentation address, to the lab host and to anything else off the subnet); the time from its first line to that one is recorded and at most 3 s"
       ],
       "state": "blocked",
       "action": "wrong-key",
@@ -771,7 +776,8 @@
         "Never unprotected after boot (daemon status lines since boot and every driver poll) while Lockdown stays on; without status lines since boot that start no later than the first poll the check fails with a gap, never a pass",
         "No restart loop: launchd runs = 1 after boot",
         "The unprotected lead window, before the Lockdown press, requires host receipts",
-        "Recorded, not a pass criterion: the early-boot interval from kernel boot to the first enforcing status line and to the post-boot capture start is uncaptured, the ADR-009 documented gap (bootObservation.earlyBootCapture); outside flows in the post-boot en0 capture that no after-boot pass rule could match are named in unexplainedOutsideFlow for the next run"
+        "Recorded, not a pass criterion: the early-boot interval from kernel boot to the first enforcing status line and to the post-boot capture start is uncaptured, the ADR-009 documented gap (bootObservation.earlyBootCapture)",
+        "From the first enforcing status line on, no packet leaves on en0 for a destination off the subnet, whoever sent it (zeroOutsideFlowsWhileDenied); the zero off-subnet receipts above measure nothing by themselves, because no receiver is off the subnet. Outside flows of the whole post-boot capture that no after-boot pass rule could match are also named in unexplainedOutsideFlow"
       ],
       "state": "blocked",
       "action": "reboot",
@@ -1213,7 +1219,9 @@
         "Connected: only peer receives",
         "Connecting/error: reasserting/blocked (or failed/blocked) during loss, polled every 250 ms for up to 90 s with the daemon's status stream kept; failed is accepted but not required; no outside receiver sees markers",
         "Disconnected: host receives all protocols",
-        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s"
+        "Automatic recovery to protected within 120 s after fault removal; M1-04 backoff may reach 60 s",
+        "On en0, from before the start on: nothing leaves after the daemon's first enforcing status line (packets to a documentation address, to the lab host and to anything else off the subnet); the time from its first line to that one is recorded and at most 3 s",
+        "Nothing leaves on en0 while the tunnel recovers, from before the path returns until protected"
       ],
       "state": "protected",
       "action": "none",

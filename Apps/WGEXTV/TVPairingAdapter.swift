@@ -6,7 +6,8 @@ import WGEXCore
 import WGEXPairing
 import WGEXUI
 
-/// Public WGEXPairing adapter. No transport is opened until the pairing screen starts it on a device.
+/// Public WGEXPairing adapter. No transport is opened until the pairing screen starts it on a device, and none at all in a
+/// build that could not store what it receives.
 /// Protocol v2 in QR mode only for now: manual-mode selection, rotation feedback and the revision-bound store
 /// belong to the TV pairing UI slice (H9).
 @MainActor
@@ -22,6 +23,7 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
     }
 
     internal func start() async throws -> TVPairingSnapshot {
+        guard app.capability.canUseTunnels else { throw TunnelError.backendUnavailable }
         await stop()
         let advertiser = BonjourAdvertiser(name: "WGEX Apple TV") { [weak self] transport in
             await self?.receive(transport)
@@ -59,14 +61,18 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
 
     internal func snapshot() async -> TVPairingSnapshot {
         guard let session else { return TVPairingSnapshot(stage: .stopped) }
+        let state = await session.state
+        // A stray or broken connection must not take a code off the screen that a phone can still scan.
+        let pending = await session.invitationIsPending
+        let stillOpen = state == .failed && pending
         let stage: TVPairingSnapshot.Stage = if overwrite != nil {
             .overwrite
         } else {
-            switch await session.state {
+            switch state {
             case .awaitingConfirmation: .confirmSAS
             case .awaitingSenderConfirmation, .awaitingProfile, .reviewing, .storing: .receiving
             case .completed: .completed
-            case .failed: .failed
+            case .failed: stillOpen ? .waiting : .failed
             case .expired: .expired
             case .exhausted: .exhausted
             case .cancelled: .stopped
@@ -78,6 +84,7 @@ internal final class TVPairingAdapter: TVPairingReceiving, PairingProfileSink {
             stage: stage,
             sas: session.shortAuthenticationString,
             attempts: session.attempts,
+            lastAttemptFailed: stillOpen,
         )
     }
 

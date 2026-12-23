@@ -50,6 +50,9 @@ private struct RouteSummaryTests {
         model.setAllTraffic()
         #expect(model.summaryText(dnsServers: [], ipv6Blocked: true) == MacStrings.allTraffic)
         #expect(model.summaryText(dnsServers: [], installsNoRoutes: true) == MacStrings.noRoutesInstalled)
+        #expect(model.summaryText(dnsServers: [], hasExclusions: true) == "All traffic except exclusions")
+        model.excludePrivateNetworks()
+        #expect(model.summaryText(dnsServers: [], hasExclusions: true) == "All traffic except private networks and exclusions")
     }
 
     @Test func `exclusions follow the daemon's report, not the saved list`() {

@@ -109,6 +109,8 @@ internal final class AdmissionLedger: Sendable {
         var committed = false
         /// The profiles a manual command holds until it ends or is superseded (its own, and for a manual connect the armed one).
         var held: [UUID]
+        /// This stop raised a fence at its own receipt.
+        let fences: Bool
     }
 
     fileprivate struct State {
@@ -118,6 +120,8 @@ internal final class AdmissionLedger: Sendable {
         var live: [UInt64: Entry] = [:]
         /// Raised at admission by stop kinds: an older start, arm or on-demand action of the profile is dead.
         var fences: [UUID: UInt64] = [:]
+        /// The part of a fence that outlives its stop; a stop that left the intent standing withdraws its own (`end`).
+        var settledFences: [UUID: UInt64] = [:]
         /// Raised at commit: the receipt of the newest command that committed on-demand state of the profile.
         var committed: [UUID: UInt64] = [:]
         /// Raised at commit by arms and manual connects: the newest command that committed the armed selection.
@@ -169,7 +173,8 @@ internal final class AdmissionLedger: Sendable {
                 state.live[serial]?.revoked = Self.superseded
                 Self.release(&state, serial) // A superseded manual command holds nothing any more.
             }
-            if let profile, kind.isStop, inherited == nil {
+            let fences = profile != nil && kind.isStop && inherited == nil
+            if fences, let profile {
                 state.fences[profile] = max(state.fences[profile, default: 0], receipt)
             }
             let held = kind.isManual ? [profile, extra].compactMap(\.self) : []
@@ -179,7 +184,7 @@ internal final class AdmissionLedger: Sendable {
             if kind == .remove, let profile {
                 state.removing[profile, default: 0] += 1
             }
-            state.live[record.serial] = Entry(record: record, held: held)
+            state.live[record.serial] = Entry(record: record, held: held, fences: fences)
             return record
         }
     }
@@ -214,10 +219,20 @@ internal final class AdmissionLedger: Sendable {
         state.withLock { $0.holds[profile, default: 0] > 0 }
     }
 
-    fileprivate func end(_ record: Record) {
+    /// `intentStands`: the intent this stop was about is still there (an update that keeps it, a stop that was refused or
+    /// dropped, a disarm that left the tunnel up). Its fence then goes with it, or the automatic restart of that intent, which
+    /// carries the older receipt of the command that claimed it, would be refused for good. Every older command the fence was
+    /// for was revoked when the stop was admitted, and stays revoked.
+    fileprivate func end(_ record: Record, intentStands: Bool) {
         state.withLock { state in
             Self.release(&state, record.serial)
-            state.live.removeValue(forKey: record.serial)
+            if state.live.removeValue(forKey: record.serial)?.fences == true, let profile = record.profileID {
+                if !intentStands {
+                    state.settledFences[profile] = max(state.settledFences[profile, default: 0], record.receipt)
+                }
+                let pending = state.live.values.filter { $0.fences && $0.record.profileID == profile }.map(\.record.receipt).max()
+                state.fences[profile] = max(state.settledFences[profile, default: 0], pending ?? 0)
+            }
             if record.kind == .remove, let profile = record.profileID {
                 state.removing[profile, default: 1] -= 1
                 if state.removing[profile] == 0 {
@@ -410,7 +425,8 @@ internal extension TunnelController {
     /// Ends an admitted command once: its holds go, and an input lets evaluation decide again. Anything the command left
     /// running is dead from here on: it can neither reserve nor commit (`AdmissionLedger.ended`).
     private func end(_ admission: borrowing Admission, input: Bool) {
-        admissions.end(admission.record)
+        let stands = intended != nil && intended?.profileID == admission.record.profileID
+        admissions.end(admission.record, intentStands: stands)
         if input {
             onDemandInputApplied(.inputSettled)
         }
@@ -494,7 +510,9 @@ internal extension TunnelController {
                 throw DaemonFailure.controllerSuperseded(by: generation)
             }
         }
-        let next = try reserve(intent: intent, deletingSecretsOf: deletingSecretsOf, endedBy: admission.receipt)
+        let next = try reserve(
+            intent: intent, deletingSecretsOf: deletingSecretsOf, endedBy: admission.receipt, resuming: intent != nil,
+        )
         if intent != nil {
             intentClaims &+= 1 // Even an equal intent is a newer claim: an older cleanup must not stop it.
             newestStartAt = max(newestStartAt, admission.receipt)

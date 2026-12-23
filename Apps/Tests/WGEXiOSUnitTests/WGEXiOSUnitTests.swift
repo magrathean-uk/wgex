@@ -23,11 +23,10 @@ private struct WGEXiOSUnitTests {
     }
 
     @Test
-    func `device without launch flag leaves protection unknown and flags off`() {
+    func `device without launch flag leaves protection unknown`() {
         let model = AppModel(arguments: [], simulator: false, environment: [:])
         #expect(!model.usesFakeBackend)
         #expect(model.status.protection == .unknown)
-        #expect(!model.featureFlags.relayTransports)
     }
 
     @Test(arguments: [true, false])
@@ -39,7 +38,6 @@ private struct WGEXiOSUnitTests {
         #expect(first.container != second.container)
         #expect(first.onDemand == .off)
         #expect(!first.protection.ios.includeAllNetworks)
-        #expect(first.automaticFailover)
     }
 
     @Test(arguments: [true, false])
@@ -68,17 +66,7 @@ private struct WGEXiOSUnitTests {
         await model.deleteProfiles(at: IndexSet(integer: 0))
         #expect(model.profiles.isEmpty)
         #expect(try await model.store.list().isEmpty)
-        #expect(profile.name == "Imported profile")
-    }
-
-    @Test
-    func `feature flags round trip through settings`() async throws {
-        let model = AppModel(arguments: ["-WGEXFakeBackend"], simulator: true)
-        defer { try? FileManager.default.removeItem(at: model.container) }
-        await model.loadStoredState() // nothing is saved before the stored state has been read
-        model.featureFlags.relayTransports = true
-        await model.savePreferences()
-        #expect(try await model.store.loadSettings().app.featureFlags.relayTransports)
+        #expect(profile.name == "Imported tunnel")
     }
 }
 

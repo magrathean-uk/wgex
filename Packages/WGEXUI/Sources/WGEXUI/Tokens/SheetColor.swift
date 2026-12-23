@@ -24,3 +24,10 @@ package extension Color {
         #endif
     }
 }
+
+package extension View {
+    /// The fill of a system prominent button, which goes with the white label the system gives it in both appearances.
+    func prominentTint() -> some View {
+        tint(Color(adaptive: DesignSheet.Colours.accentFill))
+    }
+}

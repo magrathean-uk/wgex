@@ -98,7 +98,8 @@
         }
 
         public func send(_ envelope: Data, secrets: Data?) async throws -> Data {
-            let request = try Envelope.decode(envelope).body
+            // Only the kind is read here. The client may write an older daemon's protocol version for the update hand-over.
+            let request = try WireCodec.decode(Envelope.self, from: envelope).body
             let attempt = epoch
             if let requestSender {
                 return try await deadline.wait(

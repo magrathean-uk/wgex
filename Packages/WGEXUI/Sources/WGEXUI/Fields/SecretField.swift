@@ -51,6 +51,7 @@ public struct SecretField: View {
     private let title: String
     private let loadSecret: () -> String?
     private let copier: SecretCopyController?
+    private let hasSecret: Bool
     private let onCommit: ((borrowing SecretBytes) throws -> Void)?
     /// iOS: more key buttons on the action row after Update key (Generate, Remove preshared key).
     private let moreActions: AnyView?
@@ -62,12 +63,16 @@ public struct SecretField: View {
 
     @State private var reveal = SecretRevealState()
     @State private var revealedText: String?
+    /// What this field's own Copy did. The copier is shared by the fields of a form.
+    @State private var copyOutcome: SecretCopyOutcome?
 
-    /// Creates a field. `loadSecret` is called only when the user reveals or copies. On iOS `moreActions` (buttons that
-    /// change the key, such as Generate) join Update key on its action row; other platforms ignore them.
+    /// Creates a field. `loadSecret` is called only when the user reveals or copies. With `hasSecret` false the field says None
+    /// and offers neither. On iOS `moreActions` (buttons that change the key, such as Generate) join Update key on its action
+    /// row; other platforms ignore them.
     public init(
         _ title: String,
         copier: SecretCopyController? = nil,
+        hasSecret: Bool = true,
         onCommit: ((borrowing SecretBytes) throws -> Void)? = nil,
         moreActions: AnyView? = nil,
         loadSecret: @escaping () -> String?,
@@ -76,6 +81,7 @@ public struct SecretField: View {
         self.moreActions = moreActions
         self.title = title
         self.copier = copier
+        self.hasSecret = hasSecret
         self.loadSecret = loadSecret
     }
 
@@ -116,8 +122,10 @@ public struct SecretField: View {
                 HStack(spacing: Spacing.small) {
                     valueText
                     Spacer(minLength: Spacing.small)
-                    revealButton
-                    copyButton
+                    if hasSecret {
+                        revealButton
+                        copyButton
+                    }
                 }
                 if let onCommit {
                     keyInput(onCommit)
@@ -145,8 +153,10 @@ public struct SecretField: View {
                     valueText
                 } accessory: {
                     HStack(spacing: IOSDesign.Grid.buttonGap) {
-                        revealButton
-                        copyButton
+                        if hasSecret {
+                            revealButton
+                            copyButton
+                        }
                     }
                     .buttonStyle(.bordered).labelStyle(.iconOnly).controlSize(.small)
                 } label: {
@@ -172,7 +182,7 @@ public struct SecretField: View {
     #endif
 
     private var valueText: some View {
-        Text(revealedText ?? SecretRevealState.mask)
+        Text(revealedText ?? (hasSecret ? SecretRevealState.mask : MacStrings.noPresharedKey))
         #if os(iOS)
             .font(IOSDesign.key)
         #else
@@ -187,7 +197,10 @@ public struct SecretField: View {
             .lineLimit(1)
         #endif
             .truncationMode(.middle)
-            .accessibilityLabel(Self.accessibilityLabel(title: title, phase: reveal.phase))
+            .accessibilityLabel(
+                hasSecret ? Self.accessibilityLabel(title: title, phase: reveal.phase)
+                    : MacStrings.fieldValidation(title, MacStrings.noPresharedKey),
+            )
             .focusable()
             .focused($focus, equals: .value)
     }
@@ -195,7 +208,7 @@ public struct SecretField: View {
     @ViewBuilder private var copyButton: some View {
         if let copier, copier.isAvailable {
             Button(MacStrings.copy, systemImage: "doc.on.doc") {
-                copier.copy(loadSecret())
+                copyOutcome = copier.copy(loadSecret())
             }.wgexControl(.editor, "copy", label: MacStrings.copy)
         }
     }
@@ -235,15 +248,10 @@ public struct SecretField: View {
 
     private func commit(_ action: (borrowing SecretBytes) throws -> Void) {
         defer { editText = "" }
-        do {
-            try editText.withUTF8 { source in
-                let bytes = try SecretBytes(copying: UnsafeRawBufferPointer(source))
-                try action(bytes)
-            }
-            revealedText = nil
-            reveal.hide()
-            editFailed = false
-        } catch { editFailed = true }
+        editFailed = !ProfileEditorModel.commitKeyText(editText, using: action)
+        guard !editFailed else { return }
+        revealedText = nil
+        reveal.hide()
     }
 
     private var revealButton: some View {
@@ -268,8 +276,9 @@ public struct SecretField: View {
     }
 
     private var footnote: String? {
-        if let outcome = copier?.lastOutcome {
-            return outcome.message
+        // Another field's copy replaces this one on the clipboard, and its message with it.
+        if let copyOutcome, copyOutcome == copier?.lastOutcome {
+            return copyOutcome.message
         }
         return reveal.phase == .spent ? MacStrings.revealedOnceOpenTheEditorAgain : nil
     }

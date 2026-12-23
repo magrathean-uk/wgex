@@ -5,7 +5,7 @@
     import WGEXCore
 
     /// The Edit sheet's Exclusions section (DEC-087): one entry per line with Remove, then a field and Add with inline
-    /// validation from the core, and the note that excluded traffic skips the tunnel and the kill switch.
+    /// validation from the core, and the notes on what an exclusion does and who sees an excluded host name.
     package struct MacExclusionsSection: View {
         @Bindable package var model: ProfileEditorModel
         @State private var input = ""
@@ -50,8 +50,14 @@
             } header: {
                 Text(MacStrings.exclusions)
             } footer: {
-                Text(MacStrings.exclusionsNote).font(.caption).foregroundStyle(MacDesign.label2)
-                    .wgexAX(.editor, "exclusionsNote", label: MacStrings.exclusionsNote)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(MacStrings.exclusionsNote)
+                        .wgexAX(.editor, "exclusionsNote", label: MacStrings.exclusionsNote)
+                    Text(MacStrings.exclusionNamesNote)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .wgexAX(.editor, "exclusionNamesNote", label: MacStrings.exclusionNamesNote)
+                }
+                .font(.caption).foregroundStyle(MacDesign.label2)
             }
         }
 

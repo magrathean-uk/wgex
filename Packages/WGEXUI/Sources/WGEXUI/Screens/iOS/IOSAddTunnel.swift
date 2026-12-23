@@ -141,8 +141,10 @@
                 } header: {
                     Text(PlatformStrings.addATunnelMessageIOS).textCase(nil)
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("wgex.importSources")
-                if let message = model.operationMessage {
+                // What went wrong with a saved tunnel is not about the one being added.
+                if let message = model.operationMessage(for: nil) {
                     Section { Text(message) }
                 }
             }
@@ -161,12 +163,12 @@
                 try model.importReviewed(profile, secrets: secrets, connect: true)
             }, labels: ImportReviewLabels(
                 title: MacStrings.reviewTunnelTitle, add: MacStrings.add, addAndActivate: MacStrings.addAndActivate,
-            ), operationMessage: model.operationMessage, offersActivation: !addOnly)
+            ), operationMessage: model.operationMessage(for: nil), offersActivation: !addOnly)
                 .id(ObjectIdentifier(review))
                 .formStyle(.iosCards)
                 .navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    if review.profile.protection.ipv6Policy == .blockOutside {
+                    if review.profile.effectiveIPv6Policy == .blockOutside {
                         Text(PlatformStrings.ipv6BlockedOutsideTunnel)
                             .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                             .padding(IOSDesign.Space.page).frame(maxWidth: .infinity, alignment: .leading)
@@ -174,7 +176,7 @@
                     }
                 }
                 .disabled(model.isBusy)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+                .toolbar { cancelItem }
         }
 
         // MARK: Add and Activate result
@@ -188,13 +190,19 @@
                         switch outcome.start {
                         case .starting, .connecting: ProgressView()
                         case .started: Image(systemName: "checkmark.circle").accessibilityHidden(true)
+                        case .noReply: Image(systemName: "questionmark.circle").accessibilityHidden(true)
                         case .failed: Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                         }
                         Text(outcome.startLine)
                     }
                     .accessibilityElement(children: .combine)
+                    if case .noReply = outcome.start {
+                        IOSServerHelpButton(model: model, profileID: outcome.profileID, offersRetry: false)
+                        Button(PlatformStrings.noReplyTurnOff) { turnOff(outcome.profileID) }
+                            .accessibilityIdentifier("wgex.importOutcome.turnOff")
+                    }
                 }
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: outcome.profileID) {
                     Section { Text(message) }
                 }
             }
@@ -207,6 +215,13 @@
                         .disabled(!outcome.isFinished)
                 }
             }
+        }
+
+        /// Ends the report first, so the tunnel going off is not read as a start that failed.
+        private func turnOff(_ id: UUID) {
+            model.dismissImportOutcome()
+            Task { await model.setTunnel(id, on: false) }
+            onDone()
         }
 
         // MARK: Review Tunnels (M07-T09's ticked list)
@@ -229,6 +244,10 @@
                                     .unavailable,
                             )
                             .lineLimit(2)
+                            // Never shortened: an exclusion is traffic that leaves outside the tunnel.
+                            if review.errors.isEmpty {
+                                ForEach(review.listNotes, id: \.self) { Text(verbatim: $0) }
+                            }
                         }
                         .toggleStyle(IOSTickStyle())
                         .disabled(!review.canImport)
@@ -246,7 +265,7 @@
                         }
                     }
                 }
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: nil) {
                     Section { Text(message) }
                 }
             }
@@ -256,35 +275,55 @@
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 IOSSheetActionBar {
                     Button { Task { await add(ticked) } } label: { Text(addTitle).frame(maxWidth: .infinity) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).prominentTint()
                         .disabled(ticked.isEmpty || model.isBusy)
                         .accessibilityIdentifier("wgex.importReview.addAll")
                 }
             }
             .disabled(model.isBusy)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel) } }
+            .toolbar { cancelItem }
             .onChange(of: reviews.map(ObjectIdentifier.init)) { selection.prune(to: model.pendingReviews) }
         }
 
-        /// Saves the ticked reviews in list order and drops the unticked ones, through the queue's own confirm and skip,
-        /// so every save takes the single review's path. A save that fails stops here and leaves its review showing.
+        /// Cancel on a review page. A save that has begun cannot be cancelled, so the button waits for its end.
+        private var cancelItem: some ToolbarContent {
+            ToolbarItem(placement: .cancellationAction) { Button(MacStrings.cancel, action: cancel).disabled(model.isBusy) }
+        }
+
+        /// Closes the sheet once the whole list is dealt with. The change of the tunnel count does not do it when the last review
+        /// was left out: that review is still waiting when the last save raises the count.
         private func add(_ ticked: [ImportReviewModel]) async {
-            while let review = model.review {
-                if ticked.contains(where: { $0 === review }) {
-                    let before = model.pendingReviewCount
-                    await model.confirmImport()
-                    if model.pendingReviewCount == before {
-                        return
-                    }
-                } else {
-                    model.skipReview()
-                }
+            model.noteLeftOut(added: ticked)
+            if await model.addReviews(ticked), model.review == nil, model.importOutcome == nil {
+                onDone()
             }
         }
 
         private func cancel() {
+            model.noteLeftOut()
             model.cancelImport()
             onDone()
+        }
+    }
+
+    public extension IOSAppState {
+        /// Saves the ticked reviews in list order and drops the unticked ones, through the queue's own confirm and skip, so every
+        /// save takes the single review's path. A save that fails stops here and leaves its review showing. True when the list
+        /// was dealt with to its end and at least one tunnel was saved. A review that was not listed is left alone.
+        func addReviews(_ ticked: [ImportReviewModel]) async -> Bool {
+            let listed = pendingReviews
+            var added = false
+            while let current = review, listed.contains(where: { $0 === current }) {
+                let isTicked = ticked.contains { $0 === current }
+                if isTicked {
+                    await confirmImport()
+                } else {
+                    skipReview()
+                }
+                if pendingReviews.contains(where: { $0 === current }) { return false }
+                added = added || isTicked
+            }
+            return added
         }
     }
 
@@ -411,7 +450,7 @@
         }
     }
 
-    /// The camera for a WireGuard QR code. Waiting, denied permission, no camera and an unreadable code each say what
+    /// The camera for a WireGuard QR code. Waiting, denied permission, no camera, a withheld camera and an unreadable code each say what
     /// happened and offer the way back to the other sources; a payload opens exactly one review.
     private struct IOSScanPage<Model: IOSAppState>: View {
         let model: Model
@@ -422,10 +461,13 @@
 
         var body: some View {
             ZStack {
+                if state.keepsCamera {
+                    camera
+                }
                 if let explanation = state.explanation {
                     failure(explanation)
-                } else {
-                    camera
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(IOSDesign.pageBackground)
                 }
             }
             .accessibilityIdentifier("wgex.qrScanner")
@@ -436,6 +478,8 @@
         private var camera: some View {
             IOSQRScannerView(onRunning: {
                 state = state.applying(.running)
+            }, onInterruption: { interrupted in
+                state = state.applying(interrupted ? .interrupted : .resumed)
             }, onPayload: { payload in
                 guard state != .delivered else { return }
                 state = state.applying(.payload)
@@ -448,7 +492,7 @@
             // The preview fills the area under the navigation bar and follows the window; the bar stays on top.
             .ignoresSafeArea(edges: .bottom)
             .overlay {
-                if !state.isPreparing {
+                if state == .scanning {
                     RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
                         .strokeBorder(.white.opacity(0.9), lineWidth: 3)
                         .aspectRatio(1, contentMode: .fit)
@@ -458,7 +502,7 @@
                 }
             }
             .overlay(alignment: .bottom) {
-                if !state.isPreparing {
+                if state == .scanning {
                     Text(PlatformStrings.scanGuide)
                         .font(IOSDesign.footer)
                         .padding(IOSDesign.Space.medium)
@@ -525,7 +569,7 @@
                     } label: {
                         Text(PlatformStrings.reviewConfiguration).frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).prominentTint()
                     .disabled(text.isEmpty)
                     .accessibilityIdentifier("wgex.reviewConfiguration")
                 }

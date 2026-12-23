@@ -72,12 +72,26 @@
             let monitors = makeMonitors(controller: backend.controller, journal: storage.journal, runtime: runtime, log: log)
             await serve(runtime: runtime, composition: composition, backend: backend, monitors: monitors, log: log, failure: failure)
         }
+
+        /// A service below the build floor keeps refusing, but says why: while the executable holds before it exits, every
+        /// request is answered with `downgradeDetected`, so the app and `wgex doctor` can name the cause. It reads and changes
+        /// no state, so nothing is restored either. Nil for every other startup failure.
+        static func answerDowngrade(_ failure: any Error, daemonVersion: String, daemonBuild: Int) -> NSXPCDaemonListener? {
+            guard failure as? DaemonFailure == .floorDowngradeDetected else { return nil }
+            let listener = NSXPCDaemonListener(
+                daemon: RefusedDowngradeService.dispatcher(daemonVersion: daemonVersion, daemonBuild: daemonBuild),
+            )
+            listener.start()
+            return listener
+        }
     }
 
     private struct SystemRuntimeStorage: Sendable {
         let directory: StateDirectory
         let floor: MinimumBuildFloor
         let journal: DaemonJournal
+        /// What to say about a damaged journal this launch replaced; nil when it was in order.
+        let journalNotice: DaemonRuntimeMessage?
         let keyProvider: any DaemonKeyProvisioning
 
         init(build: Int, log: @Sendable (DaemonRuntimeMessage) -> Void) throws {
@@ -85,7 +99,12 @@
             try SystemStateAdapters.excludeFromTimeMachine(directory)
             floor = MinimumBuildFloor(directory: directory)
             try floor.admit(build: UInt64(build))
-            journal = try DaemonJournal(directory: directory)
+            journal = try DaemonJournal(directory: directory, repairingDamage: true)
+            journalNotice = journal.replacedDamagedFiles
+                ? (journal.snapshot().settings.lockdown ? .journalReplaced : .journalRestored) : nil
+            if let journalNotice {
+                log(journalNotice)
+            }
             keyProvider = SystemDaemonKeyProvider()
             do { _ = try keyProvider.wrappingKey() }
             catch { log(.wrappingKeyUnavailable) }
@@ -148,6 +167,10 @@
         makeDiagnostics: DaemonRuntime.DiagnosticsFactory,
     ) throws -> SystemRuntimeBackend {
         let diagnostics = makeDiagnostics { try await network.snapshot() }
+        if let notice = storage.journalNotice {
+            // Also in the daemon-wide ring, which the app's Log page and the diagnostics export show.
+            diagnostics.recordEngine(notice.rawValue, date: Date(), profileID: nil)
+        }
         let store = try DaemonSecretStore(
             directory: storage.directory, keyProvider: storage.keyProvider,
             observeBundle: { try diagnostics.registerSecretWire($0) },
@@ -163,10 +186,11 @@
                 system: SystemSecureInstall(), provisionKey: { try storage.keyProvider.provision() },
                 validateKey: { _ = try storage.keyProvider.wrappingKey() },
             )
-        } catch { secureInstall = UnavailableSecureInstall() }
+        } catch { secureInstall = UnavailableSecureInstall(daemonExecutablePath: Bundle.main.executableURL?.path) }
         let hooks = try HookService(
             store: DirectoryHookConsentStore(directory: storage.directory),
             log: { profileID, line in diagnostics.recordEngine(line, date: Date(), profileID: profileID) },
+            output: { profileID, line in diagnostics.recordHookOutput(line, date: Date(), profileID: profileID) },
         )
         let controller = TunnelController(
             registry: registry, secureInstall: secureInstall, journal: storage.journal, secrets: store,

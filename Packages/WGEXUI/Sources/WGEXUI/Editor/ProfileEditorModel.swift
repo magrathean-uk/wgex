@@ -20,7 +20,6 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public package(set) var saveStage: EditorSaveStage = .idle
     public var showsDiscardConfirmation = false
     public private(set) var actionFailed = false
-    public var featureFlags: FeatureFlags
     /// The iOS on-demand editor (M06-T06). A change writes the draft's policy: the stored one while the form matches it,
     /// otherwise the form's own; the macOS form is reset to that policy so it never rewrites it.
     public var iosOnDemand: IOSOnDemandForm {
@@ -37,6 +36,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
     @ObservationIgnored private var privateKey: EditorSecret?
     @ObservationIgnored private var presharedKeys: [UUID: EditorSecret] = [:]
+    /// The kept original's text the editor opened with: comments and unused lines changed in Edit as Text are an edit too.
+    @ObservationIgnored private var initialOriginal: String?
     @ObservationIgnored private var initialPrivateKey: EditorSecret?
     @ObservationIgnored private var initialPresharedKeys: [UUID: EditorSecret] = [:]
     /// Explicit observation token; noncopyable buffers cannot use Observation's generated accessor.
@@ -50,6 +51,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     package var validationRevision = 0
+    /// The Split DNS domains while another DNS policy is chosen, so that choosing Split DNS again brings them back.
+    @ObservationIgnored package var parkedSplitDomains: [String] = []
     /// Counts key changes made outside a key row (a generated pair, a cleared preshared key, a removed server, Edit as Text),
     /// so a revealed row hides instead of showing a key the model no longer holds.
     public private(set) var keyResetRevision = 0
@@ -57,26 +60,24 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public init(
         profile: TunnelProfile = TunnelProfile(name: ""),
-        featureFlags: FeatureFlags = .defaults,
         publicKeysInUse: Set<PublicKey> = [],
         allowsIncomplete: Bool = false,
         isScratch: Bool = false,
     ) {
         let initial = ProfileEditorDraft(profile)
-        sourceProfile = profile; draft = initial; initialDraft = initial
+        sourceProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
-        publicKey = profile.interface.publicKey; self.featureFlags = featureFlags; self.publicKeysInUse = publicKeysInUse
+        publicKey = profile.interface.publicKey; self.publicKeysInUse = publicKeysInUse
         self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
     }
 
     public convenience init(
         profile: TunnelProfile,
         secrets: borrowing ParsedSecrets,
-        featureFlags: FeatureFlags = .defaults,
         publicKeysInUse: Set<PublicKey> = [],
         allowsIncomplete: Bool = false,
     ) throws {
-        self.init(profile: profile, featureFlags: featureFlags, publicKeysInUse: publicKeysInUse, allowsIncomplete: allowsIncomplete)
+        self.init(profile: profile, publicKeysInUse: publicKeysInUse, allowsIncomplete: allowsIncomplete)
         privateKey = try secrets.withKey(profile.secrets.privateKey) { try EditorSecret(SecretBytes(copying: $0)) }
         // Derive rather than trusting the caller's public metadata.
         publicKey = try PrivateKey(bytes: privateKeyCopy()).publicKey()
@@ -104,7 +105,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
+        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
+            || sourceProfile.original?.text != initialOriginal
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
@@ -115,6 +117,14 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// True when the daemon could not say whether hooks are approved (the read failed).
     public var hookConsentUnknown = false
     public var hooksRevokeRequested = false
+    /// The Edit as Text view holds text the draft does not have yet; set by the sheet, so that Quit asks about it too.
+    @ObservationIgnored public var hasUnsavedText = false
+    /// Quit asked about the unsaved changes: once they are discarded the app goes on quitting.
+    @ObservationIgnored public var quitsAfterDiscard = false
+    /// Why the last Convert left a line that adds a route; shown with the other warnings.
+    package var hookConversionNotes: [ConfigDiagnostic] = [] {
+        didSet { validationRevision += 1 }
+    }
 
     public var canSave: Bool {
         !diagnostics.contains { $0.diagnostic.severity == .error } && !(iosOnDemandEdited && !iosOnDemand.issues.isEmpty)
@@ -139,7 +149,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     /// Call only after the owner has successfully stored the profile and keys.
     public func markSaved() {
         initialDraft = draft; initialPrivateKey = privateKey; initialPresharedKeys = presharedKeys
-        baselineRevision = secretRevision
+        baselineRevision = secretRevision; initialOriginal = sourceProfile.original?.text
+        hookChoice = .off; hooksRevokeRequested = false
     }
 
     /// Marks the draft saved only after the owner's asynchronous transaction succeeds. The callback must finish the whole
@@ -320,11 +331,20 @@ public extension ProfileEditorModel {
         !hasFieldErrors
     }
 
-    /// The tunnel as a WireGuard file, keys included, for the Mac's Edit as Text buffer. The caller owns the String only while
+    /// The tunnel as a WireGuard file, keys included, for the Edit as Text buffer. The caller owns the String only while
     /// the text view shows it and drops it on return, close and deactivation; it must never be logged or retained.
     func configurationTextForEditing() throws -> String {
-        let text = try serialiseWgQuick(candidateProfile, secrets: makeSecrets())
-        return text.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }
+        try configurationForEditing().text
+    }
+
+    /// The text of `configurationTextForEditing()`: what an export would write, so the imported file's comments and unused lines
+    /// are there with the form's edits in place, always with plain line feeds and no byte-order mark. The second value is true
+    /// when the edits cannot be put into the imported file, so the text lacks those lines.
+    package func configurationForEditing() throws -> (text: String, omitsOriginalLines: Bool) {
+        let plan = planWgQuickExport(candidateProfile)
+        let restored = try restoreWgQuickPlan(plan, secrets: makeSecrets())
+        let whole = restored.bytes.withUnsafeBytes { String(decoding: $0, as: UTF8.self) }.replacingOccurrences(of: "\r\n", with: "\n")
+        return (whole.hasPrefix("\u{FEFF}") ? String(whole.dropFirst()) : whole, plan.fidelity.omitsOriginalLines)
     }
 
     /// Replaces the interface, exclusions and servers with those of a WireGuard file, as Edit as Text's return to the form and
@@ -335,6 +355,7 @@ public extension ProfileEditorModel {
     func applyConfigurationText(_ bytes: inout [UInt8]) throws(ConfigParseError) -> [ConfigDiagnostic] {
         // The file carries no name; the form's name is kept, so the parser gets a fixed valid one.
         let parsed = try parseWgQuick(&bytes, name: "Tunnel")
+        let earlierExclusions = draft.exclusions
         do {
             let profile = parsed.profile
             let key = try parsed.secrets.withKey(profile.secrets.privateKey) { try EditorSecret(SecretBytes(copying: $0)) }
@@ -346,9 +367,10 @@ public extension ProfileEditorModel {
             next.mtu = profile.interface.mtu.map(String.init) ?? ""
             next.searchDomains = profile.interface.searchDomains.joined(separator: ", ")
             next.exclusions = profile.exclusions.entries.map(\.text)
+            next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
             next.peers = try profile.peers.map { peer in
-                let existing = draft.peers.first { $0.publicKey == peer.publicKey.base64 }
+                let existing = draft.peers.first { Self.entered($0.publicKey) == peer.publicKey.base64 }
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
                 item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64
@@ -361,7 +383,9 @@ public extension ProfileEditorModel {
                 }
                 return item
             }
+            next.settleDNS()
             draft = next
+            hookConversionNotes = []
             sourceProfile.hooks = profile.hooks // hooks are kept with the text; they run only after consent (see `hookChoice`)
             draft.hooks = profile.hooks
             publicKey = profile.interface.publicKey; privateKey = key; presharedKeys = keys
@@ -370,7 +394,9 @@ public extension ProfileEditorModel {
             sourceProfile.original = profile.original?.retargeted(from: profile.secrets, to: candidateProfile.secrets)
             keyErrors = []; secretRevision += 1; keyResetRevision += 1
         } catch { throw ConfigParseError.diagnostics([ConfigDiagnostic(severity: .error, code: .invalidKey)]) }
-        let parserOnly: Set<ConfigDiagnostic.Code> = [.ignoredHook, .unsupportedSetting, .unknownKey, .amneziaField]
+        var parserOnly: Set<ConfigDiagnostic.Code> = [.ignoredHook, .unsupportedSetting, .unknownKey, .amneziaField]
+        // The exclusions the form already had are no news; ones the text brought or changed are.
+        if draft.exclusions != earlierExclusions { parserOnly.insert(.exclusionsInComment) }
         return parsed.diagnostics.filter { $0.severity == .warning && parserOnly.contains($0.code) }
     }
 }

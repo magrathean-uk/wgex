@@ -42,6 +42,19 @@ public struct IOSProtectionDraft: Equatable, Sendable {
         return errors(policy).isSubset(of: errors(saved))
     }
 
+    /// What the Split DNS domains still need before the policy can be saved: at least one, or a valid name for the entry it
+    /// quotes. Nil while nothing is wrong with them.
+    public var splitProblem: String? {
+        guard case let .split(domains) = policy.dnsPolicy, !isValid else { return nil }
+        guard !domains.isEmpty else { return PlatformStrings.splitDomainsNeeded }
+        let wrong = domains.first { domain in
+            var alone = self
+            alone.policy.dnsPolicy = .split([domain])
+            return !alone.isValid
+        }
+        return wrong.map(PlatformStrings.splitDomainInvalid)
+    }
+
     public var isDirty: Bool {
         policy != saved
     }

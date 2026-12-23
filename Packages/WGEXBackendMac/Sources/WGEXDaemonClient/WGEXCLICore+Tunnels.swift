@@ -129,7 +129,7 @@ internal extension WGEXCLICore {
         guard status.activeProfileID == id else { return "idle" }
         switch status.phase {
         case .idle: return "idle"
-        case .active: return "connected"
+        case .active: return status.awaitsFirstHandshake ? "connecting" : "connected"
         default: return phase(status.phase)
         }
     }

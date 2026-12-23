@@ -27,6 +27,12 @@
             internal let action: String
         }
 
+        /// What came of the question. `expired`: nobody answered while the command was still waiting, so the question went away
+        /// by itself and nothing changed; it is not a refusal and starts no quiet period.
+        internal enum Answer: Equatable {
+            case approved, declined, expired
+        }
+
         private let spool: CLIAppSpool
         private unowned let model: MacAppModel
         private var source: any DispatchSourceFileSystemObject?
@@ -38,32 +44,45 @@
         private var killSwitchOffRefusedAt: Date?
         private var exportClosedAt: Date?
         private var watchingExport: Task<Void, Never>?
-        /// Test seam: the question to the person, answered without a window. It runs while the main loop would be spinning, so
-        /// a test may call `answerWhilePrompting()` from it.
-        internal var confirm: @MainActor (Prompt) -> Bool = { MacCLIRequestServer.askPerson($0) }
+        /// Test seam: the question to the person, answered without a window. The app goes on working while it is open: further
+        /// requests are answered busy and the status keeps moving. The date is when the command stops waiting.
+        internal var confirm: @MainActor (Prompt, Date) async -> Answer = { await MacCLIRequestServer.askPerson($0, until: $1) }
         /// Test seam: brings the app forward when its own sheet opens.
         internal var present: @MainActor () -> Void = { NSApp.activate(ignoringOtherApps: true) }
         /// After a refusal, requests of the same kind are ignored for this long. Tests shorten it.
         internal var quietPeriod: TimeInterval = 600
         internal var pollInterval: Duration = .milliseconds(400)
+        /// How long an export waits for the main window to show. Tests shorten it.
+        internal var windowWait: Duration = .seconds(5)
 
         internal init(model: MacAppModel, spool: CLIAppSpool = .standard) {
             self.model = model; self.spool = spool
         }
 
-        /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one.
+        /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one; the
+        /// app calls this again each time it becomes active, so a repaired folder is picked up then.
         internal func start() {
             guard source == nil, (try? spool.prepareDirectory()) != nil else { return }
             let descriptor = open(spool.directory.path, O_EVTONLY | O_CLOEXEC)
             guard descriptor >= 0 else { return }
-            let watcher = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+            let watcher = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: descriptor, eventMask: [.write, .delete, .rename], queue: .main,
+            )
             watcher.setEventHandler { [weak self] in
-                MainActor.assumeIsolated { self?.wake() }
+                MainActor.assumeIsolated { self?.folderChanged() }
             }
             watcher.setCancelHandler { close(descriptor) }
             watcher.resume()
             source = watcher
             wake()
+        }
+
+        /// A folder that was removed or moved away gets no more requests, so the one now at its path is watched instead.
+        private func folderChanged() {
+            guard let source, !source.data.isDisjoint(with: [.delete, .rename]) else { wake(); return }
+            source.cancel()
+            self.source = nil
+            start()
         }
 
         internal func stop() {
@@ -103,7 +122,7 @@
             switch request.action {
             case .setKillSwitch: return await setKillSwitch(request, received: received ?? Date())
             case .openExport: return await openExport(request, received: received ?? Date())
-            case .openExportAll: return openExportAll(received: received ?? Date())
+            case .openExportAll: return await openExportAll(received: received ?? Date())
             }
         }
 
@@ -119,18 +138,17 @@
             if let refused = killSwitchOffRefusedAt, Date() < refused.addingTimeInterval(quietPeriod) { return .declinedRecently }
             let restarts = model.shell.isRunningTunnel(id) ? " The running tunnel restarts." : ""
             let name = CLIText.shortName(profile.name)
-            promptShowing = true
-            let approved = confirm(Prompt(
+            let answer = await ask(Prompt(
                 title: "Turn off the kill switch?",
                 message: "A program on this Mac asked to turn off the kill switch for “\(name)”.\(restarts)\n\n"
                     + "If you did not expect this, choose Cancel.",
                 action: "Turn Off",
-            ))
-            promptShowing = false
-            guard approved else { killSwitchOffRefusedAt = Date(); return .declined }
-            // A yes that comes long after the app picked the request up changes nothing: the command line has stopped
-            // waiting by then.
-            guard Date() < received.addingTimeInterval(CLIAppSpool.defaultWait) else { return .failed }
+            ), received: received)
+            switch answer {
+            case .declined: killSwitchOffRefusedAt = Date(); return .declined
+            case .expired: return .failed
+            case .approved: break
+            }
             return await applyKillSwitch(id: id, enabled: false, shownName: profile.name)
         }
 
@@ -164,17 +182,27 @@
         /// Asks before a request may open one of the app's export flows. The request chose what is exported, so the question
         /// names it and says a program asked; Cancel is the default, so keys typed at a terminal cannot walk through the
         /// flow. A Cancel starts the same quiet period as closing the flow without exporting. Returns the refusal, or nil.
-        private func refusesToOpen(_ prompt: Prompt, received: Date) -> CLIAppResponse.Status? {
-            promptShowing = true
-            let approved = confirm(prompt)
-            promptShowing = false
-            guard approved else { exportClosedAt = Date(); return .declined }
-            guard Date() < received.addingTimeInterval(CLIAppSpool.defaultWait) else { return .failed }
-            return nil
+        private func refusesToOpen(_ prompt: Prompt, received: Date) async -> CLIAppResponse.Status? {
+            switch await ask(prompt, received: received) {
+            case .declined: exportClosedAt = Date(); return .declined
+            case .expired: return .failed
+            case .approved: return nil
+            }
         }
 
         private var exportRefusedRecently: Bool {
             exportClosedAt.map { Date() < $0.addingTimeInterval(quietPeriod) } ?? false
+        }
+
+        /// Opens the main window, which carries the export sheets, and waits until it shows. Without it nothing would appear.
+        private func openMainWindow() async -> Bool {
+            model.requestWindow(.manageTunnels)
+            present()
+            let deadline = ContinuousClock.now + windowWait
+            while !model.mainWindowVisible {
+                guard ContinuousClock.now < deadline, await (try? Task.sleep(for: .milliseconds(20))) != nil else { return false }
+            }
+            return true
         }
 
         /// Opens the app's own export sheet for the tunnel: its normal save panel and keys confirmation do the rest. Nothing
@@ -190,23 +218,22 @@
                     + "this tunnel; nothing is saved until you confirm there.\n\nIf you did not expect this, choose Cancel.",
                 action: "Open Export",
             )
-            if let refusal = refusesToOpen(question, received: received) { return refusal }
+            if let refusal = await refusesToOpen(question, received: received) { return refusal }
+            guard await openMainWindow() else { return .failed }
             do {
                 let secrets = try await model.storedSecrets(profile)
                 // The tunnel is read again: the sheet must show what is saved now, and nothing else may have opened meanwhile.
                 guard windowFree, let fresh = model.shell.profiles.first(where: { $0.id == id }), fresh == profile else { return .busy }
-                model.routeWindow(.manageTunnels)
                 model.shell.windowSelection = .tunnel(id)
                 let sheet = ExportModel(profile: fresh, secrets: secrets)
                 model.exportModel = sheet
-                present()
                 let window = model
                 watch { window.exportModel === sheet } closed: { !sheet.keysWereReleased }
                 return .opened
             } catch { return .failed }
         }
 
-        private func openExportAll(received: Date) -> CLIAppResponse.Status {
+        private func openExportAll(received: Date) async -> CLIAppResponse.Status {
             let count = model.shell.profiles.count
             guard count > 0 else { return .failed }
             guard !exportRefusedRecently else { return .declinedRecently }
@@ -218,12 +245,11 @@
                     + "to save.\n\nIf you did not expect this, choose Cancel.",
                 action: "Continue",
             )
-            if let refusal = refusesToOpen(question, received: received) { return refusal }
+            if let refusal = await refusesToOpen(question, received: received) { return refusal }
+            guard await openMainWindow() else { return .failed }
             guard windowFree, !model.shell.profiles.isEmpty else { return .busy }
-            model.routeWindow(.manageTunnels)
             model.requestExportAll()
             guard model.exportAllConfirming else { return .busy }
-            present()
             let window = model
             watch { window.exportAllConfirming || window.exportAllChoosingFile || window.exportAllRunning } closed: {
                 // A saved or failed archive is an attempt; a cancelled or abandoned flow ends with neither.
@@ -256,8 +282,26 @@
 
         // MARK: Alert
 
+        /// Asks, and answers `expired` for a yes that comes after the command line has stopped waiting: nothing changes then.
+        private func ask(_ prompt: Prompt, received: Date) async -> Answer {
+            let expiry = received.addingTimeInterval(CLIAppSpool.defaultWait)
+            promptShowing = true
+            let answer = await confirm(prompt, expiry)
+            promptShowing = false
+            return answer == .approved && Date() >= expiry ? .expired : answer
+        }
+
         /// A modal question with Cancel as the default button: a stray Return typed at the terminal must not approve it.
-        private static func askPerson(_ prompt: Prompt) -> Bool {
+        ///
+        /// The alert is started by the run loop, not by this task: a task on the main actor runs inside the main queue, and an
+        /// alert started there would hold up everything else on that queue (further requests, status updates) until it closes.
+        private static func askPerson(_ prompt: Prompt, until expiry: Date) async -> Answer {
+            await withCheckedContinuation { continuation in
+                MacUninstallComposition.onMainRunLoop { continuation.resume(returning: showAlert(prompt, until: expiry)) }
+            }
+        }
+
+        private static func showAlert(_ prompt: Prompt, until expiry: Date) -> Answer {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = prompt.title
@@ -265,15 +309,37 @@
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: prompt.action)
             NSApp.activate(ignoringOtherApps: true)
-            return alert.runModal() == .alertSecondButtonReturn
+            let expiring = Task { await end(alert, at: expiry) }
+            defer { expiring.cancel() }
+            return switch alert.runModal() {
+            case .alertSecondButtonReturn: .approved
+            case .abort: .expired
+            default: .declined
+            }
+        }
+
+        /// Ends the question when the command has stopped waiting, so a person who comes back later never answers a request that
+        /// is over. Waits while another alert is in front: only this one is ended.
+        private static func end(_ alert: NSAlert, at expiry: Date) async {
+            do {
+                try await Task.sleep(for: .seconds(max(0, expiry.timeIntervalSinceNow)))
+                while NSApp.modalWindow !== alert.window { try await Task.sleep(for: .milliseconds(200)) }
+            } catch { return }
+            NSApp.stopModal(withCode: .abort)
+            // The modal loop looks at its stop code only after an event, and this did not come from one.
+            if let wake = NSEvent.otherEvent(
+                with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                subtype: 0, data1: 0, data2: 0,
+            ) { NSApp.postEvent(wake, atStart: true) }
         }
     }
 
     internal extension MacAppModel {
-        /// Starts serving the command line's requests once the real daemon composition exists; previews do not.
+        /// Starts serving the command line's requests once the real daemon composition exists; previews do not. Safe to repeat:
+        /// a server that is already watching its folder is left alone.
         func startCLIRequests() {
-            guard daemon != nil, MacCLIRequestServer.running == nil else { return }
-            let server = MacCLIRequestServer(model: self)
+            guard daemon != nil else { return }
+            let server = MacCLIRequestServer.running ?? MacCLIRequestServer(model: self)
             MacCLIRequestServer.running = server
             server.start()
         }

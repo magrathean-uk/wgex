@@ -23,8 +23,15 @@ public struct DiagnosticsBundleContext: Sendable {
     public var collectorStartedAt: Date?
     /// Log lines the producer already left out (for example because of a reply bound).
     public var omittedLogLines: Int
-    public init(collectorStartedAt: Date? = nil, omittedLogLines: Int = 0) {
+    /// The log was left out as a whole because a stored tunnel or key could not be read, so it could not be redacted safely.
+    public var logsWithheld: Bool
+    public init(collectorStartedAt: Date? = nil, omittedLogLines: Int = 0, logsWithheld: Bool = false) {
         self.collectorStartedAt = collectorStartedAt; self.omittedLogLines = max(0, omittedLogLines)
+        self.logsWithheld = logsWithheld
+    }
+
+    fileprivate var withheldNotes: [String] {
+        logsWithheld ? ["logs: unavailable (\(DiagnosticsSection.UnavailableReason.keysUnreadable.rawValue))"] : []
     }
 }
 
@@ -56,6 +63,8 @@ public struct DiagnosticsSection: Sendable, CustomStringConvertible, CustomDebug
         case tooLarge = "too-large"
         /// The tool that produces the section exited with a failure.
         case toolFailed = "tool-failed"
+        /// A stored tunnel or key could not be read, so private values could not be removed from the section.
+        case keysUnreadable = "stored-tunnel-or-key-unreadable"
     }
 
     public let kind: Kind
@@ -72,7 +81,9 @@ public struct DiagnosticsSection: Sendable, CustomStringConvertible, CustomDebug
 
     private init(kind: Kind, reason: UnavailableReason) {
         self.kind = kind; unavailableReason = reason
-        text = "This section was unavailable (\(reason.rawValue)); the rest of the archive is complete."
+        text = reason == .keysUnreadable
+            ? "This section was left out (\(reason.rawValue)): without every stored tunnel and key it cannot be redacted safely."
+            : "This section was unavailable (\(reason.rawValue)); the rest of the archive is complete."
     }
 
     fileprivate func redacted(using redactor: Redactor) -> Data {
@@ -121,7 +132,7 @@ public struct DiagnosticsBundleBuilder: Sendable {
             logBytes += data.count
             try add("logs/process-\(index).json", data: data)
         }
-        var missing: [String] = []
+        var missing = context.withheldNotes
         for (index, source) in sources.enumerated() {
             try cancellationPoint()
             let collected = try collect(source, index: index, used: total)

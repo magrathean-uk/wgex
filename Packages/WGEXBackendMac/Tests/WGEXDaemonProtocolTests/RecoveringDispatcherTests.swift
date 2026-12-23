@@ -82,7 +82,7 @@ private struct RecoveringDispatcherTests {
 
     /// A cancel (or stop) that arrives while a start is held is the user's later intent: the start must never reach the
     /// controller, or the tunnel would connect after the user cancelled.
-    @Test(arguments: [Request.stopCurrent(reason: .userRequested), .disarmOnDemand(profileID: UUID())])
+    @Test(arguments: [Request.stopCurrent(reason: .userRequested), .disarmOnDemand(profileID: UUID()), .abortCutover])
     func `a stop that arrives while a start is held refuses the start`(laterIntent: Request) async throws {
         let service = DispatcherService()
         let dispatcher = DaemonDispatcher(
@@ -100,6 +100,14 @@ private struct RecoveringDispatcherTests {
         #expect(await !service.calls.contains(start))
         // A start sent after the stop is a new intent and runs.
         #expect(try await call(transport, start) == .started(Generation(rawValue: 42)))
+    }
+
+    /// An abort that names a trial is about that armed trial only, never about a start that is still held.
+    @Test
+    func `only an abort that names no trial ends a held start`() {
+        #expect(DaemonDispatcher.endsIntent(.abortCutover))
+        #expect(!DaemonDispatcher.endsIntent(.abortCutover, namesTrial: true))
+        #expect(DaemonDispatcher.endsIntent(.stopCurrent(reason: .userRequested), namesTrial: true))
     }
 
     /// The fence wait and the recovery wait share one deadline fixed on arrival: the client's 30 s budget minus the margin

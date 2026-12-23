@@ -115,8 +115,30 @@ private struct Guest6FullTunnelTests {
             let routes = TunnelController.routes(profile, interfaceName: "utun4")
             let addresses = try TunnelController.tunnelAddresses(profile, routes: routes)
             let placeholder = try IPAddressRange(TunnelController.ipv6RouteAddress)
-            #expect(addresses == profile.interface.addresses + (variant == .full4 ? [placeholder] : []))
+            // IPv6 addresses go on as single hosts, so AllowedIPs alone decide the routes.
+            let host = try profile.interface.addresses.map { try $0.isIPv6 ? IPAddressRange($0.address) : $0 }
+            #expect(addresses == host + (variant == .full4 ? [placeholder] : []))
         }
+    }
+
+    /// The kernel routes an IPv6 address's own prefix by itself and without our mark; the same network in AllowedIPs was then
+    /// refused as another VPN's route, so this ordinary dual-stack split tunnel never connected.
+    @Test
+    func `an IPv6 address with a prefix does not collide with the same network in AllowedIPs`() async throws {
+        let model = DarwinRouteKernelModel(); model.attach("utun7", index: 7)
+        try model.assign([IPAddressRange("fd00::2/64")], to: "utun7")
+        #expect(model.entries.map(Self.key) == ["fd00::/64@0"] && model.owned.isEmpty)
+
+        let stack = try await ModelStack()
+        var profile = stack.host.profile
+        profile.interface.addresses = try ["10.77.0.2/24", "fd00::2/64"].map(IPAddressRange.init)
+        profile.peers[0].allowedIPs = try ["10.77.0.0/24", "fd00::/64"].map(IPAddressRange.init)
+        profile.protection.ipv6Policy = .tunnel
+        _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+        let generation = try await stack.start()
+        #expect(await stack.controller.status.phase == .active(generation))
+        #expect(Set(stack.model.owned.map(Self.key)) == ["192.0.2.1/host@4", "10.77.0.0/24@0", "fd00::/64@0"])
+        await stack.controller.cancelBackgroundWork()
     }
 
     @Test(arguments: Variant.allCases)

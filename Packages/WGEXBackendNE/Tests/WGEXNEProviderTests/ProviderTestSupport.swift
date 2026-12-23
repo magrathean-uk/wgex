@@ -80,15 +80,17 @@ package final class TestClock: ProviderClock {
 package actor FakeProviderSystem: ProviderSystem {
     package private(set) var settings: [NESettings?] = []
     package private(set) var reasserting = false
-    package private(set) var quiesced = false
     package private(set) var descriptors = 0
     package private(set) var cancels: [TunnelError] = []
     private let clock: TestClock
     private let delay: TimeInterval
     package var delayClear = false
     private var pathContinuations: [AsyncStream<ProviderPath>.Continuation] = []
-    private var holdQuiesce = false
-    private var parkedQuiesce: [CheckedContinuation<Void, Never>] = []
+    private var descriptor: Int32 = 42
+    private var holdReasserting = false
+    private var parkedReasserting: [CheckedContinuation<Void, Never>] = []
+    /// Arm "apply" to have iOS refuse the next settings; clearing them never fails.
+    package nonisolated let faults = FaultInjector()
     /// What a device's path monitor delivers first, as soon as monitoring starts: the physical interface, whatever has
     /// or has not changed. A test that wants no opening update passes nil.
     package static let openingPath = ProviderPath(satisfied: true, interfaceIndex: 4, gateways: ["192.0.2.1"])
@@ -99,6 +101,9 @@ package actor FakeProviderSystem: ProviderSystem {
 
     package func apply(_ settings: NESettings?) async throws {
         self.settings.append(settings)
+        if settings != nil, let refusal = faults.fault(at: "apply", as: SettingsRefused.self) {
+            throw refusal
+        }
         let wait = settings == nil ? (delayClear ? 20 : 0) : delay
         if wait > 0 {
             try await clock.sleep(until: clock.continuousNow + wait)
@@ -110,7 +115,12 @@ package actor FakeProviderSystem: ProviderSystem {
     }
 
     package func findUTunDescriptor() -> Int32 {
-        descriptors += 1; return 42
+        descriptors += 1; return descriptor
+    }
+
+    /// What the scan finds from now on; -1 is no descriptor.
+    package func setDescriptor(_ value: Int32) {
+        descriptor = value
     }
 
     package func paths() -> AsyncStream<ProviderPath> {
@@ -127,31 +137,27 @@ package actor FakeProviderSystem: ProviderSystem {
         pathContinuations.last?.yield(path)
     }
 
-    /// Parks `quiesceTimers` calls, ignoring cancellation like a system call already issued, until `releaseQuiesce`.
-    package func setHoldQuiesce(_ value: Bool) {
-        holdQuiesce = value
+    /// Parks `setReasserting` calls, ignoring cancellation like a system call already issued, until `releaseReasserting`.
+    package func setHoldReasserting(_ value: Bool) {
+        holdReasserting = value
     }
 
-    package var quiesceParked: Int {
-        parkedQuiesce.count
+    package var reassertingParked: Int {
+        parkedReasserting.count
     }
 
-    package func releaseQuiesce() {
-        holdQuiesce = false
-        let waiting = parkedQuiesce; parkedQuiesce = []
+    package func releaseReasserting() {
+        holdReasserting = false
+        let waiting = parkedReasserting; parkedReasserting = []
         for continuation in waiting {
             continuation.resume()
         }
     }
 
-    package func setReasserting(_ value: Bool) {
+    package func setReasserting(_ value: Bool) async {
         reasserting = value
-    }
-
-    package func quiesceTimers(_ value: Bool) async {
-        quiesced = value
-        if holdQuiesce {
-            await withCheckedContinuation { parkedQuiesce.append($0) }
+        if holdReasserting {
+            await withCheckedContinuation { parkedReasserting.append($0) }
         }
     }
 
@@ -168,8 +174,16 @@ package struct FakeProfileLoader: ProviderProfileLoading {
     }
 }
 
+/// iOS did not take the settings.
+package struct SettingsRefused: Error {}
+
+/// Arm "secrets" to have the next load fail, as the Keychain does before the first unlock.
 package struct FakeSecretLoader: ProviderSecretLoading {
+    package var faults = FaultInjector()
     package func load(for profile: TunnelProfile) throws -> ParsedSecrets {
+        if let error = faults.fault(at: "secrets", as: TunnelError.self) {
+            throw error
+        }
         var data = Data(repeating: 3, count: 32)
         return try ParsedSecrets(bytes: SecretBytes(wiping: &data), references: [profile.secrets.privateKey: 0 ..< 32])
     }
@@ -184,12 +198,16 @@ package actor FakeResolver: ProviderEndpointResolving {
 }
 
 package func eventually(_ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
-    for _ in 0 ..< 10000 {
+    // Bounded by time, not by a number of turns: on a busy machine the turns can run out before the awaited work was scheduled.
+    let deadline = ContinuousClock.now + .seconds(20)
+    var turns = 0
+    repeat {
         if await condition() {
             return
         }
-        await Task.yield()
-    }
+        turns += 1
+        if turns < 1000 { await Task.yield() } else { try? await Task.sleep(for: .milliseconds(1)) }
+    } while ContinuousClock.now < deadline && !Task.isCancelled
     Issue.record("Condition did not become true", sourceLocation: sourceLocation)
 }
 

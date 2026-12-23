@@ -147,6 +147,32 @@ private struct UnderlayRestorationTests {
         await monitoring.stop()
     }
 
+    /// The lookup or the family is what fails, so a retry that only checks routes, DNS and rules would call this protected.
+    @Test
+    func `an unreachable endpoint after a network change fails every retry until the network can reach it`() async throws {
+        let routed = UnderlaySnapshot(v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["en-test"], ipv6DefaultRouteAvailable: true)
+        let ipv4Only = UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["en-test"], ipv6DefaultRouteAvailable: false,
+        )
+        let h = try ControllerHarness(underlay: routed)
+        var profile = h.profile
+        profile.peers[0].endpoint = try Endpoint(validatingHost: "2001:db8::1", port: 51820)
+        _ = try await h.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
+        let epoch = try await h.start()
+        await h.handshake(epoch)
+        await #expect(throws: (any Error).self) {
+            try await h.controller.networkChanged(trigger: .configuration, underlay: .init(snapshot: ipv4Only, satisfied: true))
+        }
+        for delay in [5, 15] {
+            h.clock.advance(.seconds(delay))
+            await #expect(throws: (any Error).self) { try await h.controller.tick() }
+            #expect(await h.controller.status.protection == .blocked)
+            guard case .failed = await h.controller.status.phase else { Issue.record("the retry hid the missing endpoint"); return }
+        }
+        try await h.controller.networkChanged(trigger: .configuration, underlay: .init(snapshot: routed, satisfied: true))
+        #expect(await h.controller.status.phase == .active(epoch))
+    }
+
     private func prepareIPv6Recovery(initial: UnderlaySnapshot, existingGeneration: Bool) async throws -> ControllerHarness {
         let routed = UnderlaySnapshot(v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["en-test"], ipv6DefaultRouteAvailable: true)
         let h = try ControllerHarness(underlay: existingGeneration ? routed : initial)
@@ -154,7 +180,8 @@ private struct UnderlayRestorationTests {
         profile.peers[0].endpoint = try Endpoint(validatingHost: "2001:db8::1", port: 51820)
         _ = try await h.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
         if existingGeneration {
-            _ = try await h.start()
+            let epoch = try await h.start()
+            await h.handshake(epoch)
             await #expect(throws: (any Error).self) {
                 try await h.controller.networkChanged(trigger: .configuration, underlay: .init(snapshot: initial, satisfied: true))
             }

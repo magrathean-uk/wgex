@@ -14,6 +14,14 @@ package struct ControllerSecretSpy: TunnelSecretStoring {
         try await base.loadBundle(profileID: profileID)
     }
 
+    package func saveBundle(_ bytes: consuming SecretBytes, profileID: UUID, binding: SecretBundleBinding) async throws {
+        try await base.saveBundle(bytes, profileID: profileID, binding: binding)
+    }
+
+    package func loadBundle(profileID: UUID, binding: SecretBundleBinding) async throws -> SecretBytes {
+        try await base.loadBundle(profileID: profileID, binding: binding)
+    }
+
     package func deleteBundle(profileID: UUID) async throws {
         try trace.record("secrets.delete")
         try await base.deleteBundle(profileID: profileID)

@@ -51,6 +51,7 @@ public extension TunnelController {
                 // Consent is pinned to the hook text: an install that changed it drops the consent record.
                 try? hooks?.dropIfStale(for: profile)
                 await secureInstall.invalidate()
+                await forgetUnusedEndpointAddresses()
                 await onDemandProfileChanged(profile.id, admission: admission)
                 return .profileRevision(accepted)
             }
@@ -63,6 +64,15 @@ public extension TunnelController {
         catch let failure as DaemonFailure where failure.kind == .controllerStaleGeneration { return .error(.staleGeneration) }
         catch DaemonFailure.controllerRecoveryRequired { return .error(.recovering) }
         catch { return .error(.tunnel(.invalidConfiguration(.invalidProfile))) }
+    }
+
+    /// The journal remembers the last addresses that answered for each server name. A name no registered tunnel uses any more
+    /// is dropped, so removing a tunnel or changing its server leaves no trace of the old one there.
+    package func forgetUnusedEndpointAddresses() async {
+        guard !journal.snapshot().lastGoodAddresses.isEmpty, let hosts = try? await registry.endpointHosts() else { return }
+        try? journal.mutate(generation: nil) { document in
+            document.lastGoodAddresses = document.lastGoodAddresses.filter { hosts.contains($0.key) }
+        }
     }
 
     /// Reads only the authenticated owner's revision and never discloses cross-user metadata.

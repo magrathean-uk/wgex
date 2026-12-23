@@ -115,6 +115,8 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
     private let isDebugBuild: Bool
     private let continuations = Mutex<[UUID: AsyncStream<ServiceState>.Continuation]>([:])
     private let registerFailure = Mutex<SystemErrorIdentity?>(nil)
+    /// An unregister was accepted and nothing was registered since: macOS may still be removing the old daemon.
+    private let removalPending = Mutex(false)
 
     /// Creates a controller. The defaults are the real system; tests pass fakes.
     public init(
@@ -159,6 +161,8 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
     /// touching the system when the guard refuses.
     public func register() async throws(ServiceError) {
         try ensurePermitted("register")
+        // What a removal still in progress shows: the same status after a failed register says nothing about this one.
+        let removing = removalPending.withLock { $0 } ? currentState() : nil
         do {
             try operations.register()
         } catch {
@@ -166,7 +170,7 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
             registerFailure.withLock { $0 = SystemErrorIdentity(domain: system.domain, code: system.code) }
             // SMAppService may throw after recording a daemon that needs approval.
             let state = currentState()
-            guard state == .requiresApproval || state == .enabled else {
+            guard state == .requiresApproval || state == .enabled, state != removing else {
                 Self.logger.error("register failed: domain \(system.domain, privacy: .public) code \(system.code, privacy: .public)")
                 // Subscribers see the service as it is, so Settings > Service offers registration again.
                 publish(state)
@@ -181,7 +185,7 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
     /// Unregisters the daemon, guarded like ``register()``.
     public func unregister() async throws(ServiceError) {
         try ensurePermitted("unregister")
-        try perform(operations.unregister)
+        try performUnregister()
     }
 
     /// Uninstall (M05-T10): unregisters only while the service is enabled or awaiting approval, so a retry after a partial
@@ -191,7 +195,7 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
         try ensurePermitted("unregisterIfRegistered")
         let state = currentState()
         guard state == .enabled || state == .requiresApproval else { return }
-        try perform(operations.unregister)
+        try performUnregister()
     }
 
     /// Publishes a newly observed approval state when the app returns from System Settings.
@@ -239,10 +243,16 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
         }
     }
 
-    private func perform(_ operation: @Sendable () throws -> Void) throws(ServiceError) {
+    private func performUnregister() throws(ServiceError) {
+        // Set before the call: it can hang while macOS removes the daemon.
+        let earlier = removalPending.withLock { pending in
+            defer { pending = true }
+            return pending
+        }
         do {
-            try operation()
+            try operations.unregister()
         } catch {
+            removalPending.withLock { $0 = earlier }
             throw Self.mapped(error)
         }
         publish(currentState())
@@ -253,6 +263,7 @@ public final class ServiceController: ServiceControlling, ServiceStatusReporting
     }
 
     private func registrationSucceeded(_ state: ServiceState) {
+        removalPending.withLock { $0 = false }
         publish(state)
         if state == .requiresApproval {
             operations.openApproval()

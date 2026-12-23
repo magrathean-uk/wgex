@@ -10,7 +10,8 @@ public extension ProfileEditorModel {
     func exclusionValidation(_ text: String) -> FieldValidation {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return .empty }
-        guard let entry = try? TunnelExclusions.entry(trimmed) else { return .invalid(UserStrings.exclusionHostName) }
+        let entry: TunnelExclusions.Entry
+        do { entry = try TunnelExclusions.entry(trimmed) } catch { return .invalid(Self.exclusionProblem(error)) }
         let current = candidateProfile
         if current.exclusions.entries.contains(entry) {
             return .invalid(MacStrings.exclusionAlreadyListed)
@@ -43,8 +44,28 @@ package extension ProfileEditorModel {
     /// The core's exclusion messages; a validation issue carrying one belongs to the Exclusions section.
     static let exclusionMessages: Set<String> = [
         UserStrings.exclusionLimit, UserStrings.exclusionDefaultRoute, UserStrings.exclusionHostName,
-        UserStrings.exclusionOverlapsTunnel,
+        UserStrings.exclusionOverlapsTunnel, UserStrings.exclusionPortLimit, UserStrings.exclusionPortListen,
+        UserStrings.exclusionPortEphemeral,
     ]
+
+    /// Why a typed entry does not parse: a malformed port is named as one, anything else as an address or a name.
+    static func exclusionProblem(_ error: ConfigurationError) -> String {
+        error == .invalidPort ? UserStrings.exclusionPortInvalid : UserStrings.exclusionHostName
+    }
+
+    /// One problem for each listed entry that does not parse.
+    var exclusionDiagnostics: [EditorDiagnostic] {
+        var issues: [EditorDiagnostic] = []
+        for text in draft.exclusions {
+            do { _ = try TunnelExclusions.entry(text) }
+            catch {
+                let code: ConfigDiagnostic.Code = error == .invalidPort ? .invalidPort : .invalidCIDR
+                let problem = ConfigDiagnostic(severity: .error, code: code, message: Self.exclusionProblem(error))
+                issues.append(EditorDiagnostic(problem, fields: [.exclusions]))
+            }
+        }
+        return issues
+    }
 
     /// The draft's entry texts as the core value; a line that does not parse is left out (it is listed as a field problem).
     static func exclusions(_ texts: [String]) -> TunnelExclusions {

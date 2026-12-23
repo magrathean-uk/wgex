@@ -30,6 +30,7 @@
         @State private var lastTunnel: UUID?
         /// The tunnel Settings > Protection was opened for; fixed until the page is opened again.
         @State private var protectionTarget: UUID?
+        /// An open protection page, from Settings or pushed from a tunnel's page, has unsaved changes.
         @State private var protectionDirty = false
         @State private var pendingSelection: IOSPage??
         @Environment(\.horizontalSizeClass) private var sizeClass
@@ -40,59 +41,84 @@
         }
 
         public var body: some View {
-            NavigationSplitView(preferredCompactColumn: $column) {
-                IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
-                    .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
-            } detail: {
-                NavigationStack { page(selection) }
-            }
-            .tint(IOSDesign.accent)
-            .iosMigrationCleanupSuggestion(model: model)
-            .iosMigrationKillSwitchApplier(model: model)
-            .iosFirstConnectTest(model: model)
-            .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
-            .iosTakeoverWatcher(model: model)
-            .fullScreenCover(isPresented: Binding(get: { !model.onboardingComplete }, set: { model.onboardingComplete = !$0 })) {
-                IOSOnboardingScreen(model: model)
-            }
-            .sheet(item: $adding, onDismiss: dismissedAdd) { request in
-                IOSAddTunnelSheet(model: model, initialSource: request.source, createEmpty: createEmpty) { adding = nil }
-            }
-            .iosEditorSheet(model: model, isPresented: $editing)
-            // Open In and the share sheet queue a review, perhaps during onboarding or an edit. It is offered once the
-            // current task ends, so every change that can end one asks again; explicit cancellation clears the queue.
-            .onChange(of: model.review == nil, initial: true) { _, _ in offerPendingReview() }
-            .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
-            .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
-            .onChange(of: editing) { _, _ in offerPendingReview() }
-            .alert(
-                "Discard Protection Changes?",
-                isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
-            ) {
-                Button(MacStrings.discardChangesAction, role: .destructive) {
-                    if let next = pendingSelection {
-                        protectionDirty = false
-                        selection = next
+            window
+                .tint(IOSDesign.accent)
+                .iosMigrationCleanupSuggestion(model: model)
+                .iosMigrationKillSwitchApplier(model: model, isEnabled: !showsSetup)
+                .iosFirstConnectTest(model: model, isEnabled: !showsSetup)
+                .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
+                .iosTakeoverWatcher(model: model)
+                .iosRefusedFileAlert(
+                    model: model, isBlocked: adding != nil || editing || model.restorationPending || !model.onboardingComplete,
+                )
+                // Setup closes only by its own buttons, which set `onboardingComplete`.
+                .fullScreenCover(isPresented: Binding(get: { showsSetup }, set: { _ in })) {
+                    IOSOnboardingScreen(model: model)
+                }
+                .sheet(item: $adding, onDismiss: dismissedAdd) { request in
+                    IOSAddTunnelSheet(model: model, initialSource: request.source, createEmpty: createEmpty) { adding = nil }
+                }
+                .iosEditorSheet(model: model, isPresented: $editing)
+                // Open In and the share sheet queue a review, perhaps during onboarding or an edit. It is offered once the
+                // current task ends, so every change that can end one asks again; explicit cancellation clears the queue.
+                .onChange(of: model.review == nil, initial: true) { _, _ in offerPendingReview() }
+                .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
+                .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
+                .onChange(of: editing) { _, _ in offerPendingReview() }
+                .onChange(of: model.isBusy) { _, _ in offerPendingReview() }
+                .alert(
+                    "Discard Protection Changes?",
+                    isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
+                ) {
+                    Button(MacStrings.discardChangesAction, role: .destructive) {
+                        if let next = pendingSelection {
+                            protectionDirty = false
+                            selection = next
+                        }
+                        pendingSelection = nil
                     }
-                    pendingSelection = nil
+                    Button(MacStrings.keepEditingAction, role: .cancel) { pendingSelection = nil }
+                } message: {
+                    Text("The unsaved protection changes will be lost.")
                 }
-                Button(MacStrings.keepEditingAction, role: .cancel) { pendingSelection = nil }
-            } message: {
-                Text("The unsaved protection changes will be lost.")
-            }
-            .onChange(of: selection) { _, page in
-                if case let .tunnel(id) = page {
-                    lastTunnel = id
+                .onChange(of: selection) { _, page in
+                    if case let .tunnel(id) = page {
+                        lastTunnel = id
+                    }
+                    if page == .protection {
+                        protectionTarget = currentProtectionTarget
+                    }
                 }
-                if page == .protection {
-                    protectionTarget = currentProtectionTarget
+                .onChange(of: model.profiles.map(\.id), initial: true) { old, ids in
+                    recoverSelection(old: old, new: ids)
+                    recoverProtectionTarget(ids)
+                    chooseFirstPage(ids)
+                }
+                .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
+        }
+
+        /// Setup covers the window only once the stored state has been read and says that setup is not finished, so a person who
+        /// finished it never sees it come and go at a launch.
+        private var showsSetup: Bool {
+            !model.onboardingComplete && !model.restorationPending && !model.storeLocked && !model.storageUnavailable
+        }
+
+        /// The window: the tunnels, or why they cannot be shown yet.
+        @ViewBuilder private var window: some View {
+            if model.storageUnavailable {
+                IOSStorageUnavailableView()
+            } else if model.storeLocked {
+                IOSLockedView()
+            } else if model.restorationPending {
+                IOSRestoringView()
+            } else {
+                NavigationSplitView(preferredCompactColumn: $column) {
+                    IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
+                        .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
+                } detail: {
+                    NavigationStack { page(selection) }
                 }
             }
-            .onChange(of: model.profiles.map(\.id), initial: true) { old, ids in
-                recoverSelection(old: old, new: ids)
-                chooseFirstPage(ids)
-            }
-            .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
         }
 
         /// The last tunnel shown, else the selection, else the first; read once when Protection opens.
@@ -104,11 +130,7 @@
         /// A tap in the list never discards a dirty protection draft without asking.
         private var guardedSelection: Binding<IOSPage?> {
             Binding(get: { selection }, set: { next in
-                if IOSProtectionDecisions.navigation(
-                    dirty: protectionDirty,
-                    onProtection: selection == .protection,
-                    leavesProtection: next != .protection,
-                ) == .askToDiscard {
+                if IOSProtectionDecisions.navigation(dirty: protectionDirty, leavesPage: next != selection) == .askToDiscard {
                     pendingSelection = .some(next)
                 } else {
                     selection = next
@@ -118,7 +140,7 @@
 
         @ViewBuilder private func page(_ page: IOSPage?) -> some View {
             switch page {
-            case let .tunnel(id): IOSTunnelPage(model: model, profileID: id).id(id)
+            case let .tunnel(id): IOSTunnelPage(model: model, profileID: id) { protectionDirty = $0 }.id(id)
             case .general:
                 IOSGeneralPage(model: model).toolbar {
                     if Debug.self != EmptyView.self {
@@ -171,13 +193,26 @@
             }
         }
 
+        /// The tunnel the open Protection page edits was deleted: the page moves to the tunnel it would open for now, or to the
+        /// empty state.
+        private func recoverProtectionTarget(_ ids: [UUID]) {
+            guard selection == .protection, let target = protectionTarget, !ids.contains(target) else { return }
+            protectionDirty = false
+            protectionTarget = currentProtectionTarget
+        }
+
         private func offerPendingReview() {
-            if IOSPendingReviewPlan.shouldOffer(
-                hasReview: model.review != nil, onboardingComplete: model.onboardingComplete,
+            guard mayOffer(hasReview: true) else { return }
+            // Nothing is open: a file that arrived while an import was being saved has its turn.
+            if model.review == nil { model.openHeldImport() }
+            if mayOffer(hasReview: model.review != nil) { add(.review) }
+        }
+
+        private func mayOffer(hasReview: Bool) -> Bool {
+            IOSPendingReviewPlan.shouldOffer(
+                hasReview: hasReview, onboardingComplete: model.onboardingComplete,
                 restorationPending: model.restorationPending, addSheetOpen: adding != nil, editorOpen: editing,
-            ) {
-                add(.review)
-            }
+            )
         }
 
         private func add(_ source: IOSImportSource) {
@@ -188,6 +223,7 @@
             // Leaving the sheet by a swipe drops any review it was showing; Create Empty Tunnel opens the editor next.
             if model.editor == nil {
                 model.cancelImport()
+                offerPendingReview()
             } else {
                 editing = true
             }
@@ -206,7 +242,7 @@
         }
     }
 
-    /// The first screen's grouped list. Tunnels show a short state word after the name only when not inactive.
+    /// The first screen's grouped list. A tunnel shows a short state word under its name only when not inactive.
     private struct IOSHomeList<Model: IOSAppState>: View {
         let model: Model
         @Binding var selection: IOSPage?
@@ -214,7 +250,8 @@
         let marksSelection: Bool
         let add: () -> Void
         @State private var deletion: IOSDeletionRequest?
-        @Environment(\.dynamicTypeSize) private var typeSize
+        @State private var unreadableDeletion: IOSUnreadableTunnel?
+        @State private var switching: IOSTunnelSwitching?
 
         private let settingsPages: [(page: IOSPage, title: String)] = [
             (.general, MacStrings.general), (.protection, MacStrings.protection),
@@ -231,15 +268,18 @@
         var body: some View {
             List(selection: $selection) {
                 IOSTakeoverSection(model: model)
-                IOSSelfTestSection(model: model)
+                IOSFirstConnectListSection(model: model)
                 migrationNoticeSection
                 noticeSection
                 tunnelsSection
+                unreadableSection
                 settingsSection
                 addSection
             }
             .iosCardList()
             .navigationTitle(MacStrings.appName)
+            // The title shares the bar's row with its buttons, so no empty band stands above the first card.
+            .toolbarTitleDisplayMode(.inlineLarge)
             .toolbar {
                 ToolbarItem { EditButton() }
                 // A long list keeps Add in reach without scrolling to its end; the row below stays for every list.
@@ -252,6 +292,17 @@
             }
             // Swipe and list editing present the same named decision as the detail page's Delete Tunnel.
             .iosDeleteDecision(model: model, request: $deletion)
+            .iosSwitchDecision(model: model, switching: $switching)
+            .alert(
+                unreadableDeletion.map { MacStrings.deleteTunnelTitle($0.title) } ?? "",
+                isPresented: Binding(get: { unreadableDeletion != nil }, set: { if !$0 { unreadableDeletion = nil } }),
+                presenting: unreadableDeletion,
+            ) { tunnel in
+                Button(MacStrings.deleteAction, role: .destructive) { Task { await model.deleteUnreadable(tunnel.id) } }
+                Button(MacStrings.cancel, role: .cancel) {}
+            } message: { _ in
+                Text(PlatformStrings.unreadableTunnelDelete)
+            }
         }
 
         private func requestDelete(at offsets: IndexSet) {
@@ -269,15 +320,17 @@
         @ViewBuilder private var noticeSection: some View {
             if let notice = model.statusNotice {
                 Section {
-                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                        Text(notice.title).font(IOSDesign.body.weight(.semibold))
-                        Text(notice.detail).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.status.notice")
-                    if notice.action == .checkAgain {
-                        Button("Check Again") { Task { await model.checkStatusAgain() } }
-                            .accessibilityIdentifier("wgex.status.checkAgain")
+                    IOSListCardRows {
+                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                            Text(notice.title).font(IOSDesign.body.weight(.semibold))
+                            Text(notice.detail).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("wgex.status.notice")
+                        if notice.action == .checkAgain {
+                            Button("Check Again") { Task { await model.checkStatusAgain() } }
+                                .accessibilityIdentifier("wgex.status.checkAgain")
+                        }
                     }
                 }
             }
@@ -290,24 +343,26 @@
                 + (model.firstTunnelOffer?.failed.filter { known.contains($0) }.count ?? 0)
             if offersFinish || failed > 0 {
                 Section {
-                    if offersFinish {
-                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                            Text(PlatformStrings.migrationUnfinishedTitle).font(IOSDesign.body.weight(.semibold))
-                            Text(PlatformStrings.migrationUnfinishedDetail).font(IOSDesign.footer)
-                                .foregroundStyle(IOSDesign.textSecondary)
+                    IOSListCardRows {
+                        if offersFinish {
+                            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                                Text(PlatformStrings.migrationUnfinishedTitle).font(IOSDesign.body.weight(.semibold))
+                                Text(PlatformStrings.migrationUnfinishedDetail).font(IOSDesign.footer)
+                                    .foregroundStyle(IOSDesign.textSecondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            Button(PlatformStrings.migrationFinishSettingUp, action: finishSettingUp)
+                                .accessibilityIdentifier("wgex.migration.finishSettingUp.notice")
                         }
-                        .accessibilityElement(children: .combine)
-                        Button(PlatformStrings.migrationFinishSettingUp, action: finishSettingUp)
-                            .accessibilityIdentifier("wgex.migration.finishSettingUp.notice")
-                    }
-                    if failed > 0 {
-                        VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                            Text(PlatformStrings.migrationKillSwitchNotSavedTitle).font(IOSDesign.body.weight(.semibold))
-                            Text(PlatformStrings.migrationKillSwitchNotSaved).font(IOSDesign.footer)
-                                .foregroundStyle(IOSDesign.textSecondary)
+                        if failed > 0 {
+                            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                                Text(PlatformStrings.migrationKillSwitchNotSavedTitle).font(IOSDesign.body.weight(.semibold))
+                                Text(PlatformStrings.migrationKillSwitchNotSaved).font(IOSDesign.footer)
+                                    .foregroundStyle(IOSDesign.textSecondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("wgex.migration.killSwitchNotSaved")
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("wgex.migration.killSwitchNotSaved")
                     }
                 }
             }
@@ -315,13 +370,13 @@
 
         private var tunnelsSection: some View {
             Section {
-                if model.profiles.isEmpty {
+                if model.profiles.isEmpty, model.unreadableTunnels.isEmpty {
                     Text(PlatformStrings.addAConfigurationMadeForThisDevice).foregroundStyle(IOSDesign.textSecondary)
                         .iosCardRow(.only)
                 }
                 ForEach(Array(model.profiles.enumerated()), id: \.element.id) { index, profile in
-                    NavigationLink(value: IOSPage.tunnel(profile.id)) { tunnelLabel(profile) }
-                        .accessibilityIdentifier("wgex.tunnel.row.\(profile.id.uuidString)")
+                    IOSTunnelRow(model: model, profile: profile, switching: $switching)
+                        .tag(IOSPage.tunnel(profile.id))
                         .iosCardRow(
                             IOSCardRowPosition(index: index, count: model.profiles.count),
                             selected: isSelected(.tunnel(profile.id)),
@@ -334,41 +389,23 @@
             }
         }
 
-        /// The name, truncated in the middle so both ends of a long name stay visible, with the state word kept whole
-        /// beside it; at accessibility text sizes the name takes up to three lines with the word under it.
-        /// A tunnel whose private key is not in the Keychain says so under its name; it cannot be started (see `IOSAppState`).
-        private func tunnelLabel(_ profile: TunnelProfile) -> some View {
-            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                tunnelLine(profile)
-                if model.keyIsMissing(profile.id) {
-                    Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                        .accessibilityIdentifier("wgex.tunnel.keyMissing.\(profile.id.uuidString)")
-                }
-            }
-        }
-
-        @ViewBuilder private func tunnelLine(_ profile: TunnelProfile) -> some View {
-            let word = IOSTunnelPagePresentation.listWord(
-                profileID: profile.id, status: model.status,
-                activeProfileID: model.activeProfileID, userInitiated: model.userInitiated,
-                report: model.reportState,
-            )
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                    Text(profile.name).foregroundStyle(IOSDesign.text).lineLimit(3).truncationMode(.middle)
-                    if let word {
-                        Text(word).foregroundStyle(IOSDesign.textSecondary).monospacedDigit()
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: IOSDesign.Space.medium) {
-                    Text(profile.name).foregroundStyle(IOSDesign.text).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: IOSDesign.Space.small)
-                    if let word {
-                        Text(word).foregroundStyle(IOSDesign.textSecondary).monospacedDigit().lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .layoutPriority(1)
+        /// Stored tunnels this version cannot read: named, never opened or started, and kept until the person deletes them.
+        @ViewBuilder private var unreadableSection: some View {
+            if !model.unreadableTunnels.isEmpty {
+                Section {
+                    IOSListCardRows {
+                        ForEach(model.unreadableTunnels) { tunnel in
+                            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                                Text(verbatim: tunnel.title).font(IOSDesign.body.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                                Text(PlatformStrings.unreadableTunnelNote).font(IOSDesign.footer)
+                                    .foregroundStyle(IOSDesign.textSecondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("wgex.tunnel.unreadable.\(tunnel.id.uuidString)")
+                            Button(MacStrings.deleteTunnel, role: .destructive) { unreadableDeletion = tunnel }
+                                .disabled(model.isBusy)
+                                .accessibilityIdentifier("wgex.tunnel.unreadable.delete.\(tunnel.id.uuidString)")
+                        }
                     }
                 }
             }
@@ -399,7 +436,7 @@
                     .foregroundStyle(IOSDesign.accent)
                     .iosCardRow(.only)
             } footer: {
-                if let message = model.operationMessage {
+                if let message = model.listedOperationMessage {
                     Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary).iosListHeader()
                 }
             }

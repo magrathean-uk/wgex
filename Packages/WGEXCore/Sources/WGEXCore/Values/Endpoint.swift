@@ -60,8 +60,10 @@ public struct Endpoint: Codable, Sendable, Hashable {
               !last.lowercased().hasPrefix("0x"),
               labels.allSatisfy({ label in
                   (1 ... 63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
-                      label.utf8
-                      .allSatisfy { (65 ... 90).contains($0) || (97 ... 122).contains($0) || (48 ... 57).contains($0) || $0 == 45 }
+                      // Underscores are not in the host name standard, but internal names have them and resolvers accept them.
+                      label.utf8.allSatisfy {
+                          (65 ... 90).contains($0) || (97 ... 122).contains($0) || (48 ... 57).contains($0) || $0 == 45 || $0 == 95
+                      }
               }) else { throw .invalidEndpoint }
     }
 

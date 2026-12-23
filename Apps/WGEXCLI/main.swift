@@ -13,5 +13,6 @@ private let client = DaemonClient(
 private let cli = WGEXCLICore(client: client, service: ServiceController())
 private let result = await cli.run(Array(CommandLine.arguments.dropFirst()))
 await client.disconnect()
-FileHandle.standardOutput.write(Data(result.output.utf8))
+// An error never lands in the file a command's result is redirected to (`wgex export NAME > file`).
+(result.isError ? FileHandle.standardError : FileHandle.standardOutput).write(Data(result.output.utf8))
 exit(result.exitCode)

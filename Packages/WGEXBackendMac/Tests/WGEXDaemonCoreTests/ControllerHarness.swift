@@ -5,6 +5,7 @@ import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 import WGEXTesting
 
 package final class ControllerHarness: Sendable {
@@ -81,6 +82,12 @@ package final class ControllerHarness: Sendable {
 
     package func start() async throws -> Generation {
         try await controller.start(profileID: profile.id, connectionUID: Self.uid, secrets: Self.bundle())
+    }
+
+    /// The profile's server answers. A tunnel without a handshake is set up, but no retry calls it active again.
+    package func handshake(_ generation: Generation, on controller: TunnelController? = nil) async {
+        let event = EngineEvent.handshakeCompleted(peer: profile.peers[0].publicKey, at: clock.wallNow)
+        await (controller ?? self.controller).consume(event, generation: generation)
     }
 
     package func replacementController(

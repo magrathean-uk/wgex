@@ -19,7 +19,7 @@ spec.loader.exec_module(P)
 VERSIONS = {
     "bash": "GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)", "git": "git version 2.50.0",
     "swift": "Swift version 6.4.2 (swift-6.4.2-RELEASE)", "shellcheck": "ShellCheck\nversion: 0.11.0", "rg": "ripgrep 15.2.0",
-    "go": "go version go1.27.3 darwin/arm64", "xcodegen": "Version: 2.46.0", "xcodebuild": "Xcode 27.2\nBuild version 18C1",
+    "go": "go version go1.27.5 darwin/arm64", "xcodegen": "Version: 2.46.0", "xcodebuild": "Xcode 27.2\nBuild version 18C1",
     "xcode-select": "/Applications/Xcode.app/Contents/Developer", "xcrun": "/usr/bin/clang", "perl": "perl 5",
 }
 
@@ -136,7 +136,7 @@ class PrereqTests(unittest.TestCase):
         self.assertEqual(P.lock_value(text, "xcode", "version"), "27.2")
         self.assertEqual(P.lock_value(text, "shell", "bash"), "3.2")
         self.assertEqual(P.lock_value(text, "homebrew", "shellcheck"), "0.11.0")
-        self.assertEqual(P.lock_value(text, "go", "version"), "go1.27.3")
+        self.assertEqual(P.lock_value(text, "go", "version"), "go1.27.5")
         self.assertIsNone(P.lock_value(text, "homebrew", "nonexistent"))
         self.assertTrue(P.at_least("6.4.4", "6.4.2") and P.at_least("27.2", "27.2") and not P.at_least("6.4", "6.4.2"))
 

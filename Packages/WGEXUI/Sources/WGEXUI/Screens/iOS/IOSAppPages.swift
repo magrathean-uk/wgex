@@ -25,6 +25,7 @@
             }
             .formStyle(.iosCards)
             .navigationTitle(MacStrings.general)
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -69,6 +70,7 @@
                 }
             }
             .navigationTitle(MacStrings.protection)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(draft?.isDirty == true)
             .toolbar {
                 if draft?.isDirty == true {
@@ -98,7 +100,7 @@
                 forceAllTrafficSection
                 localNetworkSection
                 dnsSection(current)
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: current.profileID) {
                     Section { Text(message).foregroundStyle(IOSDesign.textSecondary) }
                 }
                 Section(MacStrings.whatWGEXCannotProtect) {
@@ -213,6 +215,10 @@
                     // The whole 44 pt row focuses the field, not only its line of text.
                     .frame(maxWidth: .infinity, minHeight: domainsRowHeight, alignment: .leading)
                     .iosRowTapArea { domainsFocused = true }
+                    // Save is off for it, so the row says what is missing.
+                    if let problem = current.splitProblem {
+                        IOSRowCaption(problem, tone: .error).accessibilityIdentifier("wgex.protection.splitProblem")
+                    }
                 }
             } footer: {
                 if current.dnsPolicy == .systemDefault {
@@ -334,8 +340,11 @@
                     NavigationLink {
                         IOSAcknowledgementsPage(text: acknowledgements ?? MacStrings.acknowledgementsUnavailable)
                     } label: {
-                        LabeledContent(MacStrings.acknowledgements, value: acknowledgements == nil ? MacStrings.unavailable : "")
+                        IOSRowLinkLabel {
+                            LabeledContent(MacStrings.acknowledgements, value: acknowledgements == nil ? MacStrings.unavailable : "")
+                        }
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("wgex.about.acknowledgements")
                 }
                 helpSection

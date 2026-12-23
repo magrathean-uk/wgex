@@ -5,6 +5,14 @@ import Foundation
 import Observation
 import WGEXCore
 import WGEXDiagnostics
+import WGEXNEClient
+
+/// A backend whose tunnel keeps a report of its own that is read only on request.
+internal nonisolated protocol ProviderReportSource: Sendable {
+    func refreshProviderReport() async
+}
+
+extension NEManagerClient: ProviderReportSource {}
 
 @MainActor @Observable
 internal final class IOSLogState {
@@ -14,6 +22,8 @@ internal final class IOSLogState {
     @ObservationIgnored private var renderedCount = -1
     @ObservationIgnored private var renderedLast: SharedLogFile.Entry?
     @ObservationIgnored internal let file: SharedLogFile
+    /// The version of the file that `entries` came from.
+    @ObservationIgnored internal var version: SharedLogFile.Version?
     @ObservationIgnored internal var refreshInterval: Duration = .seconds(1)
 
     internal init(file: SharedLogFile) {
@@ -49,10 +59,31 @@ internal extension AppModel {
 
     /// The view owns this task. Closing it cancels polling; reopening reads the persisted log immediately.
     func watchLog() async {
+        async let events: Void = watchEvents()
+        await watchLines()
+        await events
+    }
+
+    /// The running tunnel keeps its handshakes itself, so it is asked for them while the page is open; they arrive with the
+    /// status as events.
+    private func watchEvents() async {
+        guard let source = backend as? any ProviderReportSource else { return }
         while !Task.isCancelled {
-            // Reading is cheap; formatting happens only if the Raw view asks for `logText`, and nothing is published when
-            // the file has not changed, so an idle log does not wake the screen.
-            log.update(log.file.read())
+            await source.refreshProviderReport()
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch { break }
+        }
+    }
+
+    private func watchLines() async {
+        while !Task.isCancelled {
+            // A full log is slow to read, so an unchanged file is not read again and a changed one is read off the main thread.
+            // Formatting happens only if the Raw view asks for `logText`, and nothing is published without a change, so an idle
+            // log does not wake the screen.
+            if let fresh = await log.file.read(changedSince: log.version) {
+                log.version = fresh.version
+                log.update(fresh.entries)
+            }
             do { try await Task.sleep(for: log.refreshInterval) }
             catch { break }
         }

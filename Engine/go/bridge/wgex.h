@@ -103,12 +103,16 @@ int32_t      wgex_down(wgex_handle h);
 /* Idempotent; see the callback rule above. */
 int32_t      wgex_destroy(wgex_handle h);
 /* Returns at once; rebinds in the background (BindUpdate up to 10 x 500 ms, then keepalives),
-   cancelling a previous attempt. The outcome arrives as an engine event "socketsBumped". */
+   cancelling a previous attempt. A wgex_force_handshake called meanwhile runs after the rebind.
+   The outcome arrives as an engine event "socketsBumped". */
 int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6);
 /* Only {"kind":"udp"} until phase 6 (udp -> udp rebinds on the same port); else WGEX_EINVAL. */
 int32_t      wgex_set_transport(wgex_handle h, const char *transport_json, size_t len);
 /* Per peer: ExpireCurrentKeypairs + SendHandshakeInitiation; no peer replacement. */
 int32_t      wgex_force_handshake(wgex_handle h);
+/* The same for the one peer with this raw 32-byte public key; the sessions of the other peers go
+   on. An unknown peer is ignored; any other length returns WGEX_EINVAL. */
+int32_t      wgex_force_handshake_peer(wgex_handle h, const uint8_t *public_key, size_t len);
 /* iOS/tvOS: descriptor scan for the NE utun socket; -1 if none and always -1 on macOS. */
 int32_t      wgex_find_utun_fd(void);
 /* {"interface_name","listen_port","sampled_at","peers":[{"public_key","endpoint",

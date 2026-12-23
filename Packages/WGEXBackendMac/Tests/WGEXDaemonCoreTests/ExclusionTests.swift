@@ -145,6 +145,12 @@ private struct ExclusionTests {
         #expect(state.profileID == profile.id)
         #expect(try state.ranges == [IPAddressRange("198.51.100.0/24"), IPAddressRange("203.0.113.5")])
         #expect(state.unresolved == ["b.example.test", "c.example.test"])
+        // One address family that could not be looked up: what is known is excluded, and the name is reported all the same.
+        let partial = try TunnelController.exclusionState(
+            profile, found: ["a.example.test": [IPAddressRange("203.0.113.5")]], partial: ["a.example.test"],
+        )
+        #expect(try partial.resolved == [IPAddressRange("203.0.113.5")])
+        #expect(partial.unresolved == profile.exclusions.hostNames)
 
         // Hosts spread across separate IPv6 subtrees so carving around them needs over 4096 routes.
         let many = try (0 ..< 64).map { try IPAddressRange("\(String(0x2000 + $0 * 0x40, radix: 16))::1") }
@@ -200,30 +206,38 @@ private struct ExclusionTests {
     }
 }
 
-/// One TCP or UDP packet on a named interface for the first-match check.
-private struct ExclusionProbe {
-    let interface: String
-    let out: Bool
-    let proto: PFRule.ProtocolName
-    let source: String
-    let sourcePort: UInt16
-    let destination: String
-    let port: UInt16
+/// One TCP or UDP packet on a named interface for the first-match check, without a tag. `uid` is its sender's, if that matters.
+package struct ExclusionProbe: Sendable {
+    package let interface: String
+    package let out: Bool
+    package let proto: PFRule.ProtocolName
+    package let source: String
+    package let sourcePort: UInt16
+    package let destination: String
+    package let port: UInt16
+    package let uid: UInt32?
 
-    init(
+    package init(
         _ interface: String, out: Bool, _ proto: PFRule.ProtocolName,
-        _ source: String, _ sourcePort: UInt16, _ destination: String, _ port: UInt16,
+        _ source: String, _ sourcePort: UInt16, _ destination: String, _ port: UInt16, uid: UInt32? = nil,
     ) {
         self.interface = interface; self.out = out; self.proto = proto
         self.source = source; self.sourcePort = sourcePort; self.destination = destination; self.port = port
+        self.uid = uid
     }
 }
 
-private extension PFRule {
-    /// A conservative matcher: user, group and route-to selectors are treated as matching any packet, so a pass that
+package extension PFRule {
+    /// A user or tag selector the probe says nothing about counts for a pass and against a block: neither may hide a leak.
+    private func admitsSender(of probe: ExclusionProbe) -> Bool {
+        let user = uid == nil || (probe.uid.map { $0 == uid } ?? (action == .pass))
+        return user && (tagged == nil || action == .pass)
+    }
+
+    /// A conservative matcher: group and route-to selectors are treated as matching any packet, so a pass that
     /// could apply is never missed; ICMP-type rules never match a TCP or UDP probe.
     func admits(_ probe: ExclusionProbe, physical: [String: [String]], lan: [IPAddressRange], table: [IPAddressRange]) -> Bool {
-        guard icmpType == nil else { return false }
+        guard icmpType == nil, admitsSender(of: probe) else { return false }
         if let direction, direction != (probe.out ? .outbound : .inbound) {
             return false
         }

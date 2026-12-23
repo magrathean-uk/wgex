@@ -29,6 +29,11 @@ var ErrUnsafe = errors.New("unsafe state path or ownership")
 var ErrPublishUncertain = errors.New("state published but not durable")
 var ErrClosed = errors.New("state store closed")
 
+const temporaryPrefix = ".wgex-tmp-"
+
+// fsync makes the entries of a directory durable; tests replace it to fail.
+var fsync = unix.Fsync
+
 type Store struct {
 	mu                     sync.Mutex
 	root, records, secrets int
@@ -41,7 +46,8 @@ var _ ports.State = (*Store)(nil)
 // Open opens or creates the final directory of an absolute path. Every path
 // component is opened without following symlinks; parents must already exist.
 // Existing service directories and files must have exactly the expected owner
-// and permissions. The returned store must be closed by its owner.
+// and permissions. The returned store must be closed by its owner. Only one store
+// may be open for a path: opening removes what an interrupted write left behind.
 func Open(path string) (*Store, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
 		return nil, ErrUnsafe
@@ -82,11 +88,49 @@ func Open(path string) (*Store, error) {
 	if err == nil {
 		s.secrets, err = s.subdir("secrets")
 	}
+	for _, dir := range []int{s.records, s.secrets} {
+		if err == nil {
+			err = s.removeTemporary(dir)
+		}
+	}
 	if err != nil {
 		s.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// removeTemporary deletes the files of writes that a kill or crash interrupted.
+// They can hold secrets, and no other method can name them. The directory is
+// synced in any case: a change whose own sync failed before the last stop is
+// read back as made, and a caller that repeats it is told so without a write.
+func (s *Store) removeTemporary(dir int) error {
+	fd, err := unix.Openat(dir, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(fd), ".")
+	defer f.Close()
+	names, err := f.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, temporaryPrefix) {
+			continue
+		}
+		var st unix.Stat_t
+		if err = unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != unix.S_IFREG {
+			continue
+		}
+		if err = unix.Unlinkat(dir, name, 0); err != nil {
+			return err
+		}
+	}
+	return fsync(dir)
 }
 func (s *Store) checkDir(fd int) error {
 	var st unix.Stat_t
@@ -134,10 +178,13 @@ func (s *Store) Close() error {
 	return err
 }
 func validName(name string) bool {
-	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00") && !strings.HasPrefix(name, ".wgex-tmp-")
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00") && !strings.HasPrefix(name, temporaryPrefix)
 }
+
+// secretName accepts any name, "bundle/<profile>" among them: only the hash
+// becomes a file name.
 func secretName(owner contract.OwnerID, name string) (string, error) {
-	if owner == "" || !validName(name) {
+	if owner == "" || name == "" {
 		return "", ErrUnsafe
 	}
 	h := sha256.New()
@@ -206,7 +253,7 @@ func (s *Store) write(ctx context.Context, dir int, name string, data []byte) er
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	tmp := ".wgex-tmp-" + hex.EncodeToString(nonce[:])
+	tmp := temporaryPrefix + hex.EncodeToString(nonce[:])
 	fd, err := unix.Openat(dir, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return err
@@ -235,7 +282,7 @@ func (s *Store) write(ctx context.Context, dir int, name string, data []byte) er
 	if err = unix.Renameat(dir, tmp, dir, name); err != nil {
 		return err
 	}
-	if err = unix.Fsync(dir); err != nil {
+	if err = fsync(dir); err != nil {
 		return fmt.Errorf("%w: %v", ErrPublishUncertain, err)
 	}
 	return nil
@@ -251,13 +298,17 @@ func (s *Store) delete(ctx context.Context, dir int, name string) error {
 		return ErrUnsafe
 	}
 	ok, err := s.checkFile(dir, name)
-	if err != nil || !ok {
+	if err != nil {
 		return err
 	}
-	if err = unix.Unlinkat(dir, name, 0); err != nil {
-		return err
+	// An absent file may be one whose removal was not synced yet, so that is
+	// done before the caller forgets it.
+	if ok {
+		if err = unix.Unlinkat(dir, name, 0); err != nil {
+			return err
+		}
 	}
-	return unix.Fsync(dir)
+	return fsync(dir)
 }
 func (s *Store) Read(c context.Context, n string) ([]byte, error) {
 	s.mu.Lock()

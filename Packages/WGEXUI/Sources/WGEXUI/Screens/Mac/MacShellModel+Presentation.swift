@@ -5,25 +5,11 @@
     import WGEXCore
 
     public extension MacShellModel {
-        /// Longest allowed-networks list the menu joins in full; longer lists show the editor's summary.
-        nonisolated static let menuNetworksJoinLimit = 3
-
-        /// The active profile's allowed networks for the menu line, nil when there is no profile.
-        var menuNetworks: String? {
-            guard let profile = activeProfile else { return nil }
-            var seen = Set<String>()
-            let texts = profile.peers.flatMap(\.allowedIPs).map(\.description).filter { seen.insert($0).inserted }
-            guard !texts.isEmpty else { return MacStrings.allowedNetworksLine(MacStrings.none) }
-            if texts.count <= Self.menuNetworksJoinLimit {
-                return MacStrings.allowedNetworksLine(texts.joined(separator: ", "))
-            }
-            return MacStrings.allowedNetworksLine(AllowedIPsModel(texts).summary)
-        }
-
         /// Whether the sign-in window may be offered: traffic is blocked (derived from enforcement, even during
         /// preparing/reasserting), or a tunnel that is meant to be up is connecting, reconnecting or failed. The last case is
         /// the kill switch off on a captive network: the service still holds back app name resolution then (see
-        /// `docs/protection-semantics.md`), and the service accepts the window whenever a tunnel is intended.
+        /// `docs/protection-semantics.md`), and the service accepts the window whenever a tunnel is intended. Without its keys
+        /// a tunnel has stopped trying and holds nothing back, so a sign-in page is not what it waits for.
         var showsCaptiveButton: Bool {
             if status.protection == .blocked { return true }
             // Only for a tunnel the service still means to bring up: after a failed stop or a rolled-back cutover the phase
@@ -32,6 +18,7 @@
             let verdict = presentation.verdict
             guard verdict == .connecting || verdict == .reasserting || verdict == .unprotected else { return false }
             switch status.phase {
+            case .failed(_, _, needsSecrets: true): return false
             case .preparing, .configuring, .reasserting, .failed: return true
             case .idle, .active, .captiveWindow, .stopping: return false
             }
@@ -49,7 +36,9 @@
             }
             return switch designPresentation.action {
             case .disconnect, .cancel, .checkAgain: !hostGuarded
-            default: canConnect
+            case .endCaptiveWindow: !hostGuarded && !busy
+            // The command's own tunnel decides, not the window's selection.
+            case .connect, .reconnect: !hostGuarded && !busy && activeProfile.map(canActivate) == true
             }
         }
 

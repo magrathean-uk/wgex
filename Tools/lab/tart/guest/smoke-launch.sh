@@ -90,10 +90,12 @@ real_launch() {
   return 1
 }
 real_wait_window() { wait_until "$timeout" ax_has "$window_id" || {
-  echo "no main window ($window_id) in ${timeout}s"; return 1
+  echo "no main window ($window_id) in ${timeout}s"
+  return 1
 }; }
 real_wait_status_item() { wait_until "$timeout" has_status_item || {
-  echo "no status item in ${timeout}s"; return 1
+  echo "no status item in ${timeout}s"
+  return 1
 }; }
 real_walk_sidebar() {
   # SwiftUI sidebar rows follow arrow keys: down through every page, checking after each step that WGEX still runs and
@@ -101,7 +103,8 @@ real_walk_sidebar() {
   local step
   for ((step = 1; step <= sidebar_steps; step++)); do
     osascript "$stage/arrow-keys.applescript" WGEX 1 "$sidebar_id" down 1 fallback >/dev/null 2>&1 || {
-      echo "sidebar step $step failed"; return 1
+      echo "sidebar step $step failed"
+      return 1
     }
     if ! { process_running && ax_has "$window_id"; }; then
       echo "WGEX gone or window lost at sidebar step $step"
@@ -114,7 +117,8 @@ real_quit() {
   osascript -e "tell application \"$app\" to quit" >/dev/null 2>&1 || true
   wait_until "$timeout" process_gone || {
     echo "did not quit in ${timeout}s"
-    pkill -x WGEX || true; return 1
+    pkill -x WGEX || true
+    return 1
   }
 }
 real_crash_reports() {

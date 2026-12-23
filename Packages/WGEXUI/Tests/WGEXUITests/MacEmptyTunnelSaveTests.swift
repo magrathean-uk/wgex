@@ -91,6 +91,29 @@
             #expect(await strict.takeQuarantinedProfiles() == [saved.id])
         }
 
+        @Test func `the editor knows the keys of the other saved tunnels and not its own`() async throws {
+            let rig = rig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            rig.app.openNewProfile()
+            let first = try #require(rig.app.editor)
+            #expect(first.publicKeysInUse.isEmpty)
+            first.draft.name = "First"
+            let key = try #require(first.privateKeyForField())
+            try await first.save(using: rig.app.saveEditor)
+            let saved = try #require(rig.app.shell.profiles.first)
+            rig.app.openNewProfile()
+            let second = try #require(rig.app.editor)
+            #expect(second.publicKeysInUse == [saved.interface.publicKey])
+            let pasted = MacKeyPaste.commit(key, using: { try second.setPrivateKey($0) })
+            #expect(pasted)
+            #expect(second.diagnostics(for: .privateKey).contains { $0.code == .keyInUseElsewhere && $0.severity == .warning })
+            rig.app.closeEditor()
+            rig.app.shell.selectByAction(saved.id)
+            rig.app.openEditor()
+            for _ in 0 ..< 200 where rig.app.editor == nil { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(rig.app.editor?.publicKeysInUse.isEmpty == true)
+        }
+
         /// M07-T14: the lab row's own steps (Generate Key Pair, a name, an address, no server) must store the tunnel.
         @Test func `an empty tunnel with a regenerated key and an address is stored`() async throws {
             let rig = rig()

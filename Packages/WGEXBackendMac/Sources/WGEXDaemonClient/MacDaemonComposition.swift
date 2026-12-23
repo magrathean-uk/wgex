@@ -59,10 +59,24 @@ public struct MacDaemonComposition: Sendable {
 
     /// M04-T34: installs a saved tunnel the daemon lost, binding its secret references as a save does, only while the daemon
     /// still lacks it and only on `connection`. A registration installed meanwhile is never overwritten. True when sent.
-    public func installMissing(_ profile: TunnelProfile, onConnection connection: Int) async throws -> Bool {
+    /// `replacing`: the daemon has not taken the tunnel's last save, so an older registration is replaced.
+    public func installMissing(_ profile: TunnelProfile, onConnection connection: Int, replacing: Bool = false) async throws -> Bool {
         try checkGuard()
         try await registerSecretReferences(profile)
-        return try await client.installMissing(profile, onConnection: connection)
+        return try await client.installMissing(profile, onConnection: connection, replacing: replacing)
+    }
+
+    /// What an install alone does not carry: a tunnel set to start before login gets its start-up choice again (a reinstalled
+    /// daemon has none), and one that starts without the app gets its current keys.
+    public func restoreAutomaticStart(_ profile: TunnelProfile) async throws {
+        try checkGuard()
+        // A status another user's tunnel hides shows no armed tunnel of this one.
+        if case let .status(status)? = try? await client.request(.status), status.onDemand?.armedProfileID == profile.id {
+            try await client.armOnDemand(profile.id)
+        }
+        if profile.macOptions.startBeforeLogin {
+            try await client.setStartBeforeLogin(profile.id, enabled: true)
+        }
     }
 
     @discardableResult
@@ -113,20 +127,23 @@ public struct MacDaemonComposition: Sendable {
         }
     }
 
-    /// Explicit user action: obtain the admin right and hold it through daemon preparation.
+    /// Explicit user action: obtain the admin right and hold it through daemon preparation. Returns once the new service
+    /// answered, or once macOS asks the user to allow it (`changed` reported `.needsApproval`).
     public func finishUpdate(
         service: any ServiceControlling,
         changed: @escaping @Sendable (UpdateHandoffState) async -> Void,
     ) async throws {
         try checkGuard()
         let grant = try await authorizeSecureInstall()
-        try await DaemonUpdateHandoff.run(
+        let outcome = try await DaemonUpdateHandoff.run(
             client: client,
             service: service,
             currentBuild: client.clientBuild,
             grant: grant,
             changed: changed,
         )
+        // The new service starts only once the user has allowed it; the app's approval watch connects to it then.
+        guard outcome == .ready else { return }
         let hello = try await client.connect()
         guard await hello.daemonBuild == client.clientBuild else { throw DaemonError.disconnected }
     }

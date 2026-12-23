@@ -34,12 +34,27 @@ private struct IOSIntegrationContractTests {
         #expect(page.contains("report: model.reportState"))
         #expect(page.contains("row.copyActionTitle"))
         let shell = try source(screens + "IOSShellScreen.swift")
-        #expect(shell.contains("report: model.reportState"))
+        #expect(try source(screens + "IOSTunnelRow.swift").contains("report: model.reportState"))
         #expect(shell.components(separatedBy: "model.statusNotice").count == 2)
         let app = try source("Apps/WGEXiOS/AppModel.swift")
         #expect(app.contains("reportState = .interrupted(lastReport: lastReportAt)"))
         #expect(app.contains("reportState = .waiting"))
         #expect(app.contains("reportState = .current"))
+    }
+
+    @Test func `a message about one tunnel stays off other tunnels' pages and the sheets`() throws {
+        // Only the list and the setup's list of switches show every message, and there it names its tunnel.
+        for page in ["IOSTunnelPage.swift", "IOSAppPages.swift", "IOSAddTunnel.swift", "IOSShellScreen.swift", "IOSMigrationViews.swift"] {
+            let text = try source(screens + page)
+            let uses = text.components(separatedBy: "model.operationMessage").dropFirst()
+            #expect(uses.allSatisfy { $0.hasPrefix("(for: ") }, "\(page) shows a message without asking whose it is")
+        }
+    }
+
+    @Test func `a protection page asks before its draft is dropped, whichever page opened it`() throws {
+        let shell = try source(screens + "IOSShellScreen.swift")
+        #expect(shell.components(separatedBy: "{ protectionDirty = $0 }").count == 3)
+        #expect(try source(screens + "IOSTunnelPage.swift").contains("onDirtyChange: onDirtyChange"))
     }
 
     @Test func `single review keeps the later operation message`() throws {

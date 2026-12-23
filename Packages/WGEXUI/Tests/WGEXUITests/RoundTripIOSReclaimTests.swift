@@ -5,7 +5,7 @@
     import Foundation
     import Testing
 
-    /// #13: an iOS export folder that an ended app never discarded is reclaimed by the next export, and only such a folder.
+    /// #13: an iOS export folder that an ended app never discarded is reclaimed by the next export or launch, and only such a folder.
     @MainActor
     private struct RoundTripIOSReclaimTests {
         @Test
@@ -20,14 +20,19 @@
                 #expect(utimes(url.path, [stamp, stamp]) == 0)
                 return url
             }
-            let prefix = IOSTunnelArchive.exportFolderPrefix
+            let prefix = IOSExportFolders.prefix
             let stale = try folder("\(prefix)\(UUID().uuidString)", age: 7200)
             let recent = try folder("\(prefix)\(UUID().uuidString)", age: 10)
             let foreign = try folder("\(prefix)notes", age: 7200)
             let other = try folder("Other-\(UUID().uuidString)", age: 7200)
-            IOSTunnelArchive.reclaimStaleExports(in: temporary)
+            IOSExportFolders.reclaimStale(in: temporary)
             #expect(!FileManager.default.fileExists(atPath: stale.path))
             for kept in [recent, foreign, other] { #expect(FileManager.default.fileExists(atPath: kept.path)) }
+            // At launch nothing can be shared yet, so an age protects no export folder, not even one dated in the future.
+            let ahead = try folder("\(prefix)\(UUID().uuidString)", age: -3600)
+            IOSExportFolders.reclaimStale(in: temporary, olderThan: -.infinity)
+            for gone in [recent, ahead] { #expect(!FileManager.default.fileExists(atPath: gone.path)) }
+            for kept in [foreign, other] { #expect(FileManager.default.fileExists(atPath: kept.path)) }
         }
     }
 #endif

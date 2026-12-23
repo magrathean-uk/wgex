@@ -50,6 +50,8 @@
                         .wgexControl(.editor, "addExclusion", label: MacStrings.addExclusion)
                     IOSRowCaption(MacStrings.exclusionsNote)
                         .wgexAX(.editor, "exclusionsNote", label: MacStrings.exclusionsNote)
+                    IOSRowCaption(MacStrings.exclusionNamesNote)
+                        .wgexAX(.editor, "exclusionNamesNote", label: MacStrings.exclusionNamesNote)
                     if model.draft.protection.effectiveIOS.includeAllNetworks, !model.draft.exclusions.isEmpty {
                         IOSRowCaption(UserStrings.exclusionsForceAllTrafficWarning, tone: .caution)
                     }

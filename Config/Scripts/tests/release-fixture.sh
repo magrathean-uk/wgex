@@ -47,17 +47,20 @@ fixture_make() {
 # with a green marker for HEAD; DIR.bin holds the stand-in tools; DIR.profiles holds the provisioning profile.
 fixture_build() {
   local dir="$1" bin="$1.bin"
-  mkdir -p "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
+  mkdir -p "$dir/Config/Scripts" "$dir/Engine/scripts" "$dir/Packages/WGEXEngine/Binary" "$dir/Tools/lint" "$dir.out" "$dir.profiles" "$dir.remote/fixture-org"
   : >"$dir.profiles/$FIXTURE_PROFILE.provisionprofile"
   printf 'Config/Local.xcconfig\n' >"$dir/.gitignore"
   printf 'import sys\nsys.exit(0)\n' >"$dir/Engine/scripts/source-digest.py"
+  printf '{"source_engine_dirty": false}\n' >"$dir/Packages/WGEXEngine/Binary/provenance.json"
   # Stand-ins for the repository's own build helpers: the real ones need Xcode. The constraint check fails on a marker word.
   printf 'import sys\nsys.exit(0)\n' >"$dir/Config/Scripts/verify-package-resolved.py"
   printf '#!/bin/bash\nexit 0\n' >"$dir/Config/Scripts/generate-build-identifiers.sh"
   printf 'import sys\nsys.exit(1 if b"NO-CONSTRAINT" in open(sys.argv[1], "rb").read() else 0)\n' >"$dir/Config/Scripts/check-launch-constraint.py"
   # shellcheck disable=SC2016
-  printf '#!/bin/bash\n[[ "${STUB_ENTITLEMENTS_FAIL-0}" == 1 ]] && exit 1\nexit 0\n' >"$dir/Tools/lint/check-entitlements.sh"
-  printf "  forbidden='WGEXLab|FakeTunnel|wgex_test_'\n" >"$dir/Engine/scripts/check-link.sh"
+  printf '#!/bin/bash\n[[ "${STUB_ENTITLEMENTS_FAIL-0}" == 1 || " $* " != *" --developer-id "* ]] && exit 1\nexit 0\n' >"$dir/Tools/lint/check-entitlements.sh"
+  # The link check fails on a marker word in any of the three programs of the products folder it is given.
+  # shellcheck disable=SC2016
+  printf '#!/bin/bash\n[[ "$1 $2 $3" == "--release mac ordinary" ]] || exit 1\nc="$4/Release/WGEX.app/Contents"\n! grep -Eq "WGEXLab|FakeTunnel|wgex_test_" "$c/MacOS/WGEXDaemon" "$c/MacOS/WGEX" "$c/Helpers/wgex"\n' >"$dir/Engine/scripts/check-link.sh"
   printf 'project: fixture\n' >"$dir/project.yml"
   cat >"$dir/Config/Base.xcconfig" <<'XC'
 WGEX_TEAM = ABCDE12345
@@ -78,6 +81,7 @@ WGEX_SPARKLE_FEED_URL = https:/\$(WGEX_SLASH)feed.fixture.test/wgex/appcast.xml
 WGEX_SPARKLE_PUBLIC_ED_KEY = $FIXTURE_KEY
 WGEX_RELEASE_REPO = fixture-org/fixture-repo
 XC
+  fixture_tools "$dir" "$bin"
   (
     cd "$dir" || exit 1
     # The caller's git configuration (signing, tag messages, hooks) must not change the fixture.
@@ -98,6 +102,11 @@ XC
     git remote add origin "$dir.remote/fixture-org/fixture-repo"
     git push -q origin v2026.01.0 v2026.01.1
   )
+}
+
+# fixture_tools DIR BIN: the stand-in tools in BIN, and DIR/Toolchain.lock with the hashes of the Sparkle ones as the pinned release.
+fixture_tools() {
+  local dir="$1" bin="$2"
   # Tools that would sign, package, upload or contact Apple only record that they were called.
   local tool
   for tool in gh xcodegen spctl; do fixture_stub "$bin" "$tool" ':'; done
@@ -131,7 +140,7 @@ f="$c/Frameworks/Sparkle.framework/Versions/B"
 mkdir -p "$c/MacOS" "$c/Helpers" "$f/XPCServices/Installer.xpc" "$f/Updater.app" "$dd/Logs/Build"
 echo "${STUB_DAEMON_CONTENT:-constrained daemon}" >"$c/MacOS/WGEXDaemon"
 echo app >"$c/MacOS/WGEX"
-echo cli >"$c/Helpers/wgex"
+echo "${STUB_CLI_CONTENT:-cli}" >"$c/Helpers/wgex"
 echo updater >"$f/Autoupdate"
 chmod 755 "$c/MacOS/WGEX" "$c/MacOS/WGEXDaemon" "$c/Helpers/wgex" "$f/Autoupdate"
 echo plist >"$c/Info.plist"
@@ -151,6 +160,13 @@ echo '     1 valid identities found'"
 while (($#)); do [[ "$1" == -o ]] && out="$2"; shift; done
 { echo "<rss><item><sparkle:version>${STUB_APPCAST_VERSION:-2}</sparkle:version><enclosure sparkle:edSignature=\"FIXTURESIGNATURE\"/></item></rss>"
   [[ "${STUB_APPCAST_UNSIGNED:-0}" == 1 ]] || echo "<!-- sparkle-signatures: fixture -->"; } >"$out"'
+  {
+    printf '[sparkle]\ntools_sha256 = [\n'
+    for tool in generate_appcast sign_update generate_keys; do
+      printf '  "%s  %s",\n' "$(shasum -a 256 "$bin/$tool" | cut -d' ' -f1)" "$tool"
+    done
+    printf ']\n'
+  } >"$dir/Toolchain.lock"
 }
 
 # fixture_run DIR ARGS...: the release script against fixture DIR, with the stand-ins first on PATH. It first proves the stand-ins
@@ -168,6 +184,6 @@ fixture_run() {
   for name in $(compgen -e); do
     case "$name" in STUB_*) printf '%s=%s\n' "$name" "${!name}" >>"$dir.bin/stub.env" ;; esac
   done
-  WGEX_RELEASE_ROOT="$dir" WGEX_RELEASE_OUT="$dir.out" WGEX_RELEASE_PROFILE_DIR="$dir.profiles" WGEX_SPARKLE_BIN="$dir.bin" \
+  WGEX_RELEASE_STAPLE_PAUSE=0 WGEX_RELEASE_ROOT="$dir" WGEX_RELEASE_OUT="$dir.out" WGEX_RELEASE_PROFILE_DIR="$dir.profiles" WGEX_SPARKLE_BIN="$dir.bin" \
     PATH="$dir.bin:$PATH" bash "$RELEASE_SCRIPT" "$@"
 }

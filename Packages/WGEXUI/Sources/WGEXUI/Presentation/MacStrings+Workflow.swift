@@ -5,7 +5,7 @@ public nonisolated extension MacStrings {
     /// Progress while registration is being replaced.
     static let finishingUpdate = "Finishing the update…"
     /// Replacement registration requires a new System Settings approval.
-    static let needsApprovalAgain = "Needs approval again"
+    static let needsApprovalAgain = "Needs approval again. With a kill switch or Lockdown on, traffic stays blocked until you allow WGEX or restart the Mac."
     /// A heartbeat proves service liveness independently of protection verification.
     static let serviceResponding = "Background service is responding"
     /// Install evidence is unavailable without a service report.
@@ -65,7 +65,7 @@ public nonisolated extension MacStrings {
     /// Consequence for the service workflow outcome.
     static let serviceConsequence = "Protection cannot be verified while the background service is unavailable."
     /// Action for the service workflow outcome.
-    static let serviceAction = "Open Settings → Service, check approval and try again."
+    static let serviceAction = "Open the \(backgroundServicePage) page, check approval and try again."
     /// Title for the permission workflow outcome.
     static let permissionTitle = "Permission needed"
     /// Consequence for the permission workflow outcome.
@@ -95,7 +95,7 @@ public nonisolated extension MacStrings {
     /// Consequence for the secureCancelled workflow outcome.
     static let secureCancelledConsequence = "Secure install remains at its previous state."
     /// Action for the secureCancelled workflow outcome.
-    static let secureCancelledAction = "Choose Secure Install… when you are ready to authorise it."
+    static let secureCancelledAction = "Choose \(secureInstall) on the \(backgroundServicePage) page when you are ready to authorise it."
     /// Title for the hostGuard workflow outcome.
     static let hostGuardTitle = "VM lab required"
     /// Consequence for the hostGuard workflow outcome.
@@ -114,6 +114,12 @@ public nonisolated extension MacStrings {
     static let protocolMismatchConsequence = "The app and background service cannot exchange this request."
     /// Action for the protocolMismatch workflow outcome.
     static let protocolMismatchAction = "Install matching versions of the app and service."
+    /// Title for the serviceOutdated workflow outcome.
+    static let serviceOutdatedTitle = "Service is out of date"
+    /// Consequence for the serviceOutdated workflow outcome.
+    static let serviceOutdatedConsequence = "WGEX was updated, but the background service is still the older version."
+    /// Action for the serviceOutdated workflow outcome.
+    static let serviceOutdatedAction = "Choose Update Service… in the window or the menu."
     /// Title for the appTooOld workflow outcome.
     static let appTooOldTitle = "App is out of date"
     /// Consequence for the appTooOld workflow outcome.
@@ -123,15 +129,15 @@ public nonisolated extension MacStrings {
     /// Title for the downgrade workflow outcome.
     static let downgradeTitle = "Older service refused"
     /// Consequence for the downgrade workflow outcome.
-    static let downgradeConsequence = "The background service is older than the trusted version."
+    static let downgradeConsequence = "A newer version of WGEX has already run on this Mac, so the background service of this older one does not start."
     /// Action for the downgrade workflow outcome.
-    static let downgradeAction = "Install the current service from Settings → Service."
+    static let downgradeAction = "Install that version or a newer one. An older version cannot replace a newer one."
     /// Title for the secureRequired workflow outcome.
     static let secureRequiredTitle = "Secure install needed"
     /// Consequence for the secureRequired workflow outcome.
     static let secureRequiredConsequence = "The requested operation is unavailable until the app and service are secured."
     /// Action for the secureRequired workflow outcome.
-    static let secureRequiredAction = "Choose Secure Install… in Settings → Service."
+    static let secureRequiredAction = "Choose \(secureInstall) on the \(backgroundServicePage) page."
     /// Title for the busy workflow outcome.
     static let busyTitle = "Operation in progress"
     /// Consequence for the busy workflow outcome.
@@ -166,6 +172,8 @@ public nonisolated extension MacStrings {
     static let deleteProfileAction = "Delete Tunnel…"
     /// Copy used by the Mac profile and service workflow.
     static let quarantinedProfiles = "Some saved tunnels could not be read. They have been skipped; other tunnels remain available. Import valid configurations to restore them."
+    /// The record of unfinished saves and deletions was damaged; it was set aside and nothing was deleted because of it.
+    static let transactionsSetAside = "WGEX\u{2019}s record of unfinished changes was damaged and has been set aside. No tunnel or key was deleted. Check the tunnel you last added, edited or deleted."
     /// Name used for an interrupted save whose tunnel has no saved document.
     static let repairUnnamedTunnel = "A tunnel that was being saved"
     /// Row text for a save that was interrupted and could not be finished or undone yet.

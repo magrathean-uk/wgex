@@ -45,11 +45,19 @@ public nonisolated enum IOSVPNTakeover {
 
     /// The tunnel WGEX is meant to be keeping on: one whose on-demand is on, or the one the person connected and has not
     /// turned off. `userWanted` is that last one. Returns nil while the tunnel is up or on its way up, while the app itself is
-    /// changing it (`appIsChangingTunnel`), and for tunnels that no longer exist.
+    /// changing it (`appIsChangingTunnel`), and for tunnels that no longer exist. Also nil while another WGEX tunnel is up or on
+    /// its way up: iOS then disabled the wanted one for that tunnel, not for another app's VPN.
     public static func notice(
         readings: [Reading], userWanted: UUID?, otherVPNSeemsActive: Bool, knownIDs: [UUID], appIsChangingTunnel: Bool,
     ) -> Notice? {
         guard !appIsChangingTunnel else { return nil }
+        let isOurs = readings.contains { reading in
+            switch reading.status {
+            case .connecting, .connected, .reasserting: knownIDs.contains(reading.profileID)
+            case .invalid, .disconnected, .disconnecting: false
+            }
+        }
+        guard !isOurs else { return nil }
         let wanted = readings.filter { known in
             knownIDs.contains(known.profileID) && (known.isOnDemandEnabled || known.profileID == userWanted)
         }

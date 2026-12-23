@@ -4,7 +4,7 @@ Status: decided in the code; owner steps below. Nothing has been sent to Apple o
 
 ## Decision
 
-`ITSAppUsesNonExemptEncryption` is **`true` (YES)** in the Info.plists of the iOS app (`Apps/WGEXiOS/Info.plist`) and of the packet tunnel extension (`Extensions/WGEXTunnel-iOS/Info.plist`), which holds the cryptography. The Live Activity extension has no encryption and does not carry the key. `ITSEncryptionExportComplianceCode` is not set: Apple issues that code only after it has reviewed documentation, and the repository must not hold a made-up one. `just store check` fails when the key is missing.
+`ITSAppUsesNonExemptEncryption` is **`true` (YES)** in the Info.plists of the iOS app (`Apps/WGEXiOS/Info.plist`) and of the packet tunnel extension (`Extensions/WGEXTunnel-iOS/Info.plist`), which holds the cryptography. `ITSEncryptionExportComplianceCode` is not set: Apple issues that code only after it has reviewed documentation, and the repository must not hold a made-up one. `just store check` fails when the key is missing.
 
 ## Why YES
 

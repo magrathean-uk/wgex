@@ -5,7 +5,8 @@
     import WGEXCore
 
     /// Notices the migration leaves in the main window: WireGuard coming back while a WGEX tunnel is wanted, a failed first
-    /// connection, blocking that could not be turned on, and the one-time suggestion to remove the old setup. Native
+    /// connection, blocking that could not be turned on, tunnels that connected by themselves in WireGuard, and the one-time
+    /// suggestion to remove the old setup. Native
     /// controls only; nothing shows when there is nothing to say.
     package struct MacMigrationNotices: View {
         package let model: MacShellModel
@@ -15,7 +16,7 @@
             model.migration.returnWarning != nil || model.migration.selfTestFailure != nil || model.migration.firstConnect != nil
                 || model.killSwitchNotApplied
                 || model.migration.killSwitchOfferID != nil
-                || model.preferences.migration.suggestionPending || showsFinishSetup
+                || model.showsOldSetupSuggestion || !model.onDemandReminders.isEmpty || showsFinishSetup
         }
 
         /// A migration that was left unfinished, with setup not on screen.
@@ -49,11 +50,39 @@
                 if model.killSwitchNotApplied {
                     notice(MigrationCopy.killSwitchNotApplied) { model.dismissKillSwitchNotApplied() }
                 }
-                if model.preferences.migration.suggestionPending {
-                    notice(MigrationCopy.removeOldSetup) { model.dismissOldSetupSuggestion() }
+                if !model.onDemandReminders.isEmpty { onDemandReminder(model.onDemandReminders) }
+                if model.showsOldSetupSuggestion {
+                    notice(MigrationCopy.removeOldSetup(keep: model.tunnelsToKeepInWireGuard), check: true) {
+                        model.dismissOldSetupSuggestion()
+                    }
                 }
             }
             .padding(.top, showsAny ? 8 : 0)
+        }
+
+        /// The tunnels to set on-demand activation up for again, with a way to the page of each one (the first three).
+        private func onDemandReminder(_ reminders: [MacShellModel.OnDemandReminder]) -> some View {
+            let text = MigrationCopy.onDemandReminder(reminders.map(\.name))
+            return GroupBox {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        ForEach(reminders.filter { $0.profileID != nil }.prefix(3), id: \.name) { reminder in
+                            if let id = reminder.profileID {
+                                let title = MigrationCopy.openTunnel(reminder.name)
+                                Button(title) { model.windowSelection = .tunnel(id) }
+                                    .wgexControl(.main, "openOnDemandTunnel", label: title, item: id.uuidString)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 12)
+                        Button(MigrationCopy.dismiss) { model.dismissOnDemandReminder() }
+                            .wgexControl(.main, "migrationDismiss", label: MigrationCopy.dismiss)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .wgexAX(.main, "migrationNotice", label: text)
         }
 
         /// The test while it runs: its steps as they stand, and Cancel Test. The verdict comes as the notice below when it ends.
@@ -98,7 +127,7 @@
                         Spacer()
                         Button(MigrationCopy.killSwitchOfferDone) { model.finishKillSwitchOffer() }
                             .wgexControl(.main, "killSwitchOfferDone", label: MigrationCopy.killSwitchOfferDone)
-                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                            .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)

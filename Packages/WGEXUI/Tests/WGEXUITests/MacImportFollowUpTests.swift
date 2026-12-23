@@ -212,7 +212,7 @@
             let url = try directory(root).appendingPathComponent("big.conf")
             try Data(count: MacImportSources.maximumConfBytes + 1).write(to: url)
             #expect(throws: MacImportSources.Failure.tooLarge) {
-                _ = try MacImportSources.readBounded(url, limit: MacImportSources.maximumConfBytes)
+                _ = try BoundedFile.read(url, limit: MacImportSources.maximumConfBytes)
             }
         }
 
@@ -272,6 +272,19 @@
     }
 
     private extension MacImportFollowUpTests {
+        @Test func `a refusal while saving is said in the window when no sheet is open, and by Add All`() throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let model = app(root)
+            model.importSaving = true
+            try model.importURLs([conf("late.conf", in: root)])
+            #expect(!model.importing && model.importReviews.isEmpty)
+            #expect(model.shell.operationMessage == ImportCopy.busySaving)
+            model.importErrorMessage = nil
+            #expect(model.confirmAllImports() == nil)
+            #expect(model.importErrorMessage == MacErrorCopy(.busy).message)
+        }
+
         @Test func `a pasted tunnel that replaces a file's tunnel marks that file`() throws {
             let root = MacWorkflowTests.scratch()
             defer { try? FileManager.default.removeItem(at: root) }

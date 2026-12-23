@@ -7,7 +7,7 @@
 #
 # Usage: check-entitlements.sh [--configuration Debug|Release] [--products DIR]
 #                              [--require mac,ios,ios-device,tv] [--variant auto|unrestricted|full]
-#                              [--profile DECODED_PLIST|-] [--own-mac]
+#                              [--profile DECODED_PLIST|-] [--own-mac|--developer-id]
 #   --products  Build/Products directory (default: the `just build` derived data)
 #   --require   platforms that must be present; others are checked when built
 # The expected entitlements are the target's entitlements file for the signing
@@ -15,11 +15,12 @@
 # what Xcode injects: get-task-allow on macOS Debug, and an application
 # identifier on the command-line tools. A decoded profile authorises the
 # application/team identifiers injected into an explicitly full Mac app.
+# --own-mac and --developer-id name the two signed Mac builds whose
+# tool identifiers carry the team prefix (OwnMacRelease and DeveloperIDRelease.xcconfig).
 # ios-device (M06-T09) is the Development-signed Debug device build
 # (Debug-iphoneos): always the full entitlements, whatever --variant says, plus
 # only what development signing injects (application and team identifiers,
-# get-task-allow, a default keychain group where the target names none), on an
-# Apple Development signature for the WGEX team with an embedded profile.
+# get-task-allow), on an Apple Development signature for the WGEX team with an embedded profile.
 set -uo pipefail
 # shellcheck source=Tools/lint/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -32,6 +33,7 @@ require=""
 variant=auto
 profile=""
 own_mac=no
+developer_id=no
 while (($#)); do
   case "$1" in
     --configuration) configuration="${2:?}" && shift 2 ;;
@@ -40,6 +42,7 @@ while (($#)); do
     --variant) variant="${2:?}" && shift 2 ;;
     --profile) profile="${2:?}" && shift 2 ;;
     --own-mac) own_mac=yes && shift ;;
+    --developer-id) developer_id=yes && shift ;;
     *)
       echo "check-entitlements: unknown argument $1" >&2
       exit 2
@@ -60,8 +63,14 @@ if [[ -n "$profile" && ("$variant" != full || "$configuration" != Release) ]]; t
   echo "check-entitlements: a profile requires full Release expectations" >&2
   exit 2
 fi
-if [[ "$own_mac" == yes && ("$variant" != full || "$configuration" != Release || -z "$profile") ]]; then
-  echo "check-entitlements: own-Mac expectations require a profile and full Release" >&2
+if [[ "$own_mac" == yes && "$developer_id" == yes ]]; then
+  echo "check-entitlements: --own-mac and --developer-id exclude each other" >&2
+  exit 2
+fi
+team_prefixed=no
+[[ "$own_mac" == yes || "$developer_id" == yes ]] && team_prefixed=yes
+if [[ "$team_prefixed" == yes && ("$variant" != full || "$configuration" != Release || -z "$profile") ]]; then
+  echo "check-entitlements: own-Mac and Developer ID expectations require a profile and full Release" >&2
   exit 2
 fi
 if [[ -z "$products" ]]; then
@@ -84,7 +93,7 @@ team="$(xcconfig WGEX_TEAM)"
 
 if [[ -n "$profile" ]]; then
   if ! python3 -I -c 'import plistlib, sys
-path, team, base, own_mac = sys.argv[1:]
+path, team, base = sys.argv[1:]
 def covers(patterns, value):
     return isinstance(patterns, list) and any(
         isinstance(pattern, str) and (pattern == value or
@@ -100,9 +109,8 @@ try:
     assert ids and all(value == appid for value in ids)
     assert ent.get("com.apple.developer.team-identifier") == team
     assert covers(ent["keychain-access-groups"], appid)
-    assert covers(ent["com.apple.security.application-groups"], appid if own_mac == "yes" else "group." + base)
 except (OSError, ValueError, KeyError, TypeError, AssertionError, plistlib.InvalidFileException):
-    sys.exit("check-entitlements: profile does not authorise the expected Mac entitlements")' "$profile" "$team" "$base" "$own_mac"; then
+    sys.exit("check-entitlements: profile does not authorise the expected Mac entitlements")' "$profile" "$team" "$base"; then
     exit 1
   fi
 fi
@@ -135,25 +143,24 @@ print(json.dumps(plistlib.loads(data) if data.strip() else {}, sort_keys=True, d
 expected_entitlements() {
   # shellcheck disable=SC2016 # Python program; $(...) are entitlement variables
   python3 -I -c 'import json, plistlib, sys
-source, identifier, task, appid, base, team, profile, own_mac, tool_team = sys.argv[1:]
+source, identifier, task, appid, base, team, profile, team_prefixed, tool_team = sys.argv[1:]
 expected = {}
 if source != "-":
     with open(source, "rb") as handle:
         text = handle.read().decode()
-    mac_group = team + "." + base if own_mac == "yes" else "group." + base
-    for name, value in (("$(WGEX_MAC_APP_GROUP)", mac_group), ("$(WGEX_BUNDLE_ID_BASE)", base), ("$(AppIdentifierPrefix)", team + "."), ("$(TeamIdentifierPrefix)", team + ".")):
+    for name, value in (("$(WGEX_BUNDLE_ID_BASE)", base), ("$(AppIdentifierPrefix)", team + ".")):
         text = text.replace(name, value)
     expected = plistlib.loads(text.encode())
 if task == "yes":
     expected["com.apple.security.get-task-allow"] = True
 if appid == "yes":
-    expected["com.apple.application-identifier"] = team + "." + identifier if own_mac == "yes" else identifier
-    if own_mac == "yes" and tool_team == "yes":
+    expected["com.apple.application-identifier"] = team + "." + identifier if team_prefixed == "yes" else identifier
+    if team_prefixed == "yes" and tool_team == "yes":
         expected["com.apple.developer.team-identifier"] = team
 if profile == "yes":
     expected["com.apple.application-identifier"] = team + "." + identifier
     expected["com.apple.developer.team-identifier"] = team
-print(json.dumps(expected, sort_keys=True))' "$1" "$2" "$3" "$4" "$base" "$team" "$5" "$own_mac" "${6:-no}"
+print(json.dumps(expected, sort_keys=True))' "$1" "$2" "$3" "$4" "$base" "$team" "$5" "$team_prefixed" "${6:-no}"
 }
 
 # check_signature <path> <identifier> <entitlements-source|-> <variant-file-stem> <macos yes|no> <tool yes|no>
@@ -182,7 +189,7 @@ check_signature() {
   [[ -n "$profile" && "$stem" == Apps/WGEXMac/WGEXMac ]] && profile_app=yes
   expected="$(expected_entitlements "$source" "$identifier" "$task" "$appid" "$profile_app")"
   alternate="$expected"
-  if [[ "$own_mac" == yes && "$tool" == yes ]]; then
+  if [[ "$team_prefixed" == yes && "$tool" == yes ]]; then
     alternate="$(expected_entitlements "$source" "$identifier" "$task" "$appid" "$profile_app" yes)"
   fi
   if [[ "$actual" == "$expected" || "$actual" == "$alternate" ]]; then
@@ -196,10 +203,10 @@ check_signature() {
   fi
 }
 
-# check_device_signature <path> <identifier> <entitlements-stem|-> <restricted yes|no>: a Development-signed device
-# product. restricted=yes also requires the App Group, keychain group and Network Extension entitlements themselves.
+# check_device_signature <path> <identifier> <entitlements-stem>: a Development-signed device product. It also requires the
+# App Group, keychain group and Network Extension entitlements themselves.
 check_device_signature() {
-  local path="$1" identifier="$2" stem="$3" restricted="$4" info source="-" expected report
+  local path="$1" identifier="$2" stem="$3" info source expected report
   if ! info="$(codesign -dvv "$path" 2>&1)"; then
     bad "$(rel "$path"): could not inspect signature"
     return
@@ -214,7 +221,7 @@ check_device_signature() {
     bad "$(rel "$path"): not signed with an Apple Development certificate"
   fi
   if [[ -f "$path/embedded.mobileprovision" ]]; then ok; else bad "$(rel "$path"): embedded.mobileprovision is missing"; fi
-  [[ "$stem" == "-" ]] || source="$LINT_ROOT/$stem.entitlements"
+  source="$LINT_ROOT/$stem.entitlements"
   if ! codesign -d --entitlements - --xml "$path" >"$work/actual.plist" 2>/dev/null; then
     bad "$(rel "$path"): could not read entitlements"
     return
@@ -224,7 +231,7 @@ check_device_signature() {
     return
   }
   if report="$(python3 -I -c 'import json, plistlib, sys
-actual_path, expected, team, identifier, restricted = sys.argv[1:]
+actual_path, expected, team, identifier = sys.argv[1:]
 expected = json.loads(expected)
 with open(actual_path, "rb") as handle:
     data = handle.read()
@@ -233,19 +240,16 @@ try:
 except Exception:
     sys.exit("unreadable entitlements")
 problems = []
-if restricted == "yes":
-    for name in ("com.apple.security.application-groups", "keychain-access-groups", "com.apple.developer.networking.networkextension"):
-        if not expected.get(name):
-            problems.append("the entitlements file names no " + name)
+for name in ("com.apple.security.application-groups", "keychain-access-groups", "com.apple.developer.networking.networkextension"):
+    if not expected.get(name):
+        problems.append("the entitlements file names no " + name)
 injected = {"application-identifier": team + "." + identifier, "com.apple.developer.team-identifier": team, "get-task-allow": True}
-optional = {} if "keychain-access-groups" in expected else {"keychain-access-groups": [team + "." + identifier]}
 for name, value in sorted({**expected, **injected}.items()):
     if actual.get(name) != value:
         problems.append("%s is %s, expected %s" % (name, json.dumps(actual.get(name), default=str), json.dumps(value)))
 for name in sorted(set(actual) - set(expected) - set(injected)):
-    if name not in optional or actual[name] != optional[name]:
-        problems.append("unexpected %s = %s" % (name, json.dumps(actual[name], default=str)))
-print("; ".join(problems))' "$work/actual.plist" "$expected" "$team" "$identifier" "$restricted")" && [[ -z "$report" ]]; then
+    problems.append("unexpected %s = %s" % (name, json.dumps(actual[name], default=str)))
+print("; ".join(problems))' "$work/actual.plist" "$expected" "$team" "$identifier")" && [[ -z "$report" ]]; then
     ok
   else
     bad "$(rel "$path"): device entitlements differ: ${report:-unreadable}"
@@ -342,28 +346,22 @@ check_ios() {
   checked+=(ios)
   check_signature "$app" "$base" Apps/WGEXiOS/WGEXiOS no no
   check_signature "$app/PlugIns/WGEXTunnel.appex" "$base.tunnel" Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS no no
-  check_signature "$app/PlugIns/WGEXLiveActivity.appex" "$base.liveactivity" - no no
   common_app_keys "$app/Info.plist" no-bonjour
   document_keys "$app/Info.plist"
   present "$app/Info.plist" NSCameraUsageDescription
-  key "$app/Info.plist" NSSupportsLiveActivities true
   key "$app/PlugIns/WGEXTunnel.appex/Info.plist" NSExtension.NSExtensionPointIdentifier com.apple.networkextension.packet-tunnel
-  key "$app/PlugIns/WGEXLiveActivity.appex/Info.plist" NSExtension.NSExtensionPointIdentifier com.apple.widgetkit-extension
 }
 
 check_ios_device() {
   local app="$products/$configuration-iphoneos/WGEX.app"
   [[ -d "$app" ]] || return 1
   checked+=(ios-device)
-  check_device_signature "$app" "$base" Apps/WGEXiOS/WGEXiOS yes
-  check_device_signature "$app/PlugIns/WGEXTunnel.appex" "$base.tunnel" Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS yes
-  check_device_signature "$app/PlugIns/WGEXLiveActivity.appex" "$base.liveactivity" - no
+  check_device_signature "$app" "$base" Apps/WGEXiOS/WGEXiOS
+  check_device_signature "$app/PlugIns/WGEXTunnel.appex" "$base.tunnel" Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS
   common_app_keys "$app/Info.plist" no-bonjour
   document_keys "$app/Info.plist"
   present "$app/Info.plist" NSCameraUsageDescription
-  key "$app/Info.plist" NSSupportsLiveActivities true
   key "$app/PlugIns/WGEXTunnel.appex/Info.plist" NSExtension.NSExtensionPointIdentifier com.apple.networkextension.packet-tunnel
-  key "$app/PlugIns/WGEXLiveActivity.appex/Info.plist" NSExtension.NSExtensionPointIdentifier com.apple.widgetkit-extension
 }
 
 check_tv() {

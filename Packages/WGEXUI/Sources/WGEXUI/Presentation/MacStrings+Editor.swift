@@ -21,6 +21,23 @@ public nonisolated extension MacStrings {
         }
     }
 
+    /// Row beside the listed DNS servers of a running tunnel whose name lookups do not all go to them through the tunnel.
+    static let nameLookups = "Name lookups"
+    static let dnsServerOutsideTunnel = "Outside the tunnel: a DNS server is not in Allowed IPs"
+
+    /// Where the lookups of a tunnel with DNS servers go when its DNS policy or Allowed IPs send some of them elsewhere; nil when
+    /// the listed servers answer everything through the tunnel, or nothing says otherwise.
+    static func lookupRoute(_ policy: DNSPolicy, route: SystemDNSRoute?) -> String? {
+        switch policy {
+        case .systemDefault: dnsRoute(route)
+        case .split: "Other domains: \(dnsRoute(route))"
+        case .tunnelAll: route == .outsideTunnel ? dnsServerOutsideTunnel : nil
+        }
+    }
+
+    /// Beside a kill switch that is on, for a tunnel whose names the network's own resolver answers.
+    static let killSwitchSystemResolver = "This tunnel uses the network's own DNS server, so name lookups can leave outside the tunnel even while the kill switch is on."
+
     /// Copy used in the Mac details grid and Mac Settings.
     static let mtu = "MTU"
     /// Copy used in Mac import review and the shared profile editor string facade.
@@ -133,8 +150,6 @@ public nonisolated extension MacStrings {
     static let newKeyBase64 = "New key (base64)"
     /// Copy used in the shared profile editor string facade.
     static let removePresharedKey = "Remove preshared key"
-    /// Copy used in the shared profile editor string facade.
-    static let valid = "Valid"
     /// Names an editor peer by its position.
     static func peer(_ number: String) -> String {
         "Peer \(number)"
@@ -169,12 +184,5 @@ public nonisolated extension MacStrings {
     /// Formats a plural count of allowed address ranges.
     static func ranges(_ count: String) -> String {
         "\(count) ranges"
-    }
-
-    /// Copy used in the menu bar allowed-networks line when a profile has no allowed networks.
-    static let none = "none"
-    /// Formats the menu bar allowed-networks line.
-    static func allowedNetworksLine(_ networks: String) -> String {
-        "Allowed networks: \(networks)"
     }
 }

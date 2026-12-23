@@ -21,11 +21,20 @@
         public init?(scan: MigrationVPNScan, importedNames: [String]) {
             guard !scan.officialTunnels.isEmpty else { return nil }
             var remaining = importedNames.map(Self.key)
-            tunnels = scan.officialTunnels.map { service in
-                let own = Self.key(service.name)
-                let hit = remaining.firstIndex { $0 == own || Self.isRenumbered($0, of: own) }
-                if let hit { remaining.remove(at: hit) }
-                return Tunnel(name: service.name, stateWord: Self.stateWord(service), imported: hit != nil)
+            let names = scan.officialTunnels.map { Self.key($0.name) }
+            // Every exact name first: "home" must not claim the import of a tunnel that is itself called "home 2".
+            var imported = names.map { name -> Bool in
+                guard let hit = remaining.firstIndex(of: name) else { return false }
+                remaining.remove(at: hit)
+                return true
+            }
+            for index in names.indices where !imported[index] {
+                guard let hit = remaining.firstIndex(where: { Self.isRenumbered($0, of: names[index]) }) else { continue }
+                remaining.remove(at: hit)
+                imported[index] = true
+            }
+            tunnels = zip(scan.officialTunnels, imported).map { service, wasImported in
+                Tunnel(name: service.name, stateWord: Self.stateWord(service), imported: wasImported)
             }
         }
 
@@ -45,6 +54,13 @@
 
         public var notImportedLine: String? {
             isComplete ? nil : MigrationCopy.notImported(MigrationNames.list(notImportedNames))
+        }
+
+        /// The WGEX name is the official tunnel's name, or that name with the number an import gave it. Names are all there is
+        /// to compare: a tunnel renamed on import does not match.
+        package static func sameTunnel(imported: String, official: String) -> Bool {
+            let own = key(official), name = key(imported)
+            return name == own || isRenumbered(name, of: own)
         }
 
         private static func key(_ name: String) -> String {

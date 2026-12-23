@@ -33,7 +33,13 @@ public struct NetworkProtectionVerifier: ProtectionVerifying {
         let observed = try await Set(routes.observed(resources).map(\.route))
         guard observed == Set(resources.routes) else { throw await routeRefusal(resources, observed: observed) }
         guard await policy.current() == expectation.policy else { throw Self.refused(.policyMismatch) }
-        do { try await dns.verify(resources) } catch {
+        do {
+            if expectation.periodic {
+                try await dns.verifyPeriodically(resources)
+            } else {
+                try await dns.verify(resources)
+            }
+        } catch {
             #if WGEX_LAB_BUILD
                 DaemonDiagnostics.ownership(.dnsUnverified)
             #endif

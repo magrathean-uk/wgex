@@ -7,7 +7,7 @@ public enum UserStrings {
     public static let notUTF8Text = "This file is not UTF-8 text. WGEX reads UTF-8, or UTF-16 with a byte-order mark. Save the configuration as UTF-8 text in the tool that made it, then import it again."
     /// Primary command for starting the selected connection.
     public static let connect = "Connect"
-    /// Stop command shared by connection controls and notification actions.
+    /// Stop command shared by the connection controls.
     public static let disconnect = "Disconnect"
     /// Retry command displayed after a blocked connection failure.
     public static let reconnect = "Reconnect"
@@ -21,10 +21,6 @@ public enum UserStrings {
     public static let tunnels = "Tunnels"
     /// Heading shared by event history and timeline navigation.
     public static let events = "Events"
-    /// Toolbar command that opens the selected profile editor.
-    public static let editProfile = "Edit Profile"
-    /// Details grid label for the selected profile’s startup policy.
-    public static let connectionAtStartup = "Connection at startup"
     /// Status label for a selected profile outside the active session.
     public static let inactive = "Inactive"
     /// Evidence chip after verified protection has been reported.
@@ -48,27 +44,13 @@ public enum UserStrings {
 
     public static let secretInPublicField = "A public field contains key material. Remove it before saving or importing."
     public static let protected = "Protected"
-    public static let blocked = "Blocked"
-    public static let captiveWindow = "Captive window"
     public static let unprotected = "Unprotected"
-    public static let unsupported = "Unsupported"
     public static let unknown = "Unknown"
-    public static let failed = "Failed"
-    public static let secureInstallNeeded = "Secure install needed"
-    public static let secretsUnavailable = "Unlock this device to make the tunnel keys available."
-    public static let downgradeDetected = "This daemon is older than the installed security version. Update WGEX before connecting."
+    public static let downgradeDetected = "This WGEX is older than one that has already run on this Mac. Install that version or a newer one."
     public static let systemDNSWarning = "DNS queries may leave the tunnel when the system resolver is used."
     public static let unsupportedSchema = "This profile uses an unsupported schema version. Update WGEX before importing it."
     public static let invalidTransport = "The transport selection is invalid. Choose an available candidate and disable automatic failback."
     public static let tvProtection = "Apple TV cannot enforce a kill switch."
-    public static let blockedNotificationTitle = "Traffic blocked"
-    public static let blockedNotificationBody = "WGEX is blocking traffic outside the tunnel while the connection recovers."
-    public static let failedNotificationTitle = "Connection failed"
-    public static let failedNotificationBody = "The tunnel connection failed. Open WGEX to check whether traffic is blocked."
-    public static let unknownNotificationTitle = "Protection unknown"
-    public static let unknownNotificationBody = "WGEX cannot verify protection. Traffic may leave outside the tunnel. Open WGEX to check."
-    public static let secureInstallNotificationBody = "Complete the secure install before WGEX can enforce protection."
-    public static let openWGEX = "Open WGEX"
     /// Exclusions (DEC-087).
     public static let nameTooLong = "The name is too long. Use 128 characters or fewer."
     public static let exclusionLimit = "A tunnel supports up to 64 exclusions. Remove some or combine addresses into a range."
@@ -76,6 +58,8 @@ public enum UserStrings {
     public static let exclusionHostName = "An exclusion host name is invalid. Use a name such as example.com, an address or a range."
     public static let exclusionOverlapsTunnel =
         "An exclusion covers the tunnel's own address, DNS server or endpoint. Remove it or use a smaller range."
+    public static let exclusionPortInvalid =
+        "A port exclusion is invalid. Use a port such as 1911 or 1911/tcp, or a range of up to 1024 ports such as 6881-6889/udp."
     public static let exclusionPortLimit = "A tunnel supports up to 16 port exclusions. Combine ports into a range."
     public static let exclusionPortListen = "A port exclusion covers the tunnel's own listen port. Remove it or choose another port."
     public static let exclusionPortEphemeral =
@@ -91,9 +75,9 @@ public enum UserStrings {
     public static let exclusionsForceAllTrafficWarning =
         "On iPhone and iPad, exclusions are not applied while Force all traffic is on."
 
-    /// Warning when an excluded host name could not be resolved; its traffic stays in the tunnel.
+    /// Warning when an excluded host name was not found or has no address that can be excluded; its traffic stays in the tunnel.
     public static func exclusionUnresolved(_ names: [String]) -> String {
-        "Could not look up \(names.joined(separator: ", ")). Traffic to \(names.count == 1 ? "it" : "them") stays in the tunnel."
+        "Could not exclude \(names.joined(separator: ", ")). Traffic to \(names.count == 1 ? "it" : "them") stays in the tunnel."
     }
 
     /// An MTU WGEX replaced: the line stays in the stored original, and the tunnel uses `value` (nil: it picks the size itself).
@@ -109,9 +93,11 @@ public enum UserStrings {
     }
 
     public static let ipv6BlockedIPv4Only = "IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy."
+    /// The same notice for a split tunnel, where only the stored policy blocks IPv6.
+    public static let ipv6BlockedByPolicy = "IPv6 is blocked while this tunnel is on, because its IPv6 policy blocks it outside the tunnel. You can choose another IPv6 policy."
     public static let unreadableComment = "A comment in this file had characters that are not plain text. They are shown as � in WGEX's saved copy of the file; the tunnel is not affected."
 
-    /// Copy only. Notification delivery must filter user-initiated transitions and apply rate limits (P5-32).
+    /// The sentence shown for a diagnostic.
     public static func diagnostic(_ code: ConfigDiagnostic.Code) -> String {
         diagnosticCatalogue[code] ?? "The configuration cannot be applied."
     }
@@ -136,6 +122,7 @@ public enum UserStrings {
         .adjustedMTU: "WGEX cannot apply this MTU and will use a different one. The original line is kept.",
         .ipv6BlockedIPv4Only: ipv6BlockedIPv4Only,
         .unreadableComment: unreadableComment,
+        .exclusionsInComment: "A comment line in this file sets exclusions. Traffic to them leaves outside the tunnel, and on a Mac the kill switch does not stop it.",
         .notUTF8Text: "This line is not UTF-8 text. Keys and values must be UTF-8; only a comment (after #) may hold other characters. Save the configuration as UTF-8 text in the tool that made it, then import it again.",
         .limitExceeded: "This configuration exceeds a supported limit. Reduce its size before importing.",
         .controlCharacter: "Control characters are not allowed in configuration fields. Remove them before importing.",

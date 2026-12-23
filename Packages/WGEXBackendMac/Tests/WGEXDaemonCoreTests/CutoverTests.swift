@@ -111,9 +111,6 @@ private struct CutoverTests {
         #expect(try DaemonJournal(directory: harness.directory).snapshot() == document)
         #expect(await controller.status == status)
         #expect(harness.trace.calls == calls)
-        if confirmed {
-            try await controller.abortCutover(connectionUID: ControllerHarness.uid)
-        }
     }
 
     @Test

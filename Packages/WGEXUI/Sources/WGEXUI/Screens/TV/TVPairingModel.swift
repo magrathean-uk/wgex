@@ -12,8 +12,21 @@
         public var stage: Stage
         public var sas: String?
         public var attempts: Int
-        public init(payload: String = "", stage: Stage = .waiting, sas: String? = nil, attempts: Int = 0) {
+        /// While waiting: the last connection ended early, and the code on screen can still be used.
+        public var lastAttemptFailed: Bool
+        public init(
+            payload: String = "", stage: Stage = .waiting, sas: String? = nil, attempts: Int = 0, lastAttemptFailed: Bool = false,
+        ) {
             self.payload = payload; self.stage = stage; self.sas = sas; self.attempts = attempts
+            self.lastAttemptFailed = lastAttemptFailed
+        }
+
+        /// The session goes on: its remaining time and attempts still mean something.
+        public var isLive: Bool {
+            switch stage {
+            case .waiting, .confirmSAS, .receiving, .overwrite: true
+            case .completed, .failed, .expired, .exhausted, .stopped: false
+            }
         }
     }
 

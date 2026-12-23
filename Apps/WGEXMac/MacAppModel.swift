@@ -108,6 +108,8 @@
         /// The main window's open action, installed by a SwiftUI view that is live from launch (the app commands).
         /// Until it exists, opens stay queued in `pendingWindowOpens`.
         @ObservationIgnored private var windowOpener: (() -> Void)?
+        /// Whether the main window, which carries the app's sheets, is on screen; its view reports it.
+        @ObservationIgnored internal private(set) var mainWindowVisible = false
         /// Read once per composition, never from Settings.body.
         public let acknowledgements: String = AcknowledgementsText.load() ?? MacStrings.acknowledgementsUnavailable
 
@@ -272,7 +274,8 @@
                 async let service: Void = shell.observeService()
                 async let connection: Void = MacDaemonBridge.observeConnection(daemon?.client, shell: shell)
                 async let relay: Void = onDemandRelay?.run() ?? ()
-                // Approval in System Settings is seen without a relaunch, even if WGEX is never brought to the front.
+                // Approval in System Settings is seen without a relaunch, even if WGEX is never brought to the front. Reads the
+                // registration only while the service is not enabled.
                 async let approval: Void = shell.watchServiceApproval()
                 _ = await (tunnel, service, connection, relay, approval)
             }
@@ -361,9 +364,10 @@
             applyLaunchDock(hidesDock: launchPresentation.hidesDock(showDockIcon: shell.preferences.showDockIcon))
         }
 
-        /// Whether a live view has installed the main window's open action.
-        var canOpenWindow: Bool {
-            windowOpener != nil
+        /// The main window appeared, disappeared or became occluded.
+        func mainWindowVisibility(_ visible: Bool) {
+            mainWindowVisible = visible
+            uiWork?.visibility(visible, surface: "main", measures: false)
         }
 
         /// Installs the open action from a live view and, after the current view update, performs any opens

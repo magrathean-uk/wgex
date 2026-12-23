@@ -134,7 +134,8 @@ package final class CallbackBox: Sendable {
             guard let key = payload.peer.flatMap({ try? PublicKey(base64: $0) }), let at = date(payload.at) else { return nil }
             return .handshakeCompleted(peer: key, at: at)
         case "txWithoutRx":
-            return date(payload.since).map { .txWithoutRx(since: $0) }
+            let key = payload.peer.flatMap { try? PublicKey(base64: $0) }
+            return date(payload.since).map { .txWithoutRx(peer: key, since: $0) }
         case "rx":
             return date(payload.at).map { .rx(at: $0) }
         case "endpointChanged":

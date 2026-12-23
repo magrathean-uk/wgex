@@ -4,6 +4,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
+import WGEXDaemonDiagnostics
 import WGEXDaemonProtocol
 import WGEXEngineInterface
 import WGEXTesting
@@ -137,6 +138,30 @@ private struct EngineLogRedactionTests {
         #expect(since.count == 10)
         #expect(try await adapter.logs(since: nil, limit: 5000, visibleProfileIDs: [id]).count <= 512)
         #expect(try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: []).isEmpty)
+    }
+
+    @Test
+    func `repeated engine errors take one line and a count, so what came before them stays in the log`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        let harness = try ControllerHarness(diagnostics: adapter); try await harness.install()
+        let engine = try FakeEngine(configuration: EngineConfiguration(tun: .createUTun(mtu: 1280)))
+        await harness.ports.useEngine(engine)
+        _ = try await harness.start()
+        let date = Date(timeIntervalSince1970: 1_800_000_000), flood = "Failed to send data packets: network is unreachable"
+        await engine.emit(log: EngineLogLine(level: .error, message: "the cause", date: date))
+        for _ in 0 ..< 600 {
+            await engine.emit(log: EngineLogLine(level: .error, message: flood, date: date.addingTimeInterval(1)))
+        }
+        await engine.emit(log: EngineLogLine(level: .error, message: "end of the flood", date: date.addingTimeInterval(2)))
+        let visible = harness.profile.id
+        @Sendable func engineLines() async throws -> [String] {
+            try await adapter.logs(since: nil, limit: 512, visibleProfileIDs: [visible]).filter { $0.category == "engine" }.map(\.message)
+        }
+        try await waitForCondition { await (try? engineLines().contains("end of the flood")) == true }
+        #expect(try await engineLines() == ["the cause", flood, "end of the flood"])
+        _ = try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
+        // The count still owed is written when the tunnel ends.
+        try await waitForCondition { await (try? engineLines().contains("\(flood) (repeated 599 more times)")) == true }
     }
 
     @Test

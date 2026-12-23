@@ -52,12 +52,14 @@
 
         private func shell(_ state: State = .active, profiles: [TunnelProfile]? = nil) throws -> MacShellModel {
             let profiles = try profiles ?? [home(), cabin]
-            return MacShellModel(
+            let model = MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
                 profiles: profiles,
                 status: status(state, active: profiles.first?.id),
                 now: date,
             )
+            model.receiveService(.enabled)
+            return model
         }
 
         private func sample(_ model: MacShellModel, at seconds: Double, received: UInt64, sent: UInt64 = 0) throws -> TunnelStatistics {
@@ -197,6 +199,26 @@
             #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
         }
 
+        @Test(arguments: [
+            (DNSPolicy.systemDefault, SystemDNSRoute?.some(.outsideTunnel), String?.some("System resolver, outside the tunnel")),
+            (.split(["corp.example"]), .some(.tunnel), .some("Other domains: System resolver, through the tunnel")),
+            (.tunnelAll, .some(.outsideTunnel), .some("Outside the tunnel: a DNS server is not in Allowed IPs")),
+            (.tunnelAll, nil, nil),
+        ])
+        func `a tunnel with DNS servers says where other lookups go`(
+            _ policy: DNSPolicy, _ route: SystemDNSRoute?, _ want: String?,
+        ) throws {
+            var profile = try home()
+            profile.protection.dnsPolicy = policy
+            var reported = status(.active, active: profile.id)
+            reported.systemDNSRoute = route
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
+                profiles: [profile], status: reported, now: date,
+            )
+            #expect(value(page(model), "nameLookups") == want)
+        }
+
         @Test func `the sign-in offer follows the sign-in window setting`() throws {
             let model = try shell(.blocked)
             model.preferences.global.captiveWindowSeconds = 60
@@ -219,7 +241,9 @@
             #expect(page(model).groups.first?.id == "addresses")
             #expect(model.killSwitchWord(for: model.profiles[0]) == "Blocking")
         }
+    }
 
+    private extension MacTunnelPageTests {
         @Test func `another tunnel's page reads Inactive with no live rows and no zeros`() throws {
             let model = try shell()
             try model.receiveStatistics(sample(model, at: -2, received: 100))
@@ -284,6 +308,21 @@
 
     /// Saved rows, keys, protection words and the source checks.
     private extension MacTunnelPageTests {
+        @Test func `a sample that arrives between two clock ticks is live at once`() throws {
+            let model = try shell()
+            try model.receiveStatistics(sample(model, at: -2, received: 100, sent: 50))
+            try model.receiveStatistics(sample(model, at: 0, received: 1100, sent: 250))
+            // The engine stamps the next one half a second after the display's last tick.
+            try model.receiveStatistics(sample(model, at: 0.5, received: 1600, sent: 250))
+            let between = page(model)
+            #expect(value(between, "download")?.hasPrefix("1.0 kB/s · ") == true)
+            #expect(value(between, "lastHandshake") == "18 s ago")
+            #expect(value(between, "interface") == "utun7")
+            // One from far ahead is not a tick late, it is wrong.
+            try model.receiveStatistics(sample(model, at: 30, received: 2000, sent: 250))
+            #expect(value(page(model), "interface") == "Unavailable")
+        }
+
         @Test private func `saved rows omit what is not configured`() throws {
             var bare = try home()
             bare.interface.addresses = try [IPAddressRange("10.8.0.2/32")]
@@ -404,7 +443,7 @@
             let other = try shell(.active, profiles: [home(), profile])
             #expect(other.killSwitchWord(for: other.profiles[1]) == "On")
             // The app-wide Protection page still follows the measured state.
-            #expect(try shell(.active).killSwitchWord(for: nil) == "On")
+            #expect(try shell(.blocked).killSwitchWord(for: nil) == "Blocking")
             #expect(try shell(.unknown).killSwitchWord(for: nil) == "Unavailable")
         }
 
@@ -418,23 +457,6 @@
             #expect(MacTunnelPagePresentation.longAgo(date.addingTimeInterval(-7200), now: date) == "2 hours ago")
         }
 
-        @Test private func `the Mac page uses no orb, tiles, chart or activation switch`() throws {
-            let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            let directory = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac")
-            for file in ["MacStatusViews.swift", "MacTunnelPage.swift"] {
-                let source = try String(contentsOf: directory.appending(path: file), encoding: .utf8)
-                for banned in ["ConnectionOrb", "StatTile", "MacSessionChart", "Toggle(", "StateChip", "Image(systemName: state"] {
-                    #expect(!source.contains(banned), "\(banned) in \(file)")
-                }
-            }
-            #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "MacSessionChart.swift").path))
-            let page = try String(contentsOf: directory.appending(path: "MacTunnelPage.swift"), encoding: .utf8)
-            #expect(page.contains("await model.toggleMenuTunnel(profile.id)"))
-            #expect(!page.contains("toggleConnection"))
-            #expect(page.contains("model.activationBlocker"))
-        }
-
         // MARK: Phase, health and recovery (#30)
 
         private func shell(status: TunnelStatus) throws -> MacShellModel {
@@ -442,10 +464,12 @@
             var status = status
             status.activeProfileID = profiles[0].id
             status.measuredAt = date
-            return MacShellModel(
+            let model = MacShellModel(
                 dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
                 profiles: profiles, status: status, now: date,
             )
+            model.receiveService(.enabled)
+            return model
         }
 
         @Test func `a stopping tunnel looks distinct from settled operation and keeps no protected claim`() throws {

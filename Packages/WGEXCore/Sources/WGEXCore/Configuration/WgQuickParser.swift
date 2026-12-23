@@ -78,7 +78,8 @@ private struct WgQuickParser {
     private var current = -1 // -1: outside, 0: interface, 1: peer
     private var diagnostics: [ConfigDiagnostic] = []
     private var replacements: [(Range<Int>, String)] = []
-    private var publicKeyRanges: [Range<Int>] = []
+    /// Values the profile holds as settings (public keys, host names, kept hooks): never masked in the kept original.
+    private var publicRanges: [Range<Int>] = []
     private var hookFields: [(phase: HookPhase, field: Field)] = []
     private var tableOff = false
     private var sawDNS = false
@@ -139,7 +140,7 @@ private struct WgQuickParser {
     /// What the file does not say but the import settles without asking: an IPv4-only full tunnel blocks IPv6 outside the tunnel
     /// (owner decision 6a; the person may choose otherwise), and a comment that was not text is noted once.
     private mutating func applyImportDefaults(to profile: inout TunnelProfile) {
-        if profile.isIPv4OnlyFullTunnel, !profile.interface.addresses.contains(where: \.isIPv6) {
+        if profile.isIPv4OnlyFullTunnel {
             profile.protection.ipv6Policy = .blockOutside
         }
         if unreadableComment {
@@ -225,13 +226,13 @@ private struct WgQuickParser {
 
     private mutating func store(_ field: Field, key: String) throws {
         if key == "allowedips" {
-            let count = raw[field.range].reduce(1) { $1 == 44 ? $0 + 1 : $0 }
+            let count = itemCount(field)
             guard count <= limits.maximumAllowedIPs - allowedCount else { throw failure(.limitExceeded, line: field.line) }
             allowedCount += count
         }
         if current == 0 {
             if ["address", "dns"].contains(key) {
-                if key == "dns" { sawDNS = true }
+                if key == "dns", !field.range.isEmpty { sawDNS = true }
                 interface?.lists[key, default: []].append(field)
             } else {
                 guard interface?.fields.updateValue(field, forKey: key) == nil else { throw failure(.duplicateKey, line: field.line) }
@@ -287,12 +288,16 @@ private struct WgQuickParser {
             let setting = text(value).lowercased()
             if setting == "off" { tableOff = true }
             else if setting == "auto" { tableOff = false }
-            else { diagnostics.append(ConfigDiagnostic(
-                severity: .warning,
-                code: .unsupportedSetting,
-                line: line,
-                message: ImportMessages.tableValue,
-            )) }
+            else {
+                // The last Table line counts, as in wg-quick.
+                tableOff = false
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning,
+                    code: .unsupportedSetting,
+                    line: line,
+                    message: ImportMessages.tableValue,
+                ))
+            }
         case "fwmark":
             diagnostics.append(ConfigDiagnostic(severity: .warning, code: .unsupportedSetting, line: line, message: ImportMessages.fwMark))
         default:
@@ -318,7 +323,8 @@ private extension WgQuickParser {
                 ))
                 continue
             }
-            if PublicFieldSafety.containsKey(bytes) {
+            // A line whose key was masked, as a kept original read again has it, is the removed line, never a command to run.
+            if PublicFieldSafety.containsKey(bytes) || text(field.range).contains(OriginalText.redactionMarker) {
                 profile.hooks.append(HookLine(phase: phase, text: "", retained: false, line: field.line, classification: none))
                 diagnostics.append(ConfigDiagnostic(
                     severity: .warning, code: .ignoredHook, line: field.line,
@@ -327,8 +333,9 @@ private extension WgQuickParser {
                 ))
                 continue
             }
+            publicRanges.append(field.range)
             let value = text(field.range)
-            let classification = HookClassifier.classify(value)
+            let classification = HookClassifier.classify(value, phase: phase)
             profile.hooks.append(HookLine(phase: phase, text: value, line: field.line, classification: classification))
             diagnostics.append(ConfigDiagnostic(
                 severity: .warning, code: .ignoredHook, line: field.line, message: ImportMessages.hook(classification),
@@ -347,12 +354,9 @@ private extension WgQuickParser {
         guard range.count <= 11 else { throw failure(.unknownKey, line: line) }
         switch text(range).lowercased() {
         case "[interface]":
-            if interface != nil || !peers.isEmpty {
-                throw failure(.duplicateKey, line: line)
-            }
+            guard interface == nil else { throw failure(.duplicateKey, line: line) }
             interface = Section(line: line); current = 0
         case "[peer]":
-            guard interface != nil else { throw failure(.unknownKey, line: line) }
             guard peers.count < limits.maximumPeers else { throw failure(.limitExceeded, line: line) }
             peers.append(Section(line: line)); current = 1
         case "[device]": throw refuseVariant(.amneziaWG, key: "[Device]", line: line)
@@ -360,8 +364,22 @@ private extension WgQuickParser {
         }
     }
 
+    /// The items of a comma list. Empty ones (`DNS =`, a trailing comma) add nothing, as in the stock client.
     private func items(_ field: Field) -> [String] {
-        text(field.range).split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        text(field.range).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// How many items `items` returns, counted before any text is made of them.
+    private func itemCount(_ field: Field) -> Int {
+        var count = 0, inItem = false
+        for byte in raw[field.range] {
+            if byte == 44 {
+                inItem = false
+            } else if !inItem, byte != 32, byte != 9 {
+                inItem = true; count += 1
+            }
+        }
+        return count
     }
 
     private func number(_ field: Field, code: ConfigDiagnostic.Code, allowZero: Bool = false) throws -> UInt16 {
@@ -371,20 +389,28 @@ private extension WgQuickParser {
         return number
     }
 
-    /// `Address` and `AllowedIPs` values. A value that is wholly empty (`AllowedIPs =`) is a valid wg-quick line that adds nothing.
+    /// `Address` and `AllowedIPs` values.
     private func ranges(_ field: Field) throws -> [IPAddressRange] {
-        if field.range.isEmpty { return [] }
-        return try items(field).map {
+        try items(field).map {
             do { return try IPAddressRange($0) } catch { throw failure(.invalidCIDR, line: field.line) }
         }
     }
 
-    private mutating func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
+    private func readAddresses(_ section: Section, into profile: inout TunnelProfile) throws {
         for field in section.lists["address"] ?? [] {
+            let count = itemCount(field)
+            guard count <= limits.maximumAddresses - profile.interface.addresses.count
+            else { throw failure(.limitExceeded, line: field.line) }
             profile.interface.addresses += try ranges(field)
         }
+    }
+
+    private mutating func readInterface(_ section: Section, into profile: inout TunnelProfile) throws {
+        try readAddresses(section, into: &profile)
         if let field = section.fields["listenport"] {
-            profile.interface.listenPort = try number(field, code: .invalidPort)
+            // 0 means that the system chooses the port, which is what no `ListenPort` means.
+            let port = try number(field, code: .invalidPort, allowZero: true)
+            profile.interface.listenPort = port == 0 ? nil : port
         }
         if let field = section.fields["mtu"] {
             // Any number is imported; what the tunnel cannot apply is replaced and said so, the original text stays (TunnelMTU).
@@ -403,6 +429,7 @@ private extension WgQuickParser {
                 .limitExceeded,
                 line: field.line,
             ) }
+            publicRanges.append(field.range)
             for value in values {
                 if let server = try? DNSServer(value) {
                     profile.interface.dns.append(server)
@@ -423,7 +450,7 @@ private extension WgQuickParser {
         let publicKey: PublicKey
         do { publicKey = try PublicKey(parsing: UnsafeRawBufferPointer(rebasing: raw[field.range]), encoding: .base64) }
         catch { throw failure(.invalidKey, line: field.line) }
-        publicKeyRanges.append(field.range)
+        publicRanges.append(field.range)
         var peer = PeerConfiguration(publicKey: publicKey, allowedIPs: [])
         if let field = section.fields["presharedkey"] {
             let reference = uniqueReference()
@@ -437,6 +464,7 @@ private extension WgQuickParser {
         if let field = section.fields["endpoint"] {
             do { peer.endpoint = try Endpoint(text(field.range)) }
             catch { throw failure(error == .invalidPort ? .invalidPort : .invalidEndpoint, line: field.line) }
+            publicRanges.append(field.range)
         }
         if let field = section.fields["persistentkeepalive"] {
             if text(field.range).lowercased() != "off" {
@@ -464,19 +492,29 @@ private extension WgQuickParser {
         exclusionFields.append(Field(range: valueRange, line: line))
     }
 
-    private func readExclusions(into profile: inout TunnelProfile) throws {
+    private mutating func readExclusions(into profile: inout TunnelProfile) throws {
         for field in exclusionFields {
-            for item in items(field) where !item.isEmpty {
+            var added: [String] = []
+            publicRanges.append(field.range)
+            for item in items(field) {
                 let entry: TunnelExclusions.Entry
                 do throws(ConfigurationError) { entry = try TunnelExclusions.entry(item) }
                 catch { throw failure(error == .invalidPort ? .invalidPort : .invalidCIDR, line: field.line) }
                 if case let .port(port) = entry, port.touchesEphemeralRange {
                     throw failure(.exclusionPortEphemeral, line: field.line)
                 }
+                let before = profile.exclusions.count + profile.exclusions.ports.count
                 profile.exclusions.append(entry)
+                if profile.exclusions.count + profile.exclusions.ports.count > before { added.append(entry.text) }
                 guard profile.exclusions.count <= TunnelExclusions.maximumEntries,
                       profile.exclusions.ports.count <= TunnelExclusions.maximumPortEntries
                 else { throw failure(.limitExceeded, line: field.line) }
+            }
+            if !added.isEmpty {
+                diagnostics.append(ConfigDiagnostic(
+                    severity: .warning, code: .exclusionsInComment, line: field.line,
+                    message: ImportMessages.exclusionsInComment(added),
+                ))
             }
         }
     }
@@ -511,6 +549,6 @@ private extension WgQuickParser {
     }
 
     private func redactedOriginal() -> OriginalText {
-        OriginalText(redacting: raw, secrets: replacements, publicKeys: publicKeyRanges)
+        OriginalText(redacting: raw, secrets: replacements, publicValues: publicRanges)
     }
 }

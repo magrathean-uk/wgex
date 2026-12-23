@@ -11,47 +11,6 @@
     import WGEXTesting
     @testable import WGEXUI
 
-    /// Stub daemon: answers the handshake, records `uninstall` with its authorisation, and reports a held uninstall.
-    private actor UninstallDaemon: XPCTransport {
-        private let log: UninstallLog
-        private var failures: [DaemonError]
-        private let held: UninstallProgress?
-        private(set) var uninstallAuthorisations: [Data?] = []
-        private(set) var mutating = 0
-
-        init(log: UninstallLog, failures: [DaemonError] = [], held: UninstallProgress? = nil) {
-            self.log = log; self.failures = failures; self.held = held
-        }
-
-        func connect(callbacks _: XPCClientCallbacks) {}
-        func invalidate() {}
-
-        func send(_ envelope: Data, secrets _: Data?) async throws -> Data {
-            let decoded = try Envelope.decode(envelope)
-            switch decoded.body {
-            case .hello:
-                return try WireCodec.encode(Reply.hello(.init(
-                    daemonVersion: "1", daemonBuild: 10, protocolVersion: Envelope.currentProtocolVersion, minimumClientBuild: 1,
-                )))
-            case .status: return try WireCodec.encode(Reply.status(.idle))
-            case .statusTelemetry:
-                var telemetry = StatusTelemetry(status: .idle)
-                telemetry.uninstall = held
-                return try WireCodec.encode(Reply.statusTelemetry(telemetry))
-            case let .uninstall(purgeState):
-                log.append("daemon.uninstall(\(purgeState))")
-                uninstallAuthorisations.append(decoded.authorization)
-                if !failures.isEmpty {
-                    return try WireCodec.encode(Reply.error(failures.removeFirst()))
-                }
-                return try WireCodec.encode(Reply.ok)
-            default:
-                mutating += 1
-                return try WireCodec.encode(Reply.ok)
-            }
-        }
-    }
-
     private nonisolated struct Grant: SecureInstallGrant {
         let externalForm = Data([0xA5, 0x5A])
     }
@@ -91,6 +50,8 @@
         let root: URL
         let secrets: InMemorySecretStore
         let profile: TunnelProfile
+        let persistence: MacPersistence
+        let daemonService: ServiceStub
 
         var uninstall: MacUninstall {
             model.uninstall
@@ -112,13 +73,16 @@
         static func make(
             daemonFailures: [DaemonError] = [],
             held: UninstallProgress? = nil,
+            daemonServiceState: ServiceState = .enabled,
             daemonServiceFailures: Int = 0,
+            daemonOutlives: Bool = false,
             loginItemFailures: Int = 0,
             loginItemState: ServiceState = .enabled,
             keychainFailures: Int = 0,
             permitted: Bool = true,
             authorise: Bool = true,
             preferenceGate: PreferenceGate? = nil,
+            memory: MacUninstallMemory = MacUninstallMemory(),
         ) async throws -> Self {
             let log = UninstallLog()
             let root = MacWorkflowTests.scratch()
@@ -128,9 +92,9 @@
             let parsed = try EditorFixtures.parsed()
             let profile = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
             try await persistence.save(MacPreferences())
-            let daemon = UninstallDaemon(log: log, failures: daemonFailures, held: held)
+            let daemonService = ServiceStub("daemonService", log: log, state: daemonServiceState, failures: daemonServiceFailures)
+            let daemon = UninstallDaemon(log: log, service: daemonService, failures: daemonFailures, held: held, outlives: daemonOutlives)
             let client = DaemonClient(transport: daemon, clientVersion: "1", clientBuild: 10)
-            let daemonService = ServiceStub("daemonService", log: log, failures: daemonServiceFailures)
             let loginItem = ServiceStub("loginItem", log: log, state: loginItemState, failures: loginItemFailures)
             let keychainFailures = Countdown(keychainFailures)
             let steps = MacUninstallComposition.steps(
@@ -152,6 +116,8 @@
                 },
                 removePreferences: { [log] in log.append("defaults.remove") },
                 quit: { [log] in log.append("quit") },
+                memory: memory,
+                removalWait: MacIdleWait(attempts: 2) {},
             )
             let model = makeModel(
                 steps: steps, profile: profile, permitted: permitted, persistence: persistence, gate: preferenceGate,
@@ -161,6 +127,7 @@
             ), preferencesLoader: nil, applyDockPolicy: { _ in })
             return Self(
                 log: log, daemon: daemon, model: model, app: app, root: root, secrets: secrets, profile: profile,
+                persistence: persistence, daemonService: daemonService,
             )
         }
 
@@ -494,6 +461,125 @@
             #expect(rig.uninstall.phase == .finished && rig.log.count("authorise") == 1 && rig.log.count("daemon.uninstall(false)") == 1)
             #expect(rig.log.all.filter { $0.hasSuffix("register") } == ["daemonService.unregister", "loginItem.unregister"])
             #expect(try await rig.profilesOnDisk() == [rig.profile.id]) // Keep data: the box stayed off.
+        }
+    }
+
+    /// An uninstall without a service to ask, one the app did not finish, and one that setting WGEX up again ends.
+    @MainActor @Suite(.timeLimit(.minutes(1)))
+    private struct MacUninstallPlaceTests {
+        /// What the app would keep in its defaults.
+        @MainActor private final class Record {
+            var value: MacUninstallRecord?
+
+            init(_ value: MacUninstallRecord? = nil) {
+                self.value = value
+            }
+
+            var memory: MacUninstallMemory {
+                MacUninstallMemory(load: { self.value }, save: { self.value = $0 })
+            }
+        }
+
+        private func removals(_ log: UninstallLog) -> [String] {
+            log.all.filter { $0.hasSuffix(".unregister") }
+        }
+
+        @Test(arguments: [ServiceState.requiresApproval, .notRegistered])
+        func `without a service the rest can still be removed, tunnels included`(_ state: ServiceState) async throws {
+            let rig = try await UninstallRig.make(daemonServiceState: state)
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .failed(MacStrings.uninstallServiceNotRunning))
+            #expect(rig.log.count("authorise") == 0 && removals(rig.log).isEmpty)
+            #expect(rig.uninstall.decision.kind == .removeRest && rig.uninstall.canChoosePurge)
+            rig.uninstall.removeProfilesAndSettings = true
+            #expect(rig.uninstall.decision.isDestructive)
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .finished && rig.uninstall.serviceUnchecked)
+            #expect(removals(rig.log).last == "loginItem.unregister")
+            #expect(removals(rig.log).contains("daemonService.unregister") == (state == .requiresApproval))
+            #expect(try await !rig.keyExists())
+        }
+
+        @Test
+        func `cancelling the offer to go on without a service goes back to the full uninstall`() async throws {
+            let rig = try await UninstallRig.make(daemonServiceState: .requiresApproval)
+            await rig.uninstall.run()
+            rig.uninstall.dismissOffer()
+            #expect(rig.uninstall.stage == .daemon && rig.uninstall.phase == .idle)
+            #expect(!rig.uninstall.serviceUnchecked && rig.uninstall.decision.kind == .uninstall)
+        }
+
+        @Test
+        func `a new launch resumes an unfinished uninstall at its place and with its choice`() async throws {
+            let record = Record()
+            let first = try await UninstallRig.make(loginItemFailures: 1, memory: record.memory)
+            first.uninstall.removeProfilesAndSettings = true
+            await first.uninstall.run()
+            #expect(record.value == MacUninstallRecord(stage: MacUninstall.Stage.loginItem.rawValue, removesProfiles: true))
+
+            let rig = try await UninstallRig.make(daemonServiceState: .notRegistered, memory: record.memory)
+            await rig.uninstall.checkAtLaunch()
+            #expect(rig.uninstall.finishOffered && !rig.uninstall.finishing)
+            #expect(rig.uninstall.stage == .loginItem && rig.uninstall.removeProfilesAndSettings)
+            #expect(rig.uninstall.phase == .failed(MacStrings.uninstallNotFinished))
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .finished && record.value == nil)
+            #expect(removals(rig.log) == ["loginItem.unregister"])
+            #expect(try await !rig.keyExists())
+        }
+
+        @Test
+        func `a lost answer is an unknown result, never a claim that nothing was removed`() async throws {
+            let rig = try await UninstallRig.make(daemonFailures: [.disconnected])
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .failed(MacStrings.uninstallResultUnknown))
+            #expect(rig.uninstall.stage == .daemon)
+            #expect(removals(rig.log).isEmpty)
+        }
+
+        @Test
+        func `a service that still answers after the unregister keeps the uninstall at its stage`() async throws {
+            let rig = try await UninstallRig.make(daemonOutlives: true)
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .failed(MacStrings.uninstallServiceRemains))
+            #expect(rig.uninstall.stage == .daemonService)
+            #expect(rig.log.count("loginItem.unregister") == 0)
+        }
+
+        /// The old place skipped the daemon, whose tunnel and firewall rules were back.
+        @Test
+        func `setting WGEX up again after a cancelled partial uninstall makes the next one start at the daemon`() async throws {
+            let record = Record()
+            let rig = try await UninstallRig.make(keychainFailures: 1, memory: record.memory)
+            rig.uninstall.removeProfilesAndSettings = true
+            await rig.uninstall.run()
+            #expect(rig.uninstall.stage == .appData && rig.persistence.writesSuspended)
+            rig.uninstall.dismissOffer()
+            #expect(rig.uninstall.stage == .appData)
+
+            rig.daemonService.set(.enabled)
+            await rig.model.registerService()
+            #expect(rig.uninstall.stage == .daemon && rig.uninstall.phase == .idle && !rig.uninstall.removeProfilesAndSettings)
+            #expect(!rig.persistence.writesSuspended)
+            #expect(record.value == MacUninstallRecord(registeredAgain: true))
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase == .finished)
+            #expect(rig.log.all.filter { $0.hasPrefix("daemon.uninstall") } == ["daemon.uninstall(true)", "daemon.uninstall(false)"])
+        }
+
+        /// The same copy of the app registered the service again, so the daemon still holds the completed marker.
+        @Test
+        func `a service registered again after an uninstall is not offered for removal at the next launch`() async throws {
+            let held = UninstallProgress(completed: true, purgeState: false, pendingStep: nil)
+            let record = Record(MacUninstallRecord(registeredAgain: true))
+            let rig = try await UninstallRig.make(held: held, memory: record.memory)
+            await rig.uninstall.checkAtLaunch()
+            #expect(!rig.uninstall.finishOffered && !rig.uninstall.finishing)
+            // Once the service reports a verified install a later uninstall from the command line is offered again.
+            rig.uninstall.serviceVerified()
+            #expect(record.value == nil)
+            await rig.uninstall.checkAtLaunch()
+            #expect(rig.uninstall.finishOffered)
         }
     }
 #endif

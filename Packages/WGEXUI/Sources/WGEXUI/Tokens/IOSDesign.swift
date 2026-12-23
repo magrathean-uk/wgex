@@ -24,7 +24,7 @@
         public nonisolated static let hairline = Color(sheet: DesignSheet.Colours.hairline)
         /// The card border and the rule under a first-screen heading.
         public nonisolated static let cardBorder = Color(sheet: DesignSheet.Colours.cardBorder)
-        /// Text on the primary button's gradient.
+        /// Text on a state's fill.
         public nonisolated static let onAccent = Color(sheet: DesignSheet.Colours.onAccent)
 
         // MARK: Names the screens already use
@@ -117,16 +117,6 @@
                     RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
                         .strokeBorder(IOSDesign.cardBorder, lineWidth: IOSDesign.Stroke.card)
                 }
-        }
-
-        /// A system grouped form on the sheet's page background, tinted accent. Pages restyled to layout C use
-        /// ``IOSCardFormStyle`` instead.
-        func iosGroupedForm() -> some View {
-            formStyle(.grouped)
-                .font(IOSDesign.body)
-                .tint(IOSDesign.accent)
-                .scrollContentBackground(.hidden)
-                .background(IOSDesign.pageBackground)
         }
     }
 #endif

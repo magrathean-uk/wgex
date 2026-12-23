@@ -53,6 +53,10 @@ public struct EventsTimeline: View {
             label: Self.accessibilityLabel(for: event, timeZone: timeZone, locale: locale),
             item: String(event.date.timeIntervalSince1970),
         )
+        #if os(tvOS)
+        // The remote scrolls only by moving the focus, so rows below the screen edge need one.
+        .focusable()
+        #endif
     }
 
     /// "14:02".

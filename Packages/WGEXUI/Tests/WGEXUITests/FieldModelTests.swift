@@ -100,6 +100,7 @@ private struct FieldModelTests {
     @Test(arguments: [
         ("vpn.example.com:51820", "vpn.example.com", UInt16(51820)), ("203.0.113.7:443", "203.0.113.7", 443),
         ("[2001:db8::1]:51820", "2001:db8::1", 51820), ("host-1.example.:1", "host-1.example.", 1),
+        ("under_score.example:1", "under_score.example", 1),
     ])
     func `endpoints parse`(_ text: String, _ host: String, _ port: UInt16) throws {
         let endpoint = try EndpointText.parse(text).get()
@@ -112,7 +113,7 @@ private struct FieldModelTests {
         ("", EndpointParseError.empty), ("vpn.example.com", .missingPort), ("vpn.example.com:0", .invalidPort),
         ("vpn.example.com:65536", .invalidPort), ("vpn.example.com:http", .invalidPort), ("2001:db8::1:51820", .invalidHost),
         ("[2001:db8::1]51820", .missingPort), ("[nonsense]:1", .invalidHost), ("-bad.example:1", .invalidHost),
-        ("999.1.1.1:1", .invalidHost), ("under_score.example:1", .invalidHost),
+        ("999.1.1.1:1", .invalidHost), ("under score.example:1", .invalidHost),
     ])
     func `bad endpoints are rejected`(_ text: String, _ error: EndpointParseError) {
         #expect(throws: error) { try EndpointText.parse(text).get() }

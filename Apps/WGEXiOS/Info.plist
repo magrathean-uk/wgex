@@ -77,8 +77,6 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>WGEX uses the camera to scan a QR code that holds a WireGuard configuration.</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

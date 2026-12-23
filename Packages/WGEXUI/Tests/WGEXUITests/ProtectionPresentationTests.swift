@@ -94,6 +94,10 @@ private struct ProtectionPresentationTests {
         #expect(byName["reasserting, pathChanged"]?
             .secondary == "Network changed. Checking protection again. Traffic outside the tunnel is blocked meanwhile")
         #expect(byName["unprotected, idle"]?.secondary == "Traffic can leave outside the tunnel")
+        let failed = try #require(byName["unprotected, failed"])
+        #expect(failed.secondary.hasPrefix("The connection failed: "))
+        #expect(failed.secondary.hasSuffix(". Traffic can leave outside the tunnel."))
+        #expect(failed.action == .reconnect)
         #expect(byName["unsupported, connected"]?.secondary.hasPrefix("Apple TV cannot enforce a kill switch") == true)
         #expect(byName["stale"]?.secondary == "Last report 42 s ago. Values shown are stale and may be wrong.")
         #expect(byName["protected, unresponsive"]?.healthChip?.title == "No response")

@@ -44,6 +44,11 @@
                 if let warning = EditorProtectionCopy.killSwitchWarning(platform: .mac) {
                     MacRowCaption(warning, tone: .caution)
                 }
+                if let note = EditorProtectionCopy.systemResolverNote(
+                    model.draft.protection, dnsServers: ProfileEditorModel.parts(model.draft.dns),
+                ) {
+                    MacRowCaption(note, tone: .caution)
+                }
             }
         }
 
@@ -75,9 +80,9 @@
             Binding(get: {
                 switch model.draft.protection.dnsPolicy { case .tunnelAll: 0; case .split: 1; case .systemDefault: 2 }
             }, set: {
-                switch $0 { case 1: model.draft.protection.dnsPolicy = .split([])
-                case 2: model.draft.protection.dnsPolicy = .systemDefault
-                default: model.draft.protection.dnsPolicy = .tunnelAll }
+                switch $0 { case 1: model.chooseDNSPolicy(.split([]))
+                case 2: model.chooseDNSPolicy(.systemDefault)
+                default: model.chooseDNSPolicy(.tunnelAll) }
             })
         }
 

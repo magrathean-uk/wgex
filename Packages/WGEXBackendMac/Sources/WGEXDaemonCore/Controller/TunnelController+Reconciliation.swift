@@ -43,13 +43,17 @@ extension TunnelController {
 
     internal func performReconciliation(controlID: UUID, admission: borrowing Admission) async throws {
         let persisted = journal.snapshot()
-        intended = persisted.intent; settings = persisted.settings
+        // A logout suspended the journalled intent until the owner's next start. The mark alone decides: the startup blocking
+        // that ran before this has already replaced the policy and the token the logout left.
+        let suspended = persisted.loginSuspended == true && persisted.intent != nil
+        intended = suspended ? nil : persisted.intent; settings = persisted.settings
         // RT-22 applies only when there is persisted protection to restore.
         try await ensureStartupProtection()
         let registeredBoot: TunnelIntent?
         do { registeredBoot = try await registry.bootIntent() }
         catch DaemonFailure.registryMultipleBootProfiles { throw DaemonFailure.startup(.multipleBootProfiles) }
         catch { throw DaemonFailure.startup(.profileUnavailable) }
+        await noteDamagedRegistrations()
         // ADR-030 section 7: an armed boot profile gets no boot reservation; the on-demand coordinator decides. Only a current
         // stage publishes what it read, and only if no newer commit was published meanwhile (a disarm during recovery).
         // A record that cannot be read is reported through recovery status, never taken as nothing armed; a disarm replaces it.
@@ -84,10 +88,17 @@ extension TunnelController {
         try requireStartupStage(controlID)
         noteStepBegin(.applyIntents)
         try entry(.applyIntents, .willApply, generation: generation)
-        try await restoreStartupIntent(persisted, boot: boot, controlID: controlID, admission: admission)
+        try await restoreStartupIntent(boot: boot, controlID: controlID, admission: admission)
         // A reserved boot start completes this entry itself, once it has ended.
         if startup.bootStart == nil {
             try entry(.applyIntents, .didApply, generation: generation)
+        }
+    }
+
+    /// A tunnel left out because its registration is damaged is named in its owner's tunnel log only.
+    private func noteDamagedRegistrations() async {
+        for damaged in await (try? registry.damagedRegistrations()) ?? [] {
+            tunnelLog(damaged.profileID, "The service cannot read its copy of this tunnel; save it again, or delete and import it")
         }
     }
 
@@ -138,7 +149,7 @@ extension TunnelController {
     }
 
     private func restoreStartupIntent(
-        _ persisted: DaemonJournalDocument, boot: TunnelIntent?, controlID: UUID, admission: borrowing Admission,
+        boot: TunnelIntent?, controlID: UUID, admission: borrowing Admission,
     ) async throws {
         if settings.lockdown {
             try await acquireToken(generation)
@@ -149,11 +160,7 @@ extension TunnelController {
         if intended == nil, !startup.bootSelectionSuppressed {
             intended = boot
         }
-        let disconnectedLogout = persisted.pfPolicy == .disconnected && persisted.pfToken == nil
-        let lockdownLogout = settings.lockdown && persisted.pfPolicy == .lockdown
-        let suspended = persisted.loginSuspended == true && persisted.resources.isEmpty && (disconnectedLogout || lockdownLogout)
-        if let intent = intended, !suspended {
-            try journal.mutate(generation: generation) { $0.loginSuspended = false }
+        if let intent = intended {
             let registration: DaemonProfile
             do { registration = try await registry.profile(intent.profileID, connectionUID: intent.ownerUID) }
             catch { throw DaemonFailure.startup(.profileUnavailable) }
@@ -168,9 +175,6 @@ extension TunnelController {
                 registration: registration, generation: reserve(intent: intent, by: admission), controlID: controlID,
             )
         } else {
-            if suspended {
-                intended = nil
-            }
             // The policy is read first, and everything it informs is decided after the read: a stage that was parked here
             // while a control changed the settings must neither act on the old `final` nor act at all.
             let current = await ports.policy.current()

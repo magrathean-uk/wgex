@@ -13,14 +13,6 @@ import WGEXUI
 #if DEBUG || WGEX_LAB_BUILD
     import WGEXTesting
 #endif
-/// A backend whose tunnel keeps a statistics subscription only while a caller shows the numbers (M06-T02).
-internal nonisolated protocol LiveStatisticsSource: Sendable {
-    func startStatistics(interval: TimeInterval) async throws(TunnelError)
-    func stopStatistics() async
-}
-
-extension NEManagerClient: LiveStatisticsSource {}
-
 /// UI state is main-actor owned; ProfileStore serialises public document writes.
 @MainActor @Observable
 internal final class AppModel: IOSAppState {
@@ -30,7 +22,6 @@ internal final class AppModel: IOSAppState {
             settings.app.selectedProfileID = selectedProfileID
             if let profile = selectedProfile {
                 protection = profile.protection
-                automaticFailover = if case .automatic = profile.transport.selection { true } else { false }
             }
         }
     }
@@ -52,8 +43,6 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var statisticsInterval: Duration = .seconds(1)
     /// Reads one sample for `watchStatistics`; tests substitute a delayed reader.
     @ObservationIgnored internal var readStatistics: @Sendable () async throws -> TunnelStatistics
-    /// The backend's statistics subscription, when it has one; tests substitute a recording source.
-    @ObservationIgnored internal var liveStatistics: any LiveStatisticsSource?
     /// Bumped whenever the active tunnel changes, so a read started for the previous tunnel is dropped.
     @ObservationIgnored internal var statisticsEpoch = 0
     /// The running tunnel the current epoch belongs to.
@@ -71,6 +60,8 @@ internal final class AppModel: IOSAppState {
     internal var keysMissing: Set<UUID> = []
     /// Deletes every WGEX Keychain item; nil where there is no Keychain (fake backend, simulator).
     @ObservationIgnored internal let wipeKeychain: (@Sendable () async throws -> Void)?
+    /// Deletes every Keychain item stored for one tunnel; nil as above.
+    @ObservationIgnored internal let purgeKeychain: (@Sendable (UUID) async throws -> Void)?
     /// Tells the first launch after an install; tests substitute it.
     @ObservationIgnored internal var launchMarker = LaunchMarker.system
     /// An edit's safety deadline reports an unconfirmed outcome. Tests shorten it.
@@ -87,18 +78,15 @@ internal final class AppModel: IOSAppState {
         }
     }
 
-    internal var featureFlags: FeatureFlags = .defaults
     internal var protection = ProtectionPolicy(ipv6Policy: .tunnel)
     /// The policy a new tunnel starts with; on-demand is edited per tunnel (M06-T06), never app-wide.
     internal let onDemand: OnDemandPolicy = .off
 
-    internal var automaticFailover = true
     /// Legacy `ios-shell.json` policy and profile, retained until saved and installed so failed migrations retry on launch.
     @ObservationIgnored internal var pendingLegacyOnDemand: OnDemandPolicy?
     @ObservationIgnored internal var pendingLegacyProfileID: UUID?
     /// Saved policies whose manager activation still needs to finish, retried on save or launch.
     @ObservationIgnored internal var pendingOnDemandActivation: Set<UUID> = []
-    internal var notifications = true
     internal var onboardingComplete = false
     /// The guided migration's saved progress (see `ShellPreferences.migration`).
     internal var migration: IOSMigrationProgress?
@@ -106,10 +94,19 @@ internal final class AppModel: IOSAppState {
     internal let watch = FirstConnectState()
     /// True until one launch has read the stored profiles and preferences; the first-run flow waits instead of asking again.
     internal private(set) var restorationPending = true
-    internal var operationMessage: String?
+    internal var operationMessage: String? {
+        // About no one tunnel, unless `report` says so.
+        didSet { operationMessageProfileID = nil }
+    }
+
+    internal private(set) var operationMessageProfileID: UUID?
+    /// The tunnel last asked to start here or named by the system; a failed start names none itself.
+    @ObservationIgnored private var lastStartedID: UUID?
     /// Set while the stored profiles cannot be trusted (locked Keychain or store, unreadable journal). The list is then not
     /// "empty": it is unknown, saves and deletions are refused and no preference is written until a retry succeeds.
     internal private(set) var profilesUnavailable: MobileProfileRepository.Unavailable?
+    /// Stored tunnels this version cannot read: listed apart, never started, and deleted only when asked (AppModel+Delete.swift).
+    internal var unreadableTunnels: [IOSUnreadableTunnel] = []
     /// Work a launch could not finish (old Keychain items, a manager removal); retried by the next `restoreProfiles()`.
     internal private(set) var pendingCleanup = MobileProfileRepository.Pending()
     internal var isBusy = false
@@ -131,9 +128,13 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var stagedSwitchReview: ImportReviewModel?
     /// The saved and started results of the last Add and Activate, shown until dismissed.
     internal var importOutcome: IOSImportOutcome?
+    /// Files that arrived while an import was being saved (AppModel+ImportCommit.swift).
+    @ObservationIgnored internal var heldImports = HeldImports()
     internal var importDiagnostics: [ConfigDiagnostic] = []
     /// Files of an archive that were not tunnels, named for the review; empty for any other source.
     internal var importSkipped: [ImportSkipped] = []
+    /// Why a file opened from another app was refused, until the person has read it.
+    internal var refusedFile: String?
     internal private(set) var statusHistory: [String] = []
     internal private(set) var settings = SettingsDocument()
     internal let backend: any TunnelBackend?
@@ -168,7 +169,6 @@ internal final class AppModel: IOSAppState {
             legacyOnDemandProfileID: pendingLegacyProfileID,
             onDemandActivation: pendingOnDemandActivation.isEmpty ? nil : pendingOnDemandActivation
                 .sorted { $0.uuidString < $1.uuidString },
-            automaticFailover: automaticFailover,
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
             protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
@@ -179,19 +179,27 @@ internal final class AppModel: IOSAppState {
         usesFakeBackend = composition.usesFakeBackend
         storageUnavailable = composition.storageUnavailable
         wipeKeychain = composition.wipeKeychain
+        purgeKeychain = composition.purgeKeychain
         applied.access = composition.savedConfiguration
         vpnUnavailableOnSimulator = composition.vpnUnavailableOnSimulator
         secretComposition = composition.secretComposition
         appearanceOverride = composition.appearanceOverride
         backend = composition.backend
-        if let backend = composition.backend {
+        if let client = composition.backend as? NEManagerClient {
+            let sessions = applied
+            readStatistics = { try await client.statistics() }
+            // The client says when it left a session running that lacks the saved flags; the save that asked marks it as waiting.
+            installProfile = { profile in
+                let older = try await client.installProfile(profile)
+                await sessions.noteInstall(profile.id, leftOlderSession: older)
+            }
+        } else if let backend = composition.backend {
             readStatistics = { try await backend.statistics() }
             installProfile = { try await backend.install($0) }
         } else {
             readStatistics = { throw TunnelError.backendUnavailable }
             installProfile = { _ in }
         }
-        liveStatistics = composition.backend as? any LiveStatisticsSource
         secrets = composition.secrets
         container = composition.container
         log = IOSLogState(file: composition.logFile)
@@ -223,44 +231,26 @@ internal final class AppModel: IOSAppState {
     /// or store) nothing is listed, deleted or written and `profilesUnavailable` says so; calling this again retries.
     internal func loadStoredState() async {
         do {
-            settings = try await store.loadSettings()
             guard await restoreProfiles() else { return }
-            let preferencesURL = container.appendingPathComponent("ios-shell.json")
-            var legacyOnDemand: OnDemandPolicy?
-            var legacyProfileID: UUID?
-            if FileManager.default.fileExists(atPath: preferencesURL.path) {
-                let preferences = try JSONDecoder().decode(ShellPreferences.self, from: Data(contentsOf: preferencesURL))
-                onboardingComplete = preferences.onboardingComplete
-                migration = preferences.migration
-                watch.firstTunnelOffer = preferences.firstTunnelOffer
-                applied.pending = Set(preferences.protectionPending ?? [])
-                // A run that was left for later, or interrupted, comes back at the step it was on.
-                if migration?.resumesOnLaunch == true { onboardingComplete = false }
-                protection = preferences.protection
-                legacyOnDemand = preferences.legacyOnDemand
-                legacyProfileID = preferences.legacyOnDemandProfileID
-                pendingOnDemandActivation = Set(preferences.onDemandActivation ?? [])
-                automaticFailover = preferences.automaticFailover
-                let order = preferences.profileOrder
-                profiles.sort { (order.firstIndex(of: $0.id) ?? Int.max) < (order.firstIndex(of: $1.id) ?? Int.max) }
-            }
-            // Parked transports stay hidden even when an older shell saved their experimental flag.
-            featureFlags = .defaults
-            notifications = settings.macGlobal.notifications
-            selectedProfileID = settings.app.selectedProfileID ?? profiles.first?.id
-            if let legacyOnDemand {
-                await migrateOnDemand(legacyOnDemand, to: legacyProfileID ?? selectedProfileID)
+            let stored = try await readPreferences()
+            settings = stored.settings
+            adoptPreferences(stored)
+            // A stored selection that is not listed (it cannot be read) is never the tunnel the switch would start.
+            let selection = settings.app.selectedProfileID
+            selectedProfileID = profiles.contains { $0.id == selection } ? selection : profiles.first?.id
+            if let legacyOnDemand = stored.shell?.legacyOnDemand {
+                await migrateOnDemand(legacyOnDemand, to: stored.shell?.legacyOnDemandProfileID ?? selection ?? selectedProfileID)
             }
             await retryOnDemandActivations()
             await finishRestoration()
             // A configuration that no longer matches its saved profile is written back now, restarting nothing, so a start
             // by anyone (Settings, Control Centre, connect on demand, a restart of the phone) reads what the person saved.
             await reconcileInstalledConfigurations()
+            if stored.wereReset { operationMessage = PlatformStrings.settingsWereReset }
             #if DEBUG || WGEX_LAB_BUILD
                 if let scenario {
                     prepareFixture()
                     await confirmImport()
-                    onboardingComplete = true
                     // The fake names no profile in its status; the scenario's tunnel is the imported one.
                     requestedProfileID = selectedProfileID
                     (backend as? FakeTunnelBackend)?.publish(scenario.status)
@@ -272,7 +262,7 @@ internal final class AppModel: IOSAppState {
         }
     }
 
-    internal static let profilesUnavailableMessage = "Profiles are locked or unavailable. Unlock the device and try again; nothing was changed."
+    internal static let profilesUnavailableMessage = "Your tunnels are locked or unavailable. Unlock the device and try again; nothing was changed."
     internal static let cleanupPendingMessage = "Some earlier changes could not be finished. They are kept and retried on the next launch."
 
     /// The backend side of a journalled transaction: the profile's NETunnelProviderManager. Keys are never purged here.
@@ -323,14 +313,20 @@ internal extension AppModel {
                 return false
             }
         }
-        switch await repository.restore(manager: profileManager) {
+        let unlocked = launchMarker.protectedDataAvailable()
+        switch await repository.restore(manager: profileManager, protectedDataAvailable: unlocked) {
         case let .ready(listed, unreadable, pending, keyMissing):
+            var named: [IOSUnreadableTunnel] = []
+            for id in unreadable {
+                await named.append(IOSUnreadableTunnel(id: id, name: store.nameOfUnreadable(id)))
+            }
+            unreadableTunnels = named
             keysMissing = Set(keyMissing)
             profiles = listed
             profilesUnavailable = nil
             await removeLeftoverKeysOnFirstLaunch()
             pendingCleanup = pending
-            if !pending.isEmpty || !unreadable.isEmpty {
+            if !pending.isEmpty {
                 operationMessage = Self.cleanupPendingMessage
             } else if operationMessage == Self.profilesUnavailableMessage {
                 operationMessage = nil
@@ -346,7 +342,13 @@ internal extension AppModel {
     /// Ends the launch's read of the stored state. Two things are settled here, in this order and before anything can draw
     /// between them: whether the list was empty when it was read, and the saves that were refused until now.
     func finishRestoration() async {
-        if restorationPending { watch.listWasEmptyWhenRead = profiles.isEmpty }
+        if restorationPending { watch.listWasEmptyWhenRead = profiles.isEmpty && unreadableTunnels.isEmpty }
+        // A file that opened the app was parsed before the list was read: its review compares with the tunnels only now.
+        refreshPendingReviews()
+        #if DEBUG || WGEX_LAB_BUILD
+            // A scenario has no setup. Said before the read ends, so the setup screen is never put up for it.
+            if scenario != nil { onboardingComplete = true }
+        #endif
         restorationPending = false
         if watch.saveRefusedBeforeRead {
             watch.saveRefusedBeforeRead = false
@@ -366,8 +368,9 @@ internal extension AppModel {
         }
         // A tunnel that went down before it came up says why, once, as the failed report arrives.
         if case let .failed(reason, _, _) = update.phase, status.phase != update.phase {
-            operationMessage = IOSFailureCopy.startFailure(reason)
+            report(IOSFailureCopy.startFailure(reason), about: lastStartedID)
         }
+        if let id = update.activeProfileID { lastStartedID = id }
         // An idle or failed phase already names no tunnel; the last request is kept, as a late idle from the tunnel
         // stopped for a switch can arrive after the next start was asked for.
         let previous = status.phase
@@ -445,41 +448,47 @@ internal extension AppModel {
             return
         }
         if on, keysMissing.contains(id) {
-            operationMessage = PlatformStrings.keyMissing
+            report(PlatformStrings.keyMissing, about: id)
             return
         }
         isBusy = true
         defer { isBusy = false }
         if on {
-            if case .failed = await startTunnel(id, using: backend) {
-                operationMessage = "The connection request failed. Protection cannot be assumed."
-            } else {
-                operationMessage = nil
+            switch await startTunnel(id, using: backend) {
+            case .started: operationMessage = nil
+            case let .failed(_, stopFailed, reason):
+                // A tunnel that could not be turned off for this one says nothing about why this one would not start.
+                report(stopFailed ? Self.connectionRequestFailed : IOSFailureCopy.startFailure(reason), about: id)
             }
             return
         }
         do {
             manualStopRequested = true
-            try await backend.stop(id)
-            operationMessage = nil
-        } catch { operationMessage = "The connection request failed. Protection cannot be assumed." }
+            try await report(stopTunnel(id, using: backend), about: id)
+        } catch { report(Self.connectionRequestFailed, about: id) }
     }
 
-    /// What `startTunnel` did; a failure says whether the running tunnel was already turned off or could not be.
+    /// Sets the message about one tunnel. Every other write to `operationMessage` is about no one tunnel.
+    func report(_ message: String?, about id: UUID?) {
+        operationMessage = message
+        operationMessageProfileID = message == nil ? nil : id
+    }
+
+    /// What `startTunnel` did; a failure says whether the running tunnel was already turned off or could not be, and why.
     enum StartResult {
         case started
-        case failed(stoppedPrevious: Bool, stopFailed: Bool)
+        case failed(stoppedPrevious: Bool, stopFailed: Bool, reason: TunnelError)
     }
 
     /// Stops a different running tunnel, then starts `id` and nothing else. The caller owns `isBusy`.
     func startTunnel(_ id: UUID, using backend: any TunnelBackend) async -> StartResult {
         // A tunnel whose key item is gone cannot start; nothing is stopped for it.
-        if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false) }
+        if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false, reason: .secretsUnavailable) }
         var stopped = false
         if let running = activeProfileID, running != id {
             manualStopRequested = true
             do { try await backend.stop(running) }
-            catch { return .failed(stoppedPrevious: false, stopFailed: true) }
+            catch { return .failed(stoppedPrevious: false, stopFailed: true, reason: Self.reason(error)) }
             stopped = true
         }
         if selectedProfileID != id {
@@ -487,23 +496,22 @@ internal extension AppModel {
         }
         manualStopRequested = false
         requestedProfileID = id
+        lastStartedID = id
         do {
             // The saved configuration is always already in the system (saveProtection and the launch check write it), so a
             // start from here reads the same settings as one from Settings or connect on demand.
-            try await backend.start(id, transport: nil)
+            try await requestStart(id, using: backend)
             // A session the app starts after every write has completed reads all of them.
             applied.pending.remove(id)
             return .started
-        } catch { return .failed(stoppedPrevious: stopped, stopFailed: false) }
+        } catch { return .failed(stoppedPrevious: stopped, stopFailed: false, reason: Self.reason(error)) }
     }
 
     func savePreferences() async {
         // An untrusted (empty) list must never overwrite the stored order or selection.
         // Nor may the defaults of a launch that has not read the stored state yet.
         guard profilesUnavailable == nil, !restorationPending else { return noteRefusedSave() }
-        settings.app.featureFlags = featureFlags
         settings.app.selectedProfileID = selectedProfileID
-        settings.macGlobal.notifications = notifications
         do {
             try await saveSelectedProfilePreferences()
             try await store.saveSettings(settings)
@@ -511,49 +519,26 @@ internal extension AppModel {
         } catch { operationMessage = "Settings could not be saved." }
     }
 
-    /// Writes the failover choice onto the selected profile, and sends a protection change made on the shared `protection` value
-    /// down the one path that changes protection (`saveProtection`), which also writes the VPN configuration and the pending
-    /// mark; nothing here copies protection onto a document. With the journalled repository the in-memory copy can hold
-    /// Keychain references an in-flight save is about to retire, so the stored document is the base and the write goes
-    /// through the repository; while a save or deletion is running it is skipped (the next change writes it).
+    /// Sends a protection change made on the shared `protection` value down the one path that changes protection
+    /// (`saveProtection`), which also writes the VPN configuration and the pending mark; nothing here copies protection onto a
+    /// document. The shared value belongs to the selected tunnel, which a status report can change during every wait here: it
+    /// is read before the first one, and only the same tunnel with the same value is written.
     private func saveSelectedProfilePreferences() async throws {
-        guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
-        let id = profiles[index].id
-        if let stored = try await storedProfile(id), stored.protection != protection {
-            // What the person sees must be what is saved: a change that is refused is shown undone.
-            let saved = isBusy ? false : await saveProtection(protection, for: id)
-            if !saved {
-                protection = stored.protection
-            }
+        guard let id = selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
+        let policy = protection
+        guard let stored = try await storedProfile(id), stored.protection != policy, selectedProfileID == id,
+              protection == policy else { return }
+        // What the person sees must be what is saved: a change that is refused is shown undone.
+        let saved = isBusy ? false : await saveProtection(policy, for: id)
+        if !saved, selectedProfileID == id, protection == policy {
+            protection = stored.protection
         }
-        guard let profileRepository else {
-            setFailover(&profiles[index])
-            try await store.save(profiles[index])
-            return
-        }
-        guard !profileRepository.isBusy else { return }
-        let stored = try await store.load(profiles[index].id)
-        var updated = stored
-        setFailover(&updated)
-        guard updated != stored else { return }
-        let manager = MobileProfileRepository.Manager(install: { _ in }, remove: profileManager.remove)
-        let saved = try await profileRepository.saveKeepingKeys(updated, previous: stored, manager: manager)
-        replaceProfile(saved)
     }
 
     /// Replaces the listed copy of a stored profile (the on-demand migration in ShellPreferences.swift).
     func replaceProfile(_ profile: TunnelProfile) {
         if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
             profiles[index] = profile
-        }
-    }
-
-    func setFailover(_ profile: inout TunnelProfile) {
-        let order = profile.transport.candidates.map(\.id)
-        if automaticFailover {
-            profile.transport.selection = .automatic(.defaults(order: order))
-        } else if let first = order.first {
-            profile.transport.selection = .manual(first)
         }
     }
 }

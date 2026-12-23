@@ -17,6 +17,9 @@ out="$(build_root)/lab-captures/manual"
 [[ ! -L "$(build_root)" && ! -L "$(build_root)/lab-captures" && ! -L "$out" ]] || lab_die 'pcap output must not be a symlink'
 lab_connect
 guest_is_lab
-lab_ssh "if test -f /Users/$LAB_USER/lab/capture/stop-capture.sh; then bash /Users/$LAB_USER/lab/capture/stop-capture.sh; else printf 'capture helper absent; fetching completed pcaps only\n' >&2; fi" </dev/null
+# A capture that ended early fails the stop; what it holds is fetched all the same, and the failure is this script's.
+stopped=0
+lab_ssh "if test -f /Users/$LAB_USER/lab/capture/stop-capture.sh; then bash /Users/$LAB_USER/lab/capture/stop-capture.sh; else printf 'capture helper absent; fetching completed pcaps only\n' >&2; fi" </dev/null || stopped=$?
 if [[ "$LAB_DRY" != 1 ]]; then mkdir -p "$out"; fi
 lab_scp "$LAB_USER@$LAB_ADDRESS:/Users/$LAB_USER/lab/pcap/*.pcap" "$out/"
+exit "$stopped"

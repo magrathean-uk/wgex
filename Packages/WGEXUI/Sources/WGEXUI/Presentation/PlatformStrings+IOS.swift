@@ -19,16 +19,6 @@ public nonisolated extension PlatformStrings {
     /// Copy used in the routing-policy warning sheet and the shared profile editor string facade.
     static let thisIsARoutingPolicyNotAPromise = "This is a routing policy, not a promise of uninterrupted protection."
     /// Copy used in the shared profile editor string facade.
-    static let appUpdatesCanLeaveThisPhone = "App updates can leave this phone without internet until you restart it."
-    /// Copy used in the shared profile editor string facade.
-    static let withLocalSharingAllowedCarPlay = "With local sharing allowed, CarPlay and Personal Hotspot can stop working."
-    /// Copy used in the shared profile editor string facade.
-    static let withLocalSharingBlockedLocalDN = "With local sharing blocked, local DNS and mDNS stop working. Local devices and names may be unreachable."
-    /// Copy used in the shared profile editor string facade.
-    static let yourRealIPAddressMayBeExposed = "Your real IP address may be exposed during app updates."
-    /// Copy used in the shared profile editor string facade.
-    static let phoneUpdateRecovery = "If you lose internet after an update, restart this phone. If a local service stops working, turn off Force all traffic in WGEX."
-    /// Copy used in the shared profile editor string facade.
     static let excludeCellularServices = "Exclude cellular services"
     /// Copy used in the shared profile editor string facade.
     static let excludeApplePushNotifications = "Exclude Apple push notifications"
@@ -53,12 +43,6 @@ public nonisolated extension PlatformStrings {
     static let reviewConfiguration = "Review Configuration"
     /// Empty first screen text.
     static let addAConfigurationMadeForThisDevice = "Add a WireGuard configuration made for this device."
-    /// General: exports every tunnel as one archive.
-    static let exportZipArchive = "Export Zip Archive…"
-    /// General: note under the archive export.
-    static let exportZipArchiveNote = "Saves every tunnel, keys included, as one .zip file."
-    /// General: the export could not be written.
-    static let archiveCouldNotBeExported = "The archive could not be exported. Try again."
     /// General footer on iPhone and iPad.
     static let closingDoesNotDeactivateTheTunnel = "Closing WGEX does not deactivate the tunnel."
     /// Protection: note under Force all traffic.
@@ -73,12 +57,21 @@ public nonisolated extension PlatformStrings {
     static let forceAllTrafficNote = "Sends traffic that iOS normally lets bypass a VPN through the tunnel."
     /// Protection: the DNS policy picker.
     static let dnsPolicy = "DNS"
+    /// Protection: Split DNS without a domain cannot be saved.
+    static let splitDomainsNeeded = "Enter at least one domain, for example corp.example. Separate several with commas."
+    /// Protection: an entry of the Split DNS domains that is not a domain.
+    static func splitDomainInvalid(_ entry: String) -> String {
+        "“\(entry)” is not a valid domain."
+    }
+
     /// Protection: limit that applies on iPhone and iPad.
     static let limitRouteExclusions = "Routes the tunnel does not cover leave outside the tunnel."
     /// Log footer on iPhone and iPad, which have no diagnostics export.
     static let logFooterIOS = "Newest at the bottom."
-    /// About: the bundled WireGuard engine revision.
-    static let wireGuardBackend = "WireGuard backend"
+    /// Log: why an activation failed when the system gives no reason, following "Activation failed: ".
+    static let vpnExtensionUnavailable = "VPN extension unavailable"
+    /// About: the revision of the bundled engine, named after the upstream project.
+    static let wireGuardBackend = "Tunnel engine (wireguard-go)"
     /// Review Tunnel note for a configuration without an IPv6 address.
     static let ipv6BlockedOutsideTunnel = "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
     /// Tunnel page navigation bar button that opens the editor.
@@ -104,11 +97,11 @@ public nonisolated extension PlatformStrings {
     static let iosCatalogue: [String] = [
         forceAllTraffic, forceAllTrafficSendsEverything, appStoreAndTestFlightUpdates, whileAnUpdateInstallsTraffic,
         withLocalNetworkAccessAllowed, withLocalNetworkAccessBlocked, ifYouLoseInternetAfterAnUpdate, thisIsARoutingPolicyNotAPromise,
-        appUpdatesCanLeaveThisPhone, withLocalSharingAllowedCarPlay, withLocalSharingBlockedLocalDN, yourRealIPAddressMayBeExposed,
-        phoneUpdateRecovery, excludeCellularServices, excludeApplePushNotifications, excludeDeviceCommunication,
+        excludeCellularServices, excludeApplePushNotifications, excludeDeviceCommunication,
         excludedServicesCanSendTraffic, thisIPhonesPublicKey, thisIPadsPublicKey, settingsGroup, addATunnelMessageIOS, scanQRCode,
-        pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice, exportZipArchive, exportZipArchiveNote,
-        archiveCouldNotBeExported, closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
+        pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice,
+        closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
+        vpnExtensionUnavailable, splitDomainsNeeded,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
         forceAllOnAfterRestart, forceAllOffAfterRestart, killSwitchTurningOn, killSwitchNextConnect,
         localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,

@@ -11,14 +11,20 @@
 
         @ViewBuilder func bringTunnelsStep(_ step: MacOnboardingStep) -> some View {
             let count = model.migration.importedCount
-            message(step)
-            note(MigrationCopy.bringExportHint)
+            let fromWireGuard = !model.migration.wireGuardAbsent
+            if fromWireGuard {
+                message(step)
+                note(MigrationCopy.bringExportHint)
+                openWireGuardButton
+            } else {
+                note(MigrationCopy.bringMessagePlain)
+            }
             Group {
                 if count > 0 {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(MigrationCopy.imported(count))
                         note(MigrationNames.list(model.migration.importedNames))
-                        note(MigrationCopy.onDemandNotInExport)
+                        if fromWireGuard { note(MigrationCopy.onDemandNotInExport) }
                     }
                 } else {
                     note(MigrationCopy.nothingImportedYet)
@@ -34,7 +40,7 @@
                         .buttonStyle(.bordered).disabled(model.busy)
                     Button(MigrationCopy.chooseFiles, action: chooseTunnelFiles)
                         .wgexControl(.onboarding, "chooseFiles", label: MigrationCopy.chooseFiles)
-                        .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
                 } else {
                     Button(MigrationCopy.chooseMoreFiles, action: chooseTunnelFiles)
                         .wgexControl(.onboarding, "chooseFiles", label: MigrationCopy.chooseMoreFiles)
@@ -67,7 +73,10 @@
 
         @ViewBuilder func turnOffWireGuardStep(_ step: MacOnboardingStep) -> some View {
             @Bindable var migration = model.migration
+            let onDemand = model.preferences.migration.setupOnDemandNames
             message(step)
+            if !onDemand.isEmpty { note(MigrationCopy.onDemandSeen(onDemand)) }
+            openWireGuardButton
             VStack(alignment: .leading, spacing: 8) {
                 switch migration.turnOffState {
                 case .notChecked, .checking:
@@ -90,7 +99,7 @@
                 Button(MigrationCopy.back) { model.goBackFromTurnOff() }
                     .wgexControl(.onboarding, "turnOffBack", label: MigrationCopy.back)
                     .buttonStyle(.bordered).disabled(model.busy)
-                Button(MigrationCopy.checkAgain) { Task { await model.migration.checkWireGuard() } }
+                Button(MigrationCopy.checkAgain) { Task { await model.enteredOnboardingStep(.turnOffWireGuard) } }
                     .wgexControl(.onboarding, "checkAgain", label: MigrationCopy.checkAgain)
                     .buttonStyle(.bordered).disabled(migration.turnOffState == .checking)
                 if !migration.canContinueFromTurnOff {
@@ -124,6 +133,7 @@
                     note(warning)
                 }
                 note(MigrationCopy.killSwitchTiming)
+                note(MigrationCopy.connectNext)
             }
             footer {
                 Button(MacStrings.done) {
@@ -131,7 +141,7 @@
                     finished()
                 }
                 .wgexControl(.onboarding, "finish", label: MacStrings.done)
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(.defaultAction)
             }
             leaveRow
         }
@@ -156,6 +166,15 @@
             .disabled(model.busy)
         }
 
+        /// Opens the official app, where the export and the switching off happen. Opening it is all this does.
+        @ViewBuilder private var openWireGuardButton: some View {
+            if model.migration.wireGuardInstalled() {
+                Button(MigrationCopy.openWireGuard) { model.migration.openWireGuard() }
+                    .wgexControl(.onboarding, "openWireGuard", label: MigrationCopy.openWireGuard)
+                    .buttonStyle(.bordered).controlSize(.small)
+            }
+        }
+
         private func note(_ text: String) -> some View {
             Text(text).font(MacDesign.small).foregroundStyle(MacDesign.label2).fixedSize(horizontal: false, vertical: true)
         }
@@ -164,7 +183,7 @@
         private var nativeContinue: some View {
             Button(MacStrings.continueLabel) { Task { await model.advanceOnboarding() } }
                 .wgexControl(.onboarding, "continue", label: MacStrings.continueLabel)
-                .buttonStyle(.borderedProminent).keyboardShortcut(model.canAdvance ? .defaultAction : nil)
+                .buttonStyle(.borderedProminent).prominentTint().keyboardShortcut(model.canAdvance ? .defaultAction : nil)
                 .disabled(!model.canAdvance || model.busy)
                 .lineLimit(1).fixedSize()
         }

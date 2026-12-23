@@ -8,6 +8,8 @@
         /// Refreshes registration on activation, including the return from System Settings.
         func applicationActivated() async {
             guard !hostGuarded else { return }
+            // A connection now would start the service that the hand-over is replacing; only the approval is read.
+            guard updateHandoff != .finishing else { daemonHooks.refreshServiceApproval?(); return }
             await refreshService()
         }
 
@@ -31,8 +33,16 @@
                     throw error
                 }
                 if self.secureInstall == .verified {
+                    self.uninstall.serviceVerified()
                     await self.daemonHooks.daemonReady?()
-                    await self.completeOnboarding()
+                    // A new wrapping key means that the service's copies of the tunnel keys are gone, while its tunnels are not.
+                    for profile in self.profiles where profile.isComplete {
+                        await self.resendKeys(of: profile, evenRunning: true)
+                    }
+                    // On setup's own service step Continue completes setup, together with the migration it opens.
+                    if !self.showsOnboarding || self.onboardingStep != .backgroundService {
+                        await self.completeOnboarding()
+                    }
                 }
             }
         }
@@ -85,7 +95,8 @@
             }
         }
 
-        /// Completes setup durably: on step 2 Continue, and when secure install verifies from Background Service.
+        /// Completes setup durably: on step 2 Continue, on Not Now before that (setup does not open again by itself; the notice
+        /// about the background service stays in the window), and when secure install verifies from Background Service.
         func completeOnboarding() async {
             preferences.onboardingComplete = true
             if let flushPreferences {
@@ -107,19 +118,20 @@
                 // The run opens before the write, so the one immediate write carries it (no second, debounced one follows).
                 beginMigrationRun()
                 await completeOnboarding()
-            case .bringTunnels: moveSetup(to: .turnOffWireGuard)
+            case .bringTunnels: await continueFromBringTunnels()
             case .turnOffWireGuard: moveSetup(to: .killSwitch)
             case .killSwitch, .addTunnel: break
             }
         }
 
         /// macOS only asks for approval once the service is registered and setup has no Register button (SPEC 7), so
-        /// entering step 2 registers it: once, only when the fresh state says it is not registered, never under the host guard.
+        /// entering step 2 registers it: once, only when the fresh state says it is not registered, never under the host guard
+        /// and never from outside the Applications folder.
         func enterBackgroundServiceStep() async {
             setupRegistrationFailed = false
             guard !hostGuarded else { return }
             await refreshService()
-            guard onboardingStep == .backgroundService, serviceState == .notRegistered else { return }
+            guard onboardingStep == .backgroundService, serviceState == .notRegistered, !daemonHooks.outsideApplications else { return }
             await registerFromSetup()
         }
 
@@ -137,6 +149,13 @@
         var setupOffersRegisterAgain: Bool {
             guard !hostGuarded else { return false }
             return serviceState == .notFound || (serviceState == .notRegistered && setupRegistrationFailed)
+        }
+
+        /// The secure install state setup waits for: first a misplaced app, which no service has to report. Previews have no
+        /// service that measures the install, so nothing holds them.
+        var setupInstall: SecureInstallState {
+            guard !daemonHooks.outsideApplications else { return shownInstall }
+            return daemonHooks.secureInstallStatus == nil ? .verified : secureInstall
         }
 
         /// Step 2's one plain line under the Background service row, if anything stops the service.
@@ -173,6 +192,7 @@
             await perform {
                 try await self.operations.deleteProfile(profile)
                 self.profiles.removeAll { $0.id == profile.id }
+                self.forgetMigratedTunnels([profile.id])
                 if self.selectedProfileID == profile.id {
                     self.selectedProfileID = self.profiles.first?.id
                 }
@@ -192,8 +212,8 @@
             busy = true
             operationMessage = nil
             requestedProfileID = nil
-            pendingAction = .disconnecting
-            defer { pendingAction = nil; busy = false }
+            let pending = beginPending(.disconnecting)
+            defer { endPending(pending); busy = false }
             do {
                 if isOnDemandArmed(profile.id) {
                     let guarded = daemonHooks.disarmOnDemandUnlessTrial.map { disarm in { try await disarm(profile.id) } }
@@ -255,16 +275,25 @@
         }
 
         /// A failed start or stop reaches the shell flattened to `backendUnavailable`, which reads "check approval". When the
-        /// connection itself was refused for its version (the service older than the trusted floor, or the app and service
-        /// not matching), the connection state names which; say that instead, with its own next step.
+        /// connection itself was refused for its version (the service older than the trusted floor or than the app, or the app
+        /// and service not matching), the connection state names which; say that instead, with its own next step.
         private func refusedConnectionCopy(replacing copy: MacErrorCopy) -> MacErrorCopy? {
             guard copy == MacErrorCopy(.service), case let .disconnected(lastError) = daemonConnection else { return nil }
             switch lastError {
             case "downgradeDetected": return MacErrorCopy(.downgrade)
             case "appTooOld": return MacErrorCopy(.appTooOld)
             case "protocolMismatch": return MacErrorCopy(.protocolMismatch)
+            case "serviceOutdated": return MacErrorCopy(.serviceOutdated)
             default: return nil
             }
+        }
+
+        /// The app turned off a saved start-before-login choice that the service cannot take, because another tunnel has it.
+        func reportStartBeforeLoginTurnedOff(_ profile: TunnelProfile) {
+            if let index = profiles.firstIndex(where: { $0.id == profile.id }) {
+                profiles[index].macOptions = MacStartupOption.off.profileOptions
+            }
+            operationMessage = MacStrings.startBeforeLoginTurnedOff(profile.name)
         }
 
         /// Paste from Clipboard found no WireGuard configuration and no Add sheet is open to say so (SPEC 6.1).
@@ -272,9 +301,19 @@
             operationMessage = MacStrings.clipboardHoldsNoConfiguration
         }
 
+        /// A file or a paste arrived while tunnels are being saved and no Add sheet is open to say that it was not read.
+        func reportImportWhileSaving() {
+            operationMessage = ImportCopy.busySaving
+        }
+
         /// Reports quarantined documents once per store instance without disclosing file contents.
         func reportQuarantinedProfiles() {
             operationMessage = MacStrings.quarantinedProfiles
+        }
+
+        /// The record of unfinished saves and deletions was damaged and has been set aside.
+        func reportTransactionsSetAside() {
+            operationMessage = MacStrings.transactionsSetAside
         }
     }
 

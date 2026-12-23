@@ -23,6 +23,17 @@ fi
 base="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-${CLEAN_DEV_BUILDS:?CLEAN_DEV_BUILDS is required}}/wgex-lab-tests.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+# A stock macOS TMPDIR is a symlinked path with a trailing slash; the scripts under test print resolved paths.
+physical_dir() { (cd "$1" && pwd -P); }
+work="$(physical_dir "$work")"
+# This suite also runs without Tools/lab/tests/run.sh and its prerequisite check. macOS does not ship these two, and without
+# rg every match below reads as a wrong reason and every absence as a pass: stop before the first case instead.
+for tool in rg python3; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    printf 'lab tests: %s not found on PATH; no case was run; see "Prerequisites and order" in CONTRIBUTING.md\n' "$tool" >&2
+    exit 3
+  }
+done
 mkdir -p "$work/bin" "$work/missing" "$work/WGEX.app/Contents/MacOS" "$work/builds"
 touch "$work/bin/fixture-only" "$work/missing/fixture-only" "$work/local.ipsw" "$work/WGEX.app.lab-build.sha256"
 cat >"$work/bin/fake" <<'FAKE'
@@ -200,6 +211,15 @@ lifecycle_sequence() {
     printf '%s\n' "$actual"
   fi
 }
+# Prerequisites: a missing tool or scratch root stops either entry point early, with the reason and no case result.
+mkdir -p "$work/no-rg"
+for tool in dirname mktemp rm; do ln -s "$(type -P "$tool")" "$work/no-rg/$tool"; done
+run_refuse 'this suite alone stops on a missing ripgrep' 'rg not found on PATH; no case was run' env PATH="$work/no-rg" "$BASH" "$base/tests/run.sh"
+output_lacks 'a missing ripgrep reports no case result' '^(ok [0-9]|FAIL - |tests: )'
+run_refuse 'the lab wrapper names an absent scratch root and the fix' 'TMPDIR=.*/absent is not a writable directory; fix: ' env TMPDIR="$work/absent" bash "$base/../tests/run.sh"
+output_has 'the lab wrapper runs nothing without its scratch root' 'nothing was run'
+ln -s "$work/builds" "$work/builds-link"
+if [[ "$(physical_dir "$work/builds-link//")" == "$work/builds" ]]; then ok 'a symlinked scratch path with a trailing slash is made physical'; else bad 'a symlinked scratch path with a trailing slash is made physical'; fi
 # Invalid build arguments must fail locally, before any VM or build command.
 run_refuse 'live build dispatch handles empty dry array without VM access' 'usage: build.sh' env -u WGEX_LAB_TEST_BIN bash "$base/lab.sh" build unexpected
 run_refuse 'missing lab wrapper' 'lab wrapper missing' env WGEX_LAB_TEST_BIN="$work/missing" bash "$base/create.sh" --dry-run
@@ -284,7 +304,7 @@ run_ok 'pcap fetch is guest scp only' env -u WGEX_BUILD_ROOT CLEAN_DEV_BUILDS=/t
 contains 'pcap fetch uses scp' 'scp -F /dev/null'
 contains 'capture stops inside guest before fetch' 'capture/stop-capture.sh'
 run_ok 'pcap override uses checkout-scoped manual captures' env WGEX_BUILD_ROOT="$work/builds" bash "$base/fetch-pcaps.sh" --dry-run
-tree="$(basename "$(cd "$base/../../.." && pwd)")"
+tree="$(basename "$(python3 -I -B "$base/../../../Config/Scripts/build_root.py")")"
 contains 'manual captures use the canonical build root' "$work/builds/$tree/lab-captures/manual"
 # M03-T11: the macOS 27 guest is the same scripts with parameters; the macOS 26 defaults above are unchanged.
 g27=(env WGEX_LAB_VM=macos27-wgex WGEX_LAB_USER=admin FAKE_GUEST_VERSION=27.2)

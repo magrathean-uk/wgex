@@ -59,6 +59,10 @@ internal actor SupersessionPolicyAdmission: DaemonPolicyManaging {
         await base.verification()
     }
 
+    internal func blocksTraffic() async -> Bool {
+        await base.blocksTraffic()
+    }
+
     internal func verifyEvaluation() async throws {
         try await base.verifyEvaluation()
     }

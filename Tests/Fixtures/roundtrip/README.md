@@ -13,7 +13,7 @@ or was a key in use. Addresses are `10.77.0.0/16` and documentation ranges. Rebu
 | `conf/malformed-{bad-key,no-peer,binary}.conf` | three different ways to be refused |
 | `archives/mixed.zip` | tunnels in a folder, a case-only twin, a broken tunnel, `notes.txt`, a directory entry, Finder metadata |
 | `archives/long-unicode-names.zip` | names of 128 and 129 characters (1,024 and 1,032 bytes) and 128 accented ones |
-| `older-documents/v{1,2}-tunnel.json` | stored profile documents of schema 1 and 2, frozen by hand from the encoder of that time; not regenerated |
+| `older-documents/v{1,2,3}-tunnel.json` | stored profile documents of schema 1, 2 and 3, frozen by hand from the encoder of that time; not regenerated |
 
 The older documents are hand-kept on purpose: the store tests that derive old documents from today's encoder cannot notice a
 renamed field, a file can. Never edit them to make a test pass.
