@@ -317,7 +317,9 @@ func TestDeferredHandshakeFollowsTheNewestBump(t *testing.T) {
 	if err := p.a.e.ForceHandshake(); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 2*time.Second, "the bump to give up", func() bool {
+	// Give-up runs every BumpAttempts rebind. Under -race those rebinds can
+	// outlast two seconds when the rest of the engine suite is running.
+	waitFor(t, 8*time.Second, "the bump to give up", func() bool {
 		for _, ev := range p.a.rec.eventsOf(EventEngine) {
 			if ev["event"] == "socketsBumped" && ev["ok"] == false {
 				return true
