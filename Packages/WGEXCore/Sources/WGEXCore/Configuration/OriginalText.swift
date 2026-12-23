@@ -107,17 +107,18 @@ public struct OriginalText: Codable, Sendable, Hashable {
 
 private enum OriginalKeyRedactor {
     /// Scan borrowed bytes only. Commented-out public keys are deliberately redacted too.
-    /// Match conservatively even beside other token characters; no secret-bearing copies are made.
+    /// Match conservatively even beside other token characters, to the end of the run: a word directly before a key starts the
+    /// match, so the key ends later. No secret-bearing copies are made.
     static func ranges(in raw: UnsafeRawBufferPointer, excluding protected: [Range<Int>]) -> [Range<Int>] {
         var result: [Range<Int>] = []
         var cursor = 0
         for range in protected + [raw.count ..< raw.count] {
             while cursor < range.lowerBound {
                 let count = KeyShape.tokenLength(in: raw, at: cursor, end: range.lowerBound)
-                if count > 0 {
-                    result.append(cursor ..< cursor + count)
-                }
-                cursor += max(count, 1)
+                guard count > 0 else { cursor += 1; continue }
+                let end = KeyShape.runEnd(in: raw, from: cursor + count, end: range.lowerBound)
+                result.append(cursor ..< end)
+                cursor = end
             }
             cursor = range.upperBound
         }

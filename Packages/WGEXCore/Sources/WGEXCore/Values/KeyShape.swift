@@ -111,7 +111,7 @@ public enum KeyShape {
             }
             let hex = length == 64
             if includeFragments, length > 0 {
-                length = runEnd(in: bytes, from: start + length) - start
+                length = runEnd(in: bytes, from: start + length, end: bytes.count) - start
             }
             let before = start > 0 && (hex ? isHex(bytes[start - 1]) : isBase64(bytes[start - 1], url: false) || isBase64(
                 bytes[start - 1],
@@ -143,11 +143,10 @@ public enum KeyShape {
     }
 
     /// End of the run of key characters that `offset` continues, with its padding. Padding before `offset` ended the run.
-    private static func runEnd(in bytes: UnsafeRawBufferPointer, from offset: Int) -> Int {
-        guard offset > 0, bytes[offset - 1] != 61 else { return offset }
-        let rest = bytes[offset...]
-        let end = rest.firstIndex { !isBase64($0, url: false) && !isBase64($0, url: true) } ?? bytes.count
-        return end < bytes.count && bytes[end] == 61 ? end + 1 : end
+    package static func runEnd(in bytes: UnsafeRawBufferPointer, from offset: Int, end limit: Int) -> Int {
+        guard offset > 0, offset <= limit, bytes[offset - 1] != 61 else { return offset }
+        let end = bytes[offset ..< limit].firstIndex { !isBase64($0, url: false) && !isBase64($0, url: true) } ?? limit
+        return end < limit && bytes[end] == 61 ? end + 1 : end
     }
 
     private static func isBase64(_ byte: UInt8, url: Bool) -> Bool {
