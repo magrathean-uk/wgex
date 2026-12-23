@@ -19,13 +19,10 @@ public extension TunnelController {
         let payload = try Self.pendingSecrets(consume bundle)
         return try await withCommand(origin == .onDemand ? .onDemandStart : .start, profile: profileID, input: false) { admission in
             try await prepareStart(admission, profileID: profileID)
-            let started = try await start(
+            return try await start(
                 profileID: profileID, connectionUID: connectionUID, payload: payload, transport: transport,
                 expectedGeneration: expectedGeneration, origin: origin, admission: admission,
             )
-            // A committed ordinary start supersedes the last trial's reported outcome (a cutover's own start does not come here).
-            dropFinishedCutoverOutcome(of: profileID)
-            return started
         }
     }
 
@@ -93,7 +90,6 @@ internal extension TunnelController {
         if origin == .manual || !consoleSnapshotReceived {
             loginModel = LoginSessionMonitorModel(consoleUID: record.ownerUID); consoleSnapshotReceived = true
         }
-        try journal.mutate(generation: allocated) { $0.loginSuspended = false }
         let previous = operation
         previous?.cancel(); cancelBackgroundWork()
         let task = Task { [self] in
@@ -105,6 +101,11 @@ internal extension TunnelController {
         }
         operation = task
         try await awaitOperation(task, generation: allocated)
+        // A committed ordinary start (the app's, the API's or on-demand's) supersedes the last trial's reported outcome. A
+        // cutover's own start and an automatic restart do not: the trial may be confirmed before this start resumes.
+        if admission.kind != .cutover, admission.kind != .restart {
+            dropFinishedCutoverOutcome()
+        }
         return allocated
     }
 }

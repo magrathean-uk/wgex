@@ -494,7 +494,9 @@ internal extension TunnelController {
                 throw DaemonFailure.controllerSuperseded(by: generation)
             }
         }
-        let next = try reserve(intent: intent, deletingSecretsOf: deletingSecretsOf, endedBy: admission.receipt)
+        let next = try reserve(
+            intent: intent, deletingSecretsOf: deletingSecretsOf, endedBy: admission.receipt, resuming: intent != nil,
+        )
         if intent != nil {
             intentClaims &+= 1 // Even an equal intent is a newer claim: an older cleanup must not stop it.
             newestStartAt = max(newestStartAt, admission.receipt)

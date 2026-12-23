@@ -223,9 +223,16 @@ public actor TunnelController {
 
     /// `endedBy` is the receipt of the command that ends the intent; omitted, the end is newer than every received command.
     /// Lifecycle re-reservations of the current intent (a fence after an engine failure, a recovery repair) use this form;
-    /// a control command reserves through `reserve(intent:deletingSecretsOf:by:)`.
-    package func reserve(intent: TunnelIntent?, deletingSecretsOf: UUID? = nil, endedBy: UInt64? = nil) throws -> Generation {
-        let next = try journal.allocate(intent: intent, deletingSecretsOf: deletingSecretsOf)
+    /// a control command reserves through `reserve(intent:deletingSecretsOf:by:)`. `resuming` marks the reservation of a new
+    /// start, which ends a logout's suspension.
+    package func reserve(
+        intent: TunnelIntent?, deletingSecretsOf: UUID? = nil, endedBy: UInt64? = nil, resuming: Bool = false,
+    ) throws -> Generation {
+        let next = if resuming, let intent, journal.snapshot().loginSuspended == true {
+            try allocateResuming(intent)
+        } else {
+            try journal.allocate(intent: intent, deletingSecretsOf: deletingSecretsOf)
+        }
         if let intent, intent != intended {
             intentClaims &+= 1
         }
@@ -234,6 +241,20 @@ public actor TunnelController {
         }
         lastProfileID = intent?.profileID ?? intended?.profileID ?? lastProfileID
         generation = next; intended = intent
+        return next
+    }
+
+    /// `journal.allocate` for a start over a suspended intent: the suspension goes in the same transaction. Startup trusts the
+    /// mark alone, so a crash must leave either the old suspended intent or the new one without the mark.
+    private func allocateResuming(_ intent: TunnelIntent) throws -> Generation {
+        var next = generation
+        try journal.mutate(generation: nil) {
+            guard $0.generation.rawValue < UInt64.max else { throw DaemonFailure.journalExhausted }
+            next = Generation(rawValue: $0.generation.rawValue + 1)
+            $0.generation = next; $0.intent = intent; $0.loginSuspended = false
+            $0.protectionOwnerUID = intent.ownerUID
+            $0.pendingSecretDeletions.remove(intent.profileID)
+        }
         return next
     }
 

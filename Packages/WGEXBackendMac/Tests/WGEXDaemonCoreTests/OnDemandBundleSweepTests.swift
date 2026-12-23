@@ -181,7 +181,7 @@ private struct OnDemandBundleSweepTests {
             // The journalled deletion still names the bundle: its replay removes it, so the sweep finds nothing.
             #expect(sink.sweepLines.isEmpty)
         case .afterSupersede, .heldBeforeFlagWrite, .flagWriteFailed:
-            #expect(sink.sweepLines == ["bundle sweep: removed unclaimed bundle \(id.uuidString)"])
+            #expect(sink.sweepLines == ["bundle sweep: removed=1 unreadable=0 failed=0"])
             #expect(await replacement.status.phase == .idle)
         }
         if let held {
@@ -231,7 +231,7 @@ private struct OnDemandBundleSweepTests {
             return faults
         })
         #expect(await rig.secretsStored())
-        #expect(sink.sweepLines == ["bundle sweep: kept bundle \(id.uuidString); claim state unreadable"])
+        #expect(sink.sweepLines == ["bundle sweep: removed=0 unreadable=1 failed=0"])
     }
 
     @Test
@@ -248,14 +248,7 @@ private struct OnDemandBundleSweepTests {
         #expect(await !rig.secretsStored(rig.profile.id))
         #expect(await rig.secretsStored(claimed.id))
         #expect(await !rig.secretsStored(orphan))
-        #expect(Set(sink.sweepLines) == [
-            "bundle sweep: removed unclaimed bundle \(rig.profile.id.uuidString)",
-            "bundle sweep: removed unclaimed bundle \(orphan.uuidString)",
-        ])
-        #expect(sink.sweepLines.count == 2)
-        for line in sink.sweepLines {
-            #expect(!line.contains("PrivateKey") && line.utf8.count < 100, "a sweep line names the bundle and nothing else")
-        }
+        #expect(sink.sweepLines == ["bundle sweep: removed=2 unreadable=0 failed=0"])
     }
 
     @Test
