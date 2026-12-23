@@ -42,7 +42,8 @@ var ErrUnderlayUnavailable = errors.New("underlay unavailable")
 type Maintenance struct {
 	lifecycle  *Lifecycle
 	rebind     UnderlayRebinder
-	mu         sync.Mutex
+	mu         sync.Mutex  // may be held while taking lifecycle.mu, never the reverse
+	fence      ports.Fence // the tunnel that protection and pending belong to
 	pending    *MaintenanceRequest
 	due        time.Time
 	attempt    int
@@ -58,7 +59,23 @@ func NewMaintenance(c *Lifecycle, r UnderlayRebinder) (*Maintenance, error) {
 func (m *Maintenance) Status() (MaintenanceProtection, time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.expireLocked()
 	return m.protection, m.due
+}
+
+// expireLocked drops the verdict and the pending request once their tunnel was
+// stopped or replaced: neither says anything about the state after that.
+func (m *Maintenance) expireLocked() {
+	c := m.lifecycle
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active != nil && c.active.Fence == m.fence && !c.stopping {
+		return
+	}
+	m.protection = MaintenanceUnknown
+	m.pending = nil
+	m.due = time.Time{}
+	m.attempt = 0
 }
 func cloneMaintenance(q MaintenanceRequest) MaintenanceRequest {
 	q.Routes.EndpointPins = slices.Clone(q.Routes.EndpointPins)
@@ -71,6 +88,7 @@ func cloneMaintenance(q MaintenanceRequest) MaintenanceRequest {
 }
 func (m *Maintenance) Retry(ctx context.Context, now time.Time) (bool, error) {
 	m.mu.Lock()
+	m.expireLocked()
 	if m.pending == nil || now.Before(m.due) {
 		m.mu.Unlock()
 		return false, nil
@@ -108,6 +126,7 @@ func (m *Maintenance) Rebind(ctx context.Context, q MaintenanceRequest, now time
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	c.protected = false
+	c.stopping = false // this rebind measures the tunnel again
 	c.mu.Unlock()
 	m.mu.Lock()
 	m.protection = MaintenanceUnknown
@@ -191,6 +210,7 @@ type maintenanceResult struct {
 func (m *Maintenance) finish(q MaintenanceRequest, now time.Time, r maintenanceResult) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.fence = q.Fence
 	m.protection = r.protection
 	if r.err == nil {
 		m.pending = nil

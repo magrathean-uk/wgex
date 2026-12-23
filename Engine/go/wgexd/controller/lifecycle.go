@@ -88,6 +88,9 @@ type Lifecycle struct {
 	done      chan struct{}
 	active    *LifecycleRecord
 	protected bool
+	// stopping is set once a teardown of the active record began, also when it
+	// then failed: measurements taken before no longer describe the tunnel.
+	stopping bool
 }
 
 func NewLifecycle(loop *Loop, p LifecyclePorts) (*Lifecycle, error) {
@@ -129,6 +132,7 @@ func (c *Lifecycle) admit(ctx context.Context) (context.Context, error) {
 	}
 	work, cancel := context.WithCancel(ctx)
 	c.busy = true
+	c.stopping = false
 	c.cancel = cancel
 	c.done = make(chan struct{})
 	return work, nil
@@ -316,11 +320,19 @@ func (c *Lifecycle) verify(ctx context.Context, r LifecycleRecord) error {
 	return nil
 }
 
+// sameResolver counts the root routing domain that DefaultRoute implies as present
+// on both sides: the resolved adapter adds it and reads it back.
 func sameResolver(a, b ports.ResolverIntent) bool {
-	return a.Resource == b.Resource && a.DefaultRoute == b.DefaultRoute && slices.Equal(a.Servers, b.Servers) && slices.Equal(a.Domains, b.Domains)
+	domains := func(r ports.ResolverIntent) []string {
+		if r.DefaultRoute && !slices.Contains(r.Domains, "~.") {
+			return append(slices.Clone(r.Domains), "~.")
+		}
+		return r.Domains
+	}
+	return a.Resource == b.Resource && a.DefaultRoute == b.DefaultRoute && slices.Equal(a.Servers, b.Servers) && slices.Equal(domains(a), domains(b))
 }
 func sameFilter(a, b ports.FilterIntent) bool {
-	if a.Resource != b.Resource || a.Block != b.Block || a.AllowLAN != b.AllowLAN || a.TunnelInterface != b.TunnelInterface {
+	if a.Resource != b.Resource || a.Block != b.Block || a.TunnelInterface != b.TunnelInterface {
 		return false
 	}
 	ae, be := slices.Clone(a.Endpoints), slices.Clone(b.Endpoints)
@@ -427,6 +439,7 @@ func (c *Lifecycle) Stop(ctx context.Context) error {
 	}
 	r := *c.active
 	c.protected = false
+	c.stopping = true
 	c.busy = true
 	work, cancel := context.WithCancel(ctx)
 	c.cancel = cancel

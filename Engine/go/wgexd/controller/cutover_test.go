@@ -35,14 +35,22 @@ func (s *cutStore) Save(_ context.Context, r CutoverRecord) error {
 }
 
 type cutClock struct {
-	mu  sync.Mutex
-	now time.Duration
+	mu    sync.Mutex
+	now   time.Duration
+	sleep chan time.Duration // when set, each sleep reports itself here and ends at once
 }
 
-func (c *cutClock) Now() time.Duration                               { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
-func (c *cutClock) WallNow() time.Time                               { return time.Unix(1000, 0) }
-func (c *cutClock) Sleep(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
-func (c *cutClock) advance(d time.Duration)                          { c.mu.Lock(); c.now += d; c.mu.Unlock() }
+func (c *cutClock) Now() time.Duration { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *cutClock) WallNow() time.Time { return time.Unix(1000, 0) }
+func (c *cutClock) Sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case c.sleep <- d:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (c *cutClock) advance(d time.Duration) { c.mu.Lock(); c.now += d; c.mu.Unlock() }
 
 type cutEffects struct {
 	mu            sync.Mutex
@@ -143,6 +151,72 @@ func TestCutoverRecoveryAndRetry(t *testing.T) {
 	}
 	if c2.Snapshot().RollbackPending || c2.Snapshot().Reason != CutoverAborted {
 		t.Fatal("retry")
+	}
+}
+func TestCutoverDeadlineRollbackIsRetried(t *testing.T) {
+	for _, step := range []string{"store", "stop"} {
+		t.Run(step, func(t *testing.T) {
+			c, s, cl, e := fixture(t)
+			cl.sleep = make(chan time.Duration)
+			set := func(fail bool) {
+				if step == "store" {
+					s.mu.Lock()
+					s.fail = fail
+					s.mu.Unlock()
+				} else {
+					e.mu.Lock()
+					e.fail = fail
+					e.mu.Unlock()
+				}
+			}
+			arm(t, c, "one")
+			set(true)
+			cl.advance(60 * time.Second)
+			if d := <-cl.sleep; d != 60*time.Second {
+				t.Fatal(d)
+			}
+			// The deadline and one retry fail; each arms the next attempt.
+			for range 2 {
+				if d := <-cl.sleep; d != rollbackRetryDelay {
+					t.Fatal(d)
+				}
+			}
+			set(false)
+			for deadline := time.Now().Add(5 * time.Second); c.Snapshot().RollbackPending || c.Snapshot().State != CutoverRolledBack; {
+				select {
+				case <-cl.sleep:
+				case <-time.After(time.Millisecond):
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the rollback was given up")
+				}
+			}
+			if c.Snapshot().Reason != CutoverTimeoutReason {
+				t.Fatal(c.Snapshot().Reason)
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.stops == 0 {
+				t.Fatal("the trial tunnel was not stopped")
+			}
+		})
+	}
+}
+func TestCutoverTimedOutRollbackFinishesAfterRestart(t *testing.T) {
+	c, s, cl, e := fixture(t)
+	arm(t, c, "one")
+	cl.advance(60 * time.Second)
+	e.fail = true
+	if c.Expire(context.Background(), "one") == nil {
+		t.Fatal("expected failure")
+	}
+	e.fail = false
+	c2, err := NewCutover(context.Background(), s, cl, e, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c2.Reconcile(context.Background()); err != nil || c2.Snapshot().RollbackPending || e.stops != 2 {
+		t.Fatal(err, c2.Snapshot(), e.stops)
 	}
 }
 func TestCutoverLeaseGuardAndWriteFailure(t *testing.T) {

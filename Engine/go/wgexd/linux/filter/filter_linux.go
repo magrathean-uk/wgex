@@ -28,8 +28,6 @@ const table = "wgex_filter"
 var ownedComment = regexp.MustCompile(`^wgex-v1-[0-9a-f]{64}$`)
 var ifname = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
 var neighbourRules = []string{"ip6 hoplimit 255 icmpv6 type nd-neighbor-solicit accept", "ip6 hoplimit 255 icmpv6 type nd-neighbor-advert accept", "ip6 hoplimit 255 icmpv6 type nd-router-solicit accept"}
-var lan4 = []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
-var lan6 = []string{"fc00::/7", "fe80::/10"}
 
 type runner interface {
 	run(context.Context, []string, string) ([]byte, error)
@@ -118,6 +116,9 @@ func family(a netip.Addr) string {
 	}
 	return "ip6"
 }
+
+// rules has no pass for local networks: a fixed private range can belong to the
+// tunnel, and the home router is a resolver, so such a pass lets both leak.
 func rules(in ports.FilterIntent) []string {
 	r := []string{`oifname "lo" accept`}
 	r = append(r, neighbourRules...)
@@ -130,14 +131,6 @@ func rules(in ports.FilterIntent) []string {
 	for _, d := range in.DNSServers {
 		for _, proto := range []string{"udp", "tcp"} {
 			r = append(r, fmt.Sprintf("meta skuid 0 %s daddr %s %s dport 53 accept", family(d), d, proto))
-		}
-	}
-	if in.AllowLAN {
-		for _, p := range lan4 {
-			r = append(r, "ip daddr "+p+" accept")
-		}
-		for _, p := range lan6 {
-			r = append(r, "ip6 daddr "+p+" accept")
 		}
 	}
 	return r
@@ -156,7 +149,8 @@ func render(in ports.FilterIntent) string {
 	b.WriteString("\t}\n\n\tchain forward {\n")
 	fmt.Fprintf(&b, "\t\ttype filter hook forward priority filter; policy %s;\n", policy)
 	if in.TunnelInterface != "" {
-		fmt.Fprintf(&b, "\t\toifname %q accept\n", in.TunnelInterface)
+		// A reply to a forwarded host enters on the tunnel and leaves on a bridge.
+		fmt.Fprintf(&b, "\t\toifname %q accept\n\t\tiifname %q ct state established,related accept\n", in.TunnelInterface, in.TunnelInterface)
 	}
 	b.WriteString("\t}\n}\n")
 	return b.String()
@@ -262,7 +256,6 @@ func (f *Filter) read(ctx context.Context, resource ports.Resource, replacement 
 	}
 	endpoints := map[netip.AddrPort]bool{}
 	dns := map[netip.Addr]map[string]bool{}
-	lan := false
 	end := -1
 	for i := 4; i < len(lines); i++ {
 		if lines[i] == "\t}" {
@@ -289,10 +282,6 @@ func (f *Filter) read(ctx context.Context, resource ports.Resource, replacement 
 				return in, failure(contract.ProtectionUnknown)
 			}
 			in.TunnelInterface = name
-			continue
-		}
-		if len(parts) == 4 && (parts[0] == "ip" || parts[0] == "ip6") && parts[1] == "daddr" && parts[3] == "accept" {
-			lan = true
 			continue
 		}
 		if (len(parts) == 7 || len(parts) == 9) && (parts[0] == "ip" || parts[0] == "ip6") && parts[1] == "daddr" && parts[4] == "dport" && parts[6] == "accept" {
@@ -325,7 +314,6 @@ func (f *Filter) read(ctx context.Context, resource ports.Resource, replacement 
 	for e := range endpoints {
 		in.Endpoints = append(in.Endpoints, e)
 	}
-	in.AllowLAN = lan
 	in, err = canonical(in)
 	if err != nil || render(in) != text {
 		return in, failure(contract.ProtectionUnknown)

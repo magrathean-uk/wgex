@@ -91,7 +91,8 @@ public enum KeyShape {
         }
     }
 
-    /// Scans conservatively even beside token characters; hexadecimal takes precedence.
+    /// Scans conservatively even beside token characters; hexadecimal takes precedence. With `includeFragments`, the form for
+    /// redaction, a match takes the rest of its run: a path or word directly before a key starts the match, so the key ends later.
     public static func matches(in bytes: UnsafeRawBufferPointer, includeFragments: Bool = false, wholeTokens: Bool = false) -> [Match] {
         var result: [Match] = []
         var start = 0
@@ -109,6 +110,9 @@ public enum KeyShape {
                 length = 44
             }
             let hex = length == 64
+            if includeFragments, length > 0 {
+                length = runEnd(in: bytes, from: start + length) - start
+            }
             let before = start > 0 && (hex ? isHex(bytes[start - 1]) : isBase64(bytes[start - 1], url: false) || isBase64(
                 bytes[start - 1],
                 url: true,
@@ -119,7 +123,7 @@ public enum KeyShape {
                     url: true,
                 ))
             if length > 0, !wholeTokens || (!before && !after) {
-                result.append(Match(range: start ..< start + length, kind: length == 64 ? .hex : .base64))
+                result.append(Match(range: start ..< start + length, kind: hex ? .hex : .base64))
             }
             start += max(length, 1)
         }
@@ -136,6 +140,14 @@ public enum KeyShape {
         let prefix = bytes[start ..< start + 43]
         guard prefix.allSatisfy({ isBase64($0, url: false) }) || prefix.allSatisfy({ isBase64($0, url: true) }) else { return 0 }
         return end - start >= 44 && bytes[start + 43] == 61 ? 44 : 43
+    }
+
+    /// End of the run of key characters that `offset` continues, with its padding. Padding before `offset` ended the run.
+    private static func runEnd(in bytes: UnsafeRawBufferPointer, from offset: Int) -> Int {
+        guard offset > 0, bytes[offset - 1] != 61 else { return offset }
+        let rest = bytes[offset...]
+        let end = rest.firstIndex { !isBase64($0, url: false) && !isBase64($0, url: true) } ?? bytes.count
+        return end < bytes.count && bytes[end] == 61 ? end + 1 : end
     }
 
     private static func isBase64(_ byte: UInt8, url: Bool) -> Bool {

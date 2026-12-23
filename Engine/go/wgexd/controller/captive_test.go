@@ -155,6 +155,17 @@ func TestCaptiveFailureAndReconcile(t *testing.T) {
 				t.Fatal(e.calls)
 			}
 			e.fail = ""
+			// A retry must not pass for an extension that skips the failed steps.
+			e.calls = nil
+			if err := c.Open(context.Background(), f, "owner", false, 10, 30); !errors.Is(err, ErrCaptiveIncomplete) || len(e.calls) != 0 {
+				t.Fatal(err, e.calls)
+			}
+			if err := c.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Open(context.Background(), f, "owner", false, 10, 30); err != nil || !containsOrder(e.calls, []string{"block", "dns", "routes", "exception"}) {
+				t.Fatal(err, e.calls)
+			}
 			if err := c.Close(context.Background()); err != nil {
 				t.Fatal(err)
 			}

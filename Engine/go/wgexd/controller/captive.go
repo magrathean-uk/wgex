@@ -15,6 +15,9 @@ var (
 	ErrCaptiveUnavailable = errors.New("captive window unavailable")
 	ErrCaptiveExtended    = errors.New("captive window already extended")
 	ErrCaptiveExpired     = errors.New("captive window expired")
+	// ErrCaptiveIncomplete means that opening or closing failed part way. Close
+	// restores the tunnel; only then can a new window open.
+	ErrCaptiveIncomplete = errors.New("captive window incomplete")
 )
 
 // CaptiveRecord is recovery intent. Continuous deadlines are valid only in the
@@ -86,6 +89,11 @@ func (c *Captive) Open(ctx context.Context, fence ports.Fence, caller string, is
 		return ErrCaptiveUnavailable
 	}
 	if c.current != nil {
+		// The timer runs only while the window is open. After a failed step the
+		// remaining record is for Close, never a window to extend.
+		if c.timerCancel == nil {
+			return ErrCaptiveIncomplete
+		}
 		if c.current.Extended {
 			return ErrCaptiveExtended
 		}

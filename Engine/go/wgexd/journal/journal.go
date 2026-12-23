@@ -483,6 +483,8 @@ func Open(ctx context.Context, fs ports.State, initial Document) (*Journal, erro
 // recover re-reads the persisted state and adopts it. It is used after a write
 // whose outcome is ambiguous (the replacement may have been published even
 // though the call failed), so memory never runs ahead of or behind the files.
+// The adopted state is written again before it counts: a caller that repeats the
+// same change gets success without a write, so this one must have been synced.
 func (j *Journal) recover(ctx context.Context) error {
 	s, log, found, e := load(ctx, j.fs, nil)
 	if e != nil {
@@ -491,15 +493,11 @@ func (j *Journal) recover(ctx context.Context) error {
 	if !found {
 		return ErrInvalid
 	}
-	if s.LogBytes < len(log) {
-		log = bytes.Clone(log[:s.LogBytes])
-		if e = j.fs.Write(ctx, "journal.log", log); e != nil {
-			return e
-		}
-	}
 	j.state = s
-	j.log = bytes.Clone(log)
-	j.state.LogBytes = len(j.log)
+	j.log = bytes.Clone(log[:s.LogBytes])
+	if e = j.checkpoint(ctx, s.Checkpoint); e != nil {
+		return e
+	}
 	j.uncertain = false
 	return nil
 }

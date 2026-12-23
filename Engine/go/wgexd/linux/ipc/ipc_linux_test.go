@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 	"github.com/magrathean-uk/wgex/engine/wgexd/rpc"
 	"golang.org/x/sys/unix"
 )
@@ -72,8 +73,8 @@ func TestListenerAndClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if conn.Principal.Owner != "0" || conn.Principal.Administrator {
-		t.Fatalf("wrong principal: %+v", conn.Principal)
+	if conn.Principal().Owner != "0" || conn.Principal().Administrator {
+		t.Fatalf("wrong principal: %+v", conn.Principal())
 	}
 	if _, err := Listen(dir, "daemon.sock", gid, policy); err == nil {
 		t.Fatal("replaced live socket")
@@ -160,8 +161,8 @@ func TestSecondUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if conn.Principal.Owner != "65534" || conn.Principal.Administrator {
-		t.Fatalf("wrong second UID: %+v", conn.Principal)
+	if conn.Principal().Owner != "65534" || conn.Principal().Administrator {
+		t.Fatalf("wrong second UID: %+v", conn.Principal())
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
@@ -221,11 +222,49 @@ func TestConsoleEligibilityUsesKernelUIDAndSession(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if conn.Principal.ConsoleEligible != tc.want {
-			t.Fatalf("case %+v: %+v", tc, conn.Principal)
+		if conn.Principal().ConsoleEligible != tc.want {
+			t.Fatalf("case %+v: %+v", tc, conn.Principal())
 		}
 		conn.Close()
 		client.Close()
+	}
+}
+
+func TestConsoleEligibilityFollowsTheSession(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("socket ownership requires root")
+	}
+	dir := filepath.Join(t.TempDir(), "runtime")
+	gid := os.Getegid()
+	l, err := Listen(dir, "sock", gid, Policy{uint32(os.Getuid()): false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	active := false
+	l.session = func(uint32) (bool, error) { return active, nil }
+	client, err := Dial(dir, "sock", gid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	conn, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	pull := contract.SecretRequest{ProfileID: "profile", Deadline: time.Now().Add(time.Minute)}
+	var grants rpc.SecretAdmissions
+	// One open connection: the session starts, then switches to another person.
+	for i, console := range []bool{false, true, false} {
+		active = console
+		if allowed := rpc.Authorise(conn.Principal(), contract.StartIntent, "") == nil; allowed != console {
+			t.Fatalf("start with console %v: allowed %v", console, allowed)
+		}
+		pull.RequestID = contract.RequestID(strconv.Itoa(i))
+		if granted := grants.GrantSecretRequest(conn.Principal(), pull, conn.Principal().Owner) == nil; granted != console {
+			t.Fatalf("secret with console %v: granted %v", console, granted)
+		}
 	}
 }
 

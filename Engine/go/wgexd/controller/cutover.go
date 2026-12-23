@@ -15,6 +15,9 @@ var (
 	ErrCutoverTimeout = errors.New("cutover timed out")
 )
 
+// rollbackRetryDelay separates the attempts of a rollback that failed.
+const rollbackRetryDelay = 5 * time.Second
+
 type CutoverState string
 
 const (
@@ -274,7 +277,7 @@ func (c *Cutover) rollbackFenced(ctx context.Context, id string, reason CutoverR
 		}
 		return nil
 	}
-	if reason == CutoverTimeoutReason && (r.State != CutoverArmed || c.clock.Now() < r.AwakeDeadline) {
+	if reason == CutoverTimeoutReason && !r.RollbackPending && (r.State != CutoverArmed || c.clock.Now() < r.AwakeDeadline) {
 		c.mu.Unlock()
 		return nil
 	}
@@ -318,6 +321,7 @@ func (c *Cutover) rollbackFenced(ctx context.Context, id string, reason CutoverR
 	if err != nil {
 		c.trial = &next
 		c.rolling = nil
+		c.retryRollbackLocked()
 		close(done)
 		c.mu.Unlock()
 		return err
@@ -331,8 +335,23 @@ func (c *Cutover) rollbackFenced(ctx context.Context, id string, reason CutoverR
 		err = c.save(context.Background(), next)
 	}
 	c.rolling = nil
+	if err != nil {
+		c.retryRollbackLocked()
+	}
 	close(done)
 	return err
+}
+
+// retryRollbackLocked arms the next attempt of a rollback that failed. The trial
+// exists for a person the new tunnel may have cut off, who cannot send it again.
+func (c *Cutover) retryRollbackLocked() {
+	ctx, cancel := context.WithCancel(context.Background())
+	c.timerCancel = cancel
+	go func() {
+		if c.clock.Sleep(ctx, rollbackRetryDelay) == nil {
+			_ = c.Reconcile(context.Background())
+		}
+	}()
 }
 
 // Quiesce grants a process-local unregister lease. Guarded requests hold an

@@ -45,11 +45,13 @@ func (c *Lifecycle) Recover(ctx context.Context, snapshot journal.Checkpoint) er
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return fmt.Errorf("recovery record: %w", journal.ErrInvalid)
 	}
+	// A start reserves its generation before it writes its record, so the finished
+	// teardown of an earlier generation is as complete as one of the current.
+	if r.Attempted == "stopped" && r.Fence.Generation != 0 && r.Fence.Generation <= generation {
+		return nil
+	}
 	if err := validateRecovery(r, generation); err != nil {
 		return err
-	}
-	if r.Attempted == "stopped" {
-		return nil
 	}
 	// Remember the last attempted effect before the teardown mark replaces it.
 	engineWasStarting := r.Attempted == "engine" && r.Engine.Resource.ID == ""
@@ -178,7 +180,8 @@ func validateRecovery(r LifecycleRecord, generation contract.Generation) error {
 		return ErrRecoveryOwnership
 	}
 	switch r.Attempted {
-	case "intent", "block", "engine", "routes", "resolver", "filter", "verify", "rollback", "removeFilter", "stopped":
+	case "intent", "block", "engine", "routes", "resolver", "filter", "verify", "rollback", "removeFilter",
+		"maintenance-block", "maintenance-rebind", "maintenance-routes", "maintenance-resolver", "maintenance-filter", "maintenance-verify":
 	default:
 		return journal.ErrInvalid
 	}

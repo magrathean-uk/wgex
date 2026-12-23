@@ -32,9 +32,20 @@ type Listener struct {
 	groupFallback bool
 }
 
+// Connection is one admitted client. Its owner is fixed by the kernel, but the
+// right of the console session is not: Principal asks for it at every call.
 type Connection struct {
 	*net.UnixConn
-	Principal ports.Principal
+	principal ports.Principal
+	eligible  func() bool
+}
+
+// Principal returns the peer with the console right it has now. Call it for
+// each request and each secret request, and never keep the answer.
+func (c *Connection) Principal() ports.Principal {
+	p := c.principal
+	p.ConsoleEligible = c.eligible != nil && c.eligible()
+	return p
 }
 
 // Listen creates a socket in a root-owned private runtime directory. The caller
@@ -210,16 +221,21 @@ func (l *Listener) Accept() (*Connection, error) {
 		conn.Close()
 		return nil, err
 	}
-	uid, err := strconv.ParseUint(string(principal.Owner), 10, 32)
-	if err == nil && l.session != nil {
-		eligible, sessionErr := l.session(uint32(uid))
-		if sessionErr == nil {
-			principal.ConsoleEligible = eligible
-		} else if l.groupFallback && l.groupMember != nil {
-			principal.ConsoleEligible = l.groupMember(uint32(uid), l.consoleGroup)
-		}
+	return &Connection{UnixConn: conn, principal: principal, eligible: func() bool { return l.consoleEligible(principal.Owner) }}, nil
+}
+
+// consoleEligible reads the login sessions as they are now. An unreadable state
+// denies, unless the service configured the group fallback.
+func (l *Listener) consoleEligible(owner contract.OwnerID) bool {
+	uid, err := strconv.ParseUint(string(owner), 10, 32)
+	if err != nil || l.session == nil {
+		return false
 	}
-	return &Connection{UnixConn: conn, Principal: principal}, nil
+	eligible, err := l.session(uint32(uid))
+	if err != nil {
+		return l.groupFallback && l.groupMember != nil && l.groupMember(uint32(uid), l.consoleGroup)
+	}
+	return eligible
 }
 func (l *Listener) Close() error { return l.listener.Close() }
 

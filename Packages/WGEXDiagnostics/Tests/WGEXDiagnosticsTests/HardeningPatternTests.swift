@@ -20,6 +20,16 @@ private struct HardeningPatternTests {
         #expect(!leaked)
     }
 
+    @Test(arguments: ["/var/lib/example/a/", "abcdefghijklmnopqrstuvwxyz/abcde/", "end of a line\n", ""], ["", "suffix", "\nnext line"])
+    func `text directly beside an unregistered key leaves no part of it`(prefix: String, suffix: String) {
+        let key = Data((0 ..< 32).map { UInt8($0 * 7 + 3) }).base64EncodedString()
+        let output = Redactor().redact(prefix + key + suffix)
+        for offset in 0 ... key.count - 9 {
+            let leaked = output.contains(String(key.dropFirst(offset).prefix(9)))
+            #expect(!leaked)
+        }
+    }
+
     @Test(arguments: [".", ". Next sentence", ",", ".\n", "/32."])
     func `IPv4 before sentence punctuation is private`(suffix: String) {
         let leaked = Redactor().redact("resolver 192.0.2.53" + suffix).contains("192.0.2.53")

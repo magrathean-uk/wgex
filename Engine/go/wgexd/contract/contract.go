@@ -14,7 +14,9 @@ const ProtocolVersion = 8
 const MaxFrameSize = 256 * 1024
 
 // MaxSecretFrameSize bounds the entire secret frame body, excluding its length prefix.
-const MaxSecretFrameSize = 16 * 1024
+// It holds a full profile: 1,024 peers with a public and a preshared key each are
+// 64 KiB, and the rest is for the private key, the layout and carrier credentials.
+const MaxSecretFrameSize = 128 * 1024
 const MaxSubscriptionsPerOwner = 16
 const MaxQueuedEvents = 32
 

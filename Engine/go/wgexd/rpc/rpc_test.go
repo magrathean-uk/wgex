@@ -91,16 +91,21 @@ func TestVersionAndExpiry(t *testing.T) {
 	}
 }
 
+func tooLarge(err error) bool {
+	var f contract.Failure
+	return errors.As(err, &f) && f.Code == contract.MessageTooLarge && f.Size != nil
+}
+
 func TestFrameBounds(t *testing.T) {
 	var h [4]byte
 	binary.BigEndian.PutUint32(h[:], contract.MaxFrameSize+1)
-	if _, err := ReadFrame(bytes.NewReader(h[:]), nil); !errors.Is(err, ErrFrame) {
+	if _, err := ReadFrame(bytes.NewReader(h[:]), nil); !tooLarge(err) {
 		t.Fatal(err)
 	}
 	if _, err := ReadFrame(bytes.NewReader([]byte{0, 0, 0, 5, 8, 1, 0, 2, 'x'}), nil); !errors.Is(err, ErrFrame) {
 		t.Fatal(err)
 	}
-	if err := WriteFrame(io.Discard, Frame{Secret, "x", make([]byte, contract.MaxFrameSize)}); !errors.Is(err, ErrFrame) {
+	if err := WriteFrame(io.Discard, Frame{Secret, "x", make([]byte, contract.MaxFrameSize)}); !tooLarge(err) {
 		t.Fatal(err)
 	}
 }
@@ -239,15 +244,24 @@ func TestSecretFrameBoundBeforeAllocation(t *testing.T) {
 	if err := WriteFrame(io.Discard, Frame{Secret, "x", make([]byte, maxPayload)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFrame(io.Discard, Frame{Secret, "x", make([]byte, maxPayload+1)}); !errors.Is(err, ErrFrame) {
+	if err := WriteFrame(io.Discard, Frame{Secret, "x", make([]byte, maxPayload+1)}); !tooLarge(err) {
 		t.Fatal("oversize write accepted")
+	}
+	// The private key, and a public and a preshared key for each of 1,024 peers, as text.
+	profile := bytes.Repeat([]byte{'A'}, 44+1024*2*44)
+	var wire bytes.Buffer
+	if err := WriteFrame(&wire, Frame{Secret, "x", profile}); err != nil {
+		t.Fatal("a profile at the peer limit does not fit")
+	}
+	if f, err := ReadFrame(&wire, func(contract.RequestID) bool { return true }); err != nil || len(f.Payload) != len(profile) {
+		t.Fatalf("profile at the peer limit: %v", err)
 	}
 	var header [8]byte
 	binary.BigEndian.PutUint32(header[:4], contract.MaxSecretFrameSize+1)
 	header[4], header[5], header[7] = contract.ProtocolVersion, byte(Secret), 1
 	r := bytes.NewReader(append(header[:], 'x'))
 	called := false
-	if _, err := ReadFrame(r, func(contract.RequestID) bool { called = true; return true }); !errors.Is(err, ErrFrame) || called || r.Len() != 1 {
+	if _, err := ReadFrame(r, func(contract.RequestID) bool { called = true; return true }); !tooLarge(err) || called || r.Len() != 1 {
 		t.Fatal("oversize not rejected at header")
 	}
 }

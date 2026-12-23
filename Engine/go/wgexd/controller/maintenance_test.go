@@ -88,6 +88,46 @@ func TestMaintenanceUnknownAndBackoff(t *testing.T) {
 		now = d
 	}
 }
+func TestMaintenanceVerdictEndsWithTheTunnel(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(100, 0)
+	t.Run("protected", func(t *testing.T) {
+		c, l, _, m, q := maintenanceFixture(t)
+		defer l.Close()
+		if err := m.Rebind(ctx, q, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if p, due := m.Status(); p != MaintenanceUnknown || !due.IsZero() {
+			t.Fatal(p, due)
+		}
+	})
+	for _, stop := range []string{"", "engine:stop"} {
+		t.Run("blocked"+stop, func(t *testing.T) {
+			c, l, f, m, q := maintenanceFixture(t)
+			defer l.Close()
+			q.Satisfied = false
+			if err := m.Rebind(ctx, q, now); err == nil {
+				t.Fatal("missing error")
+			}
+			if p, due := m.Status(); p != MaintenanceBlocked || due.IsZero() {
+				t.Fatal(p, due)
+			}
+			f.fail = stop
+			if err := c.Stop(ctx); (err != nil) != (stop != "") {
+				t.Fatal(err)
+			}
+			if ran, err := m.Retry(ctx, now.Add(time.Hour)); ran || err != nil {
+				t.Fatal(ran, err)
+			}
+			if p, due := m.Status(); p != MaintenanceUnknown || !due.IsZero() {
+				t.Fatal(p, due)
+			}
+		})
+	}
+}
 func TestMaintenanceUnavailableAndStale(t *testing.T) {
 	c, l, _, m, q := maintenanceFixture(t)
 	defer l.Close()

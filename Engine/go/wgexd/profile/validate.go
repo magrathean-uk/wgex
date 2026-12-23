@@ -112,6 +112,12 @@ func (v *validator) checkLimits() {
 	if hasControl(p.Name) {
 		v.err(CodeControlCharacter)
 	}
+	for _, h := range p.Hooks {
+		if h.hasUnsafeCharacters() {
+			v.err(CodeControlCharacter)
+			break
+		}
+	}
 	if p.SchemaVersion != CurrentSchemaVersion {
 		v.issue(CodeUnknownKey, SeverityError, MsgUnsupportedSchema)
 	}

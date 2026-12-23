@@ -47,7 +47,7 @@ private struct SharedLogFileTests {
         let log = SharedLogFile(directory: dir, capBytes: 4000)
         for index in 0 ..< 200 {
             log.append(
-                "line \(index) " + String(repeating: "x", count: 80),
+                "line \(index) " + String(repeating: ".", count: 80),
                 process: .app,
                 date: Date(timeIntervalSince1970: Double(index)),
             )
@@ -59,7 +59,7 @@ private struct SharedLogFileTests {
         #expect(entries.first.map { $0.message.hasPrefix("line ") } == true)
         let numbers = entries.compactMap { Int($0.message.split(separator: " ")[1]) }
         #expect(numbers == Array(numbers[0] ... 199))
-        #expect(entries.allSatisfy { $0.message.hasSuffix("xxxx") })
+        #expect(entries.allSatisfy { $0.message.hasSuffix("....") })
     }
 
     @Test
@@ -70,7 +70,7 @@ private struct SharedLogFileTests {
         defer { umask(previous) }
         let log = SharedLogFile(directory: dir, capBytes: 4000)
         for index in 0 ..< 100 {
-            log.append("line \(index) " + String(repeating: "x", count: 80), process: .app)
+            log.append("line \(index) " + String(repeating: ".", count: 80), process: .app)
         }
         let size = try #require(FileManager.default.attributesOfItem(atPath: log.url.path)[.size] as? Int)
         #expect(size < 4000)

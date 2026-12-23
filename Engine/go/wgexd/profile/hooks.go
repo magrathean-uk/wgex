@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // HookPhase is the wg-quick hook directive a line came from.
@@ -96,6 +97,15 @@ type HookLine struct {
 	Retained       bool   // false when the text held key-shaped material
 	Line           int
 	Classification HookClassification
+}
+
+// hasUnsafeCharacters is HookLine.hasUnsafeCharacters: a hook is one line that a
+// person must be able to read in full, so no control character but a tab, no format
+// character and no Unicode line or paragraph separator.
+func (h HookLine) hasUnsafeCharacters() bool {
+	return strings.ContainsFunc(h.Text, func(r rune) bool {
+		return (unicode.Is(unicode.Cc, r) && r != '\t') || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+	})
 }
 
 func hookFrame(phase HookPhase, text string) []byte {
@@ -563,7 +573,8 @@ func hookLinuxTool(text string) string {
 	return ""
 }
 
-// Hook and import messages mirror ImportMessages.swift. They never include input text.
+// Hook and import messages mirror ImportMessages.swift, except that they name no
+// platform: this code serves Linux, where the tools exist. They never include input text.
 func hookMessage(c HookClassification) string {
 	switch c.Category {
 	case HookConvertible:
@@ -580,7 +591,7 @@ func hookMessage(c HookClassification) string {
 		if tool == "" {
 			tool = "a Linux tool"
 		}
-		return "This hook line uses " + tool + ", a Linux-only tool that would fail on macOS, so WGEX did not run it. Use DNS, AllowedIPs or exclusions for the same effect, or keep the original file for the Linux machine."
+		return "WGEX did not run this hook line, which uses " + tool + ". Use DNS, AllowedIPs or exclusions for the same effect, or run the command yourself."
 	}
 	return "WGEX has no native setting for this hook line and did not run it. If the tunnel needs it, do that step yourself before connecting."
 }

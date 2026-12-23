@@ -67,6 +67,49 @@ func mustOpen(t *testing.T, fs *publishThenFail) *Journal {
 	return j
 }
 
+// countingStore counts the writes that reached the disk and were reported as durable.
+type countingStore struct {
+	*publishThenFail
+	durable int
+}
+
+func (c *countingStore) Write(ctx context.Context, k string, b []byte) error {
+	e := c.publishThenFail.Write(ctx, k, b)
+	if e == nil {
+		c.durable++
+	}
+	return e
+}
+
+func TestRepeatedChangeAfterFailedSyncIsWrittenAgain(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ file, key, value string }{{"journal.log", "a", `"1"`}, {"journal.json", "generation", `4`}} {
+		fs := &countingStore{publishThenFail: newStore(t)}
+		j, e := Open(ctx, fs, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		fs.postFail[tc.file] = 1
+		if e = j.Mutate(ctx, nil, setKey(tc.key, tc.value)); e == nil {
+			t.Fatal("expected failure")
+		}
+		// A second failed sync must not be acknowledged either.
+		fs.durable, fs.postFail["journal.json"] = 0, 1
+		if e = j.Mutate(ctx, nil, setKey(tc.key, tc.value)); !errors.Is(e, ErrUncertain) {
+			t.Fatalf("%s: acknowledged without a durable write: %v", tc.file, e)
+		}
+		if e = j.Mutate(ctx, nil, setKey(tc.key, tc.value)); e != nil {
+			t.Fatal(e)
+		}
+		if fs.durable == 0 {
+			t.Fatalf("%s: acknowledged without a write", tc.file)
+		}
+		if r := mustOpen(t, fs.publishThenFail); !hasKey(r, tc.key, tc.value) {
+			t.Fatal(r.Snapshot().Document)
+		}
+	}
+}
+
 func TestPostPublicationCheckpointFailure(t *testing.T) {
 	ctx := context.Background()
 	fs := newStore(t)

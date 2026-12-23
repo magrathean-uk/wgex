@@ -9,6 +9,11 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
+	"github.com/magrathean-uk/wgex/engine/wgexd/controller"
+	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
 )
 
 func newStore(t *testing.T) (*Store, string) {
@@ -136,6 +141,12 @@ func TestCrashAndAtomicReplacement(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(p, "records", ".wgex-tmp-interrupted"), next, 0600); e != nil {
 		t.Fatal(e)
 	}
+	if e := s.PutSecret(c, "uid:1000", "key", old); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(p, "secrets", ".wgex-tmp-interrupted"), next, 0600); e != nil {
+		t.Fatal(e)
+	}
 	if e := s.Close(); e != nil {
 		t.Fatal(e)
 	}
@@ -146,6 +157,14 @@ func TestCrashAndAtomicReplacement(t *testing.T) {
 	defer s.Close()
 	if got, e := s.Read(c, "journal"); e != nil || !bytes.Equal(got, old) {
 		t.Fatalf("recovery %v", e)
+	}
+	if got, e := s.GetSecret(c, "uid:1000", "key"); e != nil || !bytes.Equal(got, old) {
+		t.Fatalf("secret recovery %v", e)
+	}
+	for _, d := range []string{"records", "secrets"} {
+		if entries, e := os.ReadDir(filepath.Join(p, d)); e != nil || len(entries) != 1 {
+			t.Fatalf("interrupted write left in %s: %v %v", d, entries, e)
+		}
 	}
 	cancelled, cancel := context.WithCancel(c)
 	cancel()
@@ -172,6 +191,51 @@ func TestCrashAndAtomicReplacement(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+type bootState struct{ store *Store }
+
+func (b bootState) Load(c context.Context) ([]byte, error) { return b.store.Read(c, "boot.json") }
+func (b bootState) Save(c context.Context, data []byte) error {
+	return b.store.Write(c, "boot.json", data)
+}
+
+type bootRegistry struct{}
+
+func (bootRegistry) Get(p ports.Principal, id contract.ProfileID) (contract.Registration, error) {
+	return contract.Registration{ProfileID: id, Owner: p.Owner, Revision: 1}, nil
+}
+
+func TestStartBeforeLoginKeepsItsSecretsInTheStore(t *testing.T) {
+	s, path := newStore(t)
+	c := context.Background()
+	validate := func(_ contract.Registration, b []byte) error {
+		if string(b) != "synthetic" {
+			return errors.New("invalid bundle")
+		}
+		return nil
+	}
+	b, e := controller.NewBoot(bootState{s}, bootRegistry{}, s, validate)
+	if e != nil {
+		t.Fatal(e)
+	}
+	p := ports.Principal{Owner: "uid:1000"}
+	if e = b.SetEnabled(c, p, "profile", 1, true, []byte("synthetic")); e != nil {
+		t.Fatal(e)
+	}
+	// Without a payload the stored bundle is read back and validated.
+	if e = b.SetEnabled(c, p, "profile", 1, true, nil); e != nil {
+		t.Fatal(e)
+	}
+	if e = b.SetEnabled(c, p, "profile", 1, false, nil); e != nil {
+		t.Fatal(e)
+	}
+	if e = b.Sweep(c, time.Now()); e != nil {
+		t.Fatal(e)
+	}
+	if entries, e := os.ReadDir(filepath.Join(path, "secrets")); e != nil || len(entries) != 0 {
+		t.Fatalf("bundle left behind: %v %v", entries, e)
+	}
 }
 func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 	base := t.TempDir()

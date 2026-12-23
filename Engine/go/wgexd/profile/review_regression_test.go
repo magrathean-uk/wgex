@@ -39,6 +39,19 @@ func TestReviewInvalidTypedCIDRs(t *testing.T) {
 	}
 }
 
+func TestReviewHookIsOneReadableLine(t *testing.T) {
+	for text, safe := range map[string]bool{
+		"echo one\nPostDown = echo two": false, "echo one\rtwo": false, "echo one\u2028two": false, "echo one\u2029two": false,
+		"echo \u202Eone": false, "echo\x00one": false, "echo\tone \u00e9": true,
+	} {
+		p := fixtureProfile(t)
+		p.Hooks = []HookLine{{Phase: HookPostUp, Text: text, Retained: true}}
+		if hasCode(p.Validate(false, nil), CodeControlCharacter) == safe {
+			t.Errorf("hook %q: safe should be %v", text, safe)
+		}
+	}
+}
+
 func TestReviewTypedPortExclusionBounds(t *testing.T) {
 	for _, port := range []PortExclusion{{1, 1025, TransportTCP}, {0, 1, TransportUDP}, {2, 1, TransportBoth}, {1, 1, "bogus"}} {
 		p := fixtureProfile(t)
