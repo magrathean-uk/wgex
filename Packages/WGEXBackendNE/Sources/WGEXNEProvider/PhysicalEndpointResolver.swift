@@ -23,6 +23,8 @@ package struct ExclusionLookupScope: Sendable, Equatable {
 public struct PhysicalEndpointResolver: ProviderEndpointResolving {
     /// Blocking address lookup for an IP literal; the usable results in the resolver's order. The default is `getaddrinfo`.
     package typealias LiteralLookup = @Sendable (_ host: String, _ port: UInt16) throws -> [Endpoint]
+    /// Address lookup for an endpoint given by host name, on the physical interface with this index. The default is `lookUpHost`.
+    package typealias HostLookup = @Sendable (_ endpoint: Endpoint, _ interfaceIndex: UInt32?) async throws -> Endpoint
     /// Interface-scoped address lookup for one excluded host name. The default is `scopedLookup`.
     package typealias ExclusionLookup = @Sendable (_ name: String, _ scope: ExclusionLookupScope) async throws -> [IPAddressRange]
     /// The interface types a host-name lookup may never use: the tunnel and loopback.
@@ -37,6 +39,7 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
     }()
 
     private let lookup: LiteralLookup
+    private let hostLookup: HostLookup
     private let exclusionLookup: ExclusionLookup
     private let clock: any ProviderClock
 
@@ -46,22 +49,56 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
 
     package init(
         lookup: @escaping LiteralLookup,
+        hostLookup: @escaping HostLookup = { try await PhysicalEndpointResolver.lookUpHost($0, interfaceIndex: $1) },
         exclusionLookup: @escaping ExclusionLookup = { try await PhysicalEndpointResolver.scopedLookup(name: $0, scope: $1) },
         clock: any ProviderClock,
     ) {
-        self.lookup = lookup; self.exclusionLookup = exclusionLookup; self.clock = clock
+        self.lookup = lookup; self.hostLookup = hostLookup; self.exclusionLookup = exclusionLookup; self.clock = clock
     }
 
     public func resolve(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> [PublicKey: Endpoint] {
         var result: [PublicKey: Endpoint] = [:]
         for peer in profile.peers {
             guard let endpoint = peer.endpoint else { continue }
-            if (try? IPAddressRange(endpoint.host)) != nil {
-                result[peer.publicKey] = try await resolveLiteral(endpoint); continue
-            }
             result[peer.publicKey] = try await resolve(endpoint, interfaceIndex: interfaceIndex)
         }
         return result
+    }
+
+    /// Looks every endpoint up at the same time within eight seconds, inside the caller's ten, so a name that does not
+    /// answer costs only its own peer. A literal that found no answer by then is used as it is written.
+    public func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
+        let targets = profile.peers.compactMap { peer in peer.endpoint.map { (key: peer.publicKey, endpoint: $0) } }
+        let answers = LookupAnswers<PublicKey, Endpoint>()
+        do {
+            try await withProviderDeadline(clock: clock, seconds: 8) {
+                await withTaskGroup(of: Void.self) { group in
+                    for target in targets {
+                        group.addTask {
+                            guard let found = try? await resolve(target.endpoint, interfaceIndex: interfaceIndex) else { return }
+                            answers.record(target.key, found)
+                        }
+                    }
+                }
+            }
+        } catch TunnelError.timedOut { /* The endpoints found by then are kept. */ }
+        try Task.checkCancellation()
+        var found = answers.snapshot()
+        for target in targets where found[target.key] == nil && Self.isLiteral(target.endpoint) {
+            found[target.key] = target.endpoint
+        }
+        let unresolved = Set(targets.map(\.key)).subtracting(found.keys)
+        guard unresolved.isEmpty || !found.isEmpty else { throw TunnelError.backendUnavailable }
+        return EndpointResolution(endpoints: found, unresolved: unresolved)
+    }
+
+    private static func isLiteral(_ endpoint: Endpoint) -> Bool {
+        (try? IPAddressRange(endpoint.host)) != nil
+    }
+
+    private func resolve(_ endpoint: Endpoint, interfaceIndex: UInt32?) async throws -> Endpoint {
+        guard Self.isLiteral(endpoint) else { return try await hostLookup(endpoint, interfaceIndex) }
+        return try await resolveLiteral(endpoint)
     }
 
     /// Interface-scoped lookups (physical interface required, tunnel prohibited), one name after another within one ten
@@ -71,7 +108,7 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
         guard !names.isEmpty else { return [:] }
         let lookup = exclusionLookup
         let scope = ExclusionLookupScope(requiredInterfaceIndex: interfaceIndex, prohibitedInterfaceTypes: Self.prohibitedInterfaceTypes)
-        let found = ExclusionAnswers()
+        let found = LookupAnswers<String, [IPAddressRange]>()
         _ = try? await withProviderDeadlineValue(clock: clock, seconds: 10) {
             for name in names {
                 try Task.checkCancellation()
@@ -179,10 +216,10 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
         }
     }
 
-    private func resolve(_ endpoint: Endpoint, interfaceIndex: UInt32?) async throws -> Endpoint {
-        let interface = try await Self.physicalInterface(index: interfaceIndex, prohibited: Self.prohibitedInterfaceTypes)
+    package static func lookUpHost(_ endpoint: Endpoint, interfaceIndex: UInt32?) async throws -> Endpoint {
+        let interface = try await physicalInterface(index: interfaceIndex, prohibited: prohibitedInterfaceTypes)
         let parameters = NWParameters.udp
-        parameters.prohibitedInterfaceTypes = Self.prohibitedInterfaceTypes
+        parameters.prohibitedInterfaceTypes = prohibitedInterfaceTypes
         parameters.requiredInterface = interface
         guard let port = NWEndpoint.Port(rawValue: endpoint.port) else { throw TunnelError.backendUnavailable }
         let connection = NWConnection(host: NWEndpoint.Host(endpoint.host), port: port, using: parameters)
@@ -190,7 +227,7 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
         connection.stateUpdateHandler = { continuation.yield($0) }
         connection.start(queue: DispatchQueue(label: "wgex.resolve.endpoint"))
         defer { connection.cancel(); continuation.finish() }
-        return try await Self.resolveStates(states, clock: SystemProviderClock()) {
+        return try await resolveStates(states, clock: SystemProviderClock()) {
             guard case let .hostPort(host, _) = connection.currentPath?.remoteEndpoint,
                   let literal = try? IPAddressRange(String(describing: host))
             else { throw TunnelError.backendUnavailable }
@@ -217,15 +254,15 @@ public struct PhysicalEndpointResolver: ProviderEndpointResolving {
     }
 }
 
-/// Answers collected by `resolveExclusions`; written by the lookup task, read once the deadline returns.
-private final class ExclusionAnswers: Sendable {
-    private let answers = Mutex<[String: [IPAddressRange]]>([:])
+/// Answers collected by lookups; written by the lookup tasks, read once the deadline returns.
+private final class LookupAnswers<Key: Hashable & Sendable, Answer: Sendable>: Sendable {
+    private let answers = Mutex<[Key: Answer]>([:])
 
-    func record(_ name: String, _ found: [IPAddressRange]) {
-        answers.withLock { $0[name] = found }
+    func record(_ key: Key, _ found: Answer) {
+        answers.withLock { $0[key] = found }
     }
 
-    func snapshot() -> [String: [IPAddressRange]] {
+    func snapshot() -> [Key: Answer] {
         answers.withLock { $0 }
     }
 }

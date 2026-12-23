@@ -82,19 +82,23 @@ private struct DeviceBehaviourTests {
     }
 
     @Test
-    func `an opening update that is unsatisfied starts the offline clock as any loss of network does`() async throws {
+    func `an opening update that is unsatisfied is a loss of network, and the network that follows is a change`() async throws {
         let clock = TestClock()
         let system = FakeProviderSystem(clock: clock, opening: ProviderPath(satisfied: false))
+        let resolver = FakeResolver()
+        let sink = LineSink()
         let profile = try GoldenFixture.profile()
         let factory = RecordingEngineFactory()
         let controller = ProviderController(
-            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: FakeResolver(),
-            clock: clock, platform: .iOS, engineFactory: { try factory.make($0) },
+            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: resolver,
+            clock: clock, platform: .iOS, engineFactory: { try factory.make($0) }, logSink: sink,
         )
         try await controller.startTunnel(profileID: profile.id)
-        await eventually { clock.sleeperCount == 1 }
-        clock.advance(31)
-        await eventually { await system.quiesced }
+        await eventually { sink.lines.contains("Path unsatisfied") }
+        #expect(await resolver.queries == [nil])
+        await system.yieldPath(FakeProviderSystem.openingPath)
+        await eventually { await system.reasserting }
+        #expect(await resolver.queries == [nil, 4])
         await controller.stopTunnel(reason: 1)
     }
 

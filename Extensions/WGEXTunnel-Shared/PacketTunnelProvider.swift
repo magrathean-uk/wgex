@@ -19,7 +19,10 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
     override public nonisolated func startTunnel(options: [String: NSObject]?) async throws {
         let optionID = options?["profileID"] as? String
         let rawID = await state.profileID(provider: self, optionID: optionID)
-        guard let rawID, let id = UUID(uuidString: rawID) else { throw NEVPNError(.configurationInvalid) }
+        // The VPN configuration names no tunnel: saving it again writes a new one, which is what the app then asks for.
+        guard let rawID, let id = UUID(uuidString: rawID) else {
+            throw ProviderFailureError.nsError(for: TunnelError.invalidConfiguration(.invalidProfile))
+        }
         let controller = try await state.controller(provider: self)
         do { try await controller.startTunnel(profileID: id) }
         // The app reads only a category from the error that ended the start (`ProviderFailureError`), never its text.

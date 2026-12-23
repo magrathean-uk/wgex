@@ -19,65 +19,11 @@ public extension NEManagerClient {
             }
         } catch { throw Self.map(error) }
     }
-
-    /// Starts the provider's statistics subscription on the reported tunnel. The caller samples with `statistics()` only while it shows
-    /// them and ends with `stopStatistics()`; nothing is polled here. A request whose outcome is unknown (no reply by the deadline,
-    /// cancelled after it was handed over, unreadable reply) is withdrawn: this throws at once, and the unsubscribe follows the request's
-    /// send in the background, so a request that reaches the provider late is still ended after it.
-    func startStatistics(interval: TimeInterval) async throws(TunnelError) {
-        await acquireStatistics()
-        // A withdrawal takes the gate with it and releases it once its unsubscribe has followed the request.
-        var withdrawing = false
-        defer {
-            if !withdrawing {
-                releaseStatistics()
-            }
-        }
-        do {
-            try Task.checkCancellation()
-            guard let focus else { throw TunnelError.backendUnavailable }
-            if let previous = statisticsSubscription, previous != focus {
-                await unsubscribe(previous)
-            }
-            let kept = statisticsSubscription
-            let exchange = try send(focus, .subscribeStats(interval: interval))
-            statisticsSubscription = focus
-            let reply: ProviderReply
-            do {
-                reply = try await awaitReply(exchange)
-            } catch {
-                withdrawing = true
-                withdraw(focus, after: exchange.delivery)
-                throw error
-            }
-            switch reply {
-            case .ok: return
-            case let .error(error):
-                // The provider rejected the request and kept whatever subscription it had; a stop still ends that one.
-                statisticsSubscription = kept
-                throw error
-            default:
-                await unsubscribe(focus)
-                throw TunnelError.backendUnavailable
-            }
-        } catch { throw Self.map(error) }
-    }
-
-    /// Ends the subscription `startStatistics` began, after any start or withdrawal still under way. A tunnel that has gone
-    /// away has no subscription left, so an undelivered message is not an error.
-    func stopStatistics() async {
-        await acquireStatistics()
-        defer { releaseStatistics() }
-        guard let manager = statisticsSubscription else { return }
-        await unsubscribe(manager)
-    }
 }
 
-/// A provider message handed to the system. `gate` takes the first outcome for the caller; `delivery` is the system's send
-/// itself and ends only when that send has returned or thrown, which can be after the deadline or the caller's cancellation.
+/// A provider message handed to the system; `gate` takes the first outcome for the caller.
 internal struct ProviderExchange: Sendable {
     internal let gate: SingleResume<Data>
-    internal let delivery: Task<Void, Never>
 }
 
 internal extension NEManagerClient {
@@ -92,7 +38,7 @@ internal extension NEManagerClient {
             } catch { gate.finish(.failure(error)) }
         }
         gate.attach(delivery)
-        return ProviderExchange(gate: gate, delivery: delivery)
+        return ProviderExchange(gate: gate)
     }
 
     /// A reply that misses the deadline fails with `.timedOut`; the abandoned send is cancelled and its late result dropped.
@@ -114,49 +60,5 @@ internal extension NEManagerClient {
             }
         } onCancel: { gate.finish(.failure(CancellationError())) }
         return try ProviderCodec.decode(ProviderReply.self, from: data)
-    }
-
-    /// Ends a subscription whose request may still reach the provider, without holding the caller. The subscription stays
-    /// tracked and the statistics gate held until the request's send has ended and an unsubscribe has followed it, so no
-    /// stop or start overtakes the request and a late delivery is always ended after it arrives.
-    func withdraw(_ manager: UUID, after delivery: Task<Void, Never>) {
-        Task { await self.finishWithdrawal(manager, after: delivery) }
-    }
-
-    func finishWithdrawal(_ manager: UUID, after delivery: Task<Void, Never>) async {
-        defer { releaseStatistics() }
-        await delivery.value
-        await unsubscribe(manager)
-    }
-
-    /// Best effort, and sent even when the caller has been cancelled, so a withdrawn subscription is always asked to end.
-    /// Returns once the system's send of it has ended, so no later statistics request reaches the provider ahead of it.
-    func unsubscribe(_ manager: UUID) async {
-        await Task { await self.sendUnsubscribe(manager) }.value
-        if statisticsSubscription == manager {
-            statisticsSubscription = nil
-        }
-    }
-
-    func sendUnsubscribe(_ manager: UUID) async {
-        guard let exchange = try? send(manager, .unsubscribeStats) else { return }
-        _ = try? await awaitReply(exchange)
-        await exchange.delivery.value
-    }
-
-    func acquireStatistics() async {
-        if statisticsBusy {
-            await withCheckedContinuation { statisticsWaiters.append($0) }
-        } else {
-            statisticsBusy = true
-        }
-    }
-
-    func releaseStatistics() {
-        if statisticsWaiters.isEmpty {
-            statisticsBusy = false
-        } else {
-            statisticsWaiters.removeFirst().resume()
-        }
     }
 }

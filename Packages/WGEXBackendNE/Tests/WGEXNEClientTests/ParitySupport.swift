@@ -30,8 +30,6 @@ package actor ParitySystem: VPNManagerSystem {
     package private(set) var stored: [VPNManagerRecord]
     package private(set) var running: [UUID: VPNManagerRecord] = [:]
     package private(set) var current: [UUID: VPNStatus] = [:]
-    /// Managers whose provider has a statistics subscription.
-    package private(set) var subscribed: Set<UUID> = []
     package private(set) var calls: [String] = []
     package private(set) var messages: [ProviderMessage] = []
     package private(set) var targets: [UUID] = []
@@ -50,12 +48,9 @@ package actor ParitySystem: VPNManagerSystem {
     private let loadHeldSignal = AsyncStream<Void>.makeStream()
     private var saveError = TunnelError.backendUnavailable
     private var disconnectReason: TunnelError?
-    private var subscribeHold: SubscribeHold?
     private var restart = RestartScript.connectsAtOnce
     private var confirmations: [UUID: Confirmation] = [:]
     private let armedSignal = AsyncStream<Void>.makeStream()
-    private var held: [UUID: CheckedContinuation<Void, Never>] = [:]
-    private let heldSignal = AsyncStream<Void>.makeStream()
     private var sequence: UInt64 = 0
     private let events = AsyncStream<VPNStatusEvent>.makeStream()
     package static let sample = TunnelStatistics(
@@ -132,33 +127,6 @@ package actor ParitySystem: VPNManagerSystem {
 
     package func lastDisconnectReason(_: UUID) -> TunnelError? {
         disconnectReason
-    }
-
-    /// From now on a subscribe request is taken by the provider at once but answered only on `releaseHeld()`. A send
-    /// cancelled meanwhile returns at once without the reply, as the real adapter's does.
-    package func holdSubscribeReplies() {
-        subscribeHold = .reply
-    }
-
-    /// From now on a subscribe request waits before the provider takes it until `releaseHeld()`. With
-    /// `checksCancellation` a send cancelled meanwhile returns at once and is never delivered, as the real adapter's
-    /// does; without it the request is delivered on release whatever happened to its sender.
-    package func holdSubscribeDelivery(checksCancellation: Bool) {
-        subscribeHold = .delivery(checksCancellation: checksCancellation)
-    }
-
-    package func releaseHeld() {
-        subscribeHold = nil
-        let all = held.values; held = [:]
-        for continuation in all {
-            continuation.resume()
-        }
-    }
-
-    /// Suspends until a subscribe request is held, before or after the provider took it.
-    package func waitUntilSubscribeHeld() async {
-        var iterator = heldSignal.stream.makeAsyncIterator()
-        _ = await iterator.next()
     }
 
     /// On-demand or Settings brings the tunnel back up; it reads the saved record.
@@ -278,7 +246,7 @@ package actor ParitySystem: VPNManagerSystem {
         if let stopFailure {
             throw stopFailure
         }
-        running[id] = nil; subscribed.remove(id); current[id] = .disconnected
+        running[id] = nil; current[id] = .disconnected
     }
 
     package func statusEvents() -> AsyncStream<VPNStatusEvent> {
@@ -297,7 +265,7 @@ package actor ParitySystem: VPNManagerSystem {
     package func emit(_ manager: UUID, _ status: VPNStatus, stream: Bool = true) {
         current[manager] = status
         if status == .disconnected || status == .invalid {
-            running[manager] = nil; subscribed.remove(manager)
+            running[manager] = nil
         }
         if stream {
             sequence += 1
@@ -318,27 +286,17 @@ package actor ParitySystem: VPNManagerSystem {
         }
     }
 
-    package func sendProviderMessage(_ id: UUID, data: Data) async throws -> Data {
+    package func sendProviderMessage(_ id: UUID, data: Data) throws -> Data {
         try requireKnown(id)
         let message = try ProviderCodec.decode(ProviderMessage.self, from: data)
         if message == .status {
             statusRequests.append(id)
             return try ProviderCodec.encode(providerStatus.map(ProviderReply.status) ?? .error(.backendUnavailable))
         }
-        if case .subscribeStats = message, case let .delivery(checksCancellation)? = subscribeHold {
-            await park(cancellable: checksCancellation)
-            if checksCancellation {
-                try Task.checkCancellation()
-            }
-        }
         calls.append("message"); messages.append(message); targets.append(id)
         switch message {
         case .reload: return try reloadReply(id)
         case .statistics: return try ProviderCodec.encode(ProviderReply.statistics(Self.sample))
-        case let .subscribeStats(interval): return try await ProviderCodec.encode(subscribe(id, interval: interval))
-        case .unsubscribeStats:
-            subscribed.remove(id)
-            return try ProviderCodec.encode(ProviderReply.ok)
         default: return try ProviderCodec.encode(ProviderReply.error(.backendUnavailable))
         }
     }
@@ -351,45 +309,12 @@ extension ParitySystem {
             if case .ok = scripted {
                 running[id] = stored.first { $0.id == id }
             } else if case .error = scripted {
-                running[id] = nil; subscribed.remove(id)
+                running[id] = nil
             }
             return try ProviderCodec.encode(scripted)
         case .undelivered: throw TunnelError.backendUnavailable
         case .unreadable: return Data("not a reply".utf8)
         }
-    }
-
-    private func subscribe(_ id: UUID, interval: TimeInterval) async throws -> ProviderReply {
-        guard (2 ... 3600).contains(interval) else { return .error(.invalidConfiguration(.statisticsInterval)) }
-        subscribed.insert(id)
-        if case .reply? = subscribeHold {
-            await park(cancellable: true)
-            try Task.checkCancellation()
-        }
-        return .ok
-    }
-
-    /// Waits until `releaseHeld()`, or, when `cancellable`, until the send is cancelled.
-    private func park(cancellable: Bool) async {
-        let hold = UUID()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                heldSignal.continuation.yield()
-                if cancellable, Task.isCancelled {
-                    continuation.resume()
-                } else {
-                    held[hold] = continuation
-                }
-            }
-        } onCancel: {
-            if cancellable {
-                Task { await self.unpark(hold) }
-            }
-        }
-    }
-
-    private func unpark(_ hold: UUID) {
-        held.removeValue(forKey: hold)?.resume()
     }
 }
 
@@ -398,12 +323,6 @@ private struct Confirmation {
     let manager: UUID
     var observation: StartObservation
     let continuation: CheckedContinuation<Void, any Error>
-}
-
-/// Where the fake holds a subscribe request.
-private enum SubscribeHold {
-    case reply
-    case delivery(checksCancellation: Bool)
 }
 
 package enum Profiles {

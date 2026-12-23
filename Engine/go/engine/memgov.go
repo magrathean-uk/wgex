@@ -13,9 +13,25 @@ const (
 	QueueProfileConstrained int32 = 1
 )
 
-// ConstrainedQueueSize is the wireguard-go queue depth and pool preallocation
-// of the constrained profile (02-architecture §6.3; tuned by P1-13).
-const ConstrainedQueueSize = 256
+// The constrained profile (02-architecture §6.3).
+const (
+	// ConstrainedQueueSize is the depth of wireguard-go's outbound, inbound
+	// and handshake queues.
+	ConstrainedQueueSize = 256
+	// ConstrainedStagedSize is how many packets one peer without a session
+	// holds back until its handshake completes. All peers draw on one pool of
+	// buffers and wait when it is empty, so the peers that do not answer must
+	// never hold all of it: with an empty pool nothing is sent or received
+	// for the peer that does answer, and the sockets cannot be closed.
+	ConstrainedStagedSize = 32
+	// ConstrainedPoolSize caps that pool: 1024 buffers of 1700 bytes, which
+	// are allocated only when used. It is upstream's own value for iOS.
+	ConstrainedPoolSize = 1024
+	// ConstrainedSilentPeers is how many peers may be silent at once before
+	// their waiting packets could reach the size of the pool, less one queue
+	// of packets on their way.
+	ConstrainedSilentPeers = (ConstrainedPoolSize - ConstrainedQueueSize) / ConstrainedStagedSize
+)
 
 // ProcessParams mirrors wgex_process_params.
 type ProcessParams struct {

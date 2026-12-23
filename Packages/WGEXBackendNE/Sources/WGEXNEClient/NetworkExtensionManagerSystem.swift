@@ -225,7 +225,7 @@ public final class NetworkExtensionManagerSystem: VPNManagerSystem {
         return proto
     }
 
-    private static func makeRules(_ rules: [ProtocolConfiguration.Rule]) -> [NEOnDemandRule] {
+    package static func makeRules(_ rules: [ProtocolConfiguration.Rule]) -> [NEOnDemandRule] {
         rules.map { value in
             let rule: NEOnDemandRule = value.action == .connect ? NEOnDemandRuleConnect() : NEOnDemandRuleDisconnect()
             switch value.interface {

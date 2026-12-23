@@ -45,12 +45,6 @@ public actor NEManagerClient: TunnelBackend {
     private var unapplied: [UUID: VPNManagerRecord] = [:]
     /// Tunnels that were coming up when a change a reload can bring was saved: it is applied as soon as they are connected.
     private var awaitingConnection: Set<UUID> = []
-    /// The manager whose statistics subscription may be active: set once the request is handed to the system, cleared only
-    /// once an unsubscribe has followed it, so no subscription the provider took or may still take is ever left untracked.
-    internal var statisticsSubscription: UUID?
-    /// Statistics requests run one at a time, in arrival order, apart from the preferences gate.
-    internal var statisticsBusy = false
-    internal var statisticsWaiters: [CheckedContinuation<Void, Never>] = []
     /// Advanced by every start, stop and remove as it arrives. An install belongs to the operation current when it
     /// arrived; a later start, stop or remove supersedes it.
     private var operation: UInt64 = 0
@@ -60,10 +54,6 @@ public actor NEManagerClient: TunnelBackend {
     public private(set) var failedWrite = false
     package var pendingOperationCount: Int {
         waiters.count
-    }
-
-    package var pendingStatisticsOperationCount: Int {
-        statisticsWaiters.count
     }
 
     public init(

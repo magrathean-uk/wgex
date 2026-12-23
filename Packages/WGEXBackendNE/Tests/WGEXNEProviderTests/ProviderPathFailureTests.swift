@@ -7,9 +7,10 @@ import WGEXCore
 import WGEXEngineInterface
 import WGEXNEProvider
 
-/// Answers each resolve from a per-call script: pass, fail, or park until released (ignoring cancellation).
+/// Answers each resolve from a per-call script: pass, fail, park until released (ignoring cancellation), or find an
+/// address for the named peers only.
 private actor ScriptedResolver: ProviderEndpointResolving {
-    enum Step { case pass, fail, park }
+    enum Step { case pass, fail, park, only([PublicKey]) }
 
     private(set) var calls = 0
     private var script: [Int: Step] = [:]
@@ -36,10 +37,22 @@ private actor ScriptedResolver: ProviderEndpointResolving {
         calls += 1
         let call = calls
         switch script[call] ?? .pass {
-        case .pass: return [:]
+        case .pass, .only: return [:]
         case .fail: throw TunnelError.backendUnavailable
         case .park: return try await withCheckedThrowingContinuation { parked[call] = $0 }
         }
+    }
+
+    func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
+        guard case let .only(keys)? = script[calls + 1] else {
+            return try await EndpointResolution(endpoints: resolve(profile, interfaceIndex: interfaceIndex))
+        }
+        calls += 1
+        let found = profile.peers.filter { keys.contains($0.publicKey) }
+            .compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } }
+        return EndpointResolution(
+            endpoints: Dictionary(uniqueKeysWithValues: found), unresolved: Set(profile.peers.map(\.publicKey)).subtracting(keys),
+        )
     }
 }
 
@@ -63,13 +76,13 @@ private struct PathHarness {
     let controller: ProviderController
     let profile: TunnelProfile
 
-    init() throws {
+    init(profile: TunnelProfile? = nil) throws {
         system = FakeProviderSystem(clock: clock, opening: nil)
-        profile = try GoldenFixture.profile()
+        self.profile = try profile ?? GoldenFixture.profile()
         let factory = factory
         let sink = sink
         controller = ProviderController(
-            system: system, profiles: FakeProfileLoader(profile: profile), secrets: FakeSecretLoader(), resolver: resolver,
+            system: system, profiles: FakeProfileLoader(profile: self.profile), secrets: FakeSecretLoader(), resolver: resolver,
             clock: clock, platform: .iOS, engineFactory: { try factory.make($0) },
             pathFailureLog: { sink.record($0) },
         )
@@ -95,6 +108,18 @@ private struct PathHarness {
         let at = clock.wallNow
         await engine.emit(.handshakeCompleted(peer: profile.peers[0].publicKey, at: at))
         await eventually { await controller.status.health.lastHandshake == at }
+    }
+
+    /// How often the engine was asked for this.
+    func count(_ call: FakeEngine.Call) async -> Int {
+        await engine.calls.count { $0 == call }
+    }
+
+    /// Every line the controller has logged.
+    func lines() async throws -> [String] {
+        let data = try await #require(controller.handle(ProviderCodec.encode(ProviderMessage.logs(since: nil))))
+        guard case let .logs(lines) = try ProviderCodec.decode(ProviderReply.self, from: data) else { return [] }
+        return lines
     }
 
     func expectActive(sourceLocation: SourceLocation = #_sourceLocation) async {
@@ -332,17 +357,150 @@ private struct ProviderGuardPinTests {
         let h = try PathHarness()
         try await h.start()
         await h.handshake()
-        await h.system.setHoldQuiesce(true)
-        let sleep = Task { await h.controller.sleep() }
-        await eventually { await h.system.quiesceParked == 1 }
+        await h.system.setHoldReasserting(true)
+        let change = Task { try await h.path(7) }
+        await eventually { await h.system.reassertingParked == 1 }
         await h.engine.emit(.engine(.deviceClosed(.tunReadError)))
         await drain()
         let stop = Task { await h.controller.stopTunnel(reason: 1) }
         await drain()
-        await h.system.releaseQuiesce()
-        await sleep.value; await stop.value
+        await h.system.releaseReasserting()
+        try await change.value; await stop.value
         await drain()
         #expect(await h.system.cancels.isEmpty)
         #expect(await h.controller.status == .idle)
+    }
+}
+
+/// What happens after a lookup that failed, found only some endpoints, or was overtaken by another network.
+@Suite(.timeLimit(.minutes(1)))
+private struct ProviderPathRetryTests {
+    /// Two servers with literal endpoints; the scripted resolver decides which of them can be looked up.
+    private static func twoPeers() throws -> TunnelProfile {
+        var profile = try GoldenFixture.profile()
+        profile.peers[0].allowedIPs = try ["10.9.0.0/16"].map(IPAddressRange.init)
+        try profile.peers.append(PeerConfiguration(
+            publicKey: PublicKey(rawValue: Data(repeating: 4, count: 32)), allowedIPs: ["10.10.0.0/16"].map(IPAddressRange.init),
+            endpoint: Endpoint("198.51.100.1:51820"),
+        ))
+        return profile
+    }
+
+    @Test
+    func `a newer path from the stream does not wait for the lookup on the network that was left`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        await h.resolver.script(call: 2, .park)
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 4))
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 7))
+        await eventually { await h.resolver.isParked(2) }
+        await h.system.yieldPath(ProviderPath(satisfied: true, interfaceIndex: 8))
+        // No time passes: the sockets move while the first lookup is still waiting.
+        await eventually { await h.count(.bumpSockets(v4: 8, v6: 8)) == 1 }
+        await h.resolver.release(call: 2)
+        await drain()
+        #expect(await h.count(bump7) == 0)
+        #expect(h.log.isEmpty)
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
+    func `a failed lookup is repeated with a growing wait until it succeeds, without another path update`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        await h.resolver.script(call: 2, .fail)
+        await h.resolver.script(call: 3, .fail)
+        await #expect(throws: TunnelError.backendUnavailable) { try await h.path(7) }
+        h.clock.advance(2)
+        await eventually { h.log.count == 1 }
+        #expect(await h.resolver.calls == 3)
+        // The sockets moved after the first failure; they are not rebound for each one.
+        #expect(await h.count(bump7) == 1)
+        h.clock.advance(3.9)
+        await drain()
+        #expect(await h.resolver.calls == 3)
+        h.clock.advance(0.2)
+        await eventually { await h.count(.forceHandshake) == 1 }
+        #expect(await h.resolver.calls == 4)
+        #expect(await h.count(update) == 1)
+        #expect(await h.system.reasserting)
+        await h.handshake()
+        h.clock.advance(3600)
+        await drain()
+        #expect(await h.resolver.calls == 4)
+        await h.controller.stopTunnel(reason: 1)
+        await eventually { h.clock.sleeperCount == 0 }
+    }
+
+    @Test
+    func `a silent peer and a wake repeat an owed lookup at once, and nothing is looked up during sleep`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        await h.resolver.script(call: 2, .fail)
+        await h.resolver.script(call: 3, .fail)
+        await #expect(throws: TunnelError.backendUnavailable) { try await h.path(7) }
+        await h.engine.emit(.txWithoutRx(since: h.clock.wallNow))
+        await eventually { h.log.count == 1 }
+        #expect(await h.resolver.calls == 3)
+        await h.controller.sleep()
+        h.clock.advance(3600)
+        await drain()
+        #expect(await h.resolver.calls == 3)
+        try await h.controller.wake()
+        await eventually { await h.count(update) == 1 }
+        #expect(await h.resolver.calls == 4)
+        // Nothing is owed any more, so a silent peer asks for no lookup.
+        await h.engine.emit(.txWithoutRx(since: h.clock.wallNow))
+        await h.handshake()
+        #expect(await h.resolver.calls == 4)
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
+    func `the endpoints that were found are applied, and only the missing one is applied later`() async throws {
+        let profile = try Self.twoPeers()
+        let keys = profile.peers.map(\.publicKey)
+        let one = FakeEngine.Call.updateEndpoints(count: 1)
+        let h = try PathHarness(profile: profile)
+        try await h.start()
+        await h.resolver.script(call: 2, .only([keys[0]]))
+        await h.resolver.script(call: 3, .only([keys[0]]))
+        await h.resolver.script(call: 4, .only(keys))
+        try await h.path(7)
+        #expect(await h.count(one) == 1)
+        #expect(await h.count(bump7) == 1)
+        #expect(await h.count(.forceHandshake) == 1)
+        await h.handshake()
+        let incomplete = "Endpoint lookup incomplete: 1 without an address"
+        h.clock.advance(2)
+        // The second lookup found nothing new: the working peer keeps its session.
+        await eventually { (try? await h.lines().count { $0 == incomplete }) == 2 }
+        #expect(await h.count(.forceHandshake) == 1)
+        await h.expectActive()
+        h.clock.advance(4)
+        await eventually { await h.count(.forceHandshake) == 2 }
+        #expect(await h.count(one) == 2)
+        #expect(await h.count(.updateEndpoints(count: 2)) == 0)
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
+    func `a rebind that fails without a network does not end the tunnel, and the next network binds again`() async throws {
+        let h = try PathHarness()
+        try await h.start()
+        try await h.path(7)
+        try await h.controller.pathChanged(ProviderPath(satisfied: false))
+        #expect(await h.count(.bumpSockets(v4: nil, v6: nil)) == 1)
+        // The recorded interface is gone, so a wake does not bind to it either.
+        await h.controller.sleep(); try await h.controller.wake()
+        #expect(await h.count(.bumpSockets(v4: nil, v6: nil)) == 2)
+        await h.engine.emit(.engine(.socketsBumped(ok: false)))
+        await eventually { (try? await h.lines().contains("Sockets not rebound: no network")) == true }
+        #expect(await h.system.cancels.isEmpty)
+        try await h.path(7)
+        #expect(await h.count(bump7) == 2)
+        // With a network, sockets that cannot be bound end the tunnel as before.
+        await h.engine.emit(.engine(.socketsBumped(ok: false)))
+        await eventually { await h.system.cancels == [.engine(code: -5)] }
     }
 }

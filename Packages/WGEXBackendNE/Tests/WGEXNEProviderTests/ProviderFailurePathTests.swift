@@ -113,7 +113,7 @@ private struct ProviderFailurePathTests {
         await h.controller.stopTunnel(reason: 1)
     }
 
-    @Test(arguments: ["updateEndpoints", "bumpSockets"] as [FaultInjector.Point])
+    @Test(arguments: ["updateEndpoints", "bumpSockets", "forceHandshake"] as [FaultInjector.Point])
     func `path change engine failure cleans up and cancels the tunnel`(_ point: FaultInjector.Point) async throws {
         let h = try Harness()
         try await h.start()

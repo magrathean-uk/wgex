@@ -5,8 +5,6 @@ import WGEXCore
 
 public enum ProviderMessage: Codable, Sendable, Hashable {
     case status, statistics
-    case subscribeStats(interval: TimeInterval)
-    case unsubscribeStats
     case reload(profileID: UUID)
     case setTransport(TransportSpec)
     case logs(since: Date?)

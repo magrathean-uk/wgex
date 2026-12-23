@@ -369,7 +369,7 @@ Add one in the editor, in the **Exclusions** group. Type an **Address, range or 
 
 - an address, such as `203.0.113.9`;
 - a range, such as `203.0.113.0/24`;
-- a host name, such as `example.com`;
+- a host name, such as `example.com`; WGEX looks it up on the network you are on, not through the tunnel, so that network sees the name and its answer decides which addresses skip the tunnel;
 - on the Mac, a local port such as `1911`, `1911/tcp` or `6881-6889/udp`.
 
 A tunnel holds up to 64 exclusions and up to 16 port exclusions. A port exclusion cannot cover 49152 to 65535. An exclusion cannot cover the tunnel's own address, DNS server or endpoint.

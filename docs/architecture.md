@@ -275,7 +275,7 @@ On failure between 2 and 7: undo in reverse order only what this generation inst
 
 ### 4.3 NE `ProviderController` (extension actor)
 
-`startTunnel(options)`: load the profile by ID from the app-group store; fetch secrets from Keychain; resolve endpoints with `Network.framework` parameters that **require the physical interface** (`requiredInterfaceType` / `prohibitedInterfaceTypes: [.other]`) before `setTunnelNetworkSettings`; generate settings (§9); apply with a 10 s deadline (timeout = failure); obtain the utun descriptor via `wgex_find_utun_fd` (Go); `EngineActor` create (`tun_kind = 0`, mtu 0), configuration, up; on iOS/tvOS call the engine's `DisableSomeRoamingForBrokenMobileSemantics` after every apply; start the path monitor; phase `active`. `stopTunnel(reason)`: engine down, `setTunnelNetworkSettings(nil)` under `withTaskCancellationShield`, record the stop reason by its SDK name (raw 17 is `internalError`; corrected 25 October 2026). `sleep()` records `mach_continuous_time` and quiesces timers only (never `down`); `wake()` bumps sockets and forces a handshake when the wall-clock handshake age exceeds 110 s or the sleep delta exceeds 5 s, with `reasserting` until the next handshake. Path change: re-resolve, `updateEndpoints`, bump sockets; unsatisfied for more than 30 s → quiesce; satisfied → resume. Stats: produced on request from the app and on a 30-s internal tick only for health bookkeeping; the UI-facing stream runs at 2 s while subscribed.
+`startTunnel(options)`: load the profile by ID from the app-group store; fetch secrets from Keychain; resolve endpoints with `Network.framework` parameters that **require the physical interface** (`requiredInterfaceType` / `prohibitedInterfaceTypes: [.other]`) before `setTunnelNetworkSettings`; generate settings (§9); apply with a 10 s deadline (timeout = failure); obtain the utun descriptor via `wgex_find_utun_fd` (Go); `EngineActor` create (`tun_kind = 0`, mtu 0), configuration, up; on iOS/tvOS call the engine's `DisableSomeRoamingForBrokenMobileSemantics` after every apply; start the path monitor; phase `active`. `stopTunnel(reason)`: engine down, `setTunnelNetworkSettings(nil)` under `withTaskCancellationShield`, record the stop reason by its SDK name (raw 17 is `internalError`; corrected 25 October 2026). `sleep()` records `mach_continuous_time` and stops the lookup timer only (never `down`); `wake()` bumps sockets and forces a handshake when the wall-clock handshake age exceeds 110 s or the sleep delta exceeds 5 s, with `reasserting` until the next handshake. Path change: re-resolve every endpoint at the same time, `updateEndpoints`, bump sockets, force a handshake, `reasserting` until it completes; a newer path cancels the lookup for the older one. When a lookup fails, the sockets still move; while any endpoint is missing, the lookup is repeated after 2 s, then at doubling intervals up to 300 s, and at once on wake or `txWithoutRx`, and only what was missing is applied. Unsatisfied: the sockets are bound to no interface, and a rebind that fails meanwhile does not end the tunnel. If the descriptor scan finds nothing, the start fails with its own log line; there is no fallback. Stats: produced only on request from the app, once a second while the tunnel's page is on screen; the provider runs no sampling timer.
 
 ## 5. Mac XPC protocol (`WGEXDaemonProtocol`)
 
@@ -339,7 +339,7 @@ Engine/go/
   engine/                     package engine: Engine (device, tun, SwitchBind, stats, events), memgov
   engine/stats.go             public stats from device.IpcGet, filtered → JSON
   tun/utunfd_darwin.go        tun_kind 0: tun.CreateTUNFromFile on an NE utun descriptor (mtu 0); Apple platforms only
-  tun/packetfd_unix.go        tun_kind 1: SOCK_DGRAM socketpair end, one raw IP packet per datagram, no AF header (tests and packetFlow fallback); darwin and Linux
+  tun/packetfd_unix.go        tun_kind 1: SOCK_DGRAM socketpair end, one raw IP packet per datagram, no AF header (tests only); darwin and Linux
   tun/create_darwin.go        tun_kind 2: root-only utun creation
   tun/create_portable.go      tun_kind 2 on Linux (/dev/net/tun, CAP_NET_ADMIN) and Windows (Wintun, administrator) via tun.CreateTUN
   tun/findfd_ios.go           wgex_find_utun_fd: descriptor scan with unix.IoctlCtlInfo (GOOS=ios); -1 elsewhere
@@ -410,7 +410,7 @@ Rules: no function blocks on the network; callbacks run on Go threads (unknown e
 
 ### 6.3 Memory governor
 
-Constrained profile (extensions): `device.QueueOutboundSize = 256`, `QueueInboundSize = 256`, `QueueHandshakeSize = 256`, `PreallocatedBuffersPerPool = 256` (vars under the `ios` tag), `debug.SetMemoryLimit(24 MiB)`, `debug.SetGCPercent(50)`, `FreeOSMemory` on the Swift memory-pressure source. Numbers are tuned by measurement.
+Constrained profile (extensions): `device.QueueOutboundSize = 256`, `QueueInboundSize = 256`, `QueueHandshakeSize = 256`, `QueueStagedSize = 32`, `PreallocatedBuffersPerPool = 1024` (vars under the `ios` tag; the packets that wait for silent peers must never use up the pool, because the engine then blocks for every peer), `debug.SetMemoryLimit(24 MiB)`, `debug.SetGCPercent(50)`, `FreeOSMemory` on the Swift memory-pressure source. Numbers are tuned by measurement.
 
 ### 6.4 Swift `EngineActor`
 
@@ -572,7 +572,7 @@ Before catch-all routes exist the controller resolves (UnderlayResolver) and ver
 - **`NESettingsGenerator`** (provider side) emits only `NEIPv4Settings`/`NEIPv6Settings` (addresses, included routes from AllowedIPs, no `/120` clamp), `NEDNSSettings` (`allowFailover = false`, `matchDomains` per policy), MTU (1280 default; 1420 cap with a carrier) and `tunnelRemoteAddress = "127.0.0.1"` (constant; the observed endpoint is shown from statistics, and endpoint changes never re-apply settings). v4-only profiles with `.blockOutside` get `NEIPv6Settings(addresses: ["fdf0:7765:7800::1"], networkPrefixLengths: [128])` with included route `::/0` so IPv6 is swallowed by the tunnel. tvOS `allowLAN` adds `excludedRoutes` for `10/8, 172.16/12, 192.168/16, 169.254/16, 224/4, fe80::/10, fc00::/7, ff00::/8` (hardware verification against `enforceRoutes` in P4-14a; if excluded routes lose, `enforceRoutes` defaults to off with on-demand only and the UI says so).
 - `NEManagerClient`: Firezone-pattern protocols; load before first save; actor-serialised; skip equivalent writes; reload and retry once after a failed save; never trust a mutated manager after failure. Conforms to `TunnelBackend`.
 - On-demand compiler (`WGEXPolicy`): exceptions before fallback, sorted SSIDs, `.any` on tvOS, disconnect rules for excluded SSIDs, `.cellular` only on iOS; on-demand is disarmed before a manual stop and re-armed on the next user start.
-- App ↔ provider: `ProviderMessage` (`status`, `statistics`, `subscribeStats(interval)`, `unsubscribeStats`, `reload(profileID)`, `setTransport`, `logs(since)`) and `ProviderReply`, ≤ 256 KiB.
+- App ↔ provider: `ProviderMessage` (`status`, `statistics`, `reload(profileID)`, `setTransport`, `logs(since)`) and `ProviderReply`, ≤ 256 KiB.
 
 ## 10. Profile store and journal (`WGEXProfileStore`)
 

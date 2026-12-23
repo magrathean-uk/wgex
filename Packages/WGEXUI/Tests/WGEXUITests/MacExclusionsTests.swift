@@ -219,7 +219,7 @@
             for id in [
                 "wgex.main.exclusionWarning", "wgex.main.exclusion", "wgex.editor.exclusion", "wgex.editor.exclusionInput",
                 "wgex.editor.exclusionProblem", "wgex.editor.addExclusion", "wgex.editor.removeExclusion",
-                "wgex.editor.exclusionsNote",
+                "wgex.editor.exclusionsNote", "wgex.editor.exclusionNamesNote",
             ] {
                 #expect(ids.contains(id), "\(id)")
             }

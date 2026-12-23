@@ -63,9 +63,6 @@ public final class NetworkExtensionProviderSystem: ProviderSystem {
         provider?.cancelTunnelWithError(ProviderFailureError.nsError(for: error))
     }
 
-    /// Engine timers stay alive; controller-owned statistics timers are cancelled separately.
-    public func quiesceTimers(_: Bool) {}
-
     public func paths() -> AsyncStream<ProviderPath> {
         monitor?.cancel()
         let monitor = NWPathMonitor(prohibitedInterfaceTypes: [.other, .loopback])

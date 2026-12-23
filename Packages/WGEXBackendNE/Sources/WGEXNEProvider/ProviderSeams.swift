@@ -57,7 +57,6 @@ public protocol ProviderSystem: Sendable {
     func findUTunDescriptor() async throws -> Int32
     func paths() async -> AsyncStream<ProviderPath>
     func setReasserting(_ value: Bool) async
-    func quiesceTimers(_ value: Bool) async
     /// Ends the tunnel from inside the extension (`cancelTunnelWithError`); NE then calls stop and on-demand may restart it.
     func cancel(_ error: TunnelError) async
 }
@@ -70,15 +69,33 @@ public protocol ProviderSecretLoading: Sendable {
     func load(for profile: TunnelProfile) async throws -> ParsedSecrets
 }
 
+/// What a lookup after a network change found: the peers it has an address for, and those it could not look up.
+public struct EndpointResolution: Sendable, Equatable {
+    public let endpoints: [PublicKey: Endpoint]
+    public let unresolved: Set<PublicKey>
+
+    public init(endpoints: [PublicKey: Endpoint], unresolved: Set<PublicKey> = []) {
+        self.endpoints = endpoints; self.unresolved = unresolved
+    }
+}
+
 public protocol ProviderEndpointResolving: Sendable {
+    /// Every peer's endpoint, or an error when one cannot be looked up: a start needs them all.
     /// Hostname resolution must use a physical interface, never the tunnel.
     func resolve(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> [PublicKey: Endpoint]
+    /// The endpoints that can be looked up now, for a tunnel that is already up: one unreachable name does not cost the
+    /// other peers theirs. Throws when none can be.
+    func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution
     /// Addresses of excluded host names (DEC-087), looked up before the tunnel settings apply. A name that fails or
     /// times out contributes nothing; only the literal exclusions then apply. Never throws.
     func resolveExclusions(_ names: [String], interfaceIndex: UInt32?) async -> [String: [IPAddressRange]]
 }
 
 public extension ProviderEndpointResolving {
+    func resolveAvailable(_ profile: TunnelProfile, interfaceIndex: UInt32?) async throws -> EndpointResolution {
+        try await EndpointResolution(endpoints: resolve(profile, interfaceIndex: interfaceIndex))
+    }
+
     func resolveExclusions(_: [String], interfaceIndex _: UInt32?) async -> [String: [IPAddressRange]] {
         [:]
     }

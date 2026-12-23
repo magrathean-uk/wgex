@@ -12,7 +12,27 @@ public struct AppGroupProfileLoader: ProviderProfileLoading {
     }
 
     public func load(_ id: UUID) async throws -> TunnelProfile {
-        try await store.load(id)
+        do { return try await store.load(id) }
+        catch { throw Self.failure(error, loading: id) }
+    }
+
+    /// What the app can act on. A profile that is missing, damaged or saved by a newer version never loads by trying again,
+    /// so the person is asked to review the tunnel; a file that cannot be read yet waits for the first unlock, as the keys do.
+    package static func failure(_ error: any Error, loading id: UUID) -> TunnelError {
+        if let error = error as? ProfileStoreError {
+            return switch error {
+            case .notFound: .profileNotFound(id)
+            case .invalidDocument, .unsupportedVersion, .invalidMigration: .invalidConfiguration(.invalidProfile)
+            case .system: .backendUnavailable
+            }
+        }
+        if error is ConfigurationError {
+            return .invalidConfiguration(.invalidProfile)
+        }
+        if (error as? CocoaError)?.code == .fileReadNoPermission {
+            return .secretsUnavailable
+        }
+        return ProviderController.failure(error)
     }
 }
 

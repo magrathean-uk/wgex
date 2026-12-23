@@ -13,14 +13,6 @@ import WGEXUI
 #if DEBUG || WGEX_LAB_BUILD
     import WGEXTesting
 #endif
-/// A backend whose tunnel keeps a statistics subscription only while a caller shows the numbers (M06-T02).
-internal nonisolated protocol LiveStatisticsSource: Sendable {
-    func startStatistics(interval: TimeInterval) async throws(TunnelError)
-    func stopStatistics() async
-}
-
-extension NEManagerClient: LiveStatisticsSource {}
-
 /// UI state is main-actor owned; ProfileStore serialises public document writes.
 @MainActor @Observable
 internal final class AppModel: IOSAppState {
@@ -52,8 +44,6 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var statisticsInterval: Duration = .seconds(1)
     /// Reads one sample for `watchStatistics`; tests substitute a delayed reader.
     @ObservationIgnored internal var readStatistics: @Sendable () async throws -> TunnelStatistics
-    /// The backend's statistics subscription, when it has one; tests substitute a recording source.
-    @ObservationIgnored internal var liveStatistics: any LiveStatisticsSource?
     /// Bumped whenever the active tunnel changes, so a read started for the previous tunnel is dropped.
     @ObservationIgnored internal var statisticsEpoch = 0
     /// The running tunnel the current epoch belongs to.
@@ -208,7 +198,6 @@ internal final class AppModel: IOSAppState {
             readStatistics = { throw TunnelError.backendUnavailable }
             installProfile = { _ in }
         }
-        liveStatistics = composition.backend as? any LiveStatisticsSource
         secrets = composition.secrets
         container = composition.container
         log = IOSLogState(file: composition.logFile)

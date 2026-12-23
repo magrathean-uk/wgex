@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 
 import Foundation
 import WGEXCore
@@ -13,42 +14,44 @@ public actor ProviderController {
     private let system: any ProviderSystem
     private let profiles: any ProviderProfileLoading
     private let secrets: any ProviderSecretLoading
-    private let resolver: any ProviderEndpointResolving
-    private let clock: any ProviderClock
-    private let pathFailureLog: @Sendable (String) -> Void
+    internal let resolver: any ProviderEndpointResolving
+    internal let clock: any ProviderClock
+    internal let pathFailureLog: @Sendable (String) -> Void
     private let logSink: any ProviderLogSink
     private var logRing = ProviderLogRing()
     private var engineLines = LogLineCoalescer()
     private var logTask: Task<Void, Never>?
     private let platform: ProfilePlatform
     private let makeEngine: EngineFactory
-    private var engine: any EngineControlling?
+    internal var engine: any EngineControlling?
     private var startTask: Task<Void, any Error>?
-    private var profile: TunnelProfile?
-    private var generation = Generation.initial
+    internal var profile: TunnelProfile?
+    internal var generation = Generation.initial
     private var revision: UInt64 = 0
     private var activeRevision: UInt64?
     private var busy = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private var sleepInstant: TimeInterval?
-    private var sleeping = false
-    private var quiesced = false
+    internal var sleeping = false
     private var lastHandshake: Date?
-    private var path = ProviderPath(satisfied: true)
+    internal var path = ProviderPath(satisfied: true)
     package var boundInterface: UInt32? // The interface the engine's sockets are bound to; nil while unbound.
-    /// The path whose last resolve failed: an identical update retries the resolve instead of being ignored.
-    private var unresolvedPath: ProviderPath?
+    /// The path on which an endpoint is still not known: the lookup is repeated until every endpoint is, or the path changes.
+    internal var unresolvedPath: ProviderPath?
+    /// The peers a lookup on this path left without an address, once it has found one for others; nil before that.
+    internal var missingEndpoints: Set<PublicKey>?
+    /// Failed or partial lookups in a row on this path; sets the wait before the next one.
+    internal var failedLookups = 0
     private var eventTask: Task<Void, Never>?
     private var pathTask: Task<Void, Never>?
-    private var offlineTask: Task<Void, Never>?
+    /// The endpoint lookup under way for the path stream or a retry, and the timer that starts the next retry.
+    internal var lookupTask: Task<Void, Never>?
+    internal var retryTask: Task<Void, Never>?
     private var reassertTask: Task<Void, Never>?
     /// What NE believes: set after the first successful start, cleared only by a stop, `fail()` or a failed initial start.
     /// Unlike an engine being up, it survives a reload's teardown and a superseded start, so overlapping reloads stay reloads.
     private var connected = false
     private var cancelledGeneration: Generation?
-    private var subscriptionTask: Task<Void, Never>?
-    private var subscribedStats: TunnelStatistics?
-    private var subscriptionInterval: TimeInterval?
 
     public init(
         system: any ProviderSystem, profiles: any ProviderProfileLoading, secrets: any ProviderSecretLoading,
@@ -170,9 +173,9 @@ public actor ProviderController {
         defer { release() }
         guard isActive, engine != nil else { return }
         sleepInstant = clock.continuousNow; sleeping = true
-        log("Sleep: timers paused")
-        subscriptionTask?.cancel(); subscriptionTask = nil
-        await system.quiesceTimers(true)
+        log("Sleep")
+        // Nothing is looked up again on a timer while the device sleeps; `wake()` does it.
+        retryTask?.cancel(); retryTask = nil
     }
 
     /// Only a wake that follows a recorded sleep of this generation acts. A failing engine call ends the tunnel here
@@ -186,9 +189,9 @@ public actor ProviderController {
         let age = lastHandshake.map { clock.wallNow.timeIntervalSince($0) } ?? .infinity
         sleepInstant = nil; sleeping = false
         log("Wake")
-        await system.quiesceTimers(quiesced)
         do {
-            try await bindSockets(engine, to: path.interfaceIndex)
+            // Without a network the recorded interface may be gone, for example an unplugged adapter.
+            try await bindSockets(engine, to: path.satisfied ? path.interfaceIndex : nil)
             if age > 110 || delta > 5 {
                 await beginReasserting(.wake)
                 try await engine.forceHandshake()
@@ -197,40 +200,8 @@ public actor ProviderController {
             await fail(error)
             return
         }
-        if !quiesced, let subscriptionInterval {
-            startSubscription(interval: subscriptionInterval)
-        }
-    }
-
-    /// The lifecycle lock is held only to read and to apply; the resolve between them runs unlocked so stop, sleep and
-    /// wake never queue behind it. A result is applied only if the generation and the path are unchanged (ENGINE-08).
-    public func pathChanged(_ next: ProviderPath) async throws {
-        guard isActive, let pending = await beginPathChange(next) else { return }
-        let resolver = resolver
-        let profile = pending.profile
-        let endpoints: [PublicKey: Endpoint]
-        do {
-            endpoints = try await withProviderDeadlineValue(clock: clock, seconds: 10) {
-                try await resolver.resolve(profile, interfaceIndex: next.interfaceIndex)
-            }
-        } catch {
-            // A failed or timed-out resolve still moves the sockets to the new interface, as the official app does.
-            if !Self.isCancellation(error, taskCancelled: Task.isCancelled) {
-                await bumpAfterFailedResolve(next, generation: pending.generation)
-            }
-            throw error
-        }
-        await applyPathChange(next, generation: pending.generation, endpoints: endpoints)
-    }
-
-    /// Fixed log text for a path change that did not apply; nil when a stop or a newer path cancelled the resolve, which is
-    /// not a failure. No endpoint or key material is ever included.
-    package static func pathChangeFailureLog(_ error: any Error, taskCancelled: Bool) -> String? {
-        isCancellation(error, taskCancelled: taskCancelled) ? nil : "Path change not applied: endpoint resolution failed"
-    }
-
-    private static func isCancellation(_ error: any Error, taskCancelled: Bool) -> Bool {
-        taskCancelled || error is CancellationError || (error as? TunnelError) == .cancelled
+        failedLookups = 0
+        lookUpAgain()
     }
 
     public func statistics() async throws -> TunnelStatistics {
@@ -245,11 +216,6 @@ public actor ProviderController {
             switch message {
             case .status: reply = .status(status)
             case .statistics: reply = try await .statistics(statistics())
-            case let .subscribeStats(interval):
-                try subscribe(interval: interval)
-                reply = .ok
-            case .unsubscribeStats:
-                subscriptionTask?.cancel(); subscriptionTask = nil; subscribedStats = nil; subscriptionInterval = nil; reply = .ok
             case let .reload(id): try await startTunnel(profileID: id); reply = .ok
             case let .setTransport(spec):
                 try await setTransport(spec); reply = .ok
@@ -259,14 +225,9 @@ public actor ProviderController {
             return try ProviderCodec.encode(reply)
         } catch { return try? ProviderCodec.encode(ProviderReply.error(Self.failure(error))) }
     }
-
-    /// Latest sample from the provider's subscribed timer; no timer exists without subscription.
-    public func subscriptionSample() -> TunnelStatistics? {
-        subscribedStats
-    }
 }
 
-private extension ProviderController {
+internal extension ProviderController {
     var isActive: Bool {
         guard activeRevision == revision else { return false }
         return switch status.phase {
@@ -275,11 +236,15 @@ private extension ProviderController {
         }
     }
 
-    func configureEngine(
+    private func configureEngine(
         _ loaded: TunnelProfile, keys: borrowing ParsedSecrets, endpoints: [PublicKey: Endpoint], token: UInt64,
     ) async throws {
         let descriptor = try await system.findUTunDescriptor()
-        guard descriptor >= 0 else { throw TunnelError.backendUnavailable }
+        guard descriptor >= 0 else {
+            // Nothing else can carry the packets, so the start ends here and the log says why.
+            log("No tunnel interface descriptor found")
+            throw TunnelError.backendUnavailable
+        }
         try check(token)
         // Opened on the interface already known, so the opening update has nothing left to bind.
         let created = try makeEngine(EngineConfiguration(
@@ -295,7 +260,7 @@ private extension ProviderController {
         try check(token)
     }
 
-    func startMonitoring() async throws {
+    private func startMonitoring() async throws {
         guard let engine else { throw TunnelError.backendUnavailable }
         let events = await engine.events
         let current = generation
@@ -324,73 +289,15 @@ private extension ProviderController {
                     continue
                 }
                 first = false
-                do { try await self?.pathChanged(path) }
-                catch {
-                    if let message = ProviderController.pathChangeFailureLog(error, taskCancelled: Task.isCancelled) {
-                        self?.pathFailureLog(message)
-                        await self?.log(message)
-                    }
-                }
+                await self?.takePath(path)
             }
-        }
-    }
-
-    private func beginPathChange(_ next: ProviderPath) async -> (generation: Generation, profile: TunnelProfile)? {
-        await acquire()
-        defer { release() }
-        guard isActive, engine != nil, let profile else { return nil }
-        let previous = path
-        path = next
-        if !next.satisfied {
-            if previous.satisfied {
-                log("Path unsatisfied")
-                let deadline = clock.continuousNow + 30
-                let clock = clock
-                let current = generation
-                offlineTask?.cancel()
-                offlineTask = Task { [weak self] in
-                    do {
-                        try await clock.sleep(until: deadline)
-                        // Strictly more than 30 seconds, rather than prematurely at the boundary.
-                        try await clock.sleep(until: deadline + 0.001)
-                        await self?.quiesceIfOffline(generation: current)
-                    } catch { /* Path recovered or tunnel stopped. */ }
-                }
-            }
-            return nil
-        }
-        offlineTask?.cancel(); offlineTask = nil
-        if quiesced {
-            quiesced = false
-            await system.quiesceTimers(sleeping)
-            if !sleeping, let subscriptionInterval {
-                startSubscription(interval: subscriptionInterval)
-            }
-        }
-        let retry = unresolvedPath == next
-        unresolvedPath = nil
-        guard previous != next || retry else { return nil }
-        log("Path changed: interface \(next.interfaceIndex.map(String.init) ?? "default")")
-        return (generation, profile)
-    }
-
-    private func applyPathChange(_ next: ProviderPath, generation current: Generation, endpoints: [PublicKey: Endpoint]) async {
-        await acquire()
-        defer { release() }
-        guard isActive, current == generation, path == next, let engine else { return }
-        await beginReasserting(.pathChanged)
-        do {
-            try await engine.updateEndpoints(endpoints)
-            try await bindSockets(engine, to: next.interfaceIndex)
-        } catch {
-            await fail(error)
         }
     }
 
     /// The first update after monitoring starts is the baseline (a device always delivers one): it is recorded and the
     /// sockets are bound to its interface. Nothing is resolved again and nothing reasserts, since nothing has changed.
     /// An opening update that is unsatisfied takes the ordinary path-change route instead.
-    func recordBaseline(_ next: ProviderPath, generation current: Generation) async {
+    private func recordBaseline(_ next: ProviderPath, generation current: Generation) async {
         await acquire()
         defer { release() }
         // A path change that got in first is newer than this opening update.
@@ -404,23 +311,13 @@ private extension ProviderController {
         }
     }
 
-    /// Same guards as `applyPathChange`; no endpoint update and no reassert, since nothing new was learned.
-    private func bumpAfterFailedResolve(_ next: ProviderPath, generation current: Generation) async {
-        await acquire()
-        defer { release() }
-        guard isActive, current == generation, path == next, let engine else { return }
-        unresolvedPath = next
-        do {
-            try await bindSockets(engine, to: next.interfaceIndex)
-        } catch {
-            await fail(error)
-        }
-    }
-
     private func engineEvent(_ event: EngineEvent, generation: Generation) async {
         guard generation == self.generation, engine != nil else { return }
         if case let .engine(lifecycle) = event {
             await engineLifecycle(lifecycle, generation: generation)
+        }
+        if case .txWithoutRx = event, unresolvedPath != nil {
+            await retryLookup(generation: generation)
         }
         if case let .handshakeCompleted(_, at) = event {
             lastHandshake = at; status.health.lastHandshake = at
@@ -435,7 +332,9 @@ private extension ProviderController {
     }
 
     /// A closed device and an exhausted rebind are fatal: the engine cannot carry traffic, so the tunnel ends and on-demand
-    /// restarts it. A restored configuration is only logged; the previous one is still active.
+    /// restarts it. A rebind that fails while there is no network is not: the tunnel waits, as it does for any other loss of
+    /// network, and the next satisfied path binds the sockets again. A restored configuration is only logged; the previous
+    /// one is still active.
     ///
     /// ENGINE-16, documented rather than filtered: the vendored `tun_darwin.go` turns the utun interface's up/down flags
     /// into device Up/Down events outside this controller's model. Nothing here filters them; a device that ends up closed
@@ -453,13 +352,17 @@ private extension ProviderController {
         await acquire()
         defer { release() }
         guard current == generation, isActive else { return }
+        if failure == .bind, !path.satisfied {
+            log("Sockets not rebound: no network")
+            return
+        }
         await fail(failure)
     }
 
     /// Ends the tunnel after a post-start failure: tear everything down, report the failure, then ask NE to cancel,
     /// once per generation. Callers hold the lifecycle lock.
     @discardableResult
-    private func fail(_ error: any Error) async -> TunnelError {
+    func fail(_ error: any Error) async -> TunnelError {
         let failure = Self.failure(error)
         let failed = generation
         connected = false
@@ -475,7 +378,7 @@ private extension ProviderController {
 
     /// Reasserting ends with a handshake, a failure, or this timeout (WireGuard's REKEY_ATTEMPT_TIME is 90 s); the timeout
     /// returns the phase to active and leaves the stale handshake in health.
-    private func beginReasserting(_ reason: ReassertReason) async {
+    func beginReasserting(_ reason: ReassertReason) async {
         let deadline = clock.continuousNow + 90
         let clock = clock
         let current = generation
@@ -499,33 +402,6 @@ private extension ProviderController {
         await system.setReasserting(false)
     }
 
-    private func quiesceIfOffline(generation: Generation) async {
-        guard self.generation == generation, !path.satisfied, engine != nil else { return }
-        quiesced = true
-        log("Offline for 30 seconds: timers paused")
-        subscriptionTask?.cancel(); subscriptionTask = nil
-        await system.quiesceTimers(true)
-    }
-
-    private func startSubscription(interval: TimeInterval) {
-        let clock = clock
-        var deadline = clock.continuousNow + interval
-        subscriptionTask = Task { [weak self] in
-            do {
-                while !Task.isCancelled {
-                    try await clock.sleep(until: deadline)
-                    guard !Task.isCancelled else { break }
-                    await self?.subscriptionTick()
-                    deadline = clock.continuousNow + interval
-                }
-            } catch { /* Unsubscribe or teardown. */ }
-        }
-    }
-
-    private func subscriptionTick() async {
-        subscribedStats = try? await statistics()
-    }
-
     /// Every line is fixed text; nothing from a profile, a key or an endpoint is interpolated.
     func log(_ line: String) {
         logRing.append(line, at: clock.wallNow)
@@ -546,8 +422,7 @@ private extension ProviderController {
     private func cleanup(clearingSettings: Bool = true) async {
         eventTask?.cancel(); eventTask = nil; pathTask?.cancel(); pathTask = nil; logTask?.cancel(); logTask = nil
         reassertTask?.cancel(); reassertTask = nil
-        offlineTask?.cancel(); offlineTask = nil
-        subscriptionTask?.cancel(); subscriptionTask = nil; subscribedStats = nil; subscriptionInterval = nil
+        cancelLookups()
         for owed in engineLines.drain() {
             log(owed)
         }
@@ -555,8 +430,8 @@ private extension ProviderController {
             try? await engine.down(); await engine.shutdown()
         }
         engine = nil; profile = nil; lastHandshake = nil
-        sleeping = false; quiesced = false; sleepInstant = nil
-        path = ProviderPath(satisfied: true); unresolvedPath = nil; boundInterface = nil
+        sleeping = false; sleepInstant = nil
+        path = ProviderPath(satisfied: true); boundInterface = nil
         let system = system
         let clock = clock
         let shield = Task {
@@ -568,7 +443,7 @@ private extension ProviderController {
         await shield.value
     }
 
-    private func acquire() async {
+    func acquire() async {
         if busy {
             await withCheckedContinuation { waiters.append($0) }
         } else {
@@ -576,7 +451,7 @@ private extension ProviderController {
         }
     }
 
-    private func release() {
+    func release() {
         if waiters.isEmpty {
             busy = false
         } else {
@@ -584,16 +459,7 @@ private extension ProviderController {
         }
     }
 
-    func subscribe(interval: TimeInterval) throws {
-        guard interval.isFinite, (2 ... 3600).contains(interval) else { throw TunnelError.invalidConfiguration(.statisticsInterval) }
-        subscriptionTask?.cancel()
-        subscriptionInterval = interval
-        if !sleeping, !quiesced {
-            startSubscription(interval: interval)
-        }
-    }
-
-    func setTransport(_ spec: TransportSpec) async throws {
+    private func setTransport(_ spec: TransportSpec) async throws {
         guard let engine else { throw TunnelError.backendUnavailable }
         try await engine.setTransport(spec)
     }

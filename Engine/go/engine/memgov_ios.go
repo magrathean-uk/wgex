@@ -15,5 +15,6 @@ func applyQueueProfile(profile int32) {
 	device.QueueOutboundSize = ConstrainedQueueSize
 	device.QueueInboundSize = ConstrainedQueueSize
 	device.QueueHandshakeSize = ConstrainedQueueSize
-	device.PreallocatedBuffersPerPool = ConstrainedQueueSize
+	device.QueueStagedSize = ConstrainedStagedSize
+	device.PreallocatedBuffersPerPool = ConstrainedPoolSize
 }

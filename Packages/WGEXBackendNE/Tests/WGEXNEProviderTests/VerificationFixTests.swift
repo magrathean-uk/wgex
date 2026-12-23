@@ -143,7 +143,6 @@ private struct VerificationFixTests {
         await controller.sleep(); try await controller.wake()
         try await controller.pathChanged(ProviderPath(satisfied: true, interfaceIndex: 7))
         #expect(await engine.calls.count == 4)
-        #expect(await !system.quiesced)
         await engine.resumeShutdown()
         await stop.value
         #expect(await controller.status == .idle)

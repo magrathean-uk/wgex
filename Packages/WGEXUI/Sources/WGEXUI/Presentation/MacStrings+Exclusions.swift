@@ -11,6 +11,8 @@ public nonisolated extension MacStrings {
     static let exclusionsNone = "None"
     /// The one-line note under the Edit sheet's Exclusions section.
     static let exclusionsNote = "Traffic to these addresses and names skips the tunnel and the kill switch."
+    /// Under that note in both editors: who sees an excluded host name, and whose answer is used.
+    static let exclusionNamesNote = "Host names are looked up on the network you are on, not through the tunnel. That network sees the names, and its answers decide which addresses skip the tunnel."
     /// Placeholder of the field that adds an exclusion.
     static let exclusionPlaceholder = "Address, range or host name"
     /// Button that adds the typed exclusion.

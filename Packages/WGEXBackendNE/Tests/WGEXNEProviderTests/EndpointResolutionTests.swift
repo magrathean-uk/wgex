@@ -136,6 +136,71 @@ private struct EndpointResolutionTests {
         release.signal()
     }
 
+    /// The first peer is the given literal, the others are host names with keys of their own.
+    private func peers(literal: String, names: [String]) throws -> TunnelProfile {
+        var profile = try profile(endpoint: literal)
+        for (index, name) in names.enumerated() {
+            try profile.peers.append(PeerConfiguration(
+                publicKey: PublicKey(rawValue: Data(repeating: UInt8(10 + index), count: 32)), allowedIPs: [],
+                endpoint: Endpoint("\(name):51820"),
+            ))
+        }
+        return profile
+    }
+
+    @Test
+    func `after a network change one name that fails does not cost the other peers their endpoints`() async throws {
+        let profile = try peers(literal: "192.0.2.1:51820", names: ["a.example.test", "b.example.test"])
+        let target = PhysicalEndpointResolver(lookup: { _, _ in [] }, hostLookup: { asked, index in
+            guard asked.host == "a.example.test", index == 7 else { throw TunnelError.backendUnavailable }
+            return try Endpoint(validatingHost: "198.51.100.9", port: asked.port)
+        }, clock: TestClock())
+        let found = try await target.resolveAvailable(profile, interfaceIndex: 7)
+        let keys = profile.peers.map(\.publicKey)
+        #expect(try found.endpoints == [keys[0]: endpoint("192.0.2.1"), keys[1]: endpoint("198.51.100.9")])
+        #expect(found.unresolved == [keys[2]])
+        // A start needs every endpoint, so there the same failure is an error.
+        await #expect(throws: TunnelError.backendUnavailable) { try await target.resolve(profile, interfaceIndex: 7) }
+    }
+
+    @Test
+    func `lookups that never answer end within the deadline and leave the literal as written`() async throws {
+        let clock = TestClock()
+        let release = DispatchSemaphore(value: 0)
+        let profile = try peers(literal: "192.0.2.1:51820", names: ["b.example.test"])
+        let recorder = LookupRecorder { _, _ in
+            release.wait()
+            return []
+        }
+        let target = PhysicalEndpointResolver(
+            lookup: { try recorder.lookup(host: $0, port: $1) },
+            hostLookup: { asked, _ in
+                try await clock.sleep(until: 1000)
+                return asked
+            }, clock: clock,
+        )
+        let resolving = Task { try await target.resolveAvailable(profile, interfaceIndex: nil) }
+        // The deadline of the whole, the one of the literal and the parked name.
+        await eventually { recorder.queries.count == 1 && clock.sleeperCount == 3 }
+        clock.advance(8)
+        let found = try await resolving.value
+        release.signal()
+        #expect(try found.endpoints == [profile.peers[0].publicKey: endpoint("192.0.2.1")])
+        #expect(found.unresolved == [profile.peers[1].publicKey])
+        await eventually { clock.sleeperCount == 0 }
+    }
+
+    @Test
+    func `a network change on which no name answers is a failure`() async throws {
+        var profile = try peers(literal: "192.0.2.1:51820", names: ["a.example.test"])
+        profile.peers.removeFirst()
+        let named = profile
+        let target = PhysicalEndpointResolver(lookup: { _, _ in [] }, hostLookup: { _, _ in
+            throw TunnelError.backendUnavailable
+        }, clock: TestClock())
+        await #expect(throws: TunnelError.backendUnavailable) { try await target.resolveAvailable(named, interfaceIndex: nil) }
+    }
+
     @Test
     func `getaddrinfo is asked for UDP datagrams of any family with address configuration on`() {
         let hints = PhysicalEndpointResolver.literalHints()
