@@ -195,13 +195,13 @@ internal extension AppModel {
         case .started:
             let up = await waitUntilUp(id)
             if operationMessage != nil || !up {
-                operationMessage = isTunnelOn(id) ? PlatformStrings.killSwitchNextConnect : PlatformStrings.killSwitchTunnelOff
+                report(isTunnelOn(id) ? PlatformStrings.killSwitchNextConnect : PlatformStrings.killSwitchTunnelOff, about: id)
             }
         case .off:
             // The start was refused: nothing is coming up, so nothing is waited for.
-            operationMessage = PlatformStrings.killSwitchTunnelOff
+            report(PlatformStrings.killSwitchTunnelOff, about: id)
         case .unchanged:
-            operationMessage = PlatformStrings.killSwitchNextConnect
+            report(PlatformStrings.killSwitchNextConnect, about: id)
         }
         return true
     }
@@ -214,7 +214,7 @@ internal extension AppModel {
 
     func performRestart(_ id: UUID) async -> RestartResult {
         guard !isBusy else {
-            operationMessage = IOSEditFeedback.busy
+            report(IOSEditFeedback.busy, about: id)
             return .unchanged
         }
         guard let backend else {
@@ -227,17 +227,17 @@ internal extension AppModel {
         manualStopRequested = true
         do { try await backend.stop(id) }
         catch {
-            operationMessage = IOSEditFeedback.restartFailed(name)
+            report(IOSEditFeedback.restartFailed(name), about: id)
             // The stop turned connect on demand off before it asked the tunnel to go down, which can still happen. The saved
             // rules, always-on lockdown among them, are armed again so that they bring it back; a newer start or stop decides
             // for itself.
             if Self.reason(error) != .cancelled, await followOnDemandRules(id) == nil {
-                operationMessage = IOSEditFeedback.restartFailedOnDemandOff(name)
+                report(IOSEditFeedback.restartFailedOnDemandOff(name), about: id)
             }
             return .unchanged
         }
         if case .failed = await startTunnel(id, using: backend) {
-            operationMessage = IOSEditFeedback.restartFailed(name)
+            report(IOSEditFeedback.restartFailed(name), about: id)
             return .off
         }
         operationMessage = nil

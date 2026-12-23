@@ -98,7 +98,14 @@ internal final class AppModel: IOSAppState {
     internal let watch = FirstConnectState()
     /// True until one launch has read the stored profiles and preferences; the first-run flow waits instead of asking again.
     internal private(set) var restorationPending = true
-    internal var operationMessage: String?
+    internal var operationMessage: String? {
+        // About no one tunnel, unless `report` says so.
+        didSet { operationMessageProfileID = nil }
+    }
+
+    internal private(set) var operationMessageProfileID: UUID?
+    /// The tunnel last asked to start here or named by the system; a failed start names none itself.
+    @ObservationIgnored private var lastStartedID: UUID?
     /// Set while the stored profiles cannot be trusted (locked Keychain or store, unreadable journal). The list is then not
     /// "empty": it is unknown, saves and deletions are refused and no preference is written until a retry succeeds.
     internal private(set) var profilesUnavailable: MobileProfileRepository.Unavailable?
@@ -263,7 +270,7 @@ internal final class AppModel: IOSAppState {
         }
     }
 
-    internal static let profilesUnavailableMessage = "Profiles are locked or unavailable. Unlock the device and try again; nothing was changed."
+    internal static let profilesUnavailableMessage = "Your tunnels are locked or unavailable. Unlock the device and try again; nothing was changed."
     internal static let cleanupPendingMessage = "Some earlier changes could not be finished. They are kept and retried on the next launch."
 
     /// The backend side of a journalled transaction: the profile's NETunnelProviderManager. Keys are never purged here.
@@ -369,8 +376,9 @@ internal extension AppModel {
         }
         // A tunnel that went down before it came up says why, once, as the failed report arrives.
         if case let .failed(reason, _, _) = update.phase, status.phase != update.phase {
-            operationMessage = IOSFailureCopy.startFailure(reason)
+            report(IOSFailureCopy.startFailure(reason), about: lastStartedID)
         }
+        if let id = update.activeProfileID { lastStartedID = id }
         // An idle or failed phase already names no tunnel; the last request is kept, as a late idle from the tunnel
         // stopped for a switch can arrive after the next start was asked for.
         let previous = status.phase
@@ -448,7 +456,7 @@ internal extension AppModel {
             return
         }
         if on, keysMissing.contains(id) {
-            operationMessage = PlatformStrings.keyMissing
+            report(PlatformStrings.keyMissing, about: id)
             return
         }
         isBusy = true
@@ -458,14 +466,20 @@ internal extension AppModel {
             case .started: operationMessage = nil
             case let .failed(_, stopFailed, reason):
                 // A tunnel that could not be turned off for this one says nothing about why this one would not start.
-                operationMessage = stopFailed ? Self.connectionRequestFailed : IOSFailureCopy.startFailure(reason)
+                report(stopFailed ? Self.connectionRequestFailed : IOSFailureCopy.startFailure(reason), about: id)
             }
             return
         }
         do {
             manualStopRequested = true
-            operationMessage = try await stopTunnel(id, using: backend)
-        } catch { operationMessage = Self.connectionRequestFailed }
+            try await report(stopTunnel(id, using: backend), about: id)
+        } catch { report(Self.connectionRequestFailed, about: id) }
+    }
+
+    /// Sets the message about one tunnel. Every other write to `operationMessage` is about no one tunnel.
+    func report(_ message: String?, about id: UUID?) {
+        operationMessage = message
+        operationMessageProfileID = message == nil ? nil : id
     }
 
     /// What `startTunnel` did; a failure says whether the running tunnel was already turned off or could not be, and why.
@@ -490,6 +504,7 @@ internal extension AppModel {
         }
         manualStopRequested = false
         requestedProfileID = id
+        lastStartedID = id
         do {
             // The saved configuration is always already in the system (saveProtection and the launch check write it), so a
             // start from here reads the same settings as one from Settings or connect on demand.

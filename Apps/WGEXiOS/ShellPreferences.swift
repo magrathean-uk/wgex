@@ -235,9 +235,9 @@ internal extension AppModel {
             do {
                 try await installProfile(profile)
                 if let message = await settleOnDemandEdit(id) {
-                    operationMessage = message
+                    report(message, about: id)
                 }
-            } catch { operationMessage = Self.onDemandFailedMessage }
+            } catch { report(Self.onDemandFailedMessage, about: id) }
         }
     }
 

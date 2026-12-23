@@ -54,7 +54,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded() // the stored tunnel is the first one, offered the kill switch and answered Off
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         flow.deleteOpenTunnel()
         flow.showList()
         XCTAssertEqual(flow.rows.count, 0, "the list is empty again")
@@ -77,7 +77,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded()
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         let app = flow.app
 
         // Share without keys needs no question about keys: it prepares nothing and asks nothing. (The system share sheet is
@@ -132,7 +132,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded()
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         let app = flow.app
 
         openEditorAtExclusions(flow)

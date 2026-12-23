@@ -50,6 +50,9 @@ public nonisolated extension PlatformStrings {
     static let scanDeniedBody = "Allow WGEX to use the camera in Settings, or add the tunnel from a file or by pasting it."
     static let scanUnavailableTitle = "No camera available"
     static let scanUnavailableBody = "This device cannot scan right now. Add the tunnel from a file or by pasting it."
+    /// The system withholds the camera: another app uses it, or WGEX is beside another app on an iPad.
+    static let scanInterruptedTitle = "The camera is paused"
+    static let scanInterruptedBody = "Another app is using the camera, or WGEX is open beside another app. Scanning goes on when the camera is free. You can also add the tunnel from a file or by pasting it."
     static let scanUnreadableTitle = "That code could not be read"
     static let scanUnreadableBody = "Hold the camera steady, with the whole code in the frame, and try again."
     static let scanOpenSettings = "Open Settings"
@@ -63,6 +66,7 @@ public nonisolated extension PlatformStrings {
         unreadableTunnelTitle, unreadableTunnelNote, unreadableTunnelDelete, settingsWereReset,
         pendingReviewTitle,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
+        scanInterruptedTitle, scanInterruptedBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,
     ]
 }

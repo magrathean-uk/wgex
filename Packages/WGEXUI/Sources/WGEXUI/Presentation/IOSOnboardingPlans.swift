@@ -8,11 +8,12 @@ public nonisolated enum IOSScanFailure: Sendable, Equatable {
 /// What the scan page shows. Waiting, a failure and a delivered code are different states; once a code is delivered
 /// or a failure is shown, later camera events change nothing, so one scan opens one review.
 public nonisolated enum IOSScanState: Sendable, Equatable {
-    case preparing, scanning, failed(IOSScanFailure), delivered
+    /// `interrupted`: the system withholds the camera (another app uses it, or WGEX is beside another app) and gives it back.
+    case preparing, scanning, interrupted, failed(IOSScanFailure), delivered
 
     /// A camera event.
     public enum Event: Sendable, Equatable {
-        case running, payload, failure(IOSScanFailure)
+        case running, payload, failure(IOSScanFailure), interrupted, resumed
     }
 
     /// The state after `event`.
@@ -21,16 +22,24 @@ public nonisolated enum IOSScanState: Sendable, Equatable {
         case (.delivered, _), (.failed, _): self
         case (_, .payload): .delivered
         case let (_, .failure(failure)): .failed(failure)
-        case (.preparing, .running): .scanning
-        case (.scanning, .running): self
+        case (_, .interrupted): .interrupted
+        // Only the end of the interruption ends it: a start that was reported late does not.
+        case (.interrupted, .running): self
+        case (_, .running), (_, .resumed): .scanning
         }
     }
 
     /// Whether to wait over the camera area.
     public var isPreparing: Bool { self == .preparing }
 
-    /// Title and explanation for a failure; nil while waiting or scanning.
+    /// The camera view stays in place: a failure ends it, an interruption only covers it, since scanning then goes on by itself.
+    public var keepsCamera: Bool {
+        if case .failed = self { false } else { true }
+    }
+
+    /// Title and explanation for a failure or an interruption; nil while waiting or scanning.
     public var explanation: (title: String, body: String)? {
+        if self == .interrupted { return (PlatformStrings.scanInterruptedTitle, PlatformStrings.scanInterruptedBody) }
         guard case let .failed(failure) = self else { return nil }
         switch failure {
         case .cameraDenied: return (PlatformStrings.scanDeniedTitle, PlatformStrings.scanDeniedBody)

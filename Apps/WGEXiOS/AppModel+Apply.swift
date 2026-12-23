@@ -76,8 +76,8 @@ internal extension AppModel {
     func endApply(message: String?) {
         apply.deadline?.cancel()
         apply = ApplyProgress(token: apply.token &+ 1)
+        report(message, about: applyingProfileID)
         applyingProfileID = nil
-        operationMessage = message
     }
 
     /// Stops waiting for the edit in flight while its save is unresolved. Only the progress ends: `isBusy` is the one

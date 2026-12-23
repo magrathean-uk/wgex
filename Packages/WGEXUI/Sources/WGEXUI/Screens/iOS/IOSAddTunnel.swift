@@ -142,7 +142,8 @@
                     Text(PlatformStrings.addATunnelMessageIOS).textCase(nil)
                 }
                 .accessibilityIdentifier("wgex.importSources")
-                if let message = model.operationMessage {
+                // What went wrong with a saved tunnel is not about the one being added.
+                if let message = model.operationMessage(for: nil) {
                     Section { Text(message) }
                 }
             }
@@ -161,7 +162,7 @@
                 try model.importReviewed(profile, secrets: secrets, connect: true)
             }, labels: ImportReviewLabels(
                 title: MacStrings.reviewTunnelTitle, add: MacStrings.add, addAndActivate: MacStrings.addAndActivate,
-            ), operationMessage: model.operationMessage, offersActivation: !addOnly)
+            ), operationMessage: model.operationMessage(for: nil), offersActivation: !addOnly)
                 .id(ObjectIdentifier(review))
                 .formStyle(.iosCards)
                 .navigationBarTitleDisplayMode(.inline)
@@ -200,7 +201,7 @@
                             .accessibilityIdentifier("wgex.importOutcome.turnOff")
                     }
                 }
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: outcome.profileID) {
                     Section { Text(message) }
                 }
             }
@@ -263,7 +264,7 @@
                         }
                     }
                 }
-                if let message = model.operationMessage {
+                if let message = model.operationMessage(for: nil) {
                     Section { Text(message) }
                 }
             }
@@ -448,7 +449,7 @@
         }
     }
 
-    /// The camera for a WireGuard QR code. Waiting, denied permission, no camera and an unreadable code each say what
+    /// The camera for a WireGuard QR code. Waiting, denied permission, no camera, a withheld camera and an unreadable code each say what
     /// happened and offer the way back to the other sources; a payload opens exactly one review.
     private struct IOSScanPage<Model: IOSAppState>: View {
         let model: Model
@@ -459,10 +460,13 @@
 
         var body: some View {
             ZStack {
+                if state.keepsCamera {
+                    camera
+                }
                 if let explanation = state.explanation {
                     failure(explanation)
-                } else {
-                    camera
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(IOSDesign.pageBackground)
                 }
             }
             .accessibilityIdentifier("wgex.qrScanner")
@@ -473,6 +477,8 @@
         private var camera: some View {
             IOSQRScannerView(onRunning: {
                 state = state.applying(.running)
+            }, onInterruption: { interrupted in
+                state = state.applying(interrupted ? .interrupted : .resumed)
             }, onPayload: { payload in
                 guard state != .delivered else { return }
                 state = state.applying(.payload)
@@ -485,7 +491,7 @@
             // The preview fills the area under the navigation bar and follows the window; the bar stays on top.
             .ignoresSafeArea(edges: .bottom)
             .overlay {
-                if !state.isPreparing {
+                if state == .scanning {
                     RoundedRectangle(cornerRadius: IOSDesign.Radius.card)
                         .strokeBorder(.white.opacity(0.9), lineWidth: 3)
                         .aspectRatio(1, contentMode: .fit)
@@ -495,7 +501,7 @@
                 }
             }
             .overlay(alignment: .bottom) {
-                if !state.isPreparing {
+                if state == .scanning {
                     Text(PlatformStrings.scanGuide)
                         .font(IOSDesign.footer)
                         .padding(IOSDesign.Space.medium)

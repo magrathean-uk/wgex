@@ -26,7 +26,7 @@ private struct IOSImportTests {
         defer { finish(model) }
         let fixture = try IOSImportFixtures.fixture()
         model.prepareScannedCode(fixture.text)
-        #expect(model.review?.name == "Imported profile")
+        #expect(model.review?.name == "Imported tunnel")
         #expect(model.profiles.isEmpty)
         await model.confirmImport()
         let profile = try #require(model.profiles.first)

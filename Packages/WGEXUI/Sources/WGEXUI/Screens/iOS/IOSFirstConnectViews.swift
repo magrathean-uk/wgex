@@ -236,7 +236,7 @@
                         ScrollView {
                             VStack(alignment: .leading, spacing: IOSDesign.Space.detail) {
                                 Text(PlatformStrings.firstTunnelKillSwitchTitle)
-                                    .font(.system(size: IOSDesign.TypeSize.welcome, weight: .bold))
+                                    .font(IOSDesign.sheetTitle)
                                     .accessibilityAddTraits(.isHeader)
                                 Text(PlatformStrings.firstTunnelKillSwitchBody).font(IOSDesign.body)
                                     .foregroundStyle(IOSDesign.textSecondary)
@@ -290,23 +290,32 @@
                let name = model.profiles.first(where: { $0.id == notice.profileID })?.name
             {
                 Section {
-                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                        Label(PlatformStrings.takeoverTitle, systemImage: "exclamationmark.triangle")
-                            .font(IOSDesign.body.weight(.semibold))
-                        Text(PlatformStrings.takeoverDetail(notice.cause, tunnelName: name))
-                            .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                    if profileID == nil {
+                        // The page's form draws its own cards; the list's rows take theirs here.
+                        IOSListCardRows { rows(notice, name: name) }
+                    } else {
+                        rows(notice, name: name)
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("wgex.takeover.notice")
-                    Button(PlatformStrings.takeoverAction) {
-                        Task {
-                            await model.setTunnel(notice.profileID, on: true)
-                            await model.checkTakeover()
-                        }
-                    }
-                    .accessibilityIdentifier("wgex.takeover.reenable")
                 }
             }
+        }
+
+        @ViewBuilder private func rows(_ notice: IOSVPNTakeover.Notice, name: String) -> some View {
+            VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                Label(PlatformStrings.takeoverTitle, systemImage: "exclamationmark.triangle")
+                    .font(IOSDesign.body.weight(.semibold))
+                Text(PlatformStrings.takeoverDetail(notice.cause, tunnelName: name))
+                    .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("wgex.takeover.notice")
+            Button(PlatformStrings.takeoverAction) {
+                Task {
+                    await model.setTunnel(notice.profileID, on: true)
+                    await model.checkTakeover()
+                }
+            }
+            .accessibilityIdentifier("wgex.takeover.reenable")
         }
     }
 

@@ -35,14 +35,14 @@ internal final class FlowApp {
         XCTAssertTrue(app.buttons["wgex.addProfile"].waitForExistence(timeout: 20))
     }
 
-    /// A launch whose fake scenario stores one tunnel, "Imported profile", and finishes onboarding; it skips the onboarding walk
+    /// A launch whose fake scenario stores one tunnel, "Imported tunnel", and finishes onboarding; it skips the onboarding walk
     /// and the first import for tests about something else. The first tunnel's kill-switch offer is answered Off.
     internal func launchSeeded() {
         app.launchArguments += ["-WGEXFakeScenario", "unprotected"]
         app.launch()
         answerKillSwitchOffer(on: false)
         showList()
-        XCTAssertTrue(row(named: "Imported profile").waitForExistence(timeout: 45))
+        XCTAssertTrue(row(named: "Imported tunnel").waitForExistence(timeout: 45))
     }
 
     /// Stops the app and starts it again on the same container; onboarding is done, so the list comes first.

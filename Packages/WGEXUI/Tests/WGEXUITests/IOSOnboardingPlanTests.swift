@@ -101,6 +101,19 @@ private struct IOSOnboardingPlanTests {
         #expect(IOSScanState.failed(.unreadable).offersRetry && !IOSScanState.failed(.cameraDenied).offersRetry)
     }
 
+    @Test func `A withheld camera pauses the scan and the scan goes on by itself`() {
+        let paused = IOSScanState.scanning.applying(.interrupted)
+        #expect(paused == .interrupted && paused.explanation?.title == PlatformStrings.scanInterruptedTitle)
+        // The camera view stays, or nothing would notice that the camera is back.
+        #expect(paused.keepsCamera && !IOSScanState.failed(.unreadable).keepsCamera)
+        #expect(!paused.offersRetry && !paused.offersSettings)
+        // A start reported late does not end the interruption; its end does.
+        #expect(paused.applying(.running) == .interrupted)
+        #expect(paused.applying(.resumed) == .scanning)
+        #expect(IOSScanState.preparing.applying(.interrupted) == .interrupted)
+        #expect(IOSScanState.delivered.applying(.interrupted) == .delivered)
+    }
+
     @Test func `One scan opens one review`() {
         var state = IOSScanState.preparing
         state = state.applying(.running)

@@ -48,13 +48,17 @@ private struct IOSEditDeleteImportTests {
     func `a draft the save would refuse is not valid, so Save stays disabled for it`() {
         var draft = IOSProtectionDraft(profile: profile("A"))
         #expect(draft.isValid)
-        // Split DNS with an empty field, and with a domain that is not one.
+        #expect(draft.splitProblem == nil)
+        // Split DNS with an empty field, and with a domain that is not one: the page says which.
         draft.dnsPolicy = .split([])
         #expect(!draft.isValid)
-        draft.splitText = "not a domain"
+        #expect(draft.splitProblem == PlatformStrings.splitDomainsNeeded)
+        draft.splitText = "corp.example, not a domain"
         #expect(!draft.isValid)
+        #expect(draft.splitProblem == PlatformStrings.splitDomainInvalid("not a domain"))
         draft.splitText = "corp.example"
         #expect(draft.isValid)
+        #expect(draft.splitProblem == nil)
     }
 
     @Test
@@ -83,6 +87,24 @@ private struct IOSEditDeleteImportTests {
         #expect(request.title.contains("Home"))
         #expect(request.message.contains("Office") && request.message.contains("Home"))
         #expect(request.confirmTitle.contains("Home"))
+        #expect(request.message.hasSuffix("“Home” saved and started."))
+        // A tunnel that is in the list already is not saved again.
+        let listed = IOSSwitchRequest(runningName: "Office", incomingName: "Home", savesIncoming: false)
+        #expect(listed.message.hasSuffix("“Office” will be turned off and “Home” started."))
+    }
+
+    @Test
+    func `a message about one tunnel shows on its own page and is named in the list`() {
+        let home = UUID(), office = UUID()
+        let message = "The tunnel could not start. Try again."
+        #expect(IOSOperationMessage.shown(message, about: home, on: home) == message)
+        #expect(IOSOperationMessage.shown(message, about: home, on: office) == nil)
+        #expect(IOSOperationMessage.shown(message, about: home, on: nil) == nil)
+        #expect(IOSOperationMessage.shown(message, about: nil, on: office) == message)
+        #expect(IOSOperationMessage.listed(message, name: "Home") == "“Home”: \(message)")
+        #expect(IOSOperationMessage.listed(message, name: nil) == message)
+        #expect(IOSOperationMessage.listed(nil, name: "Home") == nil)
+        #expect(IOSOperationMessage.listed(IOSEditFeedback.restartFailed("Home"), name: "Home") == IOSEditFeedback.restartFailed("Home"))
     }
 
     @Test
@@ -230,10 +252,9 @@ private struct IOSEditDeleteImportTests {
 private struct IOSProtectionDecisionTests {
     @Test
     func `only a dirty protection page asks before it is left`() {
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: true) == .askToDiscard)
-        #expect(IOSProtectionDecisions.navigation(dirty: false, onProtection: true, leavesProtection: true) == .select)
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: true, leavesProtection: false) == .select)
-        #expect(IOSProtectionDecisions.navigation(dirty: true, onProtection: false, leavesProtection: true) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, leavesPage: true) == .askToDiscard)
+        #expect(IOSProtectionDecisions.navigation(dirty: false, leavesPage: true) == .select)
+        #expect(IOSProtectionDecisions.navigation(dirty: true, leavesPage: false) == .select)
     }
 
     @Test

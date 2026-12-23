@@ -66,6 +66,10 @@
             let home = model.profiles[0].id, office = model.profiles[1].id
             await model.setTunnel(home, on: true)
             try await TunnelListSupport.until { model.isTunnelOn(home) }
+            // The screens ask first, naming both; the tunnel that is on asks nothing.
+            #expect(model.switchQuestion(for: home) == nil)
+            #expect(model.switchQuestion(for: office)?.runningName == "Home")
+            #expect(model.switchQuestion(for: office)?.incomingName == "Office")
             await model.setTunnel(office, on: true)
             try await TunnelListSupport.until { model.isTunnelOn(office) && model.status.protection == .protected }
             #expect(!model.isTunnelOn(home))
@@ -98,6 +102,30 @@
             try await TunnelListSupport.until { !model.isTunnelOn(office) }
             #expect(model.activeProfileID == nil)
             #expect(!model.userInitiated)
+            await rig.finish()
+        }
+
+        @Test
+        func `a failed start is shown for its own tunnel and named in the list`() async throws {
+            let rig = try await rig(["Home", "Office"])
+            let model = rig.model
+            let home = model.profiles[0].id, office = model.profiles[1].id
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) && model.status.protection == .protected }
+            // Settings > VPN brings Office up instead; the failure that follows names no tunnel.
+            var starting = TunnelStatus.idle
+            starting.phase = .preparing(Generation(rawValue: 7))
+            starting.activeProfileID = office
+            rig.fake.publish(starting)
+            try await TunnelListSupport.until { model.isTunnelOn(office) }
+            var failed = TunnelStatus.idle
+            failed.phase = .failed(.timedOut, blockedByPolicy: false, needsSecrets: false)
+            rig.fake.publish(failed)
+            try await TunnelListSupport.until { model.operationMessage != nil }
+            let message = IOSFailureCopy.startFailure(.timedOut)
+            #expect(model.operationMessage(for: office) == message)
+            #expect(model.operationMessage(for: home) == nil && model.operationMessage(for: nil) == nil)
+            #expect(model.listedOperationMessage == "“Office”: \(message)")
             await rig.finish()
         }
 

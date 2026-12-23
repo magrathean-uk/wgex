@@ -25,7 +25,7 @@ internal nonisolated enum IOSImportMessage {
 internal extension AppModel {
     // MARK: Sources
 
-    /// Paste: the text becomes a review named "Imported profile".
+    /// Paste: the text becomes a review named "Imported tunnel".
     func prepareImport(_ text: String) {
         var bytes = Array(text.utf8)
         beginImport()
@@ -177,7 +177,7 @@ internal extension AppModel {
                 reviewPublished()
             } catch { operationMessage = "The example could not be generated." }
         #else
-            operationMessage = "The example profile is only available in test builds."
+            operationMessage = "The example tunnel is only available in test builds."
         #endif
     }
 
@@ -251,7 +251,7 @@ internal extension AppModel {
 
     // MARK: Helpers
 
-    static let defaultImportName = "Imported profile"
+    static let defaultImportName = "Imported tunnel"
 
     /// A file or entry name becomes the profile name, limited to what the parser accepts.
     static func reviewName(_ raw: String) -> String {

@@ -73,6 +73,13 @@ public nonisolated extension PlatformStrings {
     static let forceAllTrafficNote = "Sends traffic that iOS normally lets bypass a VPN through the tunnel."
     /// Protection: the DNS policy picker.
     static let dnsPolicy = "DNS"
+    /// Protection: Split DNS without a domain cannot be saved.
+    static let splitDomainsNeeded = "Enter at least one domain, for example corp.example. Separate several with commas."
+    /// Protection: an entry of the Split DNS domains that is not a domain.
+    static func splitDomainInvalid(_ entry: String) -> String {
+        "“\(entry)” is not a valid domain."
+    }
+
     /// Protection: limit that applies on iPhone and iPad.
     static let limitRouteExclusions = "Routes the tunnel does not cover leave outside the tunnel."
     /// Log footer on iPhone and iPad, which have no diagnostics export.
@@ -111,7 +118,7 @@ public nonisolated extension PlatformStrings {
         excludedServicesCanSendTraffic, thisIPhonesPublicKey, thisIPadsPublicKey, settingsGroup, addATunnelMessageIOS, scanQRCode,
         pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice, exportZipArchive, exportZipArchiveNote,
         archiveCouldNotBeExported, closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
-        vpnExtensionUnavailable,
+        vpnExtensionUnavailable, splitDomainsNeeded,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
         forceAllOnAfterRestart, forceAllOffAfterRestart, killSwitchTurningOn, killSwitchNextConnect,
         localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,

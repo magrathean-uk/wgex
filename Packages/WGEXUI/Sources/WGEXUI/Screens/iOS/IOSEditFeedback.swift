@@ -54,3 +54,18 @@ public enum IOSEditFeedback {
         "“\(name)” could not be restarted. Check the tunnel status."
     }
 }
+
+/// Where the app's one message shows. A message about one tunnel belongs to that tunnel's page and sheets; the list, which
+/// shows every message, names the tunnel.
+public nonisolated enum IOSOperationMessage {
+    /// The message for the page of tunnel `page` (nil: a place about no one tunnel, such as the Add a Tunnel sheet).
+    public static func shown(_ message: String?, about owner: UUID?, on page: UUID?) -> String? {
+        owner == nil || owner == page ? message : nil
+    }
+
+    /// The message for the list: led by the tunnel's name unless it says it already.
+    public static func listed(_ message: String?, name: String?) -> String? {
+        guard let message, let name, !message.contains("“\(name)”") else { return message }
+        return "“\(name)”: \(message)"
+    }
+}

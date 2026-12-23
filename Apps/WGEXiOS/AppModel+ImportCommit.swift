@@ -85,7 +85,7 @@ internal extension AppModel {
         }
     }
 
-    static let importSaveFailed = "The profile could not be saved. Try again."
+    static let importSaveFailed = "The tunnel could not be saved. Try again."
 
     /// Follows live status for the tunnel an Add and Activate asked to start.
     func observeImportOutcome(_ update: TunnelStatus) {

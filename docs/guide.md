@@ -112,6 +112,8 @@ You can remove the configuration later under VPN in the iOS Settings app.
 
 The first screen lists **Tunnels**, then **Settings** with **General**, **Protection**, **Log** and **About**, then **Add Tunnel…**. On an iPad the list stays beside the page.
 
+The switch at the end of a tunnel's row turns it on or off; the rest of the row opens its page. If another tunnel is on, WGEX asks before it switches, because only one can be active. A problem with one tunnel shows on that tunnel's page, and the list names the tunnel.
+
 On a tunnel's page, the switch at the top turns the tunnel on or off. Its label is the current status. The groups below match the Mac: **Traffic**, **Addresses**, **Server**, **Protection** and **Advanced**. **Edit** is at the top right. **Export** and **Delete Tunnel…** are at the bottom.
 
 A saved tunnel that this version of WGEX cannot read, for example because a newer version saved it, is listed under the others with a note. WGEX cannot start or export it, and keeps it until you choose **Delete Tunnel…** there. The other tunnels work as usual, and you can add new ones.
@@ -140,7 +142,7 @@ WGEX reads a configuration saved as UTF-8, or as UTF-16 with a byte-order mark, 
 
 Choose **Add Tunnel…**. The **Add a Tunnel** screen offers:
 
-- **Scan QR Code…**. Fit the QR code inside the frame. If the camera is off, WGEX says **Camera access is off**. Choose **Open Settings**, or add the tunnel another way.
+- **Scan QR Code…**. Fit the QR code inside the frame. If the camera is off, WGEX says **Camera access is off**. Choose **Open Settings**, or add the tunnel another way. If another app is using the camera, or WGEX is beside another app on an iPad that gives the camera to one app at a time, WGEX says **The camera is paused** and goes on scanning when the camera is free.
 - **Import from File…** for a `.conf` or ZIP file.
 - **Paste Configuration…**, then **Review Configuration**.
 - **Create Empty Tunnel**.

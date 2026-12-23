@@ -60,6 +60,7 @@
                 }
             }
             .navigationTitle(MacStrings.rawLog)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker(MacStrings.eventsFormat, selection: $showsRaw) {

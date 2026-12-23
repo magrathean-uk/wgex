@@ -21,6 +21,8 @@
         var migration: IOSMigrationProgress? { get set }
         var backendMessage: String { get }
         var operationMessage: String? { get }
+        /// The tunnel `operationMessage` is about; nil when it is about no one tunnel.
+        var operationMessageProfileID: UUID? { get }
         var isBusy: Bool { get }
         var userInitiated: Bool { get }
         /// Where the status report stands: waiting for the first one, current, or interrupted (#31).
@@ -151,6 +153,27 @@
         var migration: IOSMigrationProgress? {
             get { nil }
             set {}
+        }
+
+        var operationMessageProfileID: UUID? { nil }
+
+        /// What a place about tunnel `id` shows of `operationMessage`: nothing when the message is about another tunnel. With nil,
+        /// only a message about no one tunnel.
+        func operationMessage(for id: UUID?) -> String? {
+            IOSOperationMessage.shown(operationMessage, about: operationMessageProfileID, on: id)
+        }
+
+        /// `operationMessage` where several tunnels are listed, naming the one it is about.
+        var listedOperationMessage: String? {
+            IOSOperationMessage.listed(operationMessage, name: profiles.first { $0.id == operationMessageProfileID }?.name)
+        }
+
+        /// What to ask before tunnel `id` is turned on: nil when no other tunnel is on.
+        func switchQuestion(for id: UUID) -> IOSSwitchRequest? {
+            guard let running = activeProfileID, running != id, isTunnelOn(running),
+                  let current = profiles.first(where: { $0.id == running }), let next = profiles.first(where: { $0.id == id })
+            else { return nil }
+            return IOSSwitchRequest(runningName: current.name, incomingName: next.name, savesIncoming: false)
         }
 
         var restorationPending: Bool { false }

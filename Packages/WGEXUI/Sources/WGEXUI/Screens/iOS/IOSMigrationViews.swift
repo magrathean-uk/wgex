@@ -96,7 +96,7 @@
                 ForEach(tunnels.filter { model.hasFirstConnectNotice(for: $0.id) }) { tunnel in
                     IOSCardRows { IOSFirstConnectRows(model: model, profileID: tunnel.id) }
                 }
-                if let message = model.operationMessage {
+                if let message = model.listedOperationMessage {
                     Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                 }
             }

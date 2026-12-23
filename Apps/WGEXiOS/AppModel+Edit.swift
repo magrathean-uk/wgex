@@ -24,8 +24,8 @@ internal extension AppModel {
                 publicKeysInUse: Set(profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
             )
         } catch SecretStoreError.notFound where usesFakeBackend {
-            operationMessage = "Profile keys are unavailable. Import the profile again."
-        } catch { operationMessage = "Profile keys are unavailable." }
+            report("The keys of this tunnel are unavailable. Import the tunnel again.", about: profile.id)
+        } catch { report("The keys of this tunnel are unavailable.", about: profile.id) }
     }
 
     func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
@@ -91,17 +91,17 @@ internal extension AppModel {
             let onDemandMessage = needsActivation ? await settleOnDemandEdit(stored.id) : nil
             if let token {
                 if abandonedEdits.contains(token) {
-                    operationMessage = IOSEditFeedback.savedAfterWaiting(stored.name)
+                    report(IOSEditFeedback.savedAfterWaiting(stored.name), about: stored.id)
                 } else {
                     finishApply(token, message: nil)
                 }
             }
             if let onDemandMessage {
-                operationMessage = onDemandMessage
+                report(onDemandMessage, about: stored.id)
             }
             return .saved
         } catch {
-            return failedEdit(error, token: token, listedName: listedName)
+            return failedEdit(error, of: profile.id, token: token, listedName: listedName)
         }
     }
 
@@ -142,7 +142,7 @@ internal extension AppModel {
     }
 
     /// The outcome of an edit that threw, reported on the apply it was waiting on or on the page.
-    private func failedEdit(_ error: any Error, token: Int?, listedName: String) -> EditOutcome {
+    private func failedEdit(_ error: any Error, of id: UUID, token: Int?, listedName: String) -> EditOutcome {
         // The journalled repository rolls back on every error it throws, cancellation included, so none of them leaves an
         // edit saved: the outcome is "not saved", named by the list.
         let rolledBack = profileRepository != nil
@@ -153,10 +153,10 @@ internal extension AppModel {
             finishApply(token, message: message)
             if abandoned, case .notSaved = outcome {
                 // The wait already reported "not confirmed"; the late result now says what became of the edit.
-                operationMessage = message
+                report(message, about: id)
             }
         } else {
-            operationMessage = message
+            report(message, about: id)
         }
         return outcome
     }
@@ -185,11 +185,11 @@ internal extension AppModel {
     /// which `restartTunnel` does on request; the page says so for as long as that is true.
     func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
         guard !isBusy else {
-            operationMessage = IOSEditFeedback.busy
+            report(IOSEditFeedback.busy, about: id)
             return false
         }
         guard profilesUnavailable == nil, let listed = profiles.first(where: { $0.id == id }) else {
-            operationMessage = "Protection settings could not be saved."
+            report("Protection settings could not be saved.", about: id)
             return false
         }
         isBusy = true
@@ -223,14 +223,14 @@ internal extension AppModel {
             }
             rulesChanged = Self.changesArming(from: previous, to: stored)
         } catch {
-            operationMessage = "Protection settings for “\(listed.name)” could not be saved."
+            report("Protection settings for “\(listed.name)” could not be saved.", about: id)
             return false
         }
         // Always-on lockdown compiles into the on-demand rules: a change to them arms or disarms the manager.
         if rulesChanged, let onDemandMessage = await settleOnDemandEdit(id) {
             message = onDemandMessage
         }
-        operationMessage = message
+        report(message, about: id)
         return true
     }
 

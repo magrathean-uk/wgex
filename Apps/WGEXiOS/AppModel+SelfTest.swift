@@ -63,7 +63,7 @@ internal extension AppModel {
             if let backend, activeProfileID == id, isTunnelOn(id) {
                 manualStopRequested = true
                 do {
-                    if let message = try await stopTunnel(id, using: backend) { operationMessage = message }
+                    if let message = try await stopTunnel(id, using: backend) { report(message, about: id) }
                 } catch { disconnected = false }
             }
             watch.selfTestFailure = IOSSelfTestFailureNotice(profileID: id, failure: cause, disconnected: disconnected)

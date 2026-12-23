@@ -145,7 +145,7 @@
             await second.loadStoredState()
             #expect(second.keyIsMissing(saved.id) && second.profiles.map(\.id) == [saved.id])
             await second.setTunnel(saved.id, on: true)
-            #expect(second.operationMessage == PlatformStrings.keyMissing)
+            #expect(second.operationMessage == PlatformStrings.keyMissing && second.operationMessageProfileID == saved.id)
             #expect(fake.calls.isEmpty)
         }
     }

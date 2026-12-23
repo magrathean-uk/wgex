@@ -38,7 +38,7 @@ public nonisolated extension PlatformStrings {
     static let migrationFinishLater = "Finish Later"
     static let migrationStop = "Stop Migration"
     static let migrationStopTitle = "Stop migration?"
-    static let migrationStopMessage = "Tunnels you already added stay in WGEX. Nothing is changed in the WireGuard app. You can add tunnels any time with the + button."
+    static let migrationStopMessage = "Tunnels you already added stay in WGEX. Nothing is changed in the WireGuard app. You can add tunnels any time with Add Tunnel… on the first screen."
     static let migrationFinish = "Finish setup"
     static let migrationFinishSettingUp = "Finish setting up"
     static let migrationUnfinishedTitle = "Setup is not finished"

@@ -123,13 +123,15 @@ public struct IOSImportOutcome: Equatable, Sendable {
     }
 }
 
-/// Add and Activate while another tunnel is running: named before anything is saved.
+/// Turning a tunnel on, or Add and Activate, while another one is running: both are named before anything is stopped or saved.
 public struct IOSSwitchRequest: Equatable, Sendable {
     public let runningName: String
     public let incomingName: String
+    /// False for a tunnel that is in the list already: it is only started.
+    public let savesIncoming: Bool
 
-    public init(runningName: String, incomingName: String) {
-        self.runningName = runningName; self.incomingName = incomingName
+    public init(runningName: String, incomingName: String, savesIncoming: Bool = true) {
+        self.runningName = runningName; self.incomingName = incomingName; self.savesIncoming = savesIncoming
     }
 
     public var title: String {
@@ -137,7 +139,7 @@ public struct IOSSwitchRequest: Equatable, Sendable {
     }
 
     public var message: String {
-        "“\(runningName)” is connected. Only one tunnel can be active, so “\(runningName)” will be turned off and “\(incomingName)” saved and started."
+        "“\(runningName)” is connected. Only one tunnel can be active, so “\(runningName)” will be turned off and “\(incomingName)” \(savesIncoming ? "saved and started" : "started")."
     }
 
     public var confirmTitle: String {

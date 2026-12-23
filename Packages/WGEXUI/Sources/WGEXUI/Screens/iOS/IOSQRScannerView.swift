@@ -11,18 +11,21 @@
         private let onPayload: @MainActor (String) -> Void
         private let onFailure: @MainActor (IOSScanFailure) -> Void
         private let onRunning: @MainActor () -> Void
+        private let onInterruption: @MainActor (Bool) -> Void
 
         /// `onRunning` fires once, when the camera is delivering frames; until then the owner shows a preparing state.
+        /// `onInterruption` says that the system withholds the camera (true) and that it is back (false).
         public init(
             onRunning: @escaping @MainActor () -> Void = {},
+            onInterruption: @escaping @MainActor (Bool) -> Void = { _ in },
             onPayload: @escaping @MainActor (String) -> Void,
             onFailure: @escaping @MainActor (IOSScanFailure) -> Void,
         ) {
-            self.onRunning = onRunning; self.onPayload = onPayload; self.onFailure = onFailure
+            self.onRunning = onRunning; self.onInterruption = onInterruption; self.onPayload = onPayload; self.onFailure = onFailure
         }
 
         public func makeUIViewController(context _: Context) -> IOSQRScannerController {
-            IOSQRScannerController(onRunning: onRunning, onPayload: onPayload, onFailure: onFailure)
+            IOSQRScannerController(onRunning: onRunning, onInterruption: onInterruption, onPayload: onPayload, onFailure: onFailure)
         }
 
         public func updateUIViewController(_: IOSQRScannerController, context _: Context) {}
@@ -33,6 +36,7 @@
         private let onPayload: @MainActor (String) -> Void
         private let onFailure: @MainActor (IOSScanFailure) -> Void
         private let onRunning: @MainActor () -> Void
+        private let onInterruption: @MainActor (Bool) -> Void
         private let session = AVCaptureSession()
         private let queue = DispatchQueue(label: "wgex.qr-scanner")
         private var preview: AVCaptureVideoPreviewLayer?
@@ -41,10 +45,11 @@
 
         internal init(
             onRunning: @escaping @MainActor () -> Void,
+            onInterruption: @escaping @MainActor (Bool) -> Void,
             onPayload: @escaping @MainActor (String) -> Void,
             onFailure: @escaping @MainActor (IOSScanFailure) -> Void,
         ) {
-            self.onRunning = onRunning; self.onPayload = onPayload; self.onFailure = onFailure
+            self.onRunning = onRunning; self.onInterruption = onInterruption; self.onPayload = onPayload; self.onFailure = onFailure
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -80,6 +85,7 @@
 
         override public func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            NotificationCenter.default.removeObserver(self)
             stop()
         }
 
@@ -102,14 +108,57 @@
             preview = layer
             rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
             view.setNeedsLayout()
+            // Without it the camera stops as soon as WGEX is beside another app on an iPad.
+            if session.isMultitaskingCameraAccessSupported {
+                session.isMultitaskingCameraAccessEnabled = true
+            }
+            let center = NotificationCenter.default
+            center.addObserver(
+                self, selector: #selector(sessionWasInterrupted), name: AVCaptureSession.wasInterruptedNotification, object: session,
+            )
+            center.addObserver(
+                self, selector: #selector(sessionInterruptionEnded), name: AVCaptureSession.interruptionEndedNotification, object: session,
+            )
+            start(resuming: false)
+        }
+
+        /// Starts the camera and reports what came of it. A start that the system withholds is an interruption, not a failure.
+        private func start(resuming: Bool) {
             let session = session
             queue.async { [weak self] in
-                session.startRunning()
+                if !session.isRunning {
+                    session.startRunning()
+                }
                 let running = session.isRunning
+                let interrupted = session.isInterrupted
                 Task { @MainActor in
                     guard let self, !self.finished else { return }
-                    running ? self.onRunning() : self.finish(.cameraUnavailable)
+                    if interrupted {
+                        self.onInterruption(true)
+                    } else if !running {
+                        self.finish(.cameraUnavailable)
+                    } else if resuming {
+                        self.onInterruption(false)
+                    } else {
+                        self.onRunning()
+                    }
                 }
+            }
+        }
+
+        // The session posts from any thread, so the notifications are taken off the main actor and handled on it.
+
+        @objc private nonisolated func sessionWasInterrupted() {
+            Task { @MainActor in
+                guard !finished else { return }
+                onInterruption(true)
+            }
+        }
+
+        @objc private nonisolated func sessionInterruptionEnded() {
+            Task { @MainActor in
+                guard !finished else { return }
+                start(resuming: true)
             }
         }
 

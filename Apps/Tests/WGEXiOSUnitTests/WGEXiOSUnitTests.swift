@@ -68,7 +68,7 @@ private struct WGEXiOSUnitTests {
         await model.deleteProfiles(at: IndexSet(integer: 0))
         #expect(model.profiles.isEmpty)
         #expect(try await model.store.list().isEmpty)
-        #expect(profile.name == "Imported profile")
+        #expect(profile.name == "Imported tunnel")
     }
 
     @Test

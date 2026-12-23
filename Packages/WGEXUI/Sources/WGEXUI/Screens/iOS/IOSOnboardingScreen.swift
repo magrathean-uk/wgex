@@ -44,7 +44,7 @@
                         if step.showsMark {
                             mark
                         }
-                        Text(title).font(.system(size: IOSDesign.TypeSize.welcome, weight: .bold))
+                        Text(title).font(IOSDesign.sheetTitle)
                             .foregroundStyle(IOSDesign.text)
                             .accessibilityAddTraits(.isHeader)
                         Text(message).font(IOSDesign.body).foregroundStyle(IOSDesign.textSecondary)
@@ -62,6 +62,7 @@
                 .background(IOSDesign.pageBackground)
                 .tint(IOSDesign.accent)
                 .navigationTitle("Welcome to WGEX")
+                .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $importing, onDismiss: {
                     if model.editor == nil {
                         // A swipe can leave reviews waiting; what they held was not added.
