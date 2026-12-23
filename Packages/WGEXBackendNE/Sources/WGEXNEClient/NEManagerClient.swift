@@ -294,7 +294,8 @@ public actor NEManagerClient: TunnelBackend {
             }
             // Stopping a profile that is not up never takes the report from the tunnel that is.
             if profileIDs[id] != nil,
-               focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected) {
+               focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected)
+            {
                 focus = id; publish(.disconnecting, for: id)
             }
             try await stopReported(id, last: known?.status)
@@ -458,20 +459,25 @@ private extension NEManagerClient {
                 }
             }
         }
-        if VPNManagerRecord.isLive(event.status) {
+        report(event.status, of: id)
+    }
+
+    /// Moves the report to the manager that holds it now (`receive`).
+    private func report(_ status: VPNStatus, of id: UUID) {
+        if VPNManagerRecord.isLive(status) {
             let continuing = published.map { $0.manager == id && VPNManagerRecord.isLive($0.status) } ?? false
             if !continuing {
                 generation = generation.next()
             }
             focus = id
-            publish(event.status, for: id)
+            publish(status, for: id)
         } else if focus == id {
             let next = statuses.filter { $0.key != id && VPNManagerRecord.isLive($0.value) }.min { $0.key.uuidString < $1.key.uuidString }
-            if event.status != .disconnecting, let next {
+            if status != .disconnecting, let next {
                 generation = generation.next(); focus = next.key
                 publish(next.value, for: next.key)
             } else {
-                publish(event.status, for: id)
+                publish(status, for: id)
             }
         }
     }

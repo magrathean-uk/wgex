@@ -250,12 +250,12 @@ class StoreCheckTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn(f"WGEXTunnel.appex/Info.plist has no boolean {check.EXPORT_KEY}", err)
         write_plist(plists[1], {check.EXPORT_KEY: True})
-        write_plist(app / check.MANIFESTS[2][1], dict(GOOD_MANIFEST, NSPrivacyTracking=True))
+        write_plist(app / check.MANIFESTS[1][1], dict(GOOD_MANIFEST, NSPrivacyTracking=True))
         self.assertIn("NSPrivacyTracking", self.archive(app)[1])
-        (app / check.MANIFESTS[2][1]).unlink()
+        (app / check.MANIFESTS[1][1]).unlink()
         code, err = self.archive(app)
         self.assertEqual(code, 1)
-        self.assertIn("has no PlugIns/WGEXLiveActivity.appex/PrivacyInfo.xcprivacy", err)
+        self.assertIn("has no PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", err)
         self.assertEqual(self.archive(app / "missing")[0], 1)
 
 

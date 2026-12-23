@@ -12,8 +12,8 @@ package enum ConsentStoreKind: CaseIterable, Sendable {
     /// A store of this kind; the one on disk keeps its files below `parent`, which must outlive it.
     package func make(in parent: URL) throws -> any HookConsentStoring {
         switch self {
-        case .memory: return InMemoryHookConsentStore()
-        case .directory: return try DirectoryHookConsentStore(directory: StateDirectory(root: parent.appendingPathComponent("state")))
+        case .memory: InMemoryHookConsentStore()
+        case .directory: try DirectoryHookConsentStore(directory: StateDirectory(root: parent.appendingPathComponent("state")))
         }
     }
 }

@@ -54,8 +54,8 @@ public struct EventsTimeline: View {
             item: String(event.date.timeIntervalSince1970),
         )
         #if os(tvOS)
-            // The remote scrolls only by moving the focus, so rows below the screen edge need one.
-            .focusable()
+        // The remote scrolls only by moving the focus, so rows below the screen edge need one.
+        .focusable()
         #endif
     }
 

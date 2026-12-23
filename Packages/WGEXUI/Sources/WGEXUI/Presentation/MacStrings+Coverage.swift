@@ -38,7 +38,6 @@ public nonisolated extension MacStrings {
         allTraffic, noRoutesInstalled, routesNotManaged, allIPv4Traffic, allIPv6Traffic, ipv6NotRouted,
         excludePrivateNetworks, add, copy, hide,
         revealOnce, revealedOnceOpenTheEditorAgain, allTrafficExceptPrivateNetworks, allIPv4TrafficExceptPrivate, singleRange,
-
     ]
 
     private static let eventsCatalogue: [String] = [

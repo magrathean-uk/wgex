@@ -256,7 +256,9 @@ private struct KillSwitchPolicyTests {
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp") && $0.contains("to 198.51.100.8 port 51820 user 0") })
         #expect(rules.contains { $0.contains("proto icmp from 198.51.100.8 to any icmp-type 3") })
     }
+}
 
+private extension KillSwitchPolicyTests {
     /// S6: the router answers a neighbour solicitation from its link-local address to our global address; that advertisement
     /// has to pass, and only within the underlay's own IPv6 subnets. A subnet shorter than a /64 (a hostile router
     /// advertisement) is not used for any of the passes.

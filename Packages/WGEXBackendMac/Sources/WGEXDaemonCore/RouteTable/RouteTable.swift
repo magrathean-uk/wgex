@@ -384,8 +384,8 @@ public extension RouteTable {
         var held: [RouteSpec] = []
         for route in routes {
             // A lookup that fails makes no claim: the install meets the entry itself and reports it.
-            guard let entry = try? await lookup(route, identity: identity, canary: nil) else { continue }
-            guard !entry.hasOwnershipMark, entry.flags & Self.gatewayFlag == 0 else { continue }
+            guard let entry = try? await lookup(route, identity: identity, canary: nil), !entry.hasOwnershipMark,
+                  entry.flags & Self.gatewayFlag == 0 else { continue }
             let primary = route.destination.contains(":") ? underlay.v6 : underlay.v4, index = UInt32(entry.index)
             let physical = if primary == index { true } else { await isPhysical(index) }
             if physical {

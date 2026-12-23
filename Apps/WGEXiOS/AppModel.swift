@@ -526,8 +526,8 @@ internal extension AppModel {
     private func saveSelectedProfilePreferences() async throws {
         guard let id = selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
         let policy = protection
-        guard let stored = try await storedProfile(id), stored.protection != policy else { return }
-        guard selectedProfileID == id, protection == policy else { return }
+        guard let stored = try await storedProfile(id), stored.protection != policy, selectedProfileID == id,
+              protection == policy else { return }
         // What the person sees must be what is saved: a change that is refused is shown undone.
         let saved = isBusy ? false : await saveProtection(policy, for: id)
         if !saved, selectedProfileID == id, protection == policy {

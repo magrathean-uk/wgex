@@ -279,9 +279,11 @@ public enum ZipArchiveReader {
             bytes.suffix(5).map { (65 ... 90).contains($0) ? $0 + 32 : $0 }.elementsEqual(".conf".utf8)
         }
     }
+}
 
+private extension ZipArchiveReader {
     /// The first `count` bytes of a payload, expanding no more than that. Fewer when the payload is shorter or does not decode.
-    private static func prefix(_ payload: Data, count: Int, method: UInt16) -> [UInt8] {
+    static func prefix(_ payload: Data, count: Int, method: UInt16) -> [UInt8] {
         if method == 0 { return Array(payload.prefix(count)) }
         var bytes = [UInt8](repeating: 0, count: count)
         let written = bytes.withUnsafeMutableBufferPointer { target in
@@ -305,7 +307,7 @@ public enum ZipArchiveReader {
         return Array(bytes.prefix(written))
     }
 
-    private static func decode(_ payload: Data, size: Int, method: UInt16) throws -> [UInt8] {
+    static func decode(_ payload: Data, size: Int, method: UInt16) throws -> [UInt8] {
         if method == 0 {
             guard payload.count == size else { throw Failure.invalid }
             return Array(payload)

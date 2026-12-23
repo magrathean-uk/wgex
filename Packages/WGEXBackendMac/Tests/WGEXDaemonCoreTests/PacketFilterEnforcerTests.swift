@@ -415,7 +415,9 @@ private struct OutsideTrafficTests {
         for policy in [PacketFilterPolicy.connecting(resolvers: [], endpoints: []), .error] {
             try await enforcer.apply(policy)
             let table = await system.loaded.split(separator: "\n").first.map(String.init) ?? ""
-            #expect(table.contains("10.77.0.1/32") && table.contains("192.168.77.0/24"))
+            #expect(table.contains("192.168.77.0/24"))
+            // The tunnel's DNS server stays blocked outside it, unless no route carries it: then it is asked outside.
+            #expect(table.contains("10.77.0.1/32") == (routes == Self.halves), "\(table)")
             #expect(table.contains("128.0.0.0/") == killSwitch, "\(table)")
         }
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))

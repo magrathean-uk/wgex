@@ -53,25 +53,29 @@ package extension TunnelController {
         if !failed {
             failed = try await clearFinishedTeardown(generation)
         }
-        if failed {
-            // M08-T19 R2 rule 2: the failed stop publishes failed with what the enforcer measured (blocked over the held
-            // blocking text, unprotected over a verified empty anchor, otherwise unknown) and arms the periodic retry,
-            // which runs the teardown again (`retryMaintenanceIfDue`), so it heals without a user action. The teardown mark
-            // stays, journalled since the stop began (M08-T19c).
-            snapshot.recoveryFailureReason = .reconciliationFailed
-            scheduleMaintenanceRetry()
-            let protection: ProtectionState = switch await ports.policy.verification() {
-            case .blocked: .blocked
-            case .unprotected: .unprotected
-            default: .unknown
-            }
-            try check(generation)
-            transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: protection)
+        guard !failed else {
+            try await publishFailedStop(generation)
             throw DaemonFailure.controllerOperationFailed
         }
         maintenanceState.retryAttempt = 0
         needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure()
         transition(.idle, protection: failurePolicy == .disconnected ? .unprotected : .blocked)
+    }
+
+    /// M08-T19 R2 rule 2: the failed stop publishes failed with what the enforcer measured (blocked over the held blocking
+    /// text, unprotected over a verified empty anchor, otherwise unknown) and arms the periodic retry, which runs the
+    /// teardown again (`retryMaintenanceIfDue`), so it heals without a user action. The teardown mark stays, journalled since
+    /// the stop began (M08-T19c).
+    private func publishFailedStop(_ generation: Generation) async throws {
+        snapshot.recoveryFailureReason = .reconciliationFailed
+        scheduleMaintenanceRetry()
+        let protection: ProtectionState = switch await ports.policy.verification() {
+        case .blocked: .blocked
+        case .unprotected: .unprotected
+        default: .unknown
+        }
+        try check(generation)
+        transition(.failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false), protection: protection)
     }
 
     /// The finished stop's last steps; returns whether one failed. A lockdown stop kept the NAT record past its blocking

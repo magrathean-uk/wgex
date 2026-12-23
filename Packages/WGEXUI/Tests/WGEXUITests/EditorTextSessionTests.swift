@@ -210,7 +210,9 @@ private struct EditorTextSessionTests {
         #expect(removed)
         #expect(try !model.validatedProfile().interface.installsNoRoutes)
     }
+}
 
+private extension EditorTextSessionTests {
     @Test func `text that does not parse lists the same problems as the Mac, with line numbers`() throws {
         let model = try editor()
         let key = model.privateKeyForField()

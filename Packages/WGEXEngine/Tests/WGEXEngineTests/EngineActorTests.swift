@@ -233,13 +233,14 @@
         @Test
         func `lifecycle callbacks are retained`() async throws {
             let box = CallbackBox()
+            let silent = try PublicKey(rawValue: Data(count: PublicKey.byteCount))
             let context = unsafe Unmanaged.passUnretained(box).toOpaque()
             for json in [
                 #"{"kind":"engine","event":"configRestored"}"#,
                 #"{"kind":"engine","event":"socketsBumped","ok":false}"#,
                 #"{"kind":"engine","event":"deviceClosed","reason":2}"#,
                 #"{"kind":"transport","event":"carrierDisconnected","reason":"fixture"}"#,
-                #"{"kind":"txWithoutRx","peer":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","since":"1970-01-01T00:00:01Z"}"#,
+                #"{"kind":"txWithoutRx","peer":"\#(silent.rawValue.base64EncodedString())","since":"1970-01-01T00:00:01Z"}"#,
             ] {
                 json.withCString { unsafe CallbackBox.eventTrampoline(context, 0, $0, json.utf8.count) }
             }
@@ -248,7 +249,6 @@
             for await event in box.events {
                 events.append(event)
             }
-            let silent = try PublicKey(rawValue: Data(count: PublicKey.byteCount))
             #expect(events == [
                 .engine(.configRestored),
                 .engine(.socketsBumped(ok: false)),

@@ -251,7 +251,9 @@ private struct IOSMigrationTests {
         #expect(due(seen(first, handshake: t0 + 1), attempted: [first], progress: progress) == nil)
         #expect(due(seen(first, handshake: t0 + 1), attempted: [], progress: progress) == first)
     }
+}
 
+private extension IOSMigrationTests {
     @Test func `The connection start follows the tunnel that is on and waits for the system's answer`() {
         var watch = IOSMigrationConnectionStart()
         #expect(watch.start(for: first) == nil)

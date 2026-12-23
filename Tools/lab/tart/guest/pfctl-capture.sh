@@ -25,6 +25,8 @@ release() {
   if [[ -n "$token" ]]; then sudo -n pfctl -X "$token" >"$out/release.txt" 2>&1; fi
 }
 loaded=
+# Called by the exit trap only.
+# shellcheck disable=SC2329
 empty_anchor() {
   [[ -n "$loaded" ]] || return 0
   sudo -n pfctl -o none -a com.apple/wgex -f /dev/null >/dev/null 2>&1 || echo "the WGEX anchor could not be emptied" >&2

@@ -160,7 +160,8 @@ t_green_refuses_a_run_that_would_skip_the_vulnerability_check() {
   fixture_stub "$fx.bin" just ':'
   rm -f "$marker"
   if output="$(WGEX_OFFLINE=1 fixture_run "$fx" mac green 2>&1)"; then
-    fail_now "green must refuse WGEX_OFFLINE"; return 1
+    fail_now "green must refuse WGEX_OFFLINE"
+    return 1
   fi
   assert_has "$output" "vulnerability check" || return 1
   assert_lacks "$(calls)" "just check" || return 1
@@ -171,7 +172,8 @@ t_green_refuses_a_run_that_would_skip_the_vulnerability_check() {
 just vendor-check" || return 1
   rm -f "$marker"
   if STUB_FAIL_MATCH="just vendor-check" fixture_run "$fx" mac green >/dev/null 2>&1; then
-    fail_now "an edited vendored module must not be recorded as green"; return 1
+    fail_now "an edited vendored module must not be recorded as green"
+    return 1
   fi
   [[ ! -e "$marker" ]] || fail_now "marker written after a failed check"
 }

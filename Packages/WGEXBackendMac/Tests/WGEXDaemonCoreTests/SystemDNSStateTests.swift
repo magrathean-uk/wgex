@@ -198,7 +198,9 @@ private struct SystemDNSStateTests {
         #expect(await !Self.passes(system.loaded, on: "en0", to: server))
         #expect(await system.calls.contains(["-k", "0.0.0.0/0", "-k", server]))
     }
+}
 
+private extension SystemDNSStateTests {
     @Test
     func `moving the same resolver to another interface kills its floating states`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())

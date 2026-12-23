@@ -113,7 +113,8 @@ public extension TunnelProfile {
     /// What "Convert" does: every hook line the classifier finds convertible is replaced by the native setting it stood for
     /// (DNS servers, search domains, a route in its server's `AllowedIPs`) and removed from the hooks. Clean-up lines
     /// (`resolvconf -d`, `ip route del` when the tunnel stops) are simply removed, unless a start line with the same tool stays.
-    /// Lines that are not convertible stay, and stay off; `notes` says why a route line stayed. Nothing is executed. `converted` counts the removed lines.
+    /// Lines that are not convertible stay, and stay off; `notes` says why a route line stayed. Nothing is executed. `converted` counts the
+    /// removed lines.
     func convertingHooks() -> (profile: TunnelProfile, converted: Int, notes: [ConfigDiagnostic]) {
         let plan = HookConversionPlan(
             hooks: hooks, allowedIPs: peers.map(\.allowedIPs), installsNoRoutes: interface.installsNoRoutes,

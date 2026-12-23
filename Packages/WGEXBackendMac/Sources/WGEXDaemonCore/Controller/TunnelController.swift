@@ -319,12 +319,14 @@ public actor TunnelController {
         guard !abandonedGenerations.contains(generation), generation == self.generation,
               journal.snapshot().generation == generation else { throw DaemonFailure.journalStaleGeneration }
     }
+}
 
-    package func cancelBackgroundWork() {
+package extension TunnelController {
+    func cancelBackgroundWork() {
         pendingEvents = []
         eventTask?.cancel(); eventTask = nil; rotation.retryTask?.cancel(); rotation.retryTask = nil
-        rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil; captiveTask?
-            .cancel(); captiveTask = nil
+        rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
+        captiveTask?.cancel(); captiveTask = nil
     }
 }
 

@@ -67,7 +67,7 @@ public actor ProfileRegistry {
     /// Loading each available bundle also invokes the secret-store fingerprint observer. Every profile is tried; what could
     /// not be read is reported at the end, because the redactor is then incomplete.
     public func registerInstalledProfiles() async throws {
-        var failure: (any Error)?
+        var failure: any Error?
         for record in try repository.all() {
             observeProfile(record.registration.profile)
             do { _ = try await bundles.loadBundle(profileID: record.registration.profile.id) }
@@ -285,8 +285,7 @@ public actor ProfileRegistry {
         let others = try repository.otherRecords(excluding: id)
         guard !others.contains(where: {
             $0.registration.profile.id != id && ($0.startBeforeLoginOverride == true)
-        }) else { throw DaemonFailure.registryMultipleBootProfiles }
-        guard try !repository.damagedRegistrations().contains(where: { $0.profileID != id && $0.startsBeforeLogin })
+        }), try !repository.damagedRegistrations().contains(where: { $0.profileID != id && $0.startsBeforeLogin })
         else { throw DaemonFailure.registryMultipleBootProfiles }
     }
 

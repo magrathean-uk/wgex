@@ -202,7 +202,9 @@
             #expect(text.contains(MigrationCopy.goBackTitle))
             #expect(text.contains("Manage Tunnels") && text.contains("turn your tunnel on"))
         }
+    }
 
+    private extension MacMigrationGapTests {
         @Test func `before it suggests deleting, WGEX names every WireGuard tunnel it does not have`() async {
             let profile = TunnelProfile(name: "home")
             let shell = shell(with: profile)

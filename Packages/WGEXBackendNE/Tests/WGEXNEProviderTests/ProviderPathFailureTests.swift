@@ -474,7 +474,7 @@ private struct ProviderPathRetryTests {
         let incomplete = "Endpoint lookup incomplete: 1 without an address"
         h.clock.advance(2)
         // The second lookup found nothing new: the working peer keeps its session.
-        await eventually { (try? await h.lines().count { $0 == incomplete }) == 2 }
+        await eventually { await (try? h.lines().count { $0 == incomplete }) == 2 }
         #expect(await h.count(.forceHandshake) == 1)
         await h.expectActive()
         h.clock.advance(4)
@@ -500,7 +500,7 @@ private struct ProviderPathRetryTests {
         let change = Task { try await h.path(8) }
         await eventually { await h.resolver.isParked(3) }
         await h.engine.emit(.engine(.socketsBumped(ok: false)))
-        await eventually { (try? await h.lines().contains("Sockets not rebound: their network was left")) == true }
+        await eventually { await (try? h.lines().contains("Sockets not rebound: their network was left")) == true }
         #expect(await h.system.cancels.isEmpty)
         await h.resolver.release(call: 3)
         try await change.value
@@ -524,7 +524,7 @@ private struct ProviderPathRetryTests {
         await drain()
         await h.system.releaseReasserting()
         try await change.value
-        await eventually { (try? await h.lines().contains("Sockets not rebound: their network was left")) == true }
+        await eventually { await (try? h.lines().contains("Sockets not rebound: their network was left")) == true }
         #expect(await h.system.cancels.isEmpty)
         #expect(await h.count(.bumpSockets(v4: 8, v6: 8)) == 1)
         await h.controller.stopTunnel(reason: 1)
@@ -541,7 +541,7 @@ private struct ProviderPathRetryTests {
         await h.controller.sleep(); try await h.controller.wake()
         #expect(await h.count(.bumpSockets(v4: nil, v6: nil)) == 2)
         await h.engine.emit(.engine(.socketsBumped(ok: false)))
-        await eventually { (try? await h.lines().contains("Sockets not rebound: no network")) == true }
+        await eventually { await (try? h.lines().contains("Sockets not rebound: no network")) == true }
         #expect(await h.system.cancels.isEmpty)
         try await h.path(7)
         #expect(await h.count(bump7) == 2)

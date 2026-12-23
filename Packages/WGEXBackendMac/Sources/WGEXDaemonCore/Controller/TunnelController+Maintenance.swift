@@ -59,11 +59,10 @@ extension TunnelController {
         rotation.awaitingIPv6 = false
         for peer in profile.peers {
             guard let endpoint = peer.endpoint else { continue }
-            let answer: UnderlayAnswer
-            if let literal = try? IPAddressRange(endpoint.host), !endpoint.host.contains("/") {
-                answer = UnderlayAnswer(addresses: [literal.address])
+            let answer: UnderlayAnswer = if let literal = try? IPAddressRange(endpoint.host), !endpoint.host.contains("/") {
+                UnderlayAnswer(addresses: [literal.address])
             } else {
-                answer = try await lookUp(endpoint.host, generation: generation, allowLastGoodOnFailure: allowLastGoodOnFailure)
+                try await lookUp(endpoint.host, generation: generation, allowLastGoodOnFailure: allowLastGoodOnFailure)
             }
             let reachable = try reachableEndpoints(answer)
             guard !reachable.isEmpty else { continue }

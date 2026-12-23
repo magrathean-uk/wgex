@@ -157,9 +157,11 @@ private struct CLITests {
         let text = await cli.run(["doctor"])
         #expect(text.exitCode == (toolIsOlder ? 4 : 17))
         #expect(!text.isError)
-        #expect(text.output.hasPrefix(toolIsOlder
+        #expect(text.output.hasPrefix(
+            toolIsOlder
                 ? "appTooOld: The background service is newer than this command. Update WGEX, then try again.\n"
-                : "protocol: The background service is from a different version of WGEX. Open the WGEX app to finish the update.\n"))
+                : "protocol: The background service is from a different version of WGEX. Open the WGEX app to finish the update.\n",
+        ))
         #expect(text.output.contains("version: 1.0 (build 10)\nserviceVersion: unknown\ndaemonReachable: true\n"))
         let json = await cli.run(["doctor", "--json"])
         let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])

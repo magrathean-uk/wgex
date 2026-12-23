@@ -341,7 +341,7 @@ private struct LiveStatisticsTests {
     }
 
     @Test
-    func `without an active tunnel there is nothing to sample`() async throws {
+    func `without an active tunnel there is nothing to sample`() async {
         let system = ParitySystem()
         let client = NEManagerClient(system: system, platform: .iOS)
         await #expect(throws: TunnelError.backendUnavailable) { try await client.statistics() }

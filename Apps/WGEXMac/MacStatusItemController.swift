@@ -84,9 +84,17 @@
                 if !model.quit() { activate() }
             case .openLoginItems, .openServicePage, .updateService, .checkForUpdates, .reportProblem, .exportDiagnostics:
                 performApp(command)
-            case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
-            case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
+            case .signIn, .extendSignIn, .endSignIn: performSignIn(command)
+            }
+        }
+
+        /// The commands of the sign-in pause.
+        private func performSignIn(_ command: MacMenuPresentation.Command) {
+            switch command {
             case .signIn: confirmSignIn()
+            case .extendSignIn: Task { await model.shell.extendCaptiveWindow() }
+            case .endSignIn: Task { await model.shell.closeCaptiveWindow() }
+            default: break
             }
         }
 

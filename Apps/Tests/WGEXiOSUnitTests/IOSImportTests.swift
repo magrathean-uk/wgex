@@ -228,7 +228,9 @@ private struct IOSImportTests {
         #expect(model.review == nil)
         #expect(model.operationMessage == IOSImportMessage.tooLarge)
     }
+}
 
+private extension IOSImportTests {
     @Test
     func `a corrupt or truncated archive is refused whole`() throws {
         let model = makeModel()

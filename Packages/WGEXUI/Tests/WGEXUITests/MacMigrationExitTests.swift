@@ -148,7 +148,10 @@
             #expect(view.contains("Button(MigrationCopy.continueAnyway) { model.askToContinueAnyway() }"))
             #expect(view.contains("confirmingContinueAnyway"))
             #expect(view.components(separatedBy: "\n            openWireGuardButton").count - 1 == 1, "on the turn-off step")
-            #expect(view.contains("note(MigrationCopy.bringExportHint)\n                openWireGuardButton"), "and where the export is asked for")
+            #expect(
+                view.contains("note(MigrationCopy.bringExportHint)\n                openWireGuardButton"),
+                "and where the export is asked for",
+            )
             for id in ["stopMigration", "finishLater", "turnOffBack", "continueAnyway", "openWireGuard"] {
                 #expect(WGEXAccessibility.catalogue.contains { $0.id == "wgex.onboarding.\(id)" }, Comment(rawValue: id))
             }

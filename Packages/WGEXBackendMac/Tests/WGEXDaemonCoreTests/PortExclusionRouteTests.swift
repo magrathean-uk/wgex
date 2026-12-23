@@ -224,7 +224,9 @@ private struct PortExclusionRouteTests {
         #expect(stack.model.owned.isEmpty)
         await stack.controller.cancelBackgroundWork()
     }
+}
 
+private extension PortExclusionRouteTests {
     @Test
     func `a full tunnel keeps the scoped halves when its endpoint is re-resolved`() async throws {
         let stack = try await ModelStack()

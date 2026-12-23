@@ -174,8 +174,7 @@
         /// The consent asked for in the editor, carried out once its tunnel is saved: it needs the administrator prompt for the
         /// saved text. A refused or cancelled prompt leaves hooks off and says so; the save itself stands.
         internal func applyHookRequest(of editor: ProfileEditorModel?, to saved: TunnelProfile) async {
-            guard let editor, editor.profileID == saved.id else { return }
-            guard editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
+            guard let editor, editor.profileID == saved.id, editor.hookChoice == .runAnyway, saved.hooksConsentHash != nil else { return }
             do { try await shell.grantHooksConsent(saved) } catch { shell.reportError(error) }
         }
 

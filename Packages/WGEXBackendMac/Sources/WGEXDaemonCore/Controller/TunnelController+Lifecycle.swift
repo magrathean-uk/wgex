@@ -110,8 +110,8 @@ internal extension TunnelController {
     }
 }
 
-extension TunnelController {
-    package func performStart(_ registration: DaemonProfile, payload: PendingDaemonSecrets?, generation: Generation) async throws {
+package extension TunnelController {
+    func performStart(_ registration: DaemonProfile, payload: PendingDaemonSecrets?, generation: Generation) async throws {
         defer { payload?.wipe() }
         try await requireSecureInstall()
         let hookBudget = makeHookBudget()
@@ -161,7 +161,7 @@ extension TunnelController {
     }
 
     /// Undoes a failed start and publishes the failed phase; returns the error to rethrow.
-    package func failStart(
+    func failStart(
         _ failure: any Error, generation: Generation, cleanupGeneration: Generation? = nil,
         retiredEngine: any EngineControlling? = nil,
     ) async -> any Error {
@@ -209,7 +209,7 @@ extension TunnelController {
     }
 
     /// The published form of an engine failure, with the engine's own code; nil for any other error.
-    package static func engineFailure(_ failure: any Error) -> TunnelError? {
+    static func engineFailure(_ failure: any Error) -> TunnelError? {
         if let engine = failure as? EngineError {
             return .engine(code: engine.code)
         }
@@ -362,7 +362,7 @@ extension TunnelController {
         return try await storedBundle(for: profile)
     }
 
-    package static func pack(_ bundle: borrowing SecretBundle, profile: TunnelProfile) throws -> ParsedSecrets {
+    static func pack(_ bundle: borrowing SecretBundle, profile: TunnelProfile) throws -> ParsedSecrets {
         let privateKey = try PrivateKey(bytes: bundle.privateKey())
         guard try privateKey.publicKey() == profile.interface.publicKey,
               Set(bundle.presharedKeyPeers) == Set(profile.secrets.presharedKeys.keys),
@@ -429,7 +429,7 @@ extension TunnelController {
     /// to that interface (M1-05 D4): an endpoint behind the router (not on link) got the connect's first exchange out,
     /// sent before installRoutes, and nothing after (EHOSTUNREACH before pf). Unbound traffic never uses a scoped route,
     /// so this is no endpoint escape.
-    package static func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec], endpoints: [Endpoint]) -> Bool {
+    static func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec], endpoints: [Endpoint]) -> Bool {
         if !profile.exclusions.ports.isEmpty {
             return true
         }
@@ -441,26 +441,26 @@ extension TunnelController {
     }
 
     /// `needsScopedHalves` for the resolved endpoints of the current start.
-    package func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec]) -> Bool {
+    func needsScopedHalves(_ profile: TunnelProfile, routes: [RouteSpec]) -> Bool {
         Self.needsScopedHalves(profile, routes: routes, endpoints: rotation.candidates.values.flatMap(\.self))
     }
 
     /// The IPv6 host address a utun carries when its profile routes IPv6 but has no IPv6 address: the same unique-local
     /// address the Network Extension backend assigns (NESettingsGenerator).
-    package static let ipv6RouteAddress = "fdf0:7765:7800::1/128"
+    static let ipv6RouteAddress = "fdf0:7765:7800::1/128"
 
     /// The profile's addresses, IPv6 ones as single hosts, plus `ipv6RouteAddress` when IPv6 routes would otherwise reach a
     /// utun without an IPv6 address. XNU answers RTM_ADD with ENETUNREACH when the AF_LINK gateway's interface has no address of the
     /// destination's family, which is what a v4-only full tunnel's blockOutside ::/1 and 8000::/1 hit (M1-19 D14). With a
     /// shorter IPv6 prefix macOS adds a route for that network by itself, without the daemon's mark, and the same network in
     /// AllowedIPs then meets it as a foreign route. AllowedIPs alone decide the routes, as they do for IPv4.
-    package static func tunnelAddresses(_ profile: TunnelProfile, routes: [RouteSpec]) throws -> [IPAddressRange] {
+    static func tunnelAddresses(_ profile: TunnelProfile, routes: [RouteSpec]) throws -> [IPAddressRange] {
         let addresses = try profile.interface.addresses.map { try $0.isIPv6 ? IPAddressRange($0.address) : $0 }
         guard routes.contains(where: { $0.destination.contains(":") }), !addresses.contains(where: \.isIPv6) else { return addresses }
         return try addresses + [IPAddressRange(ipv6RouteAddress)]
     }
 
-    package func configureChangedUnderlay(_ profile: TunnelProfile, identity: TunnelIdentity) async throws {
+    func configureChangedUnderlay(_ profile: TunnelProfile, identity: TunnelIdentity) async throws {
         // The maintenance epoch is taken before the first await, so every resumption below is fenced against it.
         let epoch = generation
         // The tunnel transports both families even when its physical endpoint uses only IPv4.

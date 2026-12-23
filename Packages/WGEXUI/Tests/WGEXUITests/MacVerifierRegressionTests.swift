@@ -79,7 +79,6 @@
             let decoded = try JSONDecoder().decode(MacPreferences.self, from: data)
             #expect(decoded.onboardingComplete)
             #expect(decoded.global == .defaults)
-            #expect(decoded.flags == .defaults)
             try data.write(to: root.appendingPathComponent("mac-preferences.json"))
             try Data("invalid settings".utf8).write(to: root.appendingPathComponent("settings.json"))
             let loaded = try await MacPersistence(container: root, simulated: true).load()

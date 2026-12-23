@@ -41,62 +41,60 @@
         }
 
         public var body: some View {
-            Group {
-                window
-            }
-            .tint(IOSDesign.accent)
-            .iosMigrationCleanupSuggestion(model: model)
-            .iosMigrationKillSwitchApplier(model: model, isEnabled: !showsSetup)
-            .iosFirstConnectTest(model: model, isEnabled: !showsSetup)
-            .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
-            .iosTakeoverWatcher(model: model)
-            .iosRefusedFileAlert(
-                model: model, isBlocked: adding != nil || editing || model.restorationPending || !model.onboardingComplete,
-            )
-            // Setup closes only by its own buttons, which set `onboardingComplete`.
-            .fullScreenCover(isPresented: Binding(get: { showsSetup }, set: { _ in })) {
-                IOSOnboardingScreen(model: model)
-            }
-            .sheet(item: $adding, onDismiss: dismissedAdd) { request in
-                IOSAddTunnelSheet(model: model, initialSource: request.source, createEmpty: createEmpty) { adding = nil }
-            }
-            .iosEditorSheet(model: model, isPresented: $editing)
-            // Open In and the share sheet queue a review, perhaps during onboarding or an edit. It is offered once the
-            // current task ends, so every change that can end one asks again; explicit cancellation clears the queue.
-            .onChange(of: model.review == nil, initial: true) { _, _ in offerPendingReview() }
-            .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
-            .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
-            .onChange(of: editing) { _, _ in offerPendingReview() }
-            .onChange(of: model.isBusy) { _, _ in offerPendingReview() }
-            .alert(
-                "Discard Protection Changes?",
-                isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
-            ) {
-                Button(MacStrings.discardChangesAction, role: .destructive) {
-                    if let next = pendingSelection {
-                        protectionDirty = false
-                        selection = next
+            window
+                .tint(IOSDesign.accent)
+                .iosMigrationCleanupSuggestion(model: model)
+                .iosMigrationKillSwitchApplier(model: model, isEnabled: !showsSetup)
+                .iosFirstConnectTest(model: model, isEnabled: !showsSetup)
+                .iosFirstTunnelOffer(model: model, sheetOpen: adding != nil || editing)
+                .iosTakeoverWatcher(model: model)
+                .iosRefusedFileAlert(
+                    model: model, isBlocked: adding != nil || editing || model.restorationPending || !model.onboardingComplete,
+                )
+                // Setup closes only by its own buttons, which set `onboardingComplete`.
+                .fullScreenCover(isPresented: Binding(get: { showsSetup }, set: { _ in })) {
+                    IOSOnboardingScreen(model: model)
+                }
+                .sheet(item: $adding, onDismiss: dismissedAdd) { request in
+                    IOSAddTunnelSheet(model: model, initialSource: request.source, createEmpty: createEmpty) { adding = nil }
+                }
+                .iosEditorSheet(model: model, isPresented: $editing)
+                // Open In and the share sheet queue a review, perhaps during onboarding or an edit. It is offered once the
+                // current task ends, so every change that can end one asks again; explicit cancellation clears the queue.
+                .onChange(of: model.review == nil, initial: true) { _, _ in offerPendingReview() }
+                .onChange(of: model.onboardingComplete) { _, _ in offerPendingReview() }
+                .onChange(of: model.restorationPending) { _, _ in offerPendingReview() }
+                .onChange(of: editing) { _, _ in offerPendingReview() }
+                .onChange(of: model.isBusy) { _, _ in offerPendingReview() }
+                .alert(
+                    "Discard Protection Changes?",
+                    isPresented: Binding(get: { pendingSelection != nil }, set: { if !$0 { pendingSelection = nil } }),
+                ) {
+                    Button(MacStrings.discardChangesAction, role: .destructive) {
+                        if let next = pendingSelection {
+                            protectionDirty = false
+                            selection = next
+                        }
+                        pendingSelection = nil
                     }
-                    pendingSelection = nil
+                    Button(MacStrings.keepEditingAction, role: .cancel) { pendingSelection = nil }
+                } message: {
+                    Text("The unsaved protection changes will be lost.")
                 }
-                Button(MacStrings.keepEditingAction, role: .cancel) { pendingSelection = nil }
-            } message: {
-                Text("The unsaved protection changes will be lost.")
-            }
-            .onChange(of: selection) { _, page in
-                if case let .tunnel(id) = page {
-                    lastTunnel = id
+                .onChange(of: selection) { _, page in
+                    if case let .tunnel(id) = page {
+                        lastTunnel = id
+                    }
+                    if page == .protection {
+                        protectionTarget = currentProtectionTarget
+                    }
                 }
-                if page == .protection {
-                    protectionTarget = currentProtectionTarget
+                .onChange(of: model.profiles.map(\.id), initial: true) { old, ids in
+                    recoverSelection(old: old, new: ids)
+                    recoverProtectionTarget(ids)
+                    chooseFirstPage(ids)
                 }
-            }
-            .onChange(of: model.profiles.map(\.id), initial: true) { old, ids in
-                recoverSelection(old: old, new: ids)
-                recoverProtectionTarget(ids)
-                chooseFirstPage(ids)
-            }
-            .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
+                .onChange(of: model.activeProfileID) { _, _ in chooseFirstPage(model.profiles.map(\.id)) }
         }
 
         /// Setup covers the window only once the stored state has been read and says that setup is not finished, so a person who

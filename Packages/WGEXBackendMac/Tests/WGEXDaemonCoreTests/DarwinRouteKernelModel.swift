@@ -299,8 +299,11 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         let mask = mask(width(entry), count: destination.count)
         return destination.indices.allSatisfy { destination[$0] & mask[$0] == entry.destination[$0] & mask[$0] }
     }
+}
 
-    private static func reply(_ header: [UInt8], _ entry: Entry) -> [UInt8] {
+/// The wire form of a route reply.
+private extension DarwinRouteKernelModel {
+    static func reply(_ header: [UInt8], _ entry: Entry) -> [UInt8] {
         var bytes = header, bits: UInt32 = 3
         bytes += padded(sockaddr(entry.destination)) + padded(entry.gateway)
         if let prefix = entry.prefix {
@@ -314,7 +317,7 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         return bytes
     }
 
-    private static func sockaddr(_ address: [UInt8]) -> [UInt8] {
+    static func sockaddr(_ address: [UInt8]) -> [UInt8] {
         let ipv6 = address.count == 16
         var result = [UInt8](repeating: 0, count: ipv6 ? 28 : 16)
         result[0] = UInt8(result.count); result[1] = ipv6 ? 30 : 2
@@ -322,22 +325,22 @@ package final class DarwinRouteKernelModel: InterfaceIdentityReading, Sendable {
         return result
     }
 
-    private static func padded(_ bytes: [UInt8]) -> [UInt8] {
+    static func padded(_ bytes: [UInt8]) -> [UInt8] {
         bytes + [UInt8](repeating: 0, count: (4 - bytes.count % 4) % 4)
     }
 
-    private static func mask(_ prefix: Int, count: Int) -> [UInt8] {
+    static func mask(_ prefix: Int, count: Int) -> [UInt8] {
         (0 ..< count).map { index in
             let bits = min(max(prefix - index * 8, 0), 8)
             return bits == 0 ? 0 : UInt8(truncatingIfNeeded: 0xFF << (8 - bits))
         }
     }
 
-    private static func prefix(_ mask: [UInt8]) -> Int {
+    static func prefix(_ mask: [UInt8]) -> Int {
         mask.reduce(0) { $0 + $1.nonzeroBitCount }
     }
 
-    private static func identity(_ name: String, _ interface: Interface) -> TunnelIdentity {
+    static func identity(_ name: String, _ interface: Interface) -> TunnelIdentity {
         TunnelIdentity(
             name: name, interfaceIndex: interface.index, descriptor: interface.descriptor, linkAddress: interface.linkAddress,
         )

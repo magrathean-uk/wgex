@@ -423,32 +423,6 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         removeAddressesReturned += 1
     }
 
-    package func verify(_ expectation: ProtectionExpectation) async throws {
-        try trace.record("verify")
-        try await verifyGate?.adapterCall(.verify, generation: expectation.resources.generation)
-        guard routeItems[expectation.resources.generation] == expectation.resources.routes,
-              dnsItems[expectation.resources.generation] == expectation.resources.dns,
-              policy == expectation.policy else { throw HostTestError.injected }
-        _ = try await expectation.engine.statistics()
-    }
-
-    package func inspect(_ resources: GenerationResources) async throws -> DaemonRealitySnapshot {
-        try trace.record("reality.inspect")
-        try await inspectGate?.adapterCall(.inspectReality, generation: resources.generation)
-        let identity = identities[resources.generation]
-        let foreign = foreignRoutes.map {
-            ObservedDaemonRoute(
-                route: $0, identity: TunnelIdentity.held($0.interfaceName, index: 101), generation: resources.generation,
-                hasProtocol2Flag: false,
-            )
-        }
-        let routes = foreign + (routeItems[resources.generation] ?? []).compactMap { route -> ObservedDaemonRoute? in
-            guard let identity else { return nil }
-            return ObservedDaemonRoute(route: route, identity: identity, generation: resources.generation, hasProtocol2Flag: true)
-        }
-        return DaemonRealitySnapshot(identity: identity, routes: routes, dnsKey: resources.dnsKey, dns: dnsItems[resources.generation])
-    }
-
     package func removeOwned(_ resources: GenerationResources) async throws {
         removeOwnedCalls += 1
         try await removeOwnedGate?.adapterCall(.inspectReality, generation: resources.generation)
@@ -479,6 +453,35 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
 
     private func call(_ point: String) throws(DaemonFailure) {
         do { try trace.record(point) } catch { throw .portSystem(code: 5) }
+    }
+}
+
+/// What the fake host reads back: the protection check and the picture of its own resources.
+package extension HostPorts {
+    func verify(_ expectation: ProtectionExpectation) async throws {
+        try trace.record("verify")
+        try await verifyGate?.adapterCall(.verify, generation: expectation.resources.generation)
+        guard routeItems[expectation.resources.generation] == expectation.resources.routes,
+              dnsItems[expectation.resources.generation] == expectation.resources.dns,
+              policy == expectation.policy else { throw HostTestError.injected }
+        _ = try await expectation.engine.statistics()
+    }
+
+    func inspect(_ resources: GenerationResources) async throws -> DaemonRealitySnapshot {
+        try trace.record("reality.inspect")
+        try await inspectGate?.adapterCall(.inspectReality, generation: resources.generation)
+        let identity = identities[resources.generation]
+        let foreign = foreignRoutes.map {
+            ObservedDaemonRoute(
+                route: $0, identity: TunnelIdentity.held($0.interfaceName, index: 101), generation: resources.generation,
+                hasProtocol2Flag: false,
+            )
+        }
+        let routes = foreign + (routeItems[resources.generation] ?? []).compactMap { route -> ObservedDaemonRoute? in
+            guard let identity else { return nil }
+            return ObservedDaemonRoute(route: route, identity: identity, generation: resources.generation, hasProtocol2Flag: true)
+        }
+        return DaemonRealitySnapshot(identity: identity, routes: routes, dnsKey: resources.dnsKey, dns: dnsItems[resources.generation])
     }
 }
 

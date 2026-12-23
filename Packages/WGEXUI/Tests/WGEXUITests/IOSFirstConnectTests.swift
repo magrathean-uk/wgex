@@ -279,7 +279,9 @@ private struct IOSFirstConnectTests {
         let result = await runner.run { _ in }
         return (result, probes.calls)
     }
+}
 
+private extension IOSFirstConnectTests {
     @Test func `With IPv6 allowed outside, the web request goes to an IPv4 address or not at all`() async throws {
         var profile = try profile(dns: ["10.0.0.1"], routes: ["0.0.0.0/0"])
         profile.protection.ipv6Policy = .allowOutside

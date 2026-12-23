@@ -41,6 +41,21 @@ private struct MacSourceContractTests {
         #expect(!ids.contains("wgex.events.eventsFormat"))
     }
 
+    @Test func `the Mac page uses no orb, tiles, chart or activation switch`() throws {
+        let directory = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac")
+        for file in ["MacStatusViews.swift", "MacTunnelPage.swift"] {
+            let source = try String(contentsOf: directory.appending(path: file), encoding: .utf8)
+            for banned in ["ConnectionOrb", "StatTile", "MacSessionChart", "Toggle(", "StateChip", "Image(systemName: state"] {
+                #expect(!source.contains(banned), "\(banned) in \(file)")
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "MacSessionChart.swift").path))
+        let page = try String(contentsOf: directory.appending(path: "MacTunnelPage.swift"), encoding: .utf8)
+        #expect(page.contains("await model.toggleMenuTunnel(profile.id)"))
+        #expect(!page.contains("toggleConnection"))
+        #expect(page.contains("model.activationBlocker"))
+    }
+
     @Test func `captive sheets and their flags belong to stable hosts rather than conditional controls`() throws {
         let directory = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac")
         let page = try String(contentsOf: directory.appending(path: "MacTunnelPage.swift"), encoding: .utf8)

@@ -514,7 +514,7 @@
                 pending.newSecrets + Self.accounts(pending.saved) + (pending.previous.map(Self.accounts) ?? [])
             })
             var remaining: [SecretID] = []
-            var failure: (any Error)?
+            var failure: any Error?
             for id in journal.retiring {
                 guard !claimed.contains(id), let used = try? await isInUse(id) else { remaining.append(id); continue }
                 if used { continue }

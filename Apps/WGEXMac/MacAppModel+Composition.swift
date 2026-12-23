@@ -109,10 +109,7 @@
             shell.daemonHooks.outsideApplications = permitted && Bundle.main.bundleURL.path != "/Applications/WGEX.app"
             configureProfileAccess(access, shell: shell)
             reregisterOnConnection(shell: shell, repository: repository, daemon: daemon, store: persistence.store)
-            relay.armedWithSSIDList = { [weak shell] in
-                guard let shell, let armed = shell.armedProfile else { return false }
-                return armed.onDemand.requiresSSID
-            }
+            relay.armedWithSSIDList = { [weak shell] in shell?.armedProfile?.onDemand.requiresSSID ?? false }
             return MacAppComposition(
                 persistence: persistence,
                 secretStore: secretStore,
@@ -376,7 +373,7 @@
             }
             shell.daemonHooks.reloadConflicted = { id in
                 guard await daemon.client.isConflicted(id), let saved = try? await store.load(id),
-                      (try? await daemon.client.refreshRevision(id)) != nil else { return nil }
+                      await (try? daemon.client.refreshRevision(id)) != nil else { return nil }
                 return saved
             }
         }

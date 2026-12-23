@@ -241,7 +241,9 @@
             #expect(page(model).groups.first?.id == "addresses")
             #expect(model.killSwitchWord(for: model.profiles[0]) == "Blocking")
         }
+    }
 
+    private extension MacTunnelPageTests {
         @Test func `another tunnel's page reads Inactive with no live rows and no zeros`() throws {
             let model = try shell()
             try model.receiveStatistics(sample(model, at: -2, received: 100))
@@ -453,23 +455,6 @@
             #expect(MacTunnelPagePresentation.longAgo(date.addingTimeInterval(-1), now: date) == "1 second ago")
             #expect(MacTunnelPagePresentation.longAgo(date.addingTimeInterval(-60), now: date) == "1 minute ago")
             #expect(MacTunnelPagePresentation.longAgo(date.addingTimeInterval(-7200), now: date) == "2 hours ago")
-        }
-
-        @Test private func `the Mac page uses no orb, tiles, chart or activation switch`() throws {
-            let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            let directory = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac")
-            for file in ["MacStatusViews.swift", "MacTunnelPage.swift"] {
-                let source = try String(contentsOf: directory.appending(path: file), encoding: .utf8)
-                for banned in ["ConnectionOrb", "StatTile", "MacSessionChart", "Toggle(", "StateChip", "Image(systemName: state"] {
-                    #expect(!source.contains(banned), "\(banned) in \(file)")
-                }
-            }
-            #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "MacSessionChart.swift").path))
-            let page = try String(contentsOf: directory.appending(path: "MacTunnelPage.swift"), encoding: .utf8)
-            #expect(page.contains("await model.toggleMenuTunnel(profile.id)"))
-            #expect(!page.contains("toggleConnection"))
-            #expect(page.contains("model.activationBlocker"))
         }
 
         // MARK: Phase, health and recovery (#30)

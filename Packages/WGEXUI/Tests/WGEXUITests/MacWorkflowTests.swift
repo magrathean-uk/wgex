@@ -27,7 +27,6 @@
             #expect(decoded.onboardingComplete)
             #expect(decoded.showDockIcon)
             #expect(decoded.global == .defaults)
-            #expect(decoded.flags == .defaults)
         }
 
         @Test package func `secure install entry persists completion before Done and cancellation preserves state`() async {

@@ -10,18 +10,18 @@ package extension SecureBundleDescriptor {
     /// Bundle entries reject every ACL; ancestors allow mutation only for root/admin trustees.
     static func aclAssessment(_ descriptor: Int32, ancestor: Bool = false) throws -> (present: Bool, writable: Bool, adminOnly: Bool) {
         #if os(macOS)
-            return try assess(acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED), ancestor: ancestor)
+            try assess(acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED), ancestor: ancestor)
         #else
-            return (false, false, false)
+            (false, false, false)
         #endif
     }
 
     /// Whether the list of the object at `path` itself (a symbolic link is not followed) lets anyone change it; not opened.
     static func aclAllowsMutation(atPath path: String) throws -> Bool {
         #if os(macOS)
-            return try assess(acl_get_link_np(path, ACL_TYPE_EXTENDED), ancestor: false).writable
+            try assess(acl_get_link_np(path, ACL_TYPE_EXTENDED), ancestor: false).writable
         #else
-            return false
+            false
         #endif
     }
 

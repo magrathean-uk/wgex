@@ -39,7 +39,7 @@ public struct IsolatedUnderlayResolver: EngineResolveCalling {
             guard !resolvers.isEmpty, (v4 ?? v6 ?? 0) > 0 else { throw DaemonFailure.hostUnboundInterfaces }
             let deadline = ContinuousClock.now + .seconds(8)
             var addresses4: [String] = []; var addresses6: [String] = []; var ttl = UInt32.max
-            var failed: Set<String> = ["a", "aaaa"]
+            var failed: Set = ["a", "aaaa"]
             for type: UInt16 in [1, 28] {
                 for resolver in resolvers.prefix(3) {
                     guard ContinuousClock.now < deadline else { break }

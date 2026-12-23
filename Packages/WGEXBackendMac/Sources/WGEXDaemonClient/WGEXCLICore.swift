@@ -306,7 +306,7 @@ extension WGEXCLICore {
     private func doctor(json: Bool) async -> CLIResult {
         let serviceState = await measuredServiceState()
         var hello: HelloReply?
-        var refusal: (any Error)?
+        var refusal: any Error?
         do { hello = try await client.connect() } catch { refusal = error }
         let secureInstall = await hello == nil ? "unknown" : measuredSecureInstall()
         let build = await client.clientBuild
