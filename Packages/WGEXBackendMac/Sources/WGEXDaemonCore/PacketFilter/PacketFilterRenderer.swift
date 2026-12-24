@@ -298,14 +298,8 @@ private struct PFRuleBuilder {
     /// DHCPv4 and DHCPv6 on the underlay.
     private mutating func dhcp() {
         add(
-            .pass,
-            .outbound,
-            on: infrastructureInterface,
-            family: .ipv4,
-            proto: .udp,
-            sourcePort: 68,
-            to: .literal("255.255.255.255"),
-            port: 67,
+            .pass, .outbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 68,
+            to: .literal("255.255.255.255"), port: 67,
         )
         for subnet in context.lanSubnets where !subnet.isIPv6 {
             add(

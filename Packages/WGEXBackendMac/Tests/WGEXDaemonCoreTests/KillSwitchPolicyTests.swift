@@ -196,7 +196,8 @@ private struct KillSwitchPolicyTests {
         #expect(rules.filter { $0.contains("port 51821") } == (open ? passes : []))
         #expect(rules.last == Self.blockAll)
         listening.interface.listenPort = nil
-        #expect(try !lines(phase, listening).contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") && !$0.contains("port 68 ") })
+        #expect(try !lines(phase, listening)
+            .contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") && !$0.contains("port 68 ") })
     }
 
     @Test(arguments: [PFPhase.connecting, .error, .disconnecting])
@@ -458,7 +459,7 @@ private extension KillSwitchPolicyTests {
         default: .error
         }
         let text = try lines(phase, profile(), captive: name == "captive").joined(separator: "\n") + "\n"
-            #expect(try text == NetworkPortHarness.fixture("KillSwitchOff/\(name).pf"))
+        #expect(try text == NetworkPortHarness.fixture("KillSwitchOff/\(name).pf"))
     }
 
     @Test

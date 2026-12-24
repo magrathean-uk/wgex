@@ -63,6 +63,50 @@ private struct KillSwitchLeakControllerTests {
         await rig.controller.cancelBackgroundWork()
     }
 
+    /// The tunnel cannot come back behind the sign-in page: Lockdown is in force all the same, with the window's passes gone.
+    @Test
+    func `Lockdown is saved even when the window's close cannot bring the tunnel back`() async throws {
+        let rig = try await rig(killSwitch: false)
+        _ = try await rig.start()
+        try await rig.controller.openCaptiveWindow(seconds: 60, connectionUID: ControllerHarness.uid)
+        rig.trace.fail(at: "routes.install", repeating: true)
+        try await lockdown(true, rig)
+        #expect(await rig.controller.settings.lockdown)
+        #expect(rig.journal.snapshot().settings.lockdown)
+        #expect(await !isWindow(rig.ports.policy))
+        #expect(await rig.ports.modifiers.last?.lockdown == true)
+        rig.trace.fail(at: nil)
+        await rig.controller.cancelBackgroundWork()
+    }
+
+    @Test
+    func `a doubt hides no open sign-in window, and claims nothing`() async throws {
+        let rig = try await rig()
+        let epoch = try await rig.start()
+        await rig.controller.recordDoubt(.earlierPass)
+        let end = Date().addingTimeInterval(60)
+        await rig.controller.transition(.captiveWindow(epoch, expires: end), protection: .captiveWindow(expires: end))
+        #expect(await rig.controller.status.protection == .captiveWindow(expires: end))
+        await rig.controller.transition(.active(epoch), protection: .protected)
+        #expect(await rig.controller.status.protection == .unknown)
+        await rig.controller.cancelBackgroundWork()
+    }
+
+    /// Only a pass that other programs can use, and that nothing else cleans up after, counts as "the rules got stricter".
+    @Test
+    func `the service's own passes and resolver passes do not end other connections`() {
+        let kept = "pass out quick on en0 inet6 all flags S/SA keep state (if-bound)"
+        let passes = PolicyEnforcer.statefulPasses([
+            kept,
+            "pass out quick on en0 inet proto udp from any to 198.51.100.8 port 51820 user 0 keep state (if-bound)",
+            "pass out quick on en0 inet proto udp from any to 192.168.20.53 port 53 keep state (if-bound)",
+            "pass out quick on utun7 inet proto udp from any to 10.77.0.1 port 53 keep state",
+        ].map { $0 + "\n" }.joined())
+        #expect(passes == PolicyEnforcer.statefulPasses(kept + "\n") && passes.count == 1)
+        let window = "pass out quick on en0 inet proto udp from any to 192.168.20.1 port 53 user 501 keep state (if-bound)\n"
+        #expect(PolicyEnforcer.statefulPasses(window).count == 1, "the sign-in window's lookups end with it")
+    }
+
     @Test
     func `the kill switch reads on only while the blocking rules are verified in force`() async throws {
         let rig = try await rig()

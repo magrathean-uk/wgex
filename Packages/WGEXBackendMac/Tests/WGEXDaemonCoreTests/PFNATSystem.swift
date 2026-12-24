@@ -32,8 +32,7 @@ package actor PFNATSystem: PacketFilterSystem {
     private var stateReadFailures = 0, blockingFailsAfterEmptyCommit = false, referenceReadFailures = 0
     private var emptyCommitFails = false, canaryReadFails = false, referenceReadFailsAfterRelease = 0
     private var evaluationBreak: Evaluation?
-    private var enabled = true
-    private var parentAttached = true
+    private var enabled = true, parentAttached = true
     private var evaluations: UInt64 = 0
     private var states: [String] = []
     private var journalProbe: (@Sendable () -> [String]?)?
@@ -88,6 +87,11 @@ package actor PFNATSystem: PacketFilterSystem {
     /// pf is disabled from outside; `-e` or `-E` enables it again.
     package func disable() {
         enabled = false
+    }
+
+    /// Another program loads a main rule set without `anchor "com.apple/*"`: pf no longer evaluates WGEX's rules.
+    package func detachParent() {
+        parentAttached = false
     }
 
     /// The daemon's reference disappears from `-s References` until the next `-E`.

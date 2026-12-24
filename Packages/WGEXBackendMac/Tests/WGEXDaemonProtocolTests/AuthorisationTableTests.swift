@@ -291,6 +291,25 @@ private struct AuthorisationDecisionTests {
         ]
     }
 
+    /// Only the app opens a sign-in window; root has no exemption.
+    private static func signInRows() -> [Row] {
+        [
+            Row(
+                .openCaptiveWindow(seconds: 60),
+                owner: [notApp, notApp, notApp, notApp],
+                other: [notOwner, notOwner, notOwner, notOwner],
+                root: [notOwner, notOwner, notOwner, notOwner],
+            ),
+            Row(
+                .openCaptiveWindow(seconds: 60),
+                app: true,
+                owner: [notConsole, notConsole, yes, yes],
+                other: [notOwner, notOwner, notOwner, notOwner],
+                root: [notOwner, notOwner, notOwner, notOwner],
+            ),
+        ]
+    }
+
     /// Rows that also depend on what is asked or on which client asks.
     private static func conditionalRows() -> [Row] {
         var tighter = MacGlobalSettings.defaults, looser = MacGlobalSettings.defaults
@@ -323,20 +342,6 @@ private struct AuthorisationDecisionTests {
                 other: [notConsole, notConsole, yes, yes],
                 root: [notConsole, notConsole, yes, yes],
             ),
-            // Only the app opens a sign-in window; root has no exemption.
-            Row(
-                .openCaptiveWindow(seconds: 60),
-                owner: [notApp, notApp, notApp, notApp],
-                other: [notOwner, notOwner, notOwner, notOwner],
-                root: [notOwner, notOwner, notOwner, notOwner],
-            ),
-            Row(
-                .openCaptiveWindow(seconds: 60),
-                app: true,
-                owner: [notConsole, notConsole, yes, yes],
-                other: [notOwner, notOwner, notOwner, notOwner],
-                root: [notOwner, notOwner, notOwner, notOwner],
-            ),
             Row(
                 .quiesceForUnregister(seconds: 15),
                 owner: [notConsole, notConsole, yes, yes],
@@ -355,7 +360,7 @@ private struct AuthorisationDecisionTests {
 
     @Test
     func `every request kind is decided as written here`() {
-        let rows = Self.globalRows() + Self.ownerRows() + Self.consoleRows() + Self.conditionalRows()
+        let rows = Self.globalRows() + Self.ownerRows() + Self.consoleRows() + Self.signInRows() + Self.conditionalRows()
         #expect(Set(rows.map(\.request.kind)) == Set(RequestKind.allCases))
         for row in rows {
             for (caller, expected) in [(uid_t(501), row.owner), (502, row.other), (0, row.root)] {

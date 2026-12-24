@@ -155,7 +155,8 @@
             model.draft.dns = "10.0.0.1, 2001:db8::1"
             #expect(!model.exclusionResolvesOnLocalNetwork("example.com"))
             #expect(MacStrings.exclusionNameOnLocalNetwork
-                == "This tunnel sets no DNS server, so the network you are on decides which addresses this name stands for.")
+                ==
+                "This tunnel has no DNS server inside the tunnel, so the network you are on decides which addresses this name stands for.")
         }
 
         @Test func `Add refuses what the core refuses, with the core's words`() throws {

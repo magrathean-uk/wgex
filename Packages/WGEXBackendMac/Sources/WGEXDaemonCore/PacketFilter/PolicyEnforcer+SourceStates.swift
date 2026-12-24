@@ -12,12 +12,14 @@ internal extension PolicyEnforcer {
     /// The stateful passes of a rule text that other programs can use on the physical interface, as pfctl reads them back. Left
     /// out are a pass on the tunnel's own interface, whose states neither the flush nor the kill touches, and a pass for the
     /// service alone (`user 0`: the engine's packets to its server, the service's own lookups). Those come and go with every
-    /// reconnect, and ending every connection for them would cut the IPv6 traffic a person allowed outside; the states of a
-    /// withdrawn resolver are killed by its address (`PFDNSStateLedger`).
+    /// reconnect, and ending every connection for them would cut the IPv6 traffic a person allowed outside. For the same reason
+    /// the passes to the resolvers asked while connected are left out: the states of a withdrawn resolver are killed by its
+    /// address (`PFDNSStateLedger`).
     static func statefulPasses(_ text: String) -> Set<String> {
         Set(PacketFilterReadback.canonicalFilter(text).filter {
             $0.hasPrefix("pass ") && $0.contains("keep state") && !$0.contains(" on utun")
                 && !$0.contains(" user 0 ") && !$0.contains(" user = 0 ")
+                && !($0.contains(" port 53 ") && !$0.contains(" user "))
         })
     }
 

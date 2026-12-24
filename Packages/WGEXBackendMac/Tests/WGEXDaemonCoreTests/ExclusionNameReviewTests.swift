@@ -129,6 +129,16 @@ private struct ExclusionNameReviewTests {
         #expect(await harness.controller.status.resolvedExclusions?.first?.source == .tunnel)
     }
 
+    /// No AllowedIPs entry carries the server, so WireGuard would drop a lookup bound to the tunnel.
+    @Test
+    func `a tunnel whose DNS server is outside AllowedIPs resolves names on the network it is asked on`() async throws {
+        let (harness, _) = try await Self.harness(dns: ["1.1.1.1"], allowed: ["10.0.0.0/8"])
+        let status = await harness.controller.status
+        #expect(status.unresolvedExclusions.isEmpty)
+        #expect(status.resolvedExclusions?.map(\.source) == [.network])
+        await harness.controller.cancelBackgroundWork()
+    }
+
     /// The width floor narrows the passes that name a whole subnet, not the decision that a DNS server is on the local network.
     @Test
     func `a LAN DNS server on a network wider than sixteen bits is still passed as LAN DNS`() throws {

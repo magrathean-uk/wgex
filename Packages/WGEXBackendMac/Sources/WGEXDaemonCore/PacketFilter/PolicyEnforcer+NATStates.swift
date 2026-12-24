@@ -195,8 +195,10 @@ public extension PolicyEnforcer {
             try persistNATRecovery()
             return
         }
-        guard retainingNAT, !emptyPending, loadedPolicy == .lockdown, verificationStatus == .blocked, nat.pending.isEmpty
-        else { return }
+        // A doubt (another program's earlier rule, a filter that does not evaluate the text) leaves the lockdown text unmeasured
+        // for good: the states are clean and the text is loaded, so it never holds the teardown.
+        let settled = verificationStatus == .blocked || (verificationStatus == .unknown && (earlierPassSeen || evaluationLostSeen))
+        guard retainingNAT, !emptyPending, loadedPolicy == .lockdown, settled, nat.pending.isEmpty else { return }
         retainingNAT = false
         do { try persistNATRecovery() } catch {
             retainingNAT = true

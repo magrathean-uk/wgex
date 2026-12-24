@@ -233,6 +233,29 @@ private struct PortNATDurableTeardownTests {
         #expect(await !L.namesSource(rig.system.stateLines))
     }
 
+    /// A filter that no longer evaluates WGEX's rules leaves the Lockdown text unmeasured for good. The stop and the uninstall
+    /// still finish, and what the stop leaves is never called blocked.
+    @Test(arguments: [false, true])
+    func `a lockdown stop and an uninstall finish when pf does not evaluate the rules`(uninstalls: Bool) async throws {
+        let rig = try await S.rig()
+        let controller = rig.harness.controller
+        var settings = MacGlobalSettings.defaults; settings.lockdown = true
+        try await controller.setGlobalSettings(settings, connectionUID: ControllerHarness.uid)
+        await rig.system.detachParent()
+        if uninstalls {
+            try await controller.uninstall(purgeState: false)
+            #expect(rig.harness.journal.snapshot().uninstall?.completed == true)
+            #expect(await rig.system.loaded.isEmpty)
+            return
+        }
+        #expect(await S.stop(rig), "the stop finishes")
+        let journal = rig.harness.journal.snapshot(), status = await controller.status
+        #expect(journal.pfNATSources == nil && journal.pendingTeardown == nil, "nothing is left to retry")
+        #expect(status.phase == .idle && status.protection == .unknown, "\(status.phase) \(status.protection)")
+        #expect(await controller.protectionFailureReason == PolicyDoubt.notEvaluated.message)
+        #expect(try await controller.publicationMeasurement(nextSequence: { 1 }).status.killSwitchActive == false)
+    }
+
     /// Finding 5: an armed trial is aborted while a journal fault spans both writes of the rollback's record. Once
     /// storage heals, the periodic retry runs the rollback again, never an ordinary stop, and records it rolled back.
     @Test

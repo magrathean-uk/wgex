@@ -66,23 +66,18 @@ package extension TunnelController {
         exclusionState.profileID == profile.id ? exclusionState.ranges : profile.exclusions.effectiveRanges()
     }
 
-    /// The profile's DNS servers inside the tunnel: not a server of the local network that lies outside the tunnel's own
-    /// addresses and AllowedIPs, which the packet filter passes on the physical interface (a lookup bound to the tunnel would be
-    /// dropped by WireGuard). The local network is judged by its real subnets, not the narrowed passes.
-    static func tunnelDNSServers(_ profile: TunnelProfile, underlay: UnderlaySnapshot) -> [String] {
-        let ranges = profile.interface.addresses + profile.peers.flatMap(\.allowedIPs)
-        return profile.interface.dns.filter { server in
-            guard let address = try? IPAddressRange(server.stringRepresentation) else { return true }
-            let local = underlay.localSubnets.contains { $0.contains(address) }
-            return ranges.contains { $0.contains(address) } || !local
-        }.map(\.stringRepresentation)
+    /// The profile's DNS servers inside the tunnel. A server that no AllowedIPs entry carries, on the local network or not, is
+    /// asked on the physical interface: a lookup bound to the tunnel would be dropped by WireGuard.
+    static func tunnelDNSServers(_ profile: TunnelProfile) -> [String] {
+        let outside = Set(profile.dnsServersOutsideTunnel.map(\.stringRepresentation))
+        return profile.interface.dns.map(\.stringRepresentation).filter { !outside.contains($0) }
     }
 
     /// True when some of the tunnel's DNS servers are inside the tunnel: its excluded names then resolve only through those,
-    /// once the tunnel is up. A tunnel whose servers are all on the local network resolves them as one without DNS does, on
-    /// the local network, and the status says so.
+    /// once the tunnel is up. A tunnel whose servers are all outside it resolves them as one without DNS does, on the local
+    /// network, and the status says so.
     func resolvesThroughTunnel(_ profile: TunnelProfile) -> Bool {
-        !profile.exclusions.hostNames.isEmpty && !Self.tunnelDNSServers(profile, underlay: underlay).isEmpty
+        !profile.exclusions.hostNames.isEmpty && !Self.tunnelDNSServers(profile).isEmpty
     }
 
     /// Records the state for `profile` and its excluded host names for the policy, routes and status. A tunnel that sets
@@ -140,7 +135,7 @@ package extension TunnelController {
         guard case .active = snapshot.phase, let due = exclusionState.tunnelLookupAt, clock.now >= due,
               let profile = policyProfile, exclusionState.profileID == profile.id, resolvesThroughTunnel(profile),
               journal.snapshot().captiveWindow == nil, let identity = resource(generation).identity else { return }
-        let servers = Self.tunnelDNSServers(profile, underlay: underlay)
+        let servers = Self.tunnelDNSServers(profile)
         let index = identity.interfaceIndex
         let found = await lookUpExclusions(profile.exclusions.hostNames) { [ports] host in
             try await ports.resolver.answer(host: host, throughTunnel: index, servers: servers)

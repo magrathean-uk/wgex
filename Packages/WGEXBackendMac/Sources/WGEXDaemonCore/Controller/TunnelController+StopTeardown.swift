@@ -58,7 +58,8 @@ package extension TunnelController {
             throw DaemonFailure.controllerOperationFailed
         }
         maintenanceState.retryAttempt = 0
-        needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure(doubts: true)
+        // The empty anchor claims nothing. A stop that leaves blocking rules (Lockdown, a switch) keeps what stands against them.
+        needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure(doubts: failurePolicy == .disconnected)
         transition(.idle, protection: failurePolicy == .disconnected ? .unprotected : .blocked)
     }
 

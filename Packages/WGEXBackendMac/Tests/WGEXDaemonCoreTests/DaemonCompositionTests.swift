@@ -250,6 +250,7 @@ private struct DaemonCompositionTests {
     func `fresh composition recovers intended up from the same directory after modelled process death`() async throws {
         let fixture = try CompositionFixture(harness: ControllerHarness()); try await fixture.connect()
         let first = try await fixture.installAndStart()
+        let started = fixture.harness.trace.calls.count
         let recovered = try fixture.harness.replacementController()
         let fresh = DaemonComposition(
             controller: recovered,
@@ -261,7 +262,7 @@ private struct DaemonCompositionTests {
         try await fresh.controller.reconcileAtStartup()
         #expect(await recovered.currentGeneration > first)
         #expect(await recovered.status.protection == .protected)
-        let entries = fixture.harness.trace.calls
+        let entries = Array(fixture.harness.trace.calls.dropFirst(started))
         let blocking = try #require(entries.firstIndex(of: "pf.error"))
         let inspection = try #require(entries.lastIndex(of: "reality.inspect"))
         #expect(blocking < inspection)

@@ -424,7 +424,7 @@ private extension DaemonCompositionPFTests {
         let controller = makeController(harness, enforcer: enforcer, measurePolicyInVerifier: true)
         _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
         guard case .active = await controller.status.phase else {
-            Issue.record("the start was refused: \(await controller.status.phase)"); return
+            await Issue.record("the start was refused: \(controller.status.phase)"); return
         }
         #expect(await controller.status.protection == .unknown)
         #expect(await controller.protectionFailureReason == PolicyDoubt.earlierPass.message)

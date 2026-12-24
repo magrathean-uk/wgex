@@ -42,9 +42,9 @@ public nonisolated extension MacStrings {
         "Remove \(entry)"
     }
 
-    /// Under a host-name exclusion in the Edit sheet when the tunnel sets no DNS server.
+    /// Under a host-name exclusion in the Edit sheet when the tunnel has no DNS server inside it.
     static let exclusionNameOnLocalNetwork =
-        "This tunnel sets no DNS server, so the network you are on decides which addresses this name stands for."
+        "This tunnel has no DNS server inside the tunnel, so the network you are on decides which addresses this name stands for."
     /// What an applied host name became, on the tunnel page: "203.0.113.5 (looked up through the tunnel)".
     static let exclusionViaTunnel = "looked up through the tunnel"
     static let exclusionViaNetwork = "looked up on the local network"

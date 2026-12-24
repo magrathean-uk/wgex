@@ -374,7 +374,7 @@ Add one in the editor, in the **Exclusions** group. Type an **Address, range or 
 - a host name, such as `example.com`; on iPhone and iPad WGEX looks it up on the network you are on, not through the tunnel, so that network sees the name and its answer decides which addresses skip the tunnel; the Mac asks the tunnel's DNS, see below;
 - on the Mac, a local port such as `1911`, `1911/tcp` or `6881-6889/udp`.
 
-A host name on the Mac stands for the addresses the tunnel's own DNS gives it, asked through the tunnel once the tunnel is up. Until the tunnel has answered, the name excludes nothing and its traffic stays in the tunnel. The network you are on is not asked, so a hotel or café network cannot choose what leaves the tunnel. If the tunnel sets no DNS server, the Mac has only the network's resolver and uses it; then the network you are on decides which addresses the name stands for, and the editor says so under the name. The tunnel page and `wgex status` show the addresses each name stands for and who looked them up.
+A host name on the Mac stands for the addresses the tunnel's own DNS gives it, asked through the tunnel once the tunnel is up. Until the tunnel has answered, the name excludes nothing and its traffic stays in the tunnel. The network you are on is not asked, so a hotel or café network cannot choose what leaves the tunnel. If the tunnel has no DNS server inside it (none set, or none that Allowed IPs carry), the Mac uses the network's resolver; then the network you are on decides which addresses the name stands for, and the editor says so under the name. The tunnel page and `wgex status` show the addresses each name stands for and who looked them up.
 
 A tunnel holds up to 64 exclusions and up to 16 port exclusions. A port exclusion cannot cover 49152 to 65535. An exclusion cannot cover the tunnel's own address, DNS server or endpoint.
 
@@ -385,7 +385,7 @@ Open the **Exclusions** row on the tunnel's page to see the state of each one:
 | applies when connected | Applies when connected | The tunnel is not up, so nothing is applied yet. |
 | | Not known yet: the VPN extension has not reported on it. | The tunnel has just connected, or its extension did not answer. |
 | applied | Applied | Traffic to it skips the tunnel. |
-| applied: 198.51.100.7 (looked up through the tunnel) | | A host name on the Mac, with the addresses it stands for now. "Looked up on the local network" means the tunnel sets no DNS server. |
+| applied: 198.51.100.7 (looked up through the tunnel) | | A host name on the Mac, with the addresses it stands for now. "Looked up on the local network" means the tunnel has no DNS server inside it. |
 | applied to IPv4 only, IPv6 traffic stays in the tunnel | Applied to IPv4 only. Its IPv6 traffic stays in the tunnel. | A port exclusion holds for IPv4 only. |
 | not applied: Force all traffic is on | Not applied: Force all traffic is on. | iPhone and iPad do not apply exclusions while Force all traffic is on. |
 | not applied: port exclusions are not supported here | Not applied: port exclusions are not supported on this device. | Port exclusions work on the Mac only. |
