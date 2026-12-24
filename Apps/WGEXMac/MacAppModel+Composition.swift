@@ -222,6 +222,7 @@
                 saveDaemon: { profile, option in try await daemon.saveStartup(profile, options: option.profileOptions) },
                 setLoginItem: MacLoginItemController.setEnabled,
                 saveDocument: { try await persistence.store.save($0) }, loadProfiles: { try await persistence.store.list() },
+                keepsLoginItem: { await (try? persistence.load().openAtLogin) ?? false },
             )
             let settings = MacGlobalSettingsController(send: { settings, authorization in
                 guard case .ok = try await daemon.client.request(.setGlobalSettings(settings), authorization: authorization) else {
@@ -238,6 +239,7 @@
                 errorCopy: MacAppErrorCopy.resolve,
                 savePreferences: { try await persistence.save($0) },
                 saveStartup: { try await startup.save($0, option: $1) },
+                setOpenAtLogin: { try await startup.setOpenAtLogin($0) },
                 openCaptiveWindow: { seconds in try await viaDaemon { try await daemon.openCaptiveWindow(seconds: seconds) } },
                 extendCaptiveWindow: { seconds in try await viaDaemon { try await daemon.extendCaptiveWindow(seconds: seconds) } },
                 closeCaptiveWindow: { try await viaDaemon { try await daemon.closeCaptiveWindow() } },

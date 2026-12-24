@@ -397,7 +397,9 @@ Excluded traffic can leave outside the tunnel. Use exclusions only for traffic y
 
 Connect on demand starts and stops a tunnel by network, without you.
 
-**Mac.** Edit the tunnel and use **On-demand activation**. Turn on **Ethernet**, **Wi-Fi** or both. For Wi-Fi, choose **Any network**, **Only these networks** or **Except these networks**, and add **Network name** entries. **Add connected network** adds the one you are on. Names need Location access for WGEX, and WGEX must be open to read the name. The background service applies the rules, also while WGEX is closed.
+**Mac.** Edit the tunnel and use **On-demand activation**. Turn on **Ethernet**, **Wi-Fi** or both. For Wi-Fi, choose **Any network**, **Only these networks** or **Except these networks**, and add **Network name** entries. **Add connected network** adds the one you are on. Names need Location access for WGEX, and WGEX must be running to read the name. The background service applies rules without names, such as Ethernet or Wi-Fi on any network, also while WGEX is closed. A rule that lists Wi-Fi names stops working after a restart until WGEX is open: an **Only these networks** rule leaves the tunnel as it is, and an **Except these networks** rule connects everywhere. WGEX does not open at login by itself. When a saved tunnel has such a rule and **Open WGEX at login** is off, the editor, the tunnel page and **General** show a line with a button that turns it on. **Check for updates automatically** also works only while WGEX is running.
+
+To open WGEX at login, turn on **Open WGEX at login** on the **General** page. It is off on a first install. A tunnel set to **When I log in** opens WGEX at login too.
 
 The tunnel's page has a **Connect on demand** row that shows the rule, and **Connect automatically** with **Never**, **When I log in** or **At start-up**. "At start-up" connects before anyone logs in. It needs secure install and the Mac must be unlocked before the encrypted startup disk is available. While a tunnel is enabled for on-demand its rules decide, also at login: **When I log in** then connects nothing by itself.
 
@@ -440,7 +442,8 @@ A signed Mac release with an update feed checks for updates. None has been publi
 
 - WGEX downloads an update in the background. After **Secure install**, which WGEX needs for normal use, it is installed only when you choose: the menu item reads **Install Update…** and opens the update window. After **Install** there, macOS asks for an administrator's password.
 - Without secure install WGEX may install an update by itself while no tunnel is running and nothing is open in WGEX. While one waits, the menu item reads **Install Update and Restart…**.
-- A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
+- **The app restarts.** A running tunnel stays connected while WGEX itself restarts, because the background service runs it. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button, and the menu bar mark shows a small dot until it is done.
+- **The service restarts.** Choose **Update Service…** (or **Finish Update…** on that page) and enter your administrator password. If a tunnel is active, it disconnects while the service is replaced and connects again afterwards. Any kill switch rules stay loaded meanwhile. Do not do this in the middle of a call or a remote session.
 - WGEX asks the update server for the list of releases and downloads them from GitHub. No profile of your Mac is sent.
 - You cannot go back to an older version. Its background service refuses to run, and the **Background Service** page says **Downgrade detected**. Install the newer version again, or one that is newer still.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.

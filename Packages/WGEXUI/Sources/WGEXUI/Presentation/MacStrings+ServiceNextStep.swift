@@ -11,7 +11,7 @@ public nonisolated extension MacStrings {
     /// Next step while an allowed service has not yet started.
     static let nextStepStarting = "The background service is starting. This usually takes a few seconds. If it does not start, register it again."
     /// Next step while an update waits to finish.
-    static let nextStepUpdatePending = "An update is waiting to finish. Finishing it restarts the background service."
+    static let nextStepUpdatePending = "An update is waiting to finish. Finishing it restarts the background service. A running tunnel disconnects meanwhile and connects again afterwards, with any kill switch rules staying loaded."
     /// Next step text while the first registration or a check is still in progress.
     static let nextStepRegistering = "Setting up the background service…"
     /// Next step text when nothing is needed.

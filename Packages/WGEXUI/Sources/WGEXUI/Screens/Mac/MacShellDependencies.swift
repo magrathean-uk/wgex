@@ -22,6 +22,8 @@
         public var errorCopy: (any Error) -> MacErrorCopy
         public var savePreferences: (MacPreferences) async throws -> Void
         public var saveStartup: (TunnelProfile, MacStartupOption) async throws -> Void
+        /// Adds or removes the app-wide login item for the "Open WGEX at login" switch.
+        public var setOpenAtLogin: (Bool) async throws -> Void
         public var openCaptiveWindow: (Int) async throws -> Void
         /// Asks the service for the open window's one extension, of the given length (it clamps to its own limit).
         public var extendCaptiveWindow: (Int) async throws -> Void
@@ -56,6 +58,7 @@
             errorCopy: @escaping (any Error) -> MacErrorCopy = { MacErrorCopy(error: $0) },
             savePreferences: @escaping (MacPreferences) async throws -> Void = { _ in },
             saveStartup: @escaping (TunnelProfile, MacStartupOption) async throws -> Void = { _, _ in throw ServiceError.unsupported },
+            setOpenAtLogin: @escaping (Bool) async throws -> Void = { _ in },
             openCaptiveWindow: @escaping (Int) async throws -> Void = { _ in throw ServiceError.unsupported },
             extendCaptiveWindow: @escaping (Int) async throws -> Void = { _ in throw ServiceError.unsupported },
             closeCaptiveWindow: @escaping () async throws -> Void = { throw ServiceError.unsupported },
@@ -72,6 +75,7 @@
             self.errorCopy = errorCopy
             self.savePreferences = savePreferences
             self.saveStartup = saveStartup
+            self.setOpenAtLogin = setOpenAtLogin
             self.openCaptiveWindow = openCaptiveWindow
             self.extendCaptiveWindow = extendCaptiveWindow
             self.closeCaptiveWindow = closeCaptiveWindow

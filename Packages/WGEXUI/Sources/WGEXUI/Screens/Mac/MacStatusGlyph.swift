@@ -10,9 +10,11 @@
         public static let side: CGFloat = 18
 
         /// A new template image; the drawing runs per backing scale, so 1x and 2x stay crisp.
-        public static func image(for state: MenuBarIconState) -> NSImage {
+        /// `attention` adds the small dot in the lower right, cut clear of the tunnel, in the same template ink.
+        public static func image(for state: MenuBarIconState, attention: Bool = false) -> NSImage {
             let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { _ in
                 draw(state)
+                if attention { attentionDot() }
                 return true
             }
             image.isTemplate = true
@@ -186,6 +188,15 @@
             hands.line(to: NSPoint(x: 9, y: 9))
             hands.line(to: NSPoint(x: 10.6, y: 9.9))
             hands.stroke()
+        }
+
+        /// The needs-attention dot. The bottom run of the S ends at x 12.25, so the lower right corner is free; a clear margin
+        /// still keeps the dot apart from the mark in light, dark and tinted menu bars.
+        private static func attentionDot() {
+            let centre = NSPoint(x: 14.9, y: 14.9)
+            erase { NSBezierPath(ovalIn: NSRect(x: centre.x - 3.3, y: centre.y - 3.3, width: 6.6, height: 6.6)).fill() }
+            ink.set()
+            NSBezierPath(ovalIn: NSRect(x: centre.x - 2.3, y: centre.y - 2.3, width: 4.6, height: 4.6)).fill()
         }
 
         // MARK: Cut-outs

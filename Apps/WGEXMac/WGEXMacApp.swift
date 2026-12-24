@@ -246,6 +246,7 @@ private struct MacEditorScene: View {
             )
             // The sheet's own state (the text of Edit as Text, keys included) belongs to one editor and never passes to another.
             .id(ObjectIdentifier(editor))
+            .environment(\.macOpenAtLoginShell, model.shell)
         }
     }
 }
