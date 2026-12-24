@@ -20,6 +20,7 @@ and versions are calendar versions (`YYYY.M.N`).
 - General settings show where the `wgex` tool is and one line that links it into `/usr/local/bin`; the line stops without changing anything if that name already exists in any form.
 - iPhone and iPad: **Pause for Sign-In** on a tunnel with the kill switch on. It turns the kill switch off for two minutes so a hotel or airport sign-in page can load, and turns it back on when the time is up (while WGEX is open), at **End Now**, or the next time WGEX runs; a notification says when it is still off. It is not offered while always-on lockdown is on.
 - iPhone and iPad: import several `.conf` or ZIP files at once (up to 64 files and 1,024 tunnels), drag files onto the app on iPad, and delete the imported files afterwards, one choice per file.
+- iPhone and iPad: a configuration that lacks an address, a server or an AllowedIPs range can be added and finished later in the editor. It is listed as **Needs finishing** and cannot be switched on until then, as on the Mac.
 
 ### Changed
 

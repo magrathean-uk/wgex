@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 import Foundation
 import Synchronization
 import Testing
@@ -7,20 +8,20 @@ import WGEXCore
 import WGEXProfileStore
 
 /// Fake Keychain: FakeSecrets plus a lock (every load and store answers `.locked`) and refusable deletions.
-private final class TestKeychain: PersistentReferenceSecretStore {
-    let inner = FakeSecrets()
+internal final class TestKeychain: PersistentReferenceSecretStore {
+    internal let inner = FakeSecrets()
     private let locked = Mutex(false)
     private let refuseDelete = Mutex(false)
 
-    var count: Int {
+    internal var count: Int {
         inner.count
     }
 
-    func setLocked(_ value: Bool) {
+    internal func setLocked(_ value: Bool) {
         locked.withLock { $0 = value }
     }
 
-    func setRefuseDeletes(_ value: Bool) {
+    internal func setRefuseDeletes(_ value: Bool) {
         refuseDelete.withLock { $0 = value }
     }
 
@@ -33,53 +34,53 @@ private final class TestKeychain: PersistentReferenceSecretStore {
         if refuseDelete.withLock({ $0 }) { throw .locked }
     }
 
-    func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
+    internal func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
         try check(); try await inner.store(secret, for: id)
     }
 
-    func load(_ id: SecretID) async throws(SecretStoreError) -> SecretBytes {
+    internal func load(_ id: SecretID) async throws(SecretStoreError) -> SecretBytes {
         try check(); return try await inner.load(id)
     }
 
-    func delete(_ id: SecretID) async throws(SecretStoreError) {
+    internal func delete(_ id: SecretID) async throws(SecretStoreError) {
         try checkDelete(); try await inner.delete(id)
     }
 
-    func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
+    internal func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
         try check(); try await inner.replace(id, with: secret)
     }
 
-    func exists(_ id: SecretID) async throws(SecretStoreError) -> Bool {
+    internal func exists(_ id: SecretID) async throws(SecretStoreError) -> Bool {
         try check(); return try await inner.exists(id)
     }
 
-    func persistentReference(for id: SecretID) async throws(SecretStoreError) -> Data {
+    internal func persistentReference(for id: SecretID) async throws(SecretStoreError) -> Data {
         try check(); return try await inner.persistentReference(for: id)
     }
 
-    func load(persistentReference: Data) async throws(SecretStoreError) -> SecretBytes {
+    internal func load(persistentReference: Data) async throws(SecretStoreError) -> SecretBytes {
         try check(); return try await inner.load(persistentReference: persistentReference)
     }
 
-    func delete(persistentReference: Data) async throws(SecretStoreError) {
+    internal func delete(persistentReference: Data) async throws(SecretStoreError) {
         try checkDelete(); try await inner.delete(persistentReference: persistentReference)
     }
 }
 
 /// Fake NETunnelProviderManager adapter: one installed revision per profile.
 @MainActor
-private final class FakeManager {
-    var installed: [UUID: TunnelProfile] = [:]
-    var failInstall = false
+internal final class FakeManager {
+    internal var installed: [UUID: TunnelProfile] = [:]
+    internal var failInstall = false
     /// The failed install still left its manager behind (a partial NE save).
-    var leaveManagerOnFailure = false
-    var failRemove = false
-    var cancelInstall = false
-    var installs = 0
+    internal var leaveManagerOnFailure = false
+    internal var failRemove = false
+    internal var cancelInstall = false
+    internal var installs = 0
     /// Runs at the start of every install, before it can fail.
-    var onInstall: (() -> Void)?
+    internal var onInstall: (() -> Void)?
 
-    var adapter: MobileProfileRepository.Manager {
+    internal var adapter: MobileProfileRepository.Manager {
         .init(
             install: { profile in
                 self.installs += 1
@@ -104,25 +105,29 @@ private final class FakeManager {
 }
 
 @MainActor
-private final class Rig {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-mobile-\(UUID().uuidString)")
-    let keychain = TestKeychain()
-    let manager = FakeManager()
+internal final class Rig {
+    internal let root = FileManager.default.temporaryDirectory.appendingPathComponent("wgex-mobile-\(UUID().uuidString)")
+    internal let keychain = TestKeychain()
+    internal let manager = FakeManager()
+    internal var admitsIncomplete = false // Stores read unfinished tunnels, as the app's do.
 
     deinit { try? FileManager.default.removeItem(at: root) }
 
     /// A fresh process on the same persisted stores.
-    func launch(crash: ((MobileProfileRepository.SavePoint) throws -> Void)? = nil) -> MobileProfileRepository {
-        MobileProfileRepository(container: root, store: ProfileStore(container: root), keychain: keychain, crashPoint: crash)
+    internal func launch(crash: ((MobileProfileRepository.SavePoint) throws -> Void)? = nil) -> MobileProfileRepository {
+        MobileProfileRepository(
+            container: root, store: ProfileStore(container: root, admitsIncomplete: admitsIncomplete), keychain: keychain,
+            crashPoint: crash,
+        )
     }
 
-    func stored() async throws -> [TunnelProfile] {
-        try await ProfileStore(container: root).list()
+    internal func stored() async throws -> [TunnelProfile] {
+        try await ProfileStore(container: root, admitsIncomplete: admitsIncomplete).list()
     }
 
     /// Saves a fixture profile through `repository` (a fresh launch by default). With `previous` it is an edit of that stored
     /// profile, as the editor submits it: the stored references with replacement key bytes. Without, a new profile.
-    func save(
+    internal func save(
         _ name: String, previous: TunnelProfile? = nil, via repository: MobileProfileRepository? = nil,
     ) async throws -> TunnelProfile {
         let repository = repository ?? launch()
@@ -137,18 +142,18 @@ private final class Rig {
         return try await repository.save(edited, secrets: secrets, previous: previous, manager: manager.adapter)
     }
 
-    func create(_ name: String = "Mobile") async throws -> TunnelProfile {
+    internal func create(_ name: String = "Mobile") async throws -> TunnelProfile {
         try await save(name)
     }
 
-    func onDemandEdit(_ previous: TunnelProfile, via repository: MobileProfileRepository? = nil) async throws -> TunnelProfile {
+    internal func onDemandEdit(_ previous: TunnelProfile, via repository: MobileProfileRepository? = nil) async throws -> TunnelProfile {
         var edited = previous
         edited.onDemand = previous.onDemand == .off ? .cellularOnly : .off
         return try await (repository ?? launch()).saveKeepingKeys(edited, previous: previous, manager: manager.adapter)
     }
 
     /// Profile, manager and Keychain agree, and nothing is orphaned: every item belongs to a listed document.
-    func expectAgreement(items: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    internal func expectAgreement(items: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         let profiles = try await stored()
         let composition = ProfileComposition(strategy: .persistentReferences(keychain))
         #expect(Set(manager.installed.keys) == Set(profiles.map(\.id)), "manager set", sourceLocation: sourceLocation)
@@ -164,14 +169,14 @@ private final class Rig {
         #expect(keychain.count == items, "no orphaned items", sourceLocation: sourceLocation)
     }
 
-    func restoreTwice(_ repository: MobileProfileRepository? = nil) async -> MobileProfileRepository.Restoration {
+    internal func restoreTwice(_ repository: MobileProfileRepository? = nil) async -> MobileProfileRepository.Restoration {
         let first = repository ?? launch()
         _ = await first.restore(manager: manager.adapter)
         return await launch().restore(manager: manager.adapter)
     }
 }
 
-private func fixture(_ name: String) throws -> ParsedConfiguration {
+internal func fixture(_ name: String) throws -> ParsedConfiguration {
     let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     var bytes = try Array(Data(contentsOf: root.appendingPathComponent("Tests/Fixtures/conf/single-peer-full-tunnel.conf")))
@@ -183,11 +188,11 @@ private func fixture(_ name: String) throws -> ParsedConfiguration {
 
 private let points: [MobileProfileRepository.SavePoint] = [.intentWritten, .keysStored, .documentSaved, .installed, .committed, .retired]
 
-private func terminate(at point: MobileProfileRepository.SavePoint) -> (MobileProfileRepository.SavePoint) throws -> Void {
+internal func terminate(at point: MobileProfileRepository.SavePoint) -> (MobileProfileRepository.SavePoint) throws -> Void {
     { if $0 == point { throw MobileProfileRepository.SimulatedTermination() } }
 }
 
-private func isReady(
+internal func isReady(
     _ restoration: MobileProfileRepository
         .Restoration,
 ) -> (profiles: [TunnelProfile], pending: MobileProfileRepository.Pending)? {
@@ -573,8 +578,7 @@ private extension MobileProfileRepositoryTests {
 
 @MainActor
 extension MobileProfileRepositoryTests {
-    /// A file near the parse limit with escape-heavy hook text: the quotes double when encoded, in the hook line and in the kept
-    /// original. The document must stay one the store (and so the tunnel provider) can read, so the original is not kept.
+    /// Near the parse limit, escape-heavy hook text doubles in size when encoded; the original is dropped so the document stays readable.
     @Test
     private func `an original that would take the document over the store's bound is not kept, and the tunnel stays loadable`(
     ) async throws {

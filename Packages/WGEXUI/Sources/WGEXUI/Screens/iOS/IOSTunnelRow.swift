@@ -27,7 +27,9 @@
                         Text(profile.name)
                     }
                     .labelsHidden()
-                    .disabled(model.isBusy || model.applyingProfileID == profile.id || model.keyIsMissing(profile.id))
+                    .disabled(
+                        model.isBusy || model.applyingProfileID == profile.id || model.keyIsMissing(profile.id) || !profile.isComplete,
+                    )
                     .accessibilityIdentifier("wgex.tunnel.listSwitch.\(profile.id.uuidString)")
                 }
             }
@@ -42,6 +44,11 @@
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
                 if let word {
                     Text(word).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary).monospacedDigit()
+                }
+                if !profile.isComplete {
+                    Text("\(PlatformStrings.needsFinishing). \(PlatformStrings.needsFinishingReason(for: profile))")
+                        .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
+                        .accessibilityIdentifier("wgex.tunnel.needsFinishing.\(profile.id.uuidString)")
                 }
                 if model.keyIsMissing(profile.id) {
                     Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)

@@ -10,7 +10,7 @@ import WGEXProfileStore
 import WGEXUI
 
 /// Records what the pause asks of the notification centre.
-internal actor NoticeRecorder: SignInPauseNotifying {
+internal actor NoticeRecorder {
     internal let allowed: Bool
     internal private(set) var asked = 0
     internal private(set) var scheduled: [Date] = []
@@ -22,6 +22,8 @@ internal actor NoticeRecorder: SignInPauseNotifying {
     internal func schedule(endingAt date: Date, now _: Date) { if allowed { scheduled.append(date) } }
     internal func cancel() { cancelled += 1; scheduled = [] }
 }
+
+extension NoticeRecorder: SignInPauseNotifying {}
 
 /// A manual clock for the window.
 internal final class SignInClock: @unchecked Sendable {

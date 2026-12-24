@@ -319,7 +319,7 @@ internal extension AppModel {
         guard let review, review.canImport, !isBusy else { return }
         var prepared: ProfileEditorModel?
         review.confirm { profile, secrets in
-            prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
+            prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, allowsIncomplete: true)
         }
         guard let prepared else { return }
         await commitImport(prepared, connect: false, source: review)
@@ -327,7 +327,9 @@ internal extension AppModel {
 
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
-        let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
+        let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets, allowsIncomplete: true)
+        // A tunnel that is not finished is only ever added: it has nothing to connect.
+        let connect = connect && profile.isComplete
         // Add and Activate replaces a running connection only after the person has been told which one.
         if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
             stagedSwitch = prepared
@@ -405,7 +407,8 @@ internal extension AppModel {
             let parsed = try parseWgQuick(&bytes)
             var profile = parsed.profile
             profile.name = name
-            profile.onDemand = onDemand
+            // A tunnel that cannot run yet has no on-demand rules; its editor offers them once it is finished.
+            profile.onDemand = profile.isComplete ? onDemand : .off
             profile.protection = newTunnelProtection
             // The parser blocks IPv6 only for a full IPv4-only tunnel; a split tunnel leaves it alone.
             profile.protection.ipv6Policy = parsed.profile.protection.ipv6Policy
@@ -415,7 +418,10 @@ internal extension AppModel {
                 secrets: ProfileComposition.copySecrets(parsed.secrets),
                 original: parsed.original,
             )
-            return ImportReviewModel(parsed: reviewed, existingProfiles: profiles)
+            let review = ImportReviewModel(parsed: reviewed, existingProfiles: profiles)
+            // A valid file that is not finished is offered with a warning and added as a tunnel to finish in the editor.
+            review.admitsDrafts = true
+            return review
         } catch let error as ConfigParseError {
             return ImportReviewModel(parseError: error, name: name, existingProfiles: profiles)
         } catch {

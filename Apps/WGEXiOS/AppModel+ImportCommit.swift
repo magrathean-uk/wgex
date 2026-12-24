@@ -127,6 +127,11 @@ internal extension AppModel {
         }
     }
 
+    /// Why a tunnel that was added unfinished cannot be switched on or started yet (it has no VPN configuration); nil when it can.
+    func unfinishedReason(_ id: UUID) -> String? {
+        profiles.first { $0.id == id }.flatMap { $0.isComplete ? nil : PlatformStrings.needsFinishingReason(for: $0) }
+    }
+
     func confirmSwitch() async {
         guard let prepared = stagedSwitch else { return }
         let source = stagedSwitchReview

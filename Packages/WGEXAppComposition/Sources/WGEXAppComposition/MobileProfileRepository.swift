@@ -12,6 +12,11 @@ import WGEXProfileStore
 /// the store rolls forward, anything else rolls back and deletes only the orphan new items; a newer revision is never
 /// overwritten. The journal holds public documents, secret identities and opaque persistent references, never key material.
 ///
+/// A tunnel that is not finished (no address, no server, or no AllowedIPs range; `TunnelProfile.isComplete`) is a normal saved
+/// item here: its document, keys and journal entries follow the same steps, but nothing is handed to the manager, so no VPN
+/// configuration exists for it until a save completes it. A complete tunnel is never saved back to an unfinished one, so a
+/// configuration that was installed is never left behind for a document that cannot run.
+///
 /// Not used for tvOS (identity strategy, `ProfileComposition.commit`), nor for the fake backend's in-memory store.
 @MainActor
 public final class MobileProfileRepository {
@@ -29,6 +34,8 @@ public final class MobileProfileRepository {
         case operationInProgress
         /// An unfinished earlier save was resolved and the stored document is no longer the revision the caller edited.
         case revisionChanged
+        /// A tunnel that can run cannot be saved back to one that cannot: its VPN configuration would be left behind.
+        case wouldUnfinish
         /// The transaction journal cannot be read; nothing is changed until it can be.
         case journalUnreadable
     }
@@ -133,6 +140,7 @@ public final class MobileProfileRepository {
     ) async throws -> TunnelProfile {
         try begin()
         defer { working = false }
+        try Self.refuseUnfinishing(profile, previous: previous)
         try await settlePending(profile.id, previous: previous, manager: manager)
         var plan: [SecretRef: SecretID] = [:]
         for reference in [profile.secrets.privateKey] + Array(profile.secrets.presharedKeys.values) where plan[reference] == nil {
@@ -163,6 +171,7 @@ public final class MobileProfileRepository {
     public func saveKeepingKeys(_ profile: TunnelProfile, previous: TunnelProfile, manager: Manager) async throws -> TunnelProfile {
         try begin()
         defer { working = false }
+        try Self.refuseUnfinishing(profile, previous: previous)
         try await settlePending(profile.id, previous: previous, manager: manager)
         var intent = PendingSave(profileID: profile.id, newKeys: [], previous: previous, saved: Self.publicCopy(profile))
         try record(intent)
@@ -179,7 +188,10 @@ public final class MobileProfileRepository {
     ) async throws -> TunnelProfile {
         try await store.save(saved)
         try crashPoint?(.documentSaved)
-        try await manager.install(Self.wire(saved))
+        // An unfinished tunnel is stored and journalled like any other, and installed in no manager.
+        if saved.isComplete {
+            try await manager.install(Self.wire(saved))
+        }
         try crashPoint?(.installed)
         // Committed. From here the save reports success whatever happens to the journal or the retirement.
         await commit(intent)
@@ -388,7 +400,7 @@ extension MobileProfileRepository {
         let stored = try await storedDocument(intent.profileID)
         let wroteIt = Self.wrote(intent, stored)
         if wroteIt, !intent.rollingBack {
-            if let saved = intent.saved {
+            if let saved = intent.saved, saved.isComplete {
                 try await manager.install(Self.wire(saved))
             }
             complete(intent, in: &journal)
@@ -422,7 +434,8 @@ extension MobileProfileRepository {
         }
         let now = try await storedDocument(intent.profileID)
         if intent.managerPending {
-            if let target {
+            // An unfinished target has no configuration: what the failed save installed is removed, as for a new tunnel.
+            if let target, target.isComplete {
                 try await manager.install(Self.wire(target))
             } else {
                 try await removeManager(intent.profileID, manager)
@@ -486,6 +499,10 @@ extension MobileProfileRepository {
     private func begin() throws {
         guard !working else { throw Failure.operationInProgress }
         working = true
+    }
+
+    private static func refuseUnfinishing(_ profile: TunnelProfile, previous: TunnelProfile?) throws {
+        if !profile.isComplete, previous?.isComplete == true { throw Failure.wouldUnfinish }
     }
 
     private func removeManager(_ id: UUID, _ manager: Manager) async throws {

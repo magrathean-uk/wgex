@@ -8,28 +8,32 @@ import WGEXCore
 /// S7: iPhone and iPad pages show the flags NetworkExtension really runs with, not the stored ones.
 private struct IOSEffectiveFlagsTests {
     /// The protection rows of the tunnel page itself.
-    private func value(_ row: String, _ policy: ProtectionPolicy) -> String? {
-        IOSTunnelPagePresentation(
-            profile: TunnelProfile(name: "Home"), status: .idle, activeProfileID: nil, userInitiated: true, statistics: nil,
+    private func value(_ row: String, _ policy: ProtectionPolicy) throws -> String? {
+        // A finished tunnel: an unfinished one has no protection rows.
+        var profile = TunnelProfile(name: "Home")
+        profile.interface.addresses = try [IPAddressRange("10.8.0.2/32")]
+        try profile.peers.append(PeerConfiguration(publicKey: PrivateKey.generate().publicKey(), allowedIPs: [IPAddressRange("0.0.0.0/0")]))
+        return IOSTunnelPagePresentation(
+            profile: profile, status: .idle, activeProfileID: nil, userInitiated: true, statistics: nil,
             protection: policy, device: .iPhone,
         ).groups.first { $0.id == "protection" }?.rows.first { $0.id == row }?.value
     }
 
     @Test
-    func `a kill switch reads on and the local network blocked`() {
+    func `a kill switch reads on and the local network blocked`() throws {
         var policy = ProtectionPolicy(ipv6Policy: .tunnel, killSwitch: true)
         // Stored flags say the opposite: kill switch off, local network allowed.
         policy.ios.includeAllNetworks = false
         policy.ios.excludeLocalNetworks = true
-        #expect(value("killSwitch", policy) == MacStrings.killSwitchOn)
-        #expect(value("localNetwork", policy) == MacStrings.localNetworkNotAllowed)
+        #expect(try value("killSwitch", policy) == MacStrings.killSwitchOn)
+        #expect(try value("localNetwork", policy) == MacStrings.localNetworkNotAllowed)
     }
 
     @Test
-    func `without a kill switch the stored flags are shown unchanged`() {
+    func `without a kill switch the stored flags are shown unchanged`() throws {
         let policy = ProtectionPolicy(ipv6Policy: .tunnel)
-        #expect(value("killSwitch", policy) == MacStrings.off)
-        #expect(value("localNetwork", policy) == MacStrings.localNetworkAllowed)
+        #expect(try value("killSwitch", policy) == MacStrings.off)
+        #expect(try value("localNetwork", policy) == MacStrings.localNetworkAllowed)
     }
 }
 

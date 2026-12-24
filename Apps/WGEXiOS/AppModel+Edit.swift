@@ -22,6 +22,7 @@ internal extension AppModel {
             editor = try ProfileEditorModel(
                 profile: profile, secrets: packed,
                 publicKeysInUse: Set(profiles.filter { $0.id != profile.id }.map(\.interface.publicKey)),
+                allowsIncomplete: true,
             )
         } catch SecretStoreError.notFound where usesFakeBackend {
             report("The keys of this tunnel are unavailable. Import the tunnel again.", about: profile.id)
@@ -29,7 +30,7 @@ internal extension AppModel {
     }
 
     func saveEditor(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets) async throws {
-        let saved = try ProfileEditorModel(profile: profile, secrets: secrets)
+        let saved = try ProfileEditorModel(profile: profile, secrets: secrets, allowsIncomplete: true)
         guard !isBusy else {
             throw EditorSaveRejected(message: IOSEditFeedback.busy)
         }

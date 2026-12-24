@@ -11,15 +11,15 @@
     /// WireGuard app, then the Mac page's groups. Counters are sampled only while this page is visible and the app is
     /// active. Edit is in the navigation bar; Delete Tunnel… is at the foot.
     public struct IOSTunnelPage<Model: IOSAppState>: View {
-        private let model: Model
-        private let profileID: UUID
+        internal let model: Model
+        internal let profileID: UUID
         /// Reports whether the protection page pushed from here has unsaved edits, so the window can ask before leaving it.
         private let onDirtyChange: ((Bool) -> Void)?
         @State private var editing = false
         @State private var deletion: IOSDeletionRequest?
         @State private var switching: IOSTunnelSwitching?
         @State private var noReply = false
-        @State private var confirmingPause = false
+        @State internal var confirmingPause = false
         @Environment(\.scenePhase) private var scenePhase
         @Environment(\.dismiss) private var dismiss
         @Environment(\.dynamicTypeSize) private var typeSize
@@ -114,7 +114,10 @@
                         }
                     }
                 }
-                IOSTunnelExportSection<Model>(model: model, profile: profile)
+                // A tunnel that is not finished has no file, QR code or share to offer: the editor finishes it first.
+                if profile.isComplete {
+                    IOSTunnelExportSection<Model>(model: model, profile: profile)
+                }
                 Section {
                     Button(role: .destructive) { requestDelete(profile) } label: {
                         Text(MacStrings.deleteTunnel).frame(maxWidth: .infinity)
@@ -146,8 +149,19 @@
                         }
                     }
                 }
-                .disabled(model.isBusy || model.applyingProfileID == profileID || model.keyIsMissing(profileID))
+                .disabled(
+                    model.isBusy || model.applyingProfileID == profileID || model.keyIsMissing(profileID) || !profile.isComplete,
+                )
                 .accessibilityIdentifier("wgex.tunnel.switch")
+                if !profile.isComplete {
+                    VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
+                        Text(PlatformStrings.needsFinishing).font(IOSDesign.body.weight(.semibold))
+                        Text(PlatformStrings.needsFinishingReason(for: profile)).font(IOSDesign.footer)
+                            .foregroundStyle(IOSDesign.textSecondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("wgex.tunnel.needsFinishing")
+                }
                 if model.keyIsMissing(profileID) {
                     Text(PlatformStrings.keyMissing).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                         .accessibilityIdentifier("wgex.tunnel.keyMissing")
@@ -163,42 +177,6 @@
                 if let message = model.operationMessage(for: profileID) {
                     Text(message).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
                 }
-            }
-        }
-
-        /// Pause for Sign-In: offered while the kill switch is in force on this running tunnel; while the window is open, the
-        /// warning, the countdown and End Now. The Mac's sign-in window has this one place on iPhone and iPad.
-        @ViewBuilder private func signInPauseRows(_ profile: TunnelProfile) -> some View {
-            if let pause = model.signInPause, pause.profileID == profileID {
-                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                    Label(PlatformStrings.signInPauseOpen, systemImage: "pause.circle").font(IOSDesign.body.weight(.semibold))
-                    Text(PlatformStrings.signInPauseWarning).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                    IOSClockText(follows: true) { now in
-                        Text(pause.countdown(at: now)).monospacedDigit().accessibilityIdentifier("wgex.tunnel.signInPause.countdown")
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                Button(PlatformStrings.signInPauseEnd) { Task { await model.endSignInPause() } }
-                    .disabled(model.isBusy)
-                    .accessibilityIdentifier("wgex.tunnel.signInPause.end")
-            } else if let refusal = IOSSignInPause.lockdownRefusal(
-                for: profile, tunnelOn: model.isTunnelOn(profileID), pause: model.signInPause,
-            ) {
-                Text(refusal).font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                    .accessibilityIdentifier("wgex.tunnel.signInPauseLockdown")
-            } else if IOSSignInPause.isOffered(for: profile, tunnelOn: model.isTunnelOn(profileID), pause: model.signInPause) {
-                Button(PlatformStrings.signInPause) { confirmingPause = true }
-                    .disabled(model.isBusy)
-                    .accessibilityIdentifier("wgex.tunnel.signInPause")
-                    .confirmationDialog(
-                        PlatformStrings.signInPause, isPresented: $confirmingPause, titleVisibility: .visible,
-                    ) {
-                        Button(PlatformStrings.signInPause) { Task { await model.startSignInPause(profileID) } }
-                            .accessibilityIdentifier("wgex.tunnel.signInPause.confirm")
-                        Button(MacStrings.cancel, role: .cancel) {}
-                    } message: {
-                        Text(PlatformStrings.signInPauseWarning)
-                    }
             }
         }
 

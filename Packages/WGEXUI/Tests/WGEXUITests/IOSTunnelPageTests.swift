@@ -209,4 +209,19 @@ private struct IOSTunnelPageTests {
         #expect(page.status.detail?.contains(MacStrings.trafficOutsideTheTunnelIs) == true)
         #expect(!page.groups.map(\.id).contains("traffic"))
     }
+
+    @Test func `a tunnel that is not finished offers no protection or on-demand rows, and says what it needs`() throws {
+        var profile = try home()
+        profile.onDemand = .off
+        profile.interface.addresses = []
+        let draft = page(profile, status: .idle, active: nil)
+        #expect(!draft.groups.map(\.id).contains("protection"))
+        #expect(PlatformStrings.needsFinishingReason(for: profile) == PlatformStrings.needsFinishingAddress)
+        profile.peers = []
+        #expect(PlatformStrings.needsFinishingReason(for: profile) == PlatformStrings.needsFinishingAddressAndServer)
+        profile.interface.addresses = try [IPAddressRange("10.8.0.2/24")]
+        #expect(PlatformStrings.needsFinishingReason(for: profile) == PlatformStrings.needsFinishingServer)
+        // The finished tunnel has them.
+        #expect(try page(home(), status: .idle, active: nil).groups.map(\.id).contains("protection"))
+    }
 }

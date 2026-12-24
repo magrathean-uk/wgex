@@ -89,7 +89,7 @@
                                 Text(note)
                             }
                         }
-                        .disabled(model.isBusy || model.keyIsMissing(tunnel.id))
+                        .disabled(model.isBusy || model.keyIsMissing(tunnel.id) || !tunnel.isComplete)
                         .accessibilityIdentifier("wgex.setup.connect.\(tunnel.id.uuidString)")
                     }
                 }
@@ -109,6 +109,7 @@
         /// The state word, as on the list, or why the tunnel cannot be turned on.
         private func note(_ tunnel: TunnelProfile) -> String? {
             if model.keyIsMissing(tunnel.id) { return PlatformStrings.keyMissing }
+            if !tunnel.isComplete { return PlatformStrings.needsFinishingReason(for: tunnel) }
             return IOSTunnelPagePresentation.listWord(
                 profileID: tunnel.id, status: model.status, activeProfileID: model.activeProfileID,
                 userInitiated: model.userInitiated, report: model.reportState,

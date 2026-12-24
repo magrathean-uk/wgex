@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import WGEXCore
+
 /// First-run and install-request copy for iPhone and iPad. English only.
 public nonisolated extension PlatformStrings {
     static let warningWhatChanges = "What changes"
@@ -31,6 +33,23 @@ public nonisolated extension PlatformStrings {
     /// The app's own settings could not be read at launch and were set aside.
     static let settingsWereReset = "WGEX could not read its own settings, so they were reset. Your tunnels were not changed."
 
+    /// A tunnel that was added without an address, a server or an AllowedIPs range. It is listed, cannot be switched on, and the
+    /// editor finishes it. The reason names what is missing and is the same text on the list, the tunnel page and the switch.
+    static let needsFinishing = "Needs finishing"
+    static let needsFinishingAddressAndServer = "Add an address and a server in the editor before this tunnel can connect."
+    static let needsFinishingAddress = "Add an address in the editor before this tunnel can connect."
+    static let needsFinishingServer = "Add a server in the editor before this tunnel can connect."
+    static let needsFinishingAllowedIPs = "Add an AllowedIPs range to a server in the editor before this tunnel can connect."
+
+    static func needsFinishingReason(for profile: TunnelProfile) -> String {
+        switch (profile.interface.addresses.isEmpty, profile.peers.isEmpty) {
+        case (true, true): needsFinishingAddressAndServer
+        case (true, false): needsFinishingAddress
+        case (false, true): needsFinishingServer
+        case (false, false): needsFinishingAllowedIPs
+        }
+    }
+
     /// A device build without the app group: nothing can be stored, so nothing is offered.
     static let storageUnavailableTitle = "This build cannot store tunnels."
     static let storageUnavailableBody = "WGEX cannot open its shared storage, so it cannot keep tunnels or keys. Install a build signed for this app: from TestFlight or the App Store, or from Xcode with your own team."
@@ -61,6 +80,7 @@ public nonisolated extension PlatformStrings {
         installNoticeContinue, installNoticeDefer, installNoticeDeferred, restoringTitle, restoringBody, lockedTitle, lockedBody,
         storageUnavailableTitle, storageUnavailableBody, keyMissing, onDemandNote, refusedFileTitle,
         unreadableTunnelTitle, unreadableTunnelNote, unreadableTunnelDelete, settingsWereReset,
+        needsFinishing, needsFinishingAddressAndServer, needsFinishingAddress, needsFinishingServer, needsFinishingAllowedIPs,
         scanPreparing, scanGuide, scanDeniedTitle, scanDeniedBody, scanUnavailableTitle, scanUnavailableBody,
         scanInterruptedTitle, scanInterruptedBody,
         scanUnreadableTitle, scanUnreadableBody, scanOpenSettings, scanTryAgain, scanOtherSources,

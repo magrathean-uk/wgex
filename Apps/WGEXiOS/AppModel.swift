@@ -197,6 +197,7 @@ internal final class AppModel: IOSAppState {
             // The client says when it left a session running that lacks the saved flags; the save that asked marks it as waiting.
             // A window open on a tunnel keeps its configuration paused through an edit; the saved setting is what changes.
             installProfile = { profile in
+                guard profile.isComplete else { return }
                 let older = try await client.installProfile(sessions.effective(profile))
                 await sessions.noteInstall(profile.id, leftOlderSession: older)
             }
@@ -211,7 +212,7 @@ internal final class AppModel: IOSAppState {
         secrets = composition.secrets
         container = composition.container
         log = IOSLogState(file: composition.logFile)
-        let profileStore = ProfileStore(container: composition.container)
+        let profileStore = ProfileStore(container: composition.container, admitsIncomplete: true)
         store = profileStore
         profileRepository = composition.repository(store: profileStore)
         #if DEBUG || WGEX_LAB_BUILD
@@ -463,6 +464,7 @@ internal extension AppModel {
             report(PlatformStrings.keyMissing, about: id)
             return
         }
+        if on, let reason = unfinishedReason(id) { operationMessage = reason; return }
         isBusy = true
         defer { isBusy = false }
         if on {
@@ -497,6 +499,9 @@ internal extension AppModel {
     func startTunnel(_ id: UUID, using backend: any TunnelBackend) async -> StartResult {
         // A tunnel whose key item is gone cannot start; nothing is stopped for it.
         if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false, reason: .secretsUnavailable) }
+        // Nor can an unfinished one.
+        let unfinished = TunnelError.invalidConfiguration(.invalidProfile)
+        if unfinishedReason(id) != nil { return .failed(stoppedPrevious: false, stopFailed: false, reason: unfinished) }
         var stopped = false
         var switchedFrom: UUID?
         if let running = activeProfileID, running != id {
