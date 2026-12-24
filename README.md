@@ -24,7 +24,7 @@
 ## Documentation
 
 - [User guide](docs/guide.md): install, add a tunnel, move from the official WireGuard app, protection, updates and troubleshooting
-- [Command line](docs/command-line.md): the `wgex` tool for the Mac: list, start, stop, review an import, export without keys
+- [Command line](docs/command-line.md): the `wgex` tool for the Mac: list, start, stop, sign-in window, review an import, export without keys and every exit code
 - [Overview](docs/overview.md): product rules and what ships
 - [Support matrix](docs/support-matrix.md)
 - [Build guide](docs/build.md)
@@ -53,10 +53,14 @@ just check       # fast gate: lint, macOS matrix, debug build, unit and race tes
 - Connect on demand, and on the Mac connect automatically at login or start-up.
 - Exclusions: keep chosen addresses, host names and ports outside the tunnel.
 - Export a tunnel as a `.conf` file or a QR code, or share it without keys; Export All writes a ZIP that WGEX can import again.
-- A `wgex` command line tool on the Mac for status, start and stop, import review and export without keys.
+- A `wgex` command line tool on the Mac for status, start and stop, the sign-in window, import review and export without keys.
 - On the Mac, WGEX is a menu bar app with no Dock icon by default, and a background service keeps the tunnel running after the window closes.
 - Event log and diagnostics export that never include private keys.
 - Private keys are shown as dots in the editor until you click them.
+
+## Support
+
+Questions and bugs go to [GitHub issues](https://github.com/magrathean-uk/wgex/issues).
 
 ## Security
 

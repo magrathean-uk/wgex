@@ -88,25 +88,34 @@ The command line leaves a small request (an action, a tunnel identifier or "all"
 
 ## Exit codes
 
-| Code | Meaning |
-| --- | --- |
-| 0 | Done. |
-| 1 | The background service is unavailable. |
-| 2 | Usage error. |
-| 3 | WGEX is not running (`import`, `export --with-keys`, `export --all`, `killswitch`), or `up` found no app to hand over the secrets. |
-| 4 | Authorisation refused. Also this tool is older than the background service (`appTooOld`): update WGEX. |
-| 8 | The app did not answer a secrets request in time. |
-| 9 | The tunnel engine failed, for example because another program already uses the tunnel's fixed listen port (`engine`). The background service itself is running; the **Log** page has the cause. |
-| 10 | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`); or `signin extend` found no window open (`noSignInWindow`) or the extension already used (`alreadyExtended`); or `signin extend` under Lockdown (`lockdownOn`). |
-| 12 | Protection or stop result unknown. Run `wgex status`. |
-| 17 | The tool and the background service do not understand each other (`protocol`), usually because the service is from another version of WGEX: open the app to finish the update. Also `signin extend` when the service is too old to say whether the window was extended (`serviceTooOld`). |
-| 18 | Stop accepted but teardown incomplete. Repeat `wgex down`. |
-| 19, 20 | Uninstall cleanup step failed, or its result is unknown. Run it again. |
-| 21 | No such tunnel, or no such file. |
-| 22 | A name matches more than one tunnel, a UUID is also another tunnel's name, or a name cannot be trusted because some saved tunnel cannot be read here (use the UUID). |
-| 23 | A file could not be read, is too large, or the output file already exists or its folder is missing. |
-| 24 | Import refused: nothing in the file can be added. |
-| 25 | The app could not do it (busy, failed), did not answer in time, or its answer did not match what is saved. |
-| 26 | The service refused to start because another VPN, or the official WireGuard app, seems to be connected (`anotherVPNActive`). The JSON has a fixed `message` and `nextStep`: turn the other VPN off first, then try again. Nothing was changed. `wgex status` shows the same as the `failure` of a failed phase; for other causes it shows the name alone, such as `engine` or `secretsUnavailable`. |
+| Code | Error name | Meaning for a script |
+| --- | --- | --- |
+| 0 | | Done. |
+| 1 | `daemonUnavailable` | The background service is not answering. Open WGEX, then try again. |
+| 2 | `usage`, `runWithoutSudo` | The command line is wrong, or the command refuses to run under `sudo`. |
+| 3 | `secretsUnavailable`, `appNotRunning` | WGEX is not running (`import`, `export --with-keys`, `export --all`, `killswitch`), or `up` found no app to hand over the secrets (also `secretsHandoffDisconnected`: the app went away mid-request). Open WGEX. |
+| 4 | `unauthorised` | Authorisation refused. Also `downgradeDetected`, `appTooOld` and `secureInstallRequired`: open WGEX to update or finish the install. `appTooOld` means that this tool is older than the background service. |
+| 5 | `recovering` | The service is recovering from a restart. Try again in a few seconds. |
+| 6 | `anotherTunnelActive` | `wgex up` was refused because another WGEX tunnel is running. Run `wgex down` first. |
+| 7 | `invalidConfiguration` | The tunnel's settings cannot be used for this. Also `multipleBootProfiles` (only one tunnel may start before login) and `onDemandNotConfigured` (the tunnel has no on-demand rules to arm). Fix it in the app. |
+| 8 | `timedOut` | The app or the service did not answer in time. Also `underlayResolverNoAnswer`. Try again. |
+| 9 | `engine` | The WireGuard engine failed, for example because another program already uses the tunnel's fixed listen port. The background service itself is running; the **Log** page has the cause. |
+| 10 | `declined`, `cancelled` | Declined, in the terminal or in the app, or ignored for ten minutes after a refusal in the app (`declinedRecently`); or a start or stop that a later request replaced; or `signin extend` found no window open (`noSignInWindow`) or the extension already used (`alreadyExtended`); or `signin extend` under Lockdown (`lockdownOn`, `captiveLockdown`). Nothing changed. |
+| 11 | `profileNotFound` | The service has no tunnel with that UUID. Run `wgex list`. |
+| 12 | `protectionUnknown` | Protection or stop result unknown. Run `wgex status`. Also `canaryFailed`, `earlierPassRule` (another program's packet filter rule lets traffic through first), `captiveUnavailable`, `captiveDNSFailed`, `captiveRoutesFailed` and `captivePolicyFailed`. |
+| 13 | `busy` | The service is busy with another change, or a cutover trial is armed (`cutoverArmed`, `cutoverTrialChanged`). Try again. |
+| 14 | `staleGeneration` | The state changed while the request was on its way. Run `wgex status`, then try again. |
+| 15 | `rateLimited` | Too many requests too fast. Wait, then try again. |
+| 16 | `storeUnreadable`, `system` | The saved tunnels could not be read (`import`, `list`, name lookup), or any other failure with no more specific name. Use the UUID, or open WGEX. |
+| 17 | `protocol` | The tool and the background service do not understand each other, usually because the service is from another version of WGEX: open the app to finish the update. Also `signin extend` when the service is too old to say whether the window was extended (`serviceTooOld`). |
+| 18 | `revisionConflict` | The tunnel was changed while the request was running: read it again and repeat. Also: stop accepted but teardown incomplete. Repeat `wgex down` until `wgex status` says idle. |
+| 19 | `uninstallFailed` | An uninstall cleanup step failed. The message names it. Run the command again. |
+| 20 | `resultUnknown` | The uninstall result is unknown. Run it again. |
+| 21 | `tunnelNotFound` | No such tunnel, or no such file. |
+| 22 | `tunnelAmbiguous`, `nameUnreliable` | A name matches more than one tunnel, a UUID is also another tunnel's name, or a name cannot be trusted because some saved tunnel cannot be read here. Use the UUID. |
+| 23 | `outputExists`, `outputFolderMissing`, `outputFailed` | A file could not be read, is too large, or the output file already exists or its folder is missing. |
+| 24 | | Import refused: nothing in the file can be added. |
+| 25 | `answerMismatch`, `noAnswer`, `unexpectedAnswer`, `spoolUnsafe` | The app could not do it (busy, failed), did not answer in time, or its answer did not match what is saved. |
+| 26 | `anotherVPNActive` | The service refused to start because another VPN, or the official WireGuard app, seems to be connected. The JSON has a fixed `message` and `nextStep`: turn the other VPN off first, then try again. Nothing was changed. `wgex status` shows the same as the `failure` of a failed phase; for other causes it shows the name alone, such as `engine` or `secretsUnavailable`. |
 
 `wgex` with no arguments or an unknown one prints the usage and exits 2.
