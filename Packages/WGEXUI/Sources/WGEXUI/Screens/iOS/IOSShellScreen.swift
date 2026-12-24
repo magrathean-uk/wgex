@@ -114,6 +114,13 @@
             } else {
                 NavigationSplitView(preferredCompactColumn: $column) {
                     IOSHomeList(model: model, selection: guardedSelection, marksSelection: sizeClass == .regular) { add(.review) }
+                        // A file dragged onto the list is imported like a picked file; a refusal is shown in the Add sheet.
+                        .iosFileDrop { files in
+                            guard model.onboardingComplete else { return false }
+                            model.importDroppedFiles(files)
+                            if adding == nil { add(.review) }
+                            return true
+                        }
                         .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 360)
                 } detail: {
                     NavigationStack { page(selection) }

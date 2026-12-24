@@ -11,7 +11,7 @@ public struct ProfileEditorForm: View {
     private let connectedNetwork: (() async -> ConnectedNetworkReading)?
     package let title: String
     @State private var confirmsGeneration = false
-    @State package var confirmsForceAll = false
+    @State package var confirmsKillSwitch = false
     @State package var pskToRotate: UUID?
     @State package var confirmsPSKRotation = false
     @State private var confirmsServerPSK = false
@@ -91,10 +91,10 @@ public struct ProfileEditorForm: View {
                 }
                 Button(EditorStrings.cancel, role: .cancel) {}
             }
-            .sheet(isPresented: $confirmsForceAll) {
-                WarningSheet(content: .forceAllTraffic) {
-                    model.draft.protection.ios.includeAllNetworks = true; confirmsForceAll = false
-                } onCancel: { confirmsForceAll = false }
+            .sheet(isPresented: $confirmsKillSwitch) {
+                WarningSheet(content: .killSwitch) {
+                    model.draft.protection.choosePhoneKillSwitch(true); confirmsKillSwitch = false
+                } onCancel: { confirmsKillSwitch = false }
             }
     }
 

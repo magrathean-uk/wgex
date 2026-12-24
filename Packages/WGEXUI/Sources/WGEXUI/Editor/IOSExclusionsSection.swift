@@ -5,8 +5,8 @@
     import WGEXCore
 
     /// The editor's Exclusions group on iPhone and iPad (DEC-087): one entry per row with Remove, then a field and Add with
-    /// the core's inline validation and the Mac editor's words. Where Force all traffic is on, the group says that the
-    /// entries are kept but not applied.
+    /// the core's inline validation and the Mac editor's words. Its caption says that addresses skip the tunnel and are
+    /// ignored while the kill switch is on, and a port is refused in place: ports are a Mac option.
     package struct IOSExclusionsSection: View {
         @Bindable package var model: ProfileEditorModel
         @State private var input = ""
@@ -48,13 +48,10 @@
                     Button(MacStrings.addExclusion, action: add)
                         .disabled(validation != .valid)
                         .wgexControl(.editor, "addExclusion", label: MacStrings.addExclusion)
-                    IOSRowCaption(MacStrings.exclusionsNote)
-                        .wgexAX(.editor, "exclusionsNote", label: MacStrings.exclusionsNote)
+                    IOSRowCaption(PlatformStrings.exclusionsNote)
+                        .wgexAX(.editor, "exclusionsNote", label: PlatformStrings.exclusionsNote)
                     IOSRowCaption(MacStrings.exclusionNamesNote)
                         .wgexAX(.editor, "exclusionNamesNote", label: MacStrings.exclusionNamesNote)
-                    if model.draft.protection.effectiveIOS.includeAllNetworks, !model.draft.exclusions.isEmpty {
-                        IOSRowCaption(UserStrings.exclusionsForceAllTrafficWarning, tone: .caution)
-                    }
                 }
             } header: {
                 IOSGroupHeading(MacStrings.exclusions).iosGridHeader()

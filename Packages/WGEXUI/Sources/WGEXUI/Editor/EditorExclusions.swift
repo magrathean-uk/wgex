@@ -7,11 +7,13 @@ import WGEXCore
 public extension ProfileEditorModel {
     /// Inline validation of a typed exclusion before Add: the core's parser, then the core's tunnel checks on the draft with
     /// the entry added (a default route, the 64-entry limit, the tunnel's own address, DNS server or endpoint).
-    func exclusionValidation(_ text: String) -> FieldValidation {
+    func exclusionValidation(_ text: String, platform: ProtectionContext.Platform = .current) -> FieldValidation {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return .empty }
         let entry: TunnelExclusions.Entry
         do { entry = try TunnelExclusions.entry(trimmed) } catch { return .invalid(Self.exclusionProblem(error)) }
+        // Ports are a Mac packet-filter option; iPhone and iPad refuse one here instead of saving what cannot apply.
+        if case .port = entry, platform != .mac { return .invalid(PlatformStrings.portsCannotBeExcluded) }
         let current = candidateProfile
         if current.exclusions.entries.contains(entry) {
             return .invalid(MacStrings.exclusionAlreadyListed)
@@ -27,8 +29,8 @@ public extension ProfileEditorModel {
 
     /// Adds a typed exclusion in the core's canonical spelling when it passes ``exclusionValidation(_:)``.
     @discardableResult
-    func addExclusion(_ text: String) -> Bool {
-        guard exclusionValidation(text) == .valid,
+    func addExclusion(_ text: String, platform: ProtectionContext.Platform = .current) -> Bool {
+        guard exclusionValidation(text, platform: platform) == .valid,
               let entry = try? TunnelExclusions.entry(text.trimmingCharacters(in: .whitespaces)) else { return false }
         draft.exclusions.append(entry.text)
         return true

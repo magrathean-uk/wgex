@@ -10,6 +10,15 @@ import WGEXUI
     import WGEXTesting
 #endif
 
+/// An archive whose tunnels would take the one import over its limit of reviews.
+private nonisolated struct ImportOverLimit: Error {}
+
+/// A source that was refused, with the fixed copy that says why.
+private nonisolated struct ImportRefusal: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
 /// Fixed, payload-free copy for every refused source. No message carries a name, a path or configuration text.
 internal nonisolated enum IOSImportMessage {
     internal static let notConfiguration = "That is not a WireGuard configuration."
@@ -20,6 +29,15 @@ internal nonisolated enum IOSImportMessage {
     internal static let cameraDenied = "Camera access is off. Allow WGEX to use the camera in Settings, or add the tunnel another way."
     internal static let cameraUnavailable = "No camera is available on this device."
     internal static let unreadableCode = "That code could not be read. Hold the camera steady and try again."
+
+    /// One pick or drop: the most files read, and the most tunnels left to review in all. The rest is refused, with a count.
+    internal static let maximumFiles = 64
+    internal static let maximumReviews = 1024
+
+    internal static func leftOut(_ files: Int) -> String {
+        "WGEX reads at most \(maximumFiles) files and \(maximumReviews.formatted()) tunnels at once. "
+            + (files == 1 ? "1 file was left out." : "\(files) files were left out.") + " Add the rest in another round."
+    }
 }
 
 internal extension AppModel {
@@ -60,18 +78,97 @@ internal extension AppModel {
         }
     }
 
-    /// The Files picker lands here, and through `openIncomingFile` Open In and the share sheet. The size is checked before any
-    /// byte is read.
+    /// Open In and the share sheet land here through `openIncomingFile`, one file at a time.
     func importFile(at url: URL) {
-        defer { IOSImportSources.removeStagedCopy(url) }
+        importFiles(at: [url])
+    }
+
+    /// The Files picker (several files at once) and a drop on the tunnel list or the Bring tunnels step land here: every file
+    /// is read, its reviews join one queue in the order given, and a file that cannot be read says so without ending the rest.
+    /// The size is checked before any byte is read. At most 64 files and 1,024 reviews in all are taken; the rest is left out
+    /// with one fixed message. The reading stays on the main actor: the reviews are built by main-actor code while an archive
+    /// is scanned, so moving it off would be a redesign of the import path.
+    func importFiles(at urls: [URL]) {
+        importFiles(at: urls, copies: [])
+    }
+
+    /// A drop: a copy the system handed over in place of the original is read and removed at once, and never offered.
+    func importDroppedFiles(_ files: [IOSDroppedFile]) {
+        importFiles(at: files.map(\.url), copies: Set(files.filter { !$0.isOriginal }.map(\.url)))
+    }
+
+    private func importFiles(at urls: [URL], copies: Set<URL>) {
+        // While an import is being saved the files wait for `openHeldImport`; a file that waited is never offered for deletion.
+        guard !heldImports.saving else {
+            for url in urls {
+                holdFile(at: url, isCopy: copies.contains(url))
+            }
+            return
+        }
+        beginImport()
+        var reviews: [ImportReviewModel] = []
+        var skipped: [ImportSkipped] = []
+        var refusal: String?
+        var leftOut = 0
+        for (index, url) in urls.enumerated() {
+            defer { removeOwnCopies(url, isCopy: copies.contains(url)) }
+            guard index < IOSImportMessage.maximumFiles else { leftOut += 1; continue }
+            do {
+                // What the item is is looked at before it is read, without following a link, and again after.
+                let before = try? IOSImportSources.inspect(url)
+                var data = try IOSImportSources.load(url)
+                defer { data.resetBytes(in: 0 ..< data.count) }
+                IOSImportSources.noteRead(url)
+                let after = try? IOSImportSources.inspect(url)
+                let read = try readReviews(
+                    data, name: url.deletingPathExtension().lastPathComponent, isArchive: url.pathExtension.lowercased() == "zip",
+                    capacity: IOSImportMessage.maximumReviews - reviews.count,
+                )
+                // A staged copy is removed here; only a file the person chose is tracked for the deletion offer.
+                if !IOSImportSources.isStaged(url) {
+                    trackPickedFile(
+                        url, reviews: read.reviews, otherEntries: read.skipped.count,
+                        before: before, after: after, isOriginal: !copies.contains(url),
+                    )
+                }
+                reviews += read.reviews
+                skipped += ImportSkipped.listing(
+                    read.skipped, archive: urls.count > 1 ? url.lastPathComponent : nil, reason: ImportCopy.notAConfFile,
+                )
+            } catch is ImportOverLimit {
+                leftOut += 1
+            } catch {
+                refusal = refusal ?? Self.refusalMessage(error)
+            }
+        }
+        reviewQueue = reviews
+        importSkipped = skipped
+        operationMessage = leftOut > 0 ? IOSImportMessage.leftOut(leftOut) : refusal
+        reviewPublished()
+    }
+
+    /// Reads a file that arrived during a save and keeps its bytes, or why it was refused, for its turn.
+    private func holdFile(at url: URL, isCopy: Bool) {
+        defer { removeOwnCopies(url, isCopy: isCopy) }
         do {
             var data = try IOSImportSources.load(url)
             defer { data.resetBytes(in: 0 ..< data.count) }
             importFile(data, name: url.deletingPathExtension().lastPathComponent, isArchive: url.pathExtension.lowercased() == "zip")
-        } catch IOSImportSources.Failure.tooLarge {
-            refuseFile(IOSImportMessage.tooLarge)
         } catch {
-            refuseFile(IOSImportMessage.unreadableFile)
+            refuseFile(Self.refusalMessage(error))
+        }
+    }
+
+    private func removeOwnCopies(_ url: URL, isCopy: Bool) {
+        IOSImportSources.removeStagedCopy(url)
+        if isCopy { IOSImportSources.removeDroppedCopy(url) }
+    }
+
+    private static func refusalMessage(_ error: any Error) -> String {
+        switch error {
+        case let refusal as ImportRefusal: refusal.message
+        case IOSImportSources.Failure.tooLarge: IOSImportMessage.tooLarge
+        default: IOSImportMessage.unreadableFile
         }
     }
 
@@ -94,20 +191,44 @@ internal extension AppModel {
             heldImports.items.append(.file(data, name: name, isArchive: isArchive)); return
         }
         beginImport()
-        guard data.count <= IOSImportSources.maximumBytes else { operationMessage = IOSImportMessage.tooLarge; return }
+        do {
+            let read = try readReviews(data, name: name, isArchive: isArchive, capacity: IOSImportMessage.maximumReviews)
+            reviewQueue = read.reviews
+            importSkipped = ImportSkipped.listing(read.skipped, archive: nil, reason: ImportCopy.notAConfFile)
+            reviewPublished()
+        } catch is ImportOverLimit {
+            operationMessage = IOSImportMessage.tooLarge
+        } catch { operationMessage = Self.refusalMessage(error) }
+    }
+
+    /// One configuration, or every configuration in an archive (each its own review); the archive is refused whole when it
+    /// cannot be read. Returns the archive paths of the files that are not tunnels.
+    private func readReviews(
+        _ data: Data, name: String, isArchive: Bool, capacity: Int,
+    ) throws -> (reviews: [ImportReviewModel], skipped: [String]) {
+        guard capacity > 0 else { throw ImportOverLimit() }
+        guard data.count <= IOSImportSources.maximumBytes else { throw ImportRefusal(IOSImportMessage.tooLarge) }
         if isArchive || IOSImportSources.isArchive(data) {
-            importArchive(data)
-            return
+            var staged: [ImportReviewModel] = []
+            do {
+                let skipped = try IOSImportSources.scan(data) { entry, bytes in
+                    // The whole archive is left out, never half of it: the one that would pass the limit stops the scan.
+                    guard staged.count < capacity else { throw ImportOverLimit() }
+                    staged.append(makeReview(&bytes, name: Self.reviewName(entry)))
+                }
+                return (staged, skipped)
+            } catch let over as ImportOverLimit {
+                throw over
+            } catch IOSImportSources.Failure.tooLarge {
+                throw ImportRefusal(IOSImportMessage.tooLarge)
+            } catch { throw ImportRefusal(IOSImportMessage.badArchive) }
         }
-        guard data.count <= IOSImportSources.maximumConfigurationBytes else {
-            operationMessage = IOSImportMessage.tooLarge; return
-        }
+        guard data.count <= IOSImportSources.maximumConfigurationBytes else { throw ImportRefusal(IOSImportMessage.tooLarge) }
         var bytes = Array(data)
         guard looksLikeConfigurationFile(bytes) else {
-            wipe(&bytes); operationMessage = IOSImportMessage.notConfiguration; return
+            wipe(&bytes); throw ImportRefusal(IOSImportMessage.notConfiguration)
         }
-        reviewQueue = [makeReview(&bytes, name: Self.reviewName(name))]
-        reviewPublished()
+        return ([makeReview(&bytes, name: Self.reviewName(name))], [])
     }
 
     /// A file that could not be taken. During a save its message waits as the file would have.
@@ -128,21 +249,6 @@ internal extension AppModel {
             refuseFile(message)
         }
         if review == nil { refusedFile = operationMessage }
-    }
-
-    /// Every configuration in the archive gets its own review; the archive is refused whole when it cannot be read.
-    private func importArchive(_ data: Data) {
-        var staged: [ImportReviewModel] = []
-        do {
-            let skipped = try IOSImportSources.scan(data) { name, bytes in
-                staged.append(makeReview(&bytes, name: Self.reviewName(name)))
-            }
-            reviewQueue = staged
-            importSkipped = ImportSkipped.listing(skipped, archive: nil, reason: ImportCopy.notAConfFile)
-            reviewPublished()
-        } catch IOSImportSources.Failure.tooLarge {
-            operationMessage = IOSImportMessage.tooLarge
-        } catch { operationMessage = IOSImportMessage.badArchive }
     }
 
     /// What a new tunnel starts with: a choice made before any tunnel is stored, otherwise the default. The shared `protection`
@@ -199,6 +305,7 @@ internal extension AppModel {
     func cancelImport() {
         guard !heldImports.saving else { return }
         noteLeftOut()
+        picked.reset()
         cancelSwitch()
         refusedFile = nil
         importOutcome = nil
@@ -245,6 +352,7 @@ internal extension AppModel {
         refreshPendingReviews()
         if reviewQueue.isEmpty {
             importSkipped = []
+            offerPickedFiles()
         }
         importDiagnostics = review?.diagnostics ?? []
     }
@@ -263,6 +371,7 @@ internal extension AppModel {
     /// Clears the last import for a new one. The reviews it drops, as when a second file is opened, were not added.
     private func beginImport() {
         noteLeftOut()
+        picked.reset()
         cancelSwitch()
         refusedFile = nil
         importOutcome = nil

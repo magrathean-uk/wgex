@@ -185,6 +185,12 @@ public nonisolated enum IOSVPNHint {
         usesOtherInterface || interfaceNames.contains { name in prefixes.contains { name.hasPrefix($0) } }
     }
 
+    /// WGEX's own tunnel shows up as one of these interfaces and cannot be told apart from another VPN, so the hint is shown
+    /// only while WGEX's tunnel is off.
+    public static func shows(seemsOn: Bool, wgexTunnelOn: Bool) -> Bool {
+        seemsOn && !wgexTunnelOn
+    }
+
     /// The hint never changes whether Continue is allowed.
     public static func canContinue(_ confirmation: IOSTurnOffConfirmation, hint _: Bool) -> Bool {
         confirmation.canContinue

@@ -59,9 +59,18 @@ public struct IOSProtectionDraft: Equatable, Sendable {
         policy != saved
     }
 
-    public var includeAllNetworks: Bool {
-        get { policy.ios.includeAllNetworks }
-        set { policy.ios.includeAllNetworks = newValue }
+    /// The Kill switch as the page shows it: on when the tunnel will run with `includeAllNetworks`, whatever set it.
+    public var killSwitchIsOn: Bool {
+        policy.phoneKillSwitchIsOn
+    }
+
+    /// Only always-on lockdown holds the Kill switch; everywhere else it can be turned off again.
+    public var killSwitchIsEditable: Bool {
+        policy.phoneKillSwitchIsEditable
+    }
+
+    public mutating func chooseKillSwitch(_ on: Bool) {
+        policy.choosePhoneKillSwitch(on)
     }
 
     public var excludeLocalNetworks: Bool {

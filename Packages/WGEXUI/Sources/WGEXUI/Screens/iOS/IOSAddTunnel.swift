@@ -19,8 +19,10 @@
             case scan, paste
         }
 
-        private let model: Model
-        private let onDone: () -> Void
+        // swiftformat:disable redundantInternal
+        internal let model: Model
+        internal let onDone: () -> Void
+        // swiftformat:enable redundantInternal
         private let createEmpty: () -> Void
         /// True where nothing may connect yet (guided migration): a review offers Add only.
         private let addOnly: Bool
@@ -73,9 +75,9 @@
                         }
                     }
             }
-            .fileImporter(isPresented: $picking, allowedContentTypes: fileTypes) { result in
-                if case let .success(url) = result {
-                    model.importFile(at: url)
+            .fileImporter(isPresented: $picking, allowedContentTypes: fileTypes, allowsMultipleSelection: true) { result in
+                if case let .success(urls) = result, !urls.isEmpty {
+                    model.importFiles(at: urls)
                 }
             }
             // A review replaces whatever source page is showing.
@@ -86,7 +88,8 @@
             }
             .onChange(of: model.profiles.count) { old, new in
                 // Add and Activate keeps the sheet open to report the start; a plain Add closes it.
-                if new > old, model.review == nil, model.importOutcome == nil {
+                // The offer to delete the picked files is answered first.
+                if new > old, model.review == nil, model.importOutcome == nil, model.pickedFileOffer == nil {
                     onDone()
                 }
             }
@@ -111,6 +114,8 @@
                 IOSRestoringView()
             } else if noticeNeeded {
                 installNotice
+            } else if let offer = model.pickedFileOffer, model.review == nil {
+                pickedFileView(offer)
             } else if let outcome = model.importOutcome {
                 outcomeView(outcome)
             } else if let review = model.review {
@@ -218,12 +223,6 @@
         }
 
         /// Ends the report first, so the tunnel going off is not read as a start that failed.
-        private func turnOff(_ id: UUID) {
-            model.dismissImportOutcome()
-            Task { await model.setTunnel(id, on: false) }
-            onDone()
-        }
-
         // MARK: Review Tunnels (M07-T09's ticked list)
 
         private var reviewList: some View {
@@ -294,7 +293,7 @@
         /// was left out: that review is still waiting when the last save raises the count.
         private func add(_ ticked: [ImportReviewModel]) async {
             model.noteLeftOut(added: ticked)
-            if await model.addReviews(ticked), model.review == nil, model.importOutcome == nil {
+            if await model.addReviews(ticked), model.review == nil, model.importOutcome == nil, model.pickedFileOffer == nil {
                 onDone()
             }
         }
@@ -328,6 +327,12 @@
     }
 
     extension IOSAddTunnelSheet {
+        private func turnOff(_ id: UUID) {
+            model.dismissImportOutcome()
+            Task { await model.setTunnel(id, on: false) }
+            onDone()
+        }
+
         // MARK: Before the first VPN request
 
         /// Shown before any source, review or draft can reach a save: the first save makes iOS ask to add a VPN.

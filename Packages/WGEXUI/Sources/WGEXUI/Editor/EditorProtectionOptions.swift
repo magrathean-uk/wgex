@@ -20,15 +20,23 @@ package extension ProtectionPolicy {
         killSwitch = on
     }
 
-    /// iPhone and iPad: Force all traffic reads on when the setting, the kill switch or lockdown makes the provider run with
-    /// `includeAllNetworks`.
-    var forceAllTrafficSwitchIsOn: Bool {
+    /// iPhone and iPad have one switch, called Kill switch. It reads on when the provider will run with
+    /// `includeAllNetworks`, whatever set it: the kill switch, lockdown or the older explicit flag.
+    var phoneKillSwitchIsOn: Bool {
         effectiveIOS.includeAllNetworks
     }
 
-    /// iPhone and iPad: the switch is not a choice while the kill switch or lockdown forces Force all traffic on.
-    var forceAllTrafficSwitchIsEditable: Bool {
-        !killSwitchInForce
+    /// iPhone and iPad: the switch is not a choice while always-on lockdown holds it on.
+    var phoneKillSwitchIsEditable: Bool {
+        !alwaysOnLockdown
+    }
+
+    /// iPhone and iPad: sets the switch as the person chose. Off clears the older explicit flag too, so what the switch shows
+    /// is what the tunnel does; lockdown ignores the choice.
+    mutating func choosePhoneKillSwitch(_ on: Bool) {
+        guard phoneKillSwitchIsEditable else { return }
+        killSwitch = on
+        if !on { ios.includeAllNetworks = false }
     }
 }
 

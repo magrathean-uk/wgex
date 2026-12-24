@@ -81,6 +81,7 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
         now: Date = Date(),
         report: IOSReportState = .current,
         restartPending: Bool = false,
+        signInPause: IOSSignInPause? = nil,
     ) {
         title = profile.name
         let isActive = activeProfileID == profile.id
@@ -127,6 +128,7 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
             protection: protection,
             notes: notes,
             restartPending: restartPending,
+            paused: signInPause?.profileID == profile.id,
         ))
         groups.append(Self.advancedGroup(profile, up: up, sample: sample, device: device))
         self.groups = groups
@@ -134,20 +136,22 @@ public struct IOSTunnelPagePresentation: Equatable, Sendable {
 
     private static func protectionGroup(
         _ profile: TunnelProfile, exclusions: [String], shown: [String], protection: ProtectionPolicy, notes: [String],
-        restartPending: Bool,
+        restartPending: Bool, paused: Bool,
     ) -> TunnelPageGroup {
         // A saved change that the running session has not taken is not shown as in force.
-        let forceAll = protection.effectiveIOS.includeAllNetworks
-        let forceAllValue = restartPending
-            ? (forceAll ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
-            : (forceAll ? MacStrings.killSwitchOn : MacStrings.off)
+        let killSwitch = protection.effectiveIOS.includeAllNetworks
+        // While a Pause for Sign-In window is open the saved setting is on and the tunnel's configuration is not: neither word is
+        // true alone, so the row says paused (the countdown is drawn beside it by the page).
+        let killSwitchValue = paused ? PlatformStrings.killSwitchPaused : restartPending
+            ? (killSwitch ? PlatformStrings.killSwitchOnAfterRestart : PlatformStrings.killSwitchOffAfterRestart)
+            : (killSwitch ? MacStrings.killSwitchOn : MacStrings.off)
         let local = protection.effectiveIOS.excludeLocalNetworks
-        let localValue = restartPending
+        let localValue = paused ? PlatformStrings.killSwitchPaused : restartPending
             ? (local ? PlatformStrings.localNetworkAllowedAfterRestart : PlatformStrings.localNetworkNotAllowedAfterRestart)
             : (local ? MacStrings.localNetworkAllowed : MacStrings.localNetworkNotAllowed)
         return TunnelPageGroup(id: "protection", title: MacStrings.protection, rows: [
             TunnelPageRow(
-                "forceAllTraffic", PlatformStrings.forceAllTraffic, forceAllValue, link: .protectionPage,
+                "killSwitch", PlatformStrings.killSwitch, killSwitchValue, link: .protectionPage,
             ),
             TunnelPageRow("localNetwork", MacStrings.localNetwork, localValue, link: .protectionPage),
             TunnelPageRows.exclusionsRow(exclusions, shown: shown),

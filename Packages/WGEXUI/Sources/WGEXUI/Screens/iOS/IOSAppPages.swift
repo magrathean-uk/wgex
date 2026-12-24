@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
 #if os(iOS)
     import CoreTransferable
     import SwiftUI
@@ -29,21 +30,21 @@
         }
     }
 
-    /// Protection (SPEC 8.2 where iOS has the setting): Force all traffic, Allow local network and DNS, each a control on
-    /// this page only, then what WGEX cannot protect. iOS has no kill switch, Lockdown or sign-in window setting.
+    /// Protection (SPEC 8.2 where iOS has the setting): Kill switch, Allow local network and DNS, each a control on
+    /// this page only, then what WGEX cannot protect. iOS has no sign-in window setting; Pause for Sign-In is on the tunnel page.
     /// The page belongs to one tunnel, named at the top and fixed for as long as it is open: its draft is that tunnel's own
     /// saved policy, so another tunnel running, or a change of the system's selection, never moves it. Save and Cancel
     /// appear with the first edit; nothing is written before Save.
     public struct IOSProtectionPage<Model: IOSAppState>: View {
-        private let model: Model
-        private let profileID: UUID?
-        @State private var draft: IOSProtectionDraft?
+        internal let model: Model
+        internal let profileID: UUID?
+        @State internal var draft: IOSProtectionDraft?
         @State private var saving = false
-        @State private var warning = false
+        @State internal var warning = false
         /// Reports whether the draft has unsaved edits, so the window can ask before leaving the page.
         private let onDirtyChange: ((Bool) -> Void)?
         @FocusState private var domainsFocused: Bool
-        @Namespace private var transitions
+        @Namespace internal var transitions
 
         /// Opens on the selected tunnel (else the first), fixed from then on.
         public init(model: Model) {
@@ -97,7 +98,7 @@
         private func form(_ current: IOSProtectionDraft) -> some View {
             Form {
                 summarySection(current)
-                forceAllTrafficSection
+                killSwitchSection
                 localNetworkSection
                 dnsSection(current)
                 if let message = model.operationMessage(for: current.profileID) {
@@ -111,8 +112,8 @@
             .formStyle(.iosCards)
             .disabled(saving)
             .sheet(isPresented: $warning) {
-                WarningSheet(content: .forceAllTraffic, onConfirm: {
-                    draft?.includeAllNetworks = true; warning = false
+                WarningSheet(content: .killSwitch, onConfirm: {
+                    draft?.chooseKillSwitch(true); warning = false
                 }, onCancel: { warning = false })
                     .modifier(ShellZoomTransition(id: "force", namespace: transitions))
             }
@@ -135,51 +136,11 @@
             }
         }
 
-        /// Force all traffic, behind its confirmation.
-        private var forceAllTrafficSection: some View {
-            Section {
-                Toggle(
-                    PlatformStrings.forceAllTraffic,
-                    isOn: Binding(get: { draft?.policy.effectiveIOS.includeAllNetworks ?? false }, set: {
-                        if $0 {
-                            warning = true
-                        } else {
-                            draft?.includeAllNetworks = false
-                        }
-                    }),
-                )
-                .matchedTransitionSource(id: "force", in: transitions)
-                .disabled(draft?.policy.killSwitchInForce ?? false)
-                .accessibilityIdentifier("wgex.protection.forceAllTraffic")
-            } footer: {
-                VStack(alignment: .leading, spacing: IOSDesign.Space.micro) {
-                    // The running session has not taken the saved setting: the switch is not shown as simply on or off.
-                    if let saved = pendingForceAll {
-                        Text(saved ? PlatformStrings.forceAllOnAfterRestart : PlatformStrings.forceAllOffAfterRestart)
-                            .font(IOSDesign.footer.weight(.semibold))
-                            .accessibilityIdentifier("wgex.protection.forceAllPending")
-                    }
-                    Text(PlatformStrings.forceAllTrafficNote)
-                }
-            }
-        }
-
-        /// The saved policy while it waits for the running tunnel to restart; nil when nothing waits.
-        private var pendingSaved: ProtectionPolicy? {
-            guard let profileID, IOSProtectionDecisions.showsRestart(restartID: model.protectionRestartID, profileID: profileID),
-                  let saved = model.profiles.first(where: { $0.id == profileID }) else { return nil }
-            return saved.protection
-        }
-
-        private var pendingForceAll: Bool? {
-            pendingSaved?.effectiveIOS.includeAllNetworks
-        }
-
-        /// Allow Local Network follows what Force all traffic leaves open.
+        /// Allow Local Network follows what the Kill switch leaves open.
         private var localNetworkSection: some View {
             Section {
-                // With Force all traffic in force (the setting, or the tunnel's kill switch or lockdown) the local network
-                // is blocked and the toggle shows it, disabled: it is not a choice then.
+                // With the kill switch in force (the setting, or the tunnel's lockdown) the local network is blocked and the
+                // toggle shows it, disabled, with the reason in its caption: it is not a choice then.
                 Toggle(
                     MacStrings.allowLocalNetwork,
                     isOn: Binding(get: { draft?.policy.effectiveIOS.excludeLocalNetworks ?? false }, set: {
@@ -197,6 +158,9 @@
                             .accessibilityIdentifier("wgex.protection.localNetworkPending")
                     }
                     Text(MacStrings.allowLocalNetworkNote)
+                    if draft?.policy.effectiveIOS.includeAllNetworks == true {
+                        Text(PlatformStrings.localNetworkHeldByKillSwitch)
+                    }
                 }
             }
         }

@@ -52,35 +52,42 @@ private struct EditorProtectionToggleTests {
         #expect(policy.killSwitch)
     }
 
-    @Test func `Force all traffic shows on and is disabled while the kill switch forces it`() {
+    @Test func `on iPhone the one Kill switch shows what the tunnel will do and can be turned off again`() {
         var policy = ProtectionPolicy(ipv6Policy: .tunnel)
-        #expect(!policy.forceAllTrafficSwitchIsOn)
-        #expect(policy.forceAllTrafficSwitchIsEditable)
-        policy.chooseKillSwitch(true)
-        #expect(policy.forceAllTrafficSwitchIsOn)
-        #expect(!policy.forceAllTrafficSwitchIsEditable)
+        #expect(!policy.phoneKillSwitchIsOn && policy.phoneKillSwitchIsEditable)
+        policy.choosePhoneKillSwitch(true)
+        #expect(policy.phoneKillSwitchIsOn && policy.phoneKillSwitchIsEditable)
         #expect(!policy.effectiveIOS.excludeLocalNetworks, "The local network is blocked with it")
-        policy.chooseKillSwitch(false)
-        policy.alwaysOnLockdown = true
-        #expect(policy.forceAllTrafficSwitchIsOn && !policy.forceAllTrafficSwitchIsEditable)
-        policy.alwaysOnLockdown = false
-        #expect(!policy.forceAllTrafficSwitchIsOn && policy.forceAllTrafficSwitchIsEditable)
+        policy.choosePhoneKillSwitch(false)
+        #expect(!policy.phoneKillSwitchIsOn && !policy.killSwitch)
     }
 
-    @Test func `the stored Force all traffic choice is kept when the kill switch goes off`() {
+    @Test func `turning the Kill switch off also clears the older explicit flag, so the switch never lies`() {
         var policy = ProtectionPolicy(ipv6Policy: .tunnel)
         policy.ios.includeAllNetworks = true
-        policy.chooseKillSwitch(true)
-        policy.chooseKillSwitch(false)
-        #expect(policy.forceAllTrafficSwitchIsOn && policy.forceAllTrafficSwitchIsEditable)
+        #expect(policy.phoneKillSwitchIsOn, "The older flag makes the tunnel block, so the switch reads on")
+        policy.choosePhoneKillSwitch(false)
+        #expect(!policy.phoneKillSwitchIsOn && !policy.ios.includeAllNetworks && !policy.killSwitch)
     }
 
-    @Test(arguments: [ProtectionContext.Platform.mac, .iOS])
-    func `the warning beside the kill switch says the local network is blocked too`(_ platform: ProtectionContext.Platform) {
-        let warning = EditorProtectionCopy.killSwitchWarning(platform: platform)
-        #expect(warning == ProtectionWarnings.killSwitchTurnedOn(platform: platform))
-        #expect(warning == "Printers, NAS and other local devices will be unreachable while this tunnel is active.")
-        #expect(EditorProtectionCopy.lockdownWarning(platform: platform)?.contains("unreachable") == true)
+    @Test func `only always-on lockdown holds the Kill switch on`() {
+        var policy = ProtectionPolicy(ipv6Policy: .tunnel)
+        policy.alwaysOnLockdown = true
+        #expect(policy.phoneKillSwitchIsOn && !policy.phoneKillSwitchIsEditable)
+        policy.choosePhoneKillSwitch(false)
+        #expect(policy.phoneKillSwitchIsOn, "The choice is ignored while lockdown holds it")
+        policy.alwaysOnLockdown = false
+        #expect(!policy.phoneKillSwitchIsOn && policy.phoneKillSwitchIsEditable)
+    }
+
+    @Test func `the warning beside the kill switch says the local network is blocked too`() {
+        for platform in [ProtectionContext.Platform.mac, .iOS] {
+            #expect(EditorProtectionCopy.killSwitchWarning(platform: platform) == ProtectionWarnings.killSwitchTurnedOn(platform: platform))
+            #expect(EditorProtectionCopy.lockdownWarning(platform: platform)?.contains("unreachable") == true)
+        }
+        // On iPhone and iPad it also says what to do on hotel Wi-Fi, where the sign-in page cannot load.
+        let phone = EditorProtectionCopy.killSwitchWarning(platform: .iOS)
+        #expect(phone?.contains("Pause for Sign-In") == true && phone?.contains("hotel or airport Wi-Fi") == true)
     }
 
     @Test func `a kill switch that leaves the network's resolver reachable says so`() {
@@ -118,7 +125,7 @@ private struct EditorProtectionToggleTests {
         let shared = try source("Editor/ProfileEditorForm+Protection.swift")
         for marker in [
             "MacStrings.killSwitchOption", "\"killSwitch\"", "EditorProtectionCopy.killSwitchWarning", "MacStrings.alwaysOnLockdown",
-            "\"alwaysOnLockdown\"", "EditorProtectionCopy.lockdownSummary", "forceAllTrafficSwitchIsEditable", "forceAllTrafficSwitchIsOn",
+            "\"alwaysOnLockdown\"", "EditorProtectionCopy.lockdownSummary", "phoneKillSwitchIsEditable", "phoneKillSwitchIsOn",
         ] {
             #expect(shared.contains(marker), "\(marker)")
         }

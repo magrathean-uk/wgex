@@ -51,6 +51,8 @@ public actor ProviderController {
     /// What NE believes: set after the first successful start, cleared only by a stop, `fail()` or a failed initial start.
     /// Unlike an engine being up, it survives a reload's teardown and a superseded start, so overlapping reloads stay reloads.
     private var connected = false
+    /// When the tunnel last came up from nothing in this process: kept by a reload and a reassert, ended by a stop or a failure.
+    private var sessionStartedAt: Date?
     private var cancelledGeneration: Generation?
 
     public init(
@@ -132,6 +134,7 @@ public actor ProviderController {
             try await configureEngine(loaded, keys: keys, endpoints: endpoints, token: token)
             try await startMonitoring()
             activeRevision = token
+            if !connected { sessionStartedAt = Date() }
             connected = true
             status.phase = .active(generation); status.protection = .unknown
             log("Tunnel active")
@@ -156,6 +159,7 @@ public actor ProviderController {
         await acquire()
         defer { release() }
         connected = false
+        sessionStartedAt = nil
         lastStopReason = reason
         let typed = ProviderStopReason(rawValue: reason)
         typedStopReason = typed
@@ -222,6 +226,7 @@ public actor ProviderController {
                 try await setTransport(spec); reply = .ok
             case let .logs(since):
                 reply = .logs(logRing.lines(since: since))
+            case .sessionStart: reply = .sessionStart(connected ? sessionStartedAt : nil)
             }
             return try ProviderCodec.encode(reply)
         } catch { return try? ProviderCodec.encode(ProviderReply.error(Self.failure(error))) }
@@ -374,6 +379,7 @@ internal extension ProviderController {
         let failure = Self.failure(error)
         let failed = generation
         connected = false
+        sessionStartedAt = nil
         log("Tunnel ended: \(ProviderLogText.failure(failure))")
         await cleanup()
         status.phase = .failed(failure, blockedByPolicy: false, needsSecrets: failure == .secretsUnavailable)

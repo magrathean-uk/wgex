@@ -62,7 +62,7 @@ private struct IOSTunnelPageTests {
             )
         }
         let waiting = shown(pending: true, policy: saved)
-        #expect(row(waiting, "forceAllTraffic")?.value == PlatformStrings.forceAllOnAfterRestart)
+        #expect(row(waiting, "killSwitch")?.value == PlatformStrings.killSwitchOnAfterRestart)
         #expect(row(waiting, "localNetwork")?.value == PlatformStrings.localNetworkNotAllowedAfterRestart)
         #expect(row(shown(pending: true, policy: ProtectionPolicy(ipv6Policy: .tunnel)), "localNetwork")?.value
             == PlatformStrings.localNetworkAllowedAfterRestart)
@@ -118,7 +118,7 @@ private struct IOSTunnelPageTests {
         var status = active()
         #expect(try protectionNote(status) == nil)
         status.forceAllIgnoredExclusions = ["10.0.0.0/8"]
-        #expect(try protectionNote(status) == UserStrings.exclusionsForceAllTraffic)
+        #expect(try protectionNote(status) == PlatformStrings.exclusionsIgnoredWhileKillSwitch)
         #expect(try protectionNote(status, up: false) == nil)
         status.forceAllIgnoredExclusions = []
         status.unsupportedExclusionPorts = ["tcp/443"]
@@ -164,10 +164,11 @@ private struct IOSTunnelPageTests {
         policy.ios.excludeLocalNetworks = false
         let page = page(profile, status: .idle, active: nil, protection: policy)
         let protection = try #require(page.groups.first { $0.id == "protection" })
-        #expect(protection.rows.map(\.id) == ["forceAllTraffic", "localNetwork", "exclusions", "onDemand"])
+        #expect(protection.rows.map(\.id) == ["killSwitch", "localNetwork", "exclusions", "onDemand"])
         #expect(protection.rows.map(\.link) == [.protectionPage, .protectionPage, nil, .onDemand])
         #expect(row(page, "exclusions")?.value == MacStrings.exclusionsNone)
-        #expect(row(page, "forceAllTraffic")?.value == MacStrings.killSwitchOn)
+        #expect(row(page, "killSwitch")?.label == PlatformStrings.killSwitch)
+        #expect(row(page, "killSwitch")?.value == MacStrings.killSwitchOn)
         #expect(row(page, "localNetwork")?.value == MacStrings.localNetworkNotAllowed)
         #expect(row(page, "onDemand")?.value == IOSOnDemandForm(policy: profile.onDemand).activationSummary)
     }

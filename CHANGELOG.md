@@ -18,6 +18,12 @@ and versions are calendar versions (`YYYY.M.N`).
 - `wgex import FILE` hands the file to the app's own review; `--dry-run` prints the review without saving.
 - Under `sudo`, `wgex` refuses commands that use your tunnels or your app and says to run without it. Names and paths in the output no longer carry control, format or separator characters.
 - General settings show where the `wgex` tool is and one line that links it into `/usr/local/bin`; the line stops without changing anything if that name already exists in any form.
+- iPhone and iPad: **Pause for Sign-In** on a tunnel with the kill switch on. It turns the kill switch off for two minutes so a hotel or airport sign-in page can load, and turns it back on when the time is up (while WGEX is open), at **End Now**, or the next time WGEX runs; a notification says when it is still off. It is not offered while always-on lockdown is on.
+- iPhone and iPad: import several `.conf` or ZIP files at once (up to 64 files and 1,024 tunnels), drag files onto the app on iPad, and delete the imported files afterwards, one choice per file.
+
+### Changed
+
+- iPhone and iPad: there is one control called **Kill switch**, in place of "Force all traffic". While a change to it waits for the tunnel to restart, or a sign-in pause is open, it is not shown as simply on. The editor refuses port exclusions there.
 
 ### Fixed
 

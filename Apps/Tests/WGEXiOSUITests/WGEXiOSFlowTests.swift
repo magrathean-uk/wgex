@@ -26,7 +26,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         flow.setOpenTunnel(on: true)
         openProtection(flow)
         XCTAssertTrue(flow.waitForValue(of: blocks, "1", timeout: 60), "the kill switch is on after the first connection")
-        let pending = flow.app.staticTexts["wgex.protection.forceAllPending"]
+        let pending = flow.app.staticTexts["wgex.protection.killSwitchPending"]
         XCTAssertTrue(flow.waitForGone(pending, timeout: 60), "the tunnel was restarted, so the kill switch is in force")
 
         flow.relaunch()
@@ -39,10 +39,10 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         XCTAssertTrue(flow.waitForValue(of: blocks, "1"), "the kill switch is still on after a relaunch")
     }
 
-    /// Opens the Protection page and returns its Force all traffic switch, which the kill switch turns on.
+    /// Opens the Protection page and returns its Kill switch.
     @MainActor @discardableResult
     private func openProtection(_ flow: FlowApp) -> XCUIElement {
-        let forceAll = flow.app.switches["wgex.protection.forceAllTraffic"]
+        let forceAll = flow.app.switches["wgex.protection.killSwitch"]
         flow.openSettings("Protection")
         XCTAssertTrue(forceAll.waitForExistence(timeout: 20))
         return forceAll
@@ -126,7 +126,7 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
 
     // MARK: c. Editor exclusions
 
-    /// An address and a port are added, a bad entry is refused in place, and what is saved is what comes back.
+    /// An address and a name are added, a bad entry is refused in place, and what is saved is what comes back.
     @MainActor
     public func testEditorExclusionsAddRemoveValidateAndSave() {
         let flow = FlowApp()
@@ -137,12 +137,12 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
 
         openEditorAtExclusions(flow)
         add("203.0.113.7", in: flow)
-        add("8080", in: flow)
-        XCTAssertEqual(entries(in: flow).count, 2, "the address and the port are listed")
+        add("example.com", in: flow)
+        XCTAssertEqual(entries(in: flow).count, 2, "the address and the name are listed")
         XCTAssertTrue(entry("203.0.113.7", in: flow).exists)
-        XCTAssertTrue(entry("8080", in: flow).exists)
+        XCTAssertTrue(entry("example.com", in: flow).exists)
 
-        // An entry that is not an address, range, name or port is refused in place and cannot be added.
+        // An entry that is not an address, range or name is refused in place and cannot be added.
         let input = app.textFields["wgex.editor.exclusionInput"]
         input.tap()
         input.typeText("not a host!")
@@ -168,14 +168,14 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         XCTAssertTrue(pageRow("Exclusions, 2 exclusions", in: flow).waitForExistence(timeout: 20), "the page counts both saved entries")
         openEditorAtExclusions(flow)
         XCTAssertTrue(entry("203.0.113.7", in: flow).exists, "the address survives a save")
-        XCTAssertTrue(entry("8080", in: flow).exists, "the port survives a save")
+        XCTAssertTrue(entry("example.com", in: flow).exists, "the name survives a save")
 
         // Remove the address and save: only the port is left on the page.
         let remove = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'wgex.editor.removeExclusion.203.0.113.7'")).firstMatch
         flow.scrollTo(remove)
         remove.tap()
         XCTAssertTrue(flow.waitForGone(entry("203.0.113.7", in: flow)), "Remove takes the address off the list")
-        XCTAssertTrue(entry("8080", in: flow).exists, "removing one leaves the other")
+        XCTAssertTrue(entry("example.com", in: flow).exists, "removing one leaves the other")
         save(flow)
         XCTAssertTrue(pageRow("Exclusions, 1 exclusion", in: flow).waitForExistence(timeout: 20), "the removal was saved")
     }

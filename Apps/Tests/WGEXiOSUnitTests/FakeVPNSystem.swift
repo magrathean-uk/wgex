@@ -12,11 +12,14 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     internal private(set) var running: [UUID: VPNManagerRecord] = [:]
     private var statuses: [UUID: VPNStatus] = [:]
     private var dates: [UUID: Date] = [:]
+    private var sessionStarts: [UUID: Date] = [:]
+    private var providerSilent = false
     private var holdConnecting = false
     private var startFailure: TunnelError?
     private var stopFailure: TunnelError?
     private var saveFailure: TunnelError?
     private var loadFailures = 0
+    private var loadFailure = false
     /// Reads of the system's configurations so far.
     internal private(set) var loads = 0
     private var providerStatus: TunnelStatus?
@@ -29,8 +32,8 @@ internal actor FakeVPNSystem: VPNManagerSystem {
 
     internal func loadAll() throws -> [VPNManagerRecord] {
         loads += 1
-        if loadFailures > 0 {
-            loadFailures -= 1
+        if loadFailures > 0 || loadFailure {
+            loadFailures -= loadFailures > 0 ? 1 : 0
             throw TunnelError.backendUnavailable
         }
         return stored.map { record in
@@ -76,11 +79,19 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         events.stream
     }
 
-    internal func sendProviderMessage(_: UUID, data: Data) throws -> Data {
-        guard let providerStatus, try ProviderCodec.decode(ProviderMessage.self, from: data) == .status else {
+    /// Answers the two messages the app sends: the provider's report, and when it started the running session. A reassert
+    /// does not change the start; `silenceProvider` makes it not answer.
+    internal func sendProviderMessage(_ id: UUID, data: Data) throws -> Data {
+        switch try ProviderCodec.decode(ProviderMessage.self, from: data) {
+        case .status:
+            guard let providerStatus else { throw TunnelError.backendUnavailable }
+            return try ProviderCodec.encode(ProviderReply.status(providerStatus))
+        case .sessionStart where !providerSilent:
+            let live = statuses[id] == .connected || statuses[id] == .connecting
+            return try ProviderCodec.encode(ProviderReply.sessionStart(live ? sessionStarts[id] : nil))
+        default:
             throw TunnelError.backendUnavailable
         }
-        return try ProviderCodec.encode(ProviderReply.status(providerStatus))
     }
 
     internal func connectedDate(_ id: UUID) -> Date? {
@@ -120,6 +131,11 @@ internal actor FakeVPNSystem: VPNManagerSystem {
         set(id, .connected)
     }
 
+    /// The settings cannot be read (the device is locked, the system is busy) until this is turned off.
+    internal func failLoads(_ fail: Bool) {
+        loadFailure = fail
+    }
+
     internal func failStart(_ error: TunnelError?) {
         startFailure = error
     }
@@ -148,14 +164,24 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     }
 
     /// Something other than the app changed the saved configuration.
-    internal func changeBehind(_ id: UUID, _ change: (inout VPNManagerRecord) -> Void) {
+    internal func changeBehind(_ id: UUID, _ change: @Sendable (inout VPNManagerRecord) -> Void) {
         guard let index = stored.firstIndex(where: { $0.id == id }) else { return }
         change(&stored[index])
     }
 
-    /// The date the system will report as the connection's start.
+    /// The date the system will report as the connection's start (it may change when the tunnel reasserts).
     internal func setConnectedDate(_ date: Date, for id: UUID) {
         dates[id] = date
+    }
+
+    /// The tunnel is replaced inside the provider by a new session without the app seeing a stop (the system restarted it).
+    internal func startNewSession(_ id: UUID, at date: Date) {
+        sessionStarts[id] = date
+    }
+
+    /// The provider does not answer provider messages.
+    internal func silenceProvider(_ silent: Bool) {
+        providerSilent = silent
     }
 
     // MARK: Internals
@@ -163,6 +189,7 @@ internal actor FakeVPNSystem: VPNManagerSystem {
     private func begin(_ id: UUID) {
         running[id] = stored.first { $0.id == id }
         dates[id] = Date()
+        sessionStarts[id] = Date()
         set(id, holdConnecting ? .connecting : .connected)
     }
 

@@ -6,9 +6,9 @@ import WGEXCore
 import WGEXNEClient
 
 /// What the app needs of the system's saved VPN configurations beyond starting and stopping: what a start by anyone will read
-/// and whether each tunnel is idle, a write of it that leaves a running session alone, and when a connection began. Every call goes
-/// through the one `NEManagerClient`, the only writer of VPN configurations; tests substitute fixed values or a client over a
-/// fake system.
+/// and whether each tunnel is idle, a write of it that leaves a running session alone, when a connection began, and when the
+/// provider started its session. Every call goes through the one `NEManagerClient`, the only writer of VPN configurations;
+/// tests substitute fixed values or a client over a fake system.
 internal nonisolated struct SavedConfigurationAccess: Sendable {
     /// Every saved configuration with whether its tunnel is idle, from one read; nil when the system cannot be read.
     internal var tunnels: @Sendable () async -> [SavedTunnel]?
@@ -18,6 +18,9 @@ internal nonisolated struct SavedConfigurationAccess: Sendable {
     internal var write: @Sendable (TunnelProfile) async throws -> Bool
     /// The system's connected date of the tunnel's current connection; nil when it is not connected or unknown.
     internal var connectedDate: @Sendable (UUID) async -> Date?
+    /// When the provider says the running tunnel was started inside its process; nil when it is not running or does not answer.
+    /// The session a pending mark stands for is told by this, never by the connected date.
+    internal var sessionStart: @Sendable (UUID) async -> Date? = { _ in nil }
 
     /// The fixture backend and the simulator have no system configurations.
     internal static let none = SavedConfigurationAccess(
@@ -30,6 +33,7 @@ internal nonisolated struct SavedConfigurationAccess: Sendable {
             tunnels: { await client.savedTunnels() },
             write: { try await client.saveConfiguration($0) },
             connectedDate: { await client.connectedDate(of: $0) },
+            sessionStart: { await client.providerSessionStart(of: $0) },
         )
     }
 }

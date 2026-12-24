@@ -211,7 +211,7 @@ package nonisolated enum TunnelPageRows {
             notes.append(localNetworkNote(status.localNetworkOverlaps, profile: profile))
         }
         if !status.forceAllIgnoredExclusions.isEmpty {
-            notes.append(UserStrings.exclusionsForceAllTraffic)
+            notes.append(PlatformStrings.exclusionsIgnoredWhileKillSwitch)
         }
         if !status.unsupportedExclusionPorts.isEmpty {
             notes.append(UserStrings.exclusionPortsUnsupported(status.unsupportedExclusionPorts))

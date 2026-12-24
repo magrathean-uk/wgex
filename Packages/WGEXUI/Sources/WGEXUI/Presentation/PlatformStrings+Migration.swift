@@ -27,7 +27,7 @@ public nonisolated extension PlatformStrings {
     static let migrationKillSwitchTitle = "Block traffic if the tunnel drops"
     static let migrationKillSwitchBody = "The kill switch is optional and off by default. When it is on, traffic that does not use the tunnel is blocked while the tunnel is meant to be up. WGEX saves it for each tunnel only after that tunnel has connected once, so a tunnel that can't connect never blocks your traffic. WGEX then reconnects that tunnel once to turn the kill switch on."
     static let migrationKillSwitchToggle = "Kill switch"
-    static let migrationKillSwitchWarning = "This blocks the local network too: printers, AirPlay, CarPlay and other local devices stop working while the tunnel is on."
+    static let migrationKillSwitchWarning = "This blocks the local network too: printers, AirPlay, CarPlay and other local devices stop working while the tunnel is on. On hotel or airport Wi-Fi the sign-in page cannot load while the kill switch is on. Use Pause for Sign-In on the tunnel page."
     static let migrationKillSwitchNotSaved = "The kill switch could not be saved for every tunnel yet. WGEX tries again the next time you open it and a tunnel connects. You can also turn it on under Protection in WGEX."
     static let migrationKillSwitchNotSavedTitle = "Kill switch not saved"
 

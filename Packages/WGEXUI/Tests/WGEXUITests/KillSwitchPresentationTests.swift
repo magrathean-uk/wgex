@@ -16,19 +16,19 @@ private struct IOSEffectiveFlagsTests {
     }
 
     @Test
-    func `a kill switch shows Force all traffic on and the local network blocked`() {
+    func `a kill switch reads on and the local network blocked`() {
         var policy = ProtectionPolicy(ipv6Policy: .tunnel, killSwitch: true)
-        // Stored flags say the opposite: Force all traffic off, local network allowed.
+        // Stored flags say the opposite: kill switch off, local network allowed.
         policy.ios.includeAllNetworks = false
         policy.ios.excludeLocalNetworks = true
-        #expect(value("forceAllTraffic", policy) == MacStrings.killSwitchOn)
+        #expect(value("killSwitch", policy) == MacStrings.killSwitchOn)
         #expect(value("localNetwork", policy) == MacStrings.localNetworkNotAllowed)
     }
 
     @Test
     func `without a kill switch the stored flags are shown unchanged`() {
         let policy = ProtectionPolicy(ipv6Policy: .tunnel)
-        #expect(value("forceAllTraffic", policy) == MacStrings.off)
+        #expect(value("killSwitch", policy) == MacStrings.off)
         #expect(value("localNetwork", policy) == MacStrings.localNetworkAllowed)
     }
 }

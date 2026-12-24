@@ -33,11 +33,12 @@ private struct IOSOnboardingPlanTests {
     }
 
     @Test func `The warning is grouped by consequence and recovery without losing a paragraph`() {
-        let content = WarningContent.forceAllTraffic
+        let content = WarningContent.killSwitch
         #expect(content.sections.map(\.heading) == [
             PlatformStrings.warningWhatChanges, PlatformStrings.warningWhatCanGoWrong, PlatformStrings.warningHowToRecover,
         ])
-        #expect(Set(content.paragraphs).count == 7)
+        #expect(Set(content.paragraphs).count == 8)
+        #expect(content.paragraphs.contains(PlatformStrings.killSwitchHotelWiFi))
         #expect(content.paragraphs.contains(PlatformStrings.ifYouLoseInternetAfterAnUpdate))
         #expect(WarningContent(title: "T", paragraphs: ["a", "b"], confirmTitle: "Y", cancelTitle: "N").paragraphs == ["a", "b"])
     }

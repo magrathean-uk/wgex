@@ -185,7 +185,7 @@ case "$what" in
       exit 1
     }
     ensure_project
-    xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSSmokeTests -only-testing:WGEXiOSUITests/WGEXiOSFlowTests
+    xcode test WGEX-iOS "id=$udid" -only-testing:WGEXiOSUITests/WGEXiOSSmokeTests -only-testing:WGEXiOSUITests/WGEXiOSFlowTests -only-testing:WGEXiOSUITests/WGEXiOSPlanFlowTests
     ;;
   screenshots)
     shots="$(build_root)/screenshots"

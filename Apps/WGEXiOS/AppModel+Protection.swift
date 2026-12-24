@@ -15,9 +15,28 @@ internal final class ProtectionApplyState {
     /// The tunnels whose session started before a saved protection change. A change written while a tunnel is in any state
     /// other than idle is pending for that tunnel until that session ends (it is seen idle) or the app starts a new session
     /// after the write. No clock is compared. Persisted in `ios-shell.json`, in the same step as the change.
-    internal var pending: Set<UUID> = []
+    internal var pending: Set<UUID> = [] {
+        didSet { markedSession = markedSession.filter { pending.contains($0.key) } }
+    }
+
+    /// When the provider started the session a mark was set under; a different start later means a new session. Stored with the
+    /// mark (ios-shell.json), so a relaunch still knows which session it stands for.
+    @ObservationIgnored internal var markedSession: [UUID: Date] = [:]
     /// The tunnel being restarted to turn its kill switch on; nil otherwise.
     internal var killSwitchRestartingID: UUID?
+    /// The Pause for Sign-In window that is open (saved with the preferences; AppModel+SignInPause.swift).
+    internal var signInPause: IOSSignInPause?
+    /// The ordinary text of the notification that ends a pause (scheduled and removed through this seam; tests substitute it).
+    @ObservationIgnored internal var pauseNotices: any SignInPauseNotifying = SystemSignInPauseNotices()
+    /// The tunnel whose window ended while the app was not running: it restarts once it is seen up.
+    @ObservationIgnored internal var restartForEndedPause: UUID?
+    @ObservationIgnored internal var signInTimer: Task<Void, Never>?
+    /// The clock and the check interval of the window; tests substitute them.
+    @ObservationIgnored internal var signInNow: @Sendable () -> Date = { Date() }
+    @ObservationIgnored internal var signInPoll: Duration = .seconds(1)
+    /// How long an end that was skipped or failed waits for its first new try, and between the tries after it. Tests shorten them.
+    @ObservationIgnored internal var signInRetryFirst: Duration = .seconds(5)
+    @ObservationIgnored internal var signInRetryEvery: Duration = .seconds(30)
     /// The system's saved configurations; tests substitute fixed values.
     @ObservationIgnored internal var access = SavedConfigurationAccess.none
     @ObservationIgnored internal var reconciling = false
@@ -28,6 +47,11 @@ internal final class ProtectionApplyState {
     @ObservationIgnored private var olderSessions: Set<UUID> = []
 
     internal init() {}
+
+    /// The profile as its VPN configuration is written now: the saved one, or its paused copy while a window is open on it.
+    internal func effective(_ profile: TunnelProfile) -> TunnelProfile {
+        signInPause?.profileID == profile.id ? IOSSignInPause.paused(profile) : profile
+    }
 
     internal func forget(_ id: UUID) {
         pending.remove(id)
@@ -76,13 +100,22 @@ internal extension AppModel {
     /// configuration. A tunnel that went down also gets its saved configuration checked once more.
     func noteSession(previous: TunnelPhase, update: TunnelStatus) {
         switch update.phase {
-        case .idle, .failed:
-            if !applied.pending.isEmpty {
-                applied.pending = []
-                persistPending()
+        case .active:
+            restartIfPauseEnded(update)
+            if let id = update.activeProfileID, applied.pending.contains(id) {
+                Task { await compareSession(id) }
             }
+        case .reasserting:
+            restartIfPauseEnded(update)
+        case .idle, .failed:
             if !Self.isIdle(previous) {
+                if !applied.pending.isEmpty {
+                    applied.pending = []
+                    persistPending()
+                }
                 Task { await reconcileSoon() }
+            } else if !applied.pending.isEmpty {
+                Task { await confirmIdleMarks() }
             }
         default:
             break
@@ -135,22 +168,37 @@ internal extension AppModel {
         applied.reconciling = true
         isBusy = true
         defer { isBusy = false; applied.reconciling = false }
-        // One read of the system for every tunnel: the connection switch is off for as long as this takes.
-        guard let tunnels = await applied.access.tunnels() else { return }
-        let installed = Dictionary(tunnels.map { ($0.profileID, $0) }, uniquingKeysWith: { first, _ in first })
-        var marks = applied.pending.filter { installed[$0]?.isIdle == false }
+        // One read of the system gives every saved configuration and whether its tunnel is idle.
+        guard let saved = await applied.access.tunnels() else { return }
+        var marks = applied.pending
+        for id in marks where saved.first(where: { $0.profileID == id })?.isIdle ?? true {
+            marks.remove(id)
+        }
+        let started = await rewriteDifferent(saved)
+        marks.formUnion(started)
+        let changed = marks != applied.pending
+        applied.pending = marks
+        for id in started {
+            await recordMarkedSession(id)
+        }
+        if changed || !started.isEmpty, !persistPending() {
+            operationMessage = "Settings could not be saved."
+        }
+    }
+
+    /// Writes again every tunnel whose saved configuration differs from its profile's; returns those whose running session did not
+    /// take flags the system reads at connect.
+    private func rewriteDifferent(_ saved: [SavedTunnel]) async -> Set<UUID> {
+        var started: Set<UUID> = []
         for profile in profiles {
-            guard let saved = installed[profile.id]?.configuration else { continue }
-            let wanted = ProtocolConfigurationBuilder.build(profile, platform: .iOS)
-            guard saved != wanted, let predates = try? await applied.access.write(profile) else { continue }
-            if predates, saved.ios != wanted.ios {
-                marks.insert(profile.id)
-            }
+            guard let current = saved.first(where: { $0.profileID == profile.id })?.configuration else { continue }
+            // While a Pause for Sign-In window is open the configuration is meant to differ from the saved setting.
+            let effective = effectiveConfigurationProfile(profile)
+            let wanted = ProtocolConfigurationBuilder.build(effective, platform: .iOS)
+            guard current != wanted, let predates = try? await applied.access.write(effective) else { continue }
+            if predates, current.ios != wanted.ios { started.insert(profile.id) }
         }
-        if marks != applied.pending {
-            applied.pending = marks
-            if !persistPending() { operationMessage = "Settings could not be saved." }
-        }
+        return started
     }
 
     /// Writes a changed protection policy to the system's configuration at once, also while the tunnel runs: the running
@@ -162,8 +210,10 @@ internal extension AppModel {
         let outcome = WriteOutcome()
         let write = applied.access.write
         let installNow = installProfile
+        let state = applied
         let writeNow: @Sendable (TunnelProfile) async throws -> Void = { profile in
-            let predates = try await write(profile)
+            // A window open on this tunnel keeps its configuration paused; the saved setting is what changes.
+            let predates = try await write(state.effective(profile))
             await outcome.note(predates)
         }
         let install: @Sendable (TunnelProfile) async throws -> Void = whileRunning ? writeNow : installNow
@@ -244,12 +294,19 @@ internal extension AppModel {
         return .started
     }
 
-    /// True once `id` reports active again after a restart; false when it fails, goes idle for good or the wait runs out.
+    /// True once `id` reports active again after a restart; false when it fails, goes idle for good or the wait runs out. The
+    /// first idle after "preparing" is a restart that ended with the tunnel off, with or without a reason.
     private func waitUntilUp(_ id: UUID) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: applied.settleTimeout)
+        var sawPreparing = false
         while ContinuousClock.now < deadline {
-            if activeProfileID == id, Self.isActive(status.phase) { return true }
-            if case .failed = status.phase { return false }
+            switch status.phase {
+            case .active where activeProfileID == id: return true
+            case .failed: return false
+            case .preparing, .configuring: sawPreparing = true
+            case .idle where sawPreparing: return false
+            default: break
+            }
             try? await Task.sleep(for: .milliseconds(100))
         }
         return false

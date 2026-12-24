@@ -254,7 +254,7 @@
                     .tint(IOSDesign.accent)
                     .interactiveDismissDisabled()
                     .sheet(isPresented: $warning) {
-                        WarningSheet(content: .forceAllTraffic, onConfirm: {
+                        WarningSheet(content: .killSwitch, onConfirm: {
                             killSwitchOn = true; warning = false
                         }, onCancel: { warning = false })
                     }

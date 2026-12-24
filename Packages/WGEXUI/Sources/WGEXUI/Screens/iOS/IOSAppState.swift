@@ -107,6 +107,26 @@
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool
         /// The tunnel `armKillSwitch` is restarting; its page and the list show "Turning on the kill switch…". Nil otherwise.
         var killSwitchRestartingID: UUID? { get }
+        /// The Pause for Sign-In window that is open, if any. The saved kill switch never changes; the VPN configuration does,
+        /// until the window ends (AppModel+SignInPause.swift).
+        var signInPause: IOSSignInPause? { get }
+        /// Restarts the tunnel without the kill switch for the window's length. Only while the kill switch is in force.
+        func startSignInPause(_ id: UUID) async
+        /// Ends the window now: the saved setting is written back and the tunnel restarts with the kill switch.
+        func endSignInPause() async
+        /// Reads each file, queues one review per tunnel in them all, and tracks the files for the deletion offer.
+        func importFiles(at urls: [URL])
+        /// Files dropped on the iPad: read like picked ones; a copy the system handed over in place of the original is read,
+        /// removed at once, and never offered for deletion.
+        func importDroppedFiles(_ files: [IOSDroppedFile])
+        /// The files to offer for deletion after the last review was added; nil while nothing is offered.
+        var pickedFileOffer: IOSPickedFileOffer? { get }
+        /// Ticks or unticks one offered file (ticked at first).
+        func setPickedFile(_ id: UUID, ticked: Bool)
+        /// Delete File, or Delete Selected: removes the ticked files (the system's trash where the file has one, else deleting it).
+        func deletePickedFiles()
+        /// Keep File: leaves them where they are.
+        func keepPickedFiles()
         /// When the system says this tunnel's current connection began; nil when unknown or not connected.
         func connectedDate(of id: UUID) async -> Date?
         /// True when this tunnel's private key is not in the Keychain (a backup restored to another device): it is listed as
@@ -177,6 +197,15 @@
         var storageUnavailable: Bool { false }
         func keyIsMissing(_: UUID) -> Bool { false }
         var killSwitchRestartingID: UUID? { nil }
+        var signInPause: IOSSignInPause? { nil }
+        func startSignInPause(_: UUID) async {}
+        func endSignInPause() async {}
+        func importFiles(at urls: [URL]) { for url in urls { importFile(at: url) } }
+        func importDroppedFiles(_ files: [IOSDroppedFile]) { importFiles(at: files.map(\.url)) }
+        var pickedFileOffer: IOSPickedFileOffer? { nil }
+        func setPickedFile(_: UUID, ticked _: Bool) {}
+        func deletePickedFiles() {}
+        func keepPickedFiles() {}
         func connectedDate(of _: UUID) async -> Date? { nil }
         func armKillSwitch(_ policy: ProtectionPolicy, for id: UUID) async -> Bool { await saveProtection(policy, for: id) }
         var storeLocked: Bool { false }

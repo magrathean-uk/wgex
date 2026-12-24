@@ -178,6 +178,27 @@ private struct ProviderControllerTests {
     }
 
     @Test
+    func `the session start is kept through a reassert and ends with the tunnel`() async throws {
+        let h = try Harness()
+        func answer() async throws -> Date? {
+            let data = try #require(await h.controller.handle(ProviderCodec.encode(ProviderMessage.sessionStart)))
+            guard case let .sessionStart(date) = try ProviderCodec.decode(ProviderReply.self, from: data) else {
+                Issue.record("Not a session start"); return nil
+            }
+            return date
+        }
+        #expect(try await answer() == nil, "Nothing runs yet")
+        try await h.start()
+        let started = try #require(await answer())
+        try await h.controller.pathChanged(ProviderPath(satisfied: false))
+        try await h.controller.pathChanged(ProviderPath(satisfied: true))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(try await answer() == started, "A network change reasserts; it is the same session")
+        await h.controller.stopTunnel(reason: 1)
+        #expect(try await answer() == nil)
+    }
+
+    @Test
     func `an idle tunnel runs no timer and samples only when asked`() async throws {
         let h = try Harness()
         try await h.start()

@@ -2,10 +2,10 @@
 
 /// iOS-specific disclosures used by shared UI and platform screens.
 public nonisolated extension PlatformStrings {
-    /// Copy used in the routing-policy warning sheet and the shared profile editor string facade.
-    static let forceAllTraffic = "Force all traffic"
+    /// The one control that blocks traffic outside the tunnel, on every page of iPhone and iPad that has it.
+    static let killSwitch = "Kill switch"
     /// Copy used in the routing-policy warning sheet.
-    static let forceAllTrafficSendsEverything = "Force all traffic sends everything on this device through the tunnel, including traffic iOS normally lets bypass a VPN."
+    static let killSwitchSendsEverything = "The kill switch sends everything on this device through the tunnel, including traffic iOS normally lets bypass a VPN, and blocks traffic that would leave outside it."
     /// Copy used in the routing-policy warning sheet.
     static let appStoreAndTestFlightUpdates = "App Store and TestFlight updates can leave this device without internet until you restart it."
     /// Copy used in the routing-policy warning sheet.
@@ -15,7 +15,7 @@ public nonisolated extension PlatformStrings {
     /// Copy used in the routing-policy warning sheet.
     static let withLocalNetworkAccessBlocked = "With local network access blocked, local DNS and mDNS stop working, so local devices and names may be unreachable."
     /// Copy used in the routing-policy warning sheet.
-    static let ifYouLoseInternetAfterAnUpdate = "If you lose internet after an update, restart this device. If a local service stops working, turn off Force all traffic in WGEX."
+    static let ifYouLoseInternetAfterAnUpdate = "If you lose internet after an update, restart this device. If a local service stops working, turn off the kill switch in WGEX."
     /// Copy used in the routing-policy warning sheet and the shared profile editor string facade.
     static let thisIsARoutingPolicyNotAPromise = "This is a routing policy, not a promise of uninterrupted protection."
     /// Copy used in the shared profile editor string facade.
@@ -45,16 +45,30 @@ public nonisolated extension PlatformStrings {
     static let addAConfigurationMadeForThisDevice = "Add a WireGuard configuration made for this device."
     /// General footer on iPhone and iPad.
     static let closingDoesNotDeactivateTheTunnel = "Closing WGEX does not deactivate the tunnel."
-    /// Protection: note under Force all traffic.
-    /// Beside the Force all traffic switch while the running tunnel has not taken the saved setting.
-    static let forceAllOnAfterRestart = "On after the tunnel restarts"
-    static let forceAllOffAfterRestart = "Off after the tunnel restarts"
+    /// Beside the Kill switch while the running tunnel has not taken the saved setting.
+    static let killSwitchOnAfterRestart = "On after the tunnel restarts"
+    static let killSwitchOffAfterRestart = "Off after the tunnel restarts"
     static let localNetworkAllowedAfterRestart = "Allowed after the tunnel restarts"
     static let localNetworkNotAllowedAfterRestart = "Not allowed after the tunnel restarts"
     static let killSwitchTunnelOff = "The tunnel is off. The kill switch is saved and will be on the next time you connect."
+    /// The Kill switch row of the tunnel page while a Pause for Sign-In window is open.
+    static let killSwitchPaused = "Paused for sign-in"
     static let killSwitchTurningOn = "Turning on the kill switch…"
     static let killSwitchNextConnect = "The kill switch is saved and will be on the next time the tunnel connects."
-    static let forceAllTrafficNote = "Sends traffic that iOS normally lets bypass a VPN through the tunnel."
+    /// The editor refuses a port exclusion here: packet-filter ports exist only on the Mac.
+    static let portsCannotBeExcluded = "Ports cannot be excluded on this device."
+    /// The caption under the editor's exclusions on iPhone and iPad.
+    static let exclusionsNote = "Traffic to these addresses and names skips the tunnel. They are ignored while the kill switch is on."
+    /// The tunnel page note when the running tunnel ignores addresses because the kill switch is on.
+    static let exclusionsIgnoredWhileKillSwitch = "Exclusions are not applied while the kill switch is on."
+    /// Protection: note under the Kill switch.
+    static let killSwitchNote = "Blocks traffic outside the tunnel while the tunnel is on or connecting, including the local network."
+    /// Added to every warning where the kill switch is offered: a sign-in page cannot load behind it.
+    static let killSwitchHotelWiFi = "On hotel or airport Wi-Fi the sign-in page cannot load while the kill switch is on. Use Pause for Sign-In on the tunnel page."
+    /// Why the Kill switch cannot be changed while always-on lockdown is on.
+    static let killSwitchHeldByLockdown = "Always-on lockdown is on, so the kill switch stays on. Turn lockdown off in the tunnel's editor to change it."
+    /// Why Allow local network cannot be changed while the kill switch is on.
+    static let localNetworkHeldByKillSwitch = "Off while the kill switch is on, which blocks the local network."
     /// Protection: the DNS policy picker.
     static let dnsPolicy = "DNS"
     /// Protection: Split DNS without a domain cannot be saved.
@@ -95,15 +109,16 @@ public nonisolated extension PlatformStrings {
 
     /// Static iOS copy covered by the catalogue tests.
     static let iosCatalogue: [String] = [
-        forceAllTraffic, forceAllTrafficSendsEverything, appStoreAndTestFlightUpdates, whileAnUpdateInstallsTraffic,
+        killSwitch, killSwitchSendsEverything, killSwitchHotelWiFi, portsCannotBeExcluded, exclusionsNote, exclusionsIgnoredWhileKillSwitch,
+        killSwitchHeldByLockdown, localNetworkHeldByKillSwitch, appStoreAndTestFlightUpdates, whileAnUpdateInstallsTraffic,
         withLocalNetworkAccessAllowed, withLocalNetworkAccessBlocked, ifYouLoseInternetAfterAnUpdate, thisIsARoutingPolicyNotAPromise,
         excludeCellularServices, excludeApplePushNotifications, excludeDeviceCommunication,
         excludedServicesCanSendTraffic, thisIPhonesPublicKey, thisIPadsPublicKey, settingsGroup, addATunnelMessageIOS, scanQRCode,
         pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice,
-        closingDoesNotDeactivateTheTunnel, forceAllTrafficNote, dnsPolicy, limitRouteExclusions,
+        closingDoesNotDeactivateTheTunnel, killSwitchNote, dnsPolicy, limitRouteExclusions,
         vpnExtensionUnavailable, splitDomainsNeeded,
         logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
-        forceAllOnAfterRestart, forceAllOffAfterRestart, killSwitchTurningOn, killSwitchNextConnect,
+        killSwitchOnAfterRestart, killSwitchOffAfterRestart, killSwitchPaused, killSwitchTurningOn, killSwitchNextConnect,
         localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,
         editorGenerate, editorKeepalive, editorSeconds, editorMoveUp, editorMoveDown,
     ]

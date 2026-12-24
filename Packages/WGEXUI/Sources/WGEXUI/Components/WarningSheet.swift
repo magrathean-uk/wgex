@@ -63,14 +63,14 @@ public nonisolated struct WarningContent: Sendable, Hashable {
         )
     }
 
-    /// iOS "Force all traffic" consent (plan 06 §4.2, ADR-009): update
+    /// iOS "Kill switch" consent (plan 06 §4.2, ADR-009): update
     /// lockout, update-time leak, CarPlay and Personal Hotspot, local DNS and mDNS,
     /// grouped by what changes, what can go wrong and how to recover.
-    public static let forceAllTraffic = WarningContent(
-        title: PlatformStrings.forceAllTraffic,
+    public static let killSwitch = WarningContent(
+        title: PlatformStrings.killSwitch,
         sections: [
             WarningSection(heading: PlatformStrings.warningWhatChanges, paragraphs: [
-                PlatformStrings.forceAllTrafficSendsEverything,
+                PlatformStrings.killSwitchSendsEverything,
                 PlatformStrings.thisIsARoutingPolicyNotAPromise,
             ]),
             WarningSection(heading: PlatformStrings.warningWhatCanGoWrong, paragraphs: [
@@ -78,6 +78,7 @@ public nonisolated struct WarningContent: Sendable, Hashable {
                 PlatformStrings.whileAnUpdateInstallsTraffic,
                 PlatformStrings.withLocalNetworkAccessAllowed,
                 PlatformStrings.withLocalNetworkAccessBlocked,
+                PlatformStrings.killSwitchHotelWiFi,
             ]),
             WarningSection(heading: PlatformStrings.warningHowToRecover, paragraphs: [
                 PlatformStrings.ifYouLoseInternetAfterAnUpdate,
@@ -208,7 +209,7 @@ public struct WarningSheet: View {
         .padding([.horizontal, .bottom], Spacing.glassPadding)
     }
 
-    /// "Warning: Force all traffic".
+    /// "Warning: Kill switch".
     public static func accessibilityLabel(for content: WarningContent) -> String {
         MacStrings.warning(String(content.title))
     }

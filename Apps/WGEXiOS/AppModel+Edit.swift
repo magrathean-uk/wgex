@@ -57,6 +57,7 @@ internal extension AppModel {
     /// A save that is still unresolved when the deadline passes is reported again, naming the tunnel, when it returns.
     @discardableResult
     func commitEdit(_ profile: TunnelProfile, model saved: ProfileEditorModel) async -> EditOutcome {
+        guard await endPauseForLockdown(profile.protection, on: profile.id) else { return .notSaved(IOSEditFeedback.busy) }
         isBusy = true
         operationMessage = nil
         // The name the list shows, which the saved profile still has if this edit fails; the new name only once it is saved.
@@ -74,7 +75,7 @@ internal extension AppModel {
         }
         do {
             let previous = try await storedProfile(profile.id)
-            let stored = try await persist(profile, model: saved)
+            let stored = try await persistEdit(profile, model: saved, previous: previous, running: token != nil)
             markOlderSession(stored.id)
             // A new policy arms or disarms the manager. Existing policies only retry pending activation, so an ordinary
             // save never re-arms a tunnel the user turned off.
@@ -184,6 +185,7 @@ internal extension AppModel {
     /// running or not, so a start by anyone reads it. A running tunnel keeps the settings it started with until it restarts,
     /// which `restartTunnel` does on request; the page says so for as long as that is true.
     func saveProtection(_ policy: ProtectionPolicy, for id: UUID) async -> Bool {
+        guard await endPauseForLockdown(policy, on: id) else { return false }
         guard !isBusy else {
             report(IOSEditFeedback.busy, about: id)
             return false
@@ -194,44 +196,69 @@ internal extension AppModel {
         }
         isBusy = true
         defer { isBusy = false }
-        let running = isTunnelOn(id)
-        var rulesChanged = false
-        var message: String?
-        do {
-            // The stored document is the base, so nothing the in-memory copy lacks is written back.
-            guard let previous = try await storedProfile(id) else { throw ProfileStoreError.notFound }
-            var updated = previous
-            updated.protection = policy
-            // Validated exactly as an install is, also while the tunnel runs: a policy the provider would refuse at every
-            // start is never saved.
-            guard !updated.validate().contains(where: { $0.severity == .error }) else {
-                throw TunnelError.invalidConfiguration(.invalidProfile)
-            }
-            let (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running)
-            // An install says it too, for a tunnel that the system had coming up while this app did not know of it yet.
-            let older = running || predates || applied.takeOlderSession(id)
-            notePending(id, changed: stored.protection != previous.protection, sessionPredates: older)
-            // The mark goes to the shell file in this step, not with a later preference save.
-            if !persistPending() {
-                message = "Settings could not be saved."
-            }
-            if let index = profiles.firstIndex(where: { $0.id == id }) {
-                profiles[index].protection = stored.protection
-            }
-            if selectedProfileID == id {
-                protection = stored.protection
-            }
-            rulesChanged = Self.changesArming(from: previous, to: stored)
-        } catch {
+        let written: (previous: TunnelProfile, stored: TunnelProfile, marked: Bool)
+        do { written = try await writeProtection(policy, for: id) }
+        catch {
             report("Protection settings for “\(listed.name)” could not be saved.", about: id)
             return false
         }
+        if let index = profiles.firstIndex(where: { $0.id == id }) {
+            profiles[index].protection = written.stored.protection
+        }
+        if selectedProfileID == id {
+            protection = written.stored.protection
+        }
+        var message = written.marked ? nil : "Settings could not be saved."
         // Always-on lockdown compiles into the on-demand rules: a change to them arms or disarms the manager.
-        if rulesChanged, let onDemandMessage = await settleOnDemandEdit(id) {
+        if Self.changesArming(from: written.previous, to: written.stored), let onDemandMessage = await settleOnDemandEdit(id) {
             message = onDemandMessage
         }
         report(message, about: id)
         return true
+    }
+
+    /// Lockdown is never paused: saving it on while a window is open on this tunnel ends the window first. False when the
+    /// window could not be ended, and nothing is to be saved.
+    private func endPauseForLockdown(_ policy: ProtectionPolicy, on id: UUID) async -> Bool {
+        guard policy.alwaysOnLockdown, applied.signInPause?.profileID == id else { return true }
+        await endSignInPause(restart: false)
+        return applied.signInPause == nil
+    }
+
+    /// The journalled save and system write of one tunnel's protection, with its pending mark. `marked` is false when the mark
+    /// could not be written to the shell file.
+    private func writeProtection(
+        _ policy: ProtectionPolicy, for id: UUID,
+    ) async throws -> (previous: TunnelProfile, stored: TunnelProfile, marked: Bool) {
+        let running = isTunnelOn(id)
+        // The stored document is the base, so nothing the in-memory copy lacks is written back.
+        guard let previous = try await storedProfile(id) else { throw ProfileStoreError.notFound }
+        var updated = previous
+        updated.protection = policy
+        // Validated exactly as an install is, also while the tunnel runs: a policy the provider would refuse at every
+        // start is never saved.
+        guard !updated.validate().contains(where: { $0.severity == .error }) else {
+            throw TunnelError.invalidConfiguration(.invalidProfile)
+        }
+        // The mark is written before the system is, while the app sees the tunnel on.
+        let markedBefore = markBeforeWrite(id, changed: updated.protection != previous.protection, running: running)
+        let stored: TunnelProfile, predates: Bool
+        do { (stored, predates) = try await persistProtection(updated, previous: previous, whileRunning: running) }
+        catch {
+            withdrawMark(id, markedBefore: markedBefore)
+            throw error
+        }
+        // An install says it too, for a tunnel that the system had coming up while this app did not know of it yet.
+        let older = running || predates || applied.takeOlderSession(id)
+        // A write that found the tunnel idle does not end the mark of an open Pause for Sign-In window.
+        if older || applied.signInPause?.profileID != id {
+            notePending(id, changed: stored.protection != previous.protection, sessionPredates: older)
+        }
+        if older, applied.pending.contains(id) {
+            await recordMarkedSession(id)
+        }
+        // The mark goes to the shell file in this step, not with a later preference save.
+        return (previous, stored, persistPending())
     }
 
     func closeEditor() {

@@ -60,6 +60,14 @@
                     .frame(maxWidth: .infinity)
                 }
                 .background(IOSDesign.pageBackground)
+                // A file dragged onto the Bring tunnels step is imported like a picked file.
+                .iosFileDrop { files in
+                    guard step == .bringTunnels else { return false }
+                    model.importDroppedFiles(files)
+                    importSource = .review
+                    importing = true
+                    return true
+                }
                 .tint(IOSDesign.accent)
                 .navigationTitle("Welcome to WGEX")
                 .navigationBarTitleDisplayMode(.inline)
@@ -88,7 +96,7 @@
                 .onChange(of: step) { _, _ in offerQueuedReview() }
                 .onChange(of: editing) { _, _ in offerQueuedReview() }
                 .sheet(isPresented: $killSwitchWarning) {
-                    WarningSheet(content: .forceAllTraffic, onConfirm: {
+                    WarningSheet(content: .killSwitch, onConfirm: {
                         killSwitchOn = true; killSwitchWarning = false
                     }, onCancel: { killSwitchWarning = false })
                 }
@@ -189,7 +197,7 @@
                     importing = true
                 }
             case .turnOffWireGuard:
-                IOSTurnOffRows(confirmation: $turnOff, hint: hint)
+                IOSTurnOffRows(confirmation: $turnOff, hint: hint, wgexTunnelOn: model.profiles.contains { model.isTunnelOn($0.id) })
             case .killSwitch:
                 IOSKillSwitchRows(isOn: killSwitchOn, setOn: { on in
                     if on { killSwitchWarning = true } else { killSwitchOn = false }

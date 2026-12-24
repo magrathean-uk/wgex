@@ -54,6 +54,7 @@ internal extension AppModel {
             return
         }
         source?.markSaved()
+        if let source { noteAdded(source, as: saved.id) }
         let previous = activeProfileID.flatMap { isTunnelOn($0) ? $0 : nil }.map(profileName)
         // Set before the list changes, so the Add sheet shows the outcome instead of closing on the new row.
         if connect {

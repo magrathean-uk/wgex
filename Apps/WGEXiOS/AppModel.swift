@@ -54,6 +54,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var abandonedEdits: Set<Int> = []
     /// The tunnels whose running session started before a saved protection change (AppModel+Protection.swift).
     internal let applied = ProtectionApplyState()
+    /// The files picked or dropped for import and the offer to delete them (AppModel+PickedFiles.swift).
+    internal let picked = PickedFileState()
     /// True on a device build that cannot open the app group: nothing is read or written, and a blocking page is shown.
     internal let storageUnavailable: Bool
     /// Listed tunnels whose private-key item is not in the Keychain; they cannot be started (AppModel+KeyCleanup.swift).
@@ -172,6 +174,10 @@ internal final class AppModel: IOSAppState {
             migration: migration,
             firstTunnelOffer: watch.firstTunnelOffer,
             protectionPending: applied.pending.isEmpty ? nil : applied.pending.sorted { $0.uuidString < $1.uuidString },
+            signInPause: applied.signInPause,
+            protectionSessions: applied.markedSession.isEmpty ? nil : applied.markedSession
+                .map { ShellPreferences.MarkedSession(profileID: $0.key, startedAt: $0.value) }
+                .sorted { $0.profileID.uuidString < $1.profileID.uuidString },
         )
     }
 
@@ -189,13 +195,15 @@ internal final class AppModel: IOSAppState {
             let sessions = applied
             readStatistics = { try await client.statistics() }
             // The client says when it left a session running that lacks the saved flags; the save that asked marks it as waiting.
+            // A window open on a tunnel keeps its configuration paused through an edit; the saved setting is what changes.
             installProfile = { profile in
-                let older = try await client.installProfile(profile)
+                let older = try await client.installProfile(sessions.effective(profile))
                 await sessions.noteInstall(profile.id, leftOlderSession: older)
             }
         } else if let backend = composition.backend {
             readStatistics = { try await backend.statistics() }
-            installProfile = { try await backend.install($0) }
+            let pauseState = applied
+            installProfile = { try await backend.install(pauseState.effective($0)) }
         } else {
             readStatistics = { throw TunnelError.backendUnavailable }
             installProfile = { _ in }
@@ -214,6 +222,8 @@ internal final class AppModel: IOSAppState {
         }
         if !usesFakeBackend {
             status.protection = .unknown
+        } else {
+            applied.pauseNotices = NoSignInPauseNotices()
         }
     }
 
@@ -243,6 +253,8 @@ internal final class AppModel: IOSAppState {
             }
             await retryOnDemandActivations()
             await finishRestoration()
+            // A Pause for Sign-In window left open by the last run goes on or ends now, before the check below.
+            await resumeSignInPause()
             // A configuration that no longer matches its saved profile is written back now, restarting nothing, so a start
             // by anyone (Settings, Control Centre, connect on demand, a restart of the phone) reads what the person saved.
             await reconcileInstalledConfigurations()
@@ -465,6 +477,7 @@ internal extension AppModel {
         do {
             manualStopRequested = true
             try await report(stopTunnel(id, using: backend), about: id)
+            endSignInPauseAfterStop(id)
         } catch { report(Self.connectionRequestFailed, about: id) }
     }
 
@@ -485,12 +498,17 @@ internal extension AppModel {
         // A tunnel whose key item is gone cannot start; nothing is stopped for it.
         if keysMissing.contains(id) { return .failed(stoppedPrevious: false, stopFailed: false, reason: .secretsUnavailable) }
         var stopped = false
+        var switchedFrom: UUID?
         if let running = activeProfileID, running != id {
             manualStopRequested = true
             do { try await backend.stop(running) }
             catch { return .failed(stoppedPrevious: false, stopFailed: true, reason: Self.reason(error)) }
             stopped = true
+            switchedFrom = running
         }
+        // A window open on another tunnel ends now: the one switched away from as for Disconnect, one that was already down
+        // with its saved rules armed again. Neither restarts.
+        endSignInPauseForSwitch(to: id, stopped: switchedFrom)
         if selectedProfileID != id {
             selectedProfileID = id
         }
