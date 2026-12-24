@@ -21,4 +21,17 @@ public nonisolated struct IOSDroppedFile: Equatable, Sendable {
         guard parts.count == temporary.count + 2, Array(parts.prefix(temporary.count)) == temporary else { return false }
         return parts[temporary.count].hasPrefix(copyFolderPrefix)
     }
+
+    /// Removes the copy WGEX made (and its folder). The person's own file is never touched.
+    public func discardCopy() {
+        guard !isOriginal, Self.isOwnCopy(url) else { return }
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+
+    /// Hands the dropped files on. A drop that is not taken is never read, so its copies, which hold private keys, go at once.
+    public static func deliver(_ files: [IOSDroppedFile], to take: ([IOSDroppedFile]) -> Bool) -> Bool {
+        let taken = take(files)
+        if !taken { files.forEach { $0.discardCopy() } }
+        return taken
+    }
 }

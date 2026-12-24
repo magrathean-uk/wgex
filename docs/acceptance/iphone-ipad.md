@@ -231,11 +231,11 @@ Look for: the tunnel connects with a handshake and reaches the subnet. Record wh
 
 1. Put two scratch `.conf` files (different names) in Files, outside WGEX. Tap + > "Import from File…", select both files in the picker and open them.
 2. On "Review Tunnels" check both tunnels are listed and ticked, and tap the add button.
-3. Look at the screen after the last tunnel is added: "Tunnels added", the two file names, and "Delete File" or "Delete Files" and "Keep File" or "Keep Files". Tap Keep once (the files must still be in Files), repeat the import, and this time tap Delete.
+3. Look at the screen after the last tunnel is added: "Tunnels added", the two file names, and "Delete File" or "Delete Selected" and "Keep File" or "Keep Files". Tap Keep once (the files must still be in Files), repeat the import, and this time tap Delete.
 4. Repeat with a file in a place WGEX cannot change (a read-only folder, or a file shared with you by another app that keeps it) and tap Delete.
 5. On an iPad, drag a `.conf` from Files onto the tunnel list, then, on a fresh install, onto the "Bring your WireGuard tunnels" step. On an iPhone answer "not available" for this item.
 
-Look for: nothing is deleted before Delete is tapped; Delete moves the files to Recently Deleted where the folder has one and removes them otherwise, and they are gone from Files; where WGEX has no permission to remove a file it says so and tells you to delete it in Files, and the file stays; a file dropped on the list or on the step opens the same review as a picked file. A file that is not offered (an archive holding other files) is named with the reason.
+Look for: nothing is deleted before Delete is tapped; Delete moves the files to Recently Deleted where the folder has one and removes them otherwise, and they are gone from Files; where WGEX has no permission to remove a file it says so and tells you to delete it in Files, and the file stays; a file dropped on the list or on the step opens the same review as a picked file. A file that is not offered (an archive holding other files) is named with the reason. A dropped file that the system handed over as a copy is not offered for deletion either: it is named, and the original stays in Files.
 
 ### Part C. Running a tunnel
 
@@ -539,7 +539,7 @@ Use a network with a sign-in page (hotel, airport or café Wi-Fi) if you can; ot
 5. Start the pause again, switch to Safari and leave WGEX in the background for longer than two minutes. While it is there, turn the WGEX tunnel off and on from Settings > VPN. Then open WGEX.
 6. Start the pause again, force-quit WGEX from the app switcher, wait more than two minutes, then open WGEX.
 
-Look for: while the window is open the sign-in page loads and traffic is not protected, and WGEX says so; End Now and the two-minute end both restart the tunnel with the kill switch in force again (the second device is unreachable again) with the saved switch unchanged throughout; in 5 and 6 a notification "The sign-in pause has ended. Open WGEX to turn the kill switch back on." arrives when the two minutes are up (not after End Now, and not when you refused notifications), WGEX cannot end the window while suspended or closed, and ends it as soon as it opens (record whether the tunnel started from Settings in between had the kill switch); no step leaves the countdown showing after the window ended.
+Look for: while the window is open the sign-in page loads and traffic is not protected, and WGEX says so; End Now and the two-minute end both restart the tunnel with the kill switch in force again (the second device is unreachable again) with the saved switch unchanged throughout; in 5 and 6 a notification "The sign-in time is over, but the kill switch is still off. Open WGEX to turn it back on." arrives when the two minutes are up (not after End Now, and not when you refused notifications), WGEX cannot end the window while suspended or closed, and ends it as soon as it opens (record whether the tunnel started from Settings in between had the kill switch); no step leaves the countdown showing after the window ended.
 
 ### Part D. Interrupted saves and a locked store
 

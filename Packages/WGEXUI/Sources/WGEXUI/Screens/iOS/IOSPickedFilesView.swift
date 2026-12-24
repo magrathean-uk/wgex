@@ -41,17 +41,21 @@
                         // No default action: the destructive choice is never the one a stray tap lands on.
                         Button(many ? PlatformStrings.pickedFilesDeleteSelected : PlatformStrings.pickedFileDelete, role: .destructive) {
                             model.deletePickedFiles()
-                            if model.pickedFileOffer == nil { onDone() }
+                            if model.closesAfterPickedFiles { onDone() }
                         }
                         .disabled(!offer.hasTicked)
                         .accessibilityIdentifier("wgex.pickedFiles.delete")
                         Button(many ? PlatformStrings.pickedFilesKeep : PlatformStrings.pickedFileKeep) {
-                            model.keepPickedFiles(); onDone()
+                            model.keepPickedFiles()
+                            if model.closesAfterPickedFiles { onDone() }
                         }
                         .accessibilityIdentifier("wgex.pickedFiles.keep")
                     } else {
-                        Button(PlatformStrings.pickedFileDone) { model.keepPickedFiles(); onDone() }
-                            .accessibilityIdentifier("wgex.pickedFiles.done")
+                        Button(PlatformStrings.pickedFileDone) {
+                            model.keepPickedFiles()
+                            if model.closesAfterPickedFiles { onDone() }
+                        }
+                        .accessibilityIdentifier("wgex.pickedFiles.done")
                     }
                 }
             }

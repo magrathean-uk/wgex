@@ -39,7 +39,7 @@ public nonisolated extension MacStrings {
     /// An exclusion's state on the tunnel page's list.
     static let exclusionApplied = "applied"
     static let exclusionAppliesWhenConnected = "applies when connected"
-    static let exclusionReasonForceAll = "Force all traffic is on"
+    static let exclusionReasonForceAll = "the kill switch is on"
     static let exclusionReasonPortsUnsupported = "port exclusions are not supported here"
     static let exclusionReasonNotResolved = "the name could not be looked up, so its traffic stays in the tunnel"
     static let exclusionAppliedIPv4Only = "applied to IPv4 only, IPv6 traffic stays in the tunnel"

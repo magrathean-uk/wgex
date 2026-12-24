@@ -247,6 +247,18 @@
             selfTestProfileID == id || killSwitchRestartingID == id || selfTestFailure?.profileID == id
         }
 
+        /// Whether the Add sheet closes once the offer to delete the picked files is answered: not while the offer stays, and not
+        /// while Add and Activate still has its result to show.
+        var closesAfterPickedFiles: Bool { pickedFileOffer == nil && importOutcome == nil }
+
+        /// Files refused or left out of an import are remembered for the clean-up advice at once: an import that ends without
+        /// being opened again would otherwise let it say the WireGuard app may go.
+        func noteUnread(_ names: [String]) {
+            guard !names.isEmpty, var progress = migration else { return }
+            progress.leaveOut(names)
+            if progress != migration { migration = progress }
+        }
+
         /// Names what the waiting import would leave behind if it ended without the reviews in `added`, so the clean-up
         /// advice never tells a person to delete the only copy of a tunnel.
         func noteLeftOut(added: [ImportReviewModel] = []) {

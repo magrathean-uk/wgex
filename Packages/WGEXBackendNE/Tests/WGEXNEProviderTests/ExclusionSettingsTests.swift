@@ -99,7 +99,7 @@ private struct ExclusionSettingsTests {
         #expect(await resolver.exclusionNames.allSatisfy(\.isEmpty))
         let applied = try #require(await system.settings.compactMap(\.self).last)
         #expect(applied.ipv4?.excludedRoutes.isEmpty == true && applied.ipv6?.excludedRoutes.isEmpty == true)
-        #expect(UserStrings.exclusionsForceAllTraffic == "Exclusions are not applied while Force all traffic is on.")
+        #expect(UserStrings.exclusionsForceAllTraffic == "Exclusions are not applied while the kill switch is on.")
         let decoded = try JSONDecoder().decode(TunnelStatus.self, from: JSONEncoder().encode(status))
         #expect(decoded.forceAllIgnoredExclusions == status.forceAllIgnoredExclusions)
         await controller.stopTunnel(reason: 17)

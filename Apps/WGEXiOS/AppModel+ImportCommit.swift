@@ -20,7 +20,7 @@ internal struct HeldImports {
     internal enum Item {
         case file(Data, name: String, isArchive: Bool)
         /// The file could not be read; its message is shown when its turn comes.
-        case refused(String)
+        case refused(name: String, String)
     }
 
     /// True from the start of an import's save to its end.

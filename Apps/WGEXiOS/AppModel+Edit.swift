@@ -89,7 +89,10 @@ internal extension AppModel {
             if !abandoned, editor === submitting {
                 editor = nil
             }
-            let needsActivation = policyEdited || pendingOnDemandActivation.contains(stored.id)
+            // A tunnel to finish has no configuration to arm; the save that completes it arms what was chosen before.
+            let finished = previous?.isComplete == false
+                && (IOSOnDemandForm(policy: stored.onDemand).isEnabled || stored.protection.alwaysOnLockdown)
+            let needsActivation = stored.isComplete && (policyEdited || finished || pendingOnDemandActivation.contains(stored.id))
             let onDemandMessage = needsActivation ? await settleOnDemandEdit(stored.id) : nil
             if let token {
                 if abandonedEdits.contains(token) {
@@ -211,7 +214,9 @@ internal extension AppModel {
         }
         var message = written.marked ? nil : "Settings could not be saved."
         // Always-on lockdown compiles into the on-demand rules: a change to them arms or disarms the manager.
-        if Self.changesArming(from: written.previous, to: written.stored), let onDemandMessage = await settleOnDemandEdit(id) {
+        if written.stored.isComplete, Self.changesArming(from: written.previous, to: written.stored),
+           let onDemandMessage = await settleOnDemandEdit(id)
+        {
             message = onDemandMessage
         }
         report(message, about: id)
@@ -238,7 +243,9 @@ internal extension AppModel {
         updated.protection = policy
         // Validated exactly as an install is, also while the tunnel runs: a policy the provider would refuse at every
         // start is never saved.
-        guard !updated.validate().contains(where: { $0.severity == .error }) else {
+        // A tunnel to finish is held to what a draft may be stored with.
+        let diagnostics = updated.isComplete ? updated.validate() : updated.storageDiagnostics()
+        guard !diagnostics.contains(where: { $0.severity == .error }) else {
             throw TunnelError.invalidConfiguration(.invalidProfile)
         }
         // The mark is written before the system is, while the app sees the tunnel on.

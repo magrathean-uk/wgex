@@ -25,7 +25,7 @@
             let text = Dictionary(
                 uniqueKeysWithValues: MacExclusionLine.lines(entries, report: report).map { ($0.entry, $0.stateText) },
             )
-            #expect(text["192.0.2.0/24"] == "not applied: Force all traffic is on")
+            #expect(text["192.0.2.0/24"] == "not applied: the kill switch is on")
             #expect(text["8080/tcp"] == "not applied: port exclusions are not supported here")
             #expect(text["gone.example"] == "not applied: the name could not be looked up, so its traffic stays in the tunnel")
             // A port held to IPv4 is not claimed as fully applied.

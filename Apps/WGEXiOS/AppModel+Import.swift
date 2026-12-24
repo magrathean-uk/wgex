@@ -34,6 +34,9 @@ internal nonisolated enum IOSImportMessage {
     internal static let maximumFiles = 64
     internal static let maximumReviews = 1024
 
+    /// The reason listed beside each file a pick left out.
+    internal static let overLimit = "Left out: too much at once. Add it in another round."
+
     internal static func leftOut(_ files: Int) -> String {
         "WGEX reads at most \(maximumFiles) files and \(maximumReviews.formatted()) tunnels at once. "
             + (files == 1 ? "1 file was left out." : "\(files) files were left out.") + " Add the rest in another round."
@@ -109,10 +112,11 @@ internal extension AppModel {
         var reviews: [ImportReviewModel] = []
         var skipped: [ImportSkipped] = []
         var refusal: String?
-        var leftOut = 0
+        var unread: [ImportSkipped] = []
+        var overLimit: [String] = []
         for (index, url) in urls.enumerated() {
             defer { removeOwnCopies(url, isCopy: copies.contains(url)) }
-            guard index < IOSImportMessage.maximumFiles else { leftOut += 1; continue }
+            guard index < IOSImportMessage.maximumFiles else { overLimit.append(Self.fileName(url)); continue }
             do {
                 // What the item is is looked at before it is read, without following a link, and again after.
                 let before = try? IOSImportSources.inspect(url)
@@ -136,14 +140,18 @@ internal extension AppModel {
                     read.skipped, archive: urls.count > 1 ? url.lastPathComponent : nil, reason: ImportCopy.notAConfFile,
                 )
             } catch is ImportOverLimit {
-                leftOut += 1
+                overLimit.append(Self.fileName(url))
             } catch {
-                refusal = refusal ?? Self.refusalMessage(error)
+                let message = Self.refusalMessage(error)
+                refusal = refusal ?? message
+                unread.append(ImportSkipped(name: Self.fileName(url), reason: message))
             }
         }
         reviewQueue = reviews
-        importSkipped = skipped
-        operationMessage = leftOut > 0 ? IOSImportMessage.leftOut(leftOut) : refusal
+        importSkipped = skipped + unread
+            + ImportSkipped.listing(overLimit, archive: nil, reason: IOSImportMessage.overLimit)
+        noteUnread(unread.map(\.name) + overLimit)
+        operationMessage = overLimit.isEmpty ? refusal : IOSImportMessage.leftOut(overLimit.count)
         reviewPublished()
     }
 
@@ -155,8 +163,19 @@ internal extension AppModel {
             defer { data.resetBytes(in: 0 ..< data.count) }
             importFile(data, name: url.deletingPathExtension().lastPathComponent, isArchive: url.pathExtension.lowercased() == "zip")
         } catch {
-            refuseFile(Self.refusalMessage(error))
+            refuseFile(Self.fileName(url), Self.refusalMessage(error))
         }
+    }
+
+    /// The name a file that was not taken is listed by: the name its tunnel would have had, so adding it later clears it.
+    private static func fileName(_ url: URL) -> String {
+        reviewName(ZipArchiveReader.displayText(url.deletingPathExtension().lastPathComponent))
+    }
+
+    private func noteRefused(_ name: String, _ message: String) {
+        importSkipped = [ImportSkipped(name: name, reason: message)]
+        noteUnread([name])
+        operationMessage = message
     }
 
     private func removeOwnCopies(_ url: URL, isCopy: Bool) {
@@ -197,8 +216,8 @@ internal extension AppModel {
             importSkipped = ImportSkipped.listing(read.skipped, archive: nil, reason: ImportCopy.notAConfFile)
             reviewPublished()
         } catch is ImportOverLimit {
-            operationMessage = IOSImportMessage.tooLarge
-        } catch { operationMessage = Self.refusalMessage(error) }
+            noteRefused(Self.reviewName(name), IOSImportMessage.tooLarge)
+        } catch { noteRefused(Self.reviewName(name), Self.refusalMessage(error)) }
     }
 
     /// One configuration, or every configuration in an archive (each its own review); the archive is refused whole when it
@@ -232,10 +251,10 @@ internal extension AppModel {
     }
 
     /// A file that could not be taken. During a save its message waits as the file would have.
-    private func refuseFile(_ message: String) {
-        guard !heldImports.saving else { heldImports.items.append(.refused(message)); return }
+    private func refuseFile(_ name: String, _ message: String) {
+        guard !heldImports.saving else { heldImports.items.append(.refused(name: name, message)); return }
         beginImport()
-        operationMessage = message
+        noteRefused(name, message)
     }
 
     /// Opens the next file that arrived during a save, once nothing else is under way.
@@ -245,8 +264,8 @@ internal extension AppModel {
         case .file(var data, name: let name, isArchive: let isArchive):
             defer { data.resetBytes(in: 0 ..< data.count) }
             importFile(data, name: name, isArchive: isArchive)
-        case let .refused(message):
-            refuseFile(message)
+        case let .refused(name, message):
+            refuseFile(name, message)
         }
         if review == nil { refusedFile = operationMessage }
     }

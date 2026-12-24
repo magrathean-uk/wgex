@@ -69,11 +69,11 @@ public enum UserStrings {
         "Port exclusions \(ports.joined(separator: ", ")) are not supported on this device."
     }
 
-    /// Status note on iPhone and iPad when Force all traffic is on: NE ignores excluded routes then (M08-R01 F2).
-    public static let exclusionsForceAllTraffic = "Exclusions are not applied while Force all traffic is on."
+    /// Status note on iPhone and iPad when the kill switch is on: NE ignores excluded routes then (M08-R01 F2).
+    public static let exclusionsForceAllTraffic = "Exclusions are not applied while the kill switch is on."
     /// Validation warning for the same combination; the profile still saves and activates.
     public static let exclusionsForceAllTrafficWarning =
-        "On iPhone and iPad, exclusions are not applied while Force all traffic is on."
+        "On iPhone and iPad, exclusions are not applied while the kill switch is on."
 
     /// Warning when an excluded host name was not found or has no address that can be excluded; its traffic stays in the tunnel.
     public static func exclusionUnresolved(_ names: [String]) -> String {

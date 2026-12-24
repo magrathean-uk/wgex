@@ -30,7 +30,7 @@
             dropDestination(for: DroppedItem.self) { items, _ in
                 let files = items.map(\.file).filter(\.url.isFileURL)
                 guard !files.isEmpty else { return false }
-                return perform(files)
+                return IOSDroppedFile.deliver(files, to: perform)
             }
         }
     }

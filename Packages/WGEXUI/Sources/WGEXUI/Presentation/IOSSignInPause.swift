@@ -12,6 +12,8 @@ public nonisolated struct IOSSignInPause: Codable, Hashable, Sendable {
 
     public let profileID: UUID
     public let endsAt: Date
+    /// False once the person turned the tunnel off during the window: whenever it ends, on-demand is not armed again.
+    public var rearms: Bool?
 
     public init(profileID: UUID, from start: Date) {
         self.profileID = profileID
@@ -24,7 +26,8 @@ public nonisolated struct IOSSignInPause: Codable, Hashable, Sendable {
     }
 
     public func hasEnded(at now: Date) -> Bool {
-        now >= endsAt
+        // A clock set back must not stretch the window: more time left than a whole window means it is over.
+        now >= endsAt || endsAt.timeIntervalSince(now) > Self.length
     }
 
     /// "1:59": minutes and seconds left, rounded up so the last second reads 0:01 and the window never shows 0:00 while open.

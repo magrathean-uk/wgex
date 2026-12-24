@@ -64,14 +64,18 @@ internal extension AppModel {
         } catch { predates = false }
         guard predates else {
             // Failed half-way, or the tunnel went idle meanwhile (there is nothing to pause): the saved setting is what the
-            // system must hold, and nothing else changed.
-            applied.signInPause = nil
-            applied.pending = marksBefore
-            applied.markedSession = sessionsBefore
-            try? writeShellPreferences()
-            _ = try? await applied.access.write(listed)
+            // system must hold, and nothing else changed. The window is dropped only once that setting is written back.
+            let restored = await writeBackSaved(pause) != nil
+            if restored {
+                applied.signInPause = nil
+                applied.pending = marksBefore
+                applied.markedSession = sessionsBefore
+                try? writeShellPreferences()
+            }
             isBusy = false
             report(PlatformStrings.signInPauseFailed, about: id)
+            // Nothing was taken down, so there is nothing to arm again.
+            if !restored { await endSignInPause(restart: false, rearm: false) }
             return
         }
         await recordMarkedSession(id)
@@ -110,6 +114,11 @@ internal extension AppModel {
     @discardableResult
     func endSignInPause(restart: Bool, rearm: Bool = true, onEnded: (@MainActor (Bool) -> Void)? = nil) async -> Bool {
         guard applied.signInPause != nil else { return false }
+        // Kept with the window, so no later try (a foreground check, a relaunch) arms what the person turned off.
+        if !rearm {
+            applied.signInPause?.rearms = false
+            try? writeShellPreferences()
+        }
         applied.signInTimer?.cancel()
         applied.signInTimer = nil
         switch await attemptEnd(restart: restart, rearm: rearm) {
@@ -130,7 +139,9 @@ internal extension AppModel {
         for _ in 0 ..< 50 where isBusy {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        guard applied.signInPause == pause else { return .nothingOpen }
+        guard applied.signInPause?.endsAt == pause.endsAt, applied.signInPause?.profileID == pause.profileID else {
+            return .nothingOpen
+        }
         guard !isBusy else { return .notEnded }
         isBusy = true
         let id = pause.profileID
@@ -139,6 +150,8 @@ internal extension AppModel {
             return .notEnded
         }
         let (saved, up) = written
+        // Read after the write: the person may have turned the tunnel off while it was under way.
+        let rearms = applied.signInPause?.rearms != false
         applied.signInPause = nil
         // The session that ran the window read the paused configuration, so a write that found it up leaves it pending until it
         // restarts or is seen idle. The window's end and the mark are one write of the file.
@@ -149,7 +162,7 @@ internal extension AppModel {
             applied.pending.remove(id)
         }
         if !persistPending() { operationMessage = Self.migrationFailedMessage }
-        if rearm, let saved { await rearmOnDemand(for: saved) }
+        if rearm, rearms, let saved { await rearmOnDemand(for: saved) }
         isBusy = false
         await applied.pauseNotices.cancel()
         if restart, saved != nil, up {
@@ -183,24 +196,23 @@ internal extension AppModel {
 
     /// After a skipped or failed end: tries again after `signInRetryFirst`, then every `signInRetryEvery`, until the window is
     /// gone. Replaces the timer, which has done its work.
-    private func keepTryingToEnd(restart: Bool, rearm: Bool, onEnded: (@MainActor (Bool) -> Void)?) {
+    private func keepTryingToEnd(restart: Bool, rearm: Bool, onEnded: (@MainActor (Bool) -> Void)?, after: Duration? = nil) {
         applied.signInTimer?.cancel()
         applied.signInTimer = Task { [weak self] in
-            var wait = self?.applied.signInRetryFirst ?? .seconds(5)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: wait)
-                guard let self, !Task.isCancelled, applied.signInPause != nil else { return }
-                wait = applied.signInRetryEvery
-                switch await attemptEnd(restart: restart, rearm: rearm) {
-                case .notEnded:
-                    continue
-                case let .ended(up):
-                    onEnded?(up)
-                    fallthrough
-                case .nothingOpen:
-                    if !Task.isCancelled { applied.signInTimer = nil }
-                    return
+            try? await Task.sleep(for: after ?? self?.applied.signInRetryFirst ?? .seconds(5))
+            guard let self, !Task.isCancelled, applied.signInPause != nil else { return }
+            // From here the try must run to its end, so nothing may cancel it: a restart cut short leaves the tunnel off.
+            applied.signInTimer = nil
+            switch await attemptEnd(restart: restart, rearm: rearm) {
+            case .notEnded:
+                // Unless another try has taken over meanwhile.
+                if applied.signInTimer == nil {
+                    keepTryingToEnd(restart: restart, rearm: rearm, onEnded: onEnded, after: applied.signInRetryEvery)
                 }
+            case let .ended(up):
+                onEnded?(up)
+            case .nothingOpen:
+                break
             }
         }
     }

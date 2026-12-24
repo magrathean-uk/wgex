@@ -273,7 +273,12 @@ internal struct IOSSignInPauseTests {
         let model = rig.model
         let access = model.applied.access
         model.applied.access = SavedConfigurationAccess(
-            tunnels: access.tunnels, write: { _ in throw TunnelError.backendUnavailable },
+            // Only the paused write fails; the setting can still be written back.
+            tunnels: access.tunnels,
+            write: { profile in
+                guard profile.protection.effectiveIOS.includeAllNetworks else { throw TunnelError.backendUnavailable }
+                return try await access.write(profile)
+            },
             connectedDate: access.connectedDate, sessionStart: access.sessionStart,
         )
         await model.startSignInPause(rig.home)

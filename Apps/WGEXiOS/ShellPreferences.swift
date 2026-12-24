@@ -248,6 +248,8 @@ internal extension AppModel {
                 catch { operationMessage = Self.onDemandFailedMessage }
                 continue
             }
+            // A tunnel to finish has nothing to arm yet; it stays noted for after.
+            guard profile.isComplete else { continue }
             do {
                 try await installProfile(profile)
                 if let message = await settleOnDemandEdit(id) {

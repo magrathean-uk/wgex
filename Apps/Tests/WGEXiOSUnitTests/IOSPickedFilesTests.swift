@@ -155,6 +155,51 @@ import WGEXUI
         }
 
         @Test
+        func `answering the offer keeps the sheet open while Add and Activate has a result to show`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            try model.importFiles(at: [file(rig, "Home.conf")])
+            await addAll(model)
+            model.importOutcome = IOSImportOutcome(
+                profileID: UUID(), name: "Home", start: .failed(connection: "Not connected."), previousName: "Old",
+            )
+            model.keepPickedFiles()
+            #expect(!model.closesAfterPickedFiles)
+            model.dismissImportOutcome()
+            #expect(model.closesAfterPickedFiles)
+            await finish(rig)
+        }
+
+        @Test
+        func `refused and left out files are listed and remembered for the clean-up advice`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            model.migration = IOSMigrationProgress(existing: [])
+            let bad = rig.folder.appendingPathComponent("Broken.conf")
+            try Data("not a configuration".utf8).write(to: bad)
+            try model.importFiles(at: [bad, file(rig, "Home.conf")])
+            #expect(model.importSkipped.map(\.name) == ["Broken"])
+            #expect(model.importSkipped.first?.reason == IOSImportMessage.notConfiguration)
+            #expect(model.migration?.leftOut == ["Broken"])
+            let urls = try (0 ..< IOSImportMessage.maximumFiles + 1).map { try file(rig, "Tunnel\($0).conf") }
+            model.importFiles(at: urls)
+            let last = "Tunnel\(IOSImportMessage.maximumFiles)"
+            #expect(model.importSkipped.map(\.name) == [last])
+            #expect(model.migration?.leftOut.contains(last) == true)
+            await finish(rig)
+        }
+
+        @Test
+        func `the launch removes a copy of a dropped file that was never read`() throws {
+            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("reclaim-\(UUID().uuidString)")
+            let folder = temporary.appendingPathComponent(IOSDroppedFile.copyFolderPrefix + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            IOSExportFolders.reclaimStale(in: temporary, olderThan: -.infinity)
+            #expect(!FileManager.default.fileExists(atPath: folder.path))
+        }
+
+        @Test
         func `one pick reads no more than the limit of files and says how many it left out`() async throws {
             let rig = try await rig()
             let model = rig.model

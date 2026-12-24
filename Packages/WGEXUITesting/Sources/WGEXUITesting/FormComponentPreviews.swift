@@ -27,7 +27,7 @@ public struct FormComponentsGallery: View {
             EndpointField(text: $endpoint)
             EndpointField(text: $badEndpoint)
             AllowedIPsEditor(model: $allowedIPs)
-            WarningSheet(content: .forceAllTraffic, onConfirm: {}, onCancel: {})
+            WarningSheet(content: .killSwitch, onConfirm: {}, onCancel: {})
                 .frame(height: 420)
         }
     }
@@ -45,7 +45,7 @@ public struct FormComponentsGallery: View {
     PreviewTraitsMatrix { FormComponentsGallery() }
 }
 
-#Preview("Warning sheet, Force all traffic") {
-    WarningSheet(content: .forceAllTraffic, onConfirm: {}, onCancel: {})
+#Preview("Warning sheet, Kill switch") {
+    WarningSheet(content: .killSwitch, onConfirm: {}, onCancel: {})
         .previewTraits(.light)
 }

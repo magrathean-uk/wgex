@@ -73,4 +73,22 @@ internal extension IOSProtectionApplyTests {
         #expect(try await rig.model.store.list().isEmpty && rig.keychain.count == 0)
         await rig.finish()
     }
+
+    @Test
+    func `protection is saved on a tunnel to finish and arms only once it is finished`() async throws {
+        let (rig, saved) = try await addedUnfinished()
+        var policy = saved.protection
+        policy.alwaysOnLockdown = true
+        #expect(await rig.model.saveProtection(policy, for: saved.id))
+        #expect(rig.model.operationMessage == nil && rig.model.pendingOnDemandActivation.isEmpty)
+        #expect(await rig.system.stored.isEmpty)
+        let listed = try #require(rig.model.profiles.first)
+        await rig.model.openEditor(listed)
+        let editor = try #require(rig.model.editor)
+        editor.draft.addresses = "192.0.2.2/32"
+        let profile = try editor.validatedProfile()
+        try await rig.model.saveEditor(profile, secrets: editor.makeSecrets())
+        #expect(await rig.system.saved(saved.id)?.isOnDemandEnabled == true, "The finishing save arms what was chosen")
+        await rig.finish()
+    }
 }
