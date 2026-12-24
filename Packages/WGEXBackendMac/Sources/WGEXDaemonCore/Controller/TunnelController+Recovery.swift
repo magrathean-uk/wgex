@@ -172,7 +172,7 @@ public extension TunnelController {
         try await cutoverAdmittedMaintenance { controller, _ in
             try await controller.performSetGlobalSettings(settings, connectionUID: connectionUID)
         }
-        // The commit withdrew an open sign-in window's passes: Lockdown is in force whatever comes next. The ordinary close then
+        // The commit replaced an open sign-in window's passes: Lockdown is in force whatever comes next. The ordinary close then
         // brings the tunnel's routes and DNS back. Where the tunnel cannot come up (the server's name cannot be looked up behind
         // a sign-in page) that fails like any reconnect, is retried like one, and is no failure of the setting.
         if endsWindow, journal.snapshot().captiveWindow != nil {
@@ -193,8 +193,8 @@ public extension TunnelController {
         }
         var current = journal.snapshot().pfPolicy
         if settings.lockdown, TunnelController.isCaptive(current) {
-            // An open sign-in window is never carried into Lockdown.
-            try withdrawCaptiveException(); current = .error
+            // An open sign-in window is never carried into Lockdown. Its record stays for the close that follows.
+            current = .error
         }
         let requested: PacketFilterPolicy = startup.secureInstallRegressed ? failurePolicy
             : (intended == nil ? (settings.lockdown ? .lockdown : .disconnected) : current)

@@ -508,7 +508,7 @@ package extension TunnelController {
     func acquireToken(_ generation: Generation) async throws {
         do {
             try await ports.policy.setModifiers(PolicyModifiers(
-                allowLAN: policyAllowsLAN, captiveWindow: journal.snapshot().captiveWindow,
+                allowLAN: policyAllowsLAN, captiveWindow: lockdownInForce ? nil : journal.snapshot().captiveWindow,
                 consoleUID: intended?.ownerUID, underlay: underlay, exclusions: policyExclusions,
                 exclusionPorts: policyExclusionPorts, lockdown: settings.lockdown, unroutedRanges: policyUnroutedRanges,
             ))

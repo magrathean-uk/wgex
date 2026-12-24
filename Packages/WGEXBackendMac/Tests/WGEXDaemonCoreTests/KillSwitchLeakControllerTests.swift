@@ -57,7 +57,10 @@ private struct KillSwitchLeakControllerTests {
         try await rig.controller.openCaptiveWindow(seconds: 60, connectionUID: ControllerHarness.uid)
         #expect(rig.journal.snapshot().captiveWindow != nil)
         #expect(await isWindow(rig.ports.policy))
+        let opened = rig.trace.calls.count
         try await lockdown(true, rig)
+        let calls = rig.trace.calls.dropFirst(opened)
+        #expect(calls.contains("routes.install") && calls.contains("dns.apply"), "the tunnel gets its routes and DNS back")
         #expect(rig.journal.snapshot().captiveWindow == nil)
         #expect(await !isWindow(rig.ports.policy))
         await rig.controller.cancelBackgroundWork()
