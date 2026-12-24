@@ -98,6 +98,9 @@ public extension WGEXiOSPlanFlowTests {
         let add = app.buttons["Add"]
         XCTAssertTrue(add.waitForExistence(timeout: 20))
         add.tap()
+        let fromWireGuard = app.buttons["wgex.migration.originWireGuard"]
+        XCTAssertTrue(fromWireGuard.waitForExistence(timeout: 30), "the sheet closes and the step asks where the tunnels came from")
+        fromWireGuard.tap()
         let next = app.buttons["Continue"]
         XCTAssertTrue(next.waitForExistence(timeout: 30), "the sheet closes and the step offers Continue")
         next.tap()

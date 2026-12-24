@@ -37,13 +37,13 @@ public final nonisolated class WGEXiOSPlanFlowTests: XCTestCase {
         defer { flow.finish() }
         flow.launchSeeded()
         let app = flow.app
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         XCTAssertFalse(app.buttons["wgex.tunnel.signInPause"].exists, "no kill switch, nothing to pause")
 
         flow.openSettings("Protection")
         flow.turnOnKillSwitch(app.switches["wgex.protection.killSwitch"])
         saveProtection(flow)
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
 
         let pause = app.buttons["wgex.tunnel.signInPause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 20), "the kill switch is on and the tunnel is up")
@@ -99,7 +99,7 @@ public final nonisolated class WGEXiOSPlanFlowTests: XCTestCase {
         let flow = FlowApp()
         defer { flow.finish() }
         flow.launchSeeded()
-        flow.openTunnelPage("Imported profile")
+        flow.openTunnelPage("Imported tunnel")
         let app = flow.app
         let edit = app.buttons["wgex.tunnel.edit"]
         XCTAssertTrue(edit.waitForExistence(timeout: 20))

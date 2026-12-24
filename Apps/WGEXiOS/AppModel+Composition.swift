@@ -105,12 +105,13 @@ internal struct IOSAppComposition {
         #if DEBUG || WGEX_LAB_BUILD
             appearanceOverride = Self.appearance(arguments: arguments, enabled: fake)
             if fake {
-                backend = Self.fakeBackend(arguments: arguments)
+                let fixture = Self.fakeBackend(arguments: arguments)
+                backend = fixture
                 let memory = InMemorySecretStore()
                 secrets = memory
                 secretComposition = ProfileComposition(strategy: .identities(memory))
                 persistentKeychain = nil
-                savedConfiguration = .none
+                savedConfiguration = Self.fixtureConfiguration(fixture)
                 wipeKeychain = nil
                 purgeKeychain = nil
                 scenario = FakeScenario.parse(arguments: arguments)
@@ -219,6 +220,20 @@ internal struct IOSAppComposition {
                 fake.publish(status)
             }
             return fake
+        }
+
+        /// The fake has no saved configurations. A write answers, as the system would, whether a session is running that began
+        /// before it, so that what follows a running session (the restart, Pause for Sign-In) works on the fake too.
+        private static func fixtureConfiguration(_ fake: FakeTunnelBackend) -> SavedConfigurationAccess {
+            var access = SavedConfigurationAccess.none
+            access.write = { profile in
+                let status = fake.currentStatus
+                switch status.phase {
+                case .idle, .failed: return false
+                default: return status.activeProfileID.map { $0 == profile.id } ?? true
+                }
+            }
+            return access
         }
 
         private static func appearance(arguments: [String], enabled: Bool) -> ColorScheme? {
