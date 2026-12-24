@@ -300,7 +300,7 @@ package func clientFixture(clock: XPCClock = .continuous) -> (ClientService, Dae
     let service = ClientService()
     let dispatcher = DaemonDispatcher(
         service: service, daemonVersion: "1.0", daemonBuild: 10, minimumClientBuild: 5,
-        authorisation: .init(isConsoleUser: { _ in true }), clock: clock,
+        authorisation: .init(isConsoleUser: { _ in true }, isAppClient: { _ in true }), clock: clock,
     )
     let transport = RecordingClientTransport(dispatcher)
     let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10, clock: clock, jitter: { 1 })

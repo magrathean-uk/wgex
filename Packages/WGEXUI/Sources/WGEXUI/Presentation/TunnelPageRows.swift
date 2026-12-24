@@ -195,6 +195,8 @@ package nonisolated enum TunnelPageRows {
                 MacStrings.exclusionEntry(entry, MacStrings.exclusionIPv4Only)
             } else if status.unresolvedExclusions.contains(entry) {
                 MacStrings.exclusionEntry(entry, MacStrings.exclusionNotResolved)
+            } else if let answer = status.resolvedExclusions?.first(where: { $0.name == entry }) {
+                MacStrings.exclusionEntry(entry, MacStrings.exclusionResolved(answer.addresses, answer.source))
             } else {
                 entry
             }

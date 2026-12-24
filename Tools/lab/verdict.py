@@ -364,7 +364,6 @@ STATUS_LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?) status: ph
                          r"protection=(protected|blocked|unprotected|unknown) reason=([A-Za-z]{1,40})(?: pid=(\d{1,10}))?")
 REQUEST_FAILURE = re.compile(r"request failed, type: ([A-Za-z]{1,40}) case: ([A-Za-z]{1,40}) code: (-?\d{1,11})")
 # TunnelController+Captive.swift and DaemonFailure.swift: typed captive admission, DNS, routes and pf failures.
-CAPTIVE_CODES = range(754, 758)
 EN0_RECOVERY_SECONDS = 10
 # M1-47 (POWER-WAKE, injected power events): traffic (protected) within 3 s after the wake; the daemon's injected-event log lines lie
 # within 5 s of the injector's own instants. Short sleeps hold for [1, 5) s (above 5 s forces a handshake); long holds allow 5%
@@ -1538,7 +1537,8 @@ def captive_checks(observation):
     def expired(item):
         age = item["closedAt"] - item["openedAt"] if finite_number(item.get("closedAt")) and finite_number(item.get("openedAt")) else None
         return age, finite_number(duration) and age is not None and duration - 5 <= age <= duration + CAPTIVE_CLOSE_SLACK_SECONDS
-    checks = [_check("lockdownReachedDaemon", observation.get("lockdownBeforeOpen") is True, lockdown=observation.get("lockdownBeforeOpen"))]
+    # A sign-in window is refused under Lockdown, so the windows run with it off and the refusal is judged afterwards.
+    checks = [_check("lockdownOffBeforeWindows", observation.get("lockdownBeforeOpen") is False, lockdown=observation.get("lockdownBeforeOpen"))]
     before = observation.get("statusBeforeOpen") or {}
     expiry = scenarios.get("expiry", {})
     checks.append(_check("d8FailedIntentOpens", before.get("protection") == "blocked" and before.get("phase") in ("reasserting", "failed")
@@ -1562,14 +1562,12 @@ def captive_checks(observation):
     checks.append(_check("appKillCannotExtend", bool(kill) and killed is not None and 9 <= killed <= 15 and kill.get("appAbsentAtClose") is True
                          and in_time and closed(kill), secondsToKill=killed, secondsOpen=age, appAbsentAtClose=kill.get("appAbsentAtClose"),
                          passesAfterClose=kill.get("passesAfterClose"), protectionAfterClose=kill.get("protectionAfterClose")))
-    refusal = observation.get("typedRefusal") or {}
-    failures = refusal.get("requestFailures") or []
-    typed = [item for item in failures if item[0] != "UnknownError" and item[2] in CAPTIVE_CODES]
-    untyped = [item for item in failures if item[0] == "UnknownError"]
+    refusal = observation.get("lockdownWindow") or {}
     passes = refusal.get("passesAfter") or {}
-    checks.append(_check("d8TypedRefusal", bool(typed) and not untyped and _status_is(refusal.get("statusAfter"), "idle", "blocked")
+    checks.append(_check("noWindowUnderLockdown", refusal.get("readable") is True and refusal.get("offered") is False
+                         and _status_is(refusal.get("statusAfter"), "idle", "blocked")
                          and passes.get("port80") == 0 and passes.get("port443") == 0,
-                         typedFailures=typed, unknownErrors=len(untyped), statusAfter=refusal.get("statusAfter")))
+                         offered=refusal.get("offered"), statusAfter=refusal.get("statusAfter")))
     return checks
 
 

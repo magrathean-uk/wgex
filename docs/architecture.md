@@ -309,7 +309,8 @@ Envelope encoding: `PropertyListEncoder` (binary), never JSON. The version is ex
 
 - **Hook consent** (`setHooksConsent` with a hash) lets hook text run as root. It needs the profile's owner and the admin right. The owner alone can withdraw it.
 - **Loosening the global settings** (Lockdown off, allow LAN on, another sign-in window length), **`performSecureInstall`**, **`prepareForUpdate`** and **`uninstall`** need the admin right; `prepareForUpdate` also needs a client build newer than the daemon's. Tightening needs the owner at the console.
-- **Starting a tunnel**, a cutover trial, on-demand arming, start before login and opening the sign-in window need the owner at the console, or root.
+- **Starting a tunnel**, a cutover trial, on-demand arming, start before login and extending the sign-in window need the owner at the console, or root.
+- **Opening the sign-in window** needs the owner at the console and comes from the app only (its signing identifier): the command line and root are refused. Under Lockdown the window can be neither opened nor extended.
 - A profile and its status, logs and diagnostics are open to their owner only; there is no cross-uid right.
 
 The admin right is `com.magrathean.WGEXApp.manage-protection` (class `rule` delegating to `authenticate-admin-nonshared`: admin, not shared, 30 s). The client obtains it with `AuthorizationCopyRights`, and the daemon verifies it from the external form.
@@ -448,8 +449,9 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Load with `pfctl -o none -a com.apple/wgex -f -` (rules on stdin; `-o none` because the default optimiser drops rules it considers subsets and reorders `quick` rules, so the read-back never matched); verify with `pfctl -a com.apple/wgex -sr` parsed against the model; dry-run with `-n` first.
 - pfctl output drifts between OS releases (RISK-27): macOS 26 prints `Token : N` for `-E` where 15 printed `Token: N`, and `-s References` is a table (PID, process, TOKEN, TIMESTAMP). Parsers accept both forms and keep a golden transcript per release.
 - Lab builds only (`WGEX_LAB_BUILD`): two stateful `pass` rules for TCP/22 from the vmnet host keep the lab's SSH alive through blocking phases (`PFContext.labEscapeHatch`). A blocking ruleset otherwise strands the guest. Production never sets it; every lab leak verdict records the exception.
+- **No state outlives the rule that allowed it.** Every stateful pass on the physical interface is `keep state (if-bound)`; when rules get stricter the interface is flushed and, because an older service's rules left floating states, every state sourced from the interface's own addresses is killed on any interface (`pfctl -k <address>`), retried, a failure failing the apply. See [protection semantics](protection-semantics.md).
 - **States are never flushed globally.** On entering `connecting`, `connected` or `lockdown`: `pfctl -i <underlay> -F states` (a VM check verifies that `-i` restricts the flush; fallback is `-k`-based host kills). Never on captive or disconnect. A state outlives the rule that made it, and an interface flush ends only states bound to that interface, so the passes that apps use on the underlay (the split IPv4 pass, "allow IPv6 outside", the sign-in window, `ListenPort`) are `keep state (if-bound)`. A load that withdraws the split IPv4 pass, or withdraws or narrows the IPv6 pass, flushes its interface before the policy counts as verified; the states of a withdrawn resolver are killed by destination.
-- Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
+- Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. A `pass` rule, a quick rule, a `nat`/`rdr`/`binat pass` rule, or an anchor called ahead of it that holds one (bounded walk: depth 3, 16 anchors; `com.apple*` anchors exempt) also makes protection `unknown` (`pfEarlierPass`, 308, its own reason, sticky until a clean main-rule-set check). It only changes the claim: stop, deactivate, release and recovery never fail on it. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
 - Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor reads the counter, sends one datagram and reads the counter again with `pfctl -a com.apple/wgex -vsr`; it must have risen between the two reads, because ordinary packets raise it as well. It does so at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
 Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
@@ -458,13 +460,14 @@ Rule order (connected policy; the two LAN `pass quick` lines shown are supersede
 pass quick on lo0 all
 pass out quick on <tun> all
 pass in quick on <tun> all
-pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port> user root keep state      # per endpoint candidate
-pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state        # per carrier bootstrap address (phase 6)
-pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state    # UnderlayResolver only
+pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port> user root keep state (if-bound)      # per endpoint candidate
+pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state (if-bound)        # per carrier bootstrap address (phase 6)
+pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state (if-bound)    # UnderlayResolver only
 pass out quick on <tun> proto {udp tcp} to <tunnel-dns-ip> port 53                                          # explicit; a tunnel DNS server on the LAN or outside AllowedIPs gets a pass on <ulay> here, nowhere else
 block drop out quick proto {tcp udp} from any to any port {53 853}                                          # DNS block precedes every LAN pass (golden-test asserts the index)
 pass out quick on <ulay> proto udp from any port 68 to {255.255.255.255, (<ulay>:network)} port 67
-pass in  quick on <ulay> proto udp from any port 67 to any port 68
+pass in  quick on <ulay> proto udp from any port 67 to 255.255.255.255 port 68                              # inbound DHCP: broadcast or the interface's own address only
+pass in  quick on <ulay> proto udp from any port 67 to (<ulay>) port 68
 pass out quick on <ulay> inet6 proto udp from fe80::/10 port 546 to ff02::1:2 port 547
 pass in  quick on <ulay> inet6 proto udp from fe80::/10 port 547 to fe80::/10 port 546
 pass quick on <ulay> inet6 proto icmp6 from {fe80::/10, ::} to {fe80::/10, ff02::/16} icmp6-type {133,134,135,136}   # no redirect (137)

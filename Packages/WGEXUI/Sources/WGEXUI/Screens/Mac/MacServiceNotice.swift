@@ -13,7 +13,8 @@
     ///
     /// After an update the app is newer than the service (`updateAvailable`): the service must be updated, with an
     /// administrator prompt, before a tunnel can connect. That has its own notice, shown while the service is otherwise
-    /// enabled, in the window and the menu.
+    /// enabled, in the window and the menu. While a tunnel is active it also says what the hand-off does to it: the old
+    /// service stops the tunnel (keeping the kill switch rules and the intent) and the new one starts it again.
     public struct MacServiceNotice: Equatable, Sendable {
         public enum Action: Equatable, Sendable { case openApproval, openServicePage, updateService }
 
@@ -23,11 +24,12 @@
 
         public init?(
             state: ServiceState, hostGuarded: Bool, updateAvailable: Bool = false, install: SecureInstallState = .notReporting,
+            tunnelActive: Bool = false,
         ) {
             guard !hostGuarded else { return nil }
             switch state {
             case .enabled where updateAvailable:
-                line = MacStrings.serviceNeedsUpdate
+                line = MacStrings.serviceNeedsUpdateLine(tunnelActive: tunnelActive)
                 button = MacStrings.updateServiceEllipsis
                 action = .updateService
             case .enabled:
@@ -69,7 +71,10 @@
     public extension MacShellModel {
         /// The service notice for the current state, or nil when the service needs nothing from the user.
         var serviceNotice: MacServiceNotice? {
-            MacServiceNotice(state: serviceState, hostGuarded: hostGuarded, updateAvailable: updateAvailable, install: secureInstall)
+            MacServiceNotice(
+                state: serviceState, hostGuarded: hostGuarded, updateAvailable: updateAvailable, install: secureInstall,
+                tunnelActive: activeProfileID != nil,
+            )
         }
 
         /// What is in the way while the status reads Unknown and no `serviceNotice` says so already.

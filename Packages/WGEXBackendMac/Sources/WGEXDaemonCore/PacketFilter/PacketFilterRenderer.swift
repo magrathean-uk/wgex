@@ -39,7 +39,6 @@ public enum PacketFilterRenderer {
         builder.windowsAndLAN()
         if let physical = PFPolicyModel.splitIPv4Underlay(phase: phase, modifiers: modifiers, context: context) {
             builder.add(.pass, .outbound, on: physical, family: .ipv4, from: .interfaceAddress(physical), state: true)
-            builder.rules[builder.rules.count - 1].ifBound = true
         }
         if blocks(phase: phase, modifiers: modifiers) {
             builder.add(.block)
@@ -50,6 +49,10 @@ public enum PacketFilterRenderer {
     private static func validate(phase: PFPhase, modifiers: PFModifiers, context: PFContext) throws {
         if phase == .connected, !modifiers.captiveWindow, context.tunnel == nil {
             throw DaemonFailure.pfInvalidInput("connected tunnel")
+        }
+        // The service refuses a sign-in window under Lockdown; a text that would open one anyway is never rendered.
+        if modifiers.captiveWindow, modifiers.lockdown {
+            throw DaemonFailure.pfInvalidInput("sign-in window under Lockdown")
         }
         if let apple = modifiers.appleServices, phase == .connected, apple.tunnel != context.tunnel {
             throw DaemonFailure.pfInvalidInput("Apple services tunnel")
@@ -145,6 +148,10 @@ private struct PFRuleBuilder {
         }
         rule.source = source; rule.sourcePort = sourcePort; rule.destination = destination; rule.destinationPort = port
         rule.uid = uid; rule.icmpType = icmp; rule.keepState = state; rule.label = label
+        // No state outlives the rule that allowed it: every stateful pass on a physical interface binds its state to it,
+        // so the interface flush that follows a stricter load removes it. Only the tunnel's own interface keeps floating
+        // states, which go with the tunnel.
+        rule.ifBound = state && interface != nil && interface != context.tunnel
         rules.append(rule)
     }
 
@@ -274,17 +281,25 @@ private struct PFRuleBuilder {
         neighbourDiscovery()
     }
 
+    /// DHCPv4 replies reach the broadcast address and the interface's own address only, not any local address.
+    private mutating func dhcpReplies() {
+        add(
+            .pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67,
+            to: .literal("255.255.255.255"), port: 68,
+        )
+        if infrastructureInterface != nil {
+            add(
+                .pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67,
+                to: .interfaceAddress(underlay), port: 68,
+            )
+        }
+    }
+
     /// DHCPv4 and DHCPv6 on the underlay.
     private mutating func dhcp() {
         add(
-            .pass,
-            .outbound,
-            on: infrastructureInterface,
-            family: .ipv4,
-            proto: .udp,
-            sourcePort: 68,
-            to: .literal("255.255.255.255"),
-            port: 67,
+            .pass, .outbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 68,
+            to: .literal("255.255.255.255"), port: 67,
         )
         for subnet in context.lanSubnets where !subnet.isIPv6 {
             add(
@@ -297,7 +312,7 @@ private struct PFRuleBuilder {
                 port: 67,
             )
         }
-        add(.pass, .inbound, on: infrastructureInterface, family: .ipv4, proto: .udp, sourcePort: 67, port: 68)
+        dhcpReplies()
         add(
             .pass,
             .outbound,

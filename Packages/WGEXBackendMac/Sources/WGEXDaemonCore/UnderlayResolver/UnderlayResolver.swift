@@ -24,6 +24,11 @@ public protocol DaemonUnderlayResolving: Sendable {
     func resolve(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> [String]
     /// `resolve(host:underlay:)`, saying whether a family could not be looked up.
     func answer(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> UnderlayAnswer
+    /// Resolves through the tunnel: the query leaves on the tunnel interface `interfaceIndex` and goes to `servers`, the
+    /// tunnel's own DNS servers. Nothing is ever sent to the physical network.
+    func resolve(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> [String]
+    /// `resolve(host:throughTunnel:servers:)`, saying whether a family could not be looked up.
+    func answer(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> UnderlayAnswer
     /// Discards cached answers after a path or service change.
     func invalidate() async
 }
@@ -37,6 +42,15 @@ public extension DaemonUnderlayResolving {
     /// A port that reports no families answers for all of them.
     func answer(host: String, underlay: UnderlaySnapshot) async throws(DaemonFailure) -> UnderlayAnswer {
         try await UnderlayAnswer(addresses: resolve(host: host, underlay: underlay))
+    }
+
+    /// A port that cannot resolve through the tunnel answers nothing; the caller never falls back to the physical network.
+    func resolve(host _: String, throughTunnel _: UInt32, servers _: [String]) async throws(DaemonFailure) -> [String] {
+        throw .portNoAnswer
+    }
+
+    func answer(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> UnderlayAnswer {
+        try await UnderlayAnswer(addresses: resolve(host: host, throughTunnel: interfaceIndex, servers: servers))
     }
 
     /// Stateless resolvers have no cache to invalidate.
@@ -112,6 +126,35 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
                 cache[key] = Cached(expires: clock.now + .seconds(decoded.ttl), addresses: addresses)
             }
             return UnderlayAnswer(addresses: addresses)
+        } catch let error as DaemonFailure where error.isPortFailure { throw error }
+        catch { throw .portNoAnswer }
+    }
+
+    /// Binds the engine's lookup to the tunnel interface for both families and asks only the tunnel's servers. Answers are
+    /// never cached: the caller times its own refreshes, and a physical-network cache entry can never answer for it.
+    public func resolve(host: String, throughTunnel interfaceIndex: UInt32, servers: [String]) async throws(DaemonFailure) -> [String] {
+        try await answer(host: host, throughTunnel: interfaceIndex, servers: servers).addresses
+    }
+
+    public func answer(
+        host: String, throughTunnel interfaceIndex: UInt32, servers: [String],
+    ) async throws(DaemonFailure) -> UnderlayAnswer {
+        guard interfaceIndex > 0, !servers.isEmpty, !host.isEmpty, host.utf8.count <= 253, !host.utf8.contains(0) else {
+            throw .portNoAnswer
+        }
+        do {
+            let literals = try servers.map { text -> String in
+                guard !text.contains("/"), !text.contains("%"),
+                      let address = try? IPAddressRange(text) else { throw DaemonFailure.portNoAnswer }
+                return address.address
+            }
+            let data = try await engine.resolve(host: host, v4: interfaceIndex, v6: interfaceIndex, resolvers: literals)
+            guard data.count <= 65536 else { throw DaemonFailure.portNoAnswer }
+            let decoded = try JSONDecoder().decode(EngineResolution.self, from: data)
+            guard decoded.error == nil || decoded.error == "" else { throw DaemonFailure.portNoAnswer }
+            let addresses = Self.order((decoded.aaaa ?? []) + (decoded.a ?? []), prefersIPv6: false)
+            guard !addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
+            return UnderlayAnswer(addresses: addresses, complete: (decoded.failed ?? []).isEmpty)
         } catch let error as DaemonFailure where error.isPortFailure { throw error }
         catch { throw .portNoAnswer }
     }

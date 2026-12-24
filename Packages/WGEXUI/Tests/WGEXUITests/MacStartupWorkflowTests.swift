@@ -33,6 +33,21 @@
             #expect(calls == ["daemon-login", "login-on", "daemon-off", "login-off", "cache-off"])
         }
 
+        @Test func `a person's Open at login choice keeps the login item when no tunnel needs it`() async throws {
+            var login: [Bool] = []
+            var keeps = true
+            let controller = MacStartupController(
+                saveDaemon: { _, _ in }, setLoginItem: { login.append($0) }, saveDocument: { _ in },
+                keepsLoginItem: { keeps },
+            )
+            try await controller.save(TunnelProfile(name: "Startup"), option: .off)
+            try await controller.synchronizeLoginItem()
+            #expect(login == [true, true])
+            keeps = false
+            try await controller.setOpenAtLogin(false)
+            #expect(login.last == false)
+        }
+
         @Test func `login item remains on for another profile and rollback uses the aggregate`() async throws {
             var first = TunnelProfile(name: "First")
             var second = TunnelProfile(name: "Second")

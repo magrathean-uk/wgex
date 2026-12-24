@@ -196,7 +196,8 @@ private struct KillSwitchPolicyTests {
         #expect(rules.filter { $0.contains("port 51821") } == (open ? passes : []))
         #expect(rules.last == Self.blockAll)
         listening.interface.listenPort = nil
-        #expect(try !lines(phase, listening).contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") })
+        #expect(try !lines(phase, listening)
+            .contains { $0.hasPrefix("pass in quick") && $0.contains("to (en0) port") && !$0.contains("port 68 ") })
     }
 
     @Test(arguments: [PFPhase.connecting, .error, .disconnecting])
@@ -242,7 +243,10 @@ private struct KillSwitchPolicyTests {
     func `the underlay keeps what it needs while the local network is blocked: DHCP, neighbour discovery, endpoint and PMTU`() throws {
         let rules = try lines(.connected, profile(killSwitch: true))
         #expect(rules.contains { $0.hasPrefix("pass out quick on en0 inet proto udp from any port 68 to 255.255.255.255 port 67") })
-        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to any port 68") })
+        // Inbound DHCP is for the broadcast address or this interface's own address, not any destination.
+        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to 255.255.255.255 port 68") })
+        #expect(rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to (en0) port 68") })
+        #expect(!rules.contains { $0.hasPrefix("pass in quick on en0 inet proto udp from any port 67 to any port 68") })
         // S6: neighbour and multicast-listener discovery from any source (a solicitation carries the held packet's global
         // source; DAD uses `::`), to link-local and link-scope multicast.
         for type in [130, 131, 132, 133, 134, 135, 136, 143] {
@@ -410,7 +414,11 @@ private extension KillSwitchPolicyTests {
         // The sign-in window opens web ports, and under a kill switch the local network, to the console user only.
         let window = PacketFilterPolicy.captiveWindow(expires: Date().addingTimeInterval(60))
         let signIn: Set<String> = [OrdinaryPacket.web.name, OrdinaryPacket.localNetwork.name, server]
-        #expect(try dropped(window, mode) == (blocks ? all.subtracting(signIn) : leaks.union([tunnelDNS])))
+        if mode == .lockdown {
+            #expect(throws: (any Error).self, "Lockdown has no sign-in window") { try dropped(window, mode) }
+        } else {
+            #expect(try dropped(window, mode) == (blocks ? all.subtracting(signIn) : leaks.union([tunnelDNS])))
+        }
         #expect(try dropped(.disconnecting, mode) == (blocks ? all : []))
         #expect(try dropped(.lockdown, mode) == all)
         if mode != .lockdown {

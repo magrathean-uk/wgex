@@ -67,6 +67,8 @@ package actor PFScriptedSystem: PacketFilterSystem {
     package var loaded = ""
     package var mismatch = false
     package var missingStock = false
+    /// Filter rules the main ruleset holds ahead of the stock anchor, as another program would have loaded them.
+    package var earlierMainRule = ""
     package var canary: UInt64 = 0
     package var disabled = false
     package var failRelease = false
@@ -122,6 +124,10 @@ package actor PFScriptedSystem: PacketFilterSystem {
 
     package func setMissingStock() {
         missingStock = true
+    }
+
+    package func setEarlierMainRule(_ rule: String) {
+        earlierMainRule = rule
     }
 
     package func setCanary(_ value: UInt64) {
@@ -190,7 +196,10 @@ package actor PFScriptedSystem: PacketFilterSystem {
             return try PFCommandResult(stderr: PFTranscripts.read("enable", token: "99"))
         }
         if arguments == ["-s", "rules"] {
-            return try PFCommandResult(stdout: missingStock ? "" : PFTranscripts.stdout("rules"), stderr: PFTranscripts.preamble)
+            return try PFCommandResult(
+                stdout: missingStock ? "" : earlierMainRule + PFTranscripts.stdout("rules"),
+                stderr: PFTranscripts.preamble,
+            )
         }
         if arguments == ["-a", "com.apple", "-s", "Anchors", "-v"] {
             return try PFCommandResult(stdout: PFTranscripts.stdout("anchors"), stderr: PFTranscripts.preamble)

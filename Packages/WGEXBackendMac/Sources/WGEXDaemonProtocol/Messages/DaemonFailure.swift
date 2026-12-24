@@ -121,6 +121,8 @@ public struct DaemonFailure: Error, Sendable, Equatable, CustomStringConvertible
         case pfJournal = 306
         /// The sent evaluation canary did not prove enforcement.
         case pfCanaryFailed = 307
+        /// A rule in the main ruleset ahead of the stock anchor passes or is quick, so enforcement cannot be verified.
+        case pfEarlierPass = 308
         /// StateDirectoryError unsafePath; never renumber or reuse.
         case stateUnsafePath = 400
         /// StateDirectoryError unsafeMetadata; never renumber or reuse.
@@ -179,6 +181,8 @@ public struct DaemonFailure: Error, Sendable, Equatable, CustomStringConvertible
         case captiveRoutesFailed = 756
         /// The captive policy could not be verified.
         case captivePolicyFailed = 757
+        /// Lockdown is in force, so no sign-in window opens or extends.
+        case captiveLockdown = 758
         /// WrappingKeyProvisionError accessRepairFailed; never renumber or reuse.
         case keyAccessRepairFailed = 800
         /// DaemonIntegrationError notImplemented; never renumber or reuse.

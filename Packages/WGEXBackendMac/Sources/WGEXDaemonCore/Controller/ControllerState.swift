@@ -50,6 +50,12 @@ internal struct EndpointRotationState {
     }
 }
 
+/// The addresses of an excluded name's previous answer, kept excluded for one more refresh period after a different answer.
+package struct HeldExclusionAnswer {
+    package var addresses: [IPAddressRange]
+    package var until: Duration
+}
+
 /// The intended tunnel's exclusions (DEC-087): literal ranges and the addresses its host names last resolved to; never
 /// encoded into the resource journal (the routes it shaped are). A restarted daemon passes none until the next start.
 package struct ExclusionResolutionState {
@@ -59,6 +65,21 @@ package struct ExclusionResolutionState {
     package var unresolved: [String] = []
     /// The profile's excluded local ports (DEC-126); literal, nothing to resolve.
     package var ports: [PortExclusion] = []
+    /// Who resolves this profile's names: the tunnel's DNS when it sets one, else the local network (DEC-087).
+    package var source: ExclusionResolution.Source = .network
+    /// The applied answer of each resolved name, for the status.
+    package var answers: [ExclusionResolution] = []
+    /// A tunnel-DNS profile only: when the next lookup through the tunnel is due (zero = as soon as it is up). Nil when no
+    /// lookup is wanted. Names are excluded only after the first answer through the tunnel.
+    package var tunnelLookupAt: Duration?
+    /// A tunnel-DNS profile only: when the last lookup through the tunnel ran, which bounds how often a network change may ask.
+    package var lastTunnelLookup: Duration?
+    /// The addresses each name's last lookup answered (after the usual filters), without the ones still held.
+    package var fresh: [String: [IPAddressRange]] = [:]
+    /// Addresses of a previous answer that stay excluded until `until` (one more refresh period), per name.
+    package var held: [String: HeldExclusionAnswer] = [:]
+    /// The next lookup follows a reconnect or a network change: the old answers may belong to another network, so none is held.
+    package var noGrace = false
 
     /// Literal and resolved ranges, canonical and sorted.
     package var ranges: [IPAddressRange] {

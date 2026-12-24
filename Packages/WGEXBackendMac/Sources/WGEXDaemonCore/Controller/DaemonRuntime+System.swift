@@ -140,7 +140,12 @@
 
         func snapshot() async throws -> DaemonSystemSnapshot {
             try await DaemonSystemSnapshot.collect(packetFilter: {
-                try await runner.system.run(arguments: ["-a", PacketFilterRenderer.anchor, "-sr"], input: Data(), deadline: 10)
+                let anchor = try await runner.system.run(arguments: ["-a", PacketFilterRenderer.anchor, "-sr"], input: Data(), deadline: 10)
+                guard anchor.status == 0 else { return anchor }
+                // The earlier anchors are listed in the export only; they change no status.
+                let siblings = await PFSiblingAnchors.collect { try await runner.system.run(arguments: $0, input: Data(), deadline: 10) }
+                let earlier = await PFEarlierRules.collect { try await runner.system.run(arguments: $0, input: Data(), deadline: 10) }
+                return PFCommandResult(status: 0, stdout: anchor.stdout + "\n" + siblings + earlier, stderr: anchor.stderr)
             }, routes: { try await JSONEncoder().encode(routes.ownedRoutes()) }, dns: { try await SystemDNSSession().resolverListing() })
         }
 

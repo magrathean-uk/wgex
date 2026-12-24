@@ -148,8 +148,9 @@ private struct PortNATEnforcerTests {
         await system.seedState("en0 udp 192.168.64.2:1911 (10.77.0.2:1911) -> 1.1.1.1:3478       MULTIPLE:SINGLE")
         await system.failKills(.max)
         await system.flushOutcome(outcome)
-        // A port edit changes the nat section, so the old translation's states must go.
-        try await enforcer.setModifiers(PolicyModifiers(
+        // A port edit changes the nat section, so the old translation's states must go. It also withdraws a stateful
+        // pass, so a failing interface flush fails this load as well; the apply below is what the assertions follow.
+        try? await enforcer.setModifiers(PolicyModifiers(
             allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: Self.underlay(),
             exclusionPorts: [PortExclusion("1912")],
         ))
@@ -158,10 +159,10 @@ private struct PortNATEnforcerTests {
             try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
             let calls = await system.calls
             let lastKill = try #require(calls.lastIndex(of: kill))
-            let flushed = try #require(calls.lastIndex(of: flush))
+            let read = try #require(calls.lastIndex(of: ["-s", "states"]))
             #expect(calls.filter { $0 == kill }.count == PolicyEnforcer.stateKillAttempts)
-            #expect(lastKill < flushed)
-            #expect(calls[flushed...].contains(["-s", "states"]))
+            #expect(lastKill < read)
+            #expect(calls[lastKill ..< read].contains(flush))
             #expect(await enforcer.verification() == .rulesVerified)
             // Nothing stays pending: an unchanged reload kills nothing more.
             try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
@@ -183,6 +184,7 @@ private struct PortNATEnforcerTests {
         #expect(!loaded.contains("nat on") && !loaded.contains("on utun4") && loaded.hasSuffix("block drop quick all\n"))
         // Still pending: the next load retries it.
         await system.failKills(0)
+        await system.flushOutcome(.clean)
         try await enforcer.apply(.disconnected)
         #expect(await system.calls.filter { $0 == kill }.count == attempts + 1)
     }
@@ -209,7 +211,8 @@ private struct PortNATEnforcerTests {
         ))
         try await enforcer.apply(.connected(interfaceName: "utun4", endpoints: []))
         #expect(await !system.loaded.contains("nat on"))
-        #expect(await !system.calls.contains(["-s", "nat"]))
+        // The one read of the main translation rules is the earlier-rule check's, not the translation's nat-anchor query.
+        #expect(await system.calls.filter { $0 == ["-s", "nat"] }.count == 1)
         #expect(await !system.calls.contains(["-a", "com.apple/wgex", "-sn"]))
     }
 }

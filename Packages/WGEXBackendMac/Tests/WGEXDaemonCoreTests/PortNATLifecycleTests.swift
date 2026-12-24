@@ -430,7 +430,8 @@ private struct PortNATRecoveryTests {
         await system.seedState(L.natState)
         let restarted = try await L.enforcer(system, journal: journal, underlay: L.underlay("en1"))
         await system.failKills(.max)
-        try await restarted.apply(.error)
+        // Every kill fails, the by-source kill of the physical addresses too, so this load is reported failed.
+        try? await restarted.apply(.error)
         #expect(await system.calls.contains(["-i", "en0", "-F", "states"]))
         #expect(await !L.namesSource(system.stateLines))
         #expect(journal.readState().natSources == [L.source] && journal.readState().natInterfaces == ["en0"])

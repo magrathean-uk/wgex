@@ -5,7 +5,7 @@ public nonisolated extension MacStrings {
     /// Heading of the editor section.
     static let onDemandSection = "On-demand activation"
     /// What the section does and where the rules run.
-    static let onDemandExplainer = "WGEX activates and deactivates this tunnel by network. The background service applies the rules, also while WGEX is closed."
+    static let onDemandExplainer = "WGEX activates and deactivates this tunnel by network. The background service applies the rules, also while WGEX is closed, except rules that list Wi-Fi network names."
     /// Neither network type is selected.
     static let onDemandOffNote = "Choose Ethernet, Wi-Fi or both to turn on-demand on."
     /// Checkbox for wired networks.
@@ -40,6 +40,10 @@ public nonisolated extension MacStrings {
     static let onDemandListLimit = "A list holds at most 64 networks."
     /// Why a Wi-Fi name list needs Location.
     static let onDemandLocationNote = "Matching Wi-Fi network names needs Location access for WGEX, and WGEX must be open to read the name. Without a reading, an excluded list connects everywhere and an included list leaves the tunnel as it is."
+    /// A rule that lists Wi-Fi names while WGEX is not set to open at login: it stops after a restart until WGEX is opened.
+    static let onDemandNeedsAppWarning = "This rule lists Wi-Fi network names, so it only works while WGEX is running, and WGEX does not open at login."
+    /// The button under that warning; it turns the General switch on.
+    static let onDemandOpenAtLoginButton = "Open WGEX at Login"
     /// Lockdown takes precedence (ADR-030 section 7).
     static let onDemandLockdownNote = "With Lockdown on, networks where on-demand keeps the tunnel off have no connectivity."
     /// Outcome of "Add connected network".
@@ -143,7 +147,8 @@ public nonisolated extension MacStrings {
         onDemandSection, onDemandExplainer, onDemandOffNote, onDemandEthernet, onDemandWiFi, onDemandNetworks, onDemandAnyNetwork,
         onDemandOnlyNetworks, onDemandExceptNetworks, onDemandNetworkName, onDemandAddNetwork, onDemandAddConnected,
         onDemandRemoveNetwork, onDemandEmptyListNote, onDemandNameLength, onDemandNameControl, onDemandNameDuplicate, onDemandListLimit,
-        onDemandLocationNote, onDemandLockdownNote, onDemandConnectedNotWiFi, onDemandConnectedNeedsLocation,
+        onDemandLocationNote, onDemandNeedsAppWarning, onDemandOpenAtLoginButton, onDemandLockdownNote, onDemandConnectedNotWiFi,
+        onDemandConnectedNeedsLocation,
         onDemandConnectedUnreadable, onDemandConnectedAlreadyListed, onDemandArmed, onDemandArmedActivated, onDemandNotArmed,
         onDemandNotArmedActivated, onDemandStayedUp, onDemandToggle, onDemandDecisionConnect, onDemandDecisionDisconnect,
         onDemandHoldNoNetwork, onDemandHoldAnotherTunnel, onDemandNoEvaluation, onDemandSettling, onDemandNameNoReporter,

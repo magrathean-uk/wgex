@@ -8,6 +8,7 @@
     package struct MacOnDemandSection: View {
         @Bindable package var model: ProfileEditorModel
         package let connectedNetwork: (() async -> ConnectedNetworkReading)?
+        @Environment(\.macOpenAtLoginShell) private var shell
         @State private var listMessage: String?
 
         package var body: some View {
@@ -37,6 +38,12 @@
                     if model.draft.onDemandForm.usesList {
                         listRows
                         MacRowCaption(MacStrings.onDemandLocationNote)
+                        if let shell {
+                            MacOpenAtLoginOffer(
+                                model: shell, visible: !shell.opensAtLogin && !model.draft.onDemandForm.savesAsAnyNetwork,
+                                screen: .editor,
+                            )
+                        }
                     }
                 }
                 if model.draft.onDemandForm.isEnabled {

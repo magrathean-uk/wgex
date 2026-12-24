@@ -125,26 +125,31 @@ private struct StatusExclusionCLITests {
         status.unsupportedIPv6ExclusionPorts = ["udp/53"]
         status.unresolvedExclusions = ["host.example"]
         status.localNetworkOverlaps = ["192.168.1.0/24"]
+        status.resolvedExclusions = [ExclusionResolution(name: "printer.example", addresses: ["198.51.100.7"], source: .tunnel)]
         await transport.override(.statusTelemetry(StatusTelemetry(status: status)), for: .status)
         let cli = WGEXCLICore(client: client, service: StatusCLIService())
         let fields = await cli.run(["status", "--json"])
         #expect(try jsonFields(fields)["localNetworkOverlaps"] as? [String] == ["192.168.1.0/24"])
-        let exclusions = try #require(jsonFields(fields)["exclusions"] as? [String: [String]])
-        #expect(Set(exclusions["notApplied"] ?? []) == ["192.0.2.0/24", "tcp/8080"])
-        #expect(exclusions["heldToIPv4"] == ["udp/53"])
-        #expect(exclusions["unresolved"] == ["host.example"])
+        let exclusions = try #require(jsonFields(fields)["exclusions"] as? [String: Any])
+        #expect(Set(exclusions["notApplied"] as? [String] ?? []) == ["192.0.2.0/24", "tcp/8080"])
+        #expect(exclusions["heldToIPv4"] as? [String] == ["udp/53"])
+        #expect(exclusions["unresolved"] as? [String] == ["host.example"])
+        let resolved = try #require((exclusions["resolved"] as? [[String: Any]])?.first)
+        #expect(resolved["name"] as? String == "printer.example" && resolved["addresses"] as? [String] == ["198.51.100.7"])
+        #expect(resolved["resolvedBy"] as? String == "tunnel")
         let text = await cli.run(["status"]).output
         #expect(text.contains("exclusions held to IPv4: udp/53\n"))
         #expect(text.contains("exclusions not resolved, stays in the tunnel: host.example\n"))
         #expect(text.contains("left out, also used by this network: 192.168.1.0/24\n"))
+        #expect(text.contains("exclusion printer.example: 198.51.100.7 (looked up through the tunnel)\n"))
         await client.disconnect()
     }
 
     @Test
     func `a clean status has empty exclusion lists and no exclusion text`() async throws {
         let (cli, client) = await statusRig(uninstall: nil)
-        let exclusions = try #require(await jsonFields(cli.run(["status", "--json"]))["exclusions"] as? [String: [String]])
-        #expect(exclusions.values.allSatisfy(\.isEmpty) && exclusions.count == 3)
+        let exclusions = try #require(await jsonFields(cli.run(["status", "--json"]))["exclusions"] as? [String: [Any]])
+        #expect(exclusions.values.allSatisfy(\.isEmpty) && exclusions.count == 4)
         #expect(await !cli.run(["status"]).output.contains("exclusions"))
         await client.disconnect()
     }

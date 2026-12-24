@@ -42,6 +42,18 @@
                     } label: {
                         Text(MacStrings.showWGEXInTheDock).lineLimit(1)
                     }
+                    MacControlRow {
+                        Toggle(isOn: model.openAtLoginBinding) {
+                            Text(MacStrings.openWGEXAtLogin).lineLimit(1)
+                        }
+                        .toggleStyle(.switch).labelsHidden()
+                        .disabled(model.busy || model.hostGuarded || model.loginTunnelKeepsApp)
+                        .wgexControl(.settings, "openAtLogin", label: MacStrings.openWGEXAtLogin)
+                    } label: {
+                        Text(MacStrings.openWGEXAtLogin).lineLimit(1)
+                        Text(model.loginTunnelKeepsApp ? MacStrings.openAtLoginKeptByTunnel : MacStrings.openAtLoginNote)
+                    }
+                    MacOpenAtLoginOffer(model: model, visible: model.savedRuleNeedsAppAtLogin, screen: .settings)
                     if let checks = MacAppPagesPresentation.automaticUpdateChecks(model) {
                         MacControlRow {
                             Toggle(isOn: checks) {
