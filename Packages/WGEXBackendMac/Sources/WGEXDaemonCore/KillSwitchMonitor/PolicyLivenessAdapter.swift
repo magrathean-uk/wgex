@@ -51,6 +51,14 @@ public struct PolicyLivenessAdapter: DaemonPolicyManaging {
         await policy.blocksTraffic()
     }
 
+    public func earlierPassRule() async -> Bool {
+        await policy.earlierPassRule()
+    }
+
+    public func evaluationLost() async -> Bool {
+        await policy.evaluationLost()
+    }
+
     public func finishTeardown() async throws {
         try await policy.finishTeardown()
     }

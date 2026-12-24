@@ -164,7 +164,8 @@ private struct PortNATIPv6LifecycleTests {
         await system.seedState(F.natState6)
         let restarted = try await F.enforcer(system, journal: journal, underlay: PortNATFixture.underlay())
         await system.failKills(.max)
-        try await restarted.apply(.error)
+        // Every kill fails, the by-source kill of the physical addresses too, so this load is reported failed.
+        try? await restarted.apply(.error)
         let calls = await system.calls
         #expect(calls.contains(["-i", "en1", "-F", "states"]))
         #expect(await !F.namesSource6(system.stateLines))

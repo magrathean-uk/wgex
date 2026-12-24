@@ -23,6 +23,7 @@
                         LabeledContent(MacStrings.connectOnDemand) {
                             Text(MacTunnelPagePresentation.onDemandSummary(profile.onDemand)).lineLimit(1)
                         }
+                        MacOpenAtLoginOffer(model: model, visible: model.ruleNeedsAppAtLogin(profile), screen: .main)
                         if let state = model.onDemandPresentation(for: profile) {
                             MacControlRow {
                                 Toggle(isOn: armed) {

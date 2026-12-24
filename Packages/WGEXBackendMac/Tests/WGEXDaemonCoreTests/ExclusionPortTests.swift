@@ -82,7 +82,7 @@ private struct ExclusionPortTests {
         #expect(try PacketFilterRenderer.render(phase: .disconnected, modifiers: modifiers, context: Self.context()).isEmpty)
         let loopback = try Self.lines(.error, PFModifiers(canary: .loopback, exclusionPorts: Self.ports()))
         #expect(!loopback.contains { $0.contains("port 1911") })
-        #expect(try !Self.lines(.connected, PFModifiers()).contains { $0.contains("(en0)") })
+        #expect(try !Self.lines(.connected, PFModifiers()).contains { $0.contains("(en0)") && !$0.contains("port 68") })
         // Rendered text survives the pf read-back comparison (pfctl prints `port = 1911` and `port 6881:6889`).
         let rendered = try PacketFilterRenderer.render(phase: .connected, modifiers: modifiers, context: Self.context())
         let printed = rendered.replacingOccurrences(of: "port 1911", with: "port = 1911")

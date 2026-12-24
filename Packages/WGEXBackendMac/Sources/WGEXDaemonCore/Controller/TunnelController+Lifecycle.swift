@@ -116,11 +116,16 @@ package extension TunnelController {
         try await requireSecureInstall()
         let hookBudget = makeHookBudget()
         do {
-            // The tunnel this start replaces gets its down hooks around the undo, as a stop runs them.
+            // The tunnel this start replaces gets its down hooks around the undo, as a stop runs them. Its own rules stay loaded
+            // meanwhile.
             if owesDownHooks {
                 transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
                 await runDownHooks(.preDown, budget: hookBudget); try check(generation)
             }
+            // What stood against the last session's claims goes here; what the blocking load finds now stays.
+            clearPolicyFailure(doubts: true)
+            // Before undo, validation or the secrets wait: the blocking rules of a tunnel whose kill switch is on.
+            try await blockBeforeStart(registration.profile, generation: generation)
             // A completed older connection is drained too; an in-flight predecessor already undid itself.
             for old in journal.snapshot().resources
                 where old.generation != generation

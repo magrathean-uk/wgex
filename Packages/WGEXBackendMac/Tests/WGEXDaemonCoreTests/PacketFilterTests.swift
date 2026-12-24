@@ -163,7 +163,8 @@ private struct PacketFilterTests {
             if !text.isEmpty {
                 #expect(lines.last == "block drop quick all")
                 #expect(!text.contains("icmp6-type 137"))
-                #expect(text.contains("port 67 to any port 68"))
+                #expect(text.contains("port 67 to 255.255.255.255 port 68"))
+                #expect(!text.contains("port 67 to any port 68"))
                 #expect(text.contains("from fe80::/10 port 547 to fe80::/10 port 546"))
                 #expect(!text.contains("to 0.0.0.0/0"))
                 #expect(!text.contains("to ::/0"))

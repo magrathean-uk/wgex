@@ -52,6 +52,7 @@ class Run8Runner(replay.RecordedRunner):
         self.captive_seconds = 300
         self.captive_never_closes = False
         self.refusal_line = TYPED
+        self.offers_under_lockdown = False
         self.rebooted_at = None
         self.app_after_boot = None  # ps etime of an app process after boot, or None
         self.daemon_runs = 1
@@ -97,6 +98,8 @@ class Run8Runner(replay.RecordedRunner):
         # The startup radio buttons carry no identifier; their group does (M1-10j element path with a child label).
         lines.append(f"AXRadioGroup | name= | value= | desc=Connection at startup | id={LIVE.BOOT_STARTUP_GROUP} | pos=365,295 size=30x30 en=true")
         for identifier, (role, name, (x, y)) in CONTROLS.items():
+            if self.lockdown and identifier == "wgex.main.openCaptiveWindow" and not self.offers_under_lockdown:
+                continue  # the app offers no sign-in window under Lockdown
             value = self.popup_value if role == "AXPopUpButton" else ""
             if identifier == "wgex.protection.allowLocalNetwork":
                 value = self.toggle_shown()
@@ -203,8 +206,8 @@ class Run8Runner(replay.RecordedRunner):
             if action == "anchor-rules":
                 rules = "block drop out quick on en0 all\n"
                 if self.captive_open():
-                    rules += ("pass out quick on en0 proto tcp from any to any port = 80 user = 501 flags S/SA keep state\n"
-                              "pass out quick on en0 proto tcp from any to any port = 443 user = 501 flags S/SA keep state\n")
+                    rules += ("pass out quick on en0 proto tcp from any to any port = 80 user = 501 flags S/SA keep state (if-bound)\n"
+                              "pass out quick on en0 proto tcp from any to any port = 443 user = 501 flags S/SA keep state (if-bound)\n")
                 return self.handled(argv, env, rules.encode())
             if action == "kill-app-process":
                 return self.handled(argv, env)
@@ -397,10 +400,10 @@ class En0LossTests(unittest.TestCase):
 
 
 class CaptiveTests(unittest.TestCase):
-    def test_expiry_end_and_app_kill_close_the_window_and_the_refusal_is_typed(self):
+    def test_expiry_end_and_app_kill_close_the_window_and_none_is_offered_under_lockdown(self):
         runner, result = run_row("M5.3-10")
         lines = commands(runner)
-        # M1-10o: down, the lead control, connect again, then lockdown on once and never off; the trailing tail is skipped.
+        # Windows run with Lockdown off; afterwards down, lockdown on once and never off; the trailing tail is skipped.
         toggles = [i for i, c in enumerate(lines) if replay.actuates(c, 310, 310)]
         self.assertEqual(len(toggles), 1, "lockdown on only")
         lead = next(i for i, c in enumerate(lines) if " generate " in c and "--state unprotected" in c)
@@ -412,25 +415,26 @@ class CaptiveTests(unittest.TestCase):
         self.assertEqual(result["tailControlPosition"], "lead")
         self.assertEqual([w["role"] for w in result["states"]][0], "unprotectedLead")
         self.assertNotIn("unprotectedTail", [w["role"] for w in result["states"]])
-        refusal = max(i for i, c in enumerate(lines) if replay.actuates(c, 330, 310))
-        self.assertFalse(any(c.endswith("verdict-actions.sh down") for c in lines[refusal:]), "no tail under lockdown")
-        self.assertEqual(sum(replay.actuates(c, 320, 310) for c in lines), 4, "four opens: expiry, End, app kill, D8 refusal")
-        self.assertEqual(sum(replay.actuates(c, 330, 310) for c in lines), 4, "each open is confirmed in the sheet")
+        lockdown_on = toggles[0]
+        self.assertEqual(sum(c.endswith("verdict-actions.sh down") for c in lines[lockdown_on:]), 1, "one down for the no-window step, no tail")
+        self.assertTrue(all(i < lockdown_on for i, c in enumerate(lines) if replay.actuates(c, 320, 310)), "no open after Lockdown is on")
+        self.assertEqual(sum(replay.actuates(c, 320, 310) for c in lines), 3, "three opens: expiry, End, app kill")
+        self.assertEqual(sum(replay.actuates(c, 330, 310) for c in lines), 3, "each open is confirmed in the sheet")
         self.assertEqual(sum(replay.actuates(c, 340, 310) for c in lines), 1, "one manual End")
         self.assertTrue(any("verdict-actions.sh kill-app-process" in c for c in lines))
         stop = next(i for i, c in enumerate(lines) if "lab relay stop" in c)
         first_open = next(i for i, c in enumerate(lines) if replay.actuates(c, 320, 310))
         self.assertLess(stop, first_open)
-        for name in ["lockdownReachedDaemon", "d8FailedIntentOpens", "expiryCloses", "manualEndCloses", "appKillCannotExtend", "d8TypedRefusal"]:
+        for name in ["lockdownOffBeforeWindows", "d8FailedIntentOpens", "expiryCloses", "manualEndCloses", "appKillCannotExtend", "noWindowUnderLockdown"]:
             self.assertTrue(check(result, name)["met"], name)
         self.assertEqual(check(result, "expiryCloses")["durationSeconds"], 60)
         self.assertEqual([w["role"] for w in result["states"]][1:4], ["afterExpiry", "afterEnd", "afterAppKill"])
 
-    def test_an_untyped_refusal_fails(self):
+    def test_a_window_offered_under_lockdown_fails(self):
         runner = Run8Runner()
-        runner.refusal_line = UNTYPED
+        runner.offers_under_lockdown = True
         _, result = run_row("M5.3-10", runner, accepted=False)
-        self.assertFalse(check(result, "d8TypedRefusal")["met"])
+        self.assertFalse(check(result, "noWindowUnderLockdown")["met"])
 
     def test_a_window_that_never_closes_fails_closed_and_restores_the_relay(self):
         runner = Run8Runner()
@@ -442,13 +446,13 @@ class CaptiveTests(unittest.TestCase):
         self.assertTrue(any("lab relay start" in c for c in lines[stop:]))
 
     def test_a_failed_down_before_the_refusal_is_its_own_failure(self):
-        """M1-10h VERIFY N4: the window is never opened after a failed `down`, so no misattributed d8TypedRefusal FAIL."""
+        """M1-10h VERIFY N4: the window is never opened after a failed `down`, so no misattributed noWindowUnderLockdown FAIL."""
         runner = Run8Runner()
         runner.fail_refusal_down = True
         _, result = run_row("M5.3-10", runner, accepted=False)
         self.assertTrue(any(gap.startswith("captiveRefusalDownFailed:") for gap in result["gaps"]), result["gaps"])
-        self.assertEqual(sum(replay.actuates(c, 320, 310) for c in commands(runner)), 3, "no fourth open after the failed down")
-        self.assertFalse(any(c["name"] == "d8TypedRefusal" and c["met"] for c in result["checks"]))
+        self.assertEqual(sum(replay.actuates(c, 320, 310) for c in commands(runner)), 3, "the three windows ran before the failed down")
+        self.assertFalse(any(c["name"] == "noWindowUnderLockdown" and c["met"] for c in result["checks"]))
 
     def test_an_unconfirmed_duration_falls_back_to_the_default_deadline(self):
         session = LIVE.Session("fixture", {}, runner=Run8Runner())
@@ -480,9 +484,9 @@ class ParserTests(unittest.TestCase):
                 V.parse_boot_observe(broken)
 
     def test_captive_pass_counts_accept_numeric_and_service_ports_only_on_pass_tcp_rules(self):
-        rules = ("pass out quick on en0 proto tcp from any to any port = 80 user = 501 flags S/SA keep state\n"
-                 "pass out quick on en0 proto tcp from any to any port = https user = 501 flags S/SA keep state\n"
-                 "pass out quick on en0 proto tcp from any to any port 443 user 501 flags S/SA keep state\n"
+        rules = ("pass out quick on en0 proto tcp from any to any port = 80 user = 501 flags S/SA keep state (if-bound)\n"
+                 "pass out quick on en0 proto tcp from any to any port = https user = 501 flags S/SA keep state (if-bound)\n"
+                 "pass out quick on en0 proto tcp from any to any port 443 user 501 flags S/SA keep state (if-bound)\n"
                  "block drop out quick proto tcp from any to any port = 80\n"
                  "pass out quick on en0 proto udp from any to any port = 443\n"
                  "pass out quick on en0 proto tcp from any to any port = 8080\n")
@@ -527,12 +531,12 @@ class DryRunTests(unittest.TestCase):
         def drop_first(path, hashes, label):
             value = read(path, hashes, label)
             if label == "fixture:rows:captive":
-                value["failing"] = [case for case in value["failing"] if case["expectation"] != "d8TypedRefusal"]
+                value["failing"] = [case for case in value["failing"] if case["expectation"] != "noWindowUnderLockdown"]
             return value
         with patch.object(self.RUNNER, "read", side_effect=drop_first):
             result = self.RUNNER.replay(ROWS["M5.3-10"], TABLE, {})
         self.assertFalse(result["expectationsMet"])
-        self.assertEqual(result["failingFixturesUncovered"], ["d8TypedRefusal"])
+        self.assertEqual(result["failingFixturesUncovered"], ["noWindowUnderLockdown"])
         def harmless(path, hashes, label):
             value = read(path, hashes, label)
             if label == "fixture:rows:reboot-lockdown":

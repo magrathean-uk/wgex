@@ -61,7 +61,8 @@
                 try await policy.apply(.error)
                 try await policy.apply(.connected(interfaceName: "utun4", endpoints: []))
                 await system.setMissingStock()
-                await #expect(throws: (any Error).self) { _ = try await policy.acquireToken(existing: journal.readToken()) }
+                // Only named: a stop takes the reference too, so a missing anchor never refuses it.
+                _ = try await policy.acquireToken(existing: journal.readToken())
             }
             let verdicts = lines.withLock { $0.filter { $0.hasPrefix("verifier:") } }
             #expect(verdicts.contains("verifier: blocked"))

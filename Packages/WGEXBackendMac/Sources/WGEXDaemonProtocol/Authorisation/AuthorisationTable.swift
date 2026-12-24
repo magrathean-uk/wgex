@@ -35,7 +35,8 @@ public enum AuthorisationTable {
         .confirmCutover: .ownerAndConsoleUserOrRoot,
         .abortCutover: .owner,
         .selectTransport: .ownerAndConsoleUserOrRoot,
-        .openCaptiveWindow: .ownerAndConsoleUserOrRoot,
+        // Only the app opens a window: it alone asks the person to confirm. `wgex signin extend` stays as it was.
+        .openCaptiveWindow: .ownerAndConsoleUserApp,
         .setStartBeforeLoginIntent: .ownerAndConsoleUserOrRoot,
         .closeCaptiveWindow: .consoleUserOrRoot,
         .stop: .owner,
@@ -103,7 +104,7 @@ public enum AuthorisationTable {
             return caller.adminRight()
         case .adminRightAndNewerClient:
             return caller.adminRight(clientIsNewer: clientIsNewer)
-        case .consoleUserApp, .ownerAndAppOrConsoleUser:
+        case .consoleUserApp, .ownerAndAppOrConsoleUser, .ownerAndConsoleUserApp:
             return caller.appRule(rule, isAppClient: isAppClient)
         case .hooksConsent:
             return caller.hooksConsent(grants: request.grantsHooksConsent)
@@ -155,6 +156,11 @@ private struct Caller {
     /// `consoleUserApp`: the app's signing identifier first, then the console session. `ownerAndAppOrConsoleUser` (M04-T38):
     /// the owner, then the app or the console user. Root gets no exemption from either.
     func appRule(_ rule: AuthorisationRule, isAppClient: Bool) -> AuthorisationDecision {
+        if rule == .ownerAndConsoleUserApp {
+            guard isOwner else { return .deny(.notOwner) }
+            guard isAppClient else { return .deny(.notAppClient) }
+            return isConsoleUser ? .allow : .deny(.notConsoleUser)
+        }
         guard rule == .ownerAndAppOrConsoleUser else {
             guard isAppClient else { return .deny(.notAppClient) }
             return isConsoleUser ? .allow : .deny(.notConsoleUser)

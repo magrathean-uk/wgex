@@ -32,8 +32,10 @@ internal extension PolicyEnforcer {
         }
         let count = try PacketFilterReadback.canaryEvaluations(readback.stdout)
         guard count > baseline else { throw DaemonFailure.pfVerification }
+        evaluationLostSeen = false // the canary was evaluated: the main rule set calls the anchor and pf is on
         recoveryStep(.verified)
         switch loadedPolicy {
+        case _ where earlierPassSeen && !earlierRechecking: verificationStatus = .unknown
         case .connected: verificationStatus = .protected
         case .captiveWindow: verificationStatus = .captiveWindow
         default: verificationStatus = .blocked
@@ -44,13 +46,16 @@ internal extension PolicyEnforcer {
     func updateStateKills(phase: PFPhase, context: PFContext, modifiers: PFModifiers, enforcing: Bool) async throws {
         let interfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
         let blocking = enforcing && !modifiers.captiveWindow && phase != .disconnecting
-        if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity {
+        if blocking, blockingInterfaces.isEmpty || blockingInterfaces != interfaces || blockingUnderlayIdentity != underlayIdentity
+            || (sourceKillPending && (!pendingFlushDone || sourceKillRunnable))
+        {
             try await runner.killStates(.interface(context.underlay))
             try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
             for interface in signInInterfaces.subtracting(interfaces).sorted(by: { $0.name < $1.name }) {
                 try await runner.killStates(.interface(interface))
             }
             signInInterfaces = []
+            pendingFlushDone = true
         }
         if enforcing, modifiers.captiveWindow, modifiers.canary != .loopback {
             signInInterfaces.formUnion(interfaces)
@@ -59,6 +64,9 @@ internal extension PolicyEnforcer {
             blockingInterfaces = interfaces; blockingUnderlayIdentity = underlayIdentity
         } else if !enforcing || modifiers.captiveWindow {
             blockingInterfaces = []; blockingUnderlayIdentity = nil
+        }
+        if enforcing {
+            try await killPendingSourceStates()
         }
     }
 }

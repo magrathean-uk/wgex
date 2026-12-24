@@ -15,6 +15,11 @@ public nonisolated extension MacStrings {
     static let menuEndSignIn = "End Sign-In Now"
     static let menuBlocked = "Kill switch is blocking traffic"
     static let menuSignInMayHelp = "A Wi-Fi sign-in page may be in the way"
+    /// The one line the tunnel page and the menu give where the sign-in offer would be, while Lockdown is on.
+    static let signInLockdownLine = "No sign-in window while Lockdown is on."
+    /// The service's refusal of a window under Lockdown, as the app shows it (`SignInLockdownCopy.message` in full).
+    static let signInLockdownTitle = "Lockdown is on, so there is no sign-in window"
+    static let signInLockdownConsequence = SignInLockdownCopy.nextStep
     static let menuMoreTime = "More Time"
     static let signInExtendedOnce = "This window was extended once."
     static let menuSignInOpen = "Sign-in window is open"

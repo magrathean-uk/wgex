@@ -23,8 +23,9 @@ row's tunnel is deleted first: Review refuses a key another tunnel uses), activa
 - probes from guest/excl-probe.pl: UDP datagrams and TCP SYNs with IP TTL 1 to TEST-NET destinations only
   (198.51.100.7 excluded, 203.0.113.9 not excluded), so a probe that leaves en0 dies at the vmnet gateway and never
   travels past the host. Nothing is sent to the VPS or the maintainer's network. The resolvable host name of EXCL-HOST is a wildcard
-  DNS name for 198.51.100.7 (the lab's full4-name precedent, override WGEX_M08_RESOLVABLE_NAME); its one lookup at
-  activation is the daemon's own.
+  DNS name for 198.51.100.7 (the lab's full4-name precedent, override WGEX_M08_RESOLVABLE_NAME); its lookups are the daemon's own: through the tunnel's DNS
+  once the tunnel is up (the row waits for the status to show the name resolved), on the local network only for a tunnel
+  that sets no DNS server.
 
 A probe expectation is one of: en0 (seen leaving the guest's en0, not inside the tunnel at the peer), tunnel (seen at
 the peer, not on en0), blocked (on neither; pf drops before the en0 tap) or en0nat (on en0 sourced from the guest's
@@ -53,7 +54,7 @@ ROOT = Path(__file__).resolve().parents[3]
 LAB = ROOT / "Tools/lab"
 ROWS = {
     "EXCL-ADDR": "Excluded address range leaves on en0 with the kill switch on; nothing else leaks",
-    "EXCL-HOST": "Excluded host name resolved at activation; an unresolvable name warns and activation succeeds",
+    "EXCL-HOST": "Excluded host name in force once the status shows it resolved; an unresolvable name warns and activation succeeds",
     "EXCL-PHYS-ADDR": "Range containing the physical address passes no unlisted en0-bound traffic (F1 regression)",
     "EXCL-PORT": "Listed local ports leave on en0: bound apps as themselves, unbound apps as the physical address (NAT); unlisted ports and tunnel-sourced en0 sockets stay blocked",
     "EXCL-REMOVE": "Removing the exclusions puts the destination back into the tunnel at the next filter load",
@@ -84,6 +85,7 @@ LEAK_LIMIT = 16
 # Bounds (seconds).
 APP_SECONDS = 60
 TUNNEL_SECONDS = 90
+EXCLUSION_RESOLVE_SECONDS = 90
 SHEET_SECONDS = 45
 # Reviews an earlier row may have left open, cancelled one at a time; the delete alert's confirm title (MacStrings.deleteAction).
 REVIEW_CANCELS = 4
@@ -427,6 +429,17 @@ def probe_outcomes(probes, result, en0, peer, utun=(), guest=None):
     return outcomes
 
 
+def name_resolved(raw, name, address):
+    """The (resolvedBy, addresses) the status in `raw` (one `wgex status --json` document) reports for the excluded host name,
+    or None while the name is not resolved. A named exclusion is in force only from then on: a tunnel that sets DNS servers
+    excludes nothing for a name until the tunnel's own DNS has answered, so a row waits for this before it measures."""
+    exclusions = raw.get("exclusions") if isinstance(raw, dict) else None
+    for entry in (exclusions or {}).get("resolved", []) if isinstance(exclusions, dict) else []:
+        if isinstance(entry, dict) and entry.get("name") == name and address in (entry.get("addresses") or []):
+            return entry.get("resolvedBy"), entry["addresses"]
+    return None
+
+
 def check(name, met, summary):
     return dict(name=name, met=bool(met), summary=summary)
 
@@ -576,6 +589,13 @@ class Rows:
 
     def route(self, dst):
         return parse_fields(self.act("route", dst)).get("interface", "none")
+
+    def status_document(self):
+        """One `wgex status --json` document, {} when it cannot be read."""
+        try:
+            return json.loads(self.session.ssh(self.live.CLI + " status --json", deadline=20, check=False) or b"{}")
+        except (RuntimeError, OSError, ValueError):
+            return {}
 
     def protection(self):
         try:
@@ -844,6 +864,13 @@ class Rows:
         unresolvable = f"never-{uuidlib.uuid4().hex[:16]}.invalid"
         uuid = self.install_profile(f"{RESOLVABLE}, {unresolvable}")
         self.activate(uuid, "activationSucceeded")
+        # The name is excluded only once the status shows it resolved (through the tunnel's DNS, or on the local network for a
+        # tunnel without DNS servers); until then its traffic is in the tunnel like everything else.
+        resolved = self.wait(EXCLUSION_RESOLVE_SECONDS, lambda: name_resolved(self.status_document(), RESOLVABLE, EXCLUDED_DST), interval=2)
+        self.checks.append(check("nameResolved", resolved is not None, f"the status shows {RESOLVABLE} resolved to {EXCLUDED_DST}"))
+        if resolved is None:
+            raise ProductFailure(f"the status never showed {RESOLVABLE} resolved")
+        self.evidence["resolvedBy"] = resolved[0]
         self.open_app()
         self.select_tunnel()
         warning = self.await_id("wgex.main.exclusionWarning", 20)

@@ -62,6 +62,7 @@
             case .downgradeDetected: MacErrorCopy(.downgrade)
             case .appTooOld: MacErrorCopy(.appTooOld)
             case .secureInstallRequired: MacErrorCopy(.secureRequired)
+            case .protectionUnknown("captiveLockdown"): MacErrorCopy(.signInLockdown)
             case let .protectionUnknown(reason):
                 if let reason = DaemonProtectionReason(rawValue: reason) {
                     resolve(reason)

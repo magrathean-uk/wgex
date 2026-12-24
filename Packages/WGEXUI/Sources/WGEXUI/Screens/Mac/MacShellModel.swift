@@ -263,17 +263,14 @@
             await perform {
                 self.requestedProfileID = profile.id
                 // The callers asked about the trial the last report shows; one armed since is the service's refusal (M04-T37).
+                var installed = false
                 if let active = self.activeProfileID, active != profile.id {
-                    let stopped = try await self.stopAskingAboutTrial(applies: false, guarded: self.daemonHooks.stopCurrentUnlessTrial) {
-                        if let stop = self.daemonHooks.stopCurrent {
-                            try await stop()
-                        } else {
-                            try await self.backend.stop(active)
-                        }
-                    }
-                    guard stopped else { return }
+                    guard try await self.switchFrom(active, to: profile) else { return }
+                    installed = true
                 }
-                try await self.backend.install(profile)
+                if !installed {
+                    try await self.backend.install(profile)
+                }
                 // Cancel may have arrived while installation was awaiting XPC.
                 guard self.requestedProfileID == profile.id else { return }
                 try await self.backend.start(profile.id, transport: nil)

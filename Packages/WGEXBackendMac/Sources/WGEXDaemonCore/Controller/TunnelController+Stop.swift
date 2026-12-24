@@ -5,6 +5,15 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 internal extension TunnelController {
+    /// The owner check of a stop, and the pause of on-demand that goes with it.
+    func checkStopOwner(_ profileID: UUID, _ uid: UInt32) async throws {
+        if !needsRecovery {
+            guard let owner = try await registry.ownerUID(for: profileID) else { throw DaemonFailure.registryNotFound }
+            guard owner == uid else { throw DaemonFailure.registryNotOwner }
+        }
+        await pauseOnDemand(.stopping(profileID))
+    }
+
     /// The stop behind every stop command. `retainingSecrets` keeps an explicit stop from deleting the bundle while another
     /// retention reason holds (start-before-login when on-demand disarms, ADR-030 section 7). `admission` is the admission of
     /// the command the stop belongs to (a cleanup stop borrows its parent's): its receipt, taken before the command's first
@@ -18,12 +27,10 @@ internal extension TunnelController {
         profileID: UUID, connectionUID: UInt32, reason: StopReason,
         expectedGeneration: Generation? = nil, retainingSecrets: Bool,
         ticket: OnDemandTicket? = nil, boundClaim: UInt64? = nil, admission: borrowing Admission, preemptible: Bool = false,
+        switchingTo: UUID? = nil,
     ) async throws -> Generation {
-        if !needsRecovery {
-            guard let owner = try await registry.ownerUID(for: profileID) else { throw DaemonFailure.registryNotFound }
-            guard owner == connectionUID else { throw DaemonFailure.registryNotOwner }
-        }
-        await pauseOnDemand(.stopping(profileID))
+        try await checkStopOwner(profileID, connectionUID)
+        let handOver = try await switchTarget(switchingTo, from: profileID, reason: reason, uid: connectionUID, ticket: ticket)
         // Read after the owner lookup, so a stop that crossed recovery entry there takes the recovery path.
         if needsRecovery {
             if ticket != nil {
@@ -41,8 +48,11 @@ internal extension TunnelController {
         // An on-demand stop clears the intent, keeps the secrets and sets no login suspension (ADR-030 section 5).
         let clearsIntent = explicit || reason == .onDemand
         let deletesSecrets = explicit && !retainingSecrets
+        // A switch hands the intent to the new tunnel at once, so the blocking rules never give way to an empty anchor.
+        let switching = handOverIntent(from: profileID, to: handOver, uid: connectionUID)
         let allocated = try reserveStop(
             profileID, clearsIntent: clearsIntent, deletingSecretsOf: deletesSecrets ? profileID : nil, by: admission,
+            handingTo: switching,
         )
         stoppingProfile = (profileID, allocated)
         let awaited = preemptible ? 0 : 1
@@ -63,6 +73,7 @@ internal extension TunnelController {
             try await performStop(profileID: profileID, reason: reason, explicit: deletesSecrets, generation: allocated)
         }
         operation = task
+        scheduleSwitchDeadline(to: switching?.profileID, generation: allocated)
         try await awaitOperation(task, generation: allocated)
         if onDemand.armed?.profileID != profileID {
             scheduleOnDemand(.intentEnded)
@@ -77,7 +88,11 @@ internal extension TunnelController {
     /// intent stands, drops only a mark it added.
     private func reserveStop(
         _ profileID: UUID, clearsIntent: Bool, deletingSecretsOf deleted: UUID?, by admission: borrowing Admission,
+        handingTo next: TunnelIntent? = nil,
     ) throws -> Generation {
+        if let next {
+            return try reserve(intent: next, deletingSecretsOf: deleted, by: admission)
+        }
         let marked = clearsIntent && intended != nil
         let fresh = marked && pendingTeardown == nil
         if marked {

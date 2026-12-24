@@ -46,8 +46,10 @@ public struct NetworkProtectionVerifier: ProtectionVerifying {
             throw error
         }
         // The controller measures PF on apply or at the liveness boundary, once per transition.
-        guard await policy.verification() == TunnelController.expectedVerification(expectation.policy) else {
-            throw DaemonFailure.pfVerification
+        // Another program's earlier rule (308) leaves it unknown: that is reported, and is no reason to refuse the tunnel.
+        let verification = await policy.verification()
+        if verification != TunnelController.expectedVerification(expectation.policy) {
+            guard verification == .unknown, await policy.earlierPassRule() else { throw DaemonFailure.pfVerification }
         }
         let stats = try await expectation.engine.statistics()
         guard stats.interfaceName == identity.name else { throw Self.refused(.engineInterfaceMismatch) }

@@ -85,6 +85,30 @@
             #expect(!model.showsCaptiveButton)
         }
 
+        /// A sign-in window is refused under Lockdown, so the app does not offer one and says why in one line.
+        @Test(arguments: [false, true])
+        func `no sign-in offer under Lockdown, only the reason`(globalSetting: Bool) {
+            let model = shell()
+            model.receiveService(.enabled)
+            var status = TunnelStatus(phase: .idle, protection: .blocked, transport: nil, health: .idle, recentEvents: [])
+            status.lockdownActive = globalSetting ? nil : true
+            model.preferences.global.lockdown = globalSetting
+            model.receive(status, at: Self.date)
+            #expect(!model.showsCaptiveButton)
+            #expect(model.signInHeldBackByLockdown)
+            let rows = MacMenuPresentation(model: model).rows
+            #expect(rows.first { $0.id == "reason" }?.title == "No sign-in window while Lockdown is on.")
+            #expect(!rows.contains { $0.command == .signIn })
+        }
+
+        @Test
+        func `the service's Lockdown refusal reads as the one sentence the command line prints`() {
+            #expect(MacErrorCopy(.signInLockdown).message == SignInLockdownCopy.message)
+            #expect(SignInLockdownCopy
+                .message ==
+                "Lockdown is on, so there is no sign-in window. Turn Lockdown off to sign in to this network, then turn it back on.")
+        }
+
         /// After an update the service is older than the app: the menu offers the administrator-approved update first, and
         /// keeps the state rows (a blocked Mac still needs its sign-in offer). An unapproved service has its own notice instead.
         @Test

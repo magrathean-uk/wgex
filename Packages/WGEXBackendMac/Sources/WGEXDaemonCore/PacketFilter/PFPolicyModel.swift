@@ -20,11 +20,12 @@ package enum PFPolicyModel {
         let ipv6Policy = profile?.effectiveIPv6Policy ?? .tunnel
         // Lockdown forces blocking whatever the tunnel's own kill switch says. No profile (recovery before the profile is
         // configured) fails closed: the kill switch is on.
-        let killSwitch = modifiers.lockdown || (profile?.protection.killSwitchInForce ?? true)
+        let lockdown = modifiers.lockdown || profile?.protection.alwaysOnLockdown == true
+        let killSwitch = lockdown || (profile?.protection.killSwitchInForce ?? true)
         let allowOutsideIPv4 = profile != nil && !IPAddressRange.merged(allowedIPs.filter { !$0.isIPv6 }).contains(.allIPv4)
         let portNAT = PFPortNAT(addresses: profile?.interface.addresses ?? [], router: modifiers.underlay.ipv4Router)
         let lanDNS = dns.filter { address in
-            !ranges.contains { $0.contains(address.range) } && modifiers.underlay.lanSubnets.contains { $0.contains(address.range) }
+            !ranges.contains { $0.contains(address.range) } && modifiers.underlay.localSubnets.contains { $0.contains(address.range) }
         }
         // Without a DNS server (dnsfree review Medium 5: a `DNS =` line with search domains only counts as none), with System
         // DNS and for the names outside a Split DNS list, the system resolver answers (TunnelController.networkDNS).
@@ -38,6 +39,7 @@ package enum PFPolicyModel {
             lanSubnets: modifiers.underlay.lanSubnets, tunnelRanges: ranges, useSystemDNS: profile?.asksSystemResolvers == true,
             consoleUID: modifiers.consoleUID ?? consoleUID, scopedResolvers: systemResolvers,
             outsideDNS: profile?.installsTunnelDNS == true ? outsideDNS : [], listenPort: profile?.interface.listenPort,
+            localSubnets: modifiers.underlay.localSubnets,
         )
         return try (nextContext, PFModifiers(
             // A kill switch blocks the local network (owner decision 20 Dec 2026): the global setting is no longer read.
@@ -47,7 +49,8 @@ package enum PFPolicyModel {
             canary: PFCanaryFamily.choose(modifiers.underlay), exclusions: modifiers.exclusions,
             exclusionPorts: modifiers.exclusionPorts, portNAT: portNAT, portNAT6: portNAT6,
             allowOutsideIPv4: allowOutsideIPv4, killSwitch: killSwitch,
-            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true, unroutedRanges: modifiers.unroutedRanges,
+            routesUnmanaged: !killSwitch && profile?.interface.installsNoRoutes == true, lockdown: lockdown,
+            unroutedRanges: modifiers.unroutedRanges,
         ))
     }
 
@@ -61,7 +64,10 @@ package enum PFPolicyModel {
 
     /// "Allow IPv6 outside" is rendered in every phase of the tunnel except a sign-in window and the global lockdown.
     package static func allowsOutsideIPv6(phase: PFPhase, modifiers: PFModifiers) -> Bool {
+        // Under Lockdown the pass renders only while the tunnel is connected: a reconnecting or failed tunnel sends no IPv6
+        // outside, whatever the profile allowed.
         modifiers.ipv6Policy == .allowOutside && !modifiers.captiveWindow && phase != .lockdown
+            && (!modifiers.lockdown || phase == .connected)
     }
 
     /// The "allow IPv6 outside" pass a rendered text holds, for the enforcer's state clean-up; nil when it holds none.
@@ -123,7 +129,7 @@ package enum PFPolicyModel {
             tunnelRanges: opensInternet ? withoutInternetRanges(context.tunnelRanges) : context.tunnelRanges,
             useSystemDNS: context.useSystemDNS,
             consoleUID: context.consoleUID, scopedResolvers: phase == .connecting ? [] : context.scopedResolvers,
-            outsideDNS: context.outsideDNS, listenPort: context.listenPort,
+            outsideDNS: context.outsideDNS, listenPort: context.listenPort, localSubnets: context.lanTunnelDNS.map(\.range),
         )
         return (phase, PFModifiers(
             allowLAN: modifiers.allowLAN, captiveWindow: captive,
@@ -132,7 +138,7 @@ package enum PFPolicyModel {
             exclusionPorts: modifiers.exclusionPorts, portNAT: natAnchorMissing ? nil : modifiers.portNAT,
             portNAT6: natAnchorMissing ? nil : modifiers.portNAT6,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
-            routesUnmanaged: modifiers.routesUnmanaged, unroutedRanges: modifiers.unroutedRanges,
+            routesUnmanaged: modifiers.routesUnmanaged, lockdown: modifiers.lockdown, unroutedRanges: modifiers.unroutedRanges,
         ), preserveLabContext(effective, original: context))
     }
 }

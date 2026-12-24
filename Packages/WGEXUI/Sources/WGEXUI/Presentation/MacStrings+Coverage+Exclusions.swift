@@ -5,6 +5,7 @@ public nonisolated extension MacStrings {
     /// Static copy added by M08-T03, appended to ``catalogue``.
     static let exclusionsCatalogue: [String] = [
         exclusions, exclusionsNone, exclusionsNote, exclusionPlaceholder, addExclusion, removeExclusion, exclusionAlreadyListed,
-        exclusionNotApplied, exclusionIPv4Only, exclusionNotResolved, exclusionNamesNote,
+        exclusionNotApplied, exclusionIPv4Only, exclusionNotResolved, exclusionNamesNote, exclusionNameOnLocalNetwork,
+        exclusionViaTunnel, exclusionViaNetwork,
     ]
 }

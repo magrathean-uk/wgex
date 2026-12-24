@@ -233,6 +233,14 @@ public enum PacketFilterReadback {
         }
     }
 
+    /// Whether a filter rule of the main ruleset that pf evaluates before `anchor "com.apple/*"` passes traffic or is quick.
+    /// pf stops at a quick rule and lets a pass through unless a later rule blocks it, so such a rule can let traffic leave
+    /// before WGEX's anchor sees it: enforcement cannot be verified. Translation, scrub and table lines are not filter rules,
+    /// and anchors under `com.apple` are the system's own (see `PFEarlierRules`).
+    public static func filterRuleBeforeStockAnchor(_ text: String) -> Bool {
+        PFEarlierRules.scanMain(text).passes
+    }
+
     /// PF's per-rule Evaluations field, never the packet or byte counter.
     public static func canaryEvaluations(_ text: String) throws -> UInt64 {
         var found: UInt64?

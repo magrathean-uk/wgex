@@ -18,6 +18,25 @@ and versions are calendar versions (`YYYY.M.N`).
 - `wgex import FILE` hands the file to the app's own review; `--dry-run` prints the review without saving.
 - Under `sudo`, `wgex` refuses commands that use your tunnels or your app and says to run without it. Names and paths in the output no longer carry control, format or separator characters.
 - General settings show where the `wgex` tool is and one line that links it into `/usr/local/bin`; the line stops without changing anything if that name already exists in any form.
+- Mac: you can import a folder. Its `.conf` and ZIP files directly inside it are read one by one with a progress bar and **Cancel**, and nothing inside it is followed, so a swapped link cannot pull in files from somewhere else.
+- Mac: after a file import, the **Tunnels added** sheet offers **Move to Trash** for the file that still holds your private keys in plain text. With several files each has a checkbox, and only the ticked files move.
+- Mac: a file with no `Address`, no `[Peer]` or no `AllowedIPs` range is added as an unfinished tunnel to finish in the editor. It cannot connect, be set to connect on demand or be shown as a QR code until it is finished, and it never replaces a tunnel that can run.
+- Mac: the import review warns when a configuration has no DNS line, and the hook lines in a file can be converted to WGEX's own settings (**Convert**) or run after consent (**Run anyway**). The tunnel editor has **Edit as Text** and **Edit as Form**.
+- Mac: a host name in a tunnel's exclusions stands for the addresses the tunnel's own DNS gives it, and the tunnel page shows them.
+- Mac: **Open WGEX at login** in General, off by default. An on-demand rule that names Wi-Fi networks says when it needs this, with a button that turns it on. A small dot on the menu bar mark shows that something needs you.
+- Mac: the sign-in window can be extended once with **More Time**, and says plainly that there is no sign-in window while Lockdown is on.
+- iPhone and iPad: a configuration saved as UTF-16 (what PowerShell writes) imports, alone or inside a ZIP.
+- Command line: `wgex signin status|extend|end` checks, extends once and closes the sign-in window. Every exit code the tool can return, with its error name, is now in `docs/command-line.md` and in the usage text, and a test fails if one goes missing.
+- Import and export: a UTF-16 `.conf` file with a byte-order mark is read like UTF-8, and a file in any other encoding is refused with "This file is not UTF-8 text". Export All still writes a ZIP that WGEX can import again.
+
+### Security
+
+- Mac: no connection outlives the rule that allowed it. When a sign-in window closes, a rule is withdrawn or the service is updated, the connections it had let out are ended, also those an older service's rules left behind.
+- Mac: there is no sign-in window while Lockdown is on, and only the app can open one; the command line and root cannot.
+- Mac: with Lockdown on, "allow IPv6 outside" holds only while the tunnel is connected.
+- Mac: starting a tunnel whose kill switch is on, or switching between two tunnels, loads the blocking rules before anything else.
+- Mac: excluded host names are looked up through the tunnel's own DNS, so the network you are on cannot choose what leaves the tunnel. A tunnel without a DNS server still asks the local network, and the page says so.
+- Mac: "kill switch: on" is said only when the packet filter was measured to enforce it. Another program's rule ahead of WGEX's, and a packet filter that is off, are named as the reason that protection is unknown. Neither keeps a tunnel from being deactivated.
 
 ### Fixed
 

@@ -40,6 +40,23 @@ private struct UnderlayResolverTests {
     }
 
     @Test
+    func `a lookup through the tunnel binds to the tunnel and asks only the tunnel's servers, never the underlay's`() async throws {
+        let engine = FakeEngineResolver(response: Data(#"{"a":["198.51.100.7"],"aaaa":[],"ttl":60}"#.utf8))
+        let resolver = UnderlayResolver(engine: engine)
+        let addresses = try await resolver.resolve(host: "excluded.example.test", throughTunnel: 11, servers: ["10.77.0.1"])
+        #expect(addresses == ["198.51.100.7"])
+        let query = try #require(await engine.queries.first)
+        #expect(query.v4 == 11 && query.v6 == 11 && query.resolvers == ["10.77.0.1"])
+        // No tunnel, no tunnel servers or a scoped (physical) server address: no query at all.
+        for (index, servers) in [(UInt32(0), ["10.77.0.1"]), (11, []), (11, ["192.0.2.53%en0"]), (11, ["10.77.0.0/24"])] {
+            await #expect(throws: DaemonFailure.portNoAnswer) {
+                try await resolver.resolve(host: "excluded.example.test", throughTunnel: index, servers: servers)
+            }
+        }
+        #expect(await engine.queries.count == 1)
+    }
+
+    @Test
     func `last known good is journalled only after handshake and is tried on resolver failure`() async throws {
         let harness = try ControllerHarness(); try await harness.install(); let generation = try await harness.start()
         #expect(harness.journal.snapshot().lastGoodAddresses.isEmpty)

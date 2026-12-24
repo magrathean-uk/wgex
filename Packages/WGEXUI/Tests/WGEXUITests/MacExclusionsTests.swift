@@ -146,6 +146,19 @@
             #expect(try model.validatedProfile().exclusions.hostNames.isEmpty)
         }
 
+        @Test func `a host name on a tunnel without DNS servers says the local network decides what it stands for`() throws {
+            let model = try editor(exclusions: ["198.51.100.7", "example.com"])
+            model.draft.dns = ""
+            #expect(model.exclusionResolvesOnLocalNetwork("example.com"))
+            #expect(!model.exclusionResolvesOnLocalNetwork("198.51.100.7"))
+            #expect(!model.exclusionResolvesOnLocalNetwork("8080/tcp"))
+            model.draft.dns = "10.0.0.1, 2001:db8::1"
+            #expect(!model.exclusionResolvesOnLocalNetwork("example.com"))
+            #expect(MacStrings.exclusionNameOnLocalNetwork
+                ==
+                "This tunnel has no DNS server inside the tunnel, so the network you are on decides which addresses this name stands for.")
+        }
+
         @Test func `Add refuses what the core refuses, with the core's words`() throws {
             let model = try editor(exclusions: ["198.51.100.0/24"])
             let cases: [(String, String)] = [

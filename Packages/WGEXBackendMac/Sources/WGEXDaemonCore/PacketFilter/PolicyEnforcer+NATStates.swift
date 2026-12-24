@@ -51,6 +51,17 @@ internal extension PolicyEnforcer {
         catch { errors.append(error) }
         do { try await killWithdrawnDNSStates(recording: []) }
         catch { errors.append(error) }
+        // The blocking text allows no stateful pass: what the rules before it allowed is flushed (bound) and killed (floating).
+        if sourceKillPending {
+            do {
+                try await runner.killStates(.interface(context.underlay))
+                try await killIPv6States(runner: runner, modifiers: modifiers, primary: context.underlay)
+                // The flush is done for these interfaces: the next entry into blocking need not repeat it.
+                blockingInterfaces = Set([context.underlay] + [modifiers.ipv6Underlay].compactMap(\.self))
+                blockingUnderlayIdentity = underlayIdentity; pendingFlushDone = true
+                try await killPendingSourceStates()
+            } catch { errors.append(error) }
+        }
         return errors
     }
 
@@ -166,7 +177,7 @@ internal extension PolicyEnforcer {
             appleServices: modifiers.appleServices, ipv6Underlay: modifiers.ipv6Underlay, canary: modifiers.canary,
             exclusions: modifiers.exclusions, exclusionPorts: modifiers.exclusionPorts, portNAT: modifiers.portNAT,
             allowOutsideIPv4: modifiers.allowOutsideIPv4, killSwitch: modifiers.killSwitch,
-            routesUnmanaged: modifiers.routesUnmanaged, unroutedRanges: modifiers.unroutedRanges,
+            routesUnmanaged: modifiers.routesUnmanaged, lockdown: modifiers.lockdown, unroutedRanges: modifiers.unroutedRanges,
         )
     }
 }
@@ -184,8 +195,10 @@ public extension PolicyEnforcer {
             try persistNATRecovery()
             return
         }
-        guard retainingNAT, !emptyPending, loadedPolicy == .lockdown, verificationStatus == .blocked, nat.pending.isEmpty
-        else { return }
+        // A doubt (another program's earlier rule, a filter that does not evaluate the text) leaves the lockdown text unmeasured
+        // for good: the states are clean and the text is loaded, so it never holds the teardown.
+        let settled = verificationStatus == .blocked || (verificationStatus == .unknown && (earlierPassSeen || evaluationLostSeen))
+        guard retainingNAT, !emptyPending, loadedPolicy == .lockdown, settled, nat.pending.isEmpty else { return }
         retainingNAT = false
         do { try persistNATRecovery() } catch {
             retainingNAT = true

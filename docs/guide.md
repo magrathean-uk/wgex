@@ -79,7 +79,7 @@ The menu is plain text. It shows:
 - **Report a Problem…** and **Export Diagnostics…**.
 - **Quit WGEX**.
 
-The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. If the background service is not answering, or WGEX cannot use what it reports, the menu says why and offers **Open WGEX…**.
+The menu also offers **Sign In to This Network…** when traffic is blocked, and when a tunnel that is meant to be up is connecting, reconnecting or has failed, even with the kill switch off. While a sign-in window is open it offers **End Sign-In Now**. With Lockdown on it offers no sign-in window and says so. If the background service is not answering, or WGEX cannot use what it reports, the menu says why and offers **Open WGEX…**.
 
 ### The window
 
@@ -332,7 +332,7 @@ On the tunnel's page the **Kill switch** row reads **On**, **Blocking**, **Pause
 
 Hotel and café Wi-Fi often needs a sign-in page. With the kill switch on, that page is blocked. With it off, the tunnel may still not come up until you have signed in, and apps get no name resolution in the meantime. So the tunnel's page asks "Using hotel or café Wi-Fi?" and offers **Sign In to This Network…** whenever traffic is blocked, or a tunnel that is meant to be up is connecting, reconnecting or has failed. The menu offers the same. Both ask you to confirm first and warn that your traffic is not protected.
 
-Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." You can open the window first and join the Wi-Fi afterwards: changing the network does not end it. The `wgex signin` commands do the same from the terminal. Lockdown keeps blocking inside the window.
+Choose **Open Sign-In Window**. Your traffic is not protected until the window ends. Use it only to sign in. The window lasts two minutes by default. On the **Protection** page, **Sign-in window** offers 1, 2, 5 or 10 minutes. **End Sign-In Now** closes it early. If you need longer, **More Time** gives a full window's length from that moment, once; after that the page says "This window was extended once." You can open the window first and join the Wi-Fi afterwards: changing the network does not end it. `wgex signin extend` and `wgex signin end` do the same from the terminal; only the app opens a window. There is no sign-in window while Lockdown is on, whether you turned Lockdown on or a tunnel's always-on option did: the tunnel page and the menu say "No sign-in window while Lockdown is on." and offer nothing, and the terminal says "Lockdown is on, so there is no sign-in window. Turn Lockdown off to sign in to this network, then turn it back on." Turning Lockdown on while a window is open closes the window at once.
 
 ### Lockdown
 
@@ -371,8 +371,10 @@ Add one in the editor, in the **Exclusions** group. Type an **Address, range or 
 
 - an address, such as `203.0.113.9`;
 - a range, such as `203.0.113.0/24`;
-- a host name, such as `example.com`; WGEX looks it up on the network you are on, not through the tunnel, so that network sees the name and its answer decides which addresses skip the tunnel;
+- a host name, such as `example.com`; on iPhone and iPad WGEX looks it up on the network you are on, not through the tunnel, so that network sees the name and its answer decides which addresses skip the tunnel; the Mac asks the tunnel's DNS, see below;
 - on the Mac, a local port such as `1911`, `1911/tcp` or `6881-6889/udp`.
+
+A host name on the Mac stands for the addresses the tunnel's own DNS gives it, asked through the tunnel once the tunnel is up. Until the tunnel has answered, the name excludes nothing and its traffic stays in the tunnel. The network you are on is not asked, so a hotel or café network cannot choose what leaves the tunnel. If the tunnel has no DNS server inside it (none set, or none that Allowed IPs carry), the Mac uses the network's resolver; then the network you are on decides which addresses the name stands for, and the editor says so under the name. The tunnel page and `wgex status` show the addresses each name stands for and who looked them up.
 
 A tunnel holds up to 64 exclusions and up to 16 port exclusions. A port exclusion cannot cover 49152 to 65535. An exclusion cannot cover the tunnel's own address, DNS server or endpoint.
 
@@ -383,10 +385,11 @@ Open the **Exclusions** row on the tunnel's page to see the state of each one:
 | applies when connected | Applies when connected | The tunnel is not up, so nothing is applied yet. |
 | | Not known yet: the VPN extension has not reported on it. | The tunnel has just connected, or its extension did not answer. |
 | applied | Applied | Traffic to it skips the tunnel. |
+| applied: 198.51.100.7 (looked up through the tunnel) | | A host name on the Mac, with the addresses it stands for now. "Looked up on the local network" means the tunnel has no DNS server inside it. |
 | applied to IPv4 only, IPv6 traffic stays in the tunnel | Applied to IPv4 only. Its IPv6 traffic stays in the tunnel. | A port exclusion holds for IPv4 only. |
 | not applied: Force all traffic is on | Not applied: Force all traffic is on. | iPhone and iPad do not apply exclusions while Force all traffic is on. |
 | not applied: port exclusions are not supported here | Not applied: port exclusions are not supported on this device. | Port exclusions work on the Mac only. |
-| not applied: the name could not be looked up, so its traffic stays in the tunnel | Not applied: the name was not found or its addresses cannot be excluded, so its traffic stays in the tunnel. | WGEX could not find the address of the host name, or found only addresses in the tunnel's own network or of its DNS servers. |
+| not applied: the name could not be looked up, so its traffic stays in the tunnel | Not applied: the name was not found or its addresses cannot be excluded, so its traffic stays in the tunnel. | The tunnel's DNS has not answered for the host name yet, or found no address, or only addresses that cannot be excluded: those of the tunnel's own network, its DNS servers or its server. |
 
 Excluded traffic can leave outside the tunnel. Use exclusions only for traffic you are happy to send directly.
 
@@ -394,7 +397,9 @@ Excluded traffic can leave outside the tunnel. Use exclusions only for traffic y
 
 Connect on demand starts and stops a tunnel by network, without you.
 
-**Mac.** Edit the tunnel and use **On-demand activation**. Turn on **Ethernet**, **Wi-Fi** or both. For Wi-Fi, choose **Any network**, **Only these networks** or **Except these networks**, and add **Network name** entries. **Add connected network** adds the one you are on. Names need Location access for WGEX, and WGEX must be open to read the name. The background service applies the rules, also while WGEX is closed.
+**Mac.** Edit the tunnel and use **On-demand activation**. Turn on **Ethernet**, **Wi-Fi** or both. For Wi-Fi, choose **Any network**, **Only these networks** or **Except these networks**, and add **Network name** entries. **Add connected network** adds the one you are on. Names need Location access for WGEX, and WGEX must be running to read the name. The background service applies rules without names, such as Ethernet or Wi-Fi on any network, also while WGEX is closed. A rule that lists Wi-Fi names stops working after a restart until WGEX is open: an **Only these networks** rule leaves the tunnel as it is, and an **Except these networks** rule connects everywhere. WGEX does not open at login by itself. When a saved tunnel has such a rule and **Open WGEX at login** is off, the editor, the tunnel page and **General** show a line with a button that turns it on. **Check for updates automatically** also works only while WGEX is running.
+
+To open WGEX at login, turn on **Open WGEX at login** on the **General** page. It is off on a first install. A tunnel set to **When I log in** opens WGEX at login too.
 
 The tunnel's page has a **Connect on demand** row that shows the rule, and **Connect automatically** with **Never**, **When I log in** or **At start-up**. "At start-up" connects before anyone logs in. It needs secure install and the Mac must be unlocked before the encrypted startup disk is available. While a tunnel is enabled for on-demand its rules decide, also at login: **When I log in** then connects nothing by itself.
 
@@ -437,7 +442,8 @@ A signed Mac release with an update feed checks for updates. None has been publi
 
 - WGEX downloads an update in the background. After **Secure install**, which WGEX needs for normal use, it is installed only when you choose: the menu item reads **Install Update…** and opens the update window. After **Install** there, macOS asks for an administrator's password.
 - Without secure install WGEX may install an update by itself while no tunnel is running and nothing is open in WGEX. While one waits, the menu item reads **Install Update and Restart…**.
-- A running tunnel stays connected while WGEX restarts. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button. Choose it (or **Finish Update…** on that page) and enter your administrator password.
+- **The app restarts.** A running tunnel stays connected while WGEX itself restarts, because the background service runs it. Afterwards the menu bar menu offers **Update Service…**, and the window opens on **Background Service** with the same button, and the menu bar mark shows a small dot until it is done.
+- **The service restarts.** Choose **Update Service…** (or **Finish Update…** on that page) and enter your administrator password. If a tunnel is active, it disconnects while the service is replaced and connects again afterwards. Any kill switch rules stay loaded meanwhile. Do not do this in the middle of a call or a remote session.
 - WGEX asks the update server for the list of releases and downloads them from GitHub. No profile of your Mac is sent.
 - You cannot go back to an older version. Its background service refuses to run, and the **Background Service** page says **Downgrade detected**. Install the newer version again, or one that is newer still.
 - Builds made from source may have no updater. Then the menu item and the switch do not appear.

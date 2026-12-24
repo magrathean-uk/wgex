@@ -590,6 +590,23 @@ class SittingBlockedIPv6Tests(unittest.TestCase):
             self.assertEqual(code, 0, text)
 
 
+class NameResolvedTests(unittest.TestCase):
+    """A named exclusion is in force only once the status shows it resolved, and the row says who resolved it."""
+
+    def doc(self, *resolved):
+        return {"exclusions": {"unresolved": [], "resolved": list(resolved)}}
+
+    def test_waits_for_the_status_to_carry_the_name(self):
+        name, address = "198-51-100-7.sslip.io", "198.51.100.7"
+        self.assertIsNone(M.name_resolved({}, name, address))
+        self.assertIsNone(M.name_resolved(self.doc(), name, address))
+        self.assertIsNone(M.name_resolved(self.doc({"name": name, "addresses": ["203.0.113.10"], "resolvedBy": "tunnel"}), name, address))
+        self.assertIsNone(M.name_resolved(self.doc({"name": "other.test", "addresses": [address], "resolvedBy": "tunnel"}), name, address))
+        self.assertEqual(M.name_resolved(self.doc({"name": name, "addresses": [address], "resolvedBy": "tunnel"}), name, address),
+                         ("tunnel", [address]))
+        self.assertIsNone(M.name_resolved({"exclusions": None}, name, address))
+
+
 class PeerWatchTests(unittest.TestCase):
     def test_header(self):
         packet = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28, 0, 0, 1, 17, 0, socket.inet_aton("10.77.0.2"), socket.inet_aton("203.0.113.9"))
