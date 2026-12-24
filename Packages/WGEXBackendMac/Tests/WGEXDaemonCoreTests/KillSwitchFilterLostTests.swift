@@ -144,6 +144,25 @@ private struct KillSwitchFilterLostTests {
         await harness.controller.cancelBackgroundWork()
     }
 
+    /// While a start waits for its keys, the blocking load is all that was measured: what it found is said, not a kill switch.
+    @Test
+    func `a start that is still waiting says that nothing enforces its rules`() async throws {
+        let system = EarlierRulePFSystem(), gate = StepGate(point: .validateSecrets)
+        await system.callStockAnchor(false)
+        let harness = try ControllerHarness(
+            gate: gate, policyFactory: Self.factory(system), underlay: Self.underlay, portsTransform: Self.ports,
+        )
+        try await harness.install()
+        let start = Task { try await harness.start() }
+        await gate.wait()
+        #expect(await harness.controller.protectionFailureReason == PolicyDoubt.notEvaluated.message)
+        #expect(await harness.controller.status.protection == .unknown)
+        #expect(try await harness.controller.publicationMeasurement(nextSequence: { 1 }).status.killSwitchActive == false)
+        await gate.release()
+        await #expect(throws: (any Error).self) { try await start.value }
+        await harness.controller.cancelBackgroundWork()
+    }
+
     @Test
     func `the diagnostics name the rule ahead of WGEX and an anchor that is gone`() async {
         let system = EarlierRulePFSystem()
