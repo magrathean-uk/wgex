@@ -19,7 +19,7 @@ internal extension PolicyEnforcer {
         Set(PacketFilterReadback.canonicalFilter(text).filter {
             $0.hasPrefix("pass ") && $0.contains("keep state") && !$0.contains(" on utun")
                 && !$0.contains(" user 0 ") && !$0.contains(" user = 0 ")
-                && !($0.contains(" port 53 ") && !$0.contains(" user "))
+                && !(($0.contains(" port 53 ") || $0.contains(" port 853 ")) && !$0.contains(" user "))
         })
     }
 

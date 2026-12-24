@@ -46,7 +46,13 @@ package extension TunnelController {
     /// A doubt stands: protection is unknown and says why, and nothing else clears it but a clean run of the check.
     func recordDoubt(_ doubt: PolicyDoubt) {
         setPolicyFailure(DaemonFailure(code: doubt == .earlierPass ? .pfEarlierPass : .pfVerification), doubt: doubt)
-        snapshot.protection = .unknown
+        // An open sign-in window claims no protection, and its rules were measured: only what is ahead of them is in doubt.
+        if Self.isCaptive(journal.snapshot().pfPolicy), let window = journal.snapshot().captiveWindow {
+            snapshot.protection = .captiveWindow(expires: window.expiresAtWall)
+            recordPolicyVerification()
+        } else {
+            snapshot.protection = .unknown
+        }
         publish()
     }
 }

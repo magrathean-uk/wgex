@@ -82,15 +82,24 @@ private struct KillSwitchLeakControllerTests {
         await rig.controller.cancelBackgroundWork()
     }
 
+    /// Every check of an open window that meets another program's earlier rule records the doubt again: the window's countdown
+    /// and its end stay in reach, and nothing is claimed.
     @Test
     func `a doubt hides no open sign-in window, and claims nothing`() async throws {
         let rig = try await rig()
-        let epoch = try await rig.start()
+        _ = try await rig.start()
+        try await rig.controller.openCaptiveWindow(seconds: 60, connectionUID: ControllerHarness.uid)
+        let expires = try #require(rig.journal.snapshot().captiveWindow?.expiresAtWall)
+        for _ in 0 ..< 2 {
+            rig.clock.advance(.seconds(25))
+            await rig.controller.recordDoubt(.earlierPass)
+            let status = await rig.controller.status
+            #expect(status.protection == .captiveWindow(expires: expires))
+            #expect(status.verifiedAt == rig.clock.wallNow, "the window's rules were measured, so the report is not an old one")
+        }
+        #expect(try await rig.controller.publicationMeasurement(nextSequence: { 1 }).status.killSwitchActive == false)
+        try await rig.controller.closeCaptiveWindow()
         await rig.controller.recordDoubt(.earlierPass)
-        let end = Date().addingTimeInterval(60)
-        await rig.controller.transition(.captiveWindow(epoch, expires: end), protection: .captiveWindow(expires: end))
-        #expect(await rig.controller.status.protection == .captiveWindow(expires: end))
-        await rig.controller.transition(.active(epoch), protection: .protected)
         #expect(await rig.controller.status.protection == .unknown)
         await rig.controller.cancelBackgroundWork()
     }
@@ -103,6 +112,7 @@ private struct KillSwitchLeakControllerTests {
             kept,
             "pass out quick on en0 inet proto udp from any to 198.51.100.8 port 51820 user 0 keep state (if-bound)",
             "pass out quick on en0 inet proto udp from any to 192.168.20.53 port 53 keep state (if-bound)",
+            "pass out quick on en0 inet proto tcp from any to 192.168.20.53 port 853 flags S/SA keep state (if-bound)",
             "pass out quick on utun7 inet proto udp from any to 10.77.0.1 port 53 keep state",
         ].map { $0 + "\n" }.joined())
         #expect(passes == PolicyEnforcer.statefulPasses(kept + "\n") && passes.count == 1)
