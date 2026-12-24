@@ -28,6 +28,9 @@ package extension WGEXCLICore {
             "notApplied": status.forceAllIgnoredExclusions + status.unsupportedExclusionPorts,
             "heldToIPv4": status.unsupportedIPv6ExclusionPorts,
             "unresolved": status.unresolvedExclusions,
+            "resolved": (status.resolvedExclusions ?? []).map {
+                ["name": $0.name, "addresses": $0.addresses, "resolvedBy": $0.source.rawValue] as [String: Any]
+            },
         ]
     }
 
@@ -38,7 +41,11 @@ package extension WGEXCLICore {
             ("held to IPv4", status.unsupportedIPv6ExclusionPorts),
             ("not resolved, stays in the tunnel", status.unresolvedExclusions),
         ]
+        let resolved = (status.resolvedExclusions ?? []).map {
+            "exclusion \($0.name): \($0.addresses.joined(separator: ", ")) (\($0.source == .tunnel ? "looked up through the tunnel" : "looked up on the local network"))\n"
+        }
         return groups.filter { !$0.1.isEmpty }.map { "exclusions \($0.0): \($0.1.joined(separator: ", "))\n" }.joined()
+            + resolved.joined()
     }
 
     /// The tunnel's ranges the daemon left out because the network this Mac is on uses them too; nothing without one.

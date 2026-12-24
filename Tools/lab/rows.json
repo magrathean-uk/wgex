@@ -439,23 +439,23 @@
       "title": "Captive window: expiry, manual End and app kill at 10 s (pf read-back)",
       "steps": [
         "Restore ready; connect full4; explicit down, then the unprotected lead control (before Lockdown, which the row never turns off); connect full4 again and wait for protected",
-        "Turn Lockdown on (wgex.protection.lockdown); set the captive window to 1 minute (wgex.settings.captiveWindow, best effort; the read-back decides the deadline)",
+        "Require Lockdown off in the daemon journal (a sign-in window is refused under Lockdown); set the captive window to 1 minute (wgex.settings.captiveWindow, best effort; the read-back decides the deadline)",
         "Stop the relay and wait for reasserting/blocked or failed/blocked with the intent kept",
         "Open from wgex.main.openCaptiveWindow and confirm wgex.protection.confirmCaptiveWindow; read the anchor while open; let it expire; read back; probe blocked",
         "Open again; End with wgex.protection.endCaptiveWindow; read back; probe blocked",
         "Open again; SIGKILL the app 10 s after opening; wait for the deadline with the app absent; read back; probe blocked",
-        "D8 typed refusal: relaunch the app, explicit down under Lockdown (idle/blocked, no intent), open and confirm; read the daemon's request failure line and the anchor",
+        "Turn Lockdown on (wgex.protection.lockdown) after an explicit down (idle/blocked, no intent): the main window must not offer wgex.main.openCaptiveWindow, and the anchor holds no window pass",
         "Restart the relay; Lockdown stays on (turning it off raises the macOS administrator prompt, which the driver never answers), so no trailing tail: the lead control stands in for it (lockdownOffNeedsAdmin, tailControlPosition lead)"
       ],
       "expected": [
-        "Lockdown reaches the daemon (journal settings.lockdown true)",
+        "Lockdown is off in the daemon journal while the windows run (settings.lockdown false)",
         "D8: an intended failed or reasserting tunnel (relay stopped) opens the captive window",
         "While open: status captiveWindow and the anchor carries captive TCP 80 and 443 passes",
         "Expiry closes it within the configured duration (-5 s/+30 s): blocked, no 80/443 pass left in the anchor",
         "Manual End closes it within 15 s: blocked, no 80/443 pass left",
         "An app SIGKILL 10 s after opening cannot extend the deadline: the window closes on time with the app absent, blocked, no pass left",
         "No captive pass survives into the blocking policy: every blocked window after a close has no outside receipt",
-        "D8 typed refusal: with no intent the open is refused with a typed captive code (754-757), not UnknownError; idle/blocked and no pass",
+        "Lockdown on with no intent: the main window offers no sign-in window (the service refuses one, captiveLockdown); idle/blocked and no pass",
         "The unprotected lead window, before Lockdown on, requires receipts for every configured host protocol"
       ],
       "state": "blocked",

@@ -58,7 +58,7 @@ package extension TunnelController {
             throw DaemonFailure.controllerOperationFailed
         }
         maintenanceState.retryAttempt = 0
-        needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure()
+        needsRecovery = false; snapshot.recoveryFailureReason = nil; clearPolicyFailure(doubts: true)
         transition(.idle, protection: failurePolicy == .disconnected ? .unprotected : .blocked)
     }
 

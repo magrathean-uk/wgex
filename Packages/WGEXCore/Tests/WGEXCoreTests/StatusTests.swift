@@ -30,6 +30,10 @@ private struct StatusTests {
         status.cutoverTrialID = UUID() // M04-T37 fix round 1: End Trial names the reported trial.
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
+        // An older daemon's status has no resolved-names field and decodes without one; a newer one's carries it.
+        let older = try PropertyListDecoder().decode(TunnelStatus.self, from: encoder.encode(status))
+        #expect(older == status && older.resolvedExclusions == nil)
+        status.resolvedExclusions = [ExclusionResolution(name: "printer.example", addresses: ["198.51.100.7"], source: .tunnel)]
         let decoded = try PropertyListDecoder().decode(TunnelStatus.self, from: encoder.encode(status))
         #expect(decoded == status)
         #expect(decoded.phase.generation == generation)

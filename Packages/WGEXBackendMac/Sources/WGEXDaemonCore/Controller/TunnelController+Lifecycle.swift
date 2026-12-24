@@ -116,11 +116,14 @@ package extension TunnelController {
         try await requireSecureInstall()
         let hookBudget = makeHookBudget()
         do {
-            // The tunnel this start replaces gets its down hooks around the undo, as a stop runs them.
+            // The tunnel this start replaces gets its down hooks around the undo, as a stop runs them. Its own rules stay loaded
+            // meanwhile.
             if owesDownHooks {
                 transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)
                 await runDownHooks(.preDown, budget: hookBudget); try check(generation)
             }
+            // Before undo, validation or the secrets wait: the blocking rules of a tunnel whose kill switch is on.
+            try await blockBeforeStart(registration.profile, generation: generation)
             // A completed older connection is drained too; an in-flight predecessor already undid itself.
             for old in journal.snapshot().resources
                 where old.generation != generation
@@ -129,7 +132,7 @@ package extension TunnelController {
             }
             await runDownHooks(.postDown, budget: hookBudget); try check(generation)
             hookSession = nil
-            clearPolicyFailure()
+            clearPolicyFailure(doubts: true)
             snapshot.health = .idle // The last session's handshake says nothing about this one's server.
             snapshot.localNetworkOverlaps = []
             transition(.preparing(generation), protection: snapshot.protection == .blocked ? .blocked : .unknown)

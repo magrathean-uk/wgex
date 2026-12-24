@@ -168,6 +168,10 @@ public extension TunnelController {
         } else {
             try await requireSecureInstall()
         }
+        // Turning Lockdown on ends an open sign-in window at once, by the ordinary close, so the tunnel's routes and DNS return.
+        if settings.lockdown, !self.settings.lockdown, journal.snapshot().captiveWindow != nil {
+            try await closeCaptiveWindow()
+        }
         try await cutoverAdmittedMaintenance { controller, _ in
             try await controller.performSetGlobalSettings(settings, connectionUID: connectionUID)
         }
@@ -184,7 +188,11 @@ public extension TunnelController {
                 $0.protectionOwnerUID = connectionUID
             }
         }
-        let current = journal.snapshot().pfPolicy
+        var current = journal.snapshot().pfPolicy
+        if settings.lockdown, TunnelController.isCaptive(current) {
+            // A window that opened between the close above and this commit: never carried into Lockdown.
+            try withdrawCaptiveException(); current = .error
+        }
         let requested: PacketFilterPolicy = startup.secureInstallRegressed ? failurePolicy
             : (intended == nil ? (settings.lockdown ? .lockdown : .disconnected) : current)
         // Through the teardown gate (M08-T19b R1): lockdown off during a pending stop or rollback keeps its blocking text.
@@ -515,8 +523,16 @@ package extension TunnelController {
             try await applyPolicy(.error, generation: epoch, recovery: true)
         }
         try await acquireToken(epoch)
-        if await ports.policy.verification() == .unknown {
-            try await ports.policy.verifyEvaluation()
+        if await ports.policy.verification() == .unknown, await policyDoubt(.error) == nil {
+            do { try await ports.policy.verifyEvaluation() }
+            catch { guard await policyDoubt(.error) != nil else { throw error } /* Recorded just below. */ }
+        }
+        // Another program's rule ahead of WGEX's anchor, or a packet filter that does not evaluate it: the blocking rules are
+        // loaded all the same, and the status says that protection is unknown and why, instead of failing the recovery.
+        if let doubt = await policyDoubt(.error) {
+            try check(epoch)
+            recordDoubt(doubt)
+            return
         }
         guard await ports.policy.verification() == .blocked else { throw DaemonFailure.pfVerification }
         try check(epoch)

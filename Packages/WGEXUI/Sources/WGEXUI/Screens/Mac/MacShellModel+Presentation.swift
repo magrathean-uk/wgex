@@ -11,6 +11,21 @@
         /// `docs/protection-semantics.md`), and the service accepts the window whenever a tunnel is intended. Without its keys
         /// a tunnel has stopped trying and holds nothing back, so a sign-in page is not what it waits for.
         var showsCaptiveButton: Bool {
+            signInWouldBeOffered && !lockdownBlocksSignIn
+        }
+
+        /// Lockdown is on (the global setting, which an always-on tunnel arms, or the active tunnel's own always-on option):
+        /// the service opens no sign-in window then, so the app offers none and says why.
+        var lockdownBlocksSignIn: Bool {
+            status.lockdownActive == true || preferences.global.lockdown || activeProfile?.protection.alwaysOnLockdown == true
+        }
+
+        /// A sign-in window would be offered but for Lockdown: the page and the menu give the one-line reason instead.
+        var signInHeldBackByLockdown: Bool {
+            signInWouldBeOffered && lockdownBlocksSignIn && ![ProtectionVerdict.unknown, .stale].contains(presentation.verdict)
+        }
+
+        private var signInWouldBeOffered: Bool {
             if status.protection == .blocked { return true }
             // Only for a tunnel the service still means to bring up: after a failed stop or a rolled-back cutover the phase
             // can read failed with no tunnel intended, and the service refuses the window then.

@@ -32,5 +32,22 @@
             #expect(text["51413/tcp"] == "applied to IPv4 only, IPv6 traffic stays in the tunnel")
             #expect(text["example.com"] == "applied")
         }
+
+        @Test func `a resolved host name shows its addresses and who answered; a number needs no lookup`() {
+            var report = TunnelStatus.idle
+            report.resolvedExclusions = [
+                ExclusionResolution(name: "example.com", addresses: ["198.51.100.7", "2001:db8::7"], source: .tunnel),
+                ExclusionResolution(name: "gone.example", addresses: ["203.0.113.5"], source: .network),
+            ]
+            let text = Dictionary(
+                uniqueKeysWithValues: MacExclusionLine.lines(entries, report: report).map { ($0.entry, $0.stateText) },
+            )
+            #expect(text["example.com"] == "applied: 198.51.100.7, 2001:db8::7 (looked up through the tunnel)")
+            #expect(text["gone.example"] == "applied: 203.0.113.5 (looked up on the local network)")
+            #expect(text["192.0.2.0/24"] == "applied")
+            // The list the page copies and the sheet shows carries the same words.
+            let shown = TunnelPageRows.exclusionEntries(entries, report: report)
+            #expect(shown[1] == "example.com (198.51.100.7, 2001:db8::7 (looked up through the tunnel))")
+        }
     }
 #endif

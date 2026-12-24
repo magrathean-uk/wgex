@@ -199,6 +199,8 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     package var answers = ["192.0.2.1", "2001:db8::1"]
+    /// The tunnel's own DNS and the physical lookups, kept apart from `answers` (the local network's resolver).
+    package let dns = DNSRecorder()
     package var modifiers: [PolicyModifiers] = []
     package var token: String?
     package var engine: HostEngine?
@@ -398,7 +400,12 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         catch { policyMeasured = false; throw error }
     }
 
-    package func resolve(host _: String, interfaceIndex _: UInt32) async throws(DaemonFailure) -> [String] {
+    package func resolve(host: String, throughTunnel index: UInt32, servers: [String]) async throws(DaemonFailure) -> [String] {
+        try dns.answerThroughTunnel(host, index, servers)
+    }
+
+    package func resolve(host: String, interfaceIndex _: UInt32) async throws(DaemonFailure) -> [String] {
+        dns.physical(host)
         try call("resolver.resolve")
         do { try await suspension?.adapterCall(.resolve, generation: .initial) } catch { throw .portSystem(code: 5) }
         return answers
@@ -443,13 +450,9 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         }
     }
 
-    package func setForeign(_ routes: [RouteSpec]) {
-        foreignRoutes = routes
-    }
+    package func setForeign(_ routes: [RouteSpec]) { foreignRoutes = routes }
 
-    package func setAnswers(_ values: [String]) {
-        answers = values
-    }
+    package func setAnswers(_ values: [String]) { answers = values }
 
     private func call(_ point: String) throws(DaemonFailure) {
         do { try trace.record(point) } catch { throw .portSystem(code: 5) }
@@ -461,7 +464,8 @@ package extension HostPorts {
     func verify(_ expectation: ProtectionExpectation) async throws {
         try trace.record("verify")
         try await verifyGate?.adapterCall(.verify, generation: expectation.resources.generation)
-        guard routeItems[expectation.resources.generation] == expectation.resources.routes,
+        // The kernel's route table has no order: a re-carved plan installs new routes before removing stale ones.
+        guard Set(routeItems[expectation.resources.generation] ?? []) == Set(expectation.resources.routes),
               dnsItems[expectation.resources.generation] == expectation.resources.dns,
               policy == expectation.policy else { throw HostTestError.injected }
         _ = try await expectation.engine.statistics()

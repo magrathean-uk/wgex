@@ -62,9 +62,7 @@ package actor PFNATSystem: PacketFilterSystem {
     /// `.fails` makes the en0 flush fail; `.leavesStates` makes every flush succeed without removing a state.
     package func flushOutcome(_ value: FlushOutcome) {
         flush = value
-        if value == .fails {
-            failingFlushes.insert("en0")
-        }
+        failingFlushes = value == .fails ? failingFlushes.union(["en0"]) : failingFlushes.subtracting(["en0"])
     }
 
     package func failFlush(on interface: String) {

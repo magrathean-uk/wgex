@@ -15,6 +15,8 @@ public extension TunnelController {
         // The daemon's own limit wins (N3): a longer-lived app cache (an older 300 s default) must not be refused after a
         // reinstalled daemon came up with the new 120 s default.
         let seconds = min(requested, settings.captiveWindowSeconds)
+        // Lockdown allows nothing outside a tunnel, and a window is exactly that: it never opens or extends under it.
+        guard !lockdownInForce else { throw DaemonFailure(code: .captiveLockdown) }
         try await requireSecureInstall()
         await drainLifecycle()
         guard !needsRecovery, let intended, intended.ownerUID == connectionUID || connectionUID == 0,
@@ -39,6 +41,8 @@ public extension TunnelController {
     }
 
     private func performOpenCaptive(seconds: Int, generation: Generation, extendOnly: Bool) async throws {
+        // Repeated inside the serial slot: a Lockdown that committed while this waited must find nothing withdrawn or journalled.
+        guard !lockdownInForce else { throw DaemonFailure(code: .captiveLockdown) }
         if let current = journal.snapshot().captiveWindow {
             let next = try CaptiveWindowModel.extend(
                 current, seconds: seconds, maximum: settings.captiveWindowSeconds, continuous: clock.now, wall: clock.wallNow,

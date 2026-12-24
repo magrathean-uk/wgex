@@ -190,6 +190,8 @@
             } else if model.signInOffered {
                 rows.append(Row(id: "reason", title: verdict == .blocked ? MacStrings.menuBlocked : MacStrings.menuSignInMayHelp))
                 action("stateAction", MacStrings.menuSignIn, .signIn, enabled: available)
+            } else if model.signInHeldBackByLockdown {
+                rows.append(Row(id: "reason", title: MacStrings.signInLockdownLine))
             } else if verdict == .captiveWindow {
                 rows.append(Row(id: "reason", title: MacStrings.menuSignInOpen))
                 action("stateAction", MacStrings.menuEndSignIn, .endSignIn, enabled: available)

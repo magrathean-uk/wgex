@@ -17,6 +17,7 @@ private struct AuthorisationTableTests {
         admin: Bool = false,
         current: MacGlobalSettings? = .defaults,
         newer: Bool = false,
+        app: Bool = false,
     ) -> AuthorisationDecision {
         AuthorisationTable.decide(
             request: request,
@@ -26,6 +27,7 @@ private struct AuthorisationTableTests {
             ownerUID: owner,
             currentSettings: current,
             clientIsNewer: newer,
+            isAppClient: app,
         )
     }
 
@@ -34,6 +36,21 @@ private struct AuthorisationTableTests {
         #expect(Self.decide(.secureInstallStatus, caller: uid, console: false) == .allow)
         #expect(Self.decide(.performSecureInstall, caller: uid, console: false) == .deny(.adminRightRequired))
         #expect(Self.decide(.performSecureInstall, caller: uid, console: false, admin: true) == .allow)
+    }
+
+    /// Opening a sign-in window ends protection for its duration: only the app, for the owner at the console, may ask. The
+    /// command line and root are refused; extending stays open to `wgex signin extend`.
+    @Test
+    func `only the app may open a sign-in window, for the owner at the console`() {
+        let open = Request.openCaptiveWindow(seconds: 60)
+        #expect(Self.decide(open, app: true) == .allow)
+        #expect(Self.decide(open, app: false) == .deny(.notAppClient), "the command line cannot open a window")
+        #expect(Self.decide(open, caller: 0, app: false) == .deny(.notOwner), "root has no exemption")
+        #expect(Self.decide(open, caller: 0, app: true) == .deny(.notOwner))
+        #expect(Self.decide(open, caller: Self.other, app: true) == .deny(.notOwner))
+        #expect(Self.decide(open, console: false, app: true) == .deny(.notConsoleUser))
+        let extend = Request.extendCaptiveWindow(seconds: 60)
+        #expect(Self.decide(extend, app: false) == .allow)
     }
 
     @Test
@@ -261,7 +278,6 @@ private struct AuthorisationDecisionTests {
             .ownerAtConsole(.startCutover(profileID: id, confirmWithin: 600, hasSecrets: false)),
             .ownerAtConsole(.confirmCutover),
             .ownerAtConsole(.selectTransport(profileID: id, transport: nil)),
-            .ownerAtConsole(.openCaptiveWindow(seconds: 60)),
             .ownerAtConsole(.extendCaptiveWindow(seconds: 60)),
             .ownerAtConsole(.setStartBeforeLoginIntent(profileID: id, enabled: false)),
             .ownerAtConsole(.armOnDemand(profileID: id, hasSecrets: false)),
@@ -306,6 +322,20 @@ private struct AuthorisationDecisionTests {
                 owner: [notConsole, notConsole, yes, yes],
                 other: [notConsole, notConsole, yes, yes],
                 root: [notConsole, notConsole, yes, yes],
+            ),
+            // Only the app opens a sign-in window; root has no exemption.
+            Row(
+                .openCaptiveWindow(seconds: 60),
+                owner: [notApp, notApp, notApp, notApp],
+                other: [notOwner, notOwner, notOwner, notOwner],
+                root: [notOwner, notOwner, notOwner, notOwner],
+            ),
+            Row(
+                .openCaptiveWindow(seconds: 60),
+                app: true,
+                owner: [notConsole, notConsole, yes, yes],
+                other: [notOwner, notOwner, notOwner, notOwner],
+                root: [notOwner, notOwner, notOwner, notOwner],
             ),
             Row(
                 .quiesceForUnregister(seconds: 15),

@@ -77,7 +77,7 @@
                 backend.log.withLock { $0.append("stop-end") }
             }
             await model.toggleConnection()
-            #expect(backend.log.withLock { $0 } == ["stop-begin", "stop-end", "install", "start"])
+            #expect(backend.log.withLock { $0 } == ["install", "stop-begin", "stop-end", "start"])
             #expect(model.operationMessage == nil)
         }
 
@@ -85,7 +85,8 @@
             let backend = OrderedBackend()
             let model = make(backend) { throw SwitchFailure() }
             await model.toggleConnection()
-            #expect(backend.log.withLock { $0 }.isEmpty)
+            // The new tunnel is known to the service first (its rules must never fall to an empty set); nothing starts.
+            #expect(backend.log.withLock { $0 } == ["install"])
             #expect(model.activeProfileID == first.id)
         }
 
@@ -94,7 +95,7 @@
             backend.failStart.withLock { $0 = true }
             let model = make(backend) { backend.log.withLock { $0.append("stop") } }
             await model.toggleConnection()
-            #expect(backend.log.withLock { $0 } == ["stop", "install", "start"])
+            #expect(backend.log.withLock { $0 } == ["install", "stop", "start"])
             #expect(model.operationMessage != nil)
         }
 

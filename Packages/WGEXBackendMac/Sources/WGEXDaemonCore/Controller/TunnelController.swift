@@ -117,6 +117,8 @@ public actor TunnelController {
     internal var engines: [Generation: any EngineControlling] = [:]
     internal var eventTask: Task<Void, Never>?
     internal var captiveTask: Task<Void, Never>?
+    /// The 30-second wait of a switch for the new tunnel's start.
+    internal var switchTask: Task<Void, Never>?
     internal var pendingEvents: [(EngineEvent, Generation)] = []
     /// One controller owns each daemon launch; its live trial keeps this identity across watchdog recovery.
     internal var needsRecovery: Bool {
@@ -327,6 +329,7 @@ package extension TunnelController {
         eventTask?.cancel(); eventTask = nil; rotation.retryTask?.cancel(); rotation.retryTask = nil
         rotation.peerLossTask?.cancel(); rotation.peerLossTask = nil
         captiveTask?.cancel(); captiveTask = nil
+        switchTask?.cancel(); switchTask = nil
     }
 }
 

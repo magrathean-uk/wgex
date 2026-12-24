@@ -18,6 +18,12 @@
         public var refreshStatus: (() async throws -> Void)?
         /// Stops the service's current intent, even while a start is pending.
         public var stopCurrent: (() async throws -> Void)?
+        /// A switch to another tunnel: stops the current intent and hands it to the named tunnel, so the service keeps its
+        /// blocking rules throughout (a service that does not know the field stops as `stopCurrent` does). Nil falls back to
+        /// `stopCurrent`.
+        public var stopCurrentForSwitch: ((UUID) async throws -> Void)?
+        /// `stopCurrentForSwitch`, unless a cutover trial is armed (refusal as for `stopCurrentUnlessTrial`).
+        public var stopCurrentForSwitchUnlessTrial: ((UUID) async throws -> Void)?
         /// Reads the service's current status without publishing it. Register Again reads it when the service cannot grant
         /// its unregister lease (an older service, say), so a trial armed since the last report is asked about (M04-T34).
         public var currentStatus: (() async throws -> TunnelStatus)?

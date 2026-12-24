@@ -61,6 +61,24 @@ private struct SignInCLITests {
     }
 
     @Test
+    func `under Lockdown there is no window to extend and the tool says to turn Lockdown off`() async throws {
+        let (service, _, _, client) = clientFixture()
+        let cli = WGEXCLICore(client: client, service: IdleService())
+        var status = TunnelStatus.idle
+        status.protection = .blocked
+        status.lockdownActive = true
+        await service.setStatus(status)
+        let sentence = "Lockdown is on, so there is no sign-in window. Turn Lockdown off to sign in to this network, then turn it back on."
+        let text = await cli.run(["signin", "extend"])
+        #expect(text.exitCode == 10)
+        #expect(text.output.contains(sentence))
+        let json = try await fields(cli.run(["signin", "extend", "--json"]))
+        #expect(json["error"] as? String == "lockdownOn")
+        #expect(json["message"] as? String == sentence)
+        await client.disconnect()
+    }
+
+    @Test
     func `extend asks the service once and a second ask is refused without reaching it`() async throws {
         let (service, _, _, client) = clientFixture()
         let cli = WGEXCLICore(client: client, service: IdleService())

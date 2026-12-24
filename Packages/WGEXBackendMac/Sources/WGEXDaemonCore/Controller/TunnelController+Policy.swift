@@ -15,6 +15,7 @@ package extension TunnelController {
             snapshot.protectionNote = nil
             snapshot.unresolvedExclusions = []
             snapshot.localNetworkOverlaps = []
+            snapshot.resolvedExclusions = nil
             snapshot.unsupportedExclusionPorts = []
             snapshot.unsupportedIPv6ExclusionPorts = []
             snapshot.systemDNSRoute = nil
@@ -67,6 +68,11 @@ package extension TunnelController {
         if startup.secureInstallRegressed {
             snapshot.protection = .unknown
         }
+        // Another program's rule ahead of WGEX's anchor (308), or a packet filter that does not evaluate it: nothing is claimed in
+        // force while that stands.
+        if PolicyDoubt.allCases.contains(where: { $0.message == protectionFailureReason }), snapshot.protection != .unprotected {
+            snapshot.protection = .unknown
+        }
         if snapshot.onDemand != nil {
             snapshot.onDemand?.activated = intended?.startedOnDemand == true
         }
@@ -82,12 +88,33 @@ package extension TunnelController {
         }
     }
 
+    /// What stands against a claim over rules that were just loaded. Another program's earlier rule never fails an apply. A
+    /// packet filter that does not evaluate WGEX's rules at all fails only an apply that lets something through under a claim (a
+    /// start, a sign-in window): a text that only tightens is loaded and held, so a stop goes on and ends.
+    func policyDoubt(_ policy: PacketFilterPolicy) async -> PolicyDoubt? {
+        guard policy != .disconnected else { return nil }
+        if await ports.policy.earlierPassRule() { return .earlierPass }
+        if !PolicyEnforcer.claims(policy), await ports.policy.evaluationLost() { return .notEvaluated }
+        return nil
+    }
+
+    /// A doubt changes what is claimed, never what was just loaded or released.
+    private func verifyUnlessDoubted(_ policy: PacketFilterPolicy) async throws -> PolicyDoubt? {
+        if let doubt = await policyDoubt(policy) { return doubt }
+        if policy != .disconnected, await ports.policy.verification() != Self.expectedVerification(policy) {
+            try await ports.policy.verifyEvaluation()
+        }
+        guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
+        return nil
+    }
+
     func applyPolicy(_ policy: PacketFilterPolicy, generation: Generation, recovery: Bool = false) async throws {
         guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
         if !recovery {
             try check(generation)
         }
         let document = journal.snapshot()
+        var doubt: PolicyDoubt?
         do {
             try await ports.policy.setModifiers(PolicyModifiers(
                 allowLAN: policyAllowsLAN, captiveWindow: Self.isCaptive(policy) ? document.captiveWindow : nil,
@@ -99,10 +126,7 @@ package extension TunnelController {
             try journal.mutate(generation: recovery ? nil : generation) { $0.pfPolicy = policy }
             try await ports.policy.apply(policy)
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
-            if policy != .disconnected, await ports.policy.verification() != Self.expectedVerification(policy) {
-                try await ports.policy.verifyEvaluation()
-            }
-            guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
+            doubt = try await verifyUnlessDoubted(policy)
             if case let .connected(tunnel, _) = policy {
                 // A custom pf.conf without the nat-anchor keeps listed ports bound-only; the existing note names them.
                 snapshot.unsupportedExclusionPorts = await ports.policy.portTranslationUnavailable()
@@ -116,18 +140,37 @@ package extension TunnelController {
             }
         } catch {
             guard !abandonedGenerations.contains(generation) else { throw DaemonFailure.journalStaleGeneration }
-            recordApplyFailure(error, policy: policy)
+            await recordApplyFailure(error, policy: policy)
             throw Self.policyFailure(error)
         }
-        clearPolicyFailure()
+        if let doubt {
+            recordDoubt(doubt)
+        } else {
+            clearPolicyFailure(doubts: true)
+        }
         if !recovery {
             try check(generation)
         }
-        recordPolicyVerification()
+        if doubt == nil {
+            recordPolicyVerification()
+        }
     }
 
-    private func recordApplyFailure(_ error: any Error, policy: PacketFilterPolicy) {
-        setPolicyFailure(error)
+    /// A doubt stands: protection is unknown and says why, and nothing else clears it but a clean run of the check.
+    func recordDoubt(_ doubt: PolicyDoubt) {
+        setPolicyFailure(DaemonFailure(code: doubt == .earlierPass ? .pfEarlierPass : .pfVerification), doubt: doubt)
+        snapshot.protection = .unknown
+        publish()
+    }
+
+    /// The protection the policy port measured, as the status words it.
+    func publishMeasuredProtection() async {
+        snapshot.protection = await measuredProtection()
+        publish()
+    }
+
+    private func recordApplyFailure(_ error: any Error, policy: PacketFilterPolicy) async {
+        await setPolicyFailure(error, doubt: ports.policy.evaluationLost() ? .notEvaluated : nil)
         snapshot.recoveryFailureReason = .blockingPolicyFailed
         snapshot.protection = .unknown
         if policy == .disconnected {
@@ -194,8 +237,16 @@ package extension TunnelController {
             try await ports.policy.verifyEvaluation()
             guard await ports.policy.verification() == Self.expectedVerification(policy) else { throw DaemonFailure.pfVerification }
             recordPolicyVerification()
+            if PolicyDoubt.allCases.contains(where: { $0.message == protectionFailureReason }) {
+                // The check ran and found nothing: what stood against the claim is gone.
+                clearPolicyFailure(doubts: true)
+                await publishMeasuredProtection()
+            }
+        } catch let failure as DaemonFailure where failure.kind == .pfEarlierPass {
+            // The rules are in force; a repair cannot remove another program's rule.
+            recordDoubt(.earlierPass)
         } catch {
-            setPolicyFailure(error)
+            await setPolicyFailure(error, doubt: ports.policy.evaluationLost() ? .notEvaluated : nil)
             snapshot.recoveryFailureReason = .blockingPolicyFailed
             snapshot.protection = .unknown; publish()
             try check(epoch)
@@ -205,8 +256,7 @@ package extension TunnelController {
             try await applyGated(journal.snapshot().pfPolicy, generation: generation)
             clearPolicyFailure()
             snapshot.recoveryFailureReason = previousReason == .blockingPolicyFailed ? nil : previousReason
-            snapshot.protection = await measuredProtection()
-            publish()
+            await publishMeasuredProtection()
         }
     }
 
@@ -221,17 +271,28 @@ package extension TunnelController {
         "WGEX cannot enforce protection. Restart your Mac and open WGEX."
     }
 
-    func setPolicyFailure(_ error: any Error) {
+    /// Records why a policy is not verified. A doubt is kept until a clean check clears it: another failure does not replace it,
+    /// and another program's rule outranks a packet filter that does not evaluate WGEX's.
+    func setPolicyFailure(_ error: any Error, doubt: PolicyDoubt? = nil) {
         if snapshot.protectionNote != .ipv6Unavailable {
             snapshot.protectionNote = (error as? DaemonFailure)?.kind == .pfCanaryFailed ? .canaryFailed : .verificationFailed
         }
-        if protectionFailureReason == nil || protectionFailureReason == Self.policyFailureMessage {
-            protectionFailureReason = Self.policyFailureMessage
+        let doubt = (error as? DaemonFailure)?.kind == .pfEarlierPass ? .earlierPass : doubt
+        // Weakest first; a reason that is none of these (the network monitor's) is not a policy failure and stays.
+        let ranked = [Self.policyFailureMessage, PolicyDoubt.notEvaluated.message, PolicyDoubt.earlierPass.message]
+        let next = doubt?.message ?? Self.policyFailureMessage
+        guard let current = protectionFailureReason else { protectionFailureReason = next; return }
+        if let old = ranked.firstIndex(of: current), let new = ranked.firstIndex(of: next), new > old {
+            protectionFailureReason = next
         }
     }
 
-    func clearPolicyFailure() {
-        if protectionFailureReason == Self.policyFailureMessage {
+    /// Clears a recorded policy failure. A doubt goes only with `doubts`: by a run of the check that found nothing, or by a stop
+    /// or a fresh start.
+    func clearPolicyFailure(doubts: Bool = false) {
+        if protectionFailureReason == Self.policyFailureMessage
+            || (doubts && PolicyDoubt.allCases.contains { $0.message == protectionFailureReason })
+        {
             protectionFailureReason = nil
             if snapshot.protectionNote == .canaryFailed || snapshot.protectionNote == .verificationFailed {
                 snapshot.protectionNote = nil
@@ -251,6 +312,12 @@ package extension TunnelController {
 
     /// Whether a blocking policy really blocks (owner decision 20 Dec 2026): Lockdown always does; otherwise only the
     /// configured profile's kill switch (or lockdown option) does. No configured profile fails closed, as the renderer does.
+    /// Lockdown is in force: the global setting (which an always-on tunnel arms once it is up) or the configured tunnel's
+    /// own always-on lockdown, which holds from the start, before it has armed anything.
+    var lockdownInForce: Bool {
+        settings.lockdown || policyProfile?.protection.alwaysOnLockdown == true
+    }
+
     var policyBlocksTraffic: Bool {
         settings.lockdown || (policyProfile?.protection.killSwitchInForce ?? true)
     }
@@ -307,7 +374,9 @@ package extension TunnelController {
     /// the failure text would go on blocking the lookups of every program with no process left to remove it, so only the
     /// canary and loopback stay; the next start loads the blocks again. Names can be looked up outside the tunnel meanwhile.
     var terminationPolicy: PacketFilterPolicy {
-        guard intended != nil || settings.lockdown else { return .disconnected }
+        // Lockdown with no tunnel intended leaves the Lockdown rules, never the failure rules of a former tunnel (whose profile
+        // may have allowed IPv6 outside).
+        guard intended != nil else { return settings.lockdown ? .lockdown : .disconnected }
         return policyBlocksTraffic ? .error : .disconnecting
     }
 
@@ -522,5 +591,24 @@ package extension TunnelController {
             settings = armed
         }
         lockdownAwaitsHandshake = nil
+    }
+}
+
+/// Why nothing may be claimed although WGEX's rules are loaded.
+package enum PolicyDoubt: CaseIterable, Sendable {
+    /// Another rule passes traffic ahead of WGEX's anchor (308).
+    case earlierPass
+    /// The main rule set no longer calls the anchors WGEX's rules hang from, or packet filtering is off.
+    case notEvaluated
+
+    package var message: String {
+        switch self {
+        case .earlierPass:
+            "Another program has loaded a packet filter rule that lets traffic through before WGEX's rules. "
+                + "WGEX cannot enforce protection until that rule is removed."
+        case .notEvaluated:
+            "This Mac's packet filter is off or no longer includes Apple's rules, so WGEX cannot enforce protection. "
+                + "Restart your Mac. If you changed /etc/pf.conf, restore it first."
+        }
     }
 }

@@ -194,9 +194,20 @@ private struct PacketFilterEnforcerTests {
         } else {
             await recording.setMismatch()
         }
-        await #expect(throws: (any Error).self) { try await enforcer.apply(.lockdown) }
+        if stock {
+            // Rules that only block are loaded and held; what cannot be done is claim them.
+            try await enforcer.apply(.lockdown)
+            #expect(await enforcer.evaluationLost())
+        } else {
+            await #expect(throws: (any Error).self) { try await enforcer.apply(.lockdown) }
+        }
         #expect(await enforcer.verificationStatus == .unknown)
-        #expect(await enforcer.current() == (stock ? .error : .disconnected))
+        #expect(await enforcer.current() == (stock ? .lockdown : .disconnected))
+        if stock {
+            await #expect(throws: (any Error).self, "a tunnel pass is refused") {
+                try await enforcer.apply(.connecting(resolvers: [], endpoints: []))
+            }
+        }
         if stock {
             #expect(await enforcer.siblingAnchors.contains("com.apple/200.AirDrop"))
         }
@@ -233,9 +244,13 @@ private struct PacketFilterEnforcerTests {
     func `captive and teardown do not kill states`() async throws {
         let journal = PFMemoryJournal(), recording = PFScriptedSystem(journal: PFMemoryJournal())
         let enforcer = try make(journal: journal, system: recording)
+        // The first blocking load flushes once: it cannot know what an earlier rule set allowed.
+        try await enforcer.apply(.error)
+        let flushed = await recording.calls.filter { $0.contains("states") }.count
+        #expect(flushed == 1)
         try await enforcer.apply(.captiveWindow(expires: Date().addingTimeInterval(60)))
         try await enforcer.apply(.disconnecting)
-        #expect(await !recording.calls.contains { $0.contains("states") })
+        #expect(await recording.calls.filter { $0.contains("states") }.count == flushed)
         await #expect(throws: (any Error).self) { try await enforcer.apply(.captiveWindow(expires: .distantPast)) }
     }
 }
@@ -321,6 +336,7 @@ private struct OutsideTrafficTests {
             allowLAN: false, captiveWindow: window, consoleUID: 501,
             underlay: online ? UnderlaySnapshot(
                 v4: 4, v6: 6, resolvers: ["192.168.20.1"], interfaceNames: ["en0"], interfaceV4Name: "en0", interfaceV6Name: "en0",
+                interfaceAddresses: ["192.168.20.10", "2001:db8:20::10"],
             ) : UnderlaySnapshot(v4: nil, v6: nil, resolvers: [], interfaceNames: []),
             lockdown: lockdown,
         ))
@@ -345,14 +361,14 @@ private struct OutsideTrafficTests {
         try await enforcer.apply(.lockdown)
         #expect(await !system.loaded.contains(Self.outsideIPv6))
         let calls = await system.calls
-        #expect(calls.filter { $0 == Self.kill }.count == before + 1)
+        #expect(calls.filter { $0 == Self.kill }.count > before)
         #expect(try #require(calls.lastIndex(of: Self.kill)) > #require(calls.lastIndex(of: Self.load)))
     }
 
     /// Saving an edit goes from connected to error to connecting on the same interface.
-    @Test(arguments: [(IPv6Policy.blockOutside, false, 1), (.allowOutside, true, 1), (.allowOutside, false, 0)])
+    @Test(arguments: [(IPv6Policy.blockOutside, false, true), (.allowOutside, true, true), (.allowOutside, false, false)])
     func `a saved edit ends outside IPv6 connections only when it withdraws or narrows the pass`(
-        _ edit: (policy: IPv6Policy, routesMore: Bool, kills: Int),
+        _ edit: (policy: IPv6Policy, routesMore: Bool, ends: Bool),
     ) async throws {
         let system = PFScriptedSystem(journal: PFMemoryJournal()), enforcer = try make(system)
         var (profile, before) = try await connectAllowingIPv6(enforcer, system)
@@ -363,8 +379,9 @@ private struct OutsideTrafficTests {
         try await configure(enforcer, profile)
         try await enforcer.apply(.connecting(resolvers: [], endpoints: []))
         #expect(await system.loaded.contains(Self.outsideIPv6) == (edit.policy == .allowOutside))
-        before += edit.kills
-        #expect(await system.calls.filter { $0 == Self.kill }.count == before)
+        let ended = await system.calls.filter { $0 == Self.kill }.count
+        #expect((ended > before) == edit.ends)
+        before = ended
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
         #expect(await system.calls.filter { $0 == Self.kill }.count == before)
     }
@@ -392,13 +409,16 @@ private struct OutsideTrafficTests {
         for name in ["en0", "en1"] {
             try await enforcer.setModifiers(PolicyModifiers(
                 allowLAN: false, captiveWindow: window, consoleUID: 501,
-                underlay: UnderlaySnapshot(v4: 4, v6: nil, resolvers: [], interfaceNames: [name], interfaceV4Name: name),
+                underlay: UnderlaySnapshot(
+                    v4: 4, v6: nil, resolvers: [], interfaceNames: [name], interfaceV4Name: name,
+                    interfaceAddresses: [name == "en0" ? "192.168.20.10" : "192.168.30.10"],
+                ),
             ))
             try await enforcer.apply(.captiveWindow(expires: window.expiresAtWall))
         }
-        #expect(await !system.calls.contains { $0.contains("states") })
+        let opened = await system.calls.count
         try await enforcer.apply(.error)
-        let kills = await system.calls.filter { $0.contains("states") }
+        let kills = await Set(system.calls.dropFirst(opened).filter { $0.contains("states") })
         #expect(kills == [["-i", "en1", "-F", "states"], Self.kill])
     }
 
@@ -476,6 +496,7 @@ private extension OutsideTrafficTests {
             (.disconnected, false),
         ]
         for phase in phases {
+            if lockdown, case .captiveWindow = phase.policy { continue } // Lockdown has no sign-in window.
             try await enforcer.apply(phase.policy)
             #expect(await system.loaded.hasSuffix(Self.blockAll) == phase.blocks, "\(phase.policy)")
             #expect(await enforcer.blocksTraffic() == phase.blocks, "\(phase.policy)")
