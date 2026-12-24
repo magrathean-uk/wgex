@@ -82,7 +82,8 @@ internal struct TVModelTests {
         #expect(model.text.isEmpty)
         #expect(review.canImport)
         #expect(review.profile.protection.ipv6Policy == .blockOutside)
-        #expect(model.blocksOutsideIPv6)
+        #expect(model.review?.profile.effectiveIPv6Policy == .blockOutside)
+        #expect(model.review?.diagnostics.filter { $0.code == .ipv6BlockedIPv4Only }.count == 1, "The review says it in one line")
         var accepted = false
         #expect(review.confirm { _, _ in accepted = true })
         #expect(accepted)
@@ -96,7 +97,7 @@ internal struct TVModelTests {
         let review = try #require(model.review)
         #expect(review.canImport && !review.profile.isIPv4OnlyFullTunnel)
         #expect(review.profile.protection.ipv6Policy == .tunnel)
-        #expect(!model.blocksOutsideIPv6)
+        #expect(model.review?.profile.effectiveIPv6Policy != .blockOutside)
     }
 
     @Test internal func `invalid paste still routes to review`() throws {

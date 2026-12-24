@@ -114,11 +114,6 @@ public final class TVPasteImportModel: CustomStringConvertible, CustomReflectabl
         Mirror(self, children: EmptyCollection<Mirror.Child>())
     }
 
-    /// Whether the tunnel under review drops IPv6 outside it, with the choice made in the review; the screen says so.
-    public var blocksOutsideIPv6: Bool {
-        review?.profile.effectiveIPv6Policy == .blockOutside
-    }
-
     public func prepare(existing: [TunnelProfile] = []) {
         prepare(bytes: Array(text.utf8), existing: existing)
     }
@@ -134,7 +129,7 @@ public final class TVPasteImportModel: CustomStringConvertible, CustomReflectabl
             parsed.profile.onDemand = .always(exceptSSIDs: [])
             let reviewed = try ParsedConfiguration(
                 profile: parsed.profile,
-                diagnostics: parsed.diagnostics.filter { $0.code != .ipv6PolicyRequired },
+                diagnostics: parsed.diagnostics,
                 secrets: Self.copySecrets(parsed.secrets),
                 original: parsed.original,
             )

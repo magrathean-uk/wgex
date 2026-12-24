@@ -87,7 +87,6 @@ public nonisolated extension PlatformStrings {
     /// About: the revision of the bundled engine, named after the upstream project.
     static let wireGuardBackend = "Tunnel engine (wireguard-go)"
     /// Review Tunnel note for a configuration without an IPv6 address.
-    static let ipv6BlockedOutsideTunnel = "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
     /// Tunnel page navigation bar button that opens the editor.
     static let edit = "Edit"
     /// Tunnel page: a saved change is being applied to the running tunnel.
@@ -117,7 +116,7 @@ public nonisolated extension PlatformStrings {
         pasteConfiguration, reviewConfiguration, addAConfigurationMadeForThisDevice,
         closingDoesNotDeactivateTheTunnel, killSwitchNote, dnsPolicy, limitRouteExclusions,
         vpnExtensionUnavailable, splitDomainsNeeded,
-        logFooterIOS, wireGuardBackend, applyingChanges, edit, ipv6BlockedOutsideTunnel, editorNewKey, editorKeyPlaceholder,
+        logFooterIOS, wireGuardBackend, applyingChanges, edit, editorNewKey, editorKeyPlaceholder,
         killSwitchOnAfterRestart, killSwitchOffAfterRestart, killSwitchPaused, killSwitchTurningOn, killSwitchNextConnect,
         localNetworkAllowedAfterRestart, localNetworkNotAllowedAfterRestart, killSwitchTunnelOff,
         editorGenerate, editorKeepalive, editorSeconds, editorMoveUp, editorMoveDown,

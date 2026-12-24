@@ -172,14 +172,6 @@
                 .id(ObjectIdentifier(review))
                 .formStyle(.iosCards)
                 .navigationBarTitleDisplayMode(.inline)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if review.profile.effectiveIPv6Policy == .blockOutside {
-                        Text(PlatformStrings.ipv6BlockedOutsideTunnel)
-                            .font(IOSDesign.footer).foregroundStyle(IOSDesign.textSecondary)
-                            .padding(IOSDesign.Space.page).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(IOSDesign.pageBackground)
-                    }
-                }
                 .disabled(model.isBusy)
                 .toolbar { cancelItem }
         }

@@ -355,7 +355,7 @@ With Lockdown on, printers, NAS and other local devices are unreachable. The mig
 
 If a tunnel routes all IPv4 traffic but not IPv6, IPv6 traffic could leave outside it. WGEX blocks IPv6 outside the tunnel while that tunnel is connected. This holds with the kill switch on or off.
 
-On import, WGEX does not ask. It blocks IPv6 outside the tunnel and says so in one line ("IPv6 is blocked while this tunnel is on, because it carries IPv4 only"). The command line does the same. The choice is **Block IPv6 outside the tunnel** by default. In the review and in the editor you can also choose **Tunnel IPv6** or **Allow IPv6 outside the tunnel** in the editor, under **IPv6 policy**. On iPhone and iPad the review says "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
+On import, WGEX does not ask. It blocks IPv6 outside the tunnel and says so in one line ("IPv6 is blocked while this tunnel is on, because it carries IPv4 only"). The command line does the same. The choice is **Block IPv6 outside the tunnel** by default. In the review and in the editor you can also choose **Tunnel IPv6** or **Allow IPv6 outside the tunnel** in the editor, under **IPv6 policy**. The review on iPhone, iPad and Apple TV says the same, once.
 
 If you later change such a tunnel to carry only some addresses, the block stays until you choose another **IPv6 policy** in the editor, which says so.
 

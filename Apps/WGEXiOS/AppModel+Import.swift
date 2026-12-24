@@ -410,11 +410,11 @@ internal extension AppModel {
             // A tunnel that cannot run yet has no on-demand rules; its editor offers them once it is finished.
             profile.onDemand = profile.isComplete ? onDemand : .off
             profile.protection = newTunnelProtection
-            // The parser blocks IPv6 only for a full IPv4-only tunnel; a split tunnel leaves it alone.
+            // The app's defaults must not undo what the parser settled: a full IPv4-only tunnel blocks IPv6.
             profile.protection.ipv6Policy = parsed.profile.protection.ipv6Policy
             let reviewed = try ParsedConfiguration(
                 profile: profile,
-                diagnostics: parsed.diagnostics.filter { $0.code != .ipv6PolicyRequired },
+                diagnostics: parsed.diagnostics,
                 secrets: ProfileComposition.copySecrets(parsed.secrets),
                 original: parsed.original,
             )

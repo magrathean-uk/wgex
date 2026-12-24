@@ -161,7 +161,7 @@ Look for: the review opens with the scanned tunnel; an unreadable code says "Tha
 1. Copy the scratch `.conf` text on the Mac (Universal Clipboard) or in Notes.
 2. Tap "Add Tunnel…" > "Paste Configuration…", paste, tap Done on the keyboard bar, then "Review Configuration".
 
-Look for: the review opens; a configuration without an IPv6 address shows "IPv6 traffic outside this IPv4 tunnel will be blocked by policy."
+Look for: the review opens; a configuration without an IPv6 address shows one warning line, "IPv6 is blocked while this tunnel is on, because it carries IPv4 only. You can choose another IPv6 policy."
 
 #### B6. Create a tunnel from scratch
 
