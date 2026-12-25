@@ -44,7 +44,7 @@ def allowances(denylist):
     for line in denylist.read_text(encoding="utf-8").splitlines():
         parts = line.strip().split(" ", 2)
         if len(parts) == 3 and parts[0] == "#allow":
-            allowed.add((parts[1], parts[2].lower()))
+            allowed.add((parts[1], parts[2].casefold()))
     return allowed
 
 
@@ -58,11 +58,11 @@ def report_terms(patterns, matches, root):
         relative = shown(path, root)
         located = False
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            lower = line.lower()
+            folded = line.casefold()  # as wide as grep -i, so that an allowed hit cannot cover one missed here
             for index, term in enumerate(terms, 1):
-                if term.lower() in lower:
+                if term.casefold() in folded:
                     located = True
-                    if (relative, term.lower()) not in allowed:
+                    if (relative, term.casefold()) not in allowed:
                         sys.stderr.write(f"denylisted term #{index}: {relative} line {number}\n")
                         status = 1
         if not located:  # grep matched the file and this cannot say where: fail closed
