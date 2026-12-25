@@ -28,6 +28,17 @@ printf 'Clean text.\nIt ran on fixturehostname.\n' >"$out/repo/Sources/private.m
 if "$out/repo/Tools/lint/check-public-prose.sh" "$out/repo/Sources/private.md" >"$out/private.log" 2>&1; then exit 1; fi
 grep -q '^private term #1: Sources/private.md line 2$' "$out/private.log"
 if grep -qiE 'fixturehostname|no private terms' "$out/private.log"; then exit 1; fi
+# An `#allow <path> <term>` line passes that term in that file only: not another term there, nor the term anywhere else.
+printf '\nFixtureAllowedTerm\nFixtureOtherTerm\n#allow Sources/allowed.md FixtureAllowedTerm\n' >>"$out/repo/Tools/lint/public-prose-denylist.txt"
+printf 'It names fixtureallowedterm.\n' >"$out/repo/Sources/allowed.md"
+cp "$out/repo/Sources/allowed.md" "$out/repo/Sources/not-allowed.md"
+"$out/repo/Tools/lint/check-public-prose.sh" "$out/repo/Sources/allowed.md" >/dev/null 2>&1
+if "$out/repo/Tools/lint/check-public-prose.sh" "$out/repo/Sources/not-allowed.md" >"$out/elsewhere.log" 2>&1; then exit 1; fi
+grep -q 'denylisted term #.*: Sources/not-allowed.md line 1$' "$out/elsewhere.log"
+printf 'It names FixtureOtherTerm.\n' >>"$out/repo/Sources/allowed.md"
+if "$out/repo/Tools/lint/check-public-prose.sh" "$out/repo/Sources/allowed.md" >"$out/other-term.log" 2>&1; then exit 1; fi
+grep -q 'denylisted term #.*: Sources/allowed.md line 2$' "$out/other-term.log"
+if grep -q 'line 1$' "$out/other-term.log"; then exit 1; fi
 if "$out/repo/Tools/lint/check-no-secrets-in-strings.sh" "$out/repo/Sources/secret.swift" >/dev/null 2>&1; then exit 1; fi
 if typos --config "$out/repo/typos.toml" --force-exclude "$out/repo/Sources/typo.md" >/dev/null 2>&1; then exit 1; fi
 cat >"$out/bin/git" <<STUB

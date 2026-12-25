@@ -2,3 +2,5 @@ China
 1Password
 op://
 Azure
+# One term in one file, as `#allow <path> <term>`. Every other term and check still applies to that file.
+#allow docs/store/ios-availability.md China
