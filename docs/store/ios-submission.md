@@ -2,7 +2,7 @@
 
 Status at 23 December 2026. Nothing has been sent to Apple. This file is the checklist for the owner once the Apple organisation account exists. Rules are quoted from Apple's pages linked in each row; where Apple's wording changes, the page wins.
 
-Related: [listing text](ios-listing.md), [export compliance](export-compliance.md), [privacy policy](../privacy.md). `just store check` covers the mechanical parts (listing limits, banned marks, privacy manifests in the built bundles, the export-compliance key). `just lint` runs its source part, and `just build ios-store` checks the archive itself.
+Related: [listing text](ios-listing.md), [export compliance](export-compliance.md), [storefront proposal](ios-availability.md), [privacy policy](../privacy.md). `just store check` covers the mechanical parts (listing limits, banned marks, privacy manifests in the built bundles, the export-compliance key). `just lint` runs its source part, and `just build ios-store` checks the archive itself.
 
 ## What the app and the listing must satisfy
 
@@ -14,7 +14,7 @@ Sources: App Review Guidelines, [5.4 VPN Apps](https://developer.apple.com/app-s
 | 2 | VPN apps "may only be offered by developers enrolled as an organization" | 5.4 | Pending (owner) | Needs the organisation account. Individual accounts are refused. |
 | 3 | A clear declaration of what user data is collected and how it is used, on an app screen before any user action to purchase or otherwise use the service | 5.4 | Yes | The first onboarding screen reads: "Your configuration stays on your device. Only your chosen VPN server receives tunnel traffic. WGEX collects no data about you." (`IOSOnboardingScreen.swift`). It appears before any import or connection. |
 | 4 | No selling, using or disclosing data to third parties, and a commitment to that in the privacy policy | 5.4 | Yes | The app collects nothing and has no third-party SDK (iOS links no remote package); [`docs/privacy.md`](../privacy.md) says so. |
-| 5 | VPN apps must not violate local laws; where a territory requires a VPN licence and the app is offered there, give the licence information in App Review Notes | 5.4 | Pending (owner) | The notes state that the app is not offered in a territory that needs a licence. The owner must choose the availability list to make that true, and change the notes if it is not. |
+| 5 | VPN apps must not violate local laws; where a territory requires a VPN licence and the app is offered there, give the licence information in App Review Notes | 5.4 | Pending (owner) | The notes state that the app is not offered in a territory that needs a licence. The owner must choose the availability list to make that true, and change the notes if it is not. A licence is not the only case: see [the storefront proposal](ios-availability.md). |
 | 6 | A privacy policy link in the App Store Connect metadata and "within the app in an easily accessible manner" | 5.1.1(i) | Yes | The metadata URL is ready ([listing](ios-listing.md)). In the app, the About page has a Privacy Policy link that opens the same page (`Packages/WGEXUI/Sources/WGEXUI/Screens/iOS/IOSAppPages.swift`). |
 | 7 | The policy says what is collected, how, all uses, retention and deletion, and how to revoke consent | 5.1.1(i) | Yes | [`docs/privacy.md`](../privacy.md): nothing collected; what is stored locally and how to remove it. |
 | 8 | Honest App Privacy answers | App Privacy rules | Yes | "No, we do not collect data from this app" (Data Not Collected); reasoning in the [listing](ios-listing.md). |
@@ -62,6 +62,6 @@ Marked **Owner** where a person with the account must act.
 9. **Owner:** answer the age rating questions and the App Privacy questions as in the listing; add the privacy policy URL.
 10. **Owner:** complete App Encryption Documentation (step 5).
 11. **Owner:** validate and upload the archive from step 7 with Xcode's Organizer (or export it and use Transporter); wait for processing. No script in this repository exports or uploads.
-12. **Owner:** run `just screenshots ios` and add the screenshots you choose, choose the build, set the availability list so that no territory needing a VPN licence is included (item 5).
+12. **Owner:** run `just screenshots ios` and add the screenshots you choose, choose the build, choose the availability list by country from [the storefront proposal](ios-availability.md), so that it holds no territory needing a VPN licence and none whose law the app would break (item 5).
 13. **Owner:** replace the placeholder in the App Review notes with the demo configuration; keep the server online during review, forwarding internet traffic and answering DNS (item 13). Add App Review contact name, email and phone.
 14. **Owner:** submit for review. Answer reviewer messages in App Store Connect.
