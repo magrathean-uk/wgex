@@ -62,6 +62,6 @@ Marked **Owner** where a person with the account must act.
 9. **Owner:** answer the age rating questions and the App Privacy questions as in the listing; add the privacy policy URL.
 10. **Owner:** complete App Encryption Documentation (step 5).
 11. **Owner:** validate and upload the archive from step 7 with Xcode's Organizer (or export it and use Transporter); wait for processing. No script in this repository exports or uploads.
-12. **Owner:** run `just screenshots ios` and add the screenshots you choose, choose the build, choose the availability list by country from [the storefront proposal](ios-availability.md), so that it holds no territory needing a VPN licence and none whose law the app would break (item 5).
+12. **Owner:** run `just screenshots ios` and add the screenshots you choose, choose the build, choose the availability list by country from [the storefront proposal](ios-availability.md), so that it holds no territory needing a VPN licence and none whose law the app would break (item 5). The proposal is not a launch list: it says what to do before offering a storefront that it does not cover.
 13. **Owner:** replace the placeholder in the App Review notes with the demo configuration; keep the server online during review, forwarding internet traffic and answering DNS (item 13). Add App Review contact name, email and phone.
 14. **Owner:** submit for review. Answer reviewer messages in App Store Connect.

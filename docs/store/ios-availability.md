@@ -28,9 +28,11 @@ Related: [submission checklist](ios-submission.md), [export compliance](export-c
 
 One more storefront was assessed, and the proposal for it is to exclude it. Its row is not in this table, because the repository's public-text check refuses the name. Leave that storefront out, and do not choose "all countries", until the owner has decided how to record it.
 
-## Not assessed
+## Storefronts outside the table
 
-Every other storefront. In particular, India, Singapore, Sri Lanka, Pakistan and Thailand were reported to regulate providers rather than a client for one's own server; that was not checked against their law. Belarus and Turkmenistan were not looked at, and both should be before "all countries" is chosen.
+Not assessed. The table covers countries where a restriction was suspected, so it is not a launch list: "Keep" for one country says nothing about any other. Before offering another storefront, check its law for rules on using, distributing or licensing VPN and encryption software, ask a lawyer where that leaves doubt, and add its row here. An owner who offers one without that check takes the risk that Guidelines 5 and 5.4 put on the developer.
+
+India, Singapore, Sri Lanka, Pakistan and Thailand were reported to regulate providers rather than a client for one's own server; that was not checked against their law. Belarus and Turkmenistan were not looked at, and both should be before they are offered.
 
 ## When to read this again
 
