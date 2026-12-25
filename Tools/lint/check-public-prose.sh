@@ -58,8 +58,8 @@ if ((${#files[@]})); then
     echo 'check-public-prose: grep failed' >&2
     exit "$status"
   fi
-  if [[ -s "$work/matches" ]]; then
-    python3 -I "$LINT_ROOT/Tools/lint/prose-report.py" "$work/patterns" "$work/matches" "$LINT_ROOT"
+  if [[ -s "$work/matches" ]] &&
+    ! python3 -I "$LINT_ROOT/Tools/lint/prose-report.py" "$work/patterns" "$work/matches" "$LINT_ROOT"; then
     echo 'check-public-prose: FAIL' >&2
     exit 1
   fi

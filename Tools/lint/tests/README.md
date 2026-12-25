@@ -29,7 +29,8 @@ accepts the listed keys under `Tests/Fixtures/` and refuses an unlisted one, in 
 
 `prose/denylisted.md` holds a listed term, `home-folder.md` a home folder path and
 `private-host.md` private host names; each must be refused. `clean-shapes.md` holds
-text that only looks close and must pass. The git-ignored list of private names is
+text that only looks close and must pass. The git-ignored list of private names and
+the `#allow <path> <term>` lines of the denylist, which pass one term in one file, are
 tested in `scope/run.sh`.
 
 ## Typos selection fixtures

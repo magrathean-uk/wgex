@@ -38,16 +38,37 @@ def read_terms(path):
     return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
 
 
+def allowances(denylist):
+    """The (path, term) pairs of the denylist's `#allow <path> <term>` lines."""
+    allowed = set()
+    for line in denylist.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split(" ", 2)
+        if len(parts) == 3 and parts[0] == "#allow":
+            allowed.add((parts[1], parts[2].casefold()))
+    return allowed
+
+
 def report_terms(patterns, matches, root):
+    """Name every hit that no allowance covers. 0 only when each matched file had hits and all of them are allowed."""
     terms = patterns.read_text().splitlines()
+    allowed = allowances(root / "Tools/lint/public-prose-denylist.txt")
+    status = 0
     for name in matches.read_text().splitlines():
         path = Path(name)
+        relative = shown(path, root)
+        located = False
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
-            lower = line.lower()
+            folded = line.casefold()  # as wide as grep -i, so that an allowed hit cannot cover one missed here
             for index, term in enumerate(terms, 1):
-                if term.lower() in lower:
-                    sys.stderr.write(f"denylisted term #{index}: {shown(path, root)} line {number}\n")
-    return 0
+                if term.casefold() in folded:
+                    located = True
+                    if (relative, term.casefold()) not in allowed:
+                        sys.stderr.write(f"denylisted term #{index}: {relative} line {number}\n")
+                        status = 1
+        if not located:  # grep matched the file and this cannot say where: fail closed
+            sys.stderr.write(f"denylisted term: {relative} line not found\n")
+            status = 1
+    return status
 
 
 def shapes_in(line, suffix):
