@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Adapted from wombat-vpn Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift at a27bce1b6f25, MIT
+// Adapted from wombat-vpn Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift at 91af7c975719, MIT
 import Foundation
 
 public enum UAPIStatsError: Error, Sendable, Hashable {

@@ -47,10 +47,10 @@ for configuration in Debug Release Lab; do
     xcodebuild build-for-testing -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} -project WGEX.xcodeproj -scheme "${scheme%%|*}" -configuration "$configuration" \
       -destination "generic/platform=${scheme#*|}" -derivedDataPath "$derived" \
       -showBuildSettings >>"$settings" 2>"$work/settings.err" || {
-      echo "gen: FAIL xcodebuild cannot read the build settings of ${scheme%%|*} ($configuration); the end of its error output:" >&2
-      tail -n 20 "$work/settings.err" >&2
-      exit 1
-    }
+        echo "gen: FAIL xcodebuild cannot read the build settings of ${scheme%%|*} ($configuration); the end of its error output:" >&2
+        tail -n 20 "$work/settings.err" >&2
+        exit 1
+      }
   done
   # target|bundle id|product name; product name "-" means not checked.
   expectations=(

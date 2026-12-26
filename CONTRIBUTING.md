@@ -66,7 +66,7 @@ report, no tag that is not in public Git and no `WGEX_*` variable (the test wrap
 - **Host**: macOS 26 or 27, Apple silicon.
 - **Shell**: bash 3.2 or newer. The stock `/bin/bash` (3.2) is supported and is what the scripts are tested under;
   `Toolchain.lock` `[shell]` holds the floor. Scripts expand a possibly empty array as `${a[@]+"${a[@]}"}`.
-- **Tools**: the versions in `Toolchain.lock` or newer (Python 3.15, Swift 6.4.2, ShellCheck, ripgrep; Go and XcodeGen for
+- **Tools**: the versions in `Toolchain.lock` or newer (Python 3.15, Swift 6.4.4, ShellCheck, ripgrep; Go and XcodeGen for
   builds). The Command Line Tools are enough for the docs, package-dependency, tooling and lab-script checks. Full
   Xcode (the selected developer directory must not be `CommandLineTools`) is needed only to build the apps and run hosted tests.
 - **Scratch**: an existing, writable, physical (no symlink in the path; on macOS use `/private/tmp/...`, not `/tmp/...`)

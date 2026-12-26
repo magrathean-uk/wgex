@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift at a27bce1b6f25, MIT
-// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift at a27bce1b6f25, MIT
+// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift at 91af7c975719, MIT
+// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift at 91af7c975719, MIT
 import CryptoKit
 import Foundation
 import Synchronization

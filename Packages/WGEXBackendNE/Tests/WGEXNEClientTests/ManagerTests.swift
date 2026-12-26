@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
 
 // Adapted from firezone swift/apple FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift at
-// 229ac31b37b5fbde2961e7f87df8181abd7fd46f, Apache-2.0
+// 3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7, Apache-2.0
 // Copyright Firezone, Inc. Licensed under Apache-2.0; see Vendor/firezone/NOTICE and LICENSE.
 import Foundation
 import Testing

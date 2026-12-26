@@ -12,7 +12,7 @@ imports as the Clang module `CWGEXEngine`.
 
 | Path | Contents |
 |---|---|
-| `go/go.mod`, `go/go.sum` | Module, `go 1.27`, `toolchain go1.27.5`, wireguard-go pin |
+| `go/go.mod`, `go/go.sum` | Module, `go 1.27.4`, `toolchain go1.27.5`, wireguard-go pin |
 | `go/vendor/` | Every dependency, committed; builds never touch the network |
 | `go/bridge/` | `package main` (required by `-buildmode=c-archive`): one-line `//export wgex_*` wrappers |
 | `go/bridge/wgex.h`, `go/bridge/module.modulemap` | Hand-written header and module map (`CWGEXEngine`); the header cgo generates is discarded |

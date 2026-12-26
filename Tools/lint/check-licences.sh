@@ -73,7 +73,7 @@ check_go_modules() {
 import re, sys
 notices, modules, allowed = sys.argv[1], sys.argv[2], sys.argv[3].split()
 # Vendored but never linked into a shipped product; notices.py gives each a section of its own.
-undistributed = {"gvisor.dev/gvisor", "github.com/google/btree", "golang.org/x/time", "golang.zx2c4.com/wintun"}
+undistributed = {"gvisor.dev/gvisor", "github.com/google/btree", "golang.org/x/exp", "golang.org/x/time", "golang.zx2c4.com/wintun"}
 with open(notices, encoding="utf-8") as handle:
     table = handle.read().partition("\n## Go modules (distributed)\n")[2].partition("\n##")[0]
 with open(modules, encoding="utf-8") as handle:
@@ -128,8 +128,8 @@ fi
 
 if (($# == 0)); then
   # Whole-tree run: check the vendor ledger and the explicit wgextest-only
-  # module notices (gvisor, google/btree and x/time), including licence texts.
-  for module in gvisor.dev/gvisor github.com/google/btree golang.org/x/time; do
+  # module notices (gvisor, google/btree, x/exp and x/time), including licence texts.
+  for module in gvisor.dev/gvisor github.com/google/btree golang.org/x/exp golang.org/x/time; do
     licence="Engine/go/vendor/$module/LICENSE"
     if [[ -f "$LINT_ROOT/$licence" ]]; then
       check_file "$LINT_ROOT/$licence" "$licence"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift at a27bce1b6f25, MIT
+// Adapted from wombat-vpn Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift at 91af7c975719, MIT
 import Foundation
 import Testing
 import WGEXCore

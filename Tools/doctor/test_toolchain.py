@@ -146,7 +146,7 @@ else: print(name, version)
             with self.subTest(versions=versions):
                 result = self.run_command(command, versions)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
-        # Lexical order puts go1.27.10 below go1.27.5 and 27.10 below 27.2; both are newer.
+        # Lexical order puts go1.27.10 below go1.27.5 and 27.10 below 27.3; both are newer.
         for versions in (self.versions | {"go": "go1.27.10"}, self.versions | {"xcode": "27.10"}):
             with self.subTest(versions=versions):
                 result = self.run_command(command, versions)
@@ -308,7 +308,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         # A floor edit in Toolchain.lock is eligibility policy, not a rebuild trigger.
         path = self.tree / "Toolchain.lock"
         path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.27.9"')
-                        .replace('version = "27.2"', 'version = "27.3"'))
+                        .replace('version = "27.3"', 'version = "27.4"'))
         self.assertEqual(self.engine_build(base).returncode, 0)
         self.assertEqual(self.engine_builds(), 5, "a floor edit must not rebuild")
         for label, changed, built in (("go version", base | {"go": "go1.28.11"}, 10),
@@ -367,7 +367,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertIn("using existing", result.stdout)
         path = self.tree / "Toolchain.lock"
         path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.27.9"')
-                        .replace('version = "27.2"', 'version = "27.3"'))
+                        .replace('version = "27.3"', 'version = "27.4"'))
         self.assertEqual(self.support_build(base).returncode, 0)
         self.assertEqual(self.engine_builds(), 1, "a floor edit must not rebuild the test-support archive")
         built = 1
@@ -426,7 +426,7 @@ create_xcframework() {{ local out="$1"; shift; mkdir -p "$out"; {sys.executable}
         self.assertEqual(original.returncode, 0, original.stderr)
         path = self.tree / "Toolchain.lock"
         path.write_text(path.read_text().replace('version = "go1.27.5"', 'version = "go1.28.0"')
-                       .replace('version = "27.2"', 'version = "28.0"'))
+                       .replace('version = "27.3"', 'version = "28.0"'))
         self.assertEqual(self.run_command(command).stdout, original.stdout)
         source = self.tree / "Engine/go/new.go"
         source.write_text("package fixture\n")
