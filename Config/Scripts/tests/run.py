@@ -3708,7 +3708,7 @@ PY
             target.parent.mkdir(exist_ok=True)
             self.copy_source(ROOT / "Tools/lint/tests/licences/gpl-spdx/Planted.swift", target)
         (root / "Tools/lint/notices.py").write_text("# fixture ledger; no dependencies\n")
-        for module in ("gvisor.dev/gvisor", "github.com/google/btree", "golang.org/x/time"):
+        for module in ("gvisor.dev/gvisor", "github.com/google/btree", "golang.org/x/exp", "golang.org/x/time"):
             licence = root / "Engine/go/vendor" / module / "LICENSE"
             licence.parent.mkdir(parents=True)
             licence.write_text("Permission is hereby granted, free of charge\n")

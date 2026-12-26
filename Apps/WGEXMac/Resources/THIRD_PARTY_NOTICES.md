@@ -14,7 +14,7 @@ affiliated with or endorsed by the WireGuard project.
 ### firezone
 
 - Origin: https://github.com/firezone/firezone
-- Commit: `229ac31b37b5` (full pin in `Vendor/PATCHES.md`)
+- Commit: `3b2e7a622527` (full pin in `Vendor/PATCHES.md`)
 - Licence: Apache-2.0
 - Files: 2 vendored, modifications: none
 
@@ -29,7 +29,7 @@ Origin notice (`Vendor/firezone/NOTICE`):
 firezone (vendored subset of swift/apple)
 
 Origin:      https://github.com/firezone/firezone.git, path swift/apple/
-Commit:      229ac31b37b5fbde2961e7f87df8181abd7fd46f
+Commit:      3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7
 Licence:     Apache-2.0, see LICENSE in this directory (swift/apple/LICENSE)
 Copyright:   2024 Firezone, Inc.
 
@@ -324,7 +324,7 @@ SOFTWARE.
 ### wombat-vpn
 
 - Origin: https://github.com/ventz/wombat-vpn
-- Commit: `a27bce1b6f25` (full pin in `Vendor/PATCHES.md`)
+- Commit: `91af7c975719` (full pin in `Vendor/PATCHES.md`)
 - Licence: MIT
 - Files: 7 vendored, modifications: none
 
@@ -347,7 +347,7 @@ Origin notice (`Vendor/wombat-vpn/NOTICE`):
 wombat-vpn (vendored subset)
 
 Origin:      https://github.com/ventz/wombat-vpn.git
-Commit:      a27bce1b6f25cccaee0fb2b4ec4107f9a101f004
+Commit:      91af7c975719a6b51b2d5c3bb5d00e0d65bc6561
 Licence:     MIT, see LICENSE in this directory
 Copyright:   (c) 2026 Ventz Petkov
 
@@ -607,9 +607,45 @@ These vendored modules are reached only with `-tags wgextest`. They are linked i
    limitations under the License.
 ```
 
+### golang.org/x/exp
+
+- Version: `v0.0.0-20261221221335-b60be12c2001`
+- Licence: BSD-3-Clause
+- Source: `Engine/go/vendor/golang.org/x/exp/LICENSE`
+
+```text
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### golang.org/x/time
 
-- Version: `v0.7.0`
+- Version: `v0.16.0`
 - Licence: BSD-3-Clause
 - Source: `Engine/go/vendor/golang.org/x/time/LICENSE`
 
@@ -645,7 +681,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ### gvisor.dev/gvisor
 
-- Version: `v0.0.0-20250503011706-39ed1f5ac29c`
+- Version: `v0.0.0-20261207201845-820ace4e285a`
 - Licence: Apache-2.0
 - Source: `Engine/go/vendor/gvisor.dev/gvisor/LICENSE`
 
@@ -874,6 +910,36 @@ Some files carry the following license, noted at the top of each file:
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
    THE SOFTWARE.
+
+------------------
+
+Some files carry the "BSD" license, noted at the top of each file:
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are met:
+
+      * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+      * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+
+      * Neither the name of Google Inc. nor the names of its contributors may be
+      used to endorse or promote products derived from this software without
+      specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+   CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+   SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+   CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+   ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+   POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## Go Windows-only vendored module (not distributed)
@@ -1059,7 +1125,7 @@ Reported by `go-licenses report ./...` in `Engine/go`. These modules are linked 
 
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|
-| `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/crypto/LICENSE |
+| `golang.org/x/crypto` | `v0.62.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/crypto/LICENSE |
 | `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/net/LICENSE |
 | `golang.org/x/sys/unix` | `v0.51.0` | BSD-3-Clause | Engine/go/vendor/golang.org/x/sys/LICENSE |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | Engine/go/vendor/golang.zx2c4.com/wireguard/LICENSE |
@@ -1068,7 +1134,7 @@ Reported by `go-licenses report ./...` in `Engine/go`. These modules are linked 
 
 #### golang.org/x/crypto
 
-- Version: `v0.61.0`
+- Version: `v0.62.0`
 - Licence: BSD-3-Clause
 - Source: `Engine/go/vendor/golang.org/x/crypto/LICENSE`
 
@@ -1243,10 +1309,12 @@ Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a d
 |---|---|---|---|
 | `github.com/google/btree` | `v1.1.3` | Apache-2.0 | https://github.com/google/btree/blob/v1.1.3/LICENSE |
 | `github.com/skip2/go-qrcode` | `v0.0.0-20200617195104-da1b6568686e` | MIT | https://github.com/skip2/go-qrcode/blob/da1b6568686e/LICENSE |
-| `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.61.0:LICENSE |
+| `golang.org/x/crypto` | `v0.62.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.62.0:LICENSE |
+| `golang.org/x/exp/constraints` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | https://cs.opensource.google/go/x/exp/+/b60be12c:LICENSE |
 | `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE |
 | `golang.org/x/sys` | `v0.51.0` | BSD-3-Clause | https://cs.opensource.google/go/x/sys/+/v0.51.0:LICENSE |
-| `golang.org/x/time/rate` | `v0.7.0` | BSD-3-Clause | https://cs.opensource.google/go/x/time/+/v0.7.0:LICENSE |
+| `golang.org/x/time/rate` | `v0.16.0` | BSD-3-Clause | https://cs.opensource.google/go/x/time/+/v0.16.0:LICENSE |
 | `golang.zx2c4.com/wireguard` | `v0.0.0-20261024220952-b3bc704ef0ee` | MIT | https://git.zx2c4.com/wireguard-go/tree/LICENSE?id=b3bc704ef0ee |
-| `gvisor.dev/gvisor/pkg` | `v0.0.0-20250503011706-39ed1f5ac29c` | Apache-2.0 | https://github.com/gvisor/gvisor/blob/39ed1f5ac29c/LICENSE |
-| `gvisor.dev/gvisor/pkg` | `v0.0.0-20250503011706-39ed1f5ac29c` | MIT | https://github.com/gvisor/gvisor/blob/39ed1f5ac29c/LICENSE |
+| `gvisor.dev/gvisor/pkg` | `v0.0.0-20261207201845-820ace4e285a` | Apache-2.0 | https://github.com/gvisor/gvisor/blob/820ace4e285a/LICENSE |
+| `gvisor.dev/gvisor/pkg` | `v0.0.0-20261207201845-820ace4e285a` | BSD-3-Clause | https://github.com/gvisor/gvisor/blob/820ace4e285a/LICENSE |
+| `gvisor.dev/gvisor/pkg` | `v0.0.0-20261207201845-820ace4e285a` | MIT | https://github.com/gvisor/gvisor/blob/820ace4e285a/LICENSE |

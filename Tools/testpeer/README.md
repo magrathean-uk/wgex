@@ -123,5 +123,5 @@ Shared fixtures for other components live in `Tests/Fixtures/keys/` (P0-19); `--
 - golang.zx2c4.com/wireguard: MIT
 - gvisor.dev/gvisor: Apache-2.0, transitive and test-only
 - github.com/skip2/go-qrcode: MIT. It generates both the PNG and the terminal QR.
-- golang.org/x/net (`dns/dnsmessage`), x/crypto, x/sys and x/time: BSD-3-Clause
+- golang.org/x/net (`dns/dnsmessage`), x/crypto, x/exp, x/sys and x/time: BSD-3-Clause
 - github.com/google/btree: Apache-2.0

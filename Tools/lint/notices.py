@@ -45,8 +45,9 @@ GO_TEMPLATE = "{{range .}}{{.Name}}\t{{.Version}}\t{{.LicenseName}}\t{{.LicenseU
 
 # Default go-licenses reports omit these build-tag-only dependencies.
 TEST_MODULES = {
-    "gvisor.dev/gvisor": ("Apache-2.0", "5af94223052169198cfa2195455b7d87209d9aa0fff4705822f328b4b272facb"),
+    "gvisor.dev/gvisor": ("Apache-2.0", "0fbab5c58efbdf6d31e8085214f2dd821659c03d73cff3ed2b08e98826ea1cd9"),
     "github.com/google/btree": ("Apache-2.0", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+    "golang.org/x/exp": ("BSD-3-Clause", "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"),
     "golang.org/x/time": ("BSD-3-Clause", "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"),
 }
 

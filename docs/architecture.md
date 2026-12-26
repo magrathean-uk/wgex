@@ -331,7 +331,7 @@ Protocol 9 added `runSelfTest` (first-connect self-test, docs/design/migration.m
 
 ```
 Engine/go/
-  go.mod                      module github.com/magrathean-uk/wgex/engine; go 1.27; toolchain go1.27.5; vendored deps committed
+  go.mod                      module github.com/magrathean-uk/wgex/engine; go 1.27.4; toolchain go1.27.5; vendored deps committed
   bridge/                     package main (required by -buildmode=c-archive); //export wgex_*; wgex.h (module CWGEXEngine)
   engine/                     package engine: Engine (device, tun, SwitchBind, stats, events), memgov
   engine/stats.go             public stats from device.IpcGet, filtered → JSON
@@ -502,7 +502,7 @@ After approval the daemon verifies the bundle's designated requirement, then per
 
 ### 7.10 macOS 26 fallbacks
 
-The deployment floor is macOS 26.0 (ADR-002 amendment); iOS and tvOS remain 27.0. Xcode 27.2, Swift 6.4 in Swift 6 mode, warnings as errors and the installed 27 SDK remain required. The engine macOS slice targets `arm64-apple-macos26.0`; the other four slices keep their 27.0 targets.
+The deployment floor is macOS 26.0 (ADR-002 amendment); iOS and tvOS remain 27.0. Xcode 27.3, Swift 6.4 in Swift 6 mode, warnings as errors and the installed 27 SDK remain required. The engine macOS slice targets `arm64-apple-macos26.0`; the other four slices keep their 27.0 targets.
 
 | API | Where | macOS 26 behaviour | Protection impact |
 | --- | --- | --- | --- |

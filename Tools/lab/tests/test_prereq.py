@@ -18,8 +18,8 @@ spec.loader.exec_module(P)
 
 VERSIONS = {
     "bash": "GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)", "git": "git version 2.50.0",
-    "swift": "Swift version 6.4.2 (swift-6.4.2-RELEASE)", "shellcheck": "ShellCheck\nversion: 0.11.0", "rg": "ripgrep 15.2.0",
-    "go": "go version go1.27.5 darwin/arm64", "xcodegen": "Version: 2.46.0", "xcodebuild": "Xcode 27.2\nBuild version 18C1",
+    "swift": "Swift version 6.4.4 (swift-6.4.4-RELEASE)", "shellcheck": "ShellCheck\nversion: 0.12.0", "rg": "ripgrep 16.0.0",
+    "go": "go version go1.27.5 darwin/arm64", "xcodegen": "Version: 2.49.1", "xcodebuild": "Xcode 27.3\nBuild version 18C1",
     "xcode-select": "/Applications/Xcode.app/Contents/Developer", "xcrun": "/usr/bin/clang", "perl": "perl 5",
 }
 
@@ -74,7 +74,7 @@ class PrereqTests(unittest.TestCase):
         self.stub("swift", "Swift version 6.3.9")
         found = self.failures()
         self.assertEqual(len(found), 1)
-        self.assertIn("found 6.3.9, Toolchain.lock needs 6.4.2", found[0])
+        self.assertIn("found 6.3.9, Toolchain.lock needs 6.4.4", found[0])
 
     def test_bash_older_than_3_2_fails(self):
         self.stub("bash", "GNU bash, version 3.1.17(1)-release")
@@ -90,8 +90,8 @@ class PrereqTests(unittest.TestCase):
         found = self.failures(scopes=("build",))
         self.assertEqual(len(found), 1)
         self.assertIn("not a full Xcode", found[0])
-        self.stub("xcodebuild", "Xcode 27.1")
-        self.assertTrue(any("xcode: found 27.1, Toolchain.lock needs 27.2" in line for line in self.failures(scopes=("build",))))
+        self.stub("xcodebuild", "Xcode 27.2")
+        self.assertTrue(any("xcode: found 27.2, Toolchain.lock needs 27.3" in line for line in self.failures(scopes=("build",))))
 
     def test_scratch_must_be_set_physical_writable_and_outside_the_checkout(self):
         self.assertIn("neither TMPDIR nor CLEAN_DEV_BUILDS is set", self.failures(TMPDIR=None)[0])
@@ -133,9 +133,9 @@ class PrereqTests(unittest.TestCase):
 
     def test_lock_parsing_reads_the_sections_it_is_asked_for(self):
         text = (ROOT / "Toolchain.lock").read_text()
-        self.assertEqual(P.lock_value(text, "xcode", "version"), "27.2")
+        self.assertEqual(P.lock_value(text, "xcode", "version"), "27.3")
         self.assertEqual(P.lock_value(text, "shell", "bash"), "3.2")
-        self.assertEqual(P.lock_value(text, "homebrew", "shellcheck"), "0.11.0")
+        self.assertEqual(P.lock_value(text, "homebrew", "shellcheck"), "0.12.0")
         self.assertEqual(P.lock_value(text, "go", "version"), "go1.27.5")
         self.assertIsNone(P.lock_value(text, "homebrew", "nonexistent"))
         self.assertTrue(P.at_least("6.4.4", "6.4.2") and P.at_least("27.2", "27.2") and not P.at_least("6.4", "6.4.2"))

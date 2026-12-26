@@ -207,10 +207,10 @@ class Iperf3AssetTests(unittest.TestCase):
     """L12: a pinned static client, fetched host-side and verified before it is stored or staged."""
 
     def test_release_is_pinned_and_stored_outside_the_repository(self):
-        self.assertEqual(IPERF3.PIN["url"], "https://github.com/userdocs/iperf3-static/releases/download/3.22/iperf3-arm64-osx-15")
+        self.assertEqual(IPERF3.PIN["url"], "https://github.com/userdocs/iperf3-static/releases/download/3.22.2/iperf3-arm64-osx-15")
         self.assertRegex(IPERF3.PIN["sha256"], r"^[0-9a-f]{64}$")
         path = IPERF3.asset_path()
-        self.assertEqual(path, Path.home() / ".wgex-lab/tools/iperf3-static/3.22/iperf3")
+        self.assertEqual(path, Path.home() / ".wgex-lab/tools/iperf3-static/3.22.2/iperf3")
         self.assertNotIn(ROOT, path.parents)
 
     def test_pin_is_loaded_only_from_toolchain_lock(self):
@@ -218,7 +218,7 @@ class Iperf3AssetTests(unittest.TestCase):
             pin = tomllib.load(handle)["iperf3"]
         self.assertEqual(set(pin), {"version", "asset", "url", "sha256"})
         self.assertEqual(IPERF3.PIN, pin)
-        self.assertEqual(pin["version"], "3.22")
+        self.assertEqual(pin["version"], "3.22.2")
         self.assertEqual(pin["asset"], "iperf3-arm64-osx-15")
         for path in [ROOT / "Tools/lab/iperf3-asset.py", *Path(__file__).parent.glob("test_*.py")]:
             self.assertNotIn(pin["sha256"], path.read_text(), str(path))

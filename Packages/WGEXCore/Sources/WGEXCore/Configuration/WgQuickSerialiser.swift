@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Adapted from wombat-vpn Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift at a27bce1b6f25, MIT
+// Adapted from wombat-vpn Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift at 91af7c975719, MIT
 // Adapted from wireguard-apple Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift at 2fec12a6e1f6, MIT
 import CryptoKit
 import Foundation

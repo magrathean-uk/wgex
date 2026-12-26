@@ -1,7 +1,7 @@
 firezone (vendored subset of swift/apple)
 
 Origin:      https://github.com/firezone/firezone.git, path swift/apple/
-Commit:      229ac31b37b5fbde2961e7f87df8181abd7fd46f
+Commit:      3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7
 Licence:     Apache-2.0, see LICENSE in this directory (swift/apple/LICENSE)
 Copyright:   2024 Firezone, Inc.
 

@@ -697,7 +697,7 @@ run_refuse 'GUI targeted dump refuses a fourth argument' 'dump takes APP' bash "
 absent 'a refused extra argument never reaches the guest' 'ssh|scp'
 run_ok 'iperf3 fetch dry recipe is offline' bash "$base/lab.sh" iperf3 fetch --dry-run
 absent 'iperf3 dry fetch has no VM commands' 'vm-tart|ssh|scp'
-if rg -q 'releases/download/3\.22/iperf3-arm64-osx-15 sha256 [0-9a-f]{64}' "$work/output"; then ok 'iperf3 dry run names the pinned release and digest'; else bad 'iperf3 dry run names the pinned release and digest'; fi
+if rg -q 'releases/download/3\.22\.2/iperf3-arm64-osx-15 sha256 [0-9a-f]{64}' "$work/output"; then ok 'iperf3 dry run names the pinned release and digest'; else bad 'iperf3 dry run names the pinned release and digest'; fi
 run_ok 'iperf3 prefix dry syntax works' bash "$base/lab.sh" --dry-run iperf3 fetch
 # The wrapping key flows through the interactive security stdin parser, never -X argv.
 if rg -q 'security add-generic-password.*-X' "$base/guest/wrapping-key.sh"; then bad 'wrapping key on argv'; else ok 'wrapping key absent from security argv'; fi
