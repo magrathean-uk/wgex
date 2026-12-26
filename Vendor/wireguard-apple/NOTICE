@@ -1,17 +1,17 @@
-wireguard-apple (vendored subset)
+wireguard-apple (adapted code)
 
 Origin:      https://github.com/WireGuard/wireguard-apple.git
 Commit:      2fec12a6e1f6e3460b6ee483aa00ad29cddadab1
 Licence:     MIT (SPDX id MIT), see COPYING in this directory
 Copyright:   (c) 2018-2023 WireGuard LLC. All Rights Reserved.
 
-The files in this directory are verbatim copies from the origin commit with
-their original headers intact. Local changes, if any, are recorded per file in
-Vendor/PATCHES.md and marked in the changed file.
+No copies of the source files are kept here. WGEX adapts code from files that
+Vendor/PATCHES.md lists at the origin commit, and each destination file carries
+a header that says so. The licence text is beside this file.
 
 Scope: only the files listed in Vendor/PATCHES.md. The optional vendored
 MiniZip (separate zlib-style / Info-ZIP terms), the C key code, the Go bridge
-and the Network Extension sources of the origin repository are not copied.
+and the Network Extension sources of the origin repository are not used.
 
 "WireGuard" is a registered trademark of Jason A. Donenfeld. WGEX is not
 affiliated with or endorsed by the WireGuard project.

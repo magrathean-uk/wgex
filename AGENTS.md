@@ -16,7 +16,7 @@ This file is the short version for anyone, person or agent, who changes the code
 | `Config/` | Build settings, the launch constraint of the Mac service, scripts and their tests |
 | `Tools/` | Linters, lab, store, fuzz and device tools |
 | `Tests/` | Shared fixtures, UI tests and integration tests |
-| `Vendor/` | Source taken from other projects, with its provenance in `Vendor/PATCHES.md` |
+| `Vendor/` | Licence texts and notices of the projects WGEX adapted code from; `Vendor/PATCHES.md` links the upstream files at their pinned commits |
 | `docs/` | Public documents, with decision records in `docs/adr/` |
 
 Do not edit upstream code (`Engine/go/vendor/`, `Vendor/`) or generated files. To change the Xcode project, edit `project.yml` and run `just gen`, which writes `WGEX.xcodeproj` and the `*.generated.swift` files. A new source file in `Apps/`, `Daemon/` or `Extensions/` needs `just gen` as well.

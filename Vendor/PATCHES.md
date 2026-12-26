@@ -1,21 +1,29 @@
 # Vendor ledger (provenance and patches)
 
-Every third-party source file under `Vendor/` is listed here with its origin,
-pinned commit, licence, intended destination and local modifications. Each
-origin directory carries its own `NOTICE` and licence text. `Tools/lint/notices.py`
-generates `THIRD_PARTY_NOTICES.md` from this file; `python3 -I Tools/lint/notices.py --check`
-verifies that every listed file exists and that every row with `Modifications`
-`none yet` still matches its recorded SHA-256.
+The third-party source files that WGEX adapted or read are not copied into this
+repository. Each row below links to the file in its upstream repository at the
+pinned commit, and records its SHA-256 there. The licence texts are copied:
+each origin directory under `Vendor/` holds its licence text and our `NOTICE`.
+`Tools/lint/notices.py` generates `THIRD_PARTY_NOTICES.md` from this file.
+`python3 -I Tools/lint/notices.py --check` works offline. It checks every link
+against the pins, the licence texts against their SHA-256, and that nothing else
+lies under `Vendor/`. It does not fetch the upstream files.
 
 `Status` is `adapted` when code in WGEX was adapted from the file, which then has
 a row under Adaptations below, and `reference only` when none was. The check
 compares the two, and it finds the row for every source file whose header says
 `Adapted from`.
 
-Rules: files are copied verbatim with their headers intact; a changed file gets
-a prominent change marker in its own header, a new row in the history below, and
-the new SHA-256 here. Copyleft code is never vendored (ADR-001). Commits are the
-full 40-character pins in the origin sections.
+Rules:
+
+- Code from another project is never copied without its licence and approval.
+- Copyleft code is never copied (ADR-001).
+- A file that is copied one day needs a row and a check again. Until the checker
+  is changed for that, it refuses any source file under `Vendor/`.
+- Commits are the full 40-character pins in the origin sections.
+- To update a pin, change the commit in Origins and in the links, and record the
+  new SHA-256 of each file. Change the commit in the origin's `NOTICE` too, copy
+  the licence text again, and add a history row.
 
 ## Origins
 
@@ -25,41 +33,43 @@ full 40-character pins in the origin sections.
 | `Vendor/wombat-vpn/` | https://github.com/ventz/wombat-vpn | `91af7c975719a6b51b2d5c3bb5d00e0d65bc6561` | MIT (Ventz Petkov) | parser, statistics, key type, tests, QR import, on-demand rules |
 | `Vendor/firezone/` | https://github.com/firezone/firezone (`swift/apple/` only) | `3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7` | Apache-2.0 (Firezone, Inc.) | NetworkExtension manager seam and its tests |
 
-## Files
+## Source files (upstream, not copied)
 
-| File | Origin repo | Origin path (upstream repository-relative) | Commit | Licence | Destination package | Status | Modifications | SHA-256 (as vendored) |
-|---|---|---|---|---|---|---|---|---|
-| `wireguard-apple/Sources/WireGuardKit/Endpoint.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/Endpoint.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for ADR-007 parser, P2-03) | reference only | none yet | `be390401630e0c7a16c854860d049a7653b1c699f325bc2dff55e53f041b2b63` |
-| `wireguard-apple/Sources/WireGuardKit/IPAddressRange.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/IPAddressRange.swift` | `2fec12a6e1f6` | MIT | WGEXCore (P2-02, P2-03) | reference only | none yet | `aa4e91cf6a0835876cf219b2dff94dca8fceeb2c564dcd8090caa82c7d99c0c8` |
-| `wireguard-apple/Sources/WireGuardKit/DNSServer.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/DNSServer.swift` | `2fec12a6e1f6` | MIT | WGEXCore (P2-02, P2-03) | reference only | none yet | `2888ce2b67d5e75d9d6e6d24c24ea87a138c8fcb2c8de2551c04c95dafb84b68` |
-| `wireguard-apple/Sources/WireGuardKit/IPAddress+AddrInfo.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/IPAddress+AddrInfo.swift` | `2fec12a6e1f6` | MIT | WGEXCore (P2-02) | reference only | none yet | `7b653341e42bba28d5be0ce8c75217624d239c1c57c59c20d09a128792fa2fa2` |
-| `wireguard-apple/Sources/WireGuardKit/TunnelConfiguration.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/TunnelConfiguration.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | none yet | `addabfa70af57430428157729c47b0f967dcae7ebfc7f3b655461d993141c1e4` |
-| `wireguard-apple/Sources/WireGuardKit/InterfaceConfiguration.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/InterfaceConfiguration.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | none yet | `a8d729360b9e34ca773dd949f7686e073818efe68960ac61d0a1e2a28e4ed11b` |
-| `wireguard-apple/Sources/WireGuardKit/PeerConfiguration.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/PeerConfiguration.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | none yet | `27c8b53b6c216adde1cd90663799ca1bdc5380630a3c95a0c62ee1cc351111b0` |
-| `wireguard-apple/Sources/WireGuardKit/PrivateKey.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardKit/PrivateKey.swift` | `2fec12a6e1f6` | MIT | reference only; ADR-005 uses CryptoKit, C x25519 code is not vendored | reference only | none yet | `64c5b742964949a4f78c3c0a86735badf62d18bd3d7da213888bf4c2884e7b4a` |
-| `wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for parseWgQuick, P2-03) | adapted | none yet | `4868b4f3a4a6adcf3f644f54330a992612e62d14bfc814f3bb5d9229be8e97ff` |
-| `wireguard-apple/Sources/Shared/Model/String+ArrayConversion.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/Shared/Model/String+ArrayConversion.swift` | `2fec12a6e1f6` | MIT | WGEXCore (P2-03) | reference only | none yet | `c9c30bf1524bed1360efc1cab375fd040a41621a2ba4e161114dd71baae89770` |
-| `wireguard-apple/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift` | https://github.com/WireGuard/wireguard-apple | `Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift` | `2fec12a6e1f6` | MIT | WGEXCore (reference for UAPI codec, P2-05) | adapted | none yet | `cade59936971e7cd6155c09298676033135980d74fbf18c89b4bc1535e68a231` |
-| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | https://github.com/ventz/wombat-vpn | `Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | `91af7c975719` | MIT | WGEXCore (adapted into parseWgQuick, P2-03) | adapted | none yet | `e4e5e99f832b2f6c25a8b1100c8d6720e9cc76fdf66d799fc36976d720b8f45d` |
-| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift` | https://github.com/ventz/wombat-vpn | `Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift` | `91af7c975719` | MIT | WGEXCore (adapted into UAPIStatsDecoder, P2-05, P2-15) | adapted | none yet | `d3e7e23dfd65056f00a58d02b8449d236d01799e7e3c5e01a85ce7af1850a242` |
-| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift` | https://github.com/ventz/wombat-vpn | `Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift` | `91af7c975719` | MIT | WGEXCore (key handling, P2-06) | reference only | none yet | `ffe35cfc411c36b14ab3876109552f40f551a60be29079691daf9d2ade40a53c` |
-| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift` | https://github.com/ventz/wombat-vpn | `Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift` | `91af7c975719` | MIT | WGEXCore tests (adapted vectors, P2-03) | adapted | none yet | `b8134eb2ef136ec8b40771fda9d4a2a46bc64d9430b5d7a48ae82c7a75579496` |
-| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift` | https://github.com/ventz/wombat-vpn | `Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift` | `91af7c975719` | MIT | WGEXCore tests (adapted vectors, P2-03, P2-15) | adapted | none yet | `efdf6519b5abcfbf002f39a1660814af1c9fde6b68dd1d00541494619ff15aed` |
-| `wombat-vpn/App/Model/QRImport.swift` | https://github.com/ventz/wombat-vpn | `App/Model/QRImport.swift` | `91af7c975719` | MIT | WGEXProfileStore (bounded Vision QR decoding, P2-10) | reference only | none yet | `da0238cab8a32445a6ae6c1033211cd735477584272994427df5b05a6e03168c` |
-| `wombat-vpn/App/Model/NERules.swift` | https://github.com/ventz/wombat-vpn | `App/Model/NERules.swift` | `91af7c975719` | MIT | WGEXPolicy (on-demand compiler reference, P2-11) | reference only | none yet | `e52b0b9f58cfe0c6c4626fcc5bb2aaa73f63deb86213022d9a9e933562153ad7` |
-| `firezone/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift` | https://github.com/firezone/firezone | `swift/apple/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift` | `3b2e7a622527` | Apache-2.0 | WGEXBackendNE / WGEXNEClient (NEManagerClient seam, P1) | adapted | none yet | `87ef2b79ca8d6a9d71ee50f5cf0d840622b25229359f70f9649fd209bbb1f808` |
-| `firezone/FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift` | https://github.com/firezone/firezone | `swift/apple/FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift` | `3b2e7a622527` | Apache-2.0 | WGEXBackendNE tests (P1) | adapted | none yet | `45b4419f711fa8d971d1d22e9c9c5c914cccca0f9f5aec71bca5277d67eca873` |
-| `wireguard-apple/COPYING` | https://github.com/WireGuard/wireguard-apple | `COPYING` | `2fec12a6e1f6` | MIT | licence text, ships with every redistribution | vendored | none yet | `7c8284cbf3bead1d4f9065dfd3474755364b061c4b7d1c21fb490f9c4bd1d955` |
-| `wombat-vpn/LICENSE` | https://github.com/ventz/wombat-vpn | `LICENSE` | `91af7c975719` | MIT | licence text, ships with every redistribution | vendored | none yet | `ed7078c356edb5175f794ea3f2264a4a656e16527544be769f21463bf44366bd` |
-| `firezone/LICENSE` | https://github.com/firezone/firezone | `swift/apple/LICENSE` | `3b2e7a622527` | Apache-2.0 | licence text, ships with every redistribution | vendored | none yet | `81651d7d700a9c13ea22d5a417d49b03699f364a5bf0c0d574e08ac0ce258358` |
+| File | Upstream link | Licence | Destination package | Status | SHA-256 (at the pinned commit) |
+|---|---|---|---|---|---|
+| `wireguard-apple/Sources/WireGuardKit/Endpoint.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/Endpoint.swift) | MIT | WGEXCore (reference for ADR-007 parser, P2-03) | reference only | `be390401630e0c7a16c854860d049a7653b1c699f325bc2dff55e53f041b2b63` |
+| `wireguard-apple/Sources/WireGuardKit/IPAddressRange.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/IPAddressRange.swift) | MIT | WGEXCore (P2-02, P2-03) | reference only | `aa4e91cf6a0835876cf219b2dff94dca8fceeb2c564dcd8090caa82c7d99c0c8` |
+| `wireguard-apple/Sources/WireGuardKit/DNSServer.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/DNSServer.swift) | MIT | WGEXCore (P2-02, P2-03) | reference only | `2888ce2b67d5e75d9d6e6d24c24ea87a138c8fcb2c8de2551c04c95dafb84b68` |
+| `wireguard-apple/Sources/WireGuardKit/IPAddress+AddrInfo.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/IPAddress+AddrInfo.swift) | MIT | WGEXCore (P2-02) | reference only | `7b653341e42bba28d5be0ce8c75217624d239c1c57c59c20d09a128792fa2fa2` |
+| `wireguard-apple/Sources/WireGuardKit/TunnelConfiguration.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/TunnelConfiguration.swift) | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | `addabfa70af57430428157729c47b0f967dcae7ebfc7f3b655461d993141c1e4` |
+| `wireguard-apple/Sources/WireGuardKit/InterfaceConfiguration.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/InterfaceConfiguration.swift) | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | `a8d729360b9e34ca773dd949f7686e073818efe68960ac61d0a1e2a28e4ed11b` |
+| `wireguard-apple/Sources/WireGuardKit/PeerConfiguration.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/PeerConfiguration.swift) | MIT | WGEXCore (reference for TunnelProfile, P2-02) | reference only | `27c8b53b6c216adde1cd90663799ca1bdc5380630a3c95a0c62ee1cc351111b0` |
+| `wireguard-apple/Sources/WireGuardKit/PrivateKey.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardKit/PrivateKey.swift) | MIT | reference only; ADR-005 uses CryptoKit, C x25519 code is not vendored | reference only | `64c5b742964949a4f78c3c0a86735badf62d18bd3d7da213888bf4c2884e7b4a` |
+| `wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift) | MIT | WGEXCore (reference for parseWgQuick, P2-03) | adapted | `4868b4f3a4a6adcf3f644f54330a992612e62d14bfc814f3bb5d9229be8e97ff` |
+| `wireguard-apple/Sources/Shared/Model/String+ArrayConversion.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/Shared/Model/String+ArrayConversion.swift) | MIT | WGEXCore (P2-03) | reference only | `c9c30bf1524bed1360efc1cab375fd040a41621a2ba4e161114dd71baae89770` |
+| `wireguard-apple/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/Sources/WireGuardApp/Tunnel/TunnelConfiguration+UapiConfig.swift) | MIT | WGEXCore (reference for UAPI codec, P2-05) | adapted | `cade59936971e7cd6155c09298676033135980d74fbf18c89b4bc1535e68a231` |
+| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift) | MIT | WGEXCore (adapted into parseWgQuick, P2-03) | adapted | `e4e5e99f832b2f6c25a8b1100c8d6720e9cc76fdf66d799fc36976d720b8f45d` |
+| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/Packages/TunnelCore/Sources/TunnelCore/RuntimeStats.swift) | MIT | WGEXCore (adapted into UAPIStatsDecoder, P2-05, P2-15) | adapted | `d3e7e23dfd65056f00a58d02b8449d236d01799e7e3c5e01a85ce7af1850a242` |
+| `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/Packages/TunnelCore/Sources/TunnelCore/WireGuardKey.swift) | MIT | WGEXCore (key handling, P2-06) | reference only | `ffe35cfc411c36b14ab3876109552f40f551a60be29079691daf9d2ade40a53c` |
+| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/Packages/TunnelCore/Tests/TunnelCoreTests/WgQuickTests.swift) | MIT | WGEXCore tests (adapted vectors, P2-03) | adapted | `b8134eb2ef136ec8b40771fda9d4a2a46bc64d9430b5d7a48ae82c7a75579496` |
+| `wombat-vpn/Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/Packages/TunnelCore/Tests/TunnelCoreTests/ReviewAndStatsTests.swift) | MIT | WGEXCore tests (adapted vectors, P2-03, P2-15) | adapted | `efdf6519b5abcfbf002f39a1660814af1c9fde6b68dd1d00541494619ff15aed` |
+| `wombat-vpn/App/Model/QRImport.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/App/Model/QRImport.swift) | MIT | WGEXProfileStore (bounded Vision QR decoding, P2-10) | reference only | `da0238cab8a32445a6ae6c1033211cd735477584272994427df5b05a6e03168c` |
+| `wombat-vpn/App/Model/NERules.swift` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/App/Model/NERules.swift) | MIT | WGEXPolicy (on-demand compiler reference, P2-11) | reference only | `e52b0b9f58cfe0c6c4626fcc5bb2aaa73f63deb86213022d9a9e933562153ad7` |
+| `firezone/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift` | [upstream](https://github.com/firezone/firezone/blob/3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7/swift/apple/FirezoneKit/Sources/FirezoneKit/Managers/VPNConfigurationManager.swift) | Apache-2.0 | WGEXBackendNE / WGEXNEClient (NEManagerClient seam, P1) | adapted | `87ef2b79ca8d6a9d71ee50f5cf0d840622b25229359f70f9649fd209bbb1f808` |
+| `firezone/FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift` | [upstream](https://github.com/firezone/firezone/blob/3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7/swift/apple/FirezoneKit/Tests/FirezoneKitTests/VPNConfigurationManagerTests.swift) | Apache-2.0 | WGEXBackendNE tests (P1) | adapted | `45b4419f711fa8d971d1d22e9c9c5c914cccca0f9f5aec71bca5277d67eca873` |
 
-Every file listed in the P0-06 scope is recorded above by its upstream
-repository-relative path at the pinned commit; no files remain to be fetched.
+## Licence texts (copied)
+
+| File | Upstream link | Licence | SHA-256 |
+|---|---|---|---|
+| `wireguard-apple/COPYING` | [upstream](https://github.com/WireGuard/wireguard-apple/blob/2fec12a6e1f6e3460b6ee483aa00ad29cddadab1/COPYING) | MIT | `7c8284cbf3bead1d4f9065dfd3474755364b061c4b7d1c21fb490f9c4bd1d955` |
+| `wombat-vpn/LICENSE` | [upstream](https://github.com/ventz/wombat-vpn/blob/91af7c975719a6b51b2d5c3bb5d00e0d65bc6561/LICENSE) | MIT | `ed7078c356edb5175f794ea3f2264a4a656e16527544be769f21463bf44366bd` |
+| `firezone/LICENSE` | [upstream](https://github.com/firezone/firezone/blob/3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7/swift/apple/LICENSE) | Apache-2.0 | `81651d7d700a9c13ea22d5a417d49b03699f364a5bf0c0d574e08ac0ce258358` |
 
 ## Go modules
 
 Go dependencies live in `Engine/go/vendor/` (P0-05) and are covered by
-`go-licenses report` in `Tools/lint/notices.py`, not by this table.
+`go-licenses report` in `Tools/lint/notices.py`, not by the tables above.
 The notices also reproduce each distributed module's licence text and the Go
 standard library's. Remote Swift packages (today only Sparkle, linked into the
 Mac app) are not Vendor/ files: `notices.py` reads `Config/Package.resolved`,
@@ -101,13 +111,14 @@ licence here must agree with it.
 | 2026-12-23 | Go module `golang.org/x/net` moved to `v0.65.0` in `Engine/go` (with its vendored copy) and `Tools/testpeer`; it raises `golang.org/x/crypto` to `v0.61.0`. The `golang.zx2c4.com/wireguard` pin is unchanged. |
 | 2026-12-26 | Go modules in `Engine/go` (with its vendored copy) and `Tools/testpeer`: `golang.org/x/crypto` to `v0.62.0`, `golang.org/x/time` to `v0.16.0` and `gvisor.dev/gvisor` to `v0.0.0-20261207201845-820ace4e285a` on its `go` branch. Later gvisor commits move `tcpip.Address` to `net/netip`, which the `golang.zx2c4.com/wireguard` netstack does not compile against, so the pin stops before that change. That gvisor needs `go 1.27.4` and adds `golang.org/x/exp` (BSD-3-Clause, test builds only). Its licence file gained a BSD-3-Clause section. The `golang.zx2c4.com/wireguard` pin is unchanged. |
 | 2026-12-26 | `wombat-vpn` moved to release `v1.4.15` and `firezone` to release `gui-client-1.5.23`. Changed upstream: `NERules.swift`, `ReviewAndStatsTests.swift`, `VPNConfigurationManager.swift` and its tests, copied verbatim. Nothing was ported: the changes belong to wombat's local-discovery setting and preshared-key review note, and to Firezone's managed-profile (MDM) repair, none of which WGEX adapts. |
+| 2026-12-26 | The 20 source files left the repository. The licence texts and the pins stay, and each file is now linked at its pinned commit. Nothing in WGEX changed. |
 
 ## Adaptations
 
-All paths below are relative to this repository. Vendored files remain unchanged;
-original Files-table hashes and notices remain authoritative.
+An upstream file is named as in the table of source files, which links to it and
+gives its SHA-256. WGEX destination files are paths in this repository.
 
-| Vendored file | Commit | WGEX destination file | Changes |
+| Upstream file | Commit | WGEX destination file | Changes |
 |---|---|---|---|
 | `wombat-vpn/Packages/TunnelCore/Sources/TunnelCore/WgQuick.swift` | `91af7c975719` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift` | Section/key parsing, comments, BOM, CRLF, DNS search domains and diagnostics adapted to bounded UTF-8 byte views; direct secret-buffer decoding; strict duplicate, hook and AmneziaWG rejection; canonical caps and validation. UTF-8 scanning is new WGEX code in `ConfigurationUTF8.swift`. |
 | `wireguard-apple/Sources/Shared/Model/TunnelConfiguration+WgQuickConfig.swift` | `2fec12a6e1f6` | `Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift` | Section vocabulary, attribute collation and duplicate-peer checks adapted to throwing value constructors and named diagnostics; no string storage of secret fields. |

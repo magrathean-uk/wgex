@@ -1236,7 +1236,7 @@ class ToolingTests(unittest.TestCase):
         self.assertEqual(helper.build_root(root, base_env), helper.build_root(alias, base_env))
 
     def test_vendor_ledger_statuses_agree_with_the_adaptations_table(self):
-        """The notices in the apps say which vendored files WGEX adapted; the ledger check keeps that true both ways."""
+        """The notices in the apps say which upstream files WGEX adapted; the ledger check keeps that true both ways."""
         notices = self.module("Tools/lint/notices.py")
         ledger = notices.LEDGER.read_text()
         self.assertEqual(notices.check_ledger(notices.parse_ledger()), [])
@@ -1251,6 +1251,61 @@ class ToolingTests(unittest.TestCase):
                 problems = notices.check_ledger(notices.parse_ledger())
                 self.assertEqual(len(problems), 1, problems)
                 self.assertIn(expected, problems[0])
+
+    def test_vendor_ledger_refuses_wrong_pins_and_copied_files(self):
+        """Upstream files are only linked, so the offline check holds each link to the pins and Vendor/ to licences and notices."""
+        notices = self.module("Tools/lint/notices.py")
+        ledger = notices.LEDGER.read_text()
+        vendor = self.work / "Vendor"
+        shutil.copytree(notices.VENDOR, vendor)
+        copy = vendor / "PATCHES.md"
+        lines = ledger.splitlines(keepends=True)
+        row = next(line for line in lines if line.startswith("| `wombat-vpn/App/Model/QRImport.swift` |"))
+        licence = next(line for line in lines if line.startswith("| `wombat-vpn/LICENSE` |"))
+        commit = "91af7c975719a6b51b2d5c3bb5d00e0d65bc6561"
+        digest = row.rsplit("`", 2)[1]
+        with patch.object(notices, "VENDOR", vendor), patch.object(notices, "LEDGER", copy):
+            self.assertEqual(notices.check_ledger(notices.parse_ledger()), [])
+            for old, new, expected in (
+                    (row, row.replace(commit, "0" * 40), "QRImport.swift: link must be"),
+                    (row, row.replace(commit, commit[:12]), "QRImport.swift: link must be"),
+                    (row, row.replace("/App/Model/QRImport.swift)", "/App/Other/QRImport.swift)"), "QRImport.swift: link must be"),
+                    (row, row.replace("github.com/ventz/", "github.com/other/"), "QRImport.swift: link must be"),
+                    (row, row.replace(digest, digest[:-1]), "QRImport.swift: SHA-256 is not 64 hex digits"),
+                    (row, row.replace(digest, "g" + digest[1:]), "QRImport.swift: SHA-256 is not 64 hex digits"),
+                    (row, row.replace("| MIT |", "|  |"), "QRImport.swift: empty 'Licence' cell"),
+                    (row, row.replace("| MIT |", "| Apache-2.0 |"), "QRImport.swift: licence differs from the Origins table"),
+                    (row, row + row, "QRImport.swift: listed twice"),
+                    (row, row.replace("`wombat-vpn/", "`unknown/"), "origin is not in the Origins table"),
+                    (licence, "", "wombat-vpn: no licence row")):
+                with self.subTest(expected=expected, new=new):
+                    changed = ledger.replace(old, new)
+                    self.assertNotEqual(changed, ledger)
+                    copy.write_text(changed)
+                    problems = notices.check_ledger(notices.parse_ledger())
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn(expected, problems[0])
+            copy.write_text(ledger)
+            text, notice = vendor / "wombat-vpn/LICENSE", vendor / "wombat-vpn/NOTICE"
+            for path, content, expected in (
+                    (text, None, "licence text missing"),
+                    (text, text.read_bytes() + b"\n", "licence text differs"),
+                    (notice, None, "Vendor/wombat-vpn/NOTICE missing"),
+                    (vendor / "wombat-vpn/App/Model/QRImport.swift", b"// copied\n", "not allowed under Vendor/"),
+                    (vendor / "wombat-vpn/App/NOTICE", b"nested\n", "not allowed under Vendor/")):
+                with self.subTest(expected=expected, path=path.name):
+                    original = path.read_bytes() if path.exists() else None
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.unlink() if content is None else path.write_bytes(content)
+                    problems = notices.check_ledger(notices.parse_ledger())
+                    path.unlink(missing_ok=True) if original is None else path.write_bytes(original)
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn(expected, problems[0])
+            self.assertEqual(notices.check_ledger(notices.parse_ledger()), [])
+            section = notices.source_section(notices.parse_ledger())
+            self.assertIn(f"](https://github.com/ventz/wombat-vpn/blob/{commit}/App/Model/QRImport.swift)", section)
+            for origin in notices.parse_origins():
+                self.assertIn(f"### {origin}\n", section)
 
     def test_every_app_with_an_engine_extension_bundles_the_notices(self):
         """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""

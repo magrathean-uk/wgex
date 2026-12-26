@@ -1,17 +1,18 @@
-wombat-vpn (vendored subset)
+wombat-vpn (adapted code)
 
 Origin:      https://github.com/ventz/wombat-vpn.git
 Commit:      91af7c975719a6b51b2d5c3bb5d00e0d65bc6561
 Licence:     MIT, see LICENSE in this directory
 Copyright:   (c) 2026 Ventz Petkov
 
-The files in this directory are verbatim copies from the origin commit. The
-origin files carry no per-file licence header; the grant is the repository
-LICENSE copied alongside them. Local changes, if any, are recorded per file in
-Vendor/PATCHES.md and marked in the changed file.
+No copies of the source files are kept here. WGEX adapts code from files that
+Vendor/PATCHES.md lists at the origin commit, and each destination file carries
+a header that says so. The licence text is beside this file.
+The origin files carry no per-file licence header; the grant is the repository
+LICENSE.
 
 Scope: only the files listed in Vendor/PATCHES.md (tunnel configuration
 parser, statistics, key type, tests, QR import and on-demand rules).
 Vendor/WireGuardKit of the origin repository (C and Go sources, MIT under
 WireGuard LLC copyright) and the optional engine and vendor files carrying
-separate copyleft or OpenSSL terms are NOT copied.
+separate copyleft or OpenSSL terms are NOT used.
