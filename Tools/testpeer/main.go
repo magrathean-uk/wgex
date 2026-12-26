@@ -57,11 +57,11 @@ func parseFlags(args []string, stderr io.Writer) (*options, error) {
 	fs.SetOutput(stderr)
 	fs.Var(&o.listen, "listen", "WireGuard UDP `addr:port`, repeatable; 0.0.0.0 uses the default dual-stack bind (default 0.0.0.0:51820)")
 	fs.StringVar(&o.keyFile, "key-file", "", "server private key file (base64 or a PrivateKey = line); absent: ephemeral key")
-	fs.BoolVar(&o.printKeys, "print-keys", false, "print secrets (server private key, client .conf and terminal QR) to stderr")
+	fs.BoolVar(&o.printKeys, "print-keys", false, "print secrets (server private key and client .conf, with a terminal QR if qrencode is installed) to stderr")
 	fs.IntVar(&o.peers, "peers", 0, "number of client key pairs to generate")
 	fs.Var(&o.clientKeyFiles, "client-key-file", "fixed client public key `file` (base64 or a PublicKey = line), repeatable; added before generated peers, no .conf written")
 	fs.StringVar(&o.publicAddress, "public-address", "", "server `ip` written into client Endpoint lines (required with --peers > 0)")
-	fs.StringVar(&o.outDir, "out-dir", "", "directory for client .conf and .png QR files (mode 0600)")
+	fs.StringVar(&o.outDir, "out-dir", "", "directory for client .conf files, and .png QR files if qrencode is installed (mode 0600)")
 	fs.StringVar(&o.innerCIDR, "inner-cidr", "10.77.0.0/24", "inner IPv4 range; the server takes the first host")
 	fs.StringVar(&o.innerCIDR6, "inner-cidr6", "fd77:6765:7800::/64", "inner IPv6 ULA range used with --ipv6")
 	fs.BoolVar(&o.ipv6, "ipv6", false, "add the ULA inner range and accept WireGuard over IPv6")
@@ -168,6 +168,11 @@ func buildConfig(o *options) (Config, error) {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return runWithQRencode(ctx, args, stdout, stderr, findQRencode())
+}
+
+// runWithQRencode is run with the path of the qrencode tool, "" for none.
+func runWithQRencode(ctx context.Context, args []string, stdout, stderr io.Writer, qrencode string) int {
 	o, err := parseFlags(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -182,14 +187,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	ev := newEvents(stdout, o.jsonOut, level)
-	if err := runServer(ctx, o, ev, stderr); err != nil {
+	if err := runServer(ctx, o, ev, stderr, qrencode); err != nil {
 		ev.Error("fatal", "error", err.Error())
 		return 1
 	}
 	return 0
 }
 
-func runServer(ctx context.Context, o *options, ev *Events, stderr io.Writer) error {
+func runServer(ctx context.Context, o *options, ev *Events, stderr io.Writer, qrencode string) error {
 	cfg, err := buildConfig(o)
 	if err != nil {
 		return err
@@ -330,23 +335,35 @@ func runServer(ctx context.Context, o *options, ev *Events, stderr io.Writer) er
 			}
 		}
 		params := confParams{ServerPublic: serverPub, Endpoint: netip.AddrPortFrom(public, srv.Port()), DNS: dnsServers, AllowedIPs: allowed, MTU: cfg.MTU}
+		if qrencode == "" {
+			fmt.Fprintln(stderr, "testpeer: qrencode is not installed, so no QR picture was made.")
+		}
+		// A stop request does not cut off the client files; each qrencode
+		// call has its own time limit.
+		qrCtx := context.WithoutCancel(ctx)
 		for _, c := range clients {
 			conf := c.render(params)
 			attrs := []any{"peer", c.Name, "public_key", c.Public.String(), "addresses", fmt.Sprint(c.Addrs)}
 			if o.outDir != "" {
-				confPath, pngPath, err := writeClientFiles(o.outDir, c.Name, conf)
+				confPath, pngPath, err := writeClientFiles(qrCtx, qrencode, o.outDir, c.Name, conf)
 				if err != nil {
 					return fmt.Errorf("writing client files: %w", err)
 				}
-				attrs = append(attrs, "conf", confPath, "qr_png", pngPath)
+				attrs = append(attrs, "conf", confPath)
+				if pngPath != "" {
+					attrs = append(attrs, "qr_png", pngPath)
+				}
 			}
 			ev.Emit("client", attrs...)
 			if o.printKeys {
-				qr, err := terminalQR(conf)
-				if err != nil {
-					return err
+				fmt.Fprintf(stderr, "# SECRET: %s.conf\n%s\n", c.Name, conf)
+				if qrencode != "" {
+					qr, err := terminalQR(qrCtx, qrencode, conf)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintln(stderr, qr)
 				}
-				fmt.Fprintf(stderr, "# SECRET: %s.conf\n%s\n%s\n", c.Name, conf, qr)
 			}
 		}
 	}

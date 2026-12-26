@@ -1308,7 +1308,6 @@ Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a d
 | Module or package | Version | Licence | Licence URL |
 |---|---|---|---|
 | `github.com/google/btree` | `v1.1.3` | Apache-2.0 | https://github.com/google/btree/blob/v1.1.3/LICENSE |
-| `github.com/skip2/go-qrcode` | `v0.0.0-20200617195104-da1b6568686e` | MIT | https://github.com/skip2/go-qrcode/blob/da1b6568686e/LICENSE |
 | `golang.org/x/crypto` | `v0.62.0` | BSD-3-Clause | https://cs.opensource.google/go/x/crypto/+/v0.62.0:LICENSE |
 | `golang.org/x/exp/constraints` | `v0.0.0-20261221221335-b60be12c2001` | BSD-3-Clause | https://cs.opensource.google/go/x/exp/+/b60be12c:LICENSE |
 | `golang.org/x/net` | `v0.65.0` | BSD-3-Clause | https://cs.opensource.google/go/x/net/+/v0.65.0:LICENSE |

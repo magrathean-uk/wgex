@@ -3,14 +3,20 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
-
-	qrcode "github.com/skip2/go-qrcode"
+	"time"
 )
+
+const qrencodeTimeout = 10 * time.Second
 
 // clientConf is a generated client: its private key is secret and only ever
 // written to a 0600 file or printed with --print-keys.
@@ -55,21 +61,59 @@ func (c clientConf) render(p confParams) string {
 	return b.String()
 }
 
-// writeClientFiles writes <name>.conf and <name>.png (QR of the .conf) with
-// mode 0600 and returns their paths.
-func writeClientFiles(dir, name, conf string) (string, string, error) {
+// findQRencode returns the path of the optional qrencode tool, or "" when it is
+// not installed.
+func findQRencode() string {
+	path, err := exec.LookPath("qrencode")
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// runQRencode returns the picture of conf that the tool at path writes to its
+// standard output. conf holds a private key, so it goes on standard input only.
+// The tool's standard error is discarded because it could echo that input.
+func runQRencode(ctx context.Context, path, conf string, format ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, qrencodeTimeout)
+	defer cancel()
+	args := append([]string{"-l", "M", "-8"}, format...)
+	cmd := exec.CommandContext(ctx, path, append(args, "-o", "-")...)
+	cmd.Stdin = strings.NewReader(conf)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	// Do not wait for ever on a child of the tool that keeps the output open.
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("qrencode: %w", err)
+	}
+	return out.Bytes(), nil
+}
+
+// writeClientFiles writes <name>.conf and, when qrencode is not "", <name>.png
+// (QR of the .conf), both with mode 0600. It returns their paths; the PNG path
+// is "" when no picture was made. Files from an earlier run are removed first, so
+// that an old .png never stays beside a newer .conf and an old mode never stays.
+func writeClientFiles(ctx context.Context, qrencode, dir, name, conf string) (string, string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
 	}
-	confPath := filepath.Join(dir, name+".conf")
+	confPath, pngPath := filepath.Join(dir, name+".conf"), filepath.Join(dir, name+".png")
+	for _, old := range []string{confPath, pngPath} {
+		if err := os.Remove(old); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", "", err
+		}
+	}
 	if err := os.WriteFile(confPath, []byte(conf), 0o600); err != nil {
 		return "", "", err
 	}
-	png, err := qrcode.Encode(conf, qrcode.Medium, 512)
+	if qrencode == "" {
+		return confPath, "", nil
+	}
+	png, err := runQRencode(ctx, qrencode, conf, "-t", "PNG", "-s", "8")
 	if err != nil {
 		return "", "", err
 	}
-	pngPath := filepath.Join(dir, name+".png")
 	if err := os.WriteFile(pngPath, png, 0o600); err != nil {
 		return "", "", err
 	}
@@ -77,10 +121,7 @@ func writeClientFiles(dir, name, conf string) (string, string, error) {
 }
 
 // terminalQR renders the .conf as a QR code using half-block characters.
-func terminalQR(conf string) (string, error) {
-	q, err := qrcode.New(conf, qrcode.Medium)
-	if err != nil {
-		return "", err
-	}
-	return q.ToSmallString(false), nil
+func terminalQR(ctx context.Context, qrencode, conf string) (string, error) {
+	out, err := runQRencode(ctx, qrencode, conf, "-t", "UTF8")
+	return string(out), err
 }
