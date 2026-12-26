@@ -167,7 +167,6 @@ private extension PFRule {
         switch address {
         case .any: return true
         case let .interfaceAddress(interface): return interface.name == "en0" && physical.contains(host)
-        case .interfaceNetwork: return false
         case let .literal(text):
             if text.hasPrefix("<") {
                 return table.contains { $0.contains(target) }

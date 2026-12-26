@@ -29,9 +29,4 @@ public final class InMemoryDaemonKeyProvider: DaemonKeyRemoving {
     public func removeWrappingKey() throws {
         storage.withLock { $0.removed = true }
     }
-
-    /// Whether `removeWrappingKey` ran.
-    public var isRemoved: Bool {
-        storage.withLock { $0.removed }
-    }
 }

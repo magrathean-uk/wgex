@@ -33,9 +33,6 @@
         public nonisolated static let green = success
         public nonisolated static let orange = caution
         public nonisolated static let red = error
-        public nonisolated static let purple = indigo
-        public static let gray = Color(uiColor: .systemGray)
-        public static let teal = Color(uiColor: .systemTeal)
         public nonisolated static let label = text
         /// Secondary text: row values, notes and footers.
         public nonisolated static let label2 = textSecondary

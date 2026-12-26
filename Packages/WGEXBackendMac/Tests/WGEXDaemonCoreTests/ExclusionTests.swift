@@ -97,7 +97,7 @@ private struct ExclusionTests {
         var physical = ["en0": ["192.168.20.10"]]
         physical[v6, default: []].append("2001:db8:20::10")
         func verdict(_ probe: ExclusionProbe) -> PFRule.Action? {
-            rules.first { $0.admits(probe, physical: physical, lan: context.lanSubnets, table: context.tunnelRanges) }?.action
+            rules.first { $0.admits(probe, physical: physical, table: context.tunnelRanges) }?.action
         }
         for (interface, own, excluded, outside) in [
             ("en0", "192.168.20.10", "192.168.20.30", "203.0.113.50"),
@@ -238,7 +238,7 @@ package extension PFRule {
 
     /// A conservative matcher: group and route-to selectors are treated as matching any packet, so a pass that
     /// could apply is never missed; ICMP-type rules never match a TCP or UDP probe.
-    func admits(_ probe: ExclusionProbe, physical: [String: [String]], lan: [IPAddressRange], table: [IPAddressRange]) -> Bool {
+    func admits(_ probe: ExclusionProbe, physical: [String: [String]], table: [IPAddressRange]) -> Bool {
         guard icmpType == nil, admitsSender(of: probe) else { return false }
         if let direction, direction != (probe.out ? .outbound : .inbound) {
             return false
@@ -262,8 +262,6 @@ package extension PFRule {
             case .any: return true
             case let .interfaceAddress(interface):
                 return interface.name == probe.interface && physical[interface.name, default: []].contains(host)
-            case let .interfaceNetwork(interface):
-                return interface.name == probe.interface && lan.contains { $0.contains(target) }
             case let .literal(text):
                 if text.hasPrefix("<") {
                     return table.contains { $0.contains(target) }

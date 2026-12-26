@@ -48,7 +48,6 @@
         public enum Radius {
             public static let control = CGFloat(DesignSheet.Shape.controlRadius)
             public static let card = CGFloat(DesignSheet.Shape.cardRadius)
-            public static let sidebarRow = CGFloat(DesignSheet.Shape.sidebarRowRadius)
         }
 
         public enum Stroke {

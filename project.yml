@@ -87,6 +87,7 @@ targets:
       - package: WGEXUI
       - package: WGEXBackendMac
         product: WGEXDaemonClient
+      - package: WGEXPolicy
       - package: WGEXProfileStore
       - package: WGEXDiagnostics
       - package: Sparkle

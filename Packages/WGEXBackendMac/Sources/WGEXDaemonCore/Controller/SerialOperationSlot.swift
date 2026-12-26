@@ -45,11 +45,6 @@ package final class SerialOperationSlot: Sendable {
         }
     }
 
-    /// Host tests only: the number of queued waiters, so a test can open a held gate once a competitor is queued.
-    package var waiterCount: Int {
-        state.withLock { $0.waiters.count }
-    }
-
     /// Typed ports preserve their canonical error contract when a queued wait is cancelled.
     package func acquirePort() async throws(DaemonFailure) {
         do { try await acquire() }

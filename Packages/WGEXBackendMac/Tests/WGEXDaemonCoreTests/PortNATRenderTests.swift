@@ -289,7 +289,6 @@ private extension PFRule {
         switch address {
         case .any: return true
         case let .interfaceAddress(interface): return interface.name == "en0" && host == "192.168.64.2"
-        case .interfaceNetwork: return false
         case let .literal(text):
             if text.hasPrefix("<") {
                 return [try? IPAddressRange("0.0.0.0/0")].compactMap(\.self).contains { $0.contains(target) }

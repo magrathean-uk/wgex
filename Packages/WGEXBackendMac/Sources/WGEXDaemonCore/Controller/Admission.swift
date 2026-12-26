@@ -418,7 +418,6 @@ internal extension TunnelController {
         if input {
             onDemandInputReceived()
         }
-        controlReceipts = admissions.latestReceipt
         return Admission(ledger: admissions, record: record)
     }
 

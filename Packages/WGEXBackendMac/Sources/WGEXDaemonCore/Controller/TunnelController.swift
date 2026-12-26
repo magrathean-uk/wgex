@@ -76,8 +76,6 @@ public actor TunnelController {
     /// The receipt of the newest command whose reservation claimed an intent; an older start, stop or release reaching its
     /// reservation later is superseded, so reservations land in receipt order.
     internal var newestStartAt: UInt64 = 0
-    /// The newest receipt handed out (`AdmissionLedger.latestReceipt`).
-    internal var controlReceipts: UInt64 = 0
     /// The receipt of the newest command whose reservation ended the intent (a stop, a recovery stop, a cutover rollback);
     /// a start received before it is superseded, so a stop received later always wins.
     internal var intentEndedAt: UInt64 = 0

@@ -20,7 +20,6 @@ private let package = Package(
     ],
     dependencies: [
         .package(path: "../WGEXCore"),
-        .package(path: "../WGEXPolicy"),
         .package(path: "../WGEXEngineInterface"),
     ],
     targets: [
@@ -28,7 +27,6 @@ private let package = Package(
             name: "WGEXTesting",
             dependencies: [
                 .product(name: "WGEXCore", package: "WGEXCore"),
-                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
                 .product(name: "WGEXEngineInterface", package: "WGEXEngineInterface"),
             ],
             swiftSettings: swiftSettings,

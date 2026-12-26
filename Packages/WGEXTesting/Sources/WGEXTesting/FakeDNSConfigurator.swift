@@ -14,11 +14,6 @@ public final class FakeDNSConfigurator: DNSConfigurating {
         self.faults = faults
     }
 
-    /// Generation that published the current configuration.
-    public var publishingGeneration: Generation? {
-        published.withLock { $0?.generation }
-    }
-
     /// Publishes the configuration.
     public func apply(_ configuration: DNSConfiguration, generation: Generation) async throws(DaemonPortError) {
         if let error = faults.fault(at: "apply", as: DaemonPortError.self) {
