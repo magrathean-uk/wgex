@@ -246,6 +246,7 @@ class Faults(unittest.TestCase):
                           (lambda r: r["steps"].append(dict(r["steps"][0])), "iphone record repeats step(s) " + STEPS[0]),
                           (lambda r: r["steps"].append(dict(r["steps"][0], id="Z9")), "iphone record has step(s) that are not in the checklist: Z9"),
                           (lambda r: r.update(format=99), "iphone record has format 99"),
+                          (lambda r: r.update(format=True), "iphone record has format True"),
                           (lambda r: r.pop("format"), "iphone record has format None")):
             with self.subTest(why=why[:60]):
                 verdicts, _ = self.fault(devices={"iphone": edited(edit), "ipad": device("ipad")})

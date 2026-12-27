@@ -199,7 +199,7 @@ def mac_track(commit, ledgers, scopes, ledger_os, scope_os, rows):
 
 def checklist_problems(record, template):
     """Why the steps of a device record are not the checklist, each step exactly once ([] when they are)."""
-    if record.get("format") != template["format"]:
+    if type(record.get("format")) is not int or record["format"] != template["format"]:  # true == 1 in Python
         return [f"has format {record.get('format')!r}, but the checklist has format {template['format']}"]
     expected, ids = [step["id"] for step in template["steps"]], [step.get("id") for step in record["steps"]]
     found = (("lacks step(s)", [i for i in expected if i not in ids]),
