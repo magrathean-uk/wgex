@@ -26,7 +26,6 @@
         }
     }
 
-    /// The Edit as Text state is shared with the iPhone and iPad editor (`EditorTextSession`); these names stay for the Mac.
+    /// The Edit as Text state is shared with the iPhone and iPad editor (`EditorTextSession`); this name stays for the Mac.
     package typealias MacTextSession = EditorTextSession
-    package typealias MacTextProblems = EditorTextProblems
 #endif

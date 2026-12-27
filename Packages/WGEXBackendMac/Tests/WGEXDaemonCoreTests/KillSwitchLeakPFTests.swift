@@ -188,12 +188,12 @@ private struct KillSwitchLeakPFTests {
     @Test
     func `a pass or quick rule ahead of the stock anchor means enforcement cannot be verified`() async throws {
         let early = "pass in quick on en1 all no state\n"
-        #expect(PacketFilterReadback.filterRuleBeforeStockAnchor(early + "anchor \"com.apple/*\" all\n"))
-        #expect(PacketFilterReadback.filterRuleBeforeStockAnchor("block drop quick on lo0 all\nanchor \"com.apple/*\" all\n"))
+        #expect(PFEarlierRules.scanMain(early + "anchor \"com.apple/*\" all\n").passes)
+        #expect(PFEarlierRules.scanMain("block drop quick on lo0 all\nanchor \"com.apple/*\" all\n").passes)
         // Translation, scrub, and rules after the anchor do not count.
-        #expect(!PacketFilterReadback.filterRuleBeforeStockAnchor(
+        #expect(!PFEarlierRules.scanMain(
             "scrub-anchor \"com.apple/*\" all fragment reassemble\nanchor \"com.apple/*\" all\n" + early,
-        ))
+        ).passes)
         let system = PFScriptedSystem(journal: PFMemoryJournal())
         let enforcer = try make(system)
         await system.setEarlierMainRule(early)

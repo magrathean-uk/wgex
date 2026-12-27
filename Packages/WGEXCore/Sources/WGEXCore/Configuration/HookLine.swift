@@ -87,11 +87,7 @@ public struct HookLine: Codable, Sendable, Hashable {
         self.phase = phase; self.text = text; self.retained = retained; self.line = line; self.classification = classification
     }
 
-    /// Lowercase hex SHA-256 of the phase and text, with length framing so lines cannot be re-split.
-    public var textHash: String {
-        HookLine.hex(SHA256.hash(data: HookLine.frame(phase, text)))
-    }
-
+    /// The phase and text with length framing, so lines cannot be re-split.
     fileprivate static func frame(_ phase: HookPhase, _ text: String) -> Data {
         Data("\(phase.rawValue):\(text.utf8.count):\(text)\n".utf8)
     }

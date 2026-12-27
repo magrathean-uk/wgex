@@ -86,10 +86,6 @@ internal final class TeardownNATRecordFault: PFTokenJournalling {
         base.readToken()
     }
 
-    internal func writeToken(_ token: String?) throws {
-        try base.writeToken(token)
-    }
-
     internal func writeNATRecovery(sources: [String], interfaces: [String], emptyPending: Bool) throws {
         if fault.on.withLock({ $0 }), !shrinking || (sources.isEmpty && !emptyPending) {
             throw DaemonFailure.pfJournal

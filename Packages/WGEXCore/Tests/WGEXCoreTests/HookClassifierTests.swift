@@ -131,7 +131,6 @@ private struct HookClassifierTests {
         #expect(a.hooksConsentHash == b.hooksConsentHash) // directive order across phases does not matter
         #expect(a.hooksConsentHash != c.hooksConsentHash)
         #expect(none.hooksConsentHash == nil)
-        #expect(a.hooks[0].textHash != a.hooks[1].textHash)
         // Survives encoding and an imported copy.
         let decoded = try JSONDecoder().decode(TunnelProfile.self, from: JSONEncoder().encode(a))
         #expect(decoded.hooksConsentHash == hash)

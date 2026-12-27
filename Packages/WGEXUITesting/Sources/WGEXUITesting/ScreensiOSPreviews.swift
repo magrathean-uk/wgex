@@ -122,7 +122,6 @@
 
         public func prepareImport(_: String) {}
         public func prepareScannedCode(_: String) {}
-        public func reportScanFailure(_: IOSScanFailure) {}
         public func importFile(at _: URL) {}
         public func createFromScratch() {}
         public func skipReview() {

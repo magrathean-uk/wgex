@@ -53,8 +53,6 @@ public protocol SecureInstallSystem: Sendable {
     func ancestors(bundlePath: String) throws -> [SecureInstallEntry]
     /// Strips ACLs and unsafe mode bits before changing ownership, on a single no-follow descriptor.
     func repair(_ entry: SecureInstallEntry, bundlePath: String) throws
-    func chown(_ entry: SecureInstallEntry, bundlePath: String, uid: UInt32, gid: UInt32) throws
-    func chmod(_ entry: SecureInstallEntry, bundlePath: String, mode: UInt16) throws
     func checkIdentity(bundlePath: String, daemonPath: String) throws -> SecureInstallIdentity
 }
 

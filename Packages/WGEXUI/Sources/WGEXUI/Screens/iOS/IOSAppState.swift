@@ -67,7 +67,6 @@
         func deleteProfile(_ id: UUID) async
         func prepareImport(_ text: String)
         func prepareScannedCode(_ payload: String)
-        func reportScanFailure(_ failure: IOSScanFailure)
         func importFile(at url: URL)
         /// Why a file opened from another app was refused, until dismissed. Such a file has no review, so no sheet opens for it.
         var refusedFile: String? { get }

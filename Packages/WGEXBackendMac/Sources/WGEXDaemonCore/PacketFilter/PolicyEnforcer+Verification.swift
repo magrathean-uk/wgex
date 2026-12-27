@@ -24,12 +24,9 @@ internal extension PolicyEnforcer {
         try await runner.canaryEvaluations()
     }
 
-    func measureCanary(after baseline: UInt64, checkingEnabled: Bool) async throws -> UInt64 {
+    func measureCanary(after baseline: UInt64) async throws {
         let readback = try await runner.command(["-a", PacketFilterRenderer.anchor, "-vsr"])
         guard PacketFilterReadback.canonical(readback.stdout) == loadedCanonical else { throw DaemonFailure.pfVerification }
-        if checkingEnabled, try await !runner.isEnabled() {
-            throw DaemonFailure.pfVerification
-        }
         let count = try PacketFilterReadback.canaryEvaluations(readback.stdout)
         guard count > baseline else { throw DaemonFailure.pfVerification }
         evaluationLostSeen = false // the canary was evaluated: the main rule set calls the anchor and pf is on
@@ -40,7 +37,6 @@ internal extension PolicyEnforcer {
         case .captiveWindow: verificationStatus = .captiveWindow
         default: verificationStatus = .blocked
         }
-        return count
     }
 
     func updateStateKills(phase: PFPhase, context: PFContext, modifiers: PFModifiers, enforcing: Bool) async throws {

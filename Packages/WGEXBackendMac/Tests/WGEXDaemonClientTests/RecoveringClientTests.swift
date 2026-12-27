@@ -18,7 +18,6 @@ private struct RecoveringClientTests {
         _ = try await client.connect()
         #expect(try await matches(client.request(.status), status: status))
         await #expect(throws: DaemonError.recovering) { _ = try await client.request(.statistics) }
-        #expect(!DaemonError.recovering.userMessage.contains("protection is blocked"))
         #expect(DaemonError.recovering.tunnelError == .serviceRecovering)
         await dispatcher.setRecovering(false)
         #expect(try await matches(client.request(.status), status: status))

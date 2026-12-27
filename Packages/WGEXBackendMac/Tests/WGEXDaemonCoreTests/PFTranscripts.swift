@@ -93,9 +93,10 @@ private struct PFTranscriptTests {
     @Test
     func `macOS 26 enable and reference table agree exactly`() throws {
         #expect(try PacketFilterReadback.token(PFTranscripts.read("enable")) == PFTranscripts.capturedToken)
-        #expect(try PacketFilterReadback.referenceTokens(PFTranscripts.read("references-with-token")) == [PFTranscripts.capturedToken])
+        let rows = try PacketFilterReadback.references(PFTranscripts.read("references-with-token"))
+        #expect(rows.map(\.token) == [PFTranscripts.capturedToken])
         for name in ["references-before", "references-after"] {
-            #expect(try PacketFilterReadback.referenceTokens(PFTranscripts.read(name)).isEmpty)
+            #expect(try PacketFilterReadback.references(PFTranscripts.read(name)).isEmpty)
         }
         #expect(try PacketFilterReadback.stockAnchorPresent(PFTranscripts.read("rules")))
         #expect(try PacketFilterReadback.matches(PFTranscripts.stdout("anchor-wgex"), rendered: ""))

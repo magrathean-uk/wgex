@@ -8,8 +8,6 @@ public enum OfficialWireGuardIdentity {
     public static let macAppBundleID = "com.wireguard.macos"
     /// `$(APP_ID_MACOS).network-extension` in the upstream project file.
     public static let macProviderBundleID = "com.wireguard.macos.network-extension"
-    public static let iosAppBundleID = "com.wireguard.ios"
-    public static let iosProviderBundleID = "com.wireguard.ios.network-extension"
 
     /// Exact match on the list's `(com.wireguard.macos)`, the list's `[VPN:com.wireguard.macos]` tag, or the show block's
     /// `NEProviderBundleIdentifier`. Any one is enough, so a half-read service is still treated as official. A prefix match

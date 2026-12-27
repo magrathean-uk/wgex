@@ -34,7 +34,6 @@
         public nonisolated static let label3 = textSecondary.opacity(0.7)
         public nonisolated static let separator = hairline
         public nonisolated static let window = pageBackground
-        public nonisolated static let pane = pageBackground
         public nonisolated static let red = error
 
         public enum Space {

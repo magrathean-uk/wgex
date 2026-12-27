@@ -101,10 +101,6 @@
             !showDockIcon
         }
 
-        public func activationPolicy(showDockIcon: Bool) -> NSApplication.ActivationPolicy {
-            hidesDock(showDockIcon: showDockIcon) ? .accessory : .regular
-        }
-
         /// The menu's Open, a reopen or any other request for the window ends the silent launch and settles an
         /// undecided one. Returns whether the presentation changed.
         @discardableResult
