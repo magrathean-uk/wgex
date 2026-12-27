@@ -16,6 +16,8 @@ spec.loader.exec_module(D)
 SHA = "a" * 40
 OTHER = "b" * 40
 ROWS = D.scope_rows()
+CHECKLIST = json.loads(D.DEVICE_TEMPLATE.read_text())
+STEPS = [step["id"] for step in CHECKLIST["steps"]]
 
 
 def ledger(os_name="26", candidate=SHA, exit_code=0, omissions=(), final=None):
@@ -54,8 +56,9 @@ def scope(os_name="26", commit=SHA, **status):
 
 def device(family, sha=SHA, results=None, tree_clean=True):
     results = results or {}
-    steps = [{"id": step, "result": results.get(step, "pass"), "note": ""} for step in ("A1", "B1", "C6", "D1")]
-    return {"device": family, "candidate_sha": sha, "tree_clean": tree_clean, "model": "iPhone 17", "os": "iOS 27.0", "date": "2026-12-22", "steps": steps}
+    steps = [{"id": step, "result": results.get(step, "pass"), "note": ""} for step in STEPS]
+    return {"format": CHECKLIST["format"], "device": family, "candidate_sha": sha, "tree_clean": tree_clean, "model": "iPhone 17", "os": "iOS 27.0",
+            "date": "2026-12-22", "steps": steps}
 
 
 class Run:
@@ -231,6 +234,31 @@ class Faults(unittest.TestCase):
         for tree_clean in (False, None):
             verdicts, _ = self.fault(devices={"iphone": device("iphone", tree_clean=tree_clean), "ipad": device("ipad")})
             self.assertEqual(verdicts["mobile"]["verdict"], "invalid", tree_clean)
+
+    def test_a_device_record_must_hold_every_checklist_step_exactly_once(self):
+        def edited(edit):
+            record = device("iphone")
+            edit(record)
+            return record
+
+        for edit, why in ((lambda r: r.update(steps=r["steps"][:1]), "iphone record lacks step(s) " + ", ".join(STEPS[1:])),
+                          (lambda r: r["steps"].pop(), "iphone record lacks step(s) " + STEPS[-1]),
+                          (lambda r: r["steps"].append(dict(r["steps"][0])), "iphone record repeats step(s) " + STEPS[0]),
+                          (lambda r: r["steps"].append(dict(r["steps"][0], id="Z9")), "iphone record has step(s) that are not in the checklist: Z9"),
+                          (lambda r: r.update(format=99), "iphone record has format 99"),
+                          (lambda r: r.pop("format"), "iphone record has format None")):
+            with self.subTest(why=why[:60]):
+                verdicts, _ = self.fault(devices={"iphone": edited(edit), "ipad": device("ipad")})
+                self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
+                self.assertEqual(len(verdicts["mobile"]["problems"]), 1)
+                self.assertIn(why, verdicts["mobile"]["problems"][0])
+
+    def test_a_waiver_does_not_stand_in_for_a_step_the_record_lacks(self):
+        iphone = device("iphone")
+        iphone["steps"] = [step for step in iphone["steps"] if step["id"] != "C6"]
+        verdicts, _ = self.fault(devices={"iphone": iphone, "ipad": device("ipad")}, waivers=[{"id": "iphone:C6", "reason": "no cellular SIM"}])
+        self.assertEqual(verdicts["mobile"]["verdict"], "invalid")
+        self.assertIn("iphone record lacks step(s) C6", verdicts["mobile"]["problems"])
 
     def test_an_open_device_step_has_no_status_and_is_a_fault(self):
         verdicts, _ = self.fault(devices={"iphone": device("iphone", results={"B1": None}), "ipad": device("ipad")})
