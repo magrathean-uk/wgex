@@ -195,7 +195,11 @@ t_dry_run_of_every_stage_runs_nothing_and_keeps_order() {
   assert_has "$output" "xcrun stapler staple" || return 1
   assert_has "$output" "generate_appcast --account wgex-release" || return 1
   assert_has "$output" "gh release create v2026.01.1" || return 1
-  assert_lacks "$output" "--ed-key-file"
+  assert_lacks "$output" "--ed-key-file" || return 1
+  # The signing settings are copied into the snapshot only where there are any, in a dry run as in a real one.
+  assert_has "$output" "dry-run: cp $fx/Config/Local.xcconfig" || return 1
+  rm "$fx/Config/Local.xcconfig"
+  assert_lacks "$(fixture_run "$fx" mac build --dry-run 2>&1)" "dry-run: cp $fx/Config/Local.xcconfig"
 }
 
 V=2026.01.1

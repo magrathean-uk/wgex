@@ -577,7 +577,7 @@ take_snapshot() {
   run_pub git -c core.hooksPath=/dev/null clone --quiet --shared --no-checkout "$root" "$snapshot" || die "cannot clone the source snapshot"
   run_pub git -C "$snapshot" -c core.hooksPath=/dev/null checkout --quiet --detach "$commit" || die "cannot check out $commit in the source snapshot"
   run cp -Rp "$root/Packages/WGEXEngine/Binary" "$snapshot/Packages/WGEXEngine/" || die "cannot copy the built engine"
-  if ((DRY)) || [[ -f "$root/Config/Local.xcconfig" ]]; then
+  if [[ -f "$root/Config/Local.xcconfig" ]]; then
     run cp "$root/Config/Local.xcconfig" "$snapshot/Config/Local.xcconfig" || die "cannot copy the signing settings"
   fi
   if ((DRY)); then
