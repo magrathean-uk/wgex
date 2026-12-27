@@ -153,7 +153,8 @@ private struct DaemonClientTests {
         #expect(await connections.next() == .connected(daemonBuild: 10))
         await transport.failConnections(8)
         await transport.interrupt()
-        while await connections.next() != .connected(daemonBuild: 10) {}
+        while let state = await connections.next(), state != .connected(daemonBuild: 10) {}
+        try #require(!Task.isCancelled, "The time limit cancelled the test before the client reconnected")
         #expect(clock.delays == [1, 2, 4, 8, 16, 32, 60, 60, 60].map { .seconds($0) })
         await client.disconnect()
     }
@@ -169,7 +170,8 @@ private struct DaemonClientTests {
         #expect(await connections.next() == .connected(daemonBuild: 10))
         await transport.failConnections(6)
         await transport.interrupt()
-        while await connections.next() != .connected(daemonBuild: 10) {}
+        while let state = await connections.next(), state != .connected(daemonBuild: 10) {}
+        try #require(!Task.isCancelled, "The time limit cancelled the test before the client reconnected")
         #expect(clock.delays.count == 7)
         #expect(clock.delays.allSatisfy { $0 <= .seconds(5) })
         await client.disconnect()
