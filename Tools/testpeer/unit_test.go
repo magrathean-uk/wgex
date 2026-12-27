@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -137,7 +138,8 @@ func TestHostsAndConf(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	cp, pp, err := writeClientFiles(dir, c.Name, conf)
+	tool := fakeQRencode(t, fakePictures)
+	cp, pp, err := writeClientFiles(context.Background(), tool.path, dir, c.Name, conf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +153,7 @@ func TestHostsAndConf(t *testing.T) {
 	if len(png) < 8 || string(png[1:4]) != "PNG" {
 		t.Fatal("QR file is not a PNG")
 	}
-	if q, err := terminalQR(conf); err != nil || !strings.ContainsAny(q, "█▀▄") {
+	if q, err := terminalQR(context.Background(), tool.path, conf); err != nil || !strings.ContainsAny(q, "█▀▄") {
 		t.Fatalf("terminal QR: %v", err)
 	}
 }

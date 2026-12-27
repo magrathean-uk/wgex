@@ -34,7 +34,6 @@
         public nonisolated static let label3 = textSecondary.opacity(0.7)
         public nonisolated static let separator = hairline
         public nonisolated static let window = pageBackground
-        public nonisolated static let pane = pageBackground
         public nonisolated static let red = error
 
         public enum Space {
@@ -48,7 +47,6 @@
         public enum Radius {
             public static let control = CGFloat(DesignSheet.Shape.controlRadius)
             public static let card = CGFloat(DesignSheet.Shape.cardRadius)
-            public static let sidebarRow = CGFloat(DesignSheet.Shape.sidebarRowRadius)
         }
 
         public enum Stroke {

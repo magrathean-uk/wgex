@@ -34,14 +34,6 @@ package struct TemporarySecureInstallSystem: SecureInstallSystem {
         throw DaemonFailure.hostSystem(EPERM)
     }
 
-    package func chown(_: SecureInstallEntry, bundlePath _: String, uid _: UInt32, gid _: UInt32) throws {
-        throw DaemonFailure.hostSystem(EPERM)
-    }
-
-    package func chmod(_: SecureInstallEntry, bundlePath _: String, mode _: UInt16) throws {
-        throw DaemonFailure.hostSystem(EPERM)
-    }
-
     package func checkIdentity(bundlePath _: String, daemonPath _: String) -> SecureInstallIdentity {
         SecureInstallIdentity(bundle: .unavailable, daemon: .unavailable)
     }

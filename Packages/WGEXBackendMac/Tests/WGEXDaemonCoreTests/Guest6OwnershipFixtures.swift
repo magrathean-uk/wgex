@@ -82,17 +82,11 @@ package final class ModelStack: Sendable {
 package actor ModelPolicy: DaemonPolicyManaging {
     private let base: HostPorts
     private let model: DarwinRouteKernelModel
-    private var failures = 0
     private var failuresAfterRouteFailure = 0
     /// The bound send's result for every evaluation: 0 or ENETUNREACH.
     package private(set) var probes: [Int32] = []
     package init(base: HostPorts, model: DarwinRouteKernelModel) {
         self.base = base; self.model = model
-    }
-
-    /// The next `count` evaluations fail as if the canary had no route, whatever the route model holds.
-    package func failProbes(_ count: Int) {
-        failures = count
     }
 
     package func apply(_ policy: PacketFilterPolicy) async throws(DaemonFailure) {
@@ -123,7 +117,7 @@ package actor ModelPolicy: DaemonPolicyManaging {
         await base.blocksTraffic()
     }
 
-    /// Once an RTM_ADD has failed, the next `count` evaluations fail as above.
+    /// Once an RTM_ADD has failed, the next `count` evaluations fail as if the canary had no route.
     package func failProbesAfterRouteFailure(_ count: Int) {
         failuresAfterRouteFailure = count
     }
@@ -131,10 +125,6 @@ package actor ModelPolicy: DaemonPolicyManaging {
     package func verifyEvaluation() async throws {
         let code = try model.boundSend(to: "192.0.2.1", interfaceIndex: 4)
         probes.append(code)
-        if failures > 0 {
-            failures -= 1
-            throw DaemonFailure(code: .pfCanaryFailed)
-        }
         if failuresAfterRouteFailure > 0, model.failedAdds > 0 {
             failuresAfterRouteFailure -= 1
             throw DaemonFailure(code: .pfCanaryFailed)

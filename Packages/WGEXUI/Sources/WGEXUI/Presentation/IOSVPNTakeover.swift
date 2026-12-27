@@ -11,7 +11,6 @@ public nonisolated enum IOSVPNTakeover {
     /// The system's connection status of a configuration (`NEVPNStatus`).
     public enum Status: Sendable, Equatable {
         case invalid, disconnected, connecting, connected, reasserting, disconnecting
-        internal var isDown: Bool { self == .invalid || self == .disconnected }
     }
 
     /// One of WGEX's configurations as the system reports it.

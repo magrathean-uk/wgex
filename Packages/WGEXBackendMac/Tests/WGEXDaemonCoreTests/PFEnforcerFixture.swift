@@ -53,13 +53,6 @@ package final class PFMemoryJournal: PFTokenJournalling {
     package func readToken() -> String? {
         value.withLock { $0.token }
     }
-
-    package func writeToken(_ token: String?) throws {
-        if failWrite {
-            throw DaemonFailure.pfJournal
-        }
-        value.withLock { $0.token = token }
-    }
 }
 
 package actor PFScriptedSystem: PacketFilterSystem {

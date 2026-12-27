@@ -556,9 +556,10 @@ package extension TunnelPhase {
     }
 }
 
-/// Waits, with no wall-clock deadline, until the condition holds; the caller's suite time limit reports a hang.
+/// Waits, with no wall-clock deadline, until the condition holds; the caller's suite time limit reports a hang. The limit
+/// cancels the test, and a cancelled task no longer sleeps, so the wait ends there instead of spinning for ever.
 package func eventually(_ condition: @Sendable () async -> Bool) async {
-    while await !condition() {
+    while await !condition(), !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(1))
     }
 }

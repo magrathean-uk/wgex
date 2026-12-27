@@ -1,17 +1,19 @@
-firezone (vendored subset of swift/apple)
+firezone (adapted code from swift/apple)
 
 Origin:      https://github.com/firezone/firezone.git, path swift/apple/
 Commit:      3b2e7a6225277f50fa3dc5e6572c9041f7c26bb7
 Licence:     Apache-2.0, see LICENSE in this directory (swift/apple/LICENSE)
 Copyright:   2024 Firezone, Inc.
 
-The files in this directory are verbatim copies from the origin commit. The
-origin ships no NOTICE file for swift/apple. Apache-2.0 section 4 applies to
-any file changed here: a changed file must carry a prominent notice of the
-change, and Vendor/PATCHES.md records it.
+No copies of the source files are kept here. WGEX adapts code from files that
+Vendor/PATCHES.md lists at the origin commit, and each destination file carries
+a header that says so. The licence text is beside this file.
+The origin ships no NOTICE file for swift/apple. Apache-2.0 section 4 applies:
+a file changed from the origin must carry a prominent notice of the change, and
+Vendor/PATCHES.md records it.
 
 Scope: only the files listed in Vendor/PATCHES.md. The grant covers the
 swift/apple subtree only. The elixir/ subtree of the origin repository is
 licensed under a source-available grant (Elastic-2.0), not Apache, and is excluded; nothing from it, from
 the portal or control plane, telemetry, authentication or the Rust engine is
-copied.
+used.

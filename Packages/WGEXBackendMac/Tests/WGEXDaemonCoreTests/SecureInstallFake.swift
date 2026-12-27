@@ -63,7 +63,7 @@ package final class FakeSecureInstallSystem: SecureInstallSystem {
         }
     }
 
-    package func chown(_ entry: SecureInstallEntry, bundlePath _: String, uid: UInt32, gid: UInt32) throws {
+    private func chown(_ entry: SecureInstallEntry, bundlePath _: String, uid: UInt32, gid: UInt32) throws {
         try state.withLock { value in
             if value.failRepair {
                 throw HostTestError.injected
@@ -75,7 +75,7 @@ package final class FakeSecureInstallSystem: SecureInstallSystem {
         }
     }
 
-    package func chmod(_ entry: SecureInstallEntry, bundlePath _: String, mode: UInt16) {
+    private func chmod(_ entry: SecureInstallEntry, bundlePath _: String, mode: UInt16) {
         state.withLock { value in
             value.modeCalls.append((entry.relativePath, mode))
             for index in value.entries.indices where value.entries[index].relativePath == entry.relativePath {

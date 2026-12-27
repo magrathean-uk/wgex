@@ -390,7 +390,7 @@ private extension KillSwitchPolicyTests {
         let packets = (OrdinaryPacket.physical + OrdinaryPacket.tunnelled).filter { packet in
             // A packet that no rule matches passes.
             rules.first {
-                $0.admits(packet.probe, physical: addresses, lan: context.lanSubnets, table: context.tunnelRanges)
+                $0.admits(packet.probe, physical: addresses, table: context.tunnelRanges)
             }?.action == .block
         }
         return Set(packets.map(\.name))

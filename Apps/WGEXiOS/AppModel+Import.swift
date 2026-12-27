@@ -17,9 +17,6 @@ internal nonisolated enum IOSImportMessage {
     internal static let tooLarge = "That file is too large to import."
     internal static let unreadableFile = "That file could not be read."
     internal static let badArchive = "That archive could not be read. Choose a ZIP of .conf files."
-    internal static let cameraDenied = "Camera access is off. Allow WGEX to use the camera in Settings, or add the tunnel another way."
-    internal static let cameraUnavailable = "No camera is available on this device."
-    internal static let unreadableCode = "That code could not be read. Hold the camera steady and try again."
 }
 
 internal extension AppModel {
@@ -48,16 +45,6 @@ internal extension AppModel {
         }
         reviewQueue = [makeReview(&bytes, name: Self.defaultImportName)]
         reviewPublished()
-    }
-
-    /// A scanner that could not deliver a payload shows its own plain message and never starts a review.
-    func reportScanFailure(_ failure: IOSScanFailure) {
-        beginImport()
-        switch failure {
-        case .cameraDenied: operationMessage = IOSImportMessage.cameraDenied
-        case .cameraUnavailable: operationMessage = IOSImportMessage.cameraUnavailable
-        case .unreadable: operationMessage = IOSImportMessage.unreadableCode
-        }
     }
 
     /// The Files picker lands here, and through `openIncomingFile` Open In and the share sheet. The size is checked before any

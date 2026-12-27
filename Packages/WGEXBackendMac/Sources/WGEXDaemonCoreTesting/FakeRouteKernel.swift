@@ -19,7 +19,6 @@ public actor FakeRouteKernel: RouteMessageExchanging, InterfaceIdentityReading {
 
     private var entries: [String: RouteMessage] = [:]
     private var identities: [String: TunnelIdentity] = [:]
-    private var assigned: [String: [IPAddressRange]] = [:]
     /// Creates the inert fixture with explicitly supplied state.
     public init() {}
     /// Returns an atomic in-memory snapshot without RTM_GET requests.
@@ -38,14 +37,9 @@ public actor FakeRouteKernel: RouteMessageExchanging, InterfaceIdentityReading {
         identities[name]
     }
 
-    /// Sets the addresses the fixture reports as assigned to an interface.
-    public func setAddresses(_ addresses: [IPAddressRange], named name: String) {
-        assigned[name] = addresses
-    }
-
-    /// Reads the fixture addresses of an interface; none unless set.
-    public func addresses(named name: String) -> [IPAddressRange] {
-        assigned[name] ?? []
+    /// The fixture's interfaces have no addresses.
+    public func addresses(named _: String) -> [IPAddressRange] {
+        []
     }
 
     /// Installs a recorded route reply in memory.

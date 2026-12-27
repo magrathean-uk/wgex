@@ -8,11 +8,10 @@ import WGEXDaemonProtocol
 public protocol PFTokenJournalling: Sendable {
     /// Complete durable ownership and write-ahead state.
     func readState() throws -> PFTokenState
-    /// Atomically replaces ownership and pending enable state.
+    /// Atomically replaces ownership and pending enable state. Must be durable before returning: a failure prevents every
+    /// rule load.
     func writeState(_ state: PFTokenState) throws
     func readToken() throws -> String?
-    /// Must be durable before returning. Failure prevents every rule load.
-    func writeToken(_ token: String?) throws
     /// Durably replaces the port translation's recovery record (`natSources`, `natInterfaces`, `emptyPending`, M08-T19)
     /// and nothing else; `writeState` leaves that record as it is.
     func writeNATRecovery(sources: [String], interfaces: [String], emptyPending: Bool) throws

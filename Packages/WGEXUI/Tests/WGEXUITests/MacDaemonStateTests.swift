@@ -149,10 +149,8 @@
             (.tunnel(.engine(code: -9)), .engine(code: -9)),
             (.disconnected, .backendUnavailable),
         ])
-        func `app operation adapter maps daemon categories without payload text`(_ error: DaemonError, _ expected: TunnelError) async {
-            await #expect(throws: expected) {
-                try await DaemonError.mapping { () async throws in throw error }
-            }
+        func `app operation adapter maps daemon categories without payload text`(_ error: DaemonError, _ expected: TunnelError) {
+            #expect(error.tunnelError == expected)
         }
 
         @Test

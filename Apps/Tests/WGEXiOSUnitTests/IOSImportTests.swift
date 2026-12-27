@@ -47,20 +47,6 @@ private struct IOSImportTests {
         #expect(model.profiles.isEmpty)
     }
 
-    @Test(arguments: [
-        (IOSScanFailure.cameraDenied, IOSImportMessage.cameraDenied),
-        (.cameraUnavailable, IOSImportMessage.cameraUnavailable),
-        (.unreadable, IOSImportMessage.unreadableCode),
-    ])
-    func `scanner failures show their own message and start no review`(_ failure: IOSScanFailure, _ message: String) {
-        let model = makeModel()
-        defer { finish(model) }
-        model.prepareImport("[Interface]")
-        model.reportScanFailure(failure)
-        #expect(model.review == nil)
-        #expect(model.operationMessage == message)
-    }
-
     // MARK: Files
 
     @Test

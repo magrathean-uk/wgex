@@ -60,12 +60,12 @@ Networking ownership is always in the privileged or extension process. UI proces
 | `WGEXBackendMac` → `WGEXDaemonClient` | WGEXCore, WGEXDaemonProtocol, WGEXProfileStore | macOS | nonisolated | `DaemonClient: TunnelBackend`, `ServiceController: ServiceControlling` |
 | `WGEXBackendMac` → `WGEXDaemonCore` | WGEXDaemonProtocol, WGEXEngineInterface, WGEXProfileStore, WGEXPolicy, WGEXCore, SystemConfiguration, `CWGEXSysShim` | macOS | nonisolated | `TunnelController`, `UTunDevice`, `RouteTable`, `DNSConfigurator`, `PacketFilter`, `UnderlayMonitor`, `UnderlayResolver` bridge, `Journal`, `DaemonSecretStore`, `ProfileRegistry`, `PowerMonitor`, `LoginSessionMonitor`, `LabGuard`, `ProtectionVerifier` |
 | `WGEXBackendMac` → `WGEXDaemonDiagnostics` | WGEXDaemonCore, WGEXDaemonProtocol, WGEXCore, WGEXDiagnostics | macOS | nonisolated, strict memory safety | `DaemonDiagnosticsAdapter`: the daemon's log rings and the diagnostics archive built from them |
-| `WGEXBackendNE` → `WGEXNEClient` | WGEXCore, WGEXPolicy, WGEXProfileStore, NetworkExtension | iOS, tvOS | nonisolated | `NEManagerClient: TunnelBackend`, `ProtocolConfigurationBuilder`, manager/session/factory protocols |
-| `WGEXBackendNE` → `WGEXNEProvider` | WGEXCore, WGEXPolicy, WGEXProfileStore, WGEXEngineInterface, NetworkExtension | iOS, tvOS | nonisolated | `ProviderController`, `NESettingsGenerator`, `PhysicalEndpointResolver` (`ProviderEndpointResolving`), path monitor, provider message handling |
+| `WGEXBackendNE` → `WGEXNEClient` | WGEXCore, WGEXPolicy, NetworkExtension | iOS, tvOS | nonisolated | `NEManagerClient: TunnelBackend`, `ProtocolConfigurationBuilder`, manager/session/factory protocols |
+| `WGEXBackendNE` → `WGEXNEProvider` | WGEXCore, WGEXProfileStore, WGEXEngineInterface, NetworkExtension | iOS, tvOS | nonisolated | `ProviderController`, `NESettingsGenerator`, `PhysicalEndpointResolver` (`ProviderEndpointResolving`), path monitor, provider message handling |
 | `WGEXPairing` | WGEXCore, Network, CryptoKit | all | nonisolated | Pairing v2: X-Wing HPKE, compact QR codec, framing, commitments, SAS, state machines, Bonjour advertiser/browser |
-| `WGEXUI` | WGEXCore, WGEXPolicy, SwiftUI | all | MainActor | Tokens, components, view models; builds for macOS, iOS and tvOS in `just check` (`#if !os(tvOS)` around reorder support) |
+| `WGEXUI` | WGEXCore, SwiftUI | all | MainActor | Tokens, components, view models; builds for macOS, iOS and tvOS in `just check` (`#if !os(tvOS)` around reorder support) |
 | `WGEXDiagnostics` | WGEXCore | all | nonisolated | Log categories, ring buffer, redactor, bundle builder (stored-zip writer) |
-| `WGEXTesting` | WGEXCore, WGEXPolicy, WGEXEngineInterface | all | nonisolated | `FakeTunnelBackend`, `FakeEngine: EngineControlling`, `FakeServiceController`, `FaultInjector`, `FakeClock`, fixtures, secret scanner |
+| `WGEXTesting` | WGEXCore, WGEXEngineInterface | all | nonisolated | `FakeTunnelBackend`, `FakeEngine: EngineControlling`, `FakeServiceController`, `FaultInjector`, `FakeClock`, fixtures, secret scanner |
 | `WGEXUITesting` | WGEXCore, WGEXUI, WGEXTesting | all | MainActor | Preview fakes, screenshot harness helpers |
 
 `WGEXCore` limits the Security import to `Packages/WGEXCore/Sources/WGEXCore/Secrets/PresharedKey.swift`, where `SecRandomCopyBytes` fills the key buffer, and the Darwin import to `Packages/WGEXCore/Sources/WGEXCore/Secrets/FileAccessControl.swift`. Strict memory safety is on only where the table says so and for the daemon executable (ADR-002). Nothing in a `Backend` package imports SwiftUI. Apps and the CLI link client products only; providers and the daemon link `WGEXEngine`. Provider-linked packages set `APPLICATION_EXTENSION_API_ONLY = YES`. Apps link `WGEXTesting` in Debug only (`#if DEBUG`, config-scoped dependency) for launch-argument fakes. Every package has a Swift Testing target. `Tools/lint/check-package-deps.sh` enforces this table.
@@ -454,7 +454,7 @@ Typed rule model → anchor text → `/sbin/pfctl` (`Process` with fixed path, a
 - Stock anchor check: the main ruleset must contain `anchor "com.apple/*"`; otherwise protection is `unknown` and no kill switch is claimed. A `pass` rule, a quick rule, a `nat`/`rdr`/`binat pass` rule, or an anchor called ahead of it that holds one (bounded walk: depth 3, 16 anchors; `com.apple*` anchors exempt) also makes protection `unknown` (`pfEarlierPass`, 308, its own reason, sticky until a clean main-rule-set check). It only changes the claim: stop, deactivate, release and recovery never fail on it. Evaluation order and sibling anchors are recorded per macOS release (`pfctl -a com.apple -s Anchors -v`).
 - Evaluation canary: a counting rule for root UDP to `192.0.2.1:9` on the underlay; the liveness monitor reads the counter, sends one datagram and reads the counter again with `pfctl -a com.apple/wgex -vsr`; it must have risen between the two reads, because ordinary packets raise it as well. It does so at daemon start, after every macOS build change, on configd/route notifications, and every 5 s while any blocking policy is active. No increment, pf disabled (`pfctl -d` by someone), or a changed anchor → `unknown`, re-enable and reload.
 
-Rule order (connected policy; the two LAN `pass quick` lines shown are superseded: a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
+Rule order (connected policy; a kill switch renders no LAN pass, only the link-local discovery passes listed in [protection semantics](protection-semantics.md); `<ulay>` = underlay interface, `<tun>` = utun; endpoints and resolvers from the controller):
 
 ```
 pass quick on lo0 all
@@ -464,8 +464,8 @@ pass out quick on <ulay> proto udp from any to <endpoint-ip> port <endpoint-port
 pass out quick on <ulay> proto tcp from any to <carrier-ip> port <carrier-port> user root keep state (if-bound)        # per carrier bootstrap address (phase 6)
 pass out quick on <ulay> proto {udp tcp} from any to <underlay-resolver-ip> port 53 user root keep state (if-bound)    # UnderlayResolver only
 pass out quick on <tun> proto {udp tcp} to <tunnel-dns-ip> port 53                                          # explicit; a tunnel DNS server on the LAN or outside AllowedIPs gets a pass on <ulay> here, nowhere else
-block drop out quick proto {tcp udp} from any to any port {53 853}                                          # DNS block precedes every LAN pass (golden-test asserts the index)
-pass out quick on <ulay> proto udp from any port 68 to {255.255.255.255, (<ulay>:network)} port 67
+block drop out quick proto {tcp udp} from any to any port {53 853}                                          # DNS block precedes the DHCP and discovery passes (golden-test asserts the index)
+pass out quick on <ulay> proto udp from any port 68 to {255.255.255.255, <lan-subnet>} port 67
 pass in  quick on <ulay> proto udp from any port 67 to 255.255.255.255 port 68                              # inbound DHCP: broadcast or the interface's own address only
 pass in  quick on <ulay> proto udp from any port 67 to (<ulay>) port 68
 pass out quick on <ulay> inet6 proto udp from fe80::/10 port 546 to ff02::1:2 port 547
@@ -474,8 +474,6 @@ pass quick on <ulay> inet6 proto icmp6 from {fe80::/10, ::} to {fe80::/10, ff02:
 pass in quick on <ulay> inet6 proto icmp6 from <endpoint-ip6> icmp6-type 2                                 # packet too big, endpoint flow only
 pass in quick on <ulay> inet proto icmp from <endpoint-ip4> icmp-type unreach code needfrag
 block drop out quick on <ulay> to <wgex_tunnel_ranges>                                                      # table: AllowedIPs minus 0/0 and ::/0, tunnel DNS, interface addresses; prevents tunnel-bound traffic reaching the LAN while the tunnel is down
-pass quick on <ulay> from (<ulay>:network) to (<ulay>:network)                         
-pass quick on <ulay> from any to {169.254.0.0/16, 224.0.0.0/24, 255.255.255.255, fe80::/10, ff02::/16}
 block drop quick all
 ```
 

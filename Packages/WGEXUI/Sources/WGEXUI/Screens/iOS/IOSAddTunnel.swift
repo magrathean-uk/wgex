@@ -217,13 +217,6 @@
             }
         }
 
-        /// Ends the report first, so the tunnel going off is not read as a start that failed.
-        private func turnOff(_ id: UUID) {
-            model.dismissImportOutcome()
-            Task { await model.setTunnel(id, on: false) }
-            onDone()
-        }
-
         // MARK: Review Tunnels (M07-T09's ticked list)
 
         private var reviewList: some View {
@@ -328,6 +321,13 @@
     }
 
     extension IOSAddTunnelSheet {
+        /// Ends the report first, so the tunnel going off is not read as a start that failed.
+        private func turnOff(_ id: UUID) {
+            model.dismissImportOutcome()
+            Task { await model.setTunnel(id, on: false) }
+            onDone()
+        }
+
         // MARK: Before the first VPN request
 
         /// Shown before any source, review or draft can reach a save: the first save makes iOS ask to add a VPN.

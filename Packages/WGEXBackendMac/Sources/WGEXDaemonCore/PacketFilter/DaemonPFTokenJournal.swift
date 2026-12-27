@@ -43,14 +43,4 @@ public struct DaemonPFTokenJournal: PFTokenJournalling {
     public func readToken() -> String? {
         journal.snapshot().pfToken
     }
-
-    public func writeToken(_ token: String?) throws {
-        guard token.map(PacketFilterReadback.validToken) != false else { throw DaemonFailure.pfToken }
-        var state = readState()
-        if state.token != token {
-            state.bootSession = nil; state.pid = nil
-        }
-        state.token = token
-        try writeState(state)
-    }
 }

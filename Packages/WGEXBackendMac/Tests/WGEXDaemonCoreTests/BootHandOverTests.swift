@@ -61,6 +61,8 @@ private struct BootHandOverTests {
                 }
             }
         }
+        // A wait that throws at the time limit must not leave the spinners running for the rest of the test run.
+        defer { stop.withLock { $0 = true } }
         install.release()
         try await rig.waitForPhase(\.isActive)
         try await waitForCondition { await controller.needsRecovery == false }

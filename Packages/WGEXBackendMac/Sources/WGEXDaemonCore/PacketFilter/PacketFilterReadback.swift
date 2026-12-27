@@ -205,19 +205,6 @@ public enum PacketFilterReadback {
         return parts[0] * 3600 + parts[1] * 60 + parts[2]
     }
 
-    /// Compatibility parser for read-only consumers of legacy labelled output and current tables.
-    public static func referenceTokens(_ text: String) -> Set<String> {
-        if let rows = try? references(text), !rows.isEmpty {
-            return Set(rows.map(\.token))
-        }
-        return Set(text.split(separator: "\n").compactMap { line in
-            let words = line.replacingOccurrences(of: ":", with: " : ").split(whereSeparator: \.isWhitespace)
-            guard let index = words.firstIndex(of: "Token"), index + 2 < words.count,
-                  words[index + 1] == ":", validToken(String(words[index + 2])) else { return nil }
-            return String(words[index + 2])
-        })
-    }
-
     /// The main ruleset's translation anchor (`pfctl -s nat`) that evaluates the daemon's nat ruleset.
     public static func natAnchorPresent(_ text: String) -> Bool {
         text.split(separator: "\n").contains { line in
@@ -231,14 +218,6 @@ public enum PacketFilterReadback {
             let words = line.split(whereSeparator: \.isWhitespace)
             return Array(words) == ["anchor", "\"com.apple/*\""] || Array(words) == ["anchor", "\"com.apple/*\"", "all"]
         }
-    }
-
-    /// Whether a filter rule of the main ruleset that pf evaluates before `anchor "com.apple/*"` passes traffic or is quick.
-    /// pf stops at a quick rule and lets a pass through unless a later rule blocks it, so such a rule can let traffic leave
-    /// before WGEX's anchor sees it: enforcement cannot be verified. Translation, scrub and table lines are not filter rules,
-    /// and anchors under `com.apple` are the system's own (see `PFEarlierRules`).
-    public static func filterRuleBeforeStockAnchor(_ text: String) -> Bool {
-        PFEarlierRules.scanMain(text).passes
     }
 
     /// PF's per-rule Evaluations field, never the packet or byte counter.

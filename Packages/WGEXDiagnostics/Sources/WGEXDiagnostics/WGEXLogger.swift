@@ -1,27 +1,15 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import os
-import WGEXCore
 
 /// An allowlist of public dynamic values. No arbitrary string constructor is provided.
 /// Keys, endpoint hosts and profile names cannot be wrapped as public values.
 public enum PublicLogValue: Sendable {
-    public enum Phase: String, Sendable { case idle, preparing, configuring, active, reasserting, stopping, failed }
-    case phase(Phase)
-    case errorCode(ConfigDiagnostic.Code)
-    case interfaceIndex(UInt32)
-    case generation(UInt64)
     case count(Int)
-    case duration(Duration)
 
     fileprivate var text: String {
         switch self {
-        case let .phase(value): value.rawValue
-        case let .errorCode(value): value.rawValue
-        case let .interfaceIndex(value): "utun\(value)"
-        case let .generation(value): String(value)
         case let .count(value): String(value)
-        case let .duration(value): String(describing: value)
         }
     }
 }

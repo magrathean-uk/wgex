@@ -107,8 +107,6 @@ internal final class AppModel: IOSAppState {
     internal private(set) var profilesUnavailable: MobileProfileRepository.Unavailable?
     /// Stored tunnels this version cannot read: listed apart, never started, and deleted only when asked (AppModel+Delete.swift).
     internal var unreadableTunnels: [IOSUnreadableTunnel] = []
-    /// Work a launch could not finish (old Keychain items, a manager removal); retried by the next `restoreProfiles()`.
-    internal private(set) var pendingCleanup = MobileProfileRepository.Pending()
     internal var isBusy = false
     /// Pending reviews in order: one for a single source, one per configuration for an archive.
     internal var reviewQueue: [ImportReviewModel] = []
@@ -325,7 +323,6 @@ internal extension AppModel {
             profiles = listed
             profilesUnavailable = nil
             await removeLeftoverKeysOnFirstLaunch()
-            pendingCleanup = pending
             if !pending.isEmpty {
                 operationMessage = Self.cleanupPendingMessage
             } else if operationMessage == Self.profilesUnavailableMessage {

@@ -33,10 +33,10 @@ testpeer --key-file ../../Tests/Fixtures/keys/server.key \
 | `--listen addr:port` | `0.0.0.0:51820` | WireGuard UDP. Repeatable; every address must use the same port. A single `0.0.0.0` (or `::`) uses `conn.NewDefaultBind()`, which always opens IPv4 and IPv6 wildcard sockets; without `--ipv6` the chaos wrapper drops IPv6-sourced datagrams. Specific addresses (LAN or loopback) use a small per-address bind; with `--ipv6` and no IPv6 address listed, `[::]` is added. |
 | `--key-file path` | none | Server private key: a bare base64 key (`wg genkey` output) or a wg-quick `PrivateKey = ...` line. Blank lines and lines starting with `#` or `;` are skipped, so the commented fixture files in `Tests/Fixtures/keys/` load as they are. Without it an ephemeral key is generated. |
 | `--client-key-file path` | none | A fixed client **public** key (a bare base64 key such as `Tests/Fixtures/keys/client1.pub`, or a `PublicKey = ...` line; same comment rules). Repeatable. Each file adds a peer `fixed-N` that takes the next inner addresses before any generated `--peers` (so `client1.pub` gets `10.77.0.2`). No `.conf` or QR is written for it: the test client already holds the matching private key. It is logged as a `client` event with its public key only. |
-| `--print-keys` | off | Prints secrets to **stderr**: the server private key, each client `.conf` and a terminal QR. Without this flag, no secret is printed or logged. |
+| `--print-keys` | off | Prints secrets to **stderr**: the server private key, each client `.conf` and, when `qrencode` is installed, a terminal QR. Without this flag, no secret is printed or logged. |
 | `--peers n` | `0` | Generates n client key pairs (`client-1` ...), addressed from the inner ranges. |
 | `--public-address ip` | none | Endpoint host written into client configs. Required when `--peers` is above 0. |
-| `--out-dir dir` | none | Writes `client-N.conf` and `client-N.png` (QR of the `.conf`), mode 0600. `--peers` needs either `--out-dir` or `--print-keys`. |
+| `--out-dir dir` | none | Writes `client-N.conf` and, when `qrencode` is installed, `client-N.png` (QR of the `.conf`), mode 0600. Without `qrencode` an older `client-N.png` is removed and one line on stderr says that no picture was made; a `qrencode` that fails ends the peer with an error. `--peers` needs either `--out-dir` or `--print-keys`. |
 | `--inner-cidr` | `10.77.0.0/24` | The server takes the first host (`10.77.0.1`) and clients follow. |
 | `--ipv6` | off | Adds the ULA range `--inner-cidr6` (default `fd77:6765:7800::/64`, server `::1`) and accepts WireGuard over IPv6. |
 | `--mtu` | `1420` | Tunnel MTU, also written into the client configs. |
@@ -122,6 +122,7 @@ Shared fixtures for other components live in `Tests/Fixtures/keys/` (P0-19); `--
 
 - golang.zx2c4.com/wireguard: MIT
 - gvisor.dev/gvisor: Apache-2.0, transitive and test-only
-- github.com/skip2/go-qrcode: MIT. It generates both the PNG and the terminal QR.
 - golang.org/x/net (`dns/dnsmessage`), x/crypto, x/exp, x/sys and x/time: BSD-3-Clause
 - github.com/google/btree: Apache-2.0
+
+Optional: `brew install qrencode` adds the PNG and terminal QR pictures; the peer runs it as a separate program and neither links nor ships it.

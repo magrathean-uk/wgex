@@ -321,12 +321,11 @@ public struct PFRule: Sendable, Equatable {
     public enum ProtocolName: String, Sendable { case udp, tcp, icmp, icmp6 }
     public enum Address: Sendable, Equatable {
         /// `interfaceAddress` is the interface's own addresses, `(en0)`, followed by pf as they change.
-        case any, literal(String), interfaceNetwork(PFInterface), interfaceAddress(PFInterface)
+        case any, literal(String), interfaceAddress(PFInterface)
         public var text: String {
             switch self {
             case .any: "any"
             case let .literal(value): value
-            case let .interfaceNetwork(interface): "(\(interface.name):network)"
             case let .interfaceAddress(interface): "(\(interface.name))"
             }
         }

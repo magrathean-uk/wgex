@@ -40,10 +40,6 @@ private struct PortNATDoubleFaultTests {
             base.readToken()
         }
 
-        func writeToken(_ token: String?) throws {
-            try base.writeToken(token)
-        }
-
         func writeNATRecovery(sources: [String], interfaces: [String], emptyPending: Bool) throws {
             try base.writeNATRecovery(sources: sources, interfaces: interfaces, emptyPending: emptyPending)
         }

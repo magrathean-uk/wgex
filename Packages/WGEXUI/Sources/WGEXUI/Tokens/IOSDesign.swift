@@ -33,9 +33,6 @@
         public nonisolated static let green = success
         public nonisolated static let orange = caution
         public nonisolated static let red = error
-        public nonisolated static let purple = indigo
-        public static let gray = Color(uiColor: .systemGray)
-        public static let teal = Color(uiColor: .systemTeal)
         public nonisolated static let label = text
         /// Secondary text: row values, notes and footers.
         public nonisolated static let label2 = textSecondary
@@ -43,11 +40,9 @@
         public nonisolated static let label3 = textSecondary.opacity(0.7)
         public nonisolated static let separator = hairline
         public nonisolated static let window = pageBackground
-        public nonisolated static let pane = pageBackground
         public static let fill = Color(uiColor: .tertiarySystemFill)
         public nonisolated static let selection = accent.opacity(0.16)
         public static let glass: Material = .regular
-        public static let popover: Material = .regular
 
         public typealias Space = IOSDesignScale.Space
         public typealias Radius = IOSDesignScale.Radius

@@ -16,8 +16,6 @@ public enum HealthInput: Sendable, Hashable {
     case handshakeCompleted(peer: PublicKey? = nil, at: Date)
     /// Reception from any peer; it does not say which one.
     case rx
-    /// Optional activity hint for accurate idle display; not a failure signal.
-    case transmitted
 }
 
 public enum HealthPathState: Sendable { case satisfied, unsatisfied }
@@ -106,7 +104,6 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
             if failures.removeValue(forKey: nil) != nil {
                 recoveringAt = now
             }
-        case .transmitted: break
         }
         return evaluate()
     }
