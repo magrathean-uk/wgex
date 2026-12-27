@@ -42,6 +42,8 @@ public actor ProviderController {
     internal var missingEndpoints: Set<PublicKey>?
     /// Failed or partial lookups in a row on this path; sets the wait before the next one.
     internal var failedLookups = 0
+    /// The number of the newest endpoint lookup; the result or failure of an older one is discarded.
+    internal var latestLookup: UInt64 = 0
     private var eventTask: Task<Void, Never>?
     private var pathTask: Task<Void, Never>?
     /// The endpoint lookup under way for the path stream or a retry, and the timer that starts the next retry.

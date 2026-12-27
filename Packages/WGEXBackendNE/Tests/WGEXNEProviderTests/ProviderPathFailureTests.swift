@@ -24,12 +24,12 @@ private actor ScriptedResolver: ProviderEndpointResolving {
         parked[call] != nil
     }
 
-    func release(call: Int, failing: Bool = false) {
+    func release(call: Int, failing: Bool = false, finding endpoints: [PublicKey: Endpoint] = [:]) {
         guard let continuation = parked.removeValue(forKey: call) else { return }
         if failing {
             continuation.resume(throwing: TunnelError.backendUnavailable)
         } else {
-            continuation.resume(returning: [:])
+            continuation.resume(returning: endpoints)
         }
     }
 
@@ -548,5 +548,53 @@ private struct ProviderPathRetryTests {
         // With a network, sockets that cannot be bound end the tunnel as before.
         await h.engine.emit(.engine(.socketsBumped(ok: false)))
         await eventually { await h.system.cancels == [.engine(code: -5)] }
+    }
+    /// Starts, then leaves network 7 for 8 while the lookup on 7 (call 2) is parked. The returned task ends once it is released.
+    private static func leaveDuringLookup(_ h: PathHarness) async throws -> Task<Void, any Error> {
+        try await h.start(); await h.resolver.script(call: 2, .park)
+        let left = Task { try await h.path(7) }
+        await eventually { await h.resolver.isParked(2) }
+        try await h.path(8)
+        return left
+    }
+
+    @Test(arguments: [false, true])
+    func `a lookup from before the tunnel left a network does nothing after it has come back`(failing: Bool) async throws {
+        let h = try PathHarness(profile: Self.twoPeers())
+        let peers = h.profile.peers
+        let left = try await Self.leaveDuringLookup(h)
+        await h.resolver.script(call: 4, .only(peers.map(\.publicKey)))
+        try await h.path(7)
+        await h.handshake()
+        let before = await h.engine.calls
+        #expect(before.contains(.updateEndpoints(count: 2)))
+        try await h.resolver.release(call: 2, failing: failing, finding: [peers[0].publicKey: Endpoint("203.0.113.9:51820")])
+        _ = await left.result
+        // The newest endpoints stay, nothing reconnects or rebinds a second time, and no further lookup is owed.
+        #expect(await h.engine.calls == before)
+        #expect(await !h.system.reasserting)
+        h.clock.advance(3600)
+        await drain()
+        #expect(await h.resolver.calls == 4)
+        await h.controller.stopTunnel(reason: 1)
+    }
+
+    @Test
+    func `an older result does not take the place of a repeated lookup`() async throws {
+        let h = try PathHarness(profile: Self.twoPeers())
+        let endpoints = Dictionary(uniqueKeysWithValues: h.profile.peers.compactMap { peer in peer.endpoint.map { (peer.publicKey, $0) } })
+        let left = try await Self.leaveDuringLookup(h)
+        await h.resolver.script(call: 4, .fail); await h.resolver.script(call: 5, .park)
+        await #expect(throws: TunnelError.backendUnavailable) { try await h.path(7) }
+        h.clock.advance(2)
+        await eventually { await h.resolver.isParked(5) }
+        let before = await h.engine.calls
+        try await h.resolver.release(call: 2, finding: [h.profile.peers[0].publicKey: Endpoint("203.0.113.9:51820")])
+        try await left.value
+        #expect(await h.engine.calls == before)
+        await h.resolver.release(call: 5, finding: endpoints)
+        await eventually { await h.count(.forceHandshake) == 2 }
+        #expect(await h.engine.calls.suffix(3) == [.updateEndpoints(count: 2), bump7, .forceHandshake])
+        await h.controller.stopTunnel(reason: 1)
     }
 }
