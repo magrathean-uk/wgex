@@ -81,9 +81,8 @@ private struct BootStartBudgetTests {
         #expect(rig.count("engine.create", since: baseline) == 2)
         #expect(rig.log.expiries.count == 1)
         // From the first blocking measurement on, nothing is claimed unknown and nothing is ever applied open.
-        let afterBlocked = rig.recorder.statuses.drop { $0.protection != .blocked }
-        #expect(afterBlocked.contains { $0.protection == .unknown } == false)
-        #expect(afterBlocked.contains { $0.protection == .unprotected } == false)
+        try await rig.recorder.flush(rig.controller)
+        #expect(RecoveryHistoryFault(rig.recorder.published) == nil)
         #expect(harness.trace.calls.dropFirst(baseline).contains("pf.disconnected") == false)
         // The abandoned generation's cleanup was deferred to the reconciliation that the requeue ran.
         let generation = await rig.controller.currentGeneration
@@ -328,5 +327,51 @@ private struct ExpiryFenceTests {
         let tail = recorder.statuses.drop { $0.phase != .idle }
         #expect(tail.isEmpty == false)
         #expect(tail.allSatisfy { $0.phase == .idle && $0.protection == .unprotected }, "the expiry published over the finished stop")
+    }
+}
+
+/// The check of the expiry test above, on made-up histories.
+@Suite(.timeLimit(.minutes(1)))
+private struct RecoveryHistoryTests {
+    private static func status(_ protection: ProtectionState) -> TunnelStatus {
+        var status = TunnelStatus.idle
+        status.phase = protection == .protected ? .active(.initial) : .preparing(.initial)
+        status.protection = protection
+        return status
+    }
+
+    @Test
+    func `a recovery that stays blocked until it is protected has no fault`() {
+        #expect(RecoveryHistoryFault([.unknown, .blocked, .blocked, .protected].map(Self.status)) == nil)
+    }
+
+    @Test
+    func `a history that ends early is a fault`() {
+        #expect(RecoveryHistoryFault([]) == .neverBlocked)
+        #expect(RecoveryHistoryFault([.protected].map(Self.status)) == .neverBlocked)
+        #expect(RecoveryHistoryFault([.blocked].map(Self.status)) == .neverRecovered)
+    }
+
+    @Test(arguments: [ProtectionState.unknown, .unprotected])
+    func `a delayed recorder still sees a claim between blocked and protected`(_ gap: ProtectionState) async throws {
+        let harness = try ControllerHarness(), controller = harness.controller
+        let events = controller.wireEvents.observe()
+        let (delayed, sink) = AsyncStream<DaemonServiceEvent>.makeStream()
+        let recorder = StatusRecorder(delayed)
+        for protection in [.blocked, gap, .protected] {
+            controller.wireEvents.yield(DaemonServiceEvent(event: .status(Self.status(protection)), profileID: nil, ownerUID: nil))
+        }
+        // Nothing has been delivered yet: read now, the history must not pass.
+        #expect(RecoveryHistoryFault(recorder.published) == .neverBlocked)
+        let delivery = Task {
+            try? await Task.sleep(for: .milliseconds(20))
+            for await event in events {
+                sink.yield(event)
+            }
+        }
+        defer { delivery.cancel() }
+        try await recorder.flush(controller)
+        #expect(recorder.published.map(\.protection) == [.blocked, gap, .protected])
+        #expect(RecoveryHistoryFault(recorder.published) == .claimed(gap))
     }
 }
