@@ -195,7 +195,9 @@ private struct ExclusionNameReviewTests {
 
     // MARK: A server given by name (#238)
 
-    private static func expectOnly(_ address: String, excludedIn harness: ControllerHarness, _ epoch: Generation, not server: String) async throws {
+    private static func expectOnly(
+        _ address: String, excludedIn harness: ControllerHarness, _ epoch: Generation, not server: String,
+    ) async throws {
         #expect(await exclusions(harness) == ranges([address]))
         #expect(await harness.controller.status.resolvedExclusions?.map(\.addresses) == [[address]])
         let routes = try await #require(harness.ports.routeItems[epoch])
