@@ -51,6 +51,34 @@ private struct StateStorageTests {
         #expect(try harness.directory.read("state") == Data([5]))
     }
 
+    /// #223: a scan cut short by an error must not pass for a complete list of a smaller directory.
+    @Test(arguments: [0, 1])
+    func `a scan that fails is an error and removes nothing`(names: Int) throws {
+        let scan = FailingScan()
+        let harness = try ControllerHarness(nextEntry: { scan.next($0) })
+        let child = try harness.directory.directory("child")
+        for name in ["a", "b"] { try child.replace(name, with: Data([1])) }
+        scan.arm(after: names)
+        #expect(throws: DaemonFailure.stateSystem(EIO)) { _ = try child.filenames() }
+        scan.arm(after: names)
+        #expect(throws: DaemonFailure.stateSystem(EIO)) { try child.removeFiles() }
+        #expect(try child.filenames() == ["a", "b"])
+        try child.removeFiles()
+        #expect(try child.filenames().isEmpty)
+    }
+
+    @Test
+    func `an errno left by an earlier call does not fail a complete scan`() throws {
+        // As if a call before the read had failed: the end of a clean scan leaves errno alone.
+        let harness = try ControllerHarness()
+        let child = try harness.directory.directory("child")
+        errno = EIO
+        #expect(try child.filenames().isEmpty)
+        try child.replace("a", with: Data([1]))
+        errno = EIO
+        #expect(try child.filenames() == ["a"])
+    }
+
     @Test
     func `descriptor remains rooted when the pathname is replaced`() throws {
         let harness = try ControllerHarness()

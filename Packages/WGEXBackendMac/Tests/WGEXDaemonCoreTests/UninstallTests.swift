@@ -88,6 +88,28 @@ private struct UninstallTests {
         #expect(harness.journal.snapshot().uninstall?.completed == true)
     }
 
+    /// #223: the profiles step deletes what the directory scan names, so a scan cut short leaves the step to do again.
+    @Test(arguments: [0, 1])
+    func `a profiles scan that fails leaves its step pending and the retry removes every registration`(names: Int) async throws {
+        let scan = FailingScan()
+        let fixture = try await Self.active(ControllerHarness(nextEntry: { scan.next($0) }))
+        let harness = fixture.harness
+        let profiles = try harness.directory.directory("profiles")
+        try profiles.replace("other.json", with: Data("{}".utf8))
+        let stored = try profiles.filenames()
+        #expect(stored.count > 1)
+        let armed = Mutex(true)
+        await harness.controller.setUninstallStepHook { step in
+            if step == .daemonProfiles, armed.withLock({ value in defer { value = false }; return value }) { scan.arm(after: names) }
+        }
+        #expect(try await fixture.call(.uninstall(purgeState: false)) == .error(.uninstallFailed(step: .daemonProfiles)))
+        #expect(harness.journal.snapshot().uninstall?.pendingStep == .daemonProfiles)
+        #expect(try profiles.filenames() == stored)
+        #expect(try await fixture.call(.uninstall(purgeState: false)) == .ok)
+        #expect(try profiles.filenames().isEmpty)
+        try await Self.expectNothingLeft(harness)
+    }
+
     @Test
     func `a port failure names its step and the retry resumes there`() async throws {
         let fixture = try await Self.active()
@@ -254,8 +276,8 @@ private extension UninstallTests {
     static let networkCalls = ["pf.", "routes.", "dns.", "engine.", "device."]
 
     /// A fixture with the profile installed, started and on start-before-login, and the kill switch (lockdown) engaged.
-    static func active() async throws -> CompositionFixture {
-        let harness = try ControllerHarness()
+    static func active(_ harness: ControllerHarness? = nil) async throws -> CompositionFixture {
+        let harness = try harness ?? ControllerHarness()
         let fixture = CompositionFixture(harness: harness)
         try await fixture.connect()
         _ = try await fixture.installAndStart()

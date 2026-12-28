@@ -1,12 +1,39 @@
 // SPDX-License-Identifier: MIT
 import Darwin
 import Foundation
+import Synchronization
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 import WGEXDaemonProtocol
 import WGEXEngineInterface
 import WGEXTesting
+
+/// Fails one directory scan as `readdir` does, with nil and an errno, after `names` entries other than "." and "..".
+package final class FailingScan: Sendable {
+    private let left = Mutex<Int?>(nil)
+
+    package init() {}
+
+    package func arm(after names: Int) {
+        left.withLock { $0 = names }
+    }
+
+    package func next(_ stream: UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? {
+        if left.withLock({ $0 == 0 }) {
+            left.withLock { $0 = nil }
+            errno = EIO
+            return nil
+        }
+        guard let entry = readdir(stream) else { return nil }
+        let first = entry.pointee.d_name.0, second = entry.pointee.d_name.1, third = entry.pointee.d_name.2
+        let dot = CChar(UInt8(ascii: "."))
+        if !(first == dot && (second == 0 || (second == dot && third == 0))) {
+            left.withLock { $0 = $0.map { $0 - 1 } }
+        }
+        return entry
+    }
+}
 
 package final class ControllerHarness: Sendable {
     package let root: URL
@@ -40,9 +67,10 @@ package final class ControllerHarness: Sendable {
         selfTestProbes: any SelfTestProbing? = nil,
         hookLines: [HookLine] = [],
         hooks: (@Sendable (HostTrace) -> HookService)? = nil,
+        nextEntry: @escaping StateDirectory.EntryReader = { readdir($0) },
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
-        directory = try StateDirectory(root: root)
+        directory = try StateDirectory(root: root, observingWrites: { _ in }, nextEntry: nextEntry)
         journal = try DaemonJournal(directory: directory)
         store = try DaemonSecretStore(directory: directory, keyProvider: InMemoryDaemonKeyProvider(key: Self.wrappingKey()))
         let repository = try DirectoryProfileRepository(directory: directory)
