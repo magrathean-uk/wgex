@@ -28,14 +28,35 @@ internal struct HeldImports {
     internal var items: [Item] = []
 }
 
+/// An Add and Activate that waits until the person agrees to turn off `outgoing`, the tunnel its question names. The agreement
+/// covers that tunnel only: when another one is running by then, the question is asked again.
+internal struct StagedSwitch {
+    internal enum Step {
+        /// Nothing is saved yet. `source` is the review the tunnel was prepared from, so its save is reported there.
+        case save(ProfileEditorModel, source: ImportReviewModel?)
+        /// The tunnel is saved and only its start is left.
+        case start(UUID)
+    }
+
+    internal let step: Step
+    internal let outgoing: UUID
+}
+
 /// Committing an imported tunnel, and the switch and outcome rows that follow it.
 internal extension AppModel {
     /// Saves the reviewed profile, then (when asked) starts that profile. Saving and starting are separate outcomes: a failed
     /// start leaves the saved profile in the list and `importOutcome` says what is connected now.
     /// `source` is the review being saved: it reports saving, failed (with the reason, kept for a retry) and saved, and
     /// is removed from the queue only once saved, so an item already added is never submitted again.
-    func commitImport(_ prepared: ProfileEditorModel, connect: Bool, source: ImportReviewModel? = nil) async {
+    /// `approved` is the running tunnel the person agreed to turn off; any other one is asked about first.
+    func commitImport(
+        _ prepared: ProfileEditorModel, connect: Bool, source: ImportReviewModel? = nil, approved: UUID? = nil,
+    ) async {
         guard !isBusy else { return }
+        if connect, let running = runningTunnel(), running != approved {
+            askToSwitch(.save(prepared, source: source ?? review), named: prepared.draft.name, outgoing: running)
+            return
+        }
         isBusy = true
         heldImports.saving = true
         defer { heldImports.saving = false; isBusy = false }
@@ -54,10 +75,9 @@ internal extension AppModel {
             return
         }
         source?.markSaved()
-        let previous = activeProfileID.flatMap { isTunnelOn($0) ? $0 : nil }.map(profileName)
         // Set before the list changes, so the Add sheet shows the outcome instead of closing on the new row.
         if connect {
-            importOutcome = IOSImportOutcome(profileID: saved.id, name: saved.name, start: .starting, previousName: previous)
+            importOutcome = IOSImportOutcome(profileID: saved.id, name: saved.name, start: .starting)
         }
         profiles.append(saved)
         selectedProfileID = saved.id
@@ -65,6 +85,31 @@ internal extension AppModel {
         operationMessage = nil
         await savePreferences()
         guard connect else { return }
+        await startImported(saved.id, approved: approved)
+    }
+
+    /// The tunnel that is on now, other than `incoming`: the one a start of `incoming` turns off.
+    func runningTunnel(besides incoming: UUID? = nil) -> UUID? {
+        activeProfileID.flatMap { $0 != incoming && isTunnelOn($0) ? $0 : nil }
+    }
+
+    /// Names the running tunnel and waits for `confirmSwitch` or `cancelSwitch`.
+    func askToSwitch(_ step: StagedSwitch.Step, named incoming: String, outgoing: UUID) {
+        let saves = if case .save = step { true } else { false }
+        stagedSwitch = StagedSwitch(step: step, outgoing: outgoing)
+        switchRequest = IOSSwitchRequest(runningName: profileName(outgoing), incomingName: incoming, savesIncoming: saves)
+    }
+
+    /// Starts the tunnel an Add and Activate saved. The running tunnel can have changed during the save, so it is read again
+    /// here, with no wait before the switch. The caller owns `isBusy`.
+    private func startImported(_ id: UUID, approved: UUID?) async {
+        let running = runningTunnel(besides: id)
+        if let running, running != approved {
+            askToSwitch(.start(id), named: profileName(id), outgoing: running)
+            return
+        }
+        let previous = running.map(profileName)
+        importOutcome = IOSImportOutcome(profileID: id, name: profileName(id), start: .starting, previousName: previous)
         guard let backend else {
             importOutcome?.start = .failed(connection: IOSImportOutcome.connectionNote(
                 previous: previous,
@@ -75,12 +120,12 @@ internal extension AppModel {
             return
         }
         let before = status
-        switch await startTunnel(saved.id, using: backend) {
+        switch await startTunnel(id, using: backend) {
         case .started:
             // Only the request was accepted; live status decides whether the tunnel came up. The status of the tunnel that ran
             // before is not about this one, although it may still be the latest.
             importOutcome?.start = .connecting
-            if status.phase != before.phase || status.activeProfileID == saved.id {
+            if status.phase != before.phase || status.activeProfileID == id {
                 observeImportOutcome(status)
             }
         case let .failed(stoppedPrevious, stopFailed, reason):
@@ -127,21 +172,32 @@ internal extension AppModel {
     }
 
     func confirmSwitch() async {
-        guard let prepared = stagedSwitch else { return }
-        let source = stagedSwitchReview
-        stagedSwitch = nil
-        stagedSwitchReview = nil
-        switchRequest = nil
+        guard let staged = stagedSwitch else { return }
         guard !isBusy else {
+            cancelSwitch()
             operationMessage = IOSEditFeedback.busy
             return
         }
-        await commitImport(prepared, connect: true, source: source)
+        stagedSwitch = nil
+        switchRequest = nil
+        switch staged.step {
+        case let .save(prepared, source):
+            await commitImport(prepared, connect: true, source: source, approved: staged.outgoing)
+        case let .start(id):
+            isBusy = true
+            defer { isBusy = false }
+            await startImported(id, approved: staged.outgoing)
+        }
     }
 
+    /// Starts nothing. A tunnel that was saved before the question stays, and its result says so.
     func cancelSwitch() {
+        if case let .start(id) = stagedSwitch?.step {
+            importOutcome?.start = .notStarted(connection: IOSImportOutcome.connectionNote(
+                previous: runningTunnel(besides: id).map(profileName), stoppedPrevious: false, stopFailed: false,
+            ))
+        }
         stagedSwitch = nil
-        stagedSwitchReview = nil
         switchRequest = nil
     }
 

@@ -208,14 +208,12 @@ internal extension AppModel {
     func importReviewed(_ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool) throws {
         guard !isBusy else { throw TunnelError.cancelled }
         let prepared = try ProfileEditorModel(profile: profile.droppingSenderProtection(), secrets: secrets)
+        let source = review
         // Add and Activate replaces a running connection only after the person has been told which one.
-        if connect, let running = activeProfileID, isTunnelOn(running), let current = profiles.first(where: { $0.id == running }) {
-            stagedSwitch = prepared
-            stagedSwitchReview = review
-            switchRequest = IOSSwitchRequest(runningName: current.name, incomingName: profile.name)
+        if connect, let running = runningTunnel() {
+            askToSwitch(.save(prepared, source: source), named: profile.name, outgoing: running)
             return
         }
-        let source = review
         Task { await commitImport(prepared, connect: connect, source: source) }
     }
 

@@ -123,6 +123,9 @@ private struct IOSEditDeleteImportTests {
         #expect(outcome.startLine.contains("saved"))
         #expect(outcome.startLine.contains("“Office” was turned off"))
         #expect(outcome.savedLine == "“Home” was saved.")
+        outcome.start = .notStarted(connection: "“Office” is still connected.")
+        #expect(outcome.isFinished && !outcome.isAwaited)
+        #expect(outcome.startLine == "“Home” was not started. It stays in the list. “Office” is still connected.")
     }
 
     @Test
