@@ -495,17 +495,22 @@ package extension HostPorts {
 /// unwinds, so a regression fails its test at an expectation or at the time limit instead of hanging the whole run
 /// (M1-25 B6). A fake adapter parks insensitively, as the real adapters do: wgex_create and an ioctl ignore
 /// cancellation, and the interleaving tests depend on a stale call returning after it was superseded.
+///
+/// A `release()` that comes before the caller lets that caller straight through. A test whose time limit is reached stops
+/// waiting for the caller and releases early; if that release were lost, the caller would park afterwards with nobody left
+/// to resume it, and the test that awaits it would hold the whole run.
 package final class Parking: Sendable {
-    private let waiter = Mutex<CheckedContinuation<Void, Never>?>(nil)
+    private struct State { var waiter: CheckedContinuation<Void, Never>?; var releasedEarly = false }
+    private let state = Mutex(State())
     package init() {}
 
-    /// Parks until `release()` (or cancellation, when `cancellable`); `onParked` runs once the caller is registered.
+    /// Parks until `release()` (or cancellation, when `cancellable`); `onParked` runs once the caller has arrived.
     package func park(cancellable: Bool = true, onParked: @Sendable () -> Void) async {
         if cancellable {
             await withTaskCancellationHandler {
                 await parkOnce(cancellable: true, onParked: onParked)
             } onCancel: {
-                release()
+                takeWaiter(rememberRelease: false)?.resume()
             }
         } else {
             await parkOnce(cancellable: false, onParked: onParked)
@@ -514,24 +519,34 @@ package final class Parking: Sendable {
 
     private func parkOnce(cancellable: Bool, onParked: @Sendable () -> Void) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let parkedNow = waiter.withLock { slot -> Bool in
-                guard !(cancellable && Task.isCancelled) else { return false }
-                slot = continuation
-                return true
+            // Cancellation is read under the lock: a cancel after it finds the caller registered and resumes it.
+            let (arrived, parked) = state.withLock { value -> (Bool, Bool) in
+                guard !(cancellable && Task.isCancelled) else { return (false, false) }
+                guard !value.releasedEarly else { value.releasedEarly = false; return (true, false) }
+                value.waiter = continuation
+                return (true, true)
             }
-            if parkedNow {
+            if arrived {
                 onParked()
-            } else {
+            }
+            if !parked {
                 continuation.resume()
             }
         }
     }
 
     package func release() {
-        waiter.withLock { slot -> CheckedContinuation<Void, Never>? in
-            defer { slot = nil }
-            return slot
-        }?.resume()
+        takeWaiter(rememberRelease: true)?.resume()
+    }
+
+    private func takeWaiter(rememberRelease: Bool) -> CheckedContinuation<Void, Never>? {
+        state.withLock { value in
+            defer { value.waiter = nil }
+            if value.waiter == nil, rememberRelease {
+                value.releasedEarly = true
+            }
+            return value.waiter
+        }
     }
 }
 

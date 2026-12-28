@@ -51,7 +51,7 @@ private struct PacketFilterEnforcerTests {
     @Test
     func `error readback withdraws captive passes even with stale modifiers`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: system)
+        let enforcer = try make(journal: journal, system: system) { await system.probe() }
         let window = try CaptiveWindowModel.open(seconds: 60, maximum: 300, continuous: .zero, wall: Date())
         try await enforcer.setModifiers(.init(
             allowLAN: false, captiveWindow: window, consoleUID: 501,
@@ -63,15 +63,14 @@ private struct PacketFilterEnforcerTests {
         let text = await system.loaded
         #expect(!text.contains("port 80 "))
         #expect(!text.contains("port 443 "))
-        await system.setCanary(1)
-        _ = try await enforcer.verifyCanary(after: 0)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .blocked)
     }
 
     @Test
     func `IPv6 only underlay renders the same family selected by the sender`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: system)
+        let enforcer = try make(journal: journal, system: system) { await system.probe() }
         let underlay = UnderlaySnapshot(
             v4: nil,
             v6: 6,
@@ -84,21 +83,19 @@ private struct PacketFilterEnforcerTests {
         try await enforcer.setModifiers(.init(allowLAN: false, captiveWindow: nil, consoleUID: 501, underlay: underlay))
         try await enforcer.apply(.error)
         #expect(await system.loaded.contains("on en6 inet6 proto udp from any to 2001:db8::1 port 9"))
-        await system.setCanary(1)
-        _ = try await enforcer.verifyCanary(after: 0)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .blocked)
     }
 
     @Test
     func `pfctl timeout releases the operation latch and a retry succeeds`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: system)
+        let enforcer = try make(journal: journal, system: system) { await system.probe() }
         await system.timeOutNextLoad()
         await #expect(throws: DaemonFailure.portTimedOut) { try await enforcer.apply(.error) }
         #expect(await enforcer.verificationStatus == .unknown)
         try await enforcer.apply(.error)
-        await system.setCanary(1)
-        _ = try await enforcer.verifyCanary(after: 0)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .blocked)
     }
 
@@ -117,22 +114,23 @@ private struct PacketFilterEnforcerTests {
             runner: PFCtl(system: system),
             journal: journal,
             context: context,
-            modifiers: PFModifiers(captiveWindow: true),
+            modifiers: PFModifiers(captiveWindow: true), canaryProbe: { await system.probe() },
         )
         try await enforcer.apply(.captiveWindow(expires: Date().addingTimeInterval(60)))
         try await enforcer.apply(.error)
         let text = await system.loaded
         #expect(try text == NetworkPortHarness.fixture("PacketFilterGoldens/error-lan0-captive0.pf"))
-        await system.setCanary(1)
-        _ = try await enforcer.verifyCanary(after: 0)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .blocked)
     }
 
-    private func make(journal: PFMemoryJournal, system: PFScriptedSystem) throws -> PolicyEnforcer {
+    private func make(
+        journal: PFMemoryJournal, system: PFScriptedSystem, canaryProbe: (@Sendable () async throws -> Void)? = nil,
+    ) throws -> PolicyEnforcer {
         try PolicyEnforcer(
             runner: PFCtl(system: system),
             journal: journal,
-            context: PFContext(underlay: PFInterface("en0"), consoleUID: 501),
+            context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: canaryProbe,
         )
     }
 
@@ -188,7 +186,7 @@ private struct PacketFilterEnforcerTests {
     @Test(arguments: [false, true])
     func `readback mismatch or missing stock anchor reports unknown`(stock: Bool) async throws {
         let journal = PFMemoryJournal(), recording = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: recording)
+        let enforcer = try make(journal: journal, system: recording) {} // no canary is ever counted
         if stock {
             await recording.setMissingStock()
         } else {
@@ -211,7 +209,12 @@ private struct PacketFilterEnforcerTests {
         if stock {
             #expect(await enforcer.siblingAnchors.contains("com.apple/200.AirDrop"))
         }
-        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyCanary(after: 0) }
+        if stock {
+            await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyEvaluation() }
+        } else {
+            try await enforcer.verifyEvaluation() // no policy is loaded, so there is nothing to check and nothing to claim
+        }
+        #expect(await enforcer.verificationStatus == .unknown)
     }
 
     @Test
@@ -229,15 +232,23 @@ private struct PacketFilterEnforcerTests {
     @Test
     func `canary must increment and rules must still match`() async throws {
         let journal = PFMemoryJournal(), recording = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: recording)
+        let counted = Mutex(true), replaced = Mutex(false)
+        let enforcer = try make(journal: journal, system: recording) {
+            if replaced.withLock({ $0 }) { await recording.setMismatch() }
+            if counted.withLock({ $0 }) { await recording.probe() }
+        }
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
         await recording.setCanary(5)
-        #expect(try await enforcer.verifyCanary(after: 4) == 5)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .protected)
-        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyCanary(after: 5) }
+        counted.withLock { $0 = false }
+        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyEvaluation() }
         #expect(await enforcer.verificationStatus == .unknown)
-        await recording.setMismatch()
-        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyCanary(after: 0) }
+        // The rules change between the two reads of the counter: a count that rises does not vouch for other rules.
+        counted.withLock { $0 = true }
+        replaced.withLock { $0 = true }
+        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyEvaluation() }
+        #expect(await enforcer.verificationStatus == .unknown)
     }
 
     @Test
@@ -269,7 +280,7 @@ private extension PacketFilterEnforcerTests {
     func `all peers AllowedIPs decide whether IPv4 can go direct`(routeCase: ([[String]], Bool)) async throws {
         let (peerRoutes, split) = routeCase
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal: journal, system: system)
+        let enforcer = try make(journal: journal, system: system) { await system.probe() }
         var profile = try ControllerHarness.makeProfile()
         let template = profile.peers[0]
         profile.peers = try peerRoutes.map { routes in
@@ -284,8 +295,7 @@ private extension PacketFilterEnforcerTests {
         ))
         try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
         #expect(await system.loaded.contains(Self.directIPv4) == split)
-        await system.setCanary(1)
-        _ = try await enforcer.verifyCanary(after: 0)
+        try await enforcer.verifyEvaluation()
         #expect(await enforcer.verificationStatus == .protected)
     }
 
@@ -519,11 +529,13 @@ private extension OutsideTrafficTests {
 }
 
 private struct PacketFilterLifecycleTests {
-    private func make(_ journal: PFMemoryJournal, _ recording: PFScriptedSystem) throws -> PolicyEnforcer {
+    private func make(
+        _ journal: PFMemoryJournal, _ recording: PFScriptedSystem, canaryProbe: (@Sendable () async throws -> Void)? = nil,
+    ) throws -> PolicyEnforcer {
         try PolicyEnforcer(
             runner: PFCtl(system: recording),
             journal: journal,
-            context: PFContext(underlay: PFInterface("en0"), consoleUID: 501),
+            context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: canaryProbe,
         )
     }
 
@@ -538,13 +550,14 @@ private struct PacketFilterLifecycleTests {
     }
 
     @Test
-    func `disabled PF invalidates an otherwise incrementing canary`() async throws {
+    func `disabled PF fails the check, whatever the counter held before`() async throws {
         let journal = PFMemoryJournal(), recording = PFScriptedSystem(journal: PFMemoryJournal())
-        let enforcer = try make(journal, recording)
+        let enforcer = try make(journal, recording) { await recording.probe() }
         try await enforcer.apply(.lockdown)
+        #expect(await enforcer.verificationStatus == .blocked)
         await recording.setCanary(9)
         await recording.setDisabled()
-        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyCanary(after: 8) }
+        await #expect(throws: DaemonFailure.pfVerification) { try await enforcer.verifyEvaluation() }
         #expect(await enforcer.verificationStatus == .unknown)
     }
 

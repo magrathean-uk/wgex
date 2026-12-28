@@ -206,7 +206,7 @@ private struct HealthEvaluatorTests {
         #expect(evaluator.evaluate().level == .unresponsive)
         _ = evaluator.consume(.rx); clock.advance(.seconds(2))
         #expect(evaluator.evaluate().level == .healthy)
-        _ = evaluator.consume(.transmitted); clock.advance(.seconds(5))
+        clock.advance(.seconds(5))
         #expect(evaluator.evaluate().level == .idle)
     }
 }

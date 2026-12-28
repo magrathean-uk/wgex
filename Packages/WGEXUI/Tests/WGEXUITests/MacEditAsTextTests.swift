@@ -47,7 +47,7 @@
             let key = model.privateKeyForField()
             var bytes = Array("[Interface]\nAddress = 10.0.0.2/32\n".utf8)
             let error = #expect(throws: ConfigParseError.self) { try model.applyConfigurationText(&bytes) }
-            let lines = try MacTextProblems.lines(#require(error))
+            let lines = try EditorTextProblems.lines(#require(error))
             #expect(lines.first == MacStrings.textIsNotAConfiguration)
             #expect(lines.count > 1)
             #expect(model.draft == draft)

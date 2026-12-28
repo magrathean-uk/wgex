@@ -14,11 +14,6 @@ public final class FakeRouteTable: RouteProgramming {
         self.faults = faults
     }
 
-    /// Routes per generation.
-    public var routesByGeneration: [Generation: [RouteSpec]] {
-        routes.withLock { $0 }
-    }
-
     /// Records the routes.
     public func install(_ newRoutes: [RouteSpec], generation: Generation) async throws(DaemonPortError) {
         if let error = faults.fault(at: "install", as: DaemonPortError.self) {

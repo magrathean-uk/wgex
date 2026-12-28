@@ -31,7 +31,6 @@ private let package = Package(
             dependencies: [
                 .product(name: "WGEXCore", package: "WGEXCore"),
                 .product(name: "WGEXPolicy", package: "WGEXPolicy"),
-                .product(name: "WGEXProfileStore", package: "WGEXProfileStore"),
             ],
             swiftSettings: swiftSettings,
             linkerSettings: [.linkedFramework("NetworkExtension")],
@@ -40,7 +39,6 @@ private let package = Package(
             name: "WGEXNEProvider",
             dependencies: [
                 .product(name: "WGEXCore", package: "WGEXCore"),
-                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
                 .product(name: "WGEXProfileStore", package: "WGEXProfileStore"),
                 .product(name: "WGEXEngineInterface", package: "WGEXEngineInterface"),
             ],

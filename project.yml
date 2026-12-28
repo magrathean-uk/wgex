@@ -87,8 +87,8 @@ targets:
       - package: WGEXUI
       - package: WGEXBackendMac
         product: WGEXDaemonClient
+      - package: WGEXPolicy
       - package: WGEXProfileStore
-      - package: WGEXDiagnostics
       - package: Sparkle
       # XcodeGen order-only package dependency plus config-scoped object linking (M1-01).
       - package: WGEXTesting

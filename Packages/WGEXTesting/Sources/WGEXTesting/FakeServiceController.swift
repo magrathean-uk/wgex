@@ -19,7 +19,6 @@ public final class FakeServiceController: ServiceControlling {
 
     private struct State {
         var current: ServiceState
-        var stateAfterRegister: ServiceState = .requiresApproval
         var calls: [Call] = []
         var continuations: [UUID: AsyncStream<ServiceState>.Continuation] = [:]
     }
@@ -37,11 +36,6 @@ public final class FakeServiceController: ServiceControlling {
     /// Calls received so far.
     public var calls: [Call] {
         storage.withLock { $0.calls }
-    }
-
-    /// State `register()` moves to; default `.requiresApproval`.
-    public func setStateAfterRegister(_ next: ServiceState) {
-        storage.withLock { $0.stateAfterRegister = next }
     }
 
     /// Moves to `next` and notifies observers (for example "user approved").
@@ -70,15 +64,15 @@ public final class FakeServiceController: ServiceControlling {
         return stream
     }
 
-    /// Moves to the configured post-register state.
+    /// Moves to `.requiresApproval`.
     public func register() async throws(ServiceError) {
-        let next = try record(.register, point: "register")
-        transition(to: next ?? .requiresApproval)
+        try record(.register, point: "register")
+        transition(to: .requiresApproval)
     }
 
     /// Moves to `.notRegistered`.
     public func unregister() async throws(ServiceError) {
-        _ = try record(.unregister, point: "unregister")
+        try record(.unregister, point: "unregister")
         transition(to: .notRegistered)
     }
 
@@ -87,14 +81,10 @@ public final class FakeServiceController: ServiceControlling {
         storage.withLock { $0.calls.append(.openApproval) }
     }
 
-    private func record(_ call: Call, point: FaultInjector.Point) throws(ServiceError) -> ServiceState? {
-        let next = storage.withLock { state in
-            state.calls.append(call)
-            return state.stateAfterRegister
-        }
+    private func record(_ call: Call, point: FaultInjector.Point) throws(ServiceError) {
+        storage.withLock { $0.calls.append(call) }
         if let error = faults.fault(at: point, as: ServiceError.self) {
             throw error
         }
-        return next
     }
 }

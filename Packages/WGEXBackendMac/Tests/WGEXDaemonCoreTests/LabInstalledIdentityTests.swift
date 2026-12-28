@@ -106,14 +106,6 @@
                 try walk.repair(entry, bundlePath: bundlePath)
             }
 
-            func chown(_ entry: SecureInstallEntry, bundlePath: String, uid: UInt32, gid: UInt32) throws {
-                try walk.chown(entry, bundlePath: bundlePath, uid: uid, gid: gid)
-            }
-
-            func chmod(_ entry: SecureInstallEntry, bundlePath: String, mode: UInt16) {
-                walk.chmod(entry, bundlePath: bundlePath, mode: mode)
-            }
-
             func checkIdentity(bundlePath: String, daemonPath: String) -> SecureInstallIdentity {
                 identity.identity(bundlePath: bundlePath, daemonPath: daemonPath)
             }

@@ -203,11 +203,12 @@ private struct KillSwitchLivenessTests {
         await composition.run(runtime: runtime, startListener: {}, startMonitors: {})
         _ = await sleeps.next(); _ = await sleeps.next()
         harness.clock.advance(.seconds(5))
-        while await sleeps.next() != .seconds(15) {}
+        try await sleeps.skip(through: .seconds(15))
         harness.clock.advance(.seconds(15))
-        while await sleeps.next() != .seconds(60) {}
+        try await sleeps.skip(through: .seconds(60))
         while !harness.clock.pendingSleeps.contains(.seconds(5)) {
-            _ = await sleeps.next()
+            let pause = await sleeps.next()
+            try #require(pause != nil, "The heartbeat never slept again")
         }
         var updates = await controller.statusUpdates().makeAsyncIterator()
         _ = await updates.next()
@@ -224,7 +225,7 @@ private struct KillSwitchLivenessTests {
         #expect(await controller.status.recoveryFailureReason == .secureInstallRequired)
         #expect(harness.journal.snapshot().pfToken == "100")
         #expect(await system.calls.filter { $0 == ["-E"] }.count == 2)
-        while await sleeps.next() != .seconds(5) {}
+        try await sleeps.skip(through: .seconds(5))
         await system.setFault(.disabled)
         harness.clock.advance(.seconds(5))
         while let status = await updates.next() {

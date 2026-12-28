@@ -14,7 +14,7 @@ private struct PFJournalStorageTests {
         try journal.writeState(PFTokenState(token: "98765", bootSession: boot, pid: 123))
         let reopened = try DaemonPFTokenJournal(journal: DaemonJournal(directory: harness.directory))
         #expect(reopened.readState() == PFTokenState(token: "98765", bootSession: boot, pid: 123))
-        try reopened.writeToken(nil)
+        try reopened.writeState(PFTokenState())
         #expect(try DaemonPFTokenJournal(journal: DaemonJournal(directory: harness.directory)).readState() == PFTokenState())
     }
 
@@ -23,8 +23,7 @@ private struct PFJournalStorageTests {
     func `a malformed token is refused and the stored one stays`(malformed: String) throws {
         let harness = try ControllerHarness()
         let journal = DaemonPFTokenJournal(journal: harness.journal)
-        try journal.writeToken("98765")
-        #expect(throws: DaemonFailure.pfToken) { try journal.writeToken(malformed) }
+        try journal.writeState(PFTokenState(token: "98765"))
         #expect(throws: DaemonFailure.pfToken) { try journal.writeState(PFTokenState(token: malformed)) }
         #expect(journal.readToken() == "98765")
         #expect(try DaemonJournal(directory: harness.directory).snapshot().pfToken == "98765")

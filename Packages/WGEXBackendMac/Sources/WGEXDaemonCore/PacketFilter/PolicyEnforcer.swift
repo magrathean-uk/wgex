@@ -172,22 +172,6 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
         }
     }
 
-    /// Called with a baseline captured before the liveness monitor sends its canary.
-    /// A read-back change, missing stock anchor or non-incrementing counter invalidates trust.
-    public func verifyCanary(after baseline: UInt64) async throws -> UInt64 {
-        try await slot.acquire(); defer { slot.release() }
-        #if WGEX_LAB_BUILD
-            defer { DaemonDiagnostics.verifier(verificationStatus) }
-        #endif
-        guard let loadedText, !loadedText.isEmpty else {
-            verificationStatus = .unknown
-            throw DaemonFailure.pfVerification
-        }
-        verificationStatus = .unknown
-        do { return try await measureCanary(after: baseline, checkingEnabled: true) }
-        catch { appliedText = nil; throw error }
-    }
-
     public func verification() async -> PFVerificationStatus {
         verificationStatus
     }
@@ -274,7 +258,7 @@ public actor PolicyEnforcer: DaemonPolicyManaging {
             }
             let baseline = try await freshCanaryBaseline()
             try await sendCanary(canaryProbe)
-            _ = try await measureCanary(after: baseline, checkingEnabled: false)
+            try await measureCanary(after: baseline)
             if earlierPassSeen {
                 verificationStatus = .unknown
                 throw DaemonFailure(code: .pfEarlierPass)
@@ -506,7 +490,7 @@ internal extension PolicyEnforcer {
                 // A reload starts the rule's count at zero; a kept text needs a fresh count.
                 let baseline: UInt64 = if reloaded { 0 } else { try await freshCanaryBaseline() }
                 try await sendCanary(canaryProbe)
-                _ = try await measureCanary(after: baseline, checkingEnabled: false)
+                try await measureCanary(after: baseline)
             } catch {
                 // A blocking text only tightens: when pf does not evaluate it at all, that is what is reported, not a failed stop.
                 guard !Self.claims(policy), let failure = error as? DaemonFailure,

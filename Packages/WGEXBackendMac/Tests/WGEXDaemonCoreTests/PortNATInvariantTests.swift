@@ -261,13 +261,12 @@ private struct PortNATInvariantTests {
     /// Blocked only when allowed; otherwise no measurement at all until a fresh load. Never protected.
     static func reported(_ outcome: Outcome, _ enforcer: PolicyEnforcer, _ system: PFNATSystem) async throws {
         let before = await system.calls.count
-        await system.probe()
         if outcome.blockedAllowed {
-            _ = try await enforcer.verifyCanary(after: 0)
+            try await enforcer.verifyEvaluation()
             #expect(await enforcer.verification() == .blocked)
             return
         }
-        await #expect(throws: DaemonFailure.self) { _ = try await enforcer.verifyCanary(after: 0) }
+        await #expect(throws: DaemonFailure.self) { try await enforcer.verifyEvaluation() }
         #expect(await !system.calls[before...].contains(["-a", "com.apple/wgex", "-vsr"]))
         #expect(await enforcer.verification() == .unknown)
     }

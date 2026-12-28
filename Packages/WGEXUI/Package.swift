@@ -33,7 +33,6 @@ private let package = Package(
             name: "WGEXUI",
             dependencies: [
                 .product(name: "WGEXCore", package: "WGEXCore"),
-                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
             ],
             resources: [.process("Resources")],
             swiftSettings: swiftSettings,

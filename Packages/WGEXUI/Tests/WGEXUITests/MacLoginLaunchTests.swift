@@ -83,8 +83,8 @@
         func `the Dock follows Show WGEX in the Dock alone, at a login launch and an ordinary one`(login: Bool) {
             let presentation = MacLaunchPresentation(isLoginLaunch: login)
             #expect(presentation.silent == login)
-            #expect(presentation.activationPolicy(showDockIcon: false) == .accessory)
-            #expect(presentation.activationPolicy(showDockIcon: true) == .regular)
+            #expect(presentation.hidesDock(showDockIcon: false))
+            #expect(!presentation.hidesDock(showDockIcon: true))
         }
 
         @Test func `opening the window ends the silent launch and leaves the Dock as it was`() {
@@ -92,7 +92,7 @@
             let changed = presentation.windowRequested()
             #expect(changed)
             #expect(!presentation.silent)
-            #expect(presentation.activationPolicy(showDockIcon: false) == .accessory)
+            #expect(presentation.hidesDock(showDockIcon: false))
             let again = presentation.windowRequested()
             #expect(!again)
             var ordinary = MacLaunchPresentation(isLoginLaunch: false)

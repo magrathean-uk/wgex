@@ -36,12 +36,6 @@ private let package = Package(
             dependencies: [
                 "WGEXDiagnostics",
                 .product(name: "WGEXCore", package: "WGEXCore"),
-                .product(name: "WGEXEngineInterface", package: "WGEXEngineInterface"),
-                .product(name: "WGEXPolicy", package: "WGEXPolicy"),
-                .product(name: "WGEXDaemonCore", package: "WGEXBackendMac"),
-                .product(name: "WGEXDaemonCoreTesting", package: "WGEXBackendMac"),
-                .product(name: "WGEXDaemonProtocol", package: "WGEXBackendMac"),
-                .product(name: "WGEXTesting", package: "WGEXTesting"),
             ],
             swiftSettings: swiftSettings,
         ),

@@ -92,16 +92,6 @@ public struct SystemSecureInstall: SecureInstallSystem {
         #endif
     }
 
-    /// Legacy split repair calls are refused; production always uses the atomic descriptor operation.
-    public func chown(_: SecureInstallEntry, bundlePath _: String, uid _: UInt32, gid _: UInt32) throws {
-        throw DaemonFailure.hostSystem(EPERM)
-    }
-
-    /// Legacy split repair calls are refused; production always uses the atomic descriptor operation.
-    public func chmod(_: SecureInstallEntry, bundlePath _: String, mode _: UInt16) throws {
-        throw DaemonFailure.hostSystem(EPERM)
-    }
-
     /// Checks both bundle and daemon against their signing requirements: pinned in Release, measured now in Lab builds.
     public func checkIdentity(bundlePath: String, daemonPath: String) throws -> SecureInstallIdentity {
         try Self.requireHost()

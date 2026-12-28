@@ -28,10 +28,6 @@ private final class RecoveryPFJournal: PFTokenJournalling {
     func readToken() -> String? {
         readState().token
     }
-
-    func writeToken(_ token: String?) {
-        state.withLock { $0.token = token }
-    }
 }
 
 /// Models macOS 26 reference ownership, including an enable whose output cannot be parsed.
