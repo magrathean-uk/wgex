@@ -549,6 +549,7 @@ private struct ProviderPathRetryTests {
         await h.engine.emit(.engine(.socketsBumped(ok: false)))
         await eventually { await h.system.cancels == [.engine(code: -5)] }
     }
+
     /// Starts, then leaves network 7 for 8 while the lookup on 7 (call 2) is parked. The returned task ends once it is released.
     private static func leaveDuringLookup(_ h: PathHarness) async throws -> Task<Void, any Error> {
         try await h.start(); await h.resolver.script(call: 2, .park)
@@ -573,8 +574,7 @@ private struct ProviderPathRetryTests {
         // The newest endpoints stay, nothing reconnects or rebinds a second time, and no further lookup is owed.
         #expect(await h.engine.calls == before)
         #expect(await !h.system.reasserting)
-        h.clock.advance(3600)
-        await drain()
+        h.clock.advance(3600); await drain()
         #expect(await h.resolver.calls == 4)
         await h.controller.stopTunnel(reason: 1)
     }
