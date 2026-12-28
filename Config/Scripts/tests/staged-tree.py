@@ -20,6 +20,60 @@ def listed(*arguments):
     return {name for name in data.decode().split("\0") if name}
 
 
+def copy_files(root, names, tree):
+    """Copy the named files from root to tree; returns {name: (Git mode, link text or None)} for what was copied.
+
+    A symbolic link stays a link with the same text. One that would not reach a copied file is an error that names it: the
+    linters would otherwise read a different tree. An ordinary file deleted from the checkout is left out, as Git would."""
+    copied = {}
+    for name in sorted(names):
+        source, destination = root / name, tree / name
+        if source.is_symlink():
+            copied[name] = ("120000", os.readlink(source))
+        elif source.is_file():
+            copied[name] = ("100755" if source.stat().st_mode & 0o100 else "100644", None)
+        else:
+            continue
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination, follow_symlinks=False)
+    unsupported = []
+    top = Path(os.path.realpath(tree))
+    for name, (_, link) in copied.items():
+        if link is None:
+            continue
+        target = Path(os.path.realpath(tree / name))
+        if os.path.isabs(link):
+            unsupported.append(f"{name} -> {link} (absolute target)")
+        elif not target.is_relative_to(top):
+            unsupported.append(f"{name} -> {link} (target outside the repository)")
+        elif not target.is_file():
+            unsupported.append(f"{name} -> {link} (target is not a file in the snapshot)")
+    if unsupported:
+        raise RuntimeError("snapshot cannot keep these symbolic links: " + "; ".join(unsupported))
+    return copied
+
+
+def check_index(tree, copied):
+    """Refuse an index of tree that lacks a copied file, or holds it with another mode or another link text."""
+    listing = subprocess.check_output(["git", "-C", str(tree), "ls-files", "--stage", "-z"]).decode()
+    staged = {}
+    for record in filter(None, listing.split("\0")):
+        fields, name = record.split("\t", 1)
+        staged[name] = fields.split()[:2]
+    wrong = []
+    for name, (mode, link) in copied.items():
+        staged_mode, blob = staged.get(name, (None, None))
+        if staged_mode is None:
+            wrong.append(f"{name} (not staged)")
+        elif staged_mode != mode:
+            wrong.append(f"{name} (mode {staged_mode}, not {mode})")
+        elif link is not None and subprocess.check_output(
+                ["git", "-C", str(tree), "cat-file", "blob", blob]) != os.fsencode(link):
+            wrong.append(f"{name} (another link text)")
+    if wrong:
+        raise RuntimeError("snapshot did not stage these files as copied: " + "; ".join(wrong))
+
+
 def main():
     started = time.monotonic()
     index_name = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-path", "index"], text=True).strip()
@@ -35,24 +89,16 @@ def main():
         work = Path(directory)
         tree = work / "staged-tree"
         tree.mkdir()
-        copied = set()
-        for name in sorted(tracked | new):
-            source = ROOT / name
-            if not source.is_file():
-                continue
-            destination = tree / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination, follow_symlinks=True)
-            copied.add(name)
+        copied = copy_files(ROOT, tracked | new, tree)
         # Manifest evaluation can inspect ignored binary target paths; never stage these products.
         binary = ROOT / "Packages/WGEXEngine/Binary"
         if binary.is_dir():
             shutil.copytree(binary, tree / "Packages/WGEXEngine/Binary", dirs_exist_ok=True)
         subprocess.run(["git", "init", "-q", "--template=", str(tree)], check=True)
         subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
-        staged = set(subprocess.check_output(["git", "-C", str(tree), "ls-files", "-z"]).decode().split("\0"))
-        if not copied <= staged or not new <= staged:
-            raise RuntimeError("snapshot did not stage every copied/new file")
+        check_index(tree, copied)
+        if not new <= copied.keys():
+            raise RuntimeError("snapshot did not copy every new file")
         env = os.environ | {"WGEX_BUILD_ROOT": str(work / "builds")}
         results = []
         for label, command in (("licences", ["bash", "Tools/lint/check-licences.sh"]),
@@ -65,7 +111,9 @@ def main():
             results.append(result.returncode)
         if hashlib.sha256(index.read_bytes()).digest() != original_index:
             raise RuntimeError("real index changed during the disposable-tree proof")
-        print(f"staged-tree: {len(copied)} files, {len(new)} new files all staged; real index byte hash unchanged", flush=True)
+        links = sum(link is not None for _, link in copied.values())
+        print(f"staged-tree: {len(copied)} files ({links} symbolic links), {len(new)} new files all staged; "
+              "real index byte hash unchanged", flush=True)
         print(f"staged-tree: total seconds={time.monotonic() - started:.2f}", flush=True)
         return 1 if any(results) else 0
 
