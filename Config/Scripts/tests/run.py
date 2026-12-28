@@ -8431,7 +8431,8 @@ class ShardedRunnerTests(unittest.TestCase):
     """The exit status of this file's own command line, in one process and with --jobs. `unittest.TestSuite` is a name that
     loads and holds no test."""
 
-    PASSING = "PackageResolvedTests.test_the_repository_pin_is_consistent"
+    # A test on a tree of its own, so that nothing in the repository but the runner can turn these red.
+    PASSING = "PackageResolvedTests.test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it"
 
     def run_selftest(self, *arguments):
         return subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), *arguments],
