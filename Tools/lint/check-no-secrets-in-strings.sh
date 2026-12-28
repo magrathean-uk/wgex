@@ -23,7 +23,7 @@ files() {
     done
   else
     local f
-    for f in "${REPO_FILES[@]}"; do printf '%s\0%s\0' "$f" "$(rel "$f")"; done
+    for f in "${REPO_FILES[@]}"; do printf '%s\0%s\0' "$f" "${f#"$LINT_ROOT"/}"; done
   fi
 }
 files "$@" | python3 -I "$LINT_ROOT/Tools/lint/secret-shapes.py"
