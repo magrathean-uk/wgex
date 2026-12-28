@@ -23,8 +23,8 @@ public final class StateDirectory: Sendable {
     private let observe: @Sendable (StateDirectoryWrite) throws -> Void
     /// Test-only fault seam: runs right after a rename published a file and before the directory sync.
     private let afterPublish: @Sendable (String) throws -> Void
-    /// Reads the next directory entry; tests replace it to fail part of the way through a scan.
-    package typealias EntryReader = @Sendable (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>?
+    /// Runs each read of a directory entry; tests replace it to fail part of the way through a scan.
+    package typealias EntryReader = @Sendable (_ read: () -> UnsafeMutablePointer<dirent>?) -> UnsafeMutablePointer<dirent>?
     private let nextEntry: EntryReader
 
     public convenience init(root: URL, ownerUID: uid_t = geteuid()) throws {
@@ -34,7 +34,7 @@ public final class StateDirectory: Sendable {
     package init(
         root: URL, ownerUID: uid_t = geteuid(), observingWrites: @escaping @Sendable (StateDirectoryWrite) throws -> Void,
         afterPublish: @escaping @Sendable (String) throws -> Void = { _ in },
-        nextEntry: @escaping EntryReader = { readdir($0) },
+        nextEntry: @escaping EntryReader = { $0() },
     ) throws {
         let path = root.path
         let temporary = try Self.temporaryRoot().path
@@ -121,7 +121,7 @@ public final class StateDirectory: Sendable {
         while true {
             // `readdir` answers nil at the end and on a failure; only errno tells them apart.
             errno = 0
-            guard let entry = nextEntry(stream) else {
+            guard let entry = nextEntry({ readdir(stream) }) else {
                 guard errno == 0 else { throw DaemonFailure.stateSystem(errno) }
                 break
             }

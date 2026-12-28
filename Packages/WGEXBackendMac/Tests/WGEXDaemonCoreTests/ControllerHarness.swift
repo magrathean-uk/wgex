@@ -19,13 +19,13 @@ package final class FailingScan: Sendable {
         left.withLock { $0 = names }
     }
 
-    package func next(_ stream: UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? {
+    package func next(_ read: () -> UnsafeMutablePointer<dirent>?) -> UnsafeMutablePointer<dirent>? {
         if left.withLock({ $0 == 0 }) {
             left.withLock { $0 = nil }
             errno = EIO
             return nil
         }
-        guard let entry = readdir(stream) else { return nil }
+        guard let entry = read() else { return nil }
         let first = entry.pointee.d_name.0, second = entry.pointee.d_name.1, third = entry.pointee.d_name.2
         let dot = CChar(UInt8(ascii: "."))
         if !(first == dot && (second == 0 || (second == dot && third == 0))) {
@@ -67,7 +67,7 @@ package final class ControllerHarness: Sendable {
         selfTestProbes: any SelfTestProbing? = nil,
         hookLines: [HookLine] = [],
         hooks: (@Sendable (HostTrace) -> HookService)? = nil,
-        nextEntry: @escaping StateDirectory.EntryReader = { readdir($0) },
+        nextEntry: @escaping StateDirectory.EntryReader = { $0() },
     ) throws {
         root = try StateDirectory.temporaryRoot().appendingPathComponent("wgex-core-" + UUID().uuidString)
         directory = try StateDirectory(root: root, observingWrites: { _ in }, nextEntry: nextEntry)
