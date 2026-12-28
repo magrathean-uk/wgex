@@ -99,6 +99,66 @@ private struct SelfTestFullTunnelTests {
         #expect(probes.calls.heads.isEmpty)
     }
 
+    // MARK: - A full tunnel with a DNS server that gives no usable address (#220)
+
+    /// A DNS server inside both installed IPv4 halves.
+    private func planWithDNS(full: Bool = true) throws -> SelfTestPlan {
+        var plan = try plan(full: full)
+        plan.dnsServer = "10.77.0.1"
+        return plan
+    }
+
+    @Test(arguments: [[], ["0.0.0.0"], ["127.0.0.1", "169.254.1.1"]])
+    func `a DNS answer without a usable address never confirms a full tunnel, whatever the counters do`(answer: [String]) async throws {
+        let probes = FakeSelfTestProbes()
+        probes.onResolve = { _ in .addresses(answer) }
+        probes.onConnect = { _ in .refused }
+        let result = try await run(planWithDNS(), tunnel: growing, probes: probes, lookups: Lookups([["17.253.144.10"]]))
+        #expect(!result.passed && result.dns == .passed)
+        #expect(result.traffic == .failed(.noTraffic) && result.fallback != .passed)
+        // Asked again on every pass of the 20 s budget; the DNS server's port 53 is no substitute for the HEAD.
+        #expect(probes.calls.resolves.count == 4 && probes.calls.resolves.allSatisfy { $0.server == "10.77.0.1" })
+        #expect(probes.calls.heads.isEmpty && probes.calls.connects.isEmpty)
+    }
+
+    @Test
+    func `a usable answer after an empty one passes a full tunnel only with its HEAD`() async throws {
+        for (head, passes) in [(SelfTestProbeOutcome.success, true), (.timedOut, false)] {
+            let probes = FakeSelfTestProbes()
+            // The second lookup gets no reply: the first one still counts as the DNS round trip.
+            probes.onResolve = { call in
+                switch call {
+                case 0: .addresses([])
+                case 1: .noAnswer
+                default: .addresses(["17.253.144.10"])
+                }
+            }
+            probes.onHead = { _ in head }
+            let result = try await run(planWithDNS(), tunnel: growing, probes: probes, lookups: nil)
+            #expect(result.passed == passes && result.dns == .passed)
+            #expect(probes.calls.resolves.count == 3 && probes.calls.heads.first?.address == "17.253.144.10")
+            #expect(probes.calls.connects.isEmpty)
+        }
+    }
+
+    @Test
+    func `split DNS and an excluded target keep the documented fallback`() async throws {
+        let empty = FakeSelfTestProbes()
+        empty.onResolve = { _ in .addresses([]) }
+        empty.onConnect = { _ in .refused }
+        let split = try await run(planWithDNS(full: false), tunnel: growing, probes: empty, lookups: nil)
+        #expect(split.passed && split.traffic == .notApplicable(.noUsableAddress) && split.fallback == .passed)
+
+        // 17.0.0.0/8 is carved out of a full tunnel: the answer is usable but deliberately not routed.
+        let probes = FakeSelfTestProbes()
+        probes.onResolve = { _ in .addresses(["17.253.144.10"]) }
+        var plan = try plan(routes: ["0.0.0.0/5", "8.0.0.0/7", "10.0.0.0/8", "128.0.0.0/1"])
+        plan.dnsServer = "10.77.0.1"
+        let excluded = await run(plan, tunnel: growing, probes: probes, lookups: nil)
+        #expect(excluded.passed && excluded.traffic == .notApplicable(.splitTunnel) && excluded.fallback == .passed)
+        #expect(probes.calls.resolves.count == 1 && probes.calls.heads.isEmpty)
+    }
+
     @Test
     func `a split tunnel without DNS keeps the keepalive fallback and never asks the daemon's resolver`() async throws {
         let probes = FakeSelfTestProbes()

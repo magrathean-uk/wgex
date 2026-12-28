@@ -200,6 +200,9 @@ package struct SelfTestRunner: Sendable {
         // Real traffic: the HEAD when a usable address is inside the tunnel's routes, otherwise the split-tunnel fallback.
         if let target = progress.addresses.first(where: { Self.isGlobalUnicastIPv4($0) && insideRoutes($0) }) {
             await headStep(&progress, target: target, deadline: deadline)
+        } else if needsUsableAddress(progress) {
+            // The DNS server alone answered: no evidence of web traffic. The next pass asks for the name again.
+            progress.traffic = .failed(.noTraffic)
         } else {
             let reason: SelfTestSkipReason = progress.addresses.contains(where: Self.isGlobalUnicastIPv4) ? .splitTunnel : .noUsableAddress
             await splitFallbackStep(&progress, server: server, reason: reason, deadline: deadline)
@@ -225,10 +228,20 @@ package struct SelfTestRunner: Sendable {
         await idleGrowthStep(&progress, sample, deadline: deadline)
     }
 
-    /// The DNS query; false when the step has not passed (its outcome is recorded).
+    /// A full tunnel must pass the HEAD, and no answer so far gave an address to send it to (none at all, or a sinkhole's).
+    private func needsUsableAddress(_ progress: Progress) -> Bool {
+        plan.fullTunnel && !progress.addresses.contains(where: Self.isGlobalUnicastIPv4)
+    }
+
+    /// The DNS query; false when the step has not passed (its outcome is recorded). A well-formed reply passes it for good; it is
+    /// asked again only while a full tunnel still needs a usable address.
     private func resolveStep(_ progress: inout Progress, server: String, deadline: Duration) async -> Bool {
-        if progress.dns == .passed { return true }
-        guard let timeout = probeTimeout(deadline) else { progress.dns = .failed(.timedOut); return false }
+        let answered = progress.dns == .passed
+        if answered, !needsUsableAddress(progress) { return true }
+        guard let timeout = probeTimeout(deadline) else {
+            if !answered { progress.dns = .failed(.timedOut) }
+            return answered
+        }
         let resolution = await bounded(timeout, otherwise: SelfTestResolution.timedOut) {
             await probes.resolve(host: plan.host, server: server, interfaceIndex: plan.interfaceIndex, timeout: timeout)
         }
@@ -236,10 +249,11 @@ package struct SelfTestRunner: Sendable {
         case let .addresses(found):
             progress.addresses = found; progress.dns = .passed
             return true
-        case .noAnswer: progress.dns = .failed(.dnsNoAnswer)
-        case .timedOut: progress.dns = .failed(.timedOut)
+        case .noAnswer where !answered: progress.dns = .failed(.dnsNoAnswer)
+        case .timedOut where !answered: progress.dns = .failed(.timedOut)
+        case .noAnswer, .timedOut: break
         }
-        return false
+        return answered
     }
 
     private func headStep(_ progress: inout Progress, target: String, deadline: Duration) async {
