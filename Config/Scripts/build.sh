@@ -196,12 +196,7 @@ case "$platform" in
       WGEX_RESTRICTED_ENTITLEMENTS=YES
     ;;
   ios-store) archive_store ;;
-  tv)
-    if ! grep -q 'tvOS' < <(xcrun simctl list runtimes); then
-      echo "build: no tvOS simulator runtime installed (P0-11); building for the generic tvOS Simulator destination"
-    fi
-    build_one WGEX-TV 'generic/platform=tvOS Simulator' "$configuration-appletvsimulator"
-    ;;
+  tv) build_one WGEX-TV 'generic/platform=tvOS Simulator' "$configuration-appletvsimulator" ;;
   all)
     "$0" mac "$configuration"
     "$0" ios "$configuration"
