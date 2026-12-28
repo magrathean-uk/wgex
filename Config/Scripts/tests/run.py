@@ -4083,7 +4083,7 @@ done
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(linted["swiftlint"], {"Apps/Tracked.swift", "Apps/WGEXMac/New.swift", invalid})
         self.assertLessEqual({"tracked.sh", "Tools/lab/new.sh"}, linted["shellcheck"])
-        self.assertFalse([name for name in linted["typos"] if "gnored." in name], linted["typos"])
+        self.assertFalse([name for name in linted["typos"] if "ignored." in name.lower()], linted["typos"])
         self.assertIn(" 3 new files all staged", result.stdout)
         (root / invalid).write_text("// INVALID\n")
         result, _ = prove()
