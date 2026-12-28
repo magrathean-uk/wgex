@@ -2729,6 +2729,33 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         archive.write_text("corrupted archive")
         self.assertNotEqual(self.digest(root, "--verify", str(binary)).returncode, 0)
 
+    # What the stand-ins below answer. No released tool has these versions, so provenance that records them proves that
+    # detect_toolchain never asked the host's own Go or Xcode.
+    STAND_IN_GO = "go1.999.1"
+    STAND_IN_XCODE = ("99.1", "99A100")
+
+    def engine_tool_stand_ins(self):
+        """A PATH directory with the host tools that the engine writers ask for versions. go and xcodebuild answer only that
+        question, so a writer that starts to use them for more fails here instead of reaching a tool of the host."""
+        tools = self.work / "bin"
+        tools.mkdir()
+        xcode_version, xcode_build = self.STAND_IN_XCODE
+        for name, body in (("xcrun", "printf '27.0\\n'"),
+                           ("go", f"[[ \"$*\" == version ]] || exit 64\nprintf 'go version {self.STAND_IN_GO} darwin/arm64\\n'"),
+                           ("xcodebuild", "[[ \"$*\" == -version ]] || exit 64\n"
+                                          f"printf 'Xcode {xcode_version}\\nBuild version {xcode_build}\\n'")):
+            (tools / name).write_text(f"#!/bin/bash\n{body}\n")
+            (tools / name).chmod(0o755)
+        return tools
+
+    def assert_stand_in_toolchain(self, provenance):
+        """The provenance file records the stand-ins' versions and the cache key that belongs to them."""
+        xcode_version, xcode_build = self.STAND_IN_XCODE
+        recorded = json.loads(provenance.read_text())
+        self.assertEqual((recorded["go"], recorded["xcode"]), (self.STAND_IN_GO, f"{xcode_version} ({xcode_build})"))
+        text = f"go:go version {self.STAND_IN_GO} darwin/arm64\0xcode:{xcode_version}\0build:{xcode_build}"
+        self.assertEqual(recorded["toolchain_sha256"], hashlib.sha256(text.encode()).hexdigest())
+
     def test_single_slice_cannot_select_production_output(self):
         root = self.digest_tree()
         for name in ("Engine/scripts/build-xcframework.sh", "Engine/scripts/lib.sh",
@@ -2750,11 +2777,7 @@ create_xcframework() { mkdir -p "$1"; }
             (root / "Engine/go/bridge" / name).write_text("fixture")
         (root / "Engine/go/engine").mkdir()
         (root / "Engine/go/engine/engine.go").write_text('const WireGuardCommit = "abcd"\n')
-        tools = self.work / "bin"
-        tools.mkdir()
-        xcrun = tools / "xcrun"
-        xcrun.write_text("#!/bin/bash\nprintf '27.0\\n'\n")
-        xcrun.chmod(0o755)
+        tools = self.engine_tool_stand_ins()
         binary = root / "Packages/WGEXEngine/Binary"
         binary.mkdir(parents=True)
         production = binary / "provenance.json"
@@ -2778,6 +2801,7 @@ create_xcframework() { mkdir -p "$1"; }
         self.assertTrue((built / "engine/slices/macos/provenance.json").is_file())
         provenance = json.loads((built / "engine/slices/macos/provenance.json").read_text())
         self.assertEqual(provenance["source_revision"], "unknown")
+        self.assert_stand_in_toolchain(built / "engine/slices/macos/provenance.json")
         self.assertEqual(shared.read_text(), "shared cache must survive")
         self.copy_source(ROOT / "Engine/scripts/build-test-support.sh", root / "Engine/scripts/build-test-support.sh")
         (root / "Engine/go/testsupport").mkdir()
@@ -2790,6 +2814,7 @@ create_xcframework() { mkdir -p "$1"; }
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(shared.read_text(), "shared test cache must survive")
+        self.assert_stand_in_toolchain(binary / "provenance-test.json")
 
     def engine_writer_tree(self):
         """M1-28: a tree copy whose engine writers run for real with the toolchain stubbed (no Go, no Xcode)."""
@@ -2816,11 +2841,7 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
         (root / "Engine/go/testsupport").mkdir()
         for name in ("wgex_test.h", "module.modulemap"):
             (root / "Engine/go/testsupport" / name).write_text("fixture")
-        tools = self.work / "bin"
-        tools.mkdir()
-        xcrun = tools / "xcrun"
-        xcrun.write_text("#!/bin/bash\nprintf '27.0\\n'\n")
-        xcrun.chmod(0o755)
+        tools = self.engine_tool_stand_ins()
         self.track_fixture(root)
         env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_BUILD_ROOT": str(self.work / "builds"),
                             "CLEAN_DEVELOPMENT_CACHE_ROOT": str(self.work / "cache")}
@@ -2851,6 +2872,8 @@ create_xcframework() { mkdir -p "$1"; printf 'built' >"$1/marker"; }
             self.assertFalse((binary / name).is_symlink(), f"{name} is still a symlink")
         self.assertIn("source_sha256", json.loads((binary / "provenance.json").read_text()))
         self.assertIn("source_sha256", json.loads((binary / "provenance-test.json").read_text()))
+        self.assert_stand_in_toolchain(binary / "provenance.json")
+        self.assert_stand_in_toolchain(binary / "provenance-test.json")
         self.assertEqual((binary / "WGEXEngine.xcframework/marker").read_text(), "built")
         self.assertEqual((binary / "WGEXEngineTest.xcframework/marker").read_text(), "built")
         self.assertEqual((outside / "provenance.json").read_text(), "other tree production provenance")
