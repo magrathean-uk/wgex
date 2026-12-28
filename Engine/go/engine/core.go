@@ -29,6 +29,7 @@ type options struct {
 	txWindow       time.Duration
 	rxEvery        time.Duration
 	bumpInterval   time.Duration
+	rebind         func(*Engine) error // reopens the UDP sockets; tests replace it
 }
 
 func defaultOptions() options {
@@ -37,6 +38,7 @@ func defaultOptions() options {
 		txWindow:       TxWithoutRxWindow,
 		rxEvery:        RxEventInterval,
 		bumpInterval:   BumpInterval,
+		rebind:         (*Engine).rebindUDP,
 	}
 }
 
@@ -370,7 +372,9 @@ func (e *Engine) Down() error {
 // BumpSockets rebinds the UDP transport to new interface indexes. It returns
 // at once; a background attempt calls BindUpdate up to BumpAttempts times,
 // BumpInterval apart, then sends keepalives to peers with a current keypair.
-// A new call cancels the previous attempt; Close cancels it too. A
+// A new call replaces the previous one, which then changes and reports nothing
+// more: the bumps run one after another, and only the newest one sends
+// keepalives and the event socketsBumped. Close cancels it too. A
 // ForceHandshake that arrives before the sockets are rebound runs right after
 // they are, never on the sockets about to be closed.
 func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
@@ -393,12 +397,10 @@ func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
 		defer e.bg.Done()
 		defer close(done)
 		defer cancel()
+		// Also a cancelled bump waits: the next one takes done as the end of
+		// every bump before it, this one's predecessor included.
 		if prev != nil {
-			select {
-			case <-prev:
-			case <-ctx.Done():
-				return
-			}
+			<-prev
 		}
 		e.bump(ctx, done, ifV4, ifV6)
 	}()
@@ -406,24 +408,35 @@ func (e *Engine) BumpSockets(ifV4, ifV6 uint32) error {
 }
 
 func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32) {
+	if ctx.Err() != nil {
+		return
+	}
 	e.udp.SetInterfaces(ifV4, ifV6)
-	var err error
-	for attempt := 1; attempt <= BumpAttempts; attempt++ {
+	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
 			return
 		}
-		if err = e.rebindUDP(); err == nil {
+		err := e.opts.rebind(e)
+		if err == nil {
+			owned, due := e.endBump(done, true, attempt)
+			if !owned {
+				return
+			}
 			e.bind.ClearFailStreaks() // wake always bumps: a streak from before it is stale
-			if e.endBump(done) {
+			if due {
 				if err := e.ForceHandshake(); err != nil {
 					e.logf(LogError, "handshake after bump_sockets: %v", err)
 				}
 			}
 			e.dev.SendKeepalivesToPeersWithCurrentKeypair()
-			e.note("socketsBumped", map[string]any{"ok": true, "attempts": attempt})
 			return
 		}
 		e.logf(LogError, "bump_sockets attempt %d: %v", attempt, err)
+		if attempt == BumpAttempts {
+			// No socket to send a waiting handshake on; the caller hears of the failure.
+			e.endBump(done, false, attempt)
+			return
+		}
 		t := time.NewTimer(e.opts.bumpInterval)
 		select {
 		case <-ctx.Done():
@@ -432,22 +445,23 @@ func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32
 		case <-t.C:
 		}
 	}
-	e.endBump(done) // no socket to send a waiting handshake on; the caller hears of the failure
-	e.note("socketsBumped", map[string]any{"ok": false, "attempts": BumpAttempts})
 }
 
-// endBump marks the bump that owns done as ended and reports whether a
-// handshake waits for it. When a newer bump has replaced it, that one takes
-// the waiting handshake over.
-func (e *Engine) endBump(done chan struct{}) bool {
+// endBump ends the bump that owns done and queues its event, unless a newer
+// bump has replaced it (owned is false): that one reports for both and takes
+// the waiting handshake over. due says that a handshake waits for this one. The
+// event is queued under the lock, so none follows a newer BumpSockets call that
+// it does not belong to.
+func (e *Engine) endBump(done chan struct{}, ok bool, attempts int) (owned, due bool) {
 	e.bumpMu.Lock()
 	defer e.bumpMu.Unlock()
 	if e.bumpDone != done {
-		return false
+		return false, false
 	}
-	due := e.handshakeDue
+	due = e.handshakeDue
 	e.bumping, e.handshakeDue = false, false
-	return due
+	e.note("socketsBumped", map[string]any{"ok": ok, "attempts": attempts})
+	return true, due
 }
 
 // deferHandshake leaves a forced handshake to a bump that is still rebinding
