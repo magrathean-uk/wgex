@@ -130,13 +130,17 @@ package extension TunnelController {
     }
 
     /// Answers kept from an earlier lookup meet the server's new addresses: one that is now a server address of the tunnel is no
-    /// exclusion any more, and a name with nothing left is unresolved until its next lookup. The caller applies the policy.
+    /// exclusion any more, and a name with nothing left is unresolved and asked again soon. The caller applies the policy.
     func releaseServerAnswers(_ profile: TunnelProfile, candidates: [PublicKey: [Endpoint]], generation: Generation) async throws {
         guard exclusionState.profileID == profile.id else { return }
-        let ranges = exclusionState.ranges
-        exclusionState.release(Self.exclusionEndpoints(profile, candidates: candidates))
-        guard exclusionState.ranges != ranges else { return }
+        let ranges = exclusionState.ranges, unresolved = exclusionState.unresolved.count
+        guard exclusionState.release(Self.exclusionEndpoints(profile, candidates: candidates)) else { return }
         publishExclusionReport()
+        if exclusionState.unresolved.count > unresolved, let due = exclusionState.tunnelLookupAt {
+            exclusionState.tunnelLookupAt = min(due, clock.now + .seconds(Self.exclusionRetrySeconds))
+        }
+        // The same address can be excluded as a number too: then only the report changed.
+        guard exclusionState.ranges != ranges else { return }
         // A captive window keeps its withdrawn routes, and a start plans its own once the interface exists.
         guard journal.snapshot().captiveWindow == nil, let identity = resource(generation).identity else { return }
         let planned = Self.routes(profile, interfaceName: identity.name, excluding: exclusionState.ranges)

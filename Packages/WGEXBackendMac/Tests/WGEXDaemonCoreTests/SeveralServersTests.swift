@@ -164,6 +164,24 @@ private struct SeveralServersTests {
         try await rig.stop()
     }
 
+    /// Every name was resolved, so the next lookup was minutes away.
+    @Test
+    func `a name that loses its only address to a server is asked again within the retry wait`() async throws {
+        let rig = try await rig(answers: ["192.0.2.1"], excluding: ["excluded.example.test"])
+        await rig.answer(rig.first)
+        try await rig.tick(after: 1)
+        await rig.silence(rig.second)
+        try await rig.tick(after: 10)
+        await rig.harness.ports.setAnswers(["198.51.100.7"])
+        try await rig.retry(after: 5, asking: rig.second)
+        #expect(await rig.harness.controller.status.unresolvedExclusions == ["excluded.example.test"])
+        rig.harness.ports.dns.setTunnelAnswers(["203.0.113.5"])
+        await rig.answer(rig.first)
+        try await rig.tick(after: TunnelController.exclusionRetrySeconds)
+        #expect(try await rig.harness.ports.modifiers.last?.exclusions == [IPAddressRange("203.0.113.5")])
+        try await rig.stop()
+    }
+
     /// Nothing was sent to the first server for so long that its session is over. Its old handshake proves nothing when the
     /// second one, which carries the traffic, stops answering.
     @Test(arguments: [false, true])

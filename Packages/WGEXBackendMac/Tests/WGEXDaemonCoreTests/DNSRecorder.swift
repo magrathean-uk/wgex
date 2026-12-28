@@ -16,6 +16,7 @@ package final class DNSRecorder: Sendable {
         var tunnelAnswers: [String]? = ["198.51.100.7"]
         var tunnelQueries: [TunnelQuery] = []
         var physicalLookups: [String] = []
+        var networkAnswers: [String: [String]] = [:]
     }
 
     private let state = Mutex(State())
@@ -32,6 +33,15 @@ package final class DNSRecorder: Sendable {
 
     package func setTunnelAnswers(_ values: [String]?) {
         state.withLock { $0.tunnelAnswers = values }
+    }
+
+    /// The local network's answer for one name only; every other name gets the ports' common answer.
+    package func setNetworkAnswers(_ values: [String], for host: String) {
+        state.withLock { $0.networkAnswers[host] = values }
+    }
+
+    package func networkAnswer(_ host: String) -> [String]? {
+        state.withLock { $0.networkAnswers[host] }
     }
 
     package func physical(_ host: String) {

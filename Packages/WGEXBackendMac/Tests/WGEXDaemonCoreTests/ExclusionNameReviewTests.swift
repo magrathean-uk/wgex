@@ -23,13 +23,13 @@ private struct ExclusionNameReviewTests {
 
     private static func harness(
         dns: [String] = ["10.77.0.1"], allowed: [String]? = nil, endpoint: String? = nil, answers: [String] = ["203.0.113.10"],
-        server: String = "203.0.113.77", underlay: UnderlaySnapshot = ControllerHarness.underlay,
+        server: String = "203.0.113.77", entries: [String] = [name], underlay: UnderlaySnapshot = ControllerHarness.underlay,
     ) async throws -> (ControllerHarness, Generation) {
         let harness = try ControllerHarness(underlay: underlay)
         await harness.ports.setAnswers(answers)
-        await harness.ports.setAnswers([server], for: "peer.example.test")
+        harness.ports.dns.setNetworkAnswers([server], for: "peer.example.test")
         var profile = try ControllerHarness.makeProfile()
-        profile.exclusions = try TunnelExclusions(entries: [name])
+        profile.exclusions = try TunnelExclusions(entries: entries)
         profile.interface.dns = try dns.map { try DNSServer($0) }
         if let allowed {
             profile.peers[0].allowedIPs = try allowed.map { try IPAddressRange($0) }
@@ -230,7 +230,7 @@ private struct ExclusionNameReviewTests {
         harness.ports.dns.setTunnelAnswers(answers)
         try await Self.pass(1, harness, epoch)
         #expect(await Self.exclusions(harness) == Self.ranges(answers))
-        await harness.ports.setAnswers(["198.51.100.9"], for: "peer.example.test")
+        harness.ports.dns.setNetworkAnswers(["198.51.100.9"], for: "peer.example.test")
         // No lookup of the excluded name follows here: with the tunnel's DNS the answer kept from before is what is checked.
         harness.ports.dns.setTunnelAnswers(nil)
         let queries = harness.ports.dns.tunnelQueries.count
@@ -245,10 +245,38 @@ private struct ExclusionNameReviewTests {
         let (harness, epoch) = try await Self.harness()
         try await Self.pass(1, harness, epoch)
         #expect(await Self.exclusions(harness) == Self.ranges([Self.first]))
-        await harness.ports.setAnswers([Self.first], for: "peer.example.test")
+        harness.ports.dns.setNetworkAnswers([Self.first], for: "peer.example.test")
         try await harness.controller.refreshEndpoints(generation: epoch)
         #expect(await Self.exclusions(harness)?.isEmpty == true)
         #expect(await harness.controller.status.unresolvedExclusions == [Self.name])
         #expect(await harness.controller.status.resolvedExclusions == nil)
+    }
+
+    @Test
+    func `an address excluded as a number too leaves the name's report but stays excluded`() async throws {
+        let (harness, epoch) = try await Self.harness(entries: [Self.name, Self.first])
+        try await Self.pass(1, harness, epoch)
+        #expect(await harness.controller.status.resolvedExclusions?.map(\.addresses) == [[Self.first]])
+        harness.ports.dns.setNetworkAnswers([Self.first], for: "peer.example.test")
+        try await harness.controller.refreshEndpoints(generation: epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges([Self.first]))
+        #expect(await harness.controller.status.resolvedExclusions == nil)
+        #expect(await harness.controller.status.unresolvedExclusions == [Self.name])
+    }
+
+    @Test
+    func `released addresses are neither held nor in the way of the next answer`() throws {
+        var profile = try ControllerHarness.makeProfile()
+        profile.exclusions = try TunnelExclusions(entries: [Self.name])
+        let server = try IPAddressRange("198.51.100.9"), other = try IPAddressRange("203.0.113.5")
+        var state = TunnelController.exclusionState(profile, found: [Self.name: [server, other]], source: .tunnel)
+        state.held = [
+            Self.name: HeldExclusionAnswer(addresses: [server], until: .seconds(9)),
+            "second.example.test": HeldExclusionAnswer(addresses: [server, other], until: .seconds(9)),
+        ]
+        let released = state.release([server]), again = state.release([server])
+        #expect(released && !again)
+        #expect(state.held.mapValues(\.addresses) == ["second.example.test": [other]])
+        #expect(state.fresh == [Self.name: [other]] && state.resolved == [other] && state.unresolved.isEmpty)
     }
 }
