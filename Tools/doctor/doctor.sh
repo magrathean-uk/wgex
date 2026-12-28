@@ -228,6 +228,7 @@ for simctl_attempt in 1 2; do
   simctl_output="$(with_deadline "$simctl_deadline" xcrun simctl list runtimes 2>"$simctl_errfile")" || simctl_status=$?
   simctl_error=""
   if ((simctl_status != 0)); then
+    simctl_output="" # a failed or killed simctl may have printed part of the list: that proves no runtime
     simctl_error="$(head -n 1 "$simctl_errfile")"
     # with_deadline exits 142 explicitly when its alarm fires (the wrapper's own status, not a signal death): a wedged
     # CoreSimulator is named, not shown as a bare status

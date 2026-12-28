@@ -5447,6 +5447,13 @@ if [[ "$1 $2 $3" == "simctl list runtimes" ]]; then
     exit 1
   fi
   [[ "$STUB_SIMCTL" != silent ]] || exit 3
+  if [[ "$STUB_SIMCTL" == partial || "$STUB_SIMCTL" == hang || ( "$STUB_SIMCTL" == partialonce && "$count" == 1 ) ]]; then
+    echo "iOS 27.0 (partial) - com.apple.test"
+    echo "tvOS 27.0 (partial) - com.apple.test"
+    [[ "$STUB_SIMCTL" != hang ]] || exec /bin/sleep 60
+    echo "CoreSimulatorService connection interrupted" >&2
+    exit 1
+  fi
   echo "== Runtimes =="
   echo "iOS 27.0 (24A434) - com.apple.CoreSimulator.SimRuntime.iOS-27-0"
   exit 0
@@ -5465,6 +5472,9 @@ exec /usr/bin/xcrun "$@"
             environment.pop("WGEX_DOCTOR_SIMCTL_RETRY_SECONDS", None)
             if retry is not None:
                 environment["WGEX_DOCTOR_SIMCTL_RETRY_SECONDS"] = retry
+            environment.pop("WGEX_SIMCTL_LIST_DEADLINE", None)
+            if mode == "hang":
+                environment["WGEX_SIMCTL_LIST_DEADLINE"] = "2"
             result = subprocess.run(["bash", str(tree / "Tools/doctor/doctor.sh")], env=environment, capture_output=True, text=True)
             rows = {os_name: re.search(rf"^(OK|FAIL|WARN) +simulator {os_name} +(.*)$", result.stdout, re.M)
                     for os_name in ("iOS", "tvOS")}
@@ -5481,6 +5491,9 @@ exec /usr/bin/xcrun "$@"
             "TMPDIR missing, fail once": ("failonce", "0", missing),
             "TMPDIR missing, always fail": ("fail", "0", missing),
             "TMPDIR missing, silent exit 3": ("silent", "0", missing),
+            "partial output, always fail": ("partial", "0", None),
+            "partial output, always time out": ("hang", "0", None),
+            "partial output, fail once": ("partialonce", "0", None),
             **{f"retry {value!r}": ("failonce", value, None) for value in ("-1", "31", "5m", "abc", "1.5", "")},
         }
         from concurrent.futures import ThreadPoolExecutor
@@ -5511,6 +5524,17 @@ exec /usr/bin/xcrun "$@"
         self.assertEqual(row("TMPDIR missing, always fail", "iOS"), ("FAIL", "simctl unavailable: exit status 1"))
         self.assertEqual(row("TMPDIR missing, silent exit 3", "iOS"), ("FAIL", "simctl unavailable: exit status 3"))
         self.assertEqual(results["TMPDIR missing, silent exit 3"][2], 2)
+        # what a failed or timed-out attempt printed before it ended is no evidence of a runtime
+        for name, error in (("partial output, always fail", "CoreSimulatorService connection interrupted"),
+                            ("partial output, always time out", "simctl list runtimes timed out after 2 s")):
+            with self.subTest(name):
+                self.assertEqual(row(name, "iOS"), ("FAIL", f"simctl unavailable: {error}"))
+                self.assertEqual(row(name, "tvOS"), ("WARN", f"simctl unavailable: {error}"))
+                self.assertEqual(results[name][2], 2)
+        self.assertEqual(row("partial output, fail once", "iOS"), ("OK", "iOS 27.0 (24A434)"))
+        self.assertEqual(row("partial output, fail once", "tvOS"),
+                         ("WARN", "no tvOS 27 runtime (download pending, ticket P0-11)"))
+        self.assertEqual(results["partial output, fail once"][2], 2)
         for value in ("-1", "31", "5m", "abc", "1.5", ""):
             with self.subTest(retry=value):
                 self.assertEqual(results[f"retry {value!r}"][3], ["5"])
