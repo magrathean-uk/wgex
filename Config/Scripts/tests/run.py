@@ -8408,13 +8408,24 @@ class PackageResolvedTests(unittest.TestCase):
     def test_the_repository_pin_is_consistent(self):
         self.assertEqual(self.verifier().check(ROOT), [])
 
-    def test_a_version_that_differs_from_the_lock_or_a_bad_revision_or_a_range_fails(self):
+    def test_a_version_that_differs_from_the_lock_or_a_bad_revision_or_a_second_package_fails(self):
         verifier = self.verifier()
         for name, arguments in (("lock moved", {"version": "2.9.4"}), ("spec moved", {"spec_version": "2.9.4"}),
                                 ("short revision", {"revision": "abc"}),
                                 ("second package", {"extra": '  Other: { url: "https://example.invalid/o", exactVersion: 1.0.0 }\n'})):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 self.assertTrue(verifier.check(self.tree(directory, **arguments)), name)
+
+    def test_a_range_beside_the_exact_pin_fails(self):
+        """The first check reads one-line declarations only, so a range on lines of its own is the second check's to find."""
+        verifier = self.verifier()
+        ranged = '  Other:\n    url: "https://example.invalid/o"\n    minVersion: 1.0.0\n'
+        for name, extra, expected in (
+                ("exact pin alone", "", []),
+                ("multiline range", ranged,
+                 ["project.yml: a remote package other than the pinned Sparkle, or a range, is declared"])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                self.assertEqual(verifier.check(self.tree(directory, extra=extra)), expected)
 
     def test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it(self):
         verifier = self.verifier()
