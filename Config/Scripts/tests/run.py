@@ -711,37 +711,37 @@ def missing_sources(tree, scripts):
 # and any entry here that no longer matches a line. Key: (repository-relative script, stripped logical line).
 SOURCE_ALLOWLIST = {
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_REMEMBER"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $remember_body into it)",
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_ASSERT_CONFIRMED"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $assert_confirmed_body into it)",
     ("Tools/lab/cutover-rehearsal.sh", 'source "$WGEX_CUTOVER_ASSERT_REVERTED"'):
-        "runtime fixture: the path is a file the script itself writes into its scratch directory (cutover-rehearsal.sh:134-142)",
+        "runtime fixture: the path is a file the script itself writes into its scratch directory (--dry-run prints $assert_reverted_body into it)",
     ("Tools/lab/tart/capture/start-capture.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the capture scripts only after guest/provision.sh:55 copies it from guest/guard.sh",
+        "guest-staged: guard.sh sits next to the capture scripts only in the guest: guest/provision.sh copies both into $base/capture, and the M08 stage (m08/m08-rows.py GUEST_HELPERS) stages both",
     ("Tools/lab/tart/capture/stop-capture.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the capture scripts only after guest/provision.sh:55 copies it from guest/guard.sh",
+        "guest-staged: guard.sh sits next to the capture scripts only in the guest: guest/provision.sh copies both into $base/capture, and the M08 stage (m08/m08-rows.py GUEST_HELPERS) stages both",
     ("Tools/lab/m08/guest/m08-actions.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to the M08 guest scripts only after m08/m08-rows.py:61 GUEST_HELPERS stages it from tart/guest/guard.sh",
+        "guest-staged: guard.sh sits next to the M08 guest scripts only after m08/m08-rows.py stage() copies its GUEST_HELPERS, tart/guest/guard.sh among them",
     ("Tools/lab/repro/routed-endpoint-guest.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: routed-endpoint.py stage() runs the M08 stage (tart/guest/guard.sh into the stage) and copies this script beside it",
     ("Tools/lab/m08/guest/px-row.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: px-row.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-row.sh (m08/m08-rows.py:62, px-row.py:365)",
+        "guest-staged: px-row.py stage() calls the M08 stage, which copies tart/guest/guard.sh (m08/m08-rows.py GUEST_HELPERS), and then copies px-row.sh beside it",
     ("Tools/lab/m08/guest/px-spike.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh beside px-spike.sh (m08/m08-rows.py:61)",
+        "guest-staged: px-spike.py stage() calls the M08 stage, which copies tart/guest/guard.sh (m08/m08-rows.py GUEST_HELPERS), and then copies px-spike.sh beside it",
     ("Tools/lab/corpus/guest-corpus.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to guest-corpus.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1219 copies this script beside it",
+        "guest-staged: guard.sh sits next to guest-corpus.sh only after verdict-live.py prepare() stages it from tart/guest/guard.sh and rt17_row() copies this script beside it",
     ("Tools/lab/lifecycle/guest-lifecycle.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: guard.sh sits next to guest-lifecycle.sh only in the guest stage: the M07 stage copies tart/guest/guard.sh (m07/m07-rows.py GUEST_HELPERS) and lifecycle/lifecycle.py stage() copies this script beside it; verdict-live.py does the same for the update row",
     ("Tools/lab/m07/guest/export-restore.sh", 'source "$(dirname "$0")/guard.sh"'):
         "guest-staged: m07/m07-rows.py GUEST_HELPERS stages tart/guest/guard.sh and this script into the same guest directory",
     ("Tools/lab/update/guest-update.sh", 'source "$(dirname "$0")/guard.sh"'):
-        "guest-staged: guard.sh sits next to guest-update.sh only after verdict-live.py:2488 stages it from tart/guest/guard.sh and :1145 copies this script beside it",
+        "guest-staged: guard.sh sits next to guest-update.sh only after verdict-live.py prepare() stages it from tart/guest/guard.sh and update_row() copies this script beside it",
     ("Tools/lab/tart/tests/run.sh",
      "run_refuse 'guest guard refuses absent hypervisor' 'macOS 26 or 27 VM required' bash -c 'source \"$1\"; guest_guard' _ "
      "\"$base/guest/guard.sh\""):
         "wrapped: the child shell's $1 is \"$base/guest/guard.sh\", the tracked guest/guard.sh, passed as an argument on this line",
     ("Tools/lint/tests/fail-closed/run.sh", 'source "$1/Tools/lint/lib.sh"'):
-        "heredoc child lib-case.sh: its $1 is the suite's $root, the real checkout root (fail-closed/run.sh:9, :107), so it sources the tracked Tools/lint/lib.sh",
+        "heredoc child lib-case.sh: its $1 is the suite's $root, the real checkout root (lib_case() in fail-closed/run.sh passes it first), so it sources the tracked Tools/lint/lib.sh",
     ("Tools/lint/check-entitlements.sh", 'if source != "-":'):
         "not shell: a line of the Python program that python3 -c runs (expected_entitlements); `source` is a Python variable",
 }
@@ -4101,7 +4101,8 @@ done
     def test_scanner_never_skips_a_source_command_it_can_see(self):
         """M1-10t fix 1 item 2 (SCRIPTS-VERIFY F2): every shape SCRIPTS-VERIFY lists as silently skipped is now resolved or
         refused with a reason; a source command the scanner cannot read at all is refused by the backstop; and the real line
-        Tools/lab/tart/tests/run.sh:221 (a source inside a wrapped `bash -c`) is seen and carries an allowlist reason."""
+        of the 'guest guard refuses absent hypervisor' case in Tools/lab/tart/tests/run.sh (a source inside a wrapped
+        `bash -c`) is seen and carries an allowlist reason."""
         root = self.fake_root("never-skipped")
         resolved = [
             '\\. "$D/x.sh"', '\\source "$D/x.sh"', '"source" "$D/x.sh"', "'.' \"$D/x.sh\"", "sour''ce \"$D/x.sh\"",
@@ -4145,10 +4146,17 @@ done
         # the real tree: the wrapped source of the guest guard is seen, and the walk accepts it only through an allowlist reason
         script = "Tools/lab/tart/tests/run.sh"
         wrapped = [entry for entry in source_lines(script) if "bash -c 'source \"$1\"; guest_guard'" in entry[0]]
-        self.assertEqual(len(wrapped), 1, "the wrapped source command at run.sh:221 must be seen")
+        self.assertEqual(len(wrapped), 1, "the wrapped source command of the 'guest guard refuses absent hypervisor' case in "
+                                          "tart/tests/run.sh must be seen")
         line, files, reason = wrapped[0]
         self.assertTrue(files or (script, line) in SOURCE_ALLOWLIST, "it must resolve or carry an allowlist reason")
         self.assertTrue((ROOT / "Tools/lab/tart/guest/guard.sh").is_file())
+
+    def test_source_allowlist_reasons_cite_no_line_numbers(self):
+        """A line number in a reason goes stale with the next edit of the cited file: name a function or a statement instead."""
+        for key, reason in SOURCE_ALLOWLIST.items():
+            with self.subTest(entry=key):
+                self.assertNotRegex(reason, r":\d|\blines? \d")
 
     def test_source_anchor_accepts_only_dirname_and_cd_pwd_and_refuses_ambiguous_tails(self):
         """M1-10t fix 1 item 5 (SCRIPTS-VERIFY F5): a substitution head is a script directory only as `$(dirname WORD)` or
