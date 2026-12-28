@@ -5421,6 +5421,49 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
                     expected = 1 if status and command[0].endswith("packages-matrix.sh") else status
                     self.assertEqual(result.returncode, expected, output)
 
+    def test_hosted_tests_reuse_a_project_only_with_the_reviewed_package_pins(self):
+        """A kept project gets missing or moved pins back before Xcode reads it, and pins that Xcode moved fail the run."""
+        root = self.gate_tree()
+        stubs = self.stub_bin("pins-bin")
+        workspace = root / "WGEX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+        reviewed = (root / "Config/Package.resolved").read_text()
+        moved = re.sub(r'"[0-9a-f]{40}"', f'"{"b" * 40}"', reviewed)
+        self.assertNotEqual(moved, reviewed)
+        (self.work / "moved.resolved").write_text(moved)
+        generated, calls, seen = root / "generated", self.work / "pins-calls", self.work / "pins-seen"
+        (root / "Config/Scripts/gen.sh").write_text(f'touch "{generated}"\n')
+        # Keeps its arguments and the pins it was given; "moves" stands for a resolution that left the reviewed revision.
+        (stubs / "xcodebuild").write_text(f"""#!/bin/bash
+echo "$*" >"{calls}"
+cp "{workspace}" "{seen}"
+[[ "$STUB_SCENARIO" != moves ]] || cp "{self.work}/moved.resolved" "{workspace}"
+exit "$STUB_XCODEBUILD_STATUS"
+""")
+        restored, differ = "installing Config/Package.resolved", "pins differ from Config/Package.resolved"
+        for target, action in (("mac", "build-for-testing"), ("ios", "test")):
+            for name, before, scenario, status, expected in (
+                    ("matching", reviewed, "keeps", 0, 0), ("missing", None, "keeps", 0, 0), ("changed", moved, "keeps", 0, 0),
+                    ("unreadable", "not json", "keeps", 0, 0), ("moved by the build", reviewed, "moves", 0, 1),
+                    ("failed build", reviewed, "keeps", 65, 65), ("failed build that moved them", reviewed, "moves", 65, 65)):
+                with self.subTest(target=target, pins=name):
+                    for leftover in (calls, seen):
+                        leftover.unlink(missing_ok=True)
+                    if before is None:
+                        workspace.unlink()
+                    else:
+                        workspace.write_text(before)
+                    result = self.run_gate(root, ["Config/Scripts/test.sh", target], f"{stubs}:/usr/bin:/bin", scenario, status)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, expected, output)
+                    self.assertFalse(generated.exists(), "a current project is not generated again")
+                    self.assertEqual(seen.read_text(), reviewed, "Xcode starts from the reviewed pins")
+                    self.assertEqual(restored in output, before != reviewed, output)
+                    self.assertEqual(differ in output, expected == 1, output)
+                    self.assertEqual("Mac test bundles built" in output, target == "mac" and expected == 0, output)
+                    arguments = calls.read_text().split()
+                    self.assertEqual(arguments[0], action)
+                    self.assertLessEqual({"-onlyUsePackageVersionsFromResolvedFile", "-skipPackageUpdates"}, set(arguments))
+
     def test_doctor_simulator_rows_do_not_depend_on_tmpdir_and_validate_the_retry_wait(self):
         """M1-23: doctor's simctl retry works with TMPDIR missing, waits only 0-30 whole seconds (else 5), reports errors."""
         tree = self.work / "doctor-tree"

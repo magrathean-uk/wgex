@@ -46,8 +46,14 @@ package_test() { # package_test <name>
     --cache-path "$(dependency_cache)/swiftpm" ${flags[@]+"${flags[@]}"}
 }
 
+# ensure_project: the project is current and holds the reviewed package pins before Xcode reads it. The project stamp does not
+# cover the pins, so a kept project whose pins are missing or moved gets the committed Config/Package.resolved back.
 ensure_project() {
   ensure_project_generated
+  if ! python3 -I -B Config/Scripts/verify-package-resolved.py --generated >/dev/null 2>&1; then
+    echo "test: the package pins of WGEX.xcodeproj are missing or differ; installing Config/Package.resolved"
+    python3 -I -B Config/Scripts/verify-package-resolved.py --install
+  fi
   bash Config/Scripts/generate-build-identifiers.sh --configuration Debug
 }
 
@@ -59,10 +65,13 @@ xcode() { # xcode <action> <scheme> <destination> [extra...]
   set +e
   [[ "$action" != test* ]] || workers=(-parallel-testing-worker-count "$WGEX_JOBS")
   xcodebuild "$action" -jobs "$WGEX_JOBS" ${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]+"${WGEX_XCODEBUILD_SANDBOX_FLAGS[@]}"} ${workers[@]+"${workers[@]}"} -project WGEX.xcodeproj -scheme "$scheme" -configuration Debug \
-    -destination "$destination" -derivedDataPath "$(derived_data)" "$@" 2>&1 | xcodebuild_filter "$label"
+    -destination "$destination" -derivedDataPath "$(derived_data)" \
+    -onlyUsePackageVersionsFromResolvedFile -skipPackageUpdates "$@" 2>&1 | xcodebuild_filter "$label"
   codes=("${PIPESTATUS[@]}")
   set -e
-  xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}"
+  xcodebuild_finish "$label" "${codes[0]}" "${codes[1]}" || return
+  # As in build.sh: what Xcode resolved must still be the reviewed Package.resolved.
+  python3 -I -B Config/Scripts/verify-package-resolved.py --generated
 }
 
 # hosted_simulator <iOS|tvOS> <ensure|ensure-if-installed>: sets udid to this build key's WGEX-owned simulator device
