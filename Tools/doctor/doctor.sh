@@ -253,7 +253,8 @@ for os in iOS tvOS; do
 done
 
 # WGEX-owned iOS simulator device for this build key (M1-26): informational, created on first hosted test; read-only here.
-if sim_name="$(simulator_name iOS 2>/dev/null)"; then
+# Without a stable key the name comes from the build folder, so a refused build base is the reason there is no name.
+if sim_name="$(simulator_name iOS 2>&1)"; then
   sim_status=0
   sim_line="$(simulator_select iOS "$sim_name" lookup 2>/dev/null)" || sim_status=$?
   case "$sim_status" in
@@ -262,7 +263,7 @@ if sim_name="$(simulator_name iOS 2>/dev/null)"; then
     *) row INFO "wgex simulator" "$sim_name (state unknown: simctl unavailable)" ;;
   esac
 else
-  row INFO "wgex simulator" "no usable build key"
+  row INFO "wgex simulator" "no name: $sim_name"
 fi
 
 # Code-signing identities: names only, never hashes; certificate expiry warnings

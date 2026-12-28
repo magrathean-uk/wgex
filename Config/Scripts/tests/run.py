@@ -5851,6 +5851,22 @@ else:
         self.assertEqual(rows["absent"], "WGEX iPhone coretrack001 (will be created on first hosted test)")
         self.assertEqual(rows["present"], "WGEX iPhone coretrack001 (present, ABCDEF01-2345-6789-ABCD-EF0123456789)")
 
+    def test_doctor_names_a_refused_build_base_as_the_reason_for_no_simulator_name(self):
+        """Without a stable key the name needs the build folder: the row gives the resolver's reason, not a missing key."""
+        tree = self.work / "doctor-base-tree"
+        for name in ("Tools/doctor/doctor.sh", "Toolchain.lock"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, tree / name)
+        world = self.simulator_world("doctor-base")
+        env = {name: value for name, value in os.environ.items() if name != "CODEX_THREAD_ID"}
+        env |= {"PATH": f"{world[0]}:{os.environ['PATH']}", "WGEX_OFFLINE": "1", "CLEAN_DEV_SESSION": "c-19cbe308d40f",
+                "WGEX_BUILD_ROOT": "relative/builds"} | world[3]
+        result = subprocess.run(["bash", str(tree / "Tools/doctor/doctor.sh")], env=env, capture_output=True, text=True)
+        rows = re.findall(r"^(\w+) +wgex simulator +(.*)$", result.stdout, re.M)
+        self.assertEqual(len(rows), 1, result.stdout + result.stderr)
+        self.assertEqual(rows[0][0], "INFO")
+        self.assertRegex(rows[0][1], r"^no name: build_root: WGEX_BUILD_ROOT/build base must be absolute")
+
     # ---- M1-26 fix pass 1: no leaked or half-made devices, runtime-checked reuse, bounded simctl calls, sim-prune ----
 
     IOS27 = "com.apple.CoreSimulator.SimRuntime.iOS-27-0"
