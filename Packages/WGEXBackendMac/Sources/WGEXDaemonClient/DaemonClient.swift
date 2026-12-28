@@ -46,7 +46,7 @@ public actor DaemonClient: TunnelBackend {
     /// M04-T38: the in-flight `connectionTask` takes connection setup's status read (`observing`).
     private var connectionTaskObserves = false
     /// The newest attempt to set a connection up: the only one that may close the shared transport when it fails.
-    private var transportAttempt: UUID?
+    package var transportAttempt: UUID?
     package var reconnectTask: Task<Void, Never>?
     package var pendingIntent = UUID()
     /// M04-T37 fix round 1: the unregister lease the daemon last granted, on the connection that granted it.
@@ -318,13 +318,14 @@ extension DaemonClient {
         daemonDocuments.removeValue(forKey: id)
     }
 
+    /// After every wait of an attempt: an interruption or a disconnect ends it, and a newer one may own the transport and the
+    /// client's state by then.
+    private func requireCurrent(_ attemptEpoch: Int) throws {
+        guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
+    }
+
     private func establish(epoch attemptEpoch: Int, observing: Bool) async throws -> HelloReply {
-        /// After every wait: an interruption or a disconnect ends this attempt, and a newer one may own the transport and the
-        /// client's state by then.
-        func requireCurrent() throws {
-            guard attemptEpoch == epoch, !stopped else { throw DaemonError.disconnected }
-        }
-        try requireCurrent()
+        try requireCurrent(attemptEpoch)
         let attempt = UUID()
         transportAttempt = attempt
         do {
@@ -338,9 +339,9 @@ extension DaemonClient {
                 },
                 invalidated: { [weak self] in await self?.interrupted(epoch: attemptEpoch) },
             ))
-            try requireCurrent()
+            try requireCurrent(attemptEpoch)
             let hello = try await greet()
-            try requireCurrent()
+            try requireCurrent(attemptEpoch)
             try DaemonClientError.admit(hello, build: build, minimumDaemonBuild: minimumDaemonBuild)
             if daemonInstanceID != hello.instanceID {
                 daemonInstanceID = hello.instanceID
@@ -351,17 +352,11 @@ extension DaemonClient {
             connected = true
             connectionStartedAt = Date()
             beginStalenessClock()
-            let recovering: Bool
-            do {
-                _ = try await exchange(.subscribeEvents(includeLogs: false))
-                recovering = false
-            } catch DaemonError.recovering {
-                recovering = true
-            }
-            try requireCurrent()
-            recoverySubscriptionPending = recovering
+            let subscribed = try await subscribeUnlessRecovering()
+            try requireCurrent(attemptEpoch)
+            recoverySubscriptionPending = !subscribed
             let status = observing ? try await initialStatus() : nil
-            try requireCurrent()
+            try requireCurrent(attemptEpoch)
             if let status {
                 acceptStatus(status)
             }
