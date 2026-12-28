@@ -373,6 +373,7 @@ extension DaemonClient {
     /// is older than this app, is reported as ``DaemonClientError/serviceOutdated(daemonBuild:protocolVersion:)``. Any other
     /// mismatch (a newer daemon, or one older than the oldest hand-over version) keeps the first refusal.
     package func greet() async throws -> HelloReply {
+        let connection = epoch
         do {
             guard case let .hello(hello) = try await exchange(.hello(clientVersion: version, clientBuild: clientBuild)) else {
                 throw DaemonError.malformedMessage
@@ -381,6 +382,7 @@ extension DaemonClient {
         } catch DaemonError.appTooOld {
             throw DaemonClientError.appTooOld
         } catch let refusal as DaemonError where refusal.isProtocolMismatch {
+            guard epoch == connection else { throw DaemonError.disconnected }
             guard let older = try await greetOlderService() else { throw refusal }
             throw DaemonClientError.serviceOutdated(daemonBuild: older.daemonBuild, protocolVersion: older.protocolVersion)
         }
@@ -409,7 +411,10 @@ extension DaemonClient {
     /// The hello of a daemon that is older than this app, in the newest older protocol version it answers; nil when none does.
     private func greetOlderService() async throws -> HelloReply? {
         let hello = Request.hello(clientVersion: version, clientBuild: clientBuild)
+        let connection = epoch
         for candidate in (ProtocolCompatibility.oldestHandoverProtocolVersion ..< Envelope.currentProtocolVersion).reversed() {
+            // A connection that replaced this one is not asked in an older protocol.
+            guard epoch == connection else { throw DaemonError.disconnected }
             do {
                 guard case let .hello(older) = try await exchangeOlder(hello, protocolVersion: candidate) else { return nil }
                 return older.protocolVersion == candidate && older.daemonBuild < clientBuild ? older : nil
