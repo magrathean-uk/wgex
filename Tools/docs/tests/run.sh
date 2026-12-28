@@ -99,7 +99,7 @@ Cites `Tools/docs/check.py`, `./Tools/docs/check.py`, `Tools/docs/check.py:12`,
 `WGEX.app/Contents/Helpers/` and `Tools/docs/` as a directory; [multi][line
 label] spans lines.
 
-[full][one] [collapsed][] [Shortcut] [Two]
+[full][one] [collapsed][] [Shortcut] [Two] [next line][]
 [^note] and [plain brackets] and [ ] stay text.
 
 [one]: b.md
@@ -107,6 +107,9 @@ label] spans lines.
 [shortcut]: b.md 't'
 [two]: sub/../b.md (t)
 [line label]: b.md
+[next line]:
+  b.md
+  "t"
 [^note]: a footnote, not a link target
 
 ```text
@@ -154,6 +157,11 @@ FORMS="$(sed -n '3,/^\[\^note\]: /p' "$WORK/good/docs/a.md")"
 
 > lazy [continuation](b.md)
 of a quoted paragraph [ok](b.md)
+
+[lazy definition][]
+
+> [lazy definition]:
+b.md
 
 1. first
 2. sibling [item](b.md)
@@ -226,6 +234,12 @@ negative "broken shortcut reference definition" $'[x]\n\n[x]: missing.md' \
   "relative link does not resolve: missing.md"
 negative "broken multi-line definition" $'[x]\n\n[x]:\n  missing.md\n  "t"' \
   "relative link does not resolve: missing.md"
+negative "definition destination in a new blockquote" $'[x][a]\n\n[a]:\n> b.md' \
+  "a.md:5: unsupported style: unparsed reference definition"
+negative "definition destination in a new list item" $'[x][a]\n\n[a]:\n- b.md' \
+  "a.md:5: unsupported style: unparsed reference definition"
+negative "definition destination in a heading" $'[x][a]\n\n[a]:\n# "t"' \
+  "a.md:5: unsupported style: unparsed reference definition"
 negative "undefined full reference label" '[gone][nowhere]' \
   "undefined reference label: nowhere"
 negative "undefined collapsed reference label" '[nowhere][]' \

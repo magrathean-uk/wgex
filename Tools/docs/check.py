@@ -48,7 +48,8 @@ reference such as &copy; in a link destination (write the character, or
 percent-encode it); a reference definition that continues a paragraph (put a
 blank line before it); a reference definition whose label spans lines (write
 the label on one line); a line that starts like a definition ([label]:) but
-does not parse as one, including a title over several lines (write
+does not parse as one, including a title over several lines and a destination in
+another block, such as a new blockquote or list item (write
 [label]: target "title" with the title on one line); quotes or punctuation
 inside the backticks around a cited path (move them outside, or cite the path
 alone); and a file-like path (a final segment with an extension, or a
@@ -135,10 +136,12 @@ def open_containers(rest, para):
 
 
 def normalise_blocks(text):
-    """Return (lines, cont): one line per input line with blockquote markers
+    """Return (lines, cont, starts): one line per input line with blockquote markers
     and list-item indentation stripped and fenced and indented code emptied,
     so every form is scanned the same way in any container and line numbers
-    survive; cont[i] is true when line i continues a paragraph.
+    survive; cont[i] is true when line i continues a paragraph, starts[i]
+    when it opens a new container or is a heading or thematic break, so that
+    nothing before it can continue on it.
 
     A light CommonMark block pass: a line continues each open container it
     matches (">" for a quote, the content indent for a list item), may open
@@ -147,6 +150,7 @@ def normalise_blocks(text):
     container closes; indented code cannot interrupt a paragraph."""
     out = []
     cont = []
+    starts = []
     stack = []
     fence = None
     code_stack = None
@@ -174,22 +178,24 @@ def normalise_blocks(text):
                     fence = None
                 out.append("")
                 cont.append(False)
+                starts.append(False)
                 continue
             fence = None
         new, rest = open_containers(rest, para and matched == len(stack))
+        single = bool(THEMATIC.match(rest) or ATX.match(rest))
         lazy = (
             not new
             and matched < len(stack)
             and para
             and not is_blank(rest)
             and not FENCE_OPEN.match(rest)
-            and not THEMATIC.match(rest)
-            and not ATX.match(rest)
+            and not single
         )
         if not lazy:
             del stack[matched:]
         stack.extend(new)
         cont.append(para and not new)
+        starts.append(bool(new) or single)
         if is_blank(rest):
             para = False
             out.append("")
@@ -208,9 +214,9 @@ def normalise_blocks(text):
             para = False
             out.append("")
             continue
-        para = not (THEMATIC.match(rest) or ATX.match(rest))
+        para = not single
         out.append(rest)
-    return out, cont
+    return out, cont, starts
 
 
 def scan_inline(line):
@@ -458,7 +464,7 @@ def normalise(label):
 
 
 def check_file(path, errors):
-    lines, cont = normalise_blocks(path.read_text(encoding="utf-8"))
+    lines, cont, starts = normalise_blocks(path.read_text(encoding="utf-8"))
     code_lines, struct_lines = [], []
     for number, line in enumerate(lines, 1):
         code, struct, spans, unpaired = scan_inline(line)
@@ -483,6 +489,8 @@ def check_file(path, errors):
         if label.startswith("^") or is_blank(label):
             continue
         first = line_of(code, match.start())
+        if any(starts[first : line_of(code, match.start(2))]):
+            continue  # the destination is in another block; DEF_LIKE reports the line
         last = line_of(code, match.end())
         code = blank(code, match.start(), match.end())
         if cont[first - 1] and first - 1 not in def_lines:
