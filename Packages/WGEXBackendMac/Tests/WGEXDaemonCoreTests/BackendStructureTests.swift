@@ -6,6 +6,18 @@ import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonCoreTesting
 
+private typealias MaintenanceBody = @Sendable (isolated TunnelController, Generation) async throws -> Void
+
+private extension TunnelController {
+    /// `maintenance` as it would be without its drain: it takes the slot whether or not an operation holds it.
+    func maintenanceWithoutDrain(_ body: @escaping MaintenanceBody) async throws {
+        let current = generation
+        let task = Task { [self] in try await body(self, current) }
+        operation = task
+        try await awaitOperation(task, generation: current)
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 private struct BackendStructureTests {
     @Test
@@ -28,23 +40,49 @@ private struct BackendStructureTests {
 
     @Test
     func `concurrent maintenance queues behind the lifecycle slot`() async throws {
-        let harness = try ControllerHarness()
+        let queued = try await secondMaintenance { try await $0.maintenance($1) }
+        #expect(queued.slotKept, "the second call took the slot while the first body was running")
+        #expect(queued.calls == ["first enters", "first leaves", "second enters"])
+    }
+
+    /// The control for the test above: the same steps notice a second call that does not wait for the slot.
+    @Test
+    func `maintenance that skips the drain is seen taking the occupied slot`() async throws {
+        let overlapping = try await secondMaintenance { try await $0.maintenanceWithoutDrain($1) }
+        #expect(!overlapping.slotKept)
+    }
+
+    /// Parks a first maintenance body, sends a second one through `call`, and lets the first go only once the second has
+    /// reached the occupied slot, however late it starts. `slotKept` tells whether the slot was still the first call's then.
+    private func secondMaintenance(
+        through call: @escaping @Sendable (TunnelController, @escaping MaintenanceBody) async throws -> Void,
+    ) async throws -> (slotKept: Bool, calls: [String]) {
+        let watchdog = HostClock()
+        let harness = try ControllerHarness(watchdogClock: watchdog)
         try await harness.install(); _ = try await harness.start()
         let gate = StepGate(point: .verify)
         let trace = HostTrace()
         let first = Task {
             try await harness.controller.maintenance { _, epoch in
-                try trace.record("first")
+                try trace.record("first enters")
                 try await gate.before(.verify, generation: epoch)
+                try trace.record("first leaves")
             }
         }
         await gate.wait()
+        let slot = await harness.controller.operationID
         let second = Task {
-            try await harness.controller.maintenance { _, _ in try trace.record("second") }
+            try await call(harness.controller) { _, _ in try trace.record("second enters") }
         }
+        // Every wait on an operation arms a 60 s watchdog. The first call has one for its own operation, so the second is the
+        // second call's: in the drain, or for a body of its own, which may also have ended by now.
+        try await waitForCondition {
+            watchdog.pendingSleeps.filter { $0 == .seconds(60) }.count == 2 || trace.calls.contains("second enters")
+        }
+        let slotKept = await harness.controller.operationID == slot
         await gate.release()
         try await first.value; try await second.value
-        #expect(trace.calls == ["first", "second"])
+        return (slotKept, trace.calls)
     }
 
     @Test @MainActor
