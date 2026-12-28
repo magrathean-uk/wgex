@@ -33,7 +33,7 @@ Run Sparkle's `generate_appcast` (the tools of the pinned release) on the folder
 
 ## Supply chain
 
-`project.yml` declares Sparkle with the exact version in `Toolchain.lock [sparkle]`. `Config/Package.resolved` holds the reviewed revision; `just gen` installs it into the generated project and `Config/Scripts/verify-package-resolved.py` fails when the version, URL or revision differs, or when any other remote package appears.
+`project.yml` declares Sparkle with the exact version in `Toolchain.lock [sparkle]`. `Config/Package.resolved` holds the reviewed revision; `just gen` installs it into the generated project and `Config/Scripts/verify-package-resolved.py` fails when the version, URL or revision differs, or when any other remote package appears. In `packages` it accepts only that line and local packages written as `Name: { path: Packages/Name }`; it refuses every other form, and then installs no pins.
 
 To move Sparkle, change these together in one reviewed commit:
 
