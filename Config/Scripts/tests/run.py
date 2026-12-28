@@ -2641,30 +2641,68 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                                "--root", str(root), *args], env=environment | (env or {}),
                                text=True, capture_output=True, timeout=120)
 
+    def digest_value(self, root, env=None):
+        """The printed digest of a valid tree. A failed or silent command is no digest, so it never counts as a changed one."""
+        result = self.digest(root, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.stdout.strip(), "", "source-digest.py succeeded without printing a digest")
+        return result.stdout
+
+    def test_digest_change_tests_refuse_a_failed_or_empty_result(self):
+        for code, output in ((1, ""), (1, "digest\n"), (0, ""), (0, "\n")):
+            with self.subTest(code=code, output=output), \
+                    patch.object(self, "digest", return_value=subprocess.CompletedProcess([], code, output, "")), \
+                    self.assertRaises(self.failureException):
+                self.digest_value(self.work)
+        results = [subprocess.CompletedProcess([], 0, output, "") for output in ("one\n", "two\n")]
+        with patch.object(self, "digest", side_effect=results):
+            self.assertNotEqual(self.digest_value(self.work), self.digest_value(self.work))
+        # Each change test runs again with the real command, except that one of its changed results is a failure.
+        for name, changes in (("test_digest_content_paths_and_exclusions", 6),
+                              ("test_untracked_sources_invalidate_but_ignored_files_and_unrelated_pins_do_not", 2),
+                              ("test_digest_hashes_resolved_version_and_build", 6)):
+            for failing in range(1, changes + 1):
+                with self.subTest(test=name, failing=failing):
+                    case = type(self)(name)
+                    case.work = self.work / f"{name}-{failing}"
+                    case.work.mkdir()
+                    run, seen = case.digest, []
+
+                    def digest(*args, **options):
+                        result = run(*args, **options)
+                        seen.append(result.stdout)
+                        changed = sum(output != seen[0] for output in seen)
+                        if result.stdout != seen[0] and changed == failing:
+                            return subprocess.CompletedProcess(result.args, 1, "", "injected digest failure")
+                        return result
+
+                    with patch.object(case, "digest", digest), \
+                            self.assertRaisesRegex(self.failureException, "injected digest failure"):
+                        getattr(case, name)()
+
     def test_digest_content_paths_and_exclusions(self):
         root = self.digest_tree()
-        original = self.digest(root)
-        self.assertEqual(original.returncode, 0, original.stderr)
+        original = self.digest_value(root)
         source = root / "Engine/go/bridge/main.go"
         source.touch()
-        self.assertEqual(self.digest(root).stdout, original.stdout)
+        self.assertEqual(self.digest_value(root), original)
         # Vendored code is compiled into the archive: adding, editing or removing a file there changes the digest.
         vendor = root / "Engine/go/vendor/upstream.go"
         vendor.write_text("vendored\n")
-        added = self.digest(root).stdout
-        self.assertNotEqual(added, original.stdout)
+        added = self.digest_value(root)
+        self.assertNotEqual(added, original)
         vendor.write_text("edited\n")
-        self.assertNotIn(self.digest(root).stdout, (added, original.stdout))
+        self.assertNotIn(self.digest_value(root), (added, original))
         vendor.unlink()
-        self.assertEqual(self.digest(root).stdout, original.stdout)
+        self.assertEqual(self.digest_value(root), original)
         for name in ("Engine/go/bridge/main.go", "Engine/go/vendor/modules.txt", "Engine/scripts/build.sh"):
             path = root / name
             path.write_text("changed\n")
-            self.assertNotEqual(self.digest(root).stdout, original.stdout)
+            self.assertNotEqual(self.digest_value(root), original)
             path.write_text("fixture\n")
         source.rename(source.with_name("renamed.go"))
         self.track_fixture(root)
-        self.assertNotEqual(self.digest(root).stdout, original.stdout)
+        self.assertNotEqual(self.digest_value(root), original)
 
     def test_digest_verification_fails_closed(self):
         root = self.digest_tree()
@@ -3788,11 +3826,11 @@ done
 
     def test_untracked_sources_invalidate_but_ignored_files_and_unrelated_pins_do_not(self):
         root = self.digest_tree()
-        original = self.digest(root).stdout
+        original = self.digest_value(root)
         for name in ("Engine/go/untracked.go", "Engine/scripts/untracked.sh"):
             path = root / name
             path.write_text("new source\n")
-            self.assertNotEqual(self.digest(root).stdout, original)
+            self.assertNotEqual(self.digest_value(root), original)
             path.unlink()
         (root / ".gitignore").write_text("Engine/go/ignored.go\nEngine/scripts/ignored.sh\n")
         (root / "Engine/go/ignored.go").write_text("ignored source\n")
@@ -3802,13 +3840,13 @@ done
         lock = root / "Toolchain.lock"
         contents = lock.read_text()
         lock.write_text(contents.replace('python3="one"', 'python3="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents.replace('[go]\nversion="one"', '[go]\nversion="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents.replace('[xcode]\nversion="one"', '[xcode]\nversion="two"'))
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         lock.write_text(contents)
-        self.assertEqual(self.digest(root).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
         # M1-45/M1-46: minimum-version gates, the engine cache key and the integrity-record shapes; the suite
         # runs several stubbed engine builds, so its bound allows for a loaded host.
         # Each toolchain command has a 180s bound; the full regression suite has 900s, with margin for its many steps.
@@ -3824,21 +3862,21 @@ done
         config = root / "Config/Base.xcconfig"
         config.parent.mkdir()
         config.write_text("MARKETING_VERSION = 1.2.3\nCURRENT_PROJECT_VERSION = 42\nOTHER = one\n")
-        original = self.digest(root).stdout
+        original = self.digest_value(root)
         for old, new in (("1.2.3", "1.2.4"), ("42", "43")):
             config.write_text(config.read_text().replace(old, new))
-            self.assertNotEqual(self.digest(root).stdout, original)
+            self.assertNotEqual(self.digest_value(root), original)
             config.write_text(config.read_text().replace(new, old))
         config.write_text(config.read_text().replace("OTHER = one", "OTHER = two"))
-        self.assertEqual(self.digest(root).stdout, original)
-        self.assertEqual(self.digest(root, env={"WGEX_APP_VERSION": "", "WGEX_BUILD": ""}).stdout, original)
+        self.assertEqual(self.digest_value(root), original)
+        self.assertEqual(self.digest_value(root, env={"WGEX_APP_VERSION": "", "WGEX_BUILD": ""}), original)
         overrides = {"WGEX_APP_VERSION": "9.8.7", "WGEX_BUILD": "99"}
-        pinned = self.digest(root, env=overrides).stdout
+        pinned = self.digest_value(root, env=overrides)
         self.assertNotEqual(pinned, original)
         config.write_text("MARKETING_VERSION = 7.0\nCURRENT_PROJECT_VERSION = 100\n")
-        self.assertEqual(self.digest(root, env=overrides).stdout, pinned)
+        self.assertEqual(self.digest_value(root, env=overrides), pinned)
         for key in overrides:
-            self.assertNotEqual(self.digest(root, env=overrides | {key: "101"}).stdout, pinned)
+            self.assertNotEqual(self.digest_value(root, env=overrides | {key: "101"}), pinned)
         invalid = self.digest(root, env={"WGEX_APP_VERSION": "invalid value"})
         self.assertNotEqual(invalid.returncode, 0)
         self.assertIn("app version/build", invalid.stderr)
