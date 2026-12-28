@@ -3868,6 +3868,46 @@ done
             self.assertNotEqual(result.returncode, 0, override)
             self.assertIn("WGEX_BUILD_ROOT", result.stderr)
 
+    def test_clean_removes_nothing_unless_the_build_root_resolves(self):
+        """`just clean`, the real recipe in a synthetic checkout: a refused base, a failing resolver or an empty answer fails
+        the recipe with every output intact; a valid base removes this checkout's outputs and nothing of a neighbour's."""
+        base = self.work / "clean-builds"
+        tree, neighbour = self.work / "clean/checkout", self.work / "clean-neighbour/checkout"
+        for name in ("justfile", "Config/Scripts/knobs.py", "Config/Scripts/lib.sh"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, tree / name)
+        resolver = tree / "Config/Scripts/build_root.py"
+        real = resolver.read_text()
+
+        def sentinels(checkout):
+            return [folder / "sentinel" for folder in (
+                checkout / "WGEX.xcodeproj", checkout / "Engine/build", checkout / "Packages/WGEXEngine/Binary",
+                base / checkout_folder(checkout))]
+
+        outputs, kept = sentinels(tree), [*sentinels(neighbour), tree / "Engine/go/sentinel", tree / "build/sentinel"]
+        for path in outputs + kept:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("synthetic\n")
+
+        def clean(override):
+            return subprocess.run(["just", "clean"], cwd=tree, env=os.environ | {"WGEX_BUILD_ROOT": str(override)},
+                                  capture_output=True, text=True, timeout=30)
+
+        refused = [(override, real, "build_root:") for override in ("relative", tree, tree / "build", tree.parent)]
+        refused += [(base, "import sys\nsys.exit('resolver-failed')\n", "resolver-failed"), (base, "", "")]
+        for override, source, message in refused:
+            with self.subTest(override=str(override), resolver=message):
+                resolver.write_text(source)
+                result = clean(override)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual([path for path in outputs + kept if not path.is_file()], [])
+        resolver.write_text(real)
+        result = clean(base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([path for path in outputs if path.parent.exists()], [])
+        self.assertEqual([path for path in kept if not path.is_file()], [])
+
     def test_derived_data_and_entrypoints_propagate_invalid_build_root(self):
         library = ROOT / "Config/Scripts/lib.sh"
         env = os.environ | {"WGEX_BUILD_ROOT": "relative"}
