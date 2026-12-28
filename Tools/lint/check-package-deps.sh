@@ -202,7 +202,8 @@ CORE_EXTRA_IMPORTS = {"Secrets/PresharedKey.swift": {"Security"}, "Secrets/FileA
 UPCOMING = {"NonisolatedNonsendingByDefault", "InferIsolatedConformances", "MemberImportVisibility", "ExistentialAny"}
 PLATFORMS = [("macos", "26.0"), ("ios", "27.0"), ("tvos", "27.0")]
 BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
-IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?([A-Za-z_][\w]*)", re.M)
+# Attributes, then at most one access level: the order the compiler requires. `open` is not an import access level.
+IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?([A-Za-z_][\w]*)", re.M)
 
 violations = []
 
