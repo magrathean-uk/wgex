@@ -489,11 +489,12 @@ def check_file(path, errors):
         if label.startswith("^") or is_blank(label):
             continue
         first = line_of(code, match.start())
-        if any(starts[first : line_of(code, match.start(2))]):
+        in_paragraph = cont[first - 1] and first - 1 not in def_lines
+        if not in_paragraph and any(starts[first : line_of(code, match.start(2))]):
             continue  # the destination is in another block; DEF_LIKE reports the line
         last = line_of(code, match.end())
         code = blank(code, match.start(), match.end())
-        if cont[first - 1] and first - 1 not in def_lines:
+        if in_paragraph:
             errors.append(
                 f"{path}:{first}: unsupported style: reference definition continues a "
                 "paragraph; put a blank line before it"

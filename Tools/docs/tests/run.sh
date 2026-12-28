@@ -281,6 +281,8 @@ negative "class 5 inline title cannot cross a blank line" $'[a](b.md "\n\n[x](mi
   "malformed inline link or image"
 negative "class 6 definition inside a paragraph" $'p\n[a]: b.md\n\n[x][a]' \
   "reference definition continues a paragraph"
+negative "class 6 definition inside a paragraph, destination in a new blockquote" $'p\n[a]:\n> b.md\n\n[x][a]' \
+  "a.md:4: unsupported style: reference definition continues a paragraph"
 negative "class 7 label over two lines" $'[x][a\nb]' "undefined reference label: a b"
 negative "class 7 collapsed label over two lines" $'[a\nb][]' "undefined reference label: a b"
 negative "class 7 definition label over two lines" $'[a b]\n\n[a\nb]: missing.md' \
