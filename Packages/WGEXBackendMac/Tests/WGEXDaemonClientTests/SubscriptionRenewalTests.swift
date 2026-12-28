@@ -95,8 +95,12 @@ private struct SubscriptionRenewalTests {
         return client
     }
 
-    private func until(_ condition: () async -> Bool) async {
-        while await !condition() { await Task.yield() }
+    /// Ends with the suite's time limit, which cancels the test.
+    private func until(_ condition: () async -> Bool) async throws {
+        while await !condition() {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
     }
 
     @Test(arguments: [DaemonError.subscriptionLimit, .busy, .rateLimited])
@@ -105,13 +109,13 @@ private struct SubscriptionRenewalTests {
         let client = try await connected(transport, waits)
         await transport.refuse([refusal, refusal])
         try await transport.loseSubscription()
-        await until { waits.pending == 1 }
+        try await until { waits.pending == 1 }
         #expect(await transport.statusReads == 0)
         waits.releaseAll()
-        await until { waits.asked.count == 2 && waits.pending == 1 }
+        try await until { waits.asked.count == 2 && waits.pending == 1 }
         #expect(waits.asked == [.seconds(1), .seconds(2)])
         waits.releaseAll()
-        await until { await transport.statusReads == 1 }
+        try await until { await transport.statusReads == 1 }
         #expect(await transport.renewals == 3)
         #expect(await transport.subscribed)
         var names = await client.wifiNetworkRequests().makeAsyncIterator()
@@ -128,13 +132,13 @@ private struct SubscriptionRenewalTests {
         let client = try await connected(transport, waits)
         await transport.refuse([.subscriptionLimit])
         try await transport.loseSubscription()
-        await until { waits.pending == 1 }
+        try await until { waits.pending == 1 }
         for _ in 0 ..< 3 { try await client.refreshStatus() }
         #expect(await transport.renewals == 1)
         #expect(waits.pending == 1)
         waits.releaseAll()
-        await until { await transport.subscribed }
-        await until { await transport.statusReads == 4 }
+        try await until { await transport.subscribed }
+        try await until { await transport.statusReads == 4 }
         #expect(await transport.renewals == 2)
         await client.disconnect()
     }
@@ -144,7 +148,7 @@ private struct SubscriptionRenewalTests {
         let transport = RefusingTransport(), waits = Waits()
         let client = try await connected(transport, waits)
         try await transport.loseSubscription()
-        await until { await transport.statusReads == 1 }
+        try await until { await transport.statusReads == 1 }
         #expect(await transport.renewals == 1)
         #expect(await transport.subscribed)
         #expect(waits.asked.isEmpty)
@@ -157,14 +161,14 @@ private struct SubscriptionRenewalTests {
         let client = try await connected(transport, waits)
         await transport.refuse([.subscriptionLimit])
         try await transport.loseSubscription()
-        await until { waits.pending == 1 }
+        try await until { waits.pending == 1 }
         if interrupted {
             await client.setSurfaceVisible(false) // No reconnection, which would have a wait of its own.
             await transport.interrupt()
         } else {
             await client.disconnect()
         }
-        await until { waits.pending == 0 }
+        try await until { waits.pending == 0 }
         for _ in 0 ..< 200 { await Task.yield() }
         #expect(await transport.renewals == 1)
         #expect(waits.asked.count == 1)
@@ -177,7 +181,7 @@ private struct SubscriptionRenewalTests {
         let client = try await connected(transport, waits)
         await transport.refuse([.handshakeRequired])
         try await transport.loseSubscription()
-        await until { await transport.renewals == 1 }
+        try await until { await transport.renewals == 1 }
         for _ in 0 ..< 200 { await Task.yield() }
         #expect(await transport.renewals == 1)
         #expect(await transport.statusReads == 0)
