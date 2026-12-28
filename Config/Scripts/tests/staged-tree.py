@@ -10,9 +10,6 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-NEW_PATHS = ["CONTRIBUTING.md", "Config/Scripts", "Engine/scripts", "Tools/lint", "Tools/docs",
-             "Tools/doctor", "Tools/fuzz/run.sh", "Tools/lab/tart", "Toolchain.lock", ".githooks",
-             ".swiftlint.yml", "justfile", "docs"]
 
 
 def listed(*arguments):
@@ -30,7 +27,7 @@ def main():
     logs = build / "verification"
     logs.mkdir(parents=True, exist_ok=True)
     tracked = listed("--cached", "--deduplicate")
-    new = listed("--others", "--exclude-standard", "--", *NEW_PATHS)
+    new = listed("--others", "--exclude-standard")
     with tempfile.TemporaryDirectory(prefix="wgex-staged-proof-", dir=os.environ["TMPDIR"]) as directory:
         work = Path(directory)
         tree = work / "staged-tree"
