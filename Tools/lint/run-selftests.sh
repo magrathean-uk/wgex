@@ -85,6 +85,10 @@ expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Release imports
   "$L/check-package-deps.sh" --release-imports "$T/release-imports"
 expect_caught release-imports-daemon-testing "$T/release-imports/UnsafeDaemonTesting.swift" 'Release imports WGEXDaemonCoreTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeDaemonTesting.swift"
+expect_caught release-imports-commented-endif "$T/release-imports/UnsafeCommentedEndif.swift" ':6: Release imports WGEXDaemonCoreTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeCommentedEndif.swift"
+expect_caught release-imports-commented-else "$T/release-imports/UnsafeCommentedElse.swift" ':6: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeCommentedElse.swift"
 
 # expect_clean <name> <fixture> <cmd...>: the linter must accept the fixture (exit 0)
 expect_clean() {
@@ -108,6 +112,8 @@ expect_clean() {
 expect_clean public-prose-shapes "$T/prose/clean-shapes.md" "$L/check-public-prose.sh" "$T/prose/clean-shapes.md"
 expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
+expect_clean release-imports-guarded-commented "$T/release-imports/GuardedCommented.swift" \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/GuardedCommented.swift"
 
 # Licence gate (P0-06): every planted violation is rejected, the clean tree is accepted.
 LG="$L/check-licences.sh"
