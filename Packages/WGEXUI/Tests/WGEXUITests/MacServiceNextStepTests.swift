@@ -108,7 +108,7 @@
         func `setup and the guide name the same limits of secure install`() throws {
             let limits = "This makes it harder for other software to change WGEX, but does not rule it out: "
                 + "software running in an administrator's account can still replace the app, "
-                + "and software that had its files open before this step can still change them."
+                + "and software that had opened its files for writing before this step can still change them."
             var root = URL(filePath: #filePath)
             for _ in 0 ..< 5 {
                 root.deleteLastPathComponent()
