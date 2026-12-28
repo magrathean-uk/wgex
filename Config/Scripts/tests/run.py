@@ -6502,6 +6502,80 @@ echo "$status $out"'''
                      "GIT_CONFIG_PARAMETERS", "GIT_OPTIONAL_LOCKS"):
             self.assertEqual(knobs.dropped({name: "x"}), [name])
 
+    def staged_proof_fixture(self, name):
+        """(tree, tools, record): a scratch checkout holding staged-tree.py, with a.txt staged and then edited, b.txt edited but
+        not staged, and docs/new.md untracked. Its licence check and the `just` in tools stand in for the two lint children:
+        each appends its label, the GIT_* names it inherited and the repository and files that git shows it to record."""
+        tree, tools, record = self.work / name, self.work / f"{name}-bin", self.work / f"{name}-record"
+        for source in ("Config/Scripts/lib.sh", "Config/Scripts/tests/staged-tree.py"):
+            (tree / source).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / source, tree / source)
+        (tree / "Tools/lint").mkdir(parents=True)
+        (tree / "docs").mkdir()
+        tools.mkdir()
+        probe = ('#!/bin/bash\nset -eu\n{ echo "child %s"; env | sed -n "s/^\\(GIT_[A-Z_]*\\)=.*/inherited \\1/p"\n'
+                 'echo "top $(git rev-parse --show-toplevel)"; git ls-files | sed "s/^/file /"\n'
+                 'echo "a $(git show :a.txt)"; } >>"$WGEX_STAGED_PROOF_RECORD"\n')
+        (tree / "Tools/lint/check-licences.sh").write_text(probe % "licences")
+        (tools / "just").write_text(probe % "lint")
+        (tools / "just").chmod(0o755)
+        for file in ("a.txt", "b.txt"):
+            (tree / file).write_text("committed\n")
+        for arguments in (["init", "-q", "--template="], ["add", "-A"],
+                          ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                           "commit", "-qm", "fixture"]):
+            subprocess.run(["git", "-C", str(tree), *arguments], check=True, capture_output=True, timeout=60)
+        (tree / "a.txt").write_text("staged\n")
+        subprocess.run(["git", "-C", str(tree), "add", "a.txt"], check=True, capture_output=True, timeout=60)
+        for file in ("a.txt", "b.txt"):
+            (tree / file).write_text("working\n")
+        (tree / "docs/new.md").write_text("new\n")
+        return tree, tools, record
+
+    def test_staged_tree_proof_never_writes_to_a_caller_selected_index(self):
+        """An absolute GIT_INDEX_FILE (or GIT_DIR) made the proof's `git add -A` stage the disposable copy in the caller's own
+        index, and the hash comparison saw it only afterwards. The proof now drops every GIT_* name before its first git
+        command, so the source index, an alternate index and another repository stay byte-identical in every case, while the
+        ordinary run and both lint children still see the whole copy staged."""
+        tree, tools, record = self.staged_proof_fixture("staged-proof")
+        index, alternate = tree / ".git/index", self.work / "alternate-index"
+        shutil.copy(index, alternate)
+        other = self.work / "staged-proof-other"
+        subprocess.run(["git", "init", "-q", "--template=", str(other)], check=True, capture_output=True, timeout=60)
+        subprocess.run(["git", "-C", str(other), "add", "-A"], check=True, capture_output=True, timeout=60)
+
+        def snapshot():
+            files = [path for top in (tree / ".git", other / ".git") for path in sorted(top.rglob("*")) if path.is_file()]
+            return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in files + [alternate]}
+
+        cases = {"ordinary": {},
+                 "source index": {"GIT_INDEX_FILE": str(index)},
+                 "alternate index": {"GIT_INDEX_FILE": str(alternate)},
+                 "source repository": {"GIT_DIR": str(tree / ".git"), "GIT_WORK_TREE": str(tree)},
+                 "other repository": {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other),
+                                      "GIT_OBJECT_DIRECTORY": str(other / ".git/objects"), "GIT_EDITOR": "true"}}
+        for case, extra in cases.items():
+            with self.subTest(case):
+                record.write_text("")
+                before = snapshot()
+                env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_STAGED_PROOF_RECORD": str(record),
+                                    "WGEX_BUILD_ROOT": str(self.work / "staged-proof-builds")} | extra
+                result = subprocess.run([sys.executable, "-I", str(tree / "Config/Scripts/tests/staged-tree.py")], env=env,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+                self.assertIn("1 new files all staged; real index byte hash unchanged", result.stdout)
+                notice = f"staged-tree: dropped {len(extra)} inherited GIT_* variables\n"
+                self.assertEqual(notice in result.stdout, bool(extra), result.stdout)
+                lines = record.read_text().splitlines()
+                self.assertEqual([line for line in lines if line.startswith("child ")], ["child licences", "child lint"])
+                self.assertEqual([line for line in lines if line.startswith("inherited ")], [])
+                tops = [line for line in lines if line.startswith("top ")]
+                self.assertEqual((len(tops), len(set(tops))), (2, 1))
+                self.assertTrue(tops[0].endswith("/staged-tree"), tops)
+                for line in ("file a.txt", "file b.txt", "file docs/new.md", "a working"):
+                    self.assertEqual(lines.count(line), 2, (line, lines))
+
     def test_xdg_config_home_cannot_run_a_git_hook_or_blind_the_gate(self):
         """M1-10x fix 2 item 1 (FIX1-VERIFY F1): git reads $XDG_CONFIG_HOME/git/config as global configuration, the same
         channel as GIT_CONFIG_GLOBAL. A core.fsmonitor hook there ran inside the prose step, deleted the planted line and turned

@@ -20,8 +20,22 @@ def listed(*arguments):
     return {name for name in data.decode().split("\0") if name}
 
 
+def drop_git_variables(environment):
+    """Delete every GIT_* name from environment in place, as gate entry does (Config/Scripts/knobs.py, "Git knobs").
+
+    An absolute GIT_INDEX_FILE or GIT_DIR would point `git add -A` and both lint children at the caller's repository."""
+    names = [name for name in environment if name.startswith("GIT_")]
+    for name in names:
+        del environment[name]
+    return len(names)
+
+
 def main():
     started = time.monotonic()
+    # Before the first git command, and in place, so that no child process inherits one.
+    dropped = drop_git_variables(os.environ)
+    if dropped:
+        print(f"staged-tree: dropped {dropped} inherited GIT_* variables", flush=True)
     index_name = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "--git-path", "index"], text=True).strip()
     index = Path(index_name) if Path(index_name).is_absolute() else ROOT / index_name
     original_index = hashlib.sha256(index.read_bytes()).digest()
