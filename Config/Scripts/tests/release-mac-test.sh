@@ -559,6 +559,8 @@ t_publish_is_owner_only_and_runs_once_with_both_flags() {
   assert_has "$output" "gh release create v$V" || return 1
   assert_has "$output" "--draft" || return 1
   assert_has "$output" "not run. Add --publish" || return 1
+  # Installed copies read the feed: it may name this release only once its archive can be downloaded.
+  assert_has "$output" "until then keep the previous feed at the feed URL (https://feed.fixture.test/wgex/appcast.xml). Publish the draft, check that the archive downloads, and only then serve the unedited appcast.xml there" || return 1
   assert_lacks "$(calls)" "gh " || return 1
   output="$(fixture_run "$fx" mac publish --publish 2>&1)" || status=$?
   assert_eq "$status" 3 "--publish without the owner's variable" || return 1

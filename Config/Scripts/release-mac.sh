@@ -1034,7 +1034,7 @@ stage_publish() {
   say "publish: the release command is"
   printf '  %s\n' "$(quote "${cmd[@]}")"
   say "publish: it creates a DRAFT release; the appcast's download URLs work once the owner publishes the draft."
-  say "publish: appcast.xml must also be served at the feed URL ($(shown "$feed" feed-url)); the release copy is only an archive."
+  say "publish: until then keep the previous feed at the feed URL ($(shown "$feed" feed-url)). Publish the draft, check that the archive downloads, and only then serve the unedited appcast.xml there (docs/release.md); the release copy is only an archive."
   if ((DRY)); then
     plan "with --publish and WGEX_RELEASE_PUBLISH=$(shown "$version" version): check NOTARISED and APPCAST-OK against the current DMG, zip and appcast.xml, shasum -a 256 -c SHA256SUMS, the tag on the built commit locally and on origin, then run the command above"
     return 0

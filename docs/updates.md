@@ -29,7 +29,7 @@ The release machine sets both in its git-ignored local xcconfig (see `Config/Loc
 
 ## Signing the appcast
 
-Run Sparkle's `generate_appcast` (the tools of the pinned release) on the folder of release archives with the release machine's private key (`--account` names the keychain item, or `--ed-key-file`). It reads `SURequireSignedFeed` from the archived app's Info.plist and then signs `appcast.xml` itself, in addition to each archive's `sparkle:edSignature`. Edit nothing by hand afterwards: any change needs another `generate_appcast` run, or the app refuses the feed. Upload the archive and the regenerated `appcast.xml` together.
+Run Sparkle's `generate_appcast` (the tools of the pinned release) on the folder of release archives with the release machine's private key (`--account` names the keychain item, or `--ed-key-file`). It reads `SURequireSignedFeed` from the archived app's Info.plist and then signs `appcast.xml` itself, in addition to each archive's `sparkle:edSignature`. Edit nothing by hand afterwards: any change needs another `generate_appcast` run, or the app refuses the feed. Publish the archive first and check that it downloads; until then the previous feed stays live. Only then serve the regenerated `appcast.xml` at the feed address ([release.md](release.md#per-release), steps 7 to 10).
 
 ## Supply chain
 
