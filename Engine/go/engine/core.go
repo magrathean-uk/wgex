@@ -418,7 +418,7 @@ func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32
 		}
 		err := e.opts.rebind(e)
 		if err == nil {
-			owned, due := e.endBump(done, true, attempt)
+			owned, due := e.endBump(done)
 			if !owned {
 				return
 			}
@@ -429,12 +429,14 @@ func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32
 				}
 			}
 			e.dev.SendKeepalivesToPeersWithCurrentKeypair()
+			e.reportBump(done, true, attempt)
 			return
 		}
 		e.logf(LogError, "bump_sockets attempt %d: %v", attempt, err)
 		if attempt == BumpAttempts {
 			// No socket to send a waiting handshake on; the caller hears of the failure.
-			e.endBump(done, false, attempt)
+			e.endBump(done)
+			e.reportBump(done, false, attempt)
 			return
 		}
 		t := time.NewTimer(e.opts.bumpInterval)
@@ -447,12 +449,10 @@ func (e *Engine) bump(ctx context.Context, done chan struct{}, ifV4, ifV6 uint32
 	}
 }
 
-// endBump ends the bump that owns done and queues its event, unless a newer
-// bump has replaced it (owned is false): that one reports for both and takes
-// the waiting handshake over. due says that a handshake waits for this one. The
-// event is queued under the lock, so none follows a newer BumpSockets call that
-// it does not belong to.
-func (e *Engine) endBump(done chan struct{}, ok bool, attempts int) (owned, due bool) {
+// endBump ends the bump that owns done, unless a newer bump has replaced it
+// (owned is false): that one takes the waiting handshake over. due says that a
+// handshake waits for this one.
+func (e *Engine) endBump(done chan struct{}) (owned, due bool) {
 	e.bumpMu.Lock()
 	defer e.bumpMu.Unlock()
 	if e.bumpDone != done {
@@ -460,8 +460,18 @@ func (e *Engine) endBump(done chan struct{}, ok bool, attempts int) (owned, due 
 	}
 	due = e.handshakeDue
 	e.bumping, e.handshakeDue = false, false
-	e.note("socketsBumped", map[string]any{"ok": ok, "attempts": attempts})
 	return true, due
+}
+
+// reportBump queues the outcome of the bump that owns done, unless a newer bump
+// has replaced it. The lock is held for it, so no outcome follows a BumpSockets
+// call that it does not belong to.
+func (e *Engine) reportBump(done chan struct{}, ok bool, attempts int) {
+	e.bumpMu.Lock()
+	defer e.bumpMu.Unlock()
+	if e.bumpDone == done {
+		e.note("socketsBumped", map[string]any{"ok": ok, "attempts": attempts})
+	}
 }
 
 // deferHandshake leaves a forced handshake to a bump that is still rebinding

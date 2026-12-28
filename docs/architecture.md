@@ -391,7 +391,7 @@ int32_t      wgex_update_endpoints(wgex_handle h, const uint8_t *uapi, size_t le
 int32_t      wgex_up(wgex_handle h);
 int32_t      wgex_down(wgex_handle h);
 int32_t      wgex_destroy(wgex_handle h);                                             // drains callbacks; returns only after no callback is in flight
-int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6); // rebind UDP inner transport; cancels a previous attempt
+int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6); // rebind UDP inner transport; replaces a previous attempt, which then reports nothing
 int32_t      wgex_set_transport(wgex_handle h, const char *transport_json, size_t len); // swaps SwitchBind's inner transport; never blocks on network
 int32_t      wgex_force_handshake(wgex_handle h);                                     // per peer: ExpireCurrentKeypairs + SendHandshakeInitiation; no peer replacement
 int32_t      wgex_force_handshake_peer(wgex_handle h, const uint8_t *public_key, size_t len); // the same for one peer; the others keep their sessions

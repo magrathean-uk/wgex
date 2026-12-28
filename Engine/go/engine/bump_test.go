@@ -127,6 +127,32 @@ func TestNewestBumpFollowsEveryEarlierOne(t *testing.T) {
 	}
 }
 
+// The keepalives and the cleared failure streaks belong to the sockets the
+// newest bump opens, so a replaced one that still succeeds sends and clears none.
+func TestReplacedBumpSendsNoKeepalives(t *testing.T) {
+	const logKeepalive = "Sending keepalive packet"
+	f, o := newFakeRebind(), fastOptions()
+	o.rebind = f.rebind
+	p := newPair(t, o, "")
+	defer close(f.results)
+	mustGet(t, p.a, p.b)
+
+	bump(t, p.a.e, 0)
+	f.awaitCall(t)
+	time.Sleep(50 * time.Millisecond) // keepalives of the exchange above
+	sent := p.a.rec.count(logKeepalive)
+	bump(t, p.a.e, 0)
+	f.results <- nil
+	f.awaitCall(t)                    // the replaced bump has ended, and the newest one has begun
+	time.Sleep(50 * time.Millisecond) // log lines arrive from another goroutine
+	if got := p.a.rec.count(logKeepalive); got != sent {
+		t.Fatalf("a replaced bump sent %d keepalives", got-sent)
+	}
+	f.results <- nil
+	waitFor(t, 2*time.Second, "the newest bump's keepalive", func() bool { return p.a.rec.count(logKeepalive) > sent })
+	waitFor(t, 2*time.Second, "its report", func() bool { return len(bumpOutcomes(p.a.rec)) == 1 })
+}
+
 // The last attempt of a bump fails after a newer one was asked for: the caller
 // would retire the engine for it.
 func TestReplacedBumpNeverReportsItsFailure(t *testing.T) {
