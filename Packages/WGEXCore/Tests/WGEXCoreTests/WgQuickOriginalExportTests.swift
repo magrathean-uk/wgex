@@ -3,6 +3,15 @@ import Foundation
 import Testing
 import WGEXCore
 
+/// A made-up public key for each number.
+private func peerKey(_ number: Int) -> String {
+    Data([UInt8(number >> 8), UInt8(number & 255)] + [UInt8](repeating: 9, count: 30)).base64EncodedString()
+}
+
+private func peerText(_ number: Int, comment: String = "") -> String {
+    "[Peer]\nPublicKey = \(peerKey(number))\nAllowedIPs = 10.\(number >> 8).\(number & 255).0/24\(comment)\n"
+}
+
 /// The export of a stored tunnel gives the imported file back: unedited, byte for byte apart from the keys; edited, the
 /// file with the edits applied in place; and only when that cannot be done, normalised text.
 private struct WgQuickOriginalExportTests {
@@ -244,21 +253,12 @@ private struct WgQuickOriginalExportTests {
         #expect(first.lowerBound < second.lowerBound)
     }
 
-    /// A made-up public key for each number.
-    private static func peerKey(_ number: Int) -> String {
-        Data([UInt8(number >> 8), UInt8(number & 255)] + [UInt8](repeating: 9, count: 30)).base64EncodedString()
-    }
-
-    private static func peerText(_ number: Int, comment: String = "") -> String {
-        "[Peer]\nPublicKey = \(peerKey(number))\nAllowedIPs = 10.\(number >> 8).\(number & 255).0/24\(comment)\n"
-    }
-
     @Test
     func `the largest tunnel takes an interface edit, removed peers and added peers in place`() throws {
         func interface(_ extra: String) throws -> String {
             try "[Interface]\nPrivateKey = \(CodecFixtures.key("client1.key")) # mine\nAddress = 10.0.0.1/8\nFwMark = 7\n" + extra
         }
-        let peers = (0 ..< 1024).map { Self.peerText($0, comment: " # peer \($0)") }
+        let peers = (0 ..< 1024).map { peerText($0, comment: " # peer \($0)") }
         let parsed = try Self.imported(interface("") + peers.joined())
         var profile = parsed.profile
         profile.interface.mtu = 1380
@@ -266,13 +266,13 @@ private struct WgQuickOriginalExportTests {
         #expect(try edited == interface("MTU = 1380\n") + peers.joined())
         for index in [1000, 500, 0] { profile.peers.remove(at: index) }
         for number in 2000 ..< 2003 {
-            try profile.peers.append(#require(Self.imported(interface("") + Self.peerText(number)).profile.peers.first))
+            try profile.peers.append(#require(Self.imported(interface("") + peerText(number)).profile.peers.first))
         }
         let plan = planWgQuickExport(profile)
         #expect(plan.fidelity == .originalWithEdits && plan.unusedLineCount == 1)
         let kept = peers.indices.filter { ![0, 500, 1000].contains($0) }.map { peers[$0] }
         let (exported, _) = try Self.export(profile, parsed)
-        #expect(try exported == interface("MTU = 1380\n") + (kept + (2000 ..< 2003).map { "\n" + Self.peerText($0) }).joined())
+        #expect(try exported == interface("MTU = 1380\n") + (kept + (2000 ..< 2003).map { "\n" + peerText($0) }).joined())
     }
 
     @Test
