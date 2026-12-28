@@ -191,10 +191,12 @@
             let entries = log.file.read()
             #expect(log.update(entries))
             #expect(log.renderedText == nil)
+            // Formatting again would give an equal text in new storage, so the storage is compared while `text` holds the first.
             let text = log.text
-            #expect(log.renderedText == text)
+            #expect(text == "1970-01-01T00:00:01.000Z [app] First")
+            #expect(storage(of: log.text) == storage(of: text))
             #expect(!log.update(log.file.read()))
-            #expect(log.renderedText == text)
+            #expect(storage(of: log.text) == storage(of: text))
             // A reader served from the stored text still hears of the next change.
             await confirmation { changed in
                 withObservationTracking { _ = log.text } onChange: { changed() }
@@ -202,6 +204,12 @@
             }
             #expect(log.renderedText == nil)
             #expect(log.text.isEmpty)
+        }
+
+        /// Where the bytes of a text too long to be stored inline are; copies of one text share them.
+        private func storage(of text: String) -> UInt {
+            var text = text
+            return text.withUTF8 { UInt(bitPattern: $0.baseAddress) }
         }
 
         /// A log in a new directory with the smallest cap the file accepts.
