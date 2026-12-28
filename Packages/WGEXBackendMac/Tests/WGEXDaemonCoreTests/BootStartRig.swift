@@ -83,10 +83,10 @@ package extension TunnelController {
     }
 }
 
-/// What a published history lacks to show a recovery that stayed blocked until it was protected; nil when it lacks nothing.
+/// What a published history lacks to show a recovery that stayed blocked and ended protected; nil when it lacks nothing.
 /// A history that ends early is a fault too, so a check made before the statuses arrived cannot pass.
 package enum RecoveryHistoryFault: Equatable {
-    case neverBlocked, neverRecovered
+    case neverBlocked, notRecovered
     case claimed(ProtectionState)
 
     package init?(_ history: [TunnelStatus]) {
@@ -95,7 +95,7 @@ package enum RecoveryHistoryFault: Equatable {
         if let gap = sinceBlocked.first(where: { $0.protection == .unknown || $0.protection == .unprotected }) {
             self = .claimed(gap.protection); return
         }
-        guard sinceBlocked.contains(where: { $0.phase.isActive && $0.protection == .protected }) else { self = .neverRecovered; return }
+        guard let last = sinceBlocked.last, last.phase.isActive, last.protection == .protected else { self = .notRecovered; return }
         return nil
     }
 }

@@ -349,7 +349,12 @@ private struct RecoveryHistoryTests {
     func `a history that ends early is a fault`() {
         #expect(RecoveryHistoryFault([]) == .neverBlocked)
         #expect(RecoveryHistoryFault([.protected].map(Self.status)) == .neverBlocked)
-        #expect(RecoveryHistoryFault([.blocked].map(Self.status)) == .neverRecovered)
+        #expect(RecoveryHistoryFault([.blocked].map(Self.status)) == .notRecovered)
+    }
+
+    @Test
+    func `a recovery that is lost again is a fault`() {
+        #expect(RecoveryHistoryFault([.blocked, .protected, .blocked].map(Self.status)) == .notRecovered)
     }
 
     @Test(arguments: [ProtectionState.unknown, .unprotected])
