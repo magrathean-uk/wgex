@@ -148,6 +148,11 @@ private struct SelfTestFullTunnelTests {
         empty.onConnect = { _ in .refused }
         let split = try await run(planWithDNS(full: false), tunnel: growing, probes: empty, lookups: nil)
         #expect(split.passed && split.traffic == .notApplicable(.noUsableAddress) && split.fallback == .passed)
+        // Also with every route in the tunnel: the server need not know the test's host.
+        var domains = try planWithDNS()
+        domains.splitDNS = true
+        let forDomains = await run(domains, tunnel: growing, probes: empty, lookups: nil)
+        #expect(forDomains.passed && forDomains.traffic == .notApplicable(.noUsableAddress) && forDomains.fallback == .passed)
 
         // 17.0.0.0/8 is carved out of a full tunnel: the answer is usable but deliberately not routed.
         let probes = FakeSelfTestProbes()

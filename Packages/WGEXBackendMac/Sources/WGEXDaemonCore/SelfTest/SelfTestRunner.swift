@@ -96,6 +96,9 @@ public struct SelfTestPlan: Sendable, Equatable {
     /// A tunnel whose peers route all IPv4 (a default route): its test must pass a HEAD through the tunnel, never keepalive
     /// growth alone. Set by the controller.
     public var fullTunnel = false
+    /// The tunnel's DNS servers answer for some domains only (split DNS), and `host` need not be one of them: a reply without an
+    /// address then says nothing against the tunnel. Set by the controller.
+    public var splitDNS = false
     public var budget: Duration = .seconds(120)
     public var retryInterval: Duration = .seconds(5)
     /// Longest one probe may take.
@@ -230,7 +233,7 @@ package struct SelfTestRunner: Sendable {
 
     /// A full tunnel must pass the HEAD, and no answer so far gave an address to send it to (none at all, or a sinkhole's).
     private func needsUsableAddress(_ progress: Progress) -> Bool {
-        plan.fullTunnel && !progress.addresses.contains(where: Self.isGlobalUnicastIPv4)
+        plan.fullTunnel && !plan.splitDNS && !progress.addresses.contains(where: Self.isGlobalUnicastIPv4)
     }
 
     /// The DNS query; false when the step has not passed (its outcome is recorded). A well-formed reply passes it for good; it is
