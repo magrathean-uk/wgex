@@ -4,8 +4,8 @@
 
 Checks, from the repository root:
   - the packages section of project.yml holds nothing but local packages (`Name: { path: Packages/Name }`) and Sparkle with
-    `exactVersion` equal to Toolchain.lock [sparkle] version. Any other spelling is refused, not interpreted, and so is an
-    `include`, whose file could declare more packages;
+    `exactVersion` equal to Toolchain.lock [sparkle] version. Any other spelling is refused, not interpreted, and so are
+    `include`, whose file could declare more packages, and `localPackages`;
   - the committed Config/Package.resolved has exactly one pin: that URL, that version, a 40-hex revision;
   - with --workspace PATH (the generated project's Package.resolved), its pins equal the committed file's. `--install`
     first copies the committed file there, so a clean build resolves to the reviewed revision and a moved tag fails. It
@@ -34,16 +34,20 @@ def package_failures(spec, version):
     failures = []
     approved = f'Sparkle: {{ url: "{URL}", exactVersion: {version} }}'
     sections = sparkle = 0
-    inside = False
+    inside = started = False
     # splitlines() also splits at the rarer line breaks of YAML, so that no comment can hide a declaration.
     for number, line in enumerate(spec.splitlines(), 1):
         line = re.sub(r"(^|\s+)#.*", "", line).rstrip()
         if not line:
             continue
+        # Every check below takes column 0 for the top level, which an indented first line would move.
+        if not started and line.startswith(" "):
+            failures.append(f"project.yml:{number}: the first line is indented")
+        started = True
         if not line.startswith(" "):
             inside = line == "packages:"
             sections += inside
-            if not inside and (not re.match(r"[A-Za-z]+:(\s|$)", line) or re.match(r"(packages|include):", line)):
+            if not inside and (not re.match(r"[A-Za-z]+:(\s|$)", line) or re.match(r"(packages|localPackages|include):", line)):
                 failures.append(f"project.yml:{number}: unsupported top-level line, it could declare packages: {line}")
         elif inside and line == "  " + approved:
             sparkle += 1

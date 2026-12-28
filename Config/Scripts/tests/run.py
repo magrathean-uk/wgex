@@ -8432,13 +8432,25 @@ class PackageResolvedTests(unittest.TestCase):
                 ("second section", 'packages:\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
                 ("inline section", 'packages: { Other: { url: "https://example.invalid/pkg", branch: main } }\n'),
                 ("quoted section", '"packages":\n  Other: { url: "https://example.invalid/pkg", branch: main }\n'),
-                ("include", "include: other.yml\n")):
+                ("include", "include: other.yml\n"),
+                ("other local packages", "localPackages: [../Other]\n")):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = self.tree(directory, extra=extra)
                 installed = root / "installed.resolved"
                 self.assertTrue(verifier.check(root), name)
                 self.assertTrue(verifier.check(root, installed, install=True), name)
                 self.assertFalse(installed.exists(), name)
+
+    def test_an_indented_specification_cannot_hide_its_packages_behind_a_quoted_text(self):
+        verifier = self.verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.tree(directory)
+            approved = (root / "project.yml").read_text().splitlines()[-1]
+            # To YAML the column-0 section is part of the text of `name`; the real section is the indented one.
+            (root / "project.yml").write_text(
+                f"# note\n  name: 'x\npackages:\n{approved} #\noptions: #'\n  packages:\n"
+                '    Other: { url: "https://example.invalid/pkg", branch: main }\n')
+            self.assertTrue(verifier.check(root))
 
     def test_comments_and_other_sections_do_not_count_as_packages(self):
         extra = '  # Other: { url: "https://example.invalid/pkg", branch: main }\n\n  Local: { path: Packages/Local } # a note\n' \
