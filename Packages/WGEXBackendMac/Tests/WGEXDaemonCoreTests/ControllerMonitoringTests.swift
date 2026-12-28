@@ -135,7 +135,7 @@ private struct ControllerMonitoringTests {
 
     @Test
     func `daemon monitor wiring consumes fake power and login streams and stops cleanly`() async throws {
-        let harness = try ControllerHarness(); try await harness.install(); _ = try await harness.start()
+        let harness = try ControllerHarness(); try await harness.install(); let generation = try await harness.start()
         let routes = FakeRouteMonitor(), underlay = FakeUnderlayMonitor(), power = FakePowerMonitor(), login = FakeLoginSessionMonitor()
         let monitoring = DaemonNetworkMonitoring(
             controller: harness.controller, routes: routes, underlay: underlay, power: power, login: login,
@@ -143,20 +143,12 @@ private struct ControllerMonitoringTests {
         )
         try await monitoring.start()
         let statuses = await harness.controller.statusUpdates()
+        // Power and login events skip the debounce, so the clock stands still. The stream ends without a match when the time
+        // limit cancels the test: a missing transition then fails here.
         power.send(.wake)
-        await advanceDebounce(harness.clock)
-        for await status in statuses {
-            if case .reasserting = status.phase {
-                break
-            }
-        }
+        try #require(await statuses.contains { $0.phase == .reasserting(generation, reason: .wake) })
         login.send(consoleUID: nil)
-        await advanceDebounce(harness.clock)
-        for await status in statuses {
-            if case .idle = status.phase {
-                break
-            }
-        }
+        try #require(await statuses.contains { $0.phase == .idle })
         #expect(harness.journal.snapshot().loginSuspended == true)
         await monitoring.stop()
         #expect(await harness.controller.protectionFailureReason == nil)
@@ -179,12 +171,5 @@ private struct ControllerMonitoringTests {
         }
         #expect(await harness.controller.status.protection == .unknown)
         await monitoring.stop()
-    }
-
-    private func advanceDebounce(_ clock: HostClock) async {
-        for _ in 0 ..< 10000 where !clock.pendingSleeps.contains(.milliseconds(500)) {
-            await Task.yield()
-        }
-        clock.advance(.milliseconds(500))
     }
 }
