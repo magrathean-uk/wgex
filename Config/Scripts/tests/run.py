@@ -4067,7 +4067,7 @@ done
         logs = self.work / "staged-proof-logs"
         logs.mkdir()
         env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_STAGED_PROOF_LOGS": str(logs),
-                            "WGEX_BUILD_ROOT": str(self.work / "builds")}
+                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "TMPDIR": str(self.work)}
         index = root / ".git/index"
         before = index.read_bytes()
 
@@ -4090,6 +4090,10 @@ done
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("staged-tree: licences exit=0", result.stdout)
         self.assertIn("staged-tree: lint exit=1", result.stdout)
+        os.symlink("absent.swift", root / "Apps/Dangling.swift")
+        result, _ = prove()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("snapshot did not stage every copied/new file: Apps/Dangling.swift\n", result.stderr)
 
     def test_completeness_refuses_a_sourced_file_git_does_not_track(self):
         """M1-10t fix 1 item 1 (SCRIPTS-VERIFY F1): a tracked script that sources an untracked helper (present on disk) or a

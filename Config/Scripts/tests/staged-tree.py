@@ -48,8 +48,10 @@ def main():
         subprocess.run(["git", "init", "-q", "--template=", str(tree)], check=True)
         subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
         staged = set(subprocess.check_output(["git", "-C", str(tree), "ls-files", "-z"]).decode().split("\0"))
-        if not copied <= staged or not new <= staged:
-            raise RuntimeError("snapshot did not stage every copied/new file")
+        missing = sorted((copied | new) - staged)
+        if missing:
+            # A nested repository or a symlink that leads to no file cannot be linted here: refuse it by name, never skip it.
+            raise RuntimeError(f"snapshot did not stage every copied/new file: {', '.join(missing)}")
         env = os.environ | {"WGEX_BUILD_ROOT": str(work / "builds")}
         results = []
         for label, command in (("licences", ["bash", "Tools/lint/check-licences.sh"]),
