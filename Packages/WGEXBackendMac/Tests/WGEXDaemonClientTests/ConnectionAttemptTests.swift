@@ -66,9 +66,12 @@ private struct ConnectionAttemptTests {
         ))
     }
 
-    private func startHeld(_ client: DaemonClient, _ transport: HeldReadTransport) async -> Task<HelloReply, any Error> {
+    private func startHeld(_ client: DaemonClient, _ transport: HeldReadTransport) async throws -> Task<HelloReply, any Error> {
         let attempt = Task { try await client.connect() }
-        while await !transport.isHeld { await Task.yield() }
+        while await !transport.isHeld {
+            try Task.checkCancellation() // The suite's time limit cancels the test.
+            await Task.yield()
+        }
         return attempt
     }
 
@@ -83,7 +86,7 @@ private struct ConnectionAttemptTests {
     func `an attempt that ends late leaves the connection that replaced it alone`(how: AttemptEnd, answered: Bool) async throws {
         let transport = HeldReadTransport()
         let client = client(transport)
-        let old = await startHeld(client, transport)
+        let old = try await startHeld(client, transport)
         await end(how, client, transport)
         let hello = try await client.connect()
         #expect(await transport.connects == 2)
@@ -107,7 +110,7 @@ private struct ConnectionAttemptTests {
     func `a failed attempt that nothing replaced still closes its connection`() async throws {
         let transport = HeldReadTransport()
         let client = client(transport)
-        let attempt = await startHeld(client, transport)
+        let attempt = try await startHeld(client, transport)
         await transport.release(answering: false)
         await #expect(throws: DaemonError.busy) { _ = try await attempt.value }
         #expect(await transport.invalidations == 1)
@@ -121,7 +124,7 @@ private struct ConnectionAttemptTests {
     func `an ended attempt that nothing replaced leaves no connection open`(how: AttemptEnd) async throws {
         let transport = HeldReadTransport()
         let client = client(transport)
-        let attempt = await startHeld(client, transport)
+        let attempt = try await startHeld(client, transport)
         await end(how, client, transport)
         await transport.release(answering: true)
         await #expect(throws: (any Error).self) { _ = try await attempt.value }
