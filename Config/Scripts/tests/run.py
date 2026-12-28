@@ -2529,7 +2529,12 @@ private let package = Package(
         self.assertNotIn("\x1b[", polluted.stdout + polluted.stderr)
 
     def test_fuzz_findings_stay_in_test_temp(self):
-        root = self.work / "fuzz-tree"
+        for parent in ("scratch", "scratch space"):
+            with self.subTest(parent=parent):
+                self.check_fuzz_findings(self.work / parent)
+
+    def check_fuzz_findings(self, work):
+        root = work / "fuzz-tree"
         for name in ("Config/Scripts/lib.sh", "Tools/fuzz/run.sh"):
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -2541,12 +2546,12 @@ private let package = Package(
         (fixtures / "fuzz/stats-golden.json").write_text("{}\n")
         (fixtures / "pairing").mkdir()
         shutil.copytree(ROOT / "Tests/Fixtures/keys", fixtures / "keys")
-        tools = self.work / "bin"
+        tools = work / "bin"
         tools.mkdir()
         swift = tools / "swift"
         swift.write_text('#!/bin/bash\nif [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
         swift.chmod(0o755)
-        marker = self.work / "campaign-root"
+        marker = work / "campaign-root"
         binary = tools / "swift-fuzz"
         binary.write_text('''#!/bin/bash
 printf '%s' "$1" >"$WGEX_FUZZ_TEST_MARKER"
@@ -2560,10 +2565,10 @@ fi
 printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
 ''')
         binary.chmod(0o755)
-        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(self.work) + "/",
-                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "WGEX_FUZZ_SECONDS": "0",
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": str(work) + "/",
+                            "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_FUZZ_SECONDS": "0",
                             "WGEX_FUZZ_TEST_BIN": str(tools), "WGEX_FUZZ_TEST_MARKER": str(marker),
-                            "CLEAN_DEVELOPMENT_CACHE_ROOT": str(self.work / "cache")}
+                            "CLEAN_DEVELOPMENT_CACHE_ROOT": str(work / "cache")}
         result = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"],
                                  env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -2574,10 +2579,10 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                                env=env | {"WGEX_FUZZ_TEST_CRASH": "1"}, capture_output=True, text=True)
         self.assertEqual(crash.returncode, 2, crash.stderr)
         import re
-        match = re.search(r"reproducer=(\S+) seed=123", crash.stdout)
+        match = re.search(r"^fuzz: crash reproducer=(.+) seed=123$", crash.stdout, re.M)
         self.assertIsNotNone(match, crash.stdout)
         retained = Path(match.group(1))
-        self.assertTrue(retained.is_relative_to(self.work / "builds" / checkout_folder(root) / "fuzz-findings"))
+        self.assertTrue(retained.is_relative_to(work / "builds" / checkout_folder(root) / "fuzz-findings"))
         self.assertEqual(retained.read_bytes(), b"fixture crash")
 
     def test_build_roots_and_cache_fallback(self):
@@ -3982,7 +3987,13 @@ done
         """M1-34: `lint.sh --include-untracked` (`just lint-new`) hands the linters the tracked files plus the untracked,
         non-ignored ones, so a new file a sandboxed contributor cannot stage is linted; an ignored file is never handed over;
         the index is only read; and the default run (also with the mode's variable inherited) lists tracked files only."""
-        root = self.git_fixture("lint-new-tree", {
+        for parent in ("scratch", "scratch space"):
+            with self.subTest(parent=parent):
+                self.check_lint_new(parent)
+
+    def check_lint_new(self, parent):
+        work = self.work / parent
+        root = self.git_fixture(f"{parent}/lint-new-tree", {
             ".gitignore": "ignored.*\n", "tracked.sh": "true\n", "new.sh": "true\n", "ignored.sh": "true\n",
             "Apps/Tracked.swift": "// tracked\n", "Apps/New.swift": "// new\n", "Apps/ignored.swift": "// ignored\n",
             "Apps/Ignored.swift": "// ignored\n"}, add=[".gitignore", "tracked.sh", "Apps/Tracked.swift"])
@@ -3993,24 +4004,25 @@ done
         shutil.copy(ROOT / "Config/Scripts/build_root.py", root / "Config/Scripts/build_root.py")
         subprocess.run(["git", "-C", str(root), "add", "--", "Tools", "Config"], env=os.environ, capture_output=True, check=True,
                        timeout=60)
-        tools = self.work / "lint-new-bin"
+        tools = work / "lint-new-bin"
         tools.mkdir()
         for name in ("swiftlint", "swiftformat", "shellcheck", "shfmt", "typos", "gitleaks", "just"):
-            (tools / name).write_text('#!/bin/bash\nprintf "%s\\n" "${0##*/} $*" >>"$WGEX_LINT_NEW_LOG"\n')
+            (tools / name).write_text('#!/bin/bash\nprintf "%s\\0" "$@" >>"$WGEX_LINT_NEW_LOGS/${0##*/}"\n')
             (tools / name).chmod(0o755)
-        log = self.work / "lint-new.log"
-        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_LINT_NEW_LOG": str(log),
-                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "WGEX_OFFLINE": "1"}
+        logs = work / "lint-new-logs"  # one file per tool, its arguments NUL-separated
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_LINT_NEW_LOGS": str(logs),
+                            "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_OFFLINE": "1"}
         index = root / ".git/index"
         before = index.read_bytes()
 
         def handed_over(*arguments, extra=None):
-            log.unlink(missing_ok=True)
+            shutil.rmtree(logs, ignore_errors=True)
+            logs.mkdir()
             result = subprocess.run(["bash", str(root / "Tools/lint/lint.sh"), *arguments], cwd=root, env=env | (extra or {}),
                                     capture_output=True, text=True, timeout=120)
-            lines = log.read_text().splitlines() if log.exists() else []
-            return result, {line.split()[0]: sorted(Path(word).name for word in line.split()[1:] if word.startswith("/"))
-                            for line in lines if line.split()[0] in ("swiftlint", "swiftformat", "shellcheck", "shfmt")}
+            return result, {tool: sorted(Path(argument).name for argument in (logs / tool).read_text().split("\0")
+                                         if argument.startswith("/"))
+                            for tool in ("swiftlint", "swiftformat", "shellcheck", "shfmt") if (logs / tool).exists()}
 
         default, files = handed_over()
         self.assertEqual(files["swiftlint"], ["Tracked.swift"], default.stderr)
