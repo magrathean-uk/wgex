@@ -228,6 +228,32 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 
+    /// #351: each `wgex` run starts unconnected, so whatever connecting does comes before the stop.
+    @Test(arguments: [false, true])
+    func `down on a fresh client sends its stop before it reads any status`(named: Bool) async throws {
+        let (service, _, transport, client) = clientFixture()
+        await transport.override(.error(.busy), for: .status)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down"] + (named ? [service.id.uuidString] : []))
+        #expect(result == CLIResult(exitCode: 12, output: "stop accepted (status unavailable)\n"))
+        let kinds = await transport.requests.map(\.kind)
+        let stop = try #require(kinds.firstIndex(of: named ? .stop : .stopCurrent))
+        #expect(kinds.count { $0 == .stop || $0 == .stopCurrent } == 1)
+        #expect(try stop < #require(kinds.firstIndex(of: .status)))
+        #expect(kinds.contains(.hello) && kinds.contains(.subscribeEvents))
+        await client.disconnect()
+    }
+
+    @Test
+    func `a refused stop on a fresh client reports the refusal`() async {
+        let (service, _, transport, client) = clientFixture()
+        await transport.override(.error(.busy), for: .status)
+        await transport.override(.error(.notAuthorised(.notOwner)), for: .stop)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["down", service.id.uuidString])
+        #expect(result.exitCode != 0 && result.exitCode != 12)
+        #expect(await !transport.requests.contains(.status))
+        await client.disconnect()
+    }
+
     @Test(arguments: [false, true])
     func `acknowledged down cannot claim completion when the resulting status is unavailable`(_ json: Bool) async throws {
         let (service, _, transport, client) = clientFixture()

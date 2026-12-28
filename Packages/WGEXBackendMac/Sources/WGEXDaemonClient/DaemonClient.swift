@@ -147,6 +147,13 @@ public actor DaemonClient: TunnelBackend {
         return try await exchange(request, authorization: authorization, expectedGeneration: expectedGeneration)
     }
 
+    /// The command line's stop. It ends whatever start is outstanding, and nothing but the connection comes before it.
+    package func requestStop(_ request: Request) async throws -> Reply {
+        pendingIntent = UUID()
+        try await readyWithoutStatusRead()
+        return try await exchange(request)
+    }
+
     /// Connects when needed and retries a subscription that recovery refused.
     package func ready() async throws {
         if !connected {
@@ -514,13 +521,13 @@ public extension DaemonClient {
     /// Stops the current intent unless a cutover trial is armed.
     func stopCurrentUnlessCutoverArmed(switchingTo: UUID? = nil) async throws {
         pendingIntent = UUID()
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         _ = try await exchange(.stopCurrent(reason: .userRequested), unlessCutoverArmed: true, switchingTo: switchingTo)
     }
 
     /// Disarms on-demand, stopping the profile if it is intended, unless a cutover trial is armed for it.
     func disarmOnDemandUnlessCutoverArmed(_ id: UUID) async throws {
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         guard case .ok = try await exchange(.disarmOnDemand(profileID: id), unlessCutoverArmed: true) else {
             throw DaemonError.malformedMessage
         }
@@ -555,14 +562,16 @@ public extension DaemonClient {
     /// refuses with `cutoverTrialChanged` when that trial was confirmed, replaced or is gone.
     func endCutoverTrial(_ trial: UUID) async throws {
         pendingIntent = UUID()
-        try await readyForGuardedRequest()
+        try await readyWithoutStatusRead()
         guard case .ok = try await exchange(.abortCutover, onlyCutoverTrial: trial) else { throw DaemonError.malformedMessage }
     }
 
     /// M04-T37 fix round 1: the app's guarded requests connect without connection setup's status read, so a failed read
     /// never stops a Disconnect or Cancel the daemon could serve; the daemon itself refuses them while a trial is armed.
     /// M04-T38: nor does the failed read of an observing reconnect in flight; the request connects on its own after it.
-    private func readyForGuardedRequest() async throws {
+    /// `wgex down` and an explicit status refresh connect the same way: the stop must not wait for a read that can fail, and the
+    /// refresh is a read itself.
+    package func readyWithoutStatusRead() async throws {
         if !connected {
             _ = try await connect(observing: false)
         }

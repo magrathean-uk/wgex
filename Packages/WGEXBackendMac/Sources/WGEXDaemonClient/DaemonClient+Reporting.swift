@@ -65,10 +65,12 @@ extension DaemonClient {
         statuses.publish(unknown)
     }
 
-    /// Requests a daemon measurement; a replayed response retains its original measurement times.
+    /// Requests one daemon measurement, also when it has to connect first; a replayed response retains its original
+    /// measurement times.
     public func refreshStatus() async throws {
+        try await readyWithoutStatusRead()
         let sentEpoch = epoch
-        guard case let .status(status) = try await request(.status) else { throw DaemonError.malformedMessage }
+        guard case let .status(status) = try await exchange(.status) else { throw DaemonError.malformedMessage }
         acceptStatus(status, requestEpoch: sentEpoch)
     }
 

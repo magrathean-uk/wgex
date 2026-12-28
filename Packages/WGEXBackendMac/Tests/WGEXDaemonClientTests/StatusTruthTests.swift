@@ -90,6 +90,21 @@ private struct StatusTruthTests {
         await client.disconnect()
     }
 
+    /// #351: connecting read the status a first time, so one refresh cost two measurements.
+    @Test
+    func `a refresh that has to connect asks for one measurement, and a plain connection still reads the status`() async throws {
+        let transport = ScriptedStatusTransport()
+        let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+        try await client.refreshStatus()
+        #expect(await transport.requests.filter { $0 == .status }.count == 1)
+        var stream = client.statusUpdates().makeAsyncIterator()
+        #expect(await stream.next()?.measuredAt == transport.measurementDate)
+        await client.disconnect()
+        _ = try await client.connect()
+        #expect(await transport.requests.filter { $0 == .status }.count == 2)
+        await client.disconnect()
+    }
+
     @Test
     func `subscription loss resubscribes before requesting measured status`() async throws {
         let transport = ScriptedStatusTransport()
