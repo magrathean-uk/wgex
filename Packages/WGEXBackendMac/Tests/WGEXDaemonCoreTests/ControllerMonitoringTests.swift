@@ -103,9 +103,9 @@ private struct ControllerMonitoringTests {
             trigger: .configuration, underlay: UnderlayEvent(snapshot: ControllerHarness.underlay, satisfied: true, mtu: 1400),
         )
         #expect(await harness.ports.deviceMTUs.last == 1320)
-        #expect(harness.trace.calls.contains("engine.bump"))
-        #expect(harness.trace.calls.filter { $0 == "routes.install" }.count >= 2)
+        // Only the calls after the change count: the start installs routes as well.
         let calls = Array(harness.trace.calls.dropFirst(offset))
+        #expect(try #require(calls.firstIndex(of: "engine.bump")) < #require(calls.firstIndex(of: "routes.install")))
         #expect(try #require(calls.firstIndex(of: "pf.endpoints")) < #require(calls.firstIndex(of: "resolver.resolve")))
     }
 
