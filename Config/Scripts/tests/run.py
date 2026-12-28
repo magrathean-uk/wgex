@@ -5457,11 +5457,21 @@ exec /usr/bin/xcrun "$@"
         for executable in stubs.iterdir():
             executable.chmod(0o755)
 
+        # The caller's TMPDIR is shared: another shard's doctor may have its error file there. The ordinary cases get a directory
+        # of their own, and an unrelated file in the shared one must neither fail this test nor be removed by it.
+        shared, ordinary = self.work / "doctor-shared-tmp", self.work / "doctor-retry-tmp"
+        for directory in (shared, ordinary):
+            directory.mkdir()
+        (shared / "wgex-doctor-simctl.OTHER1").touch()
+        caller = patch.dict(os.environ, {"TMPDIR": str(shared)})
+        caller.start()
+        self.addCleanup(caller.stop)
+
         def doctor(index, mode, retry=None, tmpdir=None):
             counter, sleeps = self.work / f"count-{index}", self.work / f"sleeps-{index}"
             environment = os.environ | {"PATH": f"{stubs}:{os.environ['PATH']}", "STUB_SIMCTL": mode, "WGEX_OFFLINE": "1",
                                         "STUB_COUNT": str(counter), "STUB_SLEEPS": str(sleeps),
-                                        "TMPDIR": tmpdir or os.environ["TMPDIR"]}
+                                        "TMPDIR": tmpdir or str(ordinary)}
             environment.pop("WGEX_DOCTOR_SIMCTL_RETRY_SECONDS", None)
             if retry is not None:
                 environment["WGEX_DOCTOR_SIMCTL_RETRY_SECONDS"] = retry
@@ -5514,7 +5524,8 @@ exec /usr/bin/xcrun "$@"
         for value in ("-1", "31", "5m", "abc", "1.5", ""):
             with self.subTest(retry=value):
                 self.assertEqual(results[f"retry {value!r}"][3], ["5"])
-        self.assertEqual([path.name for path in Path(os.environ["TMPDIR"]).glob("wgex-doctor-simctl.*")], [])
+        self.assertEqual([path.name for path in ordinary.glob("wgex-doctor-simctl.*")], [])
+        self.assertEqual([path.name for path in shared.iterdir()], ["wgex-doctor-simctl.OTHER1"])
 
     # Knobs (STUB_SIM, comma separated): list-sleep (a hung list), devices-empty / devices-empty-once (the device list has
     # no runtime entries, always / on its first answer), runtimes-empty / runtimes-empty-once (no runtimes listed),
