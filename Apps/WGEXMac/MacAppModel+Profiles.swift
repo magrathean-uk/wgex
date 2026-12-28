@@ -106,7 +106,7 @@
             await waitForProtectionSaves()
             let profile = reloadingSavedKillSwitch(profile)
             let hookEditor = editor
-            let previous = shell.profiles.first { $0.id == profile.id }
+            let previous = editedVersion(of: shell.profiles.first { $0.id == profile.id })
             let option = MacStartupOption(options: profile.macOptions)
             // An incomplete tunnel has nothing to start or arm (DEC-088); the editor already refuses these choices.
             guard shell.canActivate(profile) || (option == .off && !shell.isOnDemandConfigured(profile)) else {
@@ -235,6 +235,16 @@
             var reloaded = profile
             reloaded.protection.killSwitch = stored.protection.killSwitch
             return reloaded
+        }
+
+        /// The version an edit replaces. A reload can put a newer document of another copy of WGEX in the list while the editor is
+        /// open: the save must then name the version the person edited, so that it is refused as a conflict and not written over
+        /// a change they never saw. A kill switch the app saved behind the editor is no conflict (`reloadingSavedKillSwitch`).
+        private func editedVersion(of listed: TunnelProfile?) -> TunnelProfile? {
+            guard let listed, let editor, editor.profileID == listed.id else { return listed }
+            var opened = editor.openedProfile
+            opened.protection.killSwitch = listed.protection.killSwitch
+            return opened
         }
 
         /// Whether a saved profile runs differently: the official app restarts when its tunnel configuration changed, which
