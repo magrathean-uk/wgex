@@ -100,20 +100,26 @@ private enum WgQuickOriginalEditor {
     /// Matches the original's peers with the tunnel's by public key, diffs each pair, removes the peers the tunnel dropped and
     /// appends new ones. False when the result would list the peers in another order than the tunnel does.
     private static func reconcilePeers(_ cmp: Comparison, _ edits: inout Edits) -> Bool {
-        var unmatched = Array(cmp.new.sections.enumerated().dropFirst())
+        let wanted = cmp.new.sections
+        // The offsets of each key's peers, last one first, so that `popLast` takes the first peer not matched yet.
+        var waiting: [[String]: [Int]] = [:]
+        for offset in wanted.indices.dropFirst().reversed() {
+            waiting[cmp.new.values(wanted[offset], "publickey"), default: []].append(offset)
+        }
         var order: [Int] = []
         for index in 1 ..< cmp.source.sections.count {
             let key = cmp.old.values(cmp.old.sections[index], "publickey")
-            if let match = unmatched.firstIndex(where: { cmp.new.values($0.element, "publickey") == key }) {
-                let peer = unmatched.remove(at: match)
-                order.append(peer.offset)
-                diff(cmp.source.sections[index], cmp.old.sections[index], peer.element, cmp, &edits)
+            if let match = waiting[key]?.popLast() {
+                order.append(match)
+                diff(cmp.source.sections[index], cmp.old.sections[index], wanted[match], cmp, &edits)
             } else {
                 for line in cmp.source.sections[index].header ... cmp.source.sections[index].last { edits.removed.insert(line) }
             }
         }
-        order += unmatched.map(\.offset)
-        for (_, section) in unmatched {
+        let matched = Set(order)
+        let added = wanted.indices.dropFirst().filter { !matched.contains($0) }
+        order += added
+        for section in added.map({ wanted[$0] }) {
             // The serialiser puts a blank line before every peer.
             if !((edits.appended.last ?? cmp.source.lines.last?.content)?.allSatisfy { $0 == 32 || $0 == 9 } ?? true) {
                 edits.appended.append([])
@@ -302,23 +308,23 @@ private enum WgQuickOriginalEditor {
         guard let read = settings(text), let document = OriginalDocument(text), let again = OriginalDocument(serialiseWgQuick(read)),
               document.sections.count == again.sections.count, document.sections.count == wanted.sections.count
         else { return false }
+        func id(_ section: OriginalSection, in doc: OriginalDocument) -> String {
+            section.isPeer ? "peer " + doc.values(section, "publickey").joined() : "interface"
+        }
         func summary(_ doc: OriginalDocument) -> [String: [String: [String]]] {
             var result: [String: [String: [String]]] = [:]
             for section in doc.sections {
-                let id = section.isPeer ? "peer " + doc.values(section, "publickey").joined() : "interface"
                 var keys: [String: [String]] = [:]
                 for entry in section.entries where !secretKeys.contains(entry.key) { keys[entry.key, default: []].append(doc.value(entry)) }
-                result[id] = keys
+                result[id(section, in: doc)] = keys
             }
             return result
         }
         guard summary(again) == summary(wanted) else { return false }
         // Key lines: the n-th peer of the text is the n-th of its reading, which is a peer of the tunnel.
+        let peers = Dictionary(wanted.sections.map { (id($0, in: wanted), $0) }, uniquingKeysWith: { first, _ in first })
         for (section, reading) in zip(document.sections, again.sections) {
-            let id = reading.isPeer ? "peer " + again.values(reading, "publickey").joined() : "interface"
-            guard let match = wanted.sections.first(where: {
-                ($0.isPeer ? "peer " + wanted.values($0, "publickey").joined() : "interface") == id
-            }) else { return false }
+            guard let match = peers[id(reading, in: again)] else { return false }
             for key in secretKeys where document.values(section, key) != wanted.values(match, key) { return false }
         }
         return true
