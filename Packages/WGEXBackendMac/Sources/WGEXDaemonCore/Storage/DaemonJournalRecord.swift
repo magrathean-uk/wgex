@@ -34,6 +34,11 @@ package struct JournalCheckpoint: Codable {
     }
 }
 
+/// The one field every version of the document has, read before the others are decoded.
+package struct JournalVersion: Decodable {
+    package let schemaVersion: Int
+}
+
 /// Length, JSON delta, SHA-256. A complete checksum is the transaction commit marker.
 package enum JournalRecord {
     private struct Header: Decodable {
@@ -122,7 +127,10 @@ package enum JournalRecord {
                 values.removeValue(forKey: key)
             }
             values.merge(changed) { _, new in new }
-            next = try JSONDecoder().decode(DaemonJournalDocument.self, from: JSONSerialization.data(withJSONObject: values))
+            let merged = try JSONSerialization.data(withJSONObject: values)
+            // A newer build can raise the version in the log, after a checkpoint this build can read.
+            try DaemonJournal.requireReadable(JSONDecoder().decode(JournalVersion.self, from: merged).schemaVersion)
+            next = try JSONDecoder().decode(DaemonJournalDocument.self, from: merged)
         }
         next.entries = (header.replaceEntries == true ? [] : document.entries) + (header.entries ?? [])
         if let edits = record["resources"] as? [[String: Any]] {

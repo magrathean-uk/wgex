@@ -338,8 +338,9 @@ public final class DaemonJournal: DaemonJournalling {
         let checkpoint: JournalCheckpoint
         let stored = try directory.read("journal.json")
         if let bytes = stored {
+            // The version alone first: the fields of a newer one may have changed, and failing to decode them is no damage.
+            try requireReadable(JSONDecoder().decode(JournalVersion.self, from: bytes).schemaVersion)
             checkpoint = try JSONDecoder().decode(JournalCheckpoint.self, from: bytes)
-            guard readableVersions.contains(checkpoint.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
         } else {
             checkpoint = JournalCheckpoint(document: .init(), sequence: 0)
         }
@@ -348,7 +349,6 @@ public final class DaemonJournal: DaemonJournalling {
         if restored.logBytes < bytes.count {
             try directory.truncate("journal.log", to: restored.logBytes, durable: true)
         }
-        guard readableVersions.contains(restored.document.schemaVersion) else { throw DaemonFailure.journalInvalidVersion }
         let version = Self.version(for: restored.document)
         let migrate = stored == nil || checkpoint.document.schemaVersion == 1 || restored.document.schemaVersion != version
         restored.document.schemaVersion = version
@@ -357,6 +357,11 @@ public final class DaemonJournal: DaemonJournalling {
     }
 
     private static let readableVersions = 1 ... 3
+
+    /// Refuses a document of a version this build cannot read, which leaves the files as they are.
+    package static func requireReadable(_ version: Int) throws {
+        guard readableVersions.contains(version) else { throw DaemonFailure.journalInvalidVersion }
+    }
 
     /// The version a document is written with: the lowest one that says everything it holds.
     package static func version(for document: DaemonJournalDocument) -> Int {
