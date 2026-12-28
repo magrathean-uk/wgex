@@ -3,7 +3,8 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and versions are calendar versions (`YYYY.M.N`).
+and versions are calendar versions (`YYYY.MM.N`: a two-digit month, then a counter
+without leading zeros), as the [release steps](docs/release.md#per-release) describe.
 
 ## [Unreleased]
 
