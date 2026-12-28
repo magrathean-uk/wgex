@@ -257,6 +257,16 @@ negative "class 3 escaped backslash before a code span" '\\`Tools/missing`' \
   "cited path does not exist: Tools/missing"
 negative "class 4 ordered marker cannot interrupt a paragraph" $'p\n2.     [x](missing.md)' \
   "relative link does not resolve: missing.md"
+# Only ASCII digits make an ordered marker. The body starts on line 1, so no heading comes before it.
+mkdir -p "$WORK/digits" "$WORK/digits-quote" "$WORK/digits-ascii"
+printf '%s\n' '١.     [x](missing.md)' >"$WORK/digits/a.md"
+expect_fail "class 4 Arabic-Indic numeral is no list marker" "$WORK/digits" \
+  "a.md:1: relative link does not resolve: missing.md"
+printf '%s\n' '> ١.     [x](missing.md)' >"$WORK/digits-quote/a.md"
+expect_fail "class 4 Arabic-Indic numeral is no list marker, blockquote" "$WORK/digits-quote" \
+  "a.md:1: relative link does not resolve: missing.md"
+printf '%s\n' '1.     [x](missing.md)' >"$WORK/digits-ascii/a.md"
+expect_ok "class 4 ASCII ordered marker keeps its indented code" "$WORK/digits-ascii"
 negative "class 4 vertical tab is no line end" $'p\v\v    [x](missing.md)' \
   "relative link does not resolve: missing.md"
 negative "class 4 no-break space line is not blank" $'p\n\xc2\xa0\n    [x](missing.md)' \
