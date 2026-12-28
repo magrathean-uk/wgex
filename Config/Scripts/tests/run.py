@@ -8419,11 +8419,12 @@ class PackageResolvedTests(unittest.TestCase):
     def test_a_range_beside_the_exact_pin_fails(self):
         """The first check reads one-line declarations only, so a range on lines of its own is the second check's to find."""
         verifier = self.verifier()
-        ranged = '  Other:\n    url: "https://example.invalid/o"\n    minVersion: 1.0.0\n'
+        found = ["project.yml: a remote package other than the pinned Sparkle, or a range, is declared"]
         for name, extra, expected in (
                 ("exact pin alone", "", []),
-                ("multiline range", ranged,
-                 ["project.yml: a remote package other than the pinned Sparkle, or a range, is declared"])):
+                ("url and range", '  Other:\n    url: "https://example.invalid/o"\n    minVersion: 1.0.0\n', found),
+                # No url line here: only the range key can give the message.
+                ("range alone", "  Other:\n    github: example/o\n    minVersion: 1.0.0\n", found)):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 self.assertEqual(verifier.check(self.tree(directory, extra=extra)), expected)
 
