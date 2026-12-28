@@ -81,6 +81,13 @@ extension DaemonClient {
         _ = try await exchange(.stopCurrent(reason: .userRequested), switchingTo: switchingTo)
     }
 
+    /// The command line's stop. It ends whatever start is outstanding, and nothing but the connection comes before it.
+    package func requestStop(_ request: Request) async throws -> Reply {
+        pendingIntent = UUID()
+        try await readyWithoutStatusRead()
+        return try await exchange(request)
+    }
+
     /// Current connection metadata, without changing connectivity.
     public func currentConnectionState() -> DaemonConnectionState {
         connectionStateSnapshot()
