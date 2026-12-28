@@ -763,19 +763,23 @@ def source_completeness(tracked, allowlist):
     that is not in tracked (untracked or git-ignored: present on this disk, absent from a clean checkout), or to a tracked
     symlink whose target (resolved, symlinks followed) is not tracked or lies outside ROOT, and is not in
     allowlist; an allowlist entry that matches no line; an allowlist reason under six words. walk is the set of names
-    walked and resolved the number of lines that resolved to tracked files.
+    walked and resolved the number of lines that resolved to tracked files. Each walked file is parsed once per call;
+    nothing is kept between calls.
     """
     walk = {name for name in tracked
             if (ROOT / name).is_file() and not (ROOT / name).is_symlink() and is_shell_script(ROOT / name)}
-    queue = sorted(walk)
+    queue, entries = sorted(walk), {}
     while queue:
-        for name in sourced_files(queue.pop()):
-            if name in tracked and name not in walk:
-                walk.add(name)
-                queue.append(name)
+        script = queue.pop()
+        entries[script] = source_lines(script)
+        for _, files, _ in entries[script]:
+            for name in files:
+                if name in tracked and name not in walk:
+                    walk.add(name)
+                    queue.append(name)
     problems, used, resolved = [], set(), 0
     for name in sorted(walk):
-        for line, files, reason in source_lines(name):
+        for line, files, reason in entries[name]:
             untracked = [file for file in files if file not in tracked]
             links = [f"{file}, a symlink to {resolved_name(file)}" for file in files
                      if file in tracked and resolved_name(file) not in tracked]
@@ -4097,6 +4101,26 @@ done
                                                            ("lib/gone.sh", "source x"): long_reason})
             self.assertEqual(len(problems), 1, problems)
             self.assertIn("matches no source line", problems[0])
+
+    def test_completeness_reads_each_visited_file_once_per_call(self):
+        """The walk and its diagnostics share one parse of each file, and a second call reads the files again."""
+        root = self.fake_root("one-read")
+        (root / "main.sh").write_text('source "$(dirname "$0")/nested.inc"\n')
+        (root / "nested.inc").write_text('source "$(dirname "$0")/leaf"\n')
+        (root / "leaf").write_text('source "$(dirname "$0")/missing"\n')
+        tracked = {"main.sh", "nested.inc", "leaf"}
+        with self.under_root(root), patch.object(sys.modules[__name__], "read_script", wraps=read_script) as read:
+            problems, walk, resolved = source_completeness(tracked, {})
+            self.assertEqual(sorted(str(call.args[0].relative_to(root)) for call in read.call_args_list), sorted(tracked))
+            self.assertEqual((walk, resolved), (tracked, 2))
+            self.assertEqual(len(problems), 1, problems)
+            self.assertTrue(problems[0].startswith('leaf: source "$(dirname "$0")/missing": '), problems)
+            self.assertIn("no file", problems[0])
+            read.reset_mock()
+            (root / "nested.inc").write_text("N=1\n")  # leaf is no longer sourced, so it leaves the walk
+            self.assertEqual(source_completeness(tracked, {}), ([], {"main.sh", "nested.inc"}, 1))
+            self.assertEqual(sorted(str(call.args[0].relative_to(root)) for call in read.call_args_list),
+                             ["main.sh", "nested.inc"])
 
     def test_scanner_never_skips_a_source_command_it_can_see(self):
         """M1-10t fix 1 item 2 (SCRIPTS-VERIFY F2): every shape SCRIPTS-VERIFY lists as silently skipped is now resolved or
