@@ -199,6 +199,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     }
 
     package var answers = ["192.0.2.1", "2001:db8::1"]
+    private var hostAnswers: [String: [String]] = [:]
     /// The tunnel's own DNS and the physical lookups, kept apart from `answers` (the local network's resolver).
     package let dns = DNSRecorder()
     package var modifiers: [PolicyModifiers] = []
@@ -408,7 +409,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         dns.physical(host)
         try call("resolver.resolve")
         do { try await suspension?.adapterCall(.resolve, generation: .initial) } catch { throw .portSystem(code: 5) }
-        return answers
+        return hostAnswers[host] ?? answers
     }
 
     package func configure(_ identity: TunnelIdentity, addresses: [IPAddressRange], mtu: UInt16, generation: Generation) async throws {
@@ -453,6 +454,9 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
     package func setForeign(_ routes: [RouteSpec]) { foreignRoutes = routes }
 
     package func setAnswers(_ values: [String]) { answers = values }
+
+    /// The local network's answer for one name only.
+    package func setAnswers(_ values: [String], for host: String) { hostAnswers[host] = values }
 
     private func call(_ point: String) throws(DaemonFailure) {
         do { try trace.record(point) } catch { throw .portSystem(code: 5) }

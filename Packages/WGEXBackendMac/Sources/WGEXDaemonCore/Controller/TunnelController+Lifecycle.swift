@@ -270,7 +270,7 @@ package extension TunnelController {
         rotation.indices = rotation.candidates.mapValues { _ in 0 }; rotation.backoffSeconds = 5
         try check(generation)
         // Excluded host names resolve on the physical resolvers before tunnel DNS applies; a failure only warns (DEC-087).
-        try await resolveExclusions(profile, generation: generation)
+        try await resolveExclusions(profile, candidates: rotation.candidates, generation: generation)
         try entry(.resolve, .didApply, generation: generation)
 
         try await checkpoint(.allowEndpoints, generation: generation)

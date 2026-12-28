@@ -23,10 +23,11 @@ private struct ExclusionNameReviewTests {
 
     private static func harness(
         dns: [String] = ["10.77.0.1"], allowed: [String]? = nil, endpoint: String? = nil, answers: [String] = ["203.0.113.10"],
-        underlay: UnderlaySnapshot = ControllerHarness.underlay,
+        server: String = "203.0.113.77", underlay: UnderlaySnapshot = ControllerHarness.underlay,
     ) async throws -> (ControllerHarness, Generation) {
         let harness = try ControllerHarness(underlay: underlay)
         await harness.ports.setAnswers(answers)
+        await harness.ports.setAnswers([server], for: "peer.example.test")
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: [name])
         profile.interface.dns = try dns.map { try DNSServer($0) }
@@ -190,5 +191,62 @@ private struct ExclusionNameReviewTests {
             dns: [], endpoint: "198.51.100.9:51820", answers: ["198.51.100.9", "127.0.0.1", "203.0.113.5"],
         )
         #expect(await Self.exclusions(harness) == Self.ranges(["203.0.113.5"]))
+    }
+
+    // MARK: A server given by name (#238)
+
+    private static func expectOnly(_ address: String, excludedIn harness: ControllerHarness, _ epoch: Generation, not server: String) async throws {
+        #expect(await exclusions(harness) == ranges([address]))
+        #expect(await harness.controller.status.resolvedExclusions?.map(\.addresses) == [[address]])
+        let routes = try await #require(harness.ports.routeItems[epoch])
+            .map { try IPAddressRange("\($0.destination)/\($0.prefixLength)") }
+        let excluded = try IPAddressRange(address), kept = try IPAddressRange(server)
+        #expect(!routes.contains { $0.overlaps(excluded) })
+        #expect(routes.contains { $0.contains(kept) })
+    }
+
+    @Test(arguments: [("198.51.100.9", "203.0.113.5"), ("2001:db8::9", "2001:db8::5")], [ExclusionResolution.Source.network, .tunnel])
+    func `an address of the tunnel's named server is never an exclusion, whoever answered it`(
+        addresses: (server: String, other: String), source: ExclusionResolution.Source,
+    ) async throws {
+        let answers = [addresses.server, addresses.other]
+        let (harness, epoch) = try await Self.harness(
+            dns: source == .tunnel ? ["10.77.0.1"] : [], answers: answers, server: addresses.server,
+        )
+        harness.ports.dns.setTunnelAnswers(answers)
+        try await Self.pass(1, harness, epoch)
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == [addresses.server])
+        try await Self.expectOnly(addresses.other, excludedIn: harness, epoch, not: addresses.server)
+    }
+
+    @Test(arguments: [ExclusionResolution.Source.network, .tunnel])
+    func `a server that moves to an excluded address takes it out of the exclusions before it is used`(
+        source: ExclusionResolution.Source,
+    ) async throws {
+        let answers = ["198.51.100.9", "203.0.113.5"]
+        let (harness, epoch) = try await Self.harness(dns: source == .tunnel ? ["10.77.0.1"] : [], answers: answers)
+        harness.ports.dns.setTunnelAnswers(answers)
+        try await Self.pass(1, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges(answers))
+        await harness.ports.setAnswers(["198.51.100.9"], for: "peer.example.test")
+        // No lookup of the excluded name follows here: with the tunnel's DNS the answer kept from before is what is checked.
+        harness.ports.dns.setTunnelAnswers(nil)
+        let queries = harness.ports.dns.tunnelQueries.count
+        try await harness.controller.refreshEndpoints(generation: epoch)
+        #expect(harness.ports.dns.tunnelQueries.count == queries)
+        #expect(await harness.controller.selectedEndpoints.values.map(\.host) == ["198.51.100.9"])
+        try await Self.expectOnly("203.0.113.5", excludedIn: harness, epoch, not: "198.51.100.9")
+    }
+
+    @Test
+    func `a name whose every kept address became the server's is reported unresolved`() async throws {
+        let (harness, epoch) = try await Self.harness()
+        try await Self.pass(1, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges([Self.first]))
+        await harness.ports.setAnswers([Self.first], for: "peer.example.test")
+        try await harness.controller.refreshEndpoints(generation: epoch)
+        #expect(await Self.exclusions(harness)?.isEmpty == true)
+        #expect(await harness.controller.status.unresolvedExclusions == [Self.name])
+        #expect(await harness.controller.status.resolvedExclusions == nil)
     }
 }
