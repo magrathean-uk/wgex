@@ -49,7 +49,7 @@ The tunnel runs in a background service, not in the app window. macOS must allow
 2. In System Settings, find **Login Items and Extensions**.
 3. Turn on **WGEX**.
 4. Go back to WGEX. The **Background service** row changes from **Needs approval** to **Starting…** and then **Running**.
-5. Choose **Secure install** and enter an administrator's password. WGEX then belongs to the system, so that no other app can change it. No tunnel can connect before this. **Continue** stays disabled until it is done.
+5. Choose **Secure install** and enter an administrator's password. WGEX then belongs to the system. This makes it harder for other software to change WGEX, but does not rule it out: software running in an administrator's account can still replace the app, and software that had its files open before this step can still change them. The [threat model](threat-model.md), section 7, has the details. No tunnel can connect before secure install is done, and **Continue** stays disabled until then.
 
 If macOS did not register the service, choose **Register Again**. You may be asked for an administrator's approval.
 

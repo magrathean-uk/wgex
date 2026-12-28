@@ -102,6 +102,22 @@
             #expect(Presentation.setupStep(approval, install: .notReporting) == approval)
         }
 
+        /// Secure install narrows who can change the app and does not end it (ADR-025, amendment). Setup and the guide say so
+        /// in the same words.
+        @Test
+        func `setup and the guide name the same limits of secure install`() throws {
+            let limits = "This makes it harder for other software to change WGEX, but does not rule it out: "
+                + "software running in an administrator's account can still replace the app, "
+                + "and software that had its files open before this step can still change them."
+            var root = URL(filePath: #filePath)
+            for _ in 0 ..< 5 {
+                root.deleteLastPathComponent()
+            }
+            let guide = try String(contentsOf: root.appending(path: "docs/guide.md"), encoding: .utf8)
+            #expect(MacStrings.setupSecureInstall.contains(limits))
+            #expect(guide.contains(limits))
+        }
+
         @Test
         func `the readiness gate is unchanged by the next step`() {
             // The gate is the model's `canAdvance`; the presentation never reports ready for a service that is not running.
