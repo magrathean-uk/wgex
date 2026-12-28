@@ -301,7 +301,7 @@ On iPhone and iPad the test shows on the tunnel's page and on the **Connect now*
 
 The Mac makes the same checks. A step that fails is tried again every five seconds. If a tunnel that carries all IPv4 traffic has no DNS server that can be reached through it, the Mac looks up `captive.apple.com` outside the tunnel, and the iPhone and iPad leave the lookup to the system. The web request itself goes through the tunnel.
 
-A step can be skipped, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**.
+A step that does not fit the tunnel is skipped. On iPhone and iPad its row says why, for example **Skipped: this tunnel has no DNS server** or **Skipped: split tunnel**. The Mac does not show that a step was skipped: its row reads **Checking…** until the test finishes.
 
 A quiet tunnel starts its handshake only when it has something to send, so the test sends one small packet through it.
 
