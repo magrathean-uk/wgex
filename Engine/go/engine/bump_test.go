@@ -88,6 +88,7 @@ func TestNewestBumpFollowsEveryEarlierOne(t *testing.T) {
 			o.rebind = f.rebind
 			e := newFakeEngine(t, o, rec)
 			defer e.Close()
+			defer close(f.results) // a failed test leaves no call held for Close to wait on
 
 			bump(t, e, order[0])
 			f.awaitCall(t)
@@ -133,6 +134,7 @@ func TestReplacedBumpNeverReportsItsFailure(t *testing.T) {
 	o.rebind, o.bumpInterval = f.rebind, time.Millisecond
 	e := newFakeEngine(t, o, rec)
 	defer e.Close()
+	defer close(f.results)
 	failure := errors.New("no such interface")
 
 	bump(t, e, 1)
