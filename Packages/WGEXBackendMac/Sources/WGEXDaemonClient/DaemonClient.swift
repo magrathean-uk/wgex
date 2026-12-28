@@ -46,6 +46,9 @@ public actor DaemonClient: TunnelBackend {
     /// M04-T38: the in-flight `connectionTask` takes connection setup's status read (`observing`).
     private var connectionTaskObserves = false
     package var reconnectTask: Task<Void, Never>?
+    /// Asks for the events again after the service dropped this connection's subscription; one per connection.
+    private var renewalTask: Task<Void, Never>?
+    private var subscriptionLost = false
     package var pendingIntent = UUID()
     /// M04-T37 fix round 1: the unregister lease the daemon last granted, on the connection that granted it.
     package var unregisterLease: UnregisterLease?
@@ -267,6 +270,7 @@ public actor DaemonClient: TunnelBackend {
         lastHello = nil
         connectionTask?.cancel()
         connectionTask = nil
+        endRenewal()
         publishUnavailable()
         scheduleReconnect()
     }
@@ -285,10 +289,11 @@ public actor DaemonClient: TunnelBackend {
         reconnectTask = nil
         connectionTask?.cancel()
         connectionTask = nil
+        endRenewal()
         await transport.invalidate()
     }
 
-    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); eventPump?.close() }
+    deinit { stalenessTask?.cancel(); reconnectTask?.cancel(); connectionTask?.cancel(); renewalTask?.cancel(); eventPump?.close() }
 }
 
 extension DaemonClient {
@@ -403,16 +408,51 @@ extension DaemonClient {
         case let .status(status): acceptStatus(status)
         case .subscriptionLost:
             labLog("subscription lost")
-            do {
-                _ = try await exchange(.subscribeEvents(includeLogs: false))
-                try await refreshStatus()
-            } catch { /* Interruption owns retry; the staleness clock remains independent. */ }
+            subscriptionLost = true
+            if renewalTask == nil {
+                renewalTask = Task { await self.renewSubscription(on: callbackEpoch) }
+            }
         case let .wifiNetworkRequested(interfaceName):
             for observer in wifiRequestObservers.values {
                 observer.yield(interfaceName)
             }
         case .statistics, .log, .needsSecrets: break
         }
+    }
+
+    /// Longest pause between two requests for the events: another client may hold the last place for a while.
+    private static let renewalCeiling = 30.0
+
+    /// Subscribes again, then reads the status once for what was missed. A refusal that can pass (the places are taken, the
+    /// service is busy) is asked again on the same connection, because nothing else would: no interruption follows it, and a
+    /// place that becomes free is not announced. Any other failure ends it, and a lost connection subscribes when it is back.
+    private func renewSubscription(on connection: Int) async {
+        defer {
+            if epoch == connection { renewalTask = nil }
+        }
+        var seconds = 1.0
+        while subscriptionLost, epoch == connection, !Task.isCancelled {
+            subscriptionLost = false
+            do {
+                _ = try await exchange(.subscribeEvents(includeLogs: false), on: connection)
+            } catch let error as DaemonError where [.subscriptionLimit, .busy, .rateLimited, .recovering].contains(error) {
+                guard epoch == connection else { return }
+                subscriptionLost = true
+                do { try await clock.sleep(.seconds(min(Self.renewalCeiling, seconds * max(0.8, min(1.2, jitter()))))) } catch { return }
+                seconds = min(Self.renewalCeiling, seconds * 2)
+                continue
+            } catch { return }
+            // The events are back whether or not this read succeeds; the staleness clock judges the status by itself.
+            if case let .status(status)? = try? await exchange(.status, on: connection) {
+                acceptStatus(status, requestEpoch: connection)
+            }
+        }
+    }
+
+    private func endRenewal() {
+        renewalTask?.cancel()
+        renewalTask = nil
+        subscriptionLost = false
     }
 }
 
