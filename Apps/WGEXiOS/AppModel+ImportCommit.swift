@@ -97,14 +97,19 @@ internal extension AppModel {
     func askToSwitch(_ step: StagedSwitch.Step, named incoming: String, outgoing: UUID) {
         let saves = if case .save = step { true } else { false }
         stagedSwitch = StagedSwitch(step: step, outgoing: outgoing)
-        switchRequest = IOSSwitchRequest(runningName: profileName(outgoing), incomingName: incoming, savesIncoming: saves)
+        switchRequest = IOSSwitchRequest(
+            runningName: profileName(outgoing), incomingName: incoming, savesIncoming: saves, runningID: outgoing,
+        )
     }
 
     /// Starts the tunnel an Add and Activate saved. The running tunnel can have changed during the save, so it is read again
     /// here, with no wait before the switch. The caller owns `isBusy`.
     private func startImported(_ id: UUID, approved: UUID?) async {
+        if followIfOn(id) { return }
         let running = runningTunnel(besides: id)
         if let running, running != approved {
+            // Nothing is asked of the system until the person agrees.
+            noteNotStarted(id)
             askToSwitch(.start(id), named: profileName(id), outgoing: running)
             return
         }
@@ -190,15 +195,26 @@ internal extension AppModel {
         }
     }
 
-    /// Starts nothing. A tunnel that was saved before the question stays, and its result says so.
+    /// Starts nothing. A tunnel that was saved before the question stays, and its result says what is connected now.
     func cancelSwitch() {
-        if case let .start(id) = stagedSwitch?.step {
-            importOutcome?.start = .notStarted(connection: IOSImportOutcome.connectionNote(
-                previous: runningTunnel(besides: id).map(profileName), stoppedPrevious: false, stopFailed: false,
-            ))
-        }
+        if case let .start(id) = stagedSwitch?.step, !followIfOn(id) { noteNotStarted(id) }
         stagedSwitch = nil
         switchRequest = nil
+    }
+
+    private func noteNotStarted(_ id: UUID) {
+        importOutcome?.start = .notStarted(connection: IOSImportOutcome.connectionNote(
+            previous: runningTunnel(besides: id).map(profileName), stoppedPrevious: false, stopFailed: false,
+        ))
+    }
+
+    /// The saved tunnel itself came up meanwhile, from Settings or on demand: there is nothing to start or to decline, and the
+    /// result follows it as after a start from here. False when it is not on.
+    private func followIfOn(_ id: UUID) -> Bool {
+        guard isTunnelOn(id) else { return false }
+        importOutcome?.start = .connecting
+        observeImportOutcome(status)
+        return true
     }
 
     func dismissImportOutcome() {

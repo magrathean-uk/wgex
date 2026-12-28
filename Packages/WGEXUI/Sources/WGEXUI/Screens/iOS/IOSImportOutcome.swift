@@ -135,9 +135,12 @@ public struct IOSSwitchRequest: Equatable, Sendable {
     public let incomingName: String
     /// False for a tunnel that is in the list already: it is only started.
     public let savesIncoming: Bool
+    /// The running tunnel the question is about: two tunnels can have the same name, and each is a question of its own.
+    public let runningID: UUID?
 
-    public init(runningName: String, incomingName: String, savesIncoming: Bool = true) {
+    public init(runningName: String, incomingName: String, savesIncoming: Bool = true, runningID: UUID? = nil) {
         self.runningName = runningName; self.incomingName = incomingName; self.savesIncoming = savesIncoming
+        self.runningID = runningID
     }
 
     public var title: String {
