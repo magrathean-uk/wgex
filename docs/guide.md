@@ -224,8 +224,10 @@ WGEX can help you move your tunnels over. It never turns off, edits or removes a
 
 You can leave these steps in two ways. Both keep the tunnels you imported.
 
-- **Finish Later** keeps your progress once you have imported a tunnel. The main window then shows **Finish Setting Up…**, which brings you back. If you have not imported anything yet, there is no progress to keep: the setup closes and nothing brings you back to it.
+- **Finish Later** keeps your progress once you have imported a tunnel. The main window then shows **Finish Setting Up…**, which brings you back. If you have not imported anything yet, there is no progress to keep: the setup closes and **Finish Setting Up…** does not appear.
 - **Stop Migration** ends the setup and clears your progress, including your choice in **Choose your protection**. You cannot resume it.
+
+When there is nothing to resume, **Set Up WGEX…** in the WGEX menu starts the setup again from the beginning.
 
 WGEX keeps watching. If the WireGuard app turns a tunnel on again, or another VPN comes on, the menu warns you. It tells you to turn it off in that app.
 
