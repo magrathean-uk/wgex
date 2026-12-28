@@ -8457,6 +8457,9 @@ class StagedTreeTests(unittest.TestCase):
                                ("../Sources/untracked.txt", "target is not a file in the snapshot"),
                                ("../Sources", "target is not a file in the snapshot"),
                                ("bad.txt", "target is not a file in the snapshot"),
+                               ("../Sources/gone/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/", "target is not a file in the snapshot"),
                                ("../../outside.txt", "target outside the repository"),
                                (str(self.root / "Sources/plain.txt"), "absolute target")):
             with self.subTest(target=target):

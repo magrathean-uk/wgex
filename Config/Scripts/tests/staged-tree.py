@@ -41,12 +41,11 @@ def copy_files(root, names, tree):
     for name, (_, link) in copied.items():
         if link is None:
             continue
-        target = Path(os.path.realpath(tree / name))
         if os.path.isabs(link):
             unsupported.append(f"{name} -> {link} (absolute target)")
-        elif not target.is_relative_to(top):
+        elif not Path(os.path.realpath(tree / name)).is_relative_to(top):
             unsupported.append(f"{name} -> {link} (target outside the repository)")
-        elif not target.is_file():
+        elif not (tree / name).is_file():  # not the realpath, which accepts "gone/../file" and "file/"
             unsupported.append(f"{name} -> {link} (target is not a file in the snapshot)")
     if unsupported:
         raise RuntimeError("snapshot cannot keep these symbolic links: " + "; ".join(unsupported))
