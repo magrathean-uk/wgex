@@ -21,7 +21,8 @@ Exit 0 green: wg-peer's latest handshake for the client advanced (the responder 
 packet arrives), its rx kept growing after the +10 s sample (keepalive 25 and the ping guarantee traffic) and the ping
 through the tunnel at +10 s got replies. Exit 1 red: the host's symptom, initiation(s) reached wg-peer and then nothing
 more (no rx after +10 s and no ping reply). Exit 2: lab fault (no initiation reached wg-peer, setup failed) or
-inconclusive (only one of the two signals, such as a working tunnel whose ping is filtered).
+inconclusive (only one of the two signals, such as a working tunnel whose ping is filtered, or no readable ping summary:
+a ping that was not measured is not a ping without replies).
 Env: WGEX_LAB_VM etc. default to the clean macos26-wgex guest (admin user, snapshot ready); set them for another guest.
 """
 import argparse
@@ -63,6 +64,13 @@ def route_added(output, ip):
     that route is never this run's to delete."""
     first = output.splitlines()[0].strip() if output.strip() else ""
     return re.fullmatch(r"add host " + re.escape(ip) + r": gateway \d+\.\d+\.\d+\.\d+", first) is not None
+
+
+def ping_replies(output):
+    """The reply count from ping(8)'s own summary line, or None when nothing was measured: no summary (empty output, a
+    failed ssh, only an error text) or no packet sent. ping exits non-zero without replies, so its status says nothing."""
+    match = re.search(r"^(\d+) packets transmitted, (\d+) packets received\b", output, re.MULTILINE)
+    return int(match[2]) if match and int(match[1]) > 0 else None
 
 
 # The routed hop: the lab relay's own Relay class (Tools/lab/tart/host/udp-relay.py) on another front address.
@@ -304,8 +312,7 @@ class Repro:
         # Persistent keepalive 25 and the ping at +10 s guarantee client traffic after +10 s on a working tunnel; the host
         # symptom is the first exchange and then nothing more at the peer.
         later = after["rx"] - samples["t+10"]["rx"]
-        replies = re.search(r"(\d+) packets received", ping)
-        replies = int(replies[1]) if replies else 0
+        replies = ping_replies(ping)
         relay = {}
         if mode == "routed":
             self.stop_relay()
@@ -313,10 +320,12 @@ class Repro:
                 relay = json.loads(self.relay_stats.read_text())
             except (OSError, ValueError):
                 relay = {}
-        if handshake and later > 0 and replies > 0:
+        if handshake and later > 0 and replies:
             verdict, code = "green", 0
         elif rx < INITIATION:
             verdict, code = "lab-fault (no initiation reached wg-peer)", 2
+        elif replies is None:
+            verdict, code = "inconclusive (no readable ping summary at +10 s)", 2
         elif later == 0 and replies == 0:
             verdict, code = "red", 1
         else:
