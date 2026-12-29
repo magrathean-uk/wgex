@@ -1248,6 +1248,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - Version: `v0.0.0-20261024220952-b3bc704ef0ee`
 - Licence: MIT
 - Source: `Engine/go/vendor/golang.zx2c4.com/wireguard/LICENSE`
+- Copyright notice in the module's source files (the licence file has none): `Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.`
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy of

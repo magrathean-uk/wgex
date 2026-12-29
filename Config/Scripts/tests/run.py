@@ -1257,6 +1257,36 @@ class ToolingTests(unittest.TestCase):
         self.assertNotEqual(helper.build_root(root, base_env), helper.build_root(twin, base_env))
         self.assertEqual(helper.build_root(root, base_env), helper.build_root(alias, base_env))
 
+    def test_wireguard_go_notice_carries_the_copyright_of_the_apple_sources(self):
+        """The licence file of WireGuard Go names no copyright holder; the notices add what the linked sources say."""
+        notices = self.module("Tools/lint/notices.py")
+        module = "golang.zx2c4.com/wireguard"
+        found = notices.apple_copyrights(module)
+        self.assertEqual(len(found), 1, found)
+        section = (ROOT / "THIRD_PARTY_NOTICES.md").read_text().partition("\n## Go modules (distributed)\n")[2]
+        block = section.partition(f"\n#### {module}\n")[2].partition("\n#### ")[0]
+        self.assertIn(f"`{found.pop()}`\n\n```text\nPermission is hereby granted", block)
+        notices.check_go_copyrights()
+        with patch.object(notices, "GO_COPYRIGHTS", {module: "Copyright (C) 2017-2024 WireGuard LLC. All Rights Reserved."}):
+            with self.assertRaisesRegex(notices.LedgerError, "differ from GO_COPYRIGHTS.*2017-2025"):
+                notices.check_go_copyrights()
+        # A notice in any other form counts as well, so a new holder in a source file cannot pass unseen.
+        source = "/* SPDX-License-Identifier: MIT\n *\n * Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.\n */\nfunc (c) x() { f(c) }\n"
+        self.assertEqual(notices.SOURCE_COPYRIGHT.findall(source), ["Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved."])
+        for line in ("Portions Copyright 2026 Example", "SPDX-FileCopyrightText: 2026 Example", "(c) 2026 Example", "(c) Example",
+                     "Copyright (c) Example", "\u00a9 Example", "Written by Example, (C) 2026"):
+            for comment in (f"// {line}\n", f"/* {line} */\n", f"/*\n{line}\n*/\n"):
+                with self.subTest(comment=comment):
+                    self.assertEqual(notices.SOURCE_COPYRIGHT.findall(comment + "package device\n"), [line])
+        # When go itself fails, for example because it is too old for go.mod, the error says what go said.
+        failed = subprocess.CompletedProcess([], 1, "", "go: go.mod requires go >= 9.9\n")
+        with patch.object(notices.subprocess, "run", return_value=failed), patch.object(notices, "local_goroot", return_value=""):
+            with self.assertRaisesRegex(notices.LedgerError, "exited 1 for darwin: go: go.mod requires go >= 9.9"):
+                notices.apple_copyrights(module)
+        self.assertEqual(notices.go_copyright("example.invalid/new", "Copyright 2009 The Go Authors.\n"), [])
+        with self.assertRaisesRegex(notices.LedgerError, "example.invalid/new has no copyright notice"):
+            notices.go_copyright("example.invalid/new", "Permission is hereby granted, free of charge\n")
+
     def test_vendor_ledger_statuses_agree_with_the_adaptations_table(self):
         """The notices in the apps say which upstream files WGEX adapted; the ledger check keeps that true both ways."""
         notices = self.module("Tools/lint/notices.py")
