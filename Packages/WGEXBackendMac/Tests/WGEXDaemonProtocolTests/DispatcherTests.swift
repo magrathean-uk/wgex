@@ -36,7 +36,11 @@ private final class EventRecorder: Sendable {
 
     /// The events up to the marker; gives up after about five seconds, and the caller's comparison then fails.
     func drained() async throws -> [String] {
-        for _ in 0 ..< 1000 where !received.contains("marker") {
+        for _ in 0 ..< 1000 {
+            let snapshot = received
+            if snapshot.contains("marker") {
+                return snapshot
+            }
             try await Task.sleep(for: .milliseconds(5))
         }
         return received
