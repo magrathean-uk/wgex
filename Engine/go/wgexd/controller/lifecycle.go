@@ -399,6 +399,10 @@ func (c *Lifecycle) rollback(r LifecycleRecord) error {
 	if len(errs) == 0 {
 		if err := c.save(ctx, &r, "stopped"); err != nil {
 			errs = append(errs, err)
+			// The failed write may still be on disk, where it would end recovery.
+			if saveErr := c.save(ctx, &r, "rollback"); saveErr != nil {
+				errs = append(errs, saveErr)
+			}
 			if holdErr := c.ports.Filter.Apply(ctx, block); holdErr != nil {
 				errs = append(errs, holdErr)
 			} else if got, observeErr := c.ports.Filter.Observe(ctx, r.Resource); observeErr != nil || !sameFilter(got, block) {
