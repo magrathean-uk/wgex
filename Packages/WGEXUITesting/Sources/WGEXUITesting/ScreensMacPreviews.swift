@@ -116,14 +116,12 @@
                 model.receiveStatistics(TunnelStatistics(
                     generation: 3, sampledAt: now.addingTimeInterval(Double(index * 5 - 300)), interfaceName: "utun7",
                     listenPort: 51820,
-                    peers: [PeerStatistics(
-                        publicKey: profile.interface.publicKey,
-                        endpoint: profile.peers.first?.endpoint,
+                    peers: PreviewFixtures.serverSample(
+                        of: profile,
                         lastHandshake: now.addingTimeInterval(-18),
                         rxBytes: UInt64(index * 750_000 + index * index * 10000),
                         txBytes: UInt64(index * 90000 + index * index * 1000),
-                        persistentKeepalive: 25,
-                    )],
+                    ),
                 ))
             }
         }
