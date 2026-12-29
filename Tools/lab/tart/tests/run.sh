@@ -1277,8 +1277,9 @@ cat >"$work/ks-bin/plutil" <<'PLUTIL'
 case "$2" in profile.name) echo wgex-lab-default ;; profile.protection.killSwitch) echo "$FAKE_SAVED" ;; *) exit 1 ;; esac
 PLUTIL
 chmod +x "$work/ks-bin/plutil"
-# shellcheck disable=SC2016 # expanded by the inner shell
-ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash -c 'guest_guard() { :; }; script="$1"; shift; source "$script"' _ "$base/guest/settings-check.sh" killswitch wgex-lab-default)
+# As in the guest, the guard stands in front of the script: here a stub that allows everything.
+{ echo 'guest_guard() { :; }'; cat "$base/guest/settings-check.sh"; } >"$work/ks-settings-check.sh"
+ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash "$work/ks-settings-check.sh" killswitch wgex-lab-default)
 run_ok 'the guest reads a saved kill switch' env FAKE_SAVED=true "${ks_read[@]}"
 output_has 'the guest prints the saved value' '^killSwitch=true$'
 run_refuse 'the guest says why an invalid saved kill switch is refused' '^FAIL wgex-lab-default has a saved killSwitch that is neither true nor false$' env FAKE_SAVED=invalid "${ks_read[@]}"

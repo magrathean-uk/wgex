@@ -219,6 +219,8 @@ class Repro:
         wanted = f"{endpoint[0]}:{endpoint[1]}"
         self.act("make-conf", wanted)
         self.rows.open_app()
+        if self.rows.shown("wgex.importReview.keepFile"):  # an earlier import's Keep File question holds back later files
+            self.rows.press("wgex.importReview.keepFile")
         self.rows.dismiss_reviews()
         earlier = self.rows.profile_id()
         self.rows.delete_previous()

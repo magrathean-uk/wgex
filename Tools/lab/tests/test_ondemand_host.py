@@ -19,7 +19,7 @@ GUEST = r"""#!/bin/bash
 echo "$4" >>"$CALLS"
 [[ "$4" == offline-observe ]] || exit 0
 [[ -z "$NEVER" ]] && (($(grep -c offline-observe "$CALLS") > 2)) || exit 1
-printf 'meta run-id=%s\nmark agent-up 1800000000.000\nmark network-restored 1800000040.000\nmark settled 1800000060.000\n' "$3"
+printf 'meta run-id=%s\nmeta profile-id=x\nmark agent-up 1800000000.000\nmark network-restored 1800000040.000\nmark settled 1800000060.000\n' "$3"
 awk 'BEGIN { for (i = 0; i < 80; i++) { up = i >= 40; printf "18000000%02d.100 pid=100 refs=1 {\"phase\":\"%s\",\"protection\":\"%s\",\"onDemand\":{\"armedProfileID\":\"x\",\"activated\":true,\"network\":\"%s\"}}\n", i, up ? "active" : "reasserting", up ? "protected" : "blocked", up ? "ethernet" : "none" } }'
 """
 
