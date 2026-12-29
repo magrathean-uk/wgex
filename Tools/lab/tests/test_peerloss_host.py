@@ -21,6 +21,7 @@ case "$1 ${2:-}" in
   'settings-check.sh killswitch') echo killSwitch=false ;;
   'peerloss.sh endpoint') echo '192.0.2.10 51820 en0' ;;
   'peerloss.sh inject')
+    [[ -z "${NOT_IN_FORCE:-}" ]] || { echo 'E inject 1800000001.000'; exit; }
     printf '== info\nStatus: Enabled for 0 days\n== main-rules\nanchor "com.apple/*" all\nE inject 1800000001.000\n'
     printf '== anchors-after\n  com.apple/000.wgex-lab\n== lab-rules\nblock drop out quick on en0 inet proto udp from any to 192.0.2.10 port = 51820\n'
     ;;
@@ -51,9 +52,9 @@ class PeerlossHostTests(unittest.TestCase):
         (self.bin / "sleep").write_text("#!/bin/bash\n")
         (self.bin / "sleep").chmod(0o755)
 
-    def run_host(self, lift):
+    def run_host(self, lift, **extra):
         out, calls = self.root / f"out-{lift}", self.root / f"calls-{lift}"
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.root), "TMPDIR": str(self.root), "CALLS": str(calls), "LIFT": lift}
+        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.root), "TMPDIR": str(self.root), "CALLS": str(calls), "LIFT": lift, **extra}
         result = subprocess.run(["bash", str(self.script), "run", "--profile", "split", "--kill-switch", "off", "--traffic", "idle",
                                  "--block", "out", "--out", str(out)], env=env, capture_output=True, text=True, timeout=60, check=False)
         return result, (out / "peerloss-split-ksoff-idle-out.txt").read_text(), calls.read_text().splitlines()
@@ -74,6 +75,17 @@ class PeerlossHostTests(unittest.TestCase):
                 self.assertIn(reason, verdict.splitlines())
                 self.assertEqual(verdict.splitlines()[-1], "FAIL peerloss")
                 self.assertIn(reason, result.stdout)
+
+    def test_a_lift_that_fails_in_the_clean_up_after_an_early_stop_is_in_the_evidence_and_on_the_terminal(self):
+        result, evidence, calls = self.run_host("flush", NOT_IN_FORCE="1")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(sum(call.startswith("peerloss.sh lift") for call in calls), 1)
+        for text in (evidence, result.stdout):
+            stopped, _, cleaned = text.partition("FAIL peerloss: the injection is not in force; no measurement was taken\n")
+            self.assertNotIn("lifted", stopped)
+            self.assertEqual(cleaned.splitlines(), ["FAIL the lab anchor could not be flushed",
+                                                    "FAIL the clean-up on exit could not lift the block; see the lines above"])
+        self.assertNotIn("== result", evidence)
 
 
 if __name__ == "__main__":

@@ -127,6 +127,13 @@ class AnalyzeTests(unittest.TestCase):
             self.assertIn("recovery: +10.0 s", "\n".join(lines), "the figures stay in the report")
             self.assertEqual(M.analyze(good.replace("E lift 160.0", reason))[0][0], reason, "a run with no lift mark says why")
 
+    def test_a_failed_flush_keeps_the_figures_that_need_no_lift(self):
+        blocked = run([(t, GOOD if t < 112 else BAD) for t in range(80, 240)]).replace("E lift 160.0", M.LIFT_FAILURES[0])
+        lines, failed = M.analyze(blocked)
+        self.assertTrue(failed)
+        self.assertEqual(lines, [M.LIFT_FAILURES[0], f"baseline: {GOOD}", f"first-flip: +12.0 s after the block, now {BAD}",
+                                 "recovery: n/a (no lift to measure from)", "samples: 160, about one per second, 0 gaps over 2.5 s"])
+
     def test_the_guest_prints_the_failures_the_analysis_looks_for(self):
         guest = (Path(M.__file__).parent / "tart/guest/peerloss.sh").read_text()
         for reason in M.LIFT_FAILURES:

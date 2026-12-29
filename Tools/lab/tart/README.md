@@ -126,7 +126,9 @@ a blank figure.
      samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
      phases (20, 60 and 60 s by default). A lift that fails is a `FAIL` line and
      fails the run. The token of a pf reference that could not be released stays
-     in the guest, in `~/lab/peerloss/pf-token`, for the next try.
+     in the guest, in `~/lab/peerloss/pf-token`, for the next try. A reboot of the
+     guest ends the reference itself; delete the file then, or later runs keep
+     failing on it.
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
   The product's own anchor passes the endpoint with `keep state`, and an
   established state bypasses a block rule added later, so right after the rules

@@ -64,7 +64,7 @@ while IFS= read -r line; do rules+=("$line"); done < <(python3 -I -B "$measure" 
 # 2. Baseline, with the status sampler running for the whole run.
 total=$((baseline + hold + recover + 60))
 cleanup() {
-  run lift "$anchor" >>"$file" 2>&1 || log 'FAIL the clean-up on exit could not lift the block; see the lines above'
+  run lift "$anchor" 2>&1 | tee -a "$file" || log 'FAIL the clean-up on exit could not lift the block; see the lines above'
   run traffic-stop >/dev/null 2>&1 || true
   run sampler-stop >/dev/null 2>&1 || true
 }
