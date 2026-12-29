@@ -257,7 +257,13 @@ private struct ProfileValidator {
         let ranges = exclusions.ranges.filter { $0.prefixLength > 0 }
         var own = profile.interface.addresses.map(\.network) + profile.interface.dns.map(\.address)
         own += profile.peers.compactMap { peer in peer.endpoint.flatMap { try? IPAddressRange($0.host) } }
-        let endpointNames = Set(profile.peers.compactMap { $0.endpoint?.host.lowercased() })
+        // An exclusion's name is stored without the trailing dot an endpoint may keep.
+        let endpointNames = Set(profile.peers.compactMap { peer in
+            peer.endpoint.map { endpoint -> String in
+                let host = endpoint.host.lowercased()
+                return host.hasSuffix(".") ? String(host.dropLast()) : host
+            }
+        })
         if own.contains(where: { address in ranges.contains { $0.overlaps(address) } }) ||
             exclusions.hostNames.contains(where: endpointNames.contains)
         {
