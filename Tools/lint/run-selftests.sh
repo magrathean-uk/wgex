@@ -78,8 +78,15 @@ expect_caught public-prose-host "$T/prose/private-host.md" '^private host name: 
   "$L/check-public-prose.sh" "$T/prose/private-host.md"
 expect_caught launchd-plist "$T/launchd/Daemon/WGEXDaemon/fixture.daemon.plist.in" 'EnvironmentVariables key' \
   "$L/check-launchd-plists.sh" "$T/launchd"
-expect_caught package-deps "$T/package-deps/Packages/WGEXFixture/Package.swift" 'P0-04' \
-  "$L/check-package-deps.sh" "$T/package-deps/Packages"
+# Each planted package fault by its own line: the summary alone also appears when no manifest evaluates.
+if bash "$T/package-deps/run.sh" "$LINT_ROOT" "$OUT" >"$OUT/package-deps.log" 2>&1; then
+  printf 'ok    %-22s every planted fault reported, a failing swift noticed\n' package-deps
+  pass=$((pass + 1))
+else
+  grep '^FAIL' "$OUT/package-deps.log" || tail -n 5 "$OUT/package-deps.log"
+  printf 'FAIL  %-22s package dependency regression\n' package-deps
+  fail=$((fail + 1))
+fi
 
 expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Release imports WGEXTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports"
