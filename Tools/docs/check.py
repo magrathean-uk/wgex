@@ -71,7 +71,7 @@ TOP_LEVEL = {p.name for p in ROOT.iterdir() if not p.name.startswith(".")}
 FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
 QUOTE = re.compile(r"^ {0,3}> ?")
-LIST_MARKER = re.compile(r"^( {0,3})([-*+]|(\d{1,9})[.)])( +|$)")
+LIST_MARKER = re.compile(r"^( {0,3})([-*+]|([0-9]{1,9})[.)])( +|$)")
 THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 ATX = re.compile(r"^ {0,3}#{1,6}([ \t]|$)")
 PUNCT = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
