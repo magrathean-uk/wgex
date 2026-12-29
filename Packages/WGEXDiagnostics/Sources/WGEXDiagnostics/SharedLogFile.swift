@@ -179,10 +179,11 @@ public final class SharedLogFile: Sendable {
             lines.append(data[start ... end])
             start = end + 1
         }
-        // A trailing fragment without a newline is dropped, as is anything oldest above 3/4 of the cap.
+        // A trailing fragment without a newline is dropped, as is anything oldest above 3/4 of the cap. The newest line stays
+        // even above that mark: a longest line still fits under the smallest cap.
         var total = lines.reduce(0) { $0 + $1.count }
         var drop = 0
-        while total > capBytes * 3 / 4, drop < lines.count {
+        while total > capBytes * 3 / 4, drop < lines.count - 1 {
             total -= lines[drop].count
             drop += 1
         }
