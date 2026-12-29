@@ -224,7 +224,7 @@ def run(phase, variant, args, lab, report):
         report.add(*L.guarded("sentinel", lambda: L.sentinel_checks(lab.fields("sentinel", "check"))))
     elif phase == "import":
         if not rows.profile_id(LAB_PROFILE):
-            raise Stop(f"precondition: {LAB_PROFILE} is not saved and the baseline must hold it: {FIXTURE_IMPORT}, then rerun import")
+            raise Stop(f"precondition: {LAB_PROFILE} is not saved and the baseline must hold it: {FIXTURE_IMPORT}, then rerun import with a new --out")
         for name, block in SAVED:
             lab.import_tunnel(name, block)
         lab.create_draft(DRAFT)
@@ -338,11 +338,11 @@ def reinstall(lab, report, variant, args):
         ident = rows.profile_id(LAB_PROFILE)
         if not ident and variant == "purge":
             report.add(L.needs_owner("connectionFixture", f"{LAB_PROFILE} is not saved, the purge removed every tunnel: {FIXTURE_IMPORT}, "
-                                                          "then rerun: reinstall purge --continue"))
+                                                          "then rerun with a new --out: reinstall purge --continue"))
             return
         if not ident:
             raise Stop(f"{LAB_PROFILE} is not saved, but it belongs in the baseline: delete the wgex-lab-keep-* tunnels in the app, "
-                       f"{FIXTURE_IMPORT}, then start again from import")
+                       f"{FIXTURE_IMPORT}, then start again from import with a new --out")
         epoch = lab.peer_clock()
         connected = lab.fields("connect", ident.upper(), "60")
         report.add(L.check("connected", connected.get("phase") == "active" and connected.get("ping") == "ok",
