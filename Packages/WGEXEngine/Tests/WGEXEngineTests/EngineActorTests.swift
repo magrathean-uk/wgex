@@ -259,26 +259,6 @@
         }
 
         @Test
-        func `an event is read for its declared length and copied before the callback returns`() async {
-            let box = CallbackBox()
-            let context = unsafe Unmanaged.passUnretained(box).toOpaque()
-            let json = #"{"kind":"engine","event":"configRestored"}"#
-            var buffer = (json + "trailing").utf8CString
-            buffer.withUnsafeMutableBufferPointer { bytes in
-                unsafe CallbackBox.eventTrampoline(context, 0, bytes.baseAddress, json.utf8.count)
-                for index in unsafe bytes.indices {
-                    unsafe bytes[index] = 0
-                }
-            }
-            box.finish()
-            var events: [EngineEvent] = []
-            for await event in box.events {
-                events.append(event)
-            }
-            #expect(events == [.engine(.configRestored)])
-        }
-
-        @Test
         func `bounded callback loss is reported and finished boxes reject callbacks`() async {
             let box = CallbackBox(capacity: 1)
             // These synchronous C-style calls use a live box and a scoped string buffer.
@@ -339,6 +319,28 @@
             try Array(complete.utf8).withUnsafeBytes { raw in result = try unsafe SecretBytes(copying: raw) }
             guard let bytes = consume result else { throw EngineError.internal }
             return UAPIDocument(bytes: bytes)
+        }
+    }
+
+    private extension EngineActorTests {
+        @Test
+        func `an event is read for its declared length and copied before the callback returns`() async {
+            let box = CallbackBox()
+            let context = unsafe Unmanaged.passUnretained(box).toOpaque()
+            let json = #"{"kind":"engine","event":"configRestored"}"#
+            var buffer = (json + "trailing").utf8CString
+            buffer.withUnsafeMutableBufferPointer { bytes in
+                unsafe CallbackBox.eventTrampoline(context, 0, bytes.baseAddress, json.utf8.count)
+                for index in unsafe bytes.indices {
+                    unsafe bytes[index] = 0
+                }
+            }
+            box.finish()
+            var events: [EngineEvent] = []
+            for await event in box.events {
+                events.append(event)
+            }
+            #expect(events == [.engine(.configRestored)])
         }
     }
 #endif
