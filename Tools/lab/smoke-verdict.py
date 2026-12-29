@@ -8,7 +8,8 @@ The script's stdout is exactly one summary line:
 The checks (`name: ok detail` or `name: FAIL detail`; exit 1 when any failed):
   summary    exactly one well-formed summary line. Without it nothing else can be judged, and the other checks say so.
   requested  the guest was asked for the launches the operator asked for
-  launches   every wanted launch ran (the script stops after three failures in a row)
+  launches   every wanted launch ran (the script stops after three failures in a row, or when
+             a failed quit leaves an app that is not confirmed gone)
   failed     no launch failed; the reasons the script gave are quoted
   crashes    no new WGEX crash report appeared
   verdict    the script said PASS and its exit status agrees; a PASS with a non-zero status, or a FAIL with status 0, is FAIL"""
@@ -16,7 +17,7 @@ import re
 import sys
 
 SUMMARY = re.compile(r"^smoke-launch: (PASS|FAIL) launches=(\d+)/(\d+) ok=(\d+) failed=(\d+) crashes=(\d+)$")
-REASON = re.compile(r"^smoke-launch: (launch \d+ failed: .*|new crash report: .*|WGEX is already running.*|run as the console user.*)$")
+REASON = re.compile(r"^smoke-launch: (launch \d+ failed: .*|new crash report: .*|stopped after launch \d+: .*|WGEX is already running.*|could not read whether WGEX is running.*|run as the console user.*)$")
 
 
 def judge(requested, status, text):
@@ -38,7 +39,9 @@ def judge(requested, status, text):
     run, wanted, ok, failed, crashes = map(int, (run, wanted, ok, failed, crashes))
     line("summary", True, summaries[0][len("smoke-launch: "):])
     line("requested", wanted == requested, f"asked for {requested}, the guest ran a plan of {wanted}" if wanted != requested else f"{wanted} launches")
-    line("launches", run == wanted, f"{run} of {wanted} launches ran" + ("" if run == wanted else " (stopped early after repeated failures)"))
+    stops = [r for r in reasons if r.startswith("stopped after launch")]
+    early = f" (stopped early: {stops[0]})" if stops else " (stopped early after repeated failures)"
+    line("launches", run == wanted, f"{run} of {wanted} launches ran" + ("" if run == wanted else early))
     line("failed", failed == 0 and ok == run, f"{ok} ok, {failed} failed" + (": " + "; ".join(reasons[:3]) if failed and reasons else ""))
     line("crashes", crashes == 0, f"{crashes} new crash report(s)" + (": " + "; ".join(r for r in reasons if r.startswith("new crash"))[:200] if crashes else ""))
     agree = (word == "PASS") == (status == 0)
