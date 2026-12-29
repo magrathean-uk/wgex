@@ -127,15 +127,29 @@ func TestValidateFullConfig(t *testing.T) {
 			t.Errorf("ValidateFullConfig(%q) = %v", d, err)
 		}
 	}
+	// Each document differs from a valid one in the one thing it is named for.
+	const replace = "replace_peers=true\n"
+	device := "private_key=" + k + "\nlisten_port=0\n"
+	base, peer := device+replace, "public_key="+k+"\n"
+	for _, control := range []string{base, base + peer} {
+		if err := ValidateFullConfig([]byte(control)); err != nil {
+			t.Fatalf("control refused: %v", err)
+		}
+	}
 	bad := []string{
-		"", "listen_port=1\n", "replace_peers=yes\n", "replace_peers=true\nbogus=1\n",
-		"replace_peers=true\npublic_key=" + k + "\nlisten_port=1\n", // device key in a peer section
-		"replace_peers=true\npublic_key=" + k + "\nupdate_only=true\n",
-		"replace_peers=true\npublic_key=" + k + "\nremove=true\n",
-		"replace_peers=true\npublic_key=xyz\n",
-		"replace_peers=true\n\nlisten_port=1\n",
-		"private_key\nreplace_peers=true\n",
-		"public_key=" + k + "\nreplace_peers=true\n",
+		"",
+		"listen_port=0\n" + replace,         // no private_key
+		"private_key=" + k + "\n" + replace, // no listen_port
+		device,                              // no replace_peers
+		device + "replace_peers=yes\n" + replace,
+		base + "bogus=1\n",
+		base + peer + "listen_port=1\n", // device key in a peer section
+		base + peer + "update_only=true\n",
+		base + peer + "remove=true\n",
+		base + "public_key=xyz\n",
+		base + "\n" + peer,
+		base + "private_key\n",
+		base + peer + replace,
 	}
 	for _, d := range bad {
 		err := ValidateFullConfig([]byte(d))

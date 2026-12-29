@@ -209,13 +209,19 @@ func TestSetConfigErrorRestoresPrevious(t *testing.T) {
 	})
 
 	// Shape errors are rejected before wireguard-go sees the document.
+	// Complete but for the one fault, so that no other rule can refuse it.
+	device := "private_key=" + hexKey(p.a.key.priv) + "\nlisten_port=0\n"
+	complete := device + "replace_peers=true\n"
+	if err := ValidateFullConfig([]byte(complete)); err != nil {
+		t.Fatal(err)
+	}
 	for _, bad := range [][]byte{
-		[]byte("private_key=" + hexKey(p.a.key.priv) + "\npublic_key=" + hexKey(p.b.key.pub) + "\n"), // no replace_peers
-		[]byte("replace_peers=true\nupdate_only=true\n"),
-		[]byte("replace_peers=true\nprivate_key\n"),
-		[]byte("replace_peers=false\n"),
-		[]byte("replace_peers=true\n\nlisten_port=1\n"),
-		[]byte("replace_peers=true\npublic_key=zz\n"),
+		[]byte(device), // no replace_peers
+		[]byte(complete + "update_only=true\n"),
+		[]byte(complete + "private_key\n"),
+		[]byte(device + "replace_peers=false\nreplace_peers=true\n"),
+		[]byte(complete + "\nlisten_port=1\n"),
+		[]byte(complete + "public_key=zz\n"),
 		{},
 	} {
 		if err := p.a.e.SetConfig(bad); CodeOf(err) != EINVAL {
