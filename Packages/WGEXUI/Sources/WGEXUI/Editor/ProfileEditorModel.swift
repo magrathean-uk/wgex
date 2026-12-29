@@ -373,8 +373,9 @@ public extension ProfileEditorModel {
             next.exclusions = profile.exclusions.entries.map(\.text)
             next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
+            let known = Dictionary(draft.peers.map { (Self.entered($0.publicKey), $0) }) { first, _ in first }
             next.peers = try profile.peers.map { peer in
-                let existing = draft.peers.first { Self.entered($0.publicKey) == peer.publicKey.base64 }
+                let existing = known[peer.publicKey.base64]
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
                 item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64
