@@ -70,7 +70,13 @@ SAMPLER
     shift 4
     [[ "$anchor" =~ ^com\.apple/[0-9a-z.-]+$ && "$max" =~ ^[0-9]+$ && "$ep" =~ ^([0-9]+\.){3}[0-9]+$ ]] || exit 1
     # Dead-man switch: the block lifts by itself even if the host loses the guest, so a run never strands the guest.
-    nohup bash -c 'sleep "$1"; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || sudo -n pfctl -X "$(cat "$3")"' _ "$max" "$anchor" "$stage/pf-token" >/dev/null 2>&1 </dev/null &
+    # Every run uses the same anchor and token file, so the timer acts only while the file `watchdog` still names its own
+    # block: a lift that worked removes the name and the next block replaces it. The name is written after the timer is
+    # started and before the rules load, so no block is ever without a timer. A released token is removed, so that a later
+    # lift does not try to release it again.
+    generation="$$-$(now)"
+    nohup bash -c 'sleep "$1"; [ "$(cat "$4")" = "$5" ] || exit 0; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || { sudo -n pfctl -X "$(cat "$3")" && rm -f "$3"; }' _ "$max" "$anchor" "$stage/pf-token" "$stage/watchdog" "$generation" >/dev/null 2>&1 </dev/null &
+    printf '%s\n' "$generation" >"$stage/watchdog"
     block info
     sudo -n pfctl -s info 2>/dev/null || true
     info="$(sudo -n pfctl -s info 2>/dev/null || true)"
@@ -104,12 +110,21 @@ SAMPLER
     sudo -n pfctl -a "${2:?anchor}" -vsr 2>/dev/null || true
     ;;
   lift)
-    sudo -n pfctl -a "${2:?anchor}" -F all >/dev/null 2>&1 || echo 'FAIL the lab anchor could not be flushed'
+    failed=0
+    sudo -n pfctl -a "${2:?anchor}" -F all >/dev/null 2>&1 || {
+      echo 'FAIL the lab anchor could not be flushed'
+      failed=1
+    }
     printf 'E lift %s\n' "$(now)"
     if [[ -s "$stage/pf-token" ]]; then
-      sudo -n pfctl -X "$(<"$stage/pf-token")" >/dev/null 2>&1 || echo 'FAIL the pf reference could not be released'
+      sudo -n pfctl -X "$(<"$stage/pf-token")" >/dev/null 2>&1 || {
+        echo 'FAIL the pf reference could not be released'
+        failed=1
+      }
       rm -f "$stage/pf-token"
     fi
+    # Cancels the timer of this block. After a failed lift it stays valid and tries again.
+    ((failed)) || rm -f "$stage/watchdog"
     block lab-rules-after-lift
     sudo -n pfctl -a "$2" -sr 2>/dev/null || true
     ;;

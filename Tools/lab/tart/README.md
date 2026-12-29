@@ -120,11 +120,12 @@ a blank figure.
   5. At the end of the block the drop counters are read: a blocked direction
      that dropped nothing fails (an idle inbound count of 0 is reported, not
      failed: the peer sends nothing unprompted).
-  6. The block is lifted (a guest-side timer lifts it even if the host is lost),
-     the run waits for recovery, and the report prints the baseline, the
-     first-flip time after the block, the recovery time after the lift, failed
-     samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
-     phases (20, 60 and 60 s by default).
+  6. The block is lifted (a guest-side timer lifts it even if the host is lost;
+     a lift that worked cancels that timer, and a new block replaces it, so it
+     never touches a later run), the run waits for recovery, and the report
+     prints the baseline, the first-flip time after the block, the recovery time
+     after the lift, failed samples and sample gaps. `--baseline`, `--block-for`
+     and `--recover` set the phases (20, 60 and 60 s by default).
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
   The product's own anchor passes the endpoint with `keep state`, and an
   established state bypasses a block rule added later, so right after the rules

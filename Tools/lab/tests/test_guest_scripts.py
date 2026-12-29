@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 GUEST = Path(__file__).resolve().parents[1] / "tart/guest"
@@ -140,6 +141,119 @@ class PeerlossGuestTests(GuestHarness):
         result = self.run_script("peerloss.sh", "endpoint", "default")
         self.assertEqual((result.returncode, result.stdout), (0, "192.0.2.10 51820 en0\n"), result.stderr)
         self.assertNotIn("SYNTHETIC", result.stdout + result.stderr)
+
+
+class PeerlossWatchdogTests(GuestHarness):
+    """The timer that lifts a block by itself, run for real against a fake pf and a clock that only the test moves."""
+    ANCHOR = "com.apple/000.wgex-lab"
+    TOOLS = {
+        # pf as far as these tests need it: one anchor (file `rules`) and one reference, whose token is new each time.
+        "sudo": r"""#!/bin/bash
+printf 'sudo %s\n' "$*" >>"$LOG"
+[[ ! -e "$STATE/refuse" || "$*" != *"$(cat "$STATE/refuse")"* ]] || exit 1
+case "$*" in
+  *'-s info'*) [[ -e "$STATE/reference" ]] && echo 'Status: Enabled for 0 days' || echo 'Status: Disabled' ;;
+  *'pfctl -E'*)
+    echo x >>"$STATE/references"
+    echo "$((4000 + $(wc -l <"$STATE/references")))" >"$STATE/reference"
+    echo "Token : $(cat "$STATE/reference")"
+    ;;
+  *'pfctl -X '*) [[ "${!#}" == "$(cat "$STATE/reference" 2>/dev/null)" ]] && rm "$STATE/reference" ;;
+  *'-f -'*) cat >"$STATE/rules" ;;
+  *'-F all'*) rm -f "$STATE/rules" ;;
+esac
+""",
+        "nohup": "#!/bin/bash\n\"$@\"\necho ended >>\"$STATE/ended\"\n",
+        "sleep": r"""#!/bin/bash
+due=$(($(cat "$STATE/clock") + $1))
+echo "$due" >>"$STATE/due"
+while (($(cat "$STATE/clock") < due)) && [[ -d "$STATE" ]]; do /bin/sleep 0.02; done
+""",
+    }
+
+    def setUp(self):
+        super().setUp()
+        for name, text in self.TOOLS.items():
+            (self.bin / name).write_text(text)
+        self.advance(0)
+        self.addCleanup(self.advance, 10**6)
+
+    def lines(self, name):
+        path = self.state / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    def wait_for(self, name, count):
+        limit = time.monotonic() + 30
+        while len(self.lines(name)) < count:
+            self.assertLess(time.monotonic(), limit, f"{name}: {self.lines(name)}, expected {count}")
+            time.sleep(0.01)
+
+    def advance(self, now):
+        """Moves the clock, and returns when every timer that is due by then has finished."""
+        (self.state / "clock.new").write_text(f"{now}\n")
+        (self.state / "clock.new").replace(self.state / "clock")
+        self.wait_for("ended", sum(int(due) <= now for due in self.lines("due")))
+
+    def inject(self, seconds):
+        timers = len(self.lines("due"))
+        result = self.run_script("peerloss.sh", "inject", str(seconds), self.ANCHOR, "192.0.2.10", *PeerlossGuestTests.RULES)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.wait_for("due", timers + 1)
+        self.assertTrue(self.in_force())
+
+    def lift(self):
+        result = self.run_script("peerloss.sh", "lift", self.ANCHOR)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def in_force(self):
+        """Whether the block is loaded and pf is on; one without the other is a broken measurement or a leftover."""
+        rules, reference = (self.state / "rules").exists(), (self.state / "reference").exists()
+        self.assertEqual(rules, reference)
+        return rules
+
+    def test_the_timer_of_a_finished_run_leaves_the_next_run_alone(self):
+        # A block of 10 s has a timer of 40 s. With 2 s of recovery the next block is loaded long before it is due.
+        self.inject(40)
+        self.advance(10)
+        self.assertNotIn("FAIL", self.lift())
+        self.advance(12)
+        self.inject(40)
+        before = self.calls()
+        self.advance(40)
+        self.assertEqual(self.lines("ended"), ["ended"])
+        self.assertTrue(self.in_force(), "the first run's timer lifted the second run's block")
+        self.assertEqual(self.calls(), before, "the first run's timer still reached pf")
+        self.advance(52)
+        self.assertFalse(self.in_force(), "the second run's own timer still lifts its block")
+
+    def test_the_timer_cleans_up_an_interrupted_run_and_a_late_lift_is_harmless(self):
+        self.inject(40)
+        self.advance(39)
+        self.assertTrue(self.in_force())
+        self.advance(40)
+        self.assertFalse(self.in_force())
+        for _ in range(2):
+            self.assertNotIn("FAIL", self.lift())
+        self.assertFalse(self.in_force())
+
+    def test_a_new_run_takes_over_what_an_interrupted_one_left(self):
+        self.inject(40)
+        self.advance(20)
+        self.inject(40)
+        self.advance(40)
+        self.assertTrue(self.in_force(), "the interrupted run's timer lifted the new block")
+        self.advance(60)
+        self.assertFalse(self.in_force(), "the new timer also releases the reference that the first run took")
+
+    def test_a_failed_lift_leaves_the_timer_to_try_again(self):
+        self.inject(40)
+        (self.state / "refuse").write_text(" -F all")
+        self.assertIn("FAIL the lab anchor could not be flushed", self.lift())
+        (self.state / "refuse").unlink()
+        self.assertTrue((self.state / "rules").exists())
+        self.advance(40)
+        self.assertFalse(self.in_force())
 
 
 class RestartUpGuestTests(GuestHarness):
