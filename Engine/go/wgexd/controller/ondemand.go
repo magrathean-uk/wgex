@@ -249,7 +249,8 @@ func (o *OnDemand) Decide(c OnDemandContext) OnDemandDecision {
 	if o.armed == nil {
 		return OnDemandDecision{Reason: "disarmed"}
 	}
-	if o.pending != 0 || o.ask || o.settling || c.OperationPending {
+	// Nothing is known about the network until the first Link.
+	if o.network == "" || o.pending != 0 || o.ask || o.settling || c.OperationPending {
 		return OnDemandDecision{Reason: "pending"}
 	}
 	if c.Recovery {

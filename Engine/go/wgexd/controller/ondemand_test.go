@@ -165,3 +165,38 @@ func TestOnDemandAsyncCallbacks(t *testing.T) {
 		t.Fatal("old timer ended new settle")
 	}
 }
+
+func TestOnDemandHoldsUntilTheFirstLink(t *testing.T) {
+	wifi, c := onDemandFixture(t)
+	c.Intended = "p"
+	always := &OnDemand{}
+	if err := always.Selection(1, &OnDemandSelection{ProfileID: "p", Owner: "u", Rules: []policy.Rule{{Interface: policy.Any, Action: policy.Connect}}}, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	idle := c
+	idle.Intended = ""
+	for _, tc := range []struct {
+		o *OnDemand
+		c OnDemandContext
+	}{{wifi, c}, {always, idle}} {
+		if d := tc.o.Decide(tc.c); d.Ticket != nil || d.Reason != "pending" {
+			t.Fatal("decided without evidence", d)
+		}
+		_ = tc.o.Link(policy.NoNetwork, "", time.Second)
+		if d := tc.o.Decide(tc.c); d.Ticket != nil {
+			t.Fatal("decided without a network", d)
+		}
+		_ = tc.o.Link(policy.Ethernet, "eth0", 2*time.Second)
+		if d := tc.o.Decide(tc.c); d.Ticket == nil || !tc.o.Current(d.Ticket, tc.c) {
+			t.Fatal("no decision on Ethernet", d)
+		}
+	}
+	_ = wifi.Link(policy.WiFiNetwork, "wlan0", 3*time.Second)
+	_, _ = wifi.Reporters(wifi.epoch, 3*time.Second, 1, true)
+	name := "test"
+	_, _ = wifi.Report("wlan0", 3*time.Second, &name, true, true)
+	c.Intended = ""
+	if d := wifi.Decide(c); d.Decision != policy.DecisionConnect || d.Ticket == nil {
+		t.Fatal("matching Wi-Fi", d)
+	}
+}
