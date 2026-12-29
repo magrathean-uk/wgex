@@ -46,6 +46,9 @@ WINDOW_END_BOUND = 15.0
 WINDOW_SLACK = 30.0
 MAX_STARTS_PER_BURST = 1
 COALESCED_EVALUATIONS_MAX = 2
+# What one whole run holds, as the guest schedules it: the link pairs of each burst and the wait before each start request.
+BURST_PAIRS = {"coalesced": 8, "spaced": 4}
+ATTEMPT_GAPS_MS = {"1": 0, "2": 100, "3": 300}
 STARTING_PHASES = ("preparing", "configuring")
 BUSY_PHASES = ("preparing", "configuring", "active", "reasserting", "captiveWindow")
 
@@ -339,6 +342,23 @@ CHECKS = {"OD-SLOW-STOP-START": slow_stop_checks, "OD-DUP-EVENTS": dup_checks, "
           "OD-SIGNIN-LINKLOSS": signin_loss_checks, "OD-MANUAL-STOP-CYCLE": manual_stop_checks}
 
 
+# Rows whose judge takes the cases it finds in the record: the mark that starts a case, the meta key of its parameter, the plan.
+SCHEDULES = {"OD-SLOW-STOP-START": ("stop-issued-{}", "gap-{}", ATTEMPT_GAPS_MS),
+             "OD-DUP-EVENTS": ("burst-start-{}", "{}-count", BURST_PAIRS)}
+
+
+def whole_run_checks(row, record):
+    """That the record holds every scheduled case and the final mark, so that a run that ended early is never credited for the
+    cases it did reach. Nothing for the other rows: their judges name every mark they need."""
+    if row not in SCHEDULES:
+        return []
+    start, key, planned = SCHEDULES[row]
+    wrong = ["no mark " + name for name in missing(record, *[start.format(case) for case in planned], "end")]
+    wrong += [f"{key.format(case)} is {record['meta'].get(key.format(case), 'not recorded')}, not {value}"
+              for case, value in planned.items() if record["meta"].get(key.format(case)) != str(value)]
+    return [check("wholeRun", not wrong, "the record is not one whole run: " + "; ".join(wrong))]
+
+
 def evaluate(row, text):
     """The checks of one row over the text of one record."""
     return evaluate_record(row, parse(text))
@@ -350,7 +370,10 @@ def evaluate_record(row, record):
         raise ValueError("unknown row " + row)
     if not record["samples"]:
         return [not_made("recordComplete", "the guest record holds no status sample")]
-    return CHECKS[row](record)
+    cases = CHECKS[row](record)
+    if [item["name"] for item in cases] == ["recordComplete"]:
+        return cases  # the record cannot be judged at all
+    return cases + whole_run_checks(row, record)
 
 
 def render(checks):
