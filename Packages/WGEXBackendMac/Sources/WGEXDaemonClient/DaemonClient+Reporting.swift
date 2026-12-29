@@ -65,10 +65,12 @@ extension DaemonClient {
         statuses.publish(unknown)
     }
 
-    /// Requests a daemon measurement; a replayed response retains its original measurement times.
+    /// Requests one daemon measurement, also when it has to connect first; a replayed response retains its original
+    /// measurement times.
     public func refreshStatus() async throws {
+        try await readyWithoutStatusRead()
         let sentEpoch = epoch
-        guard case let .status(status) = try await request(.status) else { throw DaemonError.malformedMessage }
+        guard case let .status(status) = try await exchange(.status) else { throw DaemonError.malformedMessage }
         acceptStatus(status, requestEpoch: sentEpoch)
     }
 
@@ -77,6 +79,13 @@ extension DaemonClient {
         pendingIntent = UUID()
         try await ready()
         _ = try await exchange(.stopCurrent(reason: .userRequested), switchingTo: switchingTo)
+    }
+
+    /// The command line's stop. It ends whatever start is outstanding, and nothing but the connection comes before it.
+    package func requestStop(_ request: Request) async throws -> Reply {
+        pendingIntent = UUID()
+        try await readyWithoutStatusRead()
+        return try await exchange(request)
     }
 
     /// Current connection metadata, without changing connectivity.

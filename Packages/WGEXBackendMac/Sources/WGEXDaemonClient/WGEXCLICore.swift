@@ -140,7 +140,7 @@ public struct WGEXCLICore: Sendable {
             return usage(json: json)
         }
         do {
-            guard case .ok = try await client.request(request) else { throw DaemonError.malformedMessage }
+            guard case .ok = try await client.requestStop(request) else { throw DaemonError.malformedMessage }
         } catch let error as DaemonError {
             switch error {
             case .tunnel(.backendUnavailable):
