@@ -35,6 +35,8 @@ NEEDS = {
     "LOGIN-SILENT": ("the owner at the guest console for the login that must start the app silently", "owner"),
     "BOOT-SECRETS": ("the owner at the guest console for the login after the boot-before-login check", "owner"),
     "M5.3-07": ("a second bundle (the update build, made by the row) and the Finish update approval: `just lab admin-grant` first", "fixture"),
+    "UNINSTALL": ("the console driver (`WGEX_LAB_VNC_FILE` set to an absolute path), which types the four administrator approvals; an approval typed by "
+                  "hand does not pass: see UNINSTALL in Tools/lab/tart/README.md", "fixture"),
     "RT-17": ("Rosetta in the guest (the row installs it; needs the guest's route to Apple during the install)", "fixture"),
     "IPERF3": ("`just lab iperf3 fetch` once on the host", "fixture"),
     "DNS-TUNNEL": ("the dns profile (`just lab profile dns`)", "fixture"),
@@ -51,7 +53,7 @@ NEEDS = {
 }
 SIMPLE = ("M5.1-01", "M5.1-04", "M5.1-05", "M5.1-06", "M5.1-07", "M5.1-08", "M5.1-09", "M5.2-04", "M5.3-01", "M5.3-02", "M5.3-03", "M5.3-10", "M5.4-01",
           "M5.4-02", "M5.4-03", "M5.4-04", "M5.4-07", "RT-16", "RT-21", "RT-22", "CRASH-TERM", "CRASH-TOKEN", "CRASH-PF-DISABLE",
-          "REBOOT-INTENT", "REBOOT-LOCKDOWN", "POWER-WAKE", "CRASH-KILL-APP", "CRASH-KILL-NO-APP", "EN0-LOSS", "ONDEMAND-ETH", "UNINSTALL")
+          "REBOOT-INTENT", "REBOOT-LOCKDOWN", "POWER-WAKE", "CRASH-KILL-APP", "CRASH-KILL-NO-APP", "EN0-LOSS", "ONDEMAND-ETH")
 for _row in SIMPLE:
     NEEDS[_row] = ("nothing beyond the common setup", "ready")
 # Rows with their own entry in rows.json that do not run through `just lab verdict ROW`.
