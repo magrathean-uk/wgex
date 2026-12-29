@@ -91,10 +91,10 @@ class Run:
             argv += ["--review", item]
         self.argv = argv
 
-    def go(self, as_json=True):
+    def go(self, as_json=True, extra=()):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = D.main(self.argv + (["--json"] if as_json else []))
+            status = D.main(self.argv + list(extra) + (["--json"] if as_json else []))
         return status, (json.loads(out.getvalue()) if as_json and out.getvalue() else None), out.getvalue() + err.getvalue()
 
 
@@ -131,6 +131,18 @@ class Verdicts(unittest.TestCase):
         status, verdicts, data = self.verdicts(ledgers={"26": ledger("26")})
         self.assertEqual((status, verdicts["mac"]), (0, "withheld"))
         self.assertIn("no gate ledger for macOS 27", data["verdicts"]["mac"]["withheld"])
+
+    def test_one_os_per_selection_is_enough_and_still_needs_its_evidence(self):
+        complete = Run(self, ledgers={"27": ledger("27")}, scopes={"27": scope("27")})
+        status, data, _ = complete.go(extra=("--mac-os", "27", "--scope-os", "27"))
+        self.assertEqual((status, data["verdicts"]["mac"]["verdict"]), (0, "pass"))
+        nothing = Run(self, ledgers={}, scopes={})
+        for extra, missing in ((("--mac-os", "27", "--scope-os", "27"), ["no gate ledger for macOS 27", "no scope status for macOS 27"]),
+                               ((), ["no gate ledger for macOS 26", "no gate ledger for macOS 27", "no scope status for macOS 26"])):
+            with self.subTest(extra=extra):
+                status, data, _ = nothing.go(extra=extra)
+                self.assertEqual((status, data["verdicts"]["mac"]["verdict"]), (0, "withheld"))
+                self.assertEqual(data["verdicts"]["mac"]["withheld"], missing)
 
     def test_ledger_steps_omissions_and_changed_binaries_withhold(self):
         for bad in (ledger("26", exit_code=1), ledger("26", omissions=["fuzz"]), ledger("26", final={"WGEX.app/Contents/MacOS/WGEX": "ffffffffffff"})):
@@ -246,6 +258,17 @@ class Faults(unittest.TestCase):
         self.assertEqual(self.fault(linux=("passed", None, None))[0]["experimental"]["verdict"], "invalid")
         self.assertEqual(self.fault(linux=("passed", OTHER, None))[0]["experimental"]["verdict"], "invalid")
         self.assertEqual(self.fault(linux=("fine", SHA, None))[0]["experimental"]["verdict"], "invalid")
+
+    def test_a_selection_without_an_os_is_refused_and_prints_no_verdict(self):
+        run = Run(self, ledgers={}, scopes={})
+        for mac_os in ("", ",", ",,", "26,27"):
+            for scope_os in ("", ",", ",,", "26"):
+                if (mac_os, scope_os) == ("26,27", "26"):
+                    continue
+                with self.subTest(mac_os=mac_os, scope_os=scope_os):
+                    status, data, text = run.go(extra=("--mac-os", mac_os, "--scope-os", scope_os))
+                    self.assertEqual((status, data), (1, None))
+                    self.assertIn("--mac-os and --scope-os each need", text)
 
     def test_a_commit_that_is_not_a_full_sha_is_refused(self):
         with contextlib.redirect_stderr(io.StringIO()):

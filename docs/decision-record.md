@@ -40,6 +40,8 @@ A failed step cannot be waived.
   step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
   class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
+- `--mac-os` and `--scope-os` name the guest OS versions whose ledger and scope file are required; the defaults are
+  `26,27` and `26`. Each needs at least one version: an empty selection is refused, prints no verdict and exits 1.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.
 
