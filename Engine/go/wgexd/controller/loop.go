@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"sync/atomic"
 
 	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 )
@@ -22,6 +23,8 @@ type Loop struct {
 	done     chan struct{}
 	stop     chan struct{}
 	once     sync.Once
+	// current mirrors the lane's generation for readers that cannot call Do.
+	current atomic.Uint64
 }
 type request struct {
 	ctx   context.Context
@@ -53,6 +56,7 @@ type Lane struct {
 // admission are the responsibility of its caller.
 func NewLoop(generation contract.Generation) *Loop {
 	l := &Loop{requests: make(chan request), done: make(chan struct{}), stop: make(chan struct{})}
+	l.current.Store(uint64(generation))
 	go l.run(generation)
 	return l
 }
@@ -78,6 +82,8 @@ func (l *Loop) run(generation contract.Generation) {
 		}
 	}
 }
+
+func (l *Loop) generation() contract.Generation { return contract.Generation(l.current.Load()) }
 
 // Do runs fn in lane order. Once admitted, fn completes even if ctx is
 // cancelled concurrently; cancellation before execution prevents the mutation.
@@ -119,6 +125,7 @@ func (s *Lane) Advance() (contract.Generation, error) {
 		p.cancel()
 	}
 	s.generation++
+	s.loop.current.Store(uint64(s.generation))
 	return s.generation, nil
 }
 

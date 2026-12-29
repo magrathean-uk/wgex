@@ -101,7 +101,11 @@ func NewLifecycle(loop *Loop, p LifecyclePorts) (*Lifecycle, error) {
 }
 
 // Protected reports only a verified, current transaction, never a requested state.
-func (c *Lifecycle) Protected() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.protected }
+func (c *Lifecycle) Protected() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.protected && c.active != nil && c.active.Fence.Generation == c.loop.generation()
+}
 
 type lifecycleResult struct {
 	record        LifecycleRecord
