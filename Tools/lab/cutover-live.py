@@ -80,14 +80,21 @@ def rolled_back_unprotected(summary, reason, recovered=()):
             and isinstance(failures, list) and set(failures) <= set(recovered) and summary["recoveryFailureReason"] is None)
 
 
-def refused_without_app(code, output):
-    """The one refusal `wgex cutover start --json` gives when no app can hand over the keys: exit 3 and its JSON error. A
-    scenario step that failed on its way to the start, or a start that failed for another reason, prints something else."""
+def reply_error(output):
+    """The error name in a failed command's JSON reply, or None. Only the name is taken: a Lab status reply also carries the
+    pf token, so the reply itself is never recorded."""
     try:
         reply = json.loads(output)
     except ValueError:
-        return False
-    return code == NO_APP_EXIT and isinstance(reply, dict) and reply.get("error") == NO_APP_ERROR
+        return None
+    name = reply.get("error") if isinstance(reply, dict) else None
+    return name if isinstance(name, str) and re.fullmatch(r"[A-Za-z]{1,64}", name) else None
+
+
+def refused_without_app(code, output):
+    """The one refusal `wgex cutover start --json` gives when no app can hand over the keys: exit 3 and its JSON error. A
+    scenario step that failed on its way to the start, or a start that failed for another reason, prints something else."""
+    return code == NO_APP_EXIT and reply_error(output) == NO_APP_ERROR
 
 
 def idle_without_trial(summary):
@@ -223,8 +230,12 @@ class Rehearsal:
         env = dict(os.environ, WGEX_LAB_VM=self.guest)
         output = self.session.command(argv, timeout=STEP_SECONDS[kind], check=False, env=env)
         code = self.session.ledger[-1].get("exitCode")
+        # With --json the start names its error on standard output, which the ledger does not keep.
+        error = reply_error(output) if code != 0 else None
+        if error:
+            self.session.ledger[-1]["replyError"] = error
         if check and code != 0:
-            raise StepFailure(f"scenario step {step} exited {code}")
+            raise StepFailure(f"scenario step {step} exited {code}" + (f" ({error})" if error else ""))
         return code, output
 
     def sup(self, action, *args, check=True):
@@ -415,7 +426,8 @@ class Rehearsal:
             raise StepFailure("the app did not quit")
         code, output = self.scenario("start", check=False)
         if not refused_without_app(code, output):
-            raise StepFailure(f"with the app absent the start did not answer {NO_APP_ERROR} (exit {code})")
+            raise StepFailure(f"with the app absent the start did not answer {NO_APP_ERROR} (exit {code}, "
+                              f"error {reply_error(output) or 'not named'})")
         absent = self.status(check=True)
         bundle = self.sup("bundle-state", self.profile)
         if not idle_without_trial(absent) or bundle != "bundle=absent":

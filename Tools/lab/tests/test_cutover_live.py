@@ -267,9 +267,36 @@ class AppAndRebootTests(unittest.TestCase):
             with self.subTest(name):
                 rehearsal, check = self.app_check(start=start)
                 self.assertFalse(check["met"], check)
-                self.assertIn(f"did not answer secretsUnavailable (exit {start[0]})", rehearsal.gaps[0])
+                self.assertIn(f"did not answer secretsUnavailable (exit {start[0]}, error ", rehearsal.gaps[0])
                 # Recovery ends whatever trial the start may have left.
                 self.assertEqual(rehearsal.calls[-2:], [("sup", "secrets-unlock"), ("scenario", "abort-attempt", 0)])
+
+        self.assertIn("(exit 13, error busy)", self.app_check(start=bad["another refusal"])[0].gaps[0])
+        self.assertIn("(exit 255, error not named)", self.app_check(start=bad["transport"])[0].gaps[0])
+
+    def test_a_failed_step_keeps_the_name_of_its_error_and_nothing_else_of_the_reply(self):
+        """The real scenario(): the ledger has no standard output, so the name is what says why a start failed."""
+        class Session(FakeSession):
+            def command(self, argv, timeout, check, env):
+                self.ledger.append(dict(argv=argv, exitCode=self.answer[0]))
+                return self.answer[1]
+        rehearsal = LIVE.Rehearsal(Session(), "macos26-wgex")
+        rehearsal.profile = PROFILE
+        rehearsal.session.answer = (13, b'{"error":"busy","ownerPFToken":"9001"}\n')
+        with self.assertRaisesRegex(LIVE.StepFailure, r"^scenario step start exited 13 \(busy\)$"):
+            rehearsal.scenario("start")
+        self.assertEqual(rehearsal.scenario("start", check=False)[0], 13)
+        for entry in rehearsal.session.ledger:
+            self.assertEqual(entry["replyError"], "busy")
+            self.assertNotIn("9001", json.dumps(entry))
+        for answer in ((1, b""), (1, b'{"ownerPFToken":"9001"}'), (1, b'{"error":"9001 token"}'), (1, b'{"error":["busy"]}'), (1, b"\xff")):
+            rehearsal.session.answer = answer
+            with self.subTest(answer), self.assertRaisesRegex(LIVE.StepFailure, r"^scenario step start exited 1$"):
+                rehearsal.scenario("start")
+            self.assertNotIn("replyError", rehearsal.session.ledger[-1])
+        rehearsal.session.answer = (0, b'{"phase":"active"}')
+        self.assertEqual(rehearsal.scenario("start"), rehearsal.session.answer)
+        self.assertNotIn("replyError", rehearsal.session.ledger[-1])
 
     def test_the_refused_start_needs_a_status_that_was_read_and_is_idle(self):
         bad = {"empty reply": LIVE.status_summary({}), "failed read": RuntimeError("command failed; inspect step ledger"),
