@@ -327,8 +327,12 @@ CHECKS = {"OD-SLOW-STOP-START": slow_stop_checks, "OD-DUP-EVENTS": dup_checks, "
 
 
 def evaluate(row, text):
-    """The checks of one row over one record. A record with no samples at all fails every check it can: no guess."""
-    record = parse(text)
+    """The checks of one row over the text of one record."""
+    return evaluate_record(row, parse(text))
+
+
+def evaluate_record(row, record):
+    """The checks of one row over one parsed record. A record with no samples at all fails every check it can: no guess."""
     if row not in CHECKS:
         raise ValueError("unknown row " + row)
     if not record["samples"]:
@@ -375,10 +379,11 @@ def main(argv):
         except OSError as error:
             print(f"recordReadable: FAIL cannot be made: {error.strerror}")
             return 1
-        if parse(text)["meta"].get("run-id") != argv[3]:
+        record = parse(text)
+        if record["meta"].get("run-id") != argv[3]:
             print("recordOfThisRun: FAIL cannot be made: the guest record does not carry the identifier of this run")
             return 1
-        checks = evaluate(argv[1], text)
+        checks = evaluate_record(argv[1], record)
         print("\n".join(render(checks)))
         return 0 if checks and all(item["met"] for item in checks) else 1
     sys.stderr.write("usage: scenarios.py check ROW RECORD RUN-ID | list | plan ROW\n")

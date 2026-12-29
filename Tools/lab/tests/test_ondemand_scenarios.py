@@ -9,6 +9,7 @@ from pathlib import Path
 import contextlib
 import tempfile
 import unittest
+from unittest import mock
 
 LAB = Path(__file__).resolve().parents[1]
 
@@ -269,6 +270,36 @@ class Command(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("recordOfThisRun: FAIL", text)
                 self.assertNotIn(": ok", text)
+
+    def test_a_readable_record_is_parsed_once_and_judged_like_its_text(self):
+        records = {"OD-SLOW-STOP-START": (slow_stop_record(), slow_stop_record(up_rc=4)),
+                   "OD-DUP-EVENTS": (dup_record(), dup_record(refs=2)),
+                   "OD-OFFLINE-BOOT": (offline_record(), offline_record(armed=False)),
+                   "OD-SIGNIN-LINKLOSS": (signin_record(), signin_record(closed_at=60)),
+                   "OD-MANUAL-STOP-CYCLE": (manual_stop_record(), manual_stop_record(armed=True))}
+        self.assertEqual(set(records), set(S.CHECKS))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "record")
+            for row, versions in records.items():
+                for expected, lines in enumerate(versions):
+                    with self.subTest(row=row, exit=expected):
+                        text = "\n".join([f"meta run-id={RUN}"] + lines) + "\n"
+                        path.write_text(text)
+                        with mock.patch.object(S, "parse", wraps=S.parse) as parse:
+                            code, printed = self.run_main("check", row, str(path), RUN)
+                        self.assertEqual(parse.call_count, 1)
+                        self.assertEqual(code, expected)
+                        self.assertEqual(printed.splitlines(), S.render(S.evaluate(row, text)))
+
+    def test_a_record_of_another_run_is_rejected_before_any_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "record")
+            path.write_text("\n".join(["meta run-id=fedcba9876543210"] + manual_stop_record()) + "\n")
+            judge = mock.Mock(return_value=[])
+            with mock.patch.object(S, "parse", wraps=S.parse) as parse, mock.patch.dict(S.CHECKS, {"OD-MANUAL-STOP-CYCLE": judge}):
+                code, _ = self.run_main("check", "OD-MANUAL-STOP-CYCLE", str(path), RUN)
+            self.assertEqual((code, parse.call_count), (1, 1))
+            judge.assert_not_called()
 
     def test_an_unreadable_record_fails_instead_of_passing_by_default(self):
         code, text = self.run_main("check", "OD-DUP-EVENTS", "/nonexistent/record", RUN)
