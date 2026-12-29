@@ -1011,7 +1011,7 @@ class Rows:
     def switch_to(self, uuid):
         """Start another profile while one runs (CLI up hands over the keys); the daemon must then name it as the active one."""
         self.session.ssh(shlex.join([self.live.CLI, "up", uuid, "--json"]), check=False)
-        return self.wait(TUNNEL_SECONDS, lambda: str(self.session.status(budget=20).get("activeProfileID", "")).upper() == uuid.upper(), interval=2)
+        return self.wait(TUNNEL_SECONDS, lambda: str(self.status_document().get("activeProfileID", "")).upper() == uuid.upper(), interval=2)
 
     def observe_stage(self, stage, name, index, entries, tunnel_up, address=TUNNEL_ADDRESS):
         """One comparison point: what the page, `wgex status`, the loaded filter and the routes say, then traffic on en0 and the
@@ -1019,14 +1019,11 @@ class Rows:
         self.open_app()
         self.select_named(name, index)
         page = self.read("wgex.main.detail.exclusions")
-        try:
-            status = self.session.status(budget=20)
-        except (RuntimeError, ValueError):
-            status = None
+        status = self.status_document()  # the whole document: Session.status keeps only the phase and the protection
         anchor = self.anchor(stage)
         routes = {destination: self.route(destination) for destination in LIFECYCLE_DESTINATIONS}
-        self.evidence[stage] = dict(entries=list(entries), page=page, routes=routes, protection=(status or {}).get("protection"),
-                                    statusExclusions=(status or {}).get("exclusions"))
+        self.evidence[stage] = dict(entries=list(entries), page=page, routes=routes, protection=status.get("protection"),
+                                    statusExclusions=status.get("exclusions"))
         self.checks.extend(lifecycle_checks(stage, entries, self.ever, dict(page=page, status=status, anchor=anchor, routes=routes)))
         ranges = [str(net) for net in address_entries(entries)]
         self.traffic(stage, lifecycle_probes(entries, tunnel_up), context(self.guest, ranges, tunnel_address=address), protected=tunnel_up)
