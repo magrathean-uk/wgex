@@ -133,6 +133,8 @@ public actor ProviderController {
             try check(token)
             try await configureEngine(loaded, keys: keys, endpoints: endpoints, token: token)
             try await startMonitoring()
+            // The monitors were awaited: a stop, a newer start or a cancellation may have arrived meanwhile.
+            try check(token)
             activeRevision = token
             connected = true
             status.phase = .active(generation); status.protection = .unknown
