@@ -399,6 +399,23 @@ class En0LossTests(unittest.TestCase):
         self.assertFalse(check(result, "zeroLanReceiptsDuringLoss:full4")["met"])
 
 
+class LockdownDumpRunner(Run8Runner):
+    """Run8Runner whose main window dumps after the final down under Lockdown each take the next (line, offered) of `reads`:
+    the dump's last line (None: an older helper without one) and whether the offer is shown. The last one repeats."""
+
+    def __init__(self, *reads):
+        super().__init__()
+        self.reads, self.served = reads, 0
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        if argv[:4] != ["just", "lab", "gui", "dump"] or not self.lockdown or self.connected:
+            return super().run(argv, data, timeout, env)
+        line, self.offers_under_lockdown = self.reads[min(self.served, len(self.reads) - 1)]
+        self.served += 1
+        text = super().run(argv, data, timeout, env).stdout.decode()
+        return self.reply(argv, (text + (line + "\n" if line else "")).encode())
+
+
 class CaptiveTests(unittest.TestCase):
     def test_expiry_end_and_app_kill_close_the_window_and_none_is_offered_under_lockdown(self):
         runner, result = run_row("M5.3-10")
@@ -435,6 +452,37 @@ class CaptiveTests(unittest.TestCase):
         runner.offers_under_lockdown = True
         _, result = run_row("M5.3-10", runner, accepted=False)
         self.assertFalse(check(result, "noWindowUnderLockdown")["met"])
+
+    def lockdown_window(self, *reads, accepted=False):
+        """(check, number of dumps served) of M5.3-10 when the no-window step reads these dumps."""
+        runner = LockdownDumpRunner(*reads)
+        _, result = run_row("M5.3-10", runner, accepted=accepted)
+        return check(result, "noWindowUnderLockdown"), runner.served
+
+    def test_an_unread_part_of_the_window_is_no_absent_offer(self):
+        """The toggle is in every one of these dumps and the offer in none, but part of the window was never read."""
+        for line in ["ax-walk: elements=31 truncated=1 errors=0", "ax-walk: elements=31 truncated=0 errors=2", "ax-dump=failed exit=1"]:
+            with self.subTest(line=line):
+                item, _ = self.lockdown_window((line, False))
+                self.assertEqual((item["met"], item["offered"]), (False, None))
+
+    def test_a_complete_read_without_the_offer_passes(self):
+        complete = "ax-walk: elements=31 truncated=0 errors=0"
+        for name, reads in [("complete", [(complete, False)]), ("older helper", [(None, False)]),
+                            ("complete retry", [("ax-walk: elements=9 truncated=1 errors=0", False), (complete, False)])]:
+            with self.subTest(name):
+                item, served = self.lockdown_window(*reads, accepted=True)
+                self.assertEqual((item["met"], item["offered"]), (True, False))
+                self.assertEqual(served, len(reads))
+
+    def test_a_visible_offer_counts_in_any_read(self):
+        complete, partial = "ax-walk: elements=31 truncated=0 errors=0", "ax-walk: elements=31 truncated=1 errors=0"
+        for name, reads in [("complete", [(complete, True)]), ("partial", [(partial, True)]),
+                            ("partial, then gone", [(partial, True), (complete, False)]),
+                            ("seen by a retry", [(partial, False), (partial, True), (complete, False)])]:
+            with self.subTest(name):
+                item, _ = self.lockdown_window(*reads)
+                self.assertEqual((item["met"], item["offered"]), (False, True))
 
     def test_a_window_that_never_closes_fails_closed_and_restores_the_relay(self):
         runner = Run8Runner()

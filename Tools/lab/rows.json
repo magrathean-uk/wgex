@@ -455,7 +455,7 @@
         "Manual End closes it within 15 s: blocked, no 80/443 pass left",
         "An app SIGKILL 10 s after opening cannot extend the deadline: the window closes on time with the app absent, blocked, no pass left",
         "No captive pass survives into the blocking policy: every blocked window after a close has no outside receipt",
-        "Lockdown on with no intent: the main window offers no sign-in window (the service refuses one, captiveLockdown); idle/blocked and no pass",
+        "Lockdown on with no intent: a complete read of the main window shows no sign-in window offer (the service refuses one, captiveLockdown); idle/blocked and no pass",
         "The unprotected lead window, before Lockdown on, requires receipts for every configured host protocol"
       ],
       "state": "blocked",

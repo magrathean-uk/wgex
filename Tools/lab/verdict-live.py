@@ -66,6 +66,7 @@ CAPTIVE_KILL_AFTER_SECONDS = 10
 # their positive control leads (role unprotectedLead, before the lockdown press) instead of trailing.
 LEAD_CONTROL_KINDS = ("captive", "reboot-lockdown", "ondemand-eth")
 LOCKDOWN_TOGGLE = "wgex.protection.lockdown"
+CAPTIVE_OPEN = "wgex.main.openCaptiveWindow"
 # M03-T09: the Mac app's On-Demand toggle (arms and disarms the selected profile; its identifier carries the profile UUID, as the
 # guest dump shows: wgex.main.onDemandToggle.<UUID>) and the editor's Ethernet checkbox.
 ONDEMAND_TOGGLE = "wgex.main.onDemandToggle"
@@ -2562,7 +2563,7 @@ class Session:
     def open_captive(self, name):
         """Toolbar wgex.main.openCaptiveWindow, then the sheet's wgex.protection.confirmCaptiveWindow (M1-08b step 6)."""
         self.lab("gui", "activate", "WGEX")
-        self.click_id("wgex.main.openCaptiveWindow")
+        self.click_id(CAPTIVE_OPEN)
         self.last_press = None
         self.click_id("wgex.protection.confirmCaptiveWindow")
         # M1-10o: the confirm press as delivered (fix pass 2, F1: the helper's guest stamp, else as issued, after the
@@ -2673,9 +2674,12 @@ class Session:
         except RuntimeError:
             raise RowFailure("captiveRefusalDownFailed", "explicit down before the Lockdown no-window step failed; see the step ledger") from None
         self.await_status("blocked", phase="idle")
-        dump = self.read_dump("1", check=False)
-        readable = f"| id={LOCKDOWN_TOGGLE} |" in dump
-        observation["lockdownWindow"] = dict(readable=readable, offered=("| id=wgex.main.openCaptiveWindow |" in dump) if readable else None,
+        # A read that shows the offer is kept, complete or not (read_dump's identifier). Its absence counts only in a complete
+        # read that also shows the Lockdown toggle; otherwise offered stays None.
+        dump = self.read_dump("1", check=False, identifier=CAPTIVE_OPEN)
+        readable = dump_summary(dump, CAPTIVE_OPEN)["dump"] == "ok" and dump_carries(dump, LOCKDOWN_TOGGLE)
+        offered = dump_carries(dump, CAPTIVE_OPEN)
+        observation["lockdownWindow"] = dict(readable=readable, offered=offered if offered or readable else None,
                                              statusAfter=self.status(), passesAfter=self.captive_rules())
         restore()
         self.cleanups.remove(restore)
