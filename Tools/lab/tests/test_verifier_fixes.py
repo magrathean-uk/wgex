@@ -28,9 +28,19 @@ class VerifierRegressions(unittest.TestCase):
     def test_sender_cannot_supply_receiver_coverage(self):
         verdict = module("coverage_verifier", "verdict.py")
         fixture = json.loads((ROOT / "Tools/lab/tests/fixtures/protected.json").read_text())
-        fixture["receiverCoverage"] = fixture.get("receiverRecords", [{}])[0].get("receiverCoverage", [])
+        receiver = fixture.pop("receiverRecords")[0]
         table = json.loads((ROOT / "Tools/lab/leak-expectations.json").read_text())
-        self.assertFalse(verdict.evaluate(fixture, table)["expectationsMet"])
+        self.assertTrue(verdict.evaluate(fixture, table, [receiver])["expectationsMet"])
+        # Only the coverage moves to the sender; the receiver still supplies everything it observed.
+        fixture["receiverCoverage"] = receiver.pop("receiverCoverage")
+        result = verdict.evaluate(fixture, table, [receiver])
+        self.assertFalse(result["expectationsMet"])
+        state = result["states"][0]
+        self.assertFalse(state["coverage"]["complete"])
+        self.assertTrue(state["missing"])
+        self.assertTrue(all(item.startswith("receiver:") for item in state["missing"]), state["missing"])
+        receiver["receiverCoverage"] = fixture.pop("receiverCoverage")
+        self.assertTrue(verdict.evaluate(fixture, table, [receiver])["expectationsMet"])
 
     def test_import_label_is_read_from_mac_strings_and_matched_without_case_drift(self):
         live = module("catalogue_verifier", "verdict-live.py")
