@@ -441,6 +441,74 @@ class InstallProfileTests(unittest.TestCase):
             FakeRows(guest).install_profile("198.51.100.0/24")
 
 
+class WindowRows(M.Rows):
+    """Rows over canned `wgex status --json` documents, one per read; the window itself carries clean traffic."""
+
+    def __init__(self, *documents):
+        super().__init__(FakeSession(FakeGuest()), type("Live", (), dict(CLI="wgex")), 1)
+        self.documents, self.measured = list(documents), []
+
+    def status_document(self):
+        return self.documents.pop(0)
+
+    def protection(self):
+        return "protected"
+
+    def window(self, label, probes, ctx, seconds=0, resolve=()):
+        self.measured.append(label)
+        return {}, dict(leakCount=0, leaks=[]), dict(started=0, ended=seconds)
+
+
+class KillSwitchEvidenceTests(unittest.TestCase):
+    """The daemon calls a connection protected with its kill switch on or off, so protection alone never credits the switch."""
+    ON = dict(protection="protected", killSwitchActive=True)
+    NOT_ON = (dict(protection="protected", killSwitchActive=False), dict(protection="protected", killSwitchActive=None),
+              dict(protection="protected"), dict(protection="protected", killSwitchActive="true"), dict(protection="protected", killSwitchActive=1),
+              dict(protection="unknown", killSwitchActive=True), {}, None)
+
+    def test_a_window_does_not_start_without_the_switch(self):
+        for document in self.NOT_ON:
+            for label in ("main", "edit"):
+                with self.subTest(document=document, label=label):
+                    rows = WindowRows(document, self.ON)
+                    with self.assertRaisesRegex(M.Precondition, "killSwitchActive true") as caught:
+                        rows.traffic(label, [], {})
+                    self.assertEqual(rows.measured, [])
+                    self.assertEqual(rows.checks, [])
+                    self.assertEqual(M.outcome(rows.checks, caught.exception)[0], "notMeasured")
+
+    def test_a_switch_that_is_not_on_after_the_window_fails_the_end_check(self):
+        for document in self.NOT_ON:
+            with self.subTest(document=document):
+                rows = WindowRows(self.ON, document)
+                rows.traffic("main", [], {})
+                self.assertEqual([item["name"] for item in rows.checks if not item["met"]], ["stillProtected"])
+                result, cause = M.outcome(rows.checks)
+                self.assertEqual(result, "failed")
+                self.assertIn("stillProtected", cause)
+
+    def test_the_switch_on_at_both_samples_leaves_the_result_to_the_other_checks(self):
+        rows = WindowRows(self.ON, self.ON)
+        rows.traffic("edit", [], {})
+        self.assertEqual(M.outcome(rows.checks), ("passed", None))
+        self.assertEqual(rows.evidence["edit:killSwitch"], dict(before=("protected", True), after=("protected", True)))
+        rows.window = lambda *args: ({}, dict(leakCount=1, leaks=["packet"]), dict(started=0, ended=0))
+        rows.documents = [self.ON, self.ON]
+        rows.traffic("main", [], {})
+        self.assertEqual([item["name"] for item in rows.checks if not item["met"]], ["noLeak"])
+
+    def test_a_window_with_the_tunnel_down_reads_no_switch(self):
+        rows = WindowRows()
+        rows.traffic("main", [], {}, protected=False)
+        self.assertEqual([item["name"] for item in rows.checks], ["noLeak"])
+
+    def test_activation_claims_only_the_protection_it_read(self):
+        rows = WindowRows()
+        rows.session.ssh = lambda *args, **kwargs: b""
+        rows.activate(FakeGuest.UUID)
+        self.assertEqual(rows.checks, [M.check("activated", True, "the daemon reported protection protected")])
+
+
 ANCHOR = "pass out quick on en0 inet from any to 192.0.2.0/24 no state\npass in quick on en0 inet from 192.0.2.0/24 to any no state\nblock drop all"
 
 
