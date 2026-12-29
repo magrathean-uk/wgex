@@ -296,7 +296,20 @@ run_refuse 'suite error propagates after reset' 'simulated smoke failure' env FA
 contains 'failed suite still restores approved' 'vm-tart clone macos26-wgex-approved macos26-wgex'
 run_ok 'keep suppresses reset' bash "$base/run-tests.sh" --dry-run smoke --keep
 absent 'keep has no lifecycle mutations' 'vm-tart (delete|clone|run)'
+# The suite name is optional, with and without --keep.
+run_ok 'no suite name runs smoke' bash "$base/run-tests.sh" --dry-run
+contains 'the default suite is smoke' 'pfctl\ -s\ info'
+contains 'the default suite resets approved snapshot' 'vm-tart clone macos26-wgex-approved macos26-wgex'
+run_ok 'a lone keep runs smoke' bash "$base/lab.sh" --dry-run test --keep
+contains 'a lone keep still selects smoke' 'pfctl\ -s\ info'
+absent 'a lone keep has no lifecycle mutations' 'vm-tart (delete|clone|run)'
 run_refuse 'unknown suites refused' 'unknown suite' bash "$base/run-tests.sh" --dry-run invented
+run_refuse 'an unknown suite with keep is refused' 'unknown suite' bash "$base/run-tests.sh" --dry-run invented --keep
+run_refuse 'a repeated keep is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run --keep --keep
+run_refuse 'a repeated keep after the suite is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run smoke --keep --keep
+run_refuse 'a suite after keep is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run --keep smoke
+run_refuse 'a second suite is refused' 'usage: run-tests.sh' bash "$base/run-tests.sh" --dry-run smoke smoke
+absent 'a refused command line never reaches the guest' 'vm-tart|ssh|scp'
 run_refuse 'reset needs explicit consent' 'explicit reset-btm' bash "$base/lab.sh" --dry-run reset-btm
 run_ok 'explicit remote reset wrapper' bash "$base/lab.sh" --dry-run reset-btm --yes-reset
 contains 'reset is invoked over SSH' 'reset-btm.sh'
