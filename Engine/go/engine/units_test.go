@@ -5,6 +5,7 @@ package engine
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -377,5 +378,22 @@ func TestConstrainedProfileLeavesBuffersForLivePeers(t *testing.T) {
 	}
 	if waiting := ConstrainedSilentPeers * ConstrainedStagedSize; waiting+ConstrainedQueueSize > ConstrainedPoolSize {
 		t.Fatalf("%d waiting packets and a full queue exceed the pool of %d", waiting, ConstrainedPoolSize)
+	}
+}
+
+func TestIdleHealthSampleEncodesNoPeerKey(t *testing.T) {
+	const peers = 1024
+	st := uapiState{Peers: make([]uapiPeer, peers)}
+	for i := range st.Peers {
+		binary.BigEndian.PutUint16(st.Peers[i].PublicKey[:], uint16(i))
+	}
+	t0 := time.Unix(1000, 0)
+	h := newHealthTracker(15*time.Second, 5*time.Second, t0)
+	h.observe(t0, st, func(EventKind, any) {})
+	allocs := testing.AllocsPerRun(10, func() {
+		h.observe(t0.Add(time.Second), st, func(EventKind, any) { t.Error("event on an idle sample") })
+	})
+	if allocs >= peers {
+		t.Fatalf("%.0f allocations for %d idle peers", allocs, peers)
 	}
 }

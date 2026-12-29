@@ -121,12 +121,13 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		seen[p.PublicKey] = true
 		hs := p.lastHandshake()
 		ph, ok := h.peers[p.PublicKey]
-		key := p.publicKeyBase64()
+		// Encoded only for a peer that has an event: idle samples have none.
+		key := p.publicKeyBase64
 		if !ok || p.TxBytes < ph.tx || p.RxBytes < ph.rx {
 			nph := &peerHealth{tx: p.TxBytes, rx: p.RxBytes, att: p.SendAttempts, hs: hs, endpoint: p.Endpoint}
 			h.peers[p.PublicKey] = nph
 			if !hs.IsZero() && hs.After(h.lastSeen) {
-				emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
+				emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key(), At: rfc3339(hs)})
 			}
 			switch {
 			case p.RxBytes > 0:
@@ -137,7 +138,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 			continue
 		}
 		if hs.After(ph.hs) {
-			emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key, At: rfc3339(hs)})
+			emit(EventHandshakeCompleted, handshakeEvent{Kind: "handshakeCompleted", Peer: key(), At: rfc3339(hs)})
 		}
 		ph.hs = hs
 		// Attempts are per endpoint: a new endpoint's counter says nothing
@@ -146,7 +147,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		// restarted) counts as intent if it is above zero.
 		attGrew := p.SendAttempts > ph.att || (p.SendAttempts < ph.att && p.SendAttempts > 0)
 		if p.Endpoint != "" && p.Endpoint != ph.endpoint {
-			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key, Endpoint: p.Endpoint})
+			emit(EventEndpointChanged, endpointEvent{Kind: "endpointChanged", Peer: key(), Endpoint: p.Endpoint})
 			attGrew = false
 		}
 		ph.endpoint = p.Endpoint
@@ -162,7 +163,7 @@ func (h *healthTracker) observe(now time.Time, st uapiState, emit func(EventKind
 		}
 		if !ph.txSince.IsZero() && (now.Sub(ph.txSince) >= time.Duration(ph.windows+1)*h.window) {
 			ph.windows++
-			emit(EventTxWithoutRx, txWithoutRxEvent{Kind: "txWithoutRx", Peer: key, Since: rfc3339(ph.txSince), Window: ph.windows})
+			emit(EventTxWithoutRx, txWithoutRxEvent{Kind: "txWithoutRx", Peer: key(), Since: rfc3339(ph.txSince), Window: ph.windows})
 		}
 	}
 	for k := range h.peers {
