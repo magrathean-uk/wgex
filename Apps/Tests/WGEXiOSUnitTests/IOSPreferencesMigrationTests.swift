@@ -24,6 +24,7 @@
             for var profile in model.profiles {
                 profile.onDemand = .always(exceptSSIDs: [])
                 try await model.store.save(profile)
+                try await fake.install(profile)
                 model.replaceProfile(profile)
             }
             let home = model.profiles[0].id, office = model.profiles[1].id
@@ -37,13 +38,19 @@
             editor.iosOnDemand.cellular = false
             editor.iosOnDemand.wifi = false
             let packed = try editor.makeSecrets()
+            // What the backend holds before the edit, so only the edit's own calls count below.
+            #expect(fake.installedProfiles.first { $0.id == home }?.onDemand == .always(exceptSSIDs: []))
+            let mark = fake.calls.count
             try await model.saveEditor(editor.validatedProfile(), secrets: packed)
             try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
             #expect(model.profiles.first { $0.id == home }?.onDemand == .off)
             #expect(model.profiles.first { $0.id == office }?.onDemand == .always(exceptSSIDs: []))
             #expect(model.isTunnelOn(home))
-            #expect(!fake.calls.contains(.stop(home)))
-            #expect(fake.calls.contains(.install(home)))
+            let edit = fake.calls.dropFirst(mark)
+            #expect(edit.contains(.install(home)))
+            #expect(!edit.contains(.stop(home)) && !edit.contains(.start(home, transport: nil)))
+            #expect(fake.installedProfiles.first { $0.id == home }?.onDemand == .off)
+            #expect(fake.installedProfiles.first { $0.id == office }?.onDemand == .always(exceptSSIDs: []))
             #expect(try await ProfileStore(container: model.container).list().first { $0.id == home }?.onDemand == .off)
             // App-wide preferences no longer carry an on-demand policy.
             await model.savePreferences()
