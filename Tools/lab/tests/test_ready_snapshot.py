@@ -232,11 +232,13 @@ class Environment(unittest.TestCase):
     def test_the_script_refuses_before_any_guest_contact(self):
         env = {key: value for key, value in os.environ.items() if not key.startswith("WGEX_")}
         env.update(WGEX_LAB_VM="macos26-wgex", WGEX_LAB_USER="labuser")
-        done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--out", "/tmp/ready-snapshot-test"], env=env,
-                              capture_output=True, timeout=60, check=False)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn(b"WGEX_LAB_VM=macos27-wgex", done.stderr)
-        self.assertFalse(Path("/tmp/ready-snapshot-test").exists())
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "out"
+            done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--out", str(out)], env=env,
+                                  capture_output=True, timeout=60, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(b"WGEX_LAB_VM=macos27-wgex", done.stderr)
+            self.assertFalse(out.exists())
 
 
 class SnapshotName(unittest.TestCase):
@@ -254,12 +256,13 @@ class SnapshotName(unittest.TestCase):
         env = {key: value for key, value in os.environ.items() if not key.startswith("WGEX_")}
         env.update(GOOD)
         for name in ("../foreign", "base"):
-            with self.subTest(name=name):
-                done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--out", "/tmp/ready-snapshot-test", "--snapshot", name],
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "out"
+                done = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--out", str(out), "--snapshot", name],
                                       env=env, capture_output=True, timeout=60, check=False)
                 self.assertEqual(done.returncode, 2)
                 self.assertIn(b"--snapshot", done.stderr)
-                self.assertFalse(Path("/tmp/ready-snapshot-test").exists())
+                self.assertFalse(out.exists())
 
 
 class Steps(unittest.TestCase):
