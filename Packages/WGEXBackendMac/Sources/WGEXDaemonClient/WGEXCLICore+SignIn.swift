@@ -14,6 +14,11 @@ extension WGEXCLICore {
     /// Exit status 10 (declined) is the table's row for a request the service refused with nothing wrong on either side.
     private static let refusedCode: Int32 = 10
 
+    /// Exit status 12 is the table's row for protection the service has not confirmed.
+    private static let unknownCode: Int32 = 12
+    private static let unknownWindowMessage =
+        "It is not known whether a sign-in window is open: the service has not confirmed the protection. Run wgex status, then try again."
+
     /// Exit status 17 is the table's row for a background service this tool cannot talk to as it is.
     private static let staleServiceCode: Int32 = 17
 
@@ -27,9 +32,20 @@ extension WGEXCLICore {
         }
     }
 
+    /// Whether a sign-in window is open; nil when a reading cannot say. `observe` already turned a measurement that is too old, or
+    /// one whose verification has expired, into unknown protection.
+    private static func windowIsOpen(_ status: TunnelStatus) -> Bool? {
+        switch status.protection {
+        case .captiveWindow: true
+        case .unknown: nil
+        case .protected, .blocked, .unprotected, .unsupported: false
+        }
+    }
+
     private func signInStatus(json: Bool) async throws -> CLIResult {
-        let telemetry = try await observe()
-        return render(Self.signInFields(telemetry.status), json: json, text: Self.signInText(telemetry.status))
+        let status = try await observe().status
+        guard Self.windowIsOpen(status) != nil else { return unknownWindow(json: json) }
+        return render(Self.signInFields(status), json: json, text: Self.signInText(status))
     }
 
     private func signInExtend(json: Bool) async throws -> CLIResult {
@@ -56,13 +72,17 @@ extension WGEXCLICore {
     }
 
     private func signInEnd(json: Bool) async throws -> CLIResult {
-        // Read first only to say what happened; the close is sent either way, so a window is never left open by a stale read.
-        var wasOpen = true
-        if let before = try? await observe().status, case .captiveWindow = before.protection {} else { wasOpen = false }
+        // Read first only to say what happened; the close is sent either way, so a window is never left open by a stale read. The
+        // answer to the close says that none is open now, not whether one was.
+        let wasOpen = await (try? observe().status).flatMap(Self.windowIsOpen)
         guard case .ok = try await client.request(.closeCaptiveWindow) else { throw DaemonError.malformedMessage }
         let after = try? await observe().status
-        var fields: [String: Any] = ["result": wasOpen ? "closed" : "notOpen"]
-        var text = wasOpen ? "sign-in window closed\n" : "no sign-in window was open\n"
+        let (result, said) = switch wasOpen {
+        case true?: ("closed", "sign-in window closed\n")
+        case false?: ("notOpen", "no sign-in window was open\n")
+        case nil: ("closeAccepted", "close accepted; it is not known whether a sign-in window was open\n")
+        }
+        var fields: [String: Any] = ["result": result], text = said
         if let after {
             fields["protection"] = Self.protection(after.protection)
             text += "protection: " + Self.protection(after.protection) + "\n"
@@ -70,9 +90,11 @@ extension WGEXCLICore {
         return render(fields, json: json, text: text)
     }
 
-    /// The refusal for a status that cannot be extended: no window is open, its one extension was used, or the service is too
-    /// old to say. An absent flag never reads as "not yet extended": a service that old opens a window when asked to extend.
+    /// The refusal for a status that cannot be extended: it does not say whether a window is open, none is open, its one
+    /// extension was used, or the service is too old to say. An absent flag never reads as "not yet extended": a service that
+    /// old opens a window when asked to extend.
     private func signInRefusal(_ status: TunnelStatus, json: Bool) -> CLIResult? {
+        if Self.windowIsOpen(status) == nil { return unknownWindow(json: json) }
         guard case .captiveWindow = status.protection else {
             if status.lockdownActive == true { return lockdownRefusal(json: json) }
             return render(
@@ -94,6 +116,14 @@ extension WGEXCLICore {
         }
     }
 
+    /// The exit status and the name of every other answer that needs a protection the service has not confirmed.
+    private func unknownWindow(json: Bool) -> CLIResult {
+        render(
+            ["error": "protectionUnknown", "message": Self.unknownWindowMessage, "open": NSNull()], json: json,
+            text: "protectionUnknown: " + Self.unknownWindowMessage + "\n", code: Self.unknownCode,
+        )
+    }
+
     /// Lockdown allows nothing outside a tunnel, so no window opens or extends under it.
     private func lockdownRefusal(json: Bool) -> CLIResult {
         render(
@@ -107,7 +137,9 @@ extension WGEXCLICore {
     }
 
     private static func signInFields(_ status: TunnelStatus) -> [String: Any] {
-        guard case let .captiveWindow(expires) = status.protection else { return ["open": false] }
+        guard case let .captiveWindow(expires) = status.protection else {
+            return ["open": windowIsOpen(status).map { $0 as Any } ?? NSNull() as Any]
+        }
         return [
             "open": true, "secondsLeft": secondsLeft(status, until: expires),
             "expiresAt": ISO8601DateFormatter().string(from: expires),
@@ -117,7 +149,9 @@ extension WGEXCLICore {
     }
 
     private static func signInText(_ status: TunnelStatus) -> String {
-        guard case let .captiveWindow(expires) = status.protection else { return "no sign-in window is open\n" }
+        guard case let .captiveWindow(expires) = status.protection else {
+            return windowIsOpen(status) == nil ? unknownWindowMessage + "\n" : "no sign-in window is open\n"
+        }
         let extended = switch status.captiveWindowExtended {
         case true?: "extended: yes"
         case false?: "extended: no"
