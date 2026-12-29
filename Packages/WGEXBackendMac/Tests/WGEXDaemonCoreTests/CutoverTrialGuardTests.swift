@@ -95,14 +95,18 @@ private struct CutoverTrialGuardTests {
     /// disarm never clears the selection of a trial armed after its check.
     @Test
     func `a cutover start is refused while a guarded disarm is in flight`() async throws {
-        let sink = OperationLogSink()
-        let harness = try ControllerHarness(operationLog: sink.append)
+        try await expectReleased { harness, sink in try await refuseStartDuringDisarm(harness, sink) }
+    }
+
+    private func refuseStartDuringDisarm(_ harness: ControllerHarness, _ sink: OperationLogSink) async throws {
         try await harness.install()
-        let gate = PointGate { $0 == .disarming(harness.profile.id) }
+        // A copy: the controller keeps the predicate, and the harness owns the controller.
+        let profileID = harness.profile.id
+        let gate = PointGate { $0 == .disarming(profileID) }
         await harness.controller.setOnDemandPause(gate.pause)
         let app = try await connectedApp(harness)
         let disarm = Task {
-            try await send(app, .disarmOnDemand(profileID: harness.profile.id), unlessCutoverArmed: true)
+            try await send(app, .disarmOnDemand(profileID: profileID), unlessCutoverArmed: true)
         }
         try await gate.reached()
         await #expect(throws: DaemonFailure(code: .slotRefused)) { try await startTrial(harness) }
@@ -121,8 +125,10 @@ private struct CutoverTrialGuardTests {
     /// app disconnects meanwhile each release it: a cutover start that follows is armed.
     @Test(arguments: [DisarmEnd.failed, .cancelled, .disconnected])
     func `a guarded disarm releases its hold on arming however it ends`(_ end: DisarmEnd) async throws {
-        let sink = OperationLogSink()
-        let harness = try ControllerHarness(operationLog: sink.append)
+        try await expectReleased { harness, sink in try await endDisarm(end, harness, sink) }
+    }
+
+    private func endDisarm(_ end: DisarmEnd, _ harness: ControllerHarness, _ sink: OperationLogSink) async throws {
         try await harness.install()
         let app = try await connectedApp(harness)
         if end == .failed {
@@ -130,10 +136,11 @@ private struct CutoverTrialGuardTests {
             let reply = try await send(app, .disarmOnDemand(profileID: UUID()), unlessCutoverArmed: true)
             #expect(reply != .ok)
         } else {
-            let gate = PointGate { $0 == .disarming(harness.profile.id) }
+            let profileID = harness.profile.id
+            let gate = PointGate { $0 == .disarming(profileID) }
             await harness.controller.setOnDemandPause(gate.pause)
             let disarm = Task {
-                try await send(app, .disarmOnDemand(profileID: harness.profile.id), unlessCutoverArmed: true)
+                try await send(app, .disarmOnDemand(profileID: profileID), unlessCutoverArmed: true)
             }
             try await gate.reached()
             await #expect(throws: DaemonFailure(code: .slotRefused)) { try await startTrial(harness) }
@@ -172,6 +179,20 @@ private struct CutoverTrialGuardTests {
         try await harness.controller.refuseIdleStopWhileTrialArmed(callerUID: ControllerHarness.uid + 1)
         #expect(harness.journal.snapshot().cutover == trial)
         await app.invalidate()
+    }
+
+    /// Runs `body` on a harness of its own, then requires that nothing keeps the harness or its state directory.
+    private func expectReleased(_ body: (ControllerHarness, OperationLogSink) async throws -> Void) async throws {
+        weak var released: ControllerHarness?
+        let root: URL
+        do {
+            let sink = OperationLogSink()
+            let harness = try ControllerHarness(operationLog: sink.append)
+            released = harness; root = harness.root
+            try await body(harness, sink)
+        }
+        #expect(released == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 
     private func arm(_ harness: ControllerHarness) async throws {
