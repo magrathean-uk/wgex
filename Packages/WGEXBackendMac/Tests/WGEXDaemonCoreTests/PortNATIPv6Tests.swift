@@ -324,10 +324,11 @@ private struct PortNATIPv6RenderTests {
                 Packet6(on: "utun4", proto: proto, source: F.source6, sport: 1912),
             ] {
                 let rule = try #require(first(packet))
-                #expect(rule.action == .pass && rule.routeTo == nil)
+                #expect(rule.action == .pass && rule.interface?.name == "utun4" && rule.routeTo == nil)
             }
         }
-        #expect(first(Packet6(on: "utun4", proto: .tcp, source: F.source6, sport: 6885))?.routeTo == nil, "6881-6889 is UDP only")
+        let tcp = try #require(first(Packet6(on: "utun4", proto: .tcp, source: F.source6, sport: 6885)))
+        #expect(tcp.action == .pass && tcp.interface?.name == "utun4" && tcp.routeTo == nil, "6881-6889 is UDP only")
     }
 }
 

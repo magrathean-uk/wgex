@@ -177,10 +177,15 @@ private struct PortNATRenderTests {
         #expect(bound.action == .pass && !bound.keepState)
         // On the tunnel: redirected, but DNS and the tunnel network stay; unlisted ports and TCP 6885 use the tunnel pass.
         #expect(first(Packet(on: "utun4", proto: .udp, source: "10.77.0.2", sport: 6885))?.routeToGateway?.text == "192.168.64.1")
-        #expect(first(Packet(on: "utun4", proto: .udp, source: "10.77.0.2", sport: 1911, port: 53))?.routeTo == nil)
-        #expect(first(Packet(on: "utun4", proto: .tcp, source: "10.77.0.2", sport: 1911, destination: "10.77.0.9"))?.routeTo == nil)
-        #expect(first(Packet(on: "utun4", proto: .tcp, source: "10.77.0.2", sport: 6885))?.routeTo == nil)
-        #expect(first(Packet(on: "utun4", proto: .udp, source: "10.77.0.2", sport: 1912))?.routeTo == nil)
+        for packet in [
+            Packet(on: "utun4", proto: .udp, source: "10.77.0.2", sport: 1911, port: 53),
+            Packet(on: "utun4", proto: .tcp, source: "10.77.0.2", sport: 1911, destination: "10.77.0.9"),
+            Packet(on: "utun4", proto: .tcp, source: "10.77.0.2", sport: 6885),
+            Packet(on: "utun4", proto: .udp, source: "10.77.0.2", sport: 1912),
+        ] {
+            let kept = try #require(first(packet))
+            #expect(kept.action == .pass && kept.interface?.name == "utun4" && kept.routeTo == nil)
+        }
     }
 
     /// High 2: a translated packet is decided by block B before any broader pass. With an address exclusion covering
@@ -208,11 +213,10 @@ private struct PortNATRenderTests {
                 #expect(first(packet)?.action == .block && first(packet)?.tagged == "WGEX_PX")
             }
         }
-        // Every pass that can match a translated packet on en0 keeps if-bound state.
-        let tagged = Packet(on: "en0", proto: .udp, source: "192.168.64.2", sport: 6885, tag: "WGEX_PX")
-        let index = try #require(rules.firstIndex { $0.matches(tagged) })
-        #expect(rules[...index].filter { $0.action == .pass && $0.interface?.name == "en0" && $0.matches(tagged) }
-            .allSatisfy { $0.keepState && $0.ifBound })
+        // The UDP range: the first rule a translated packet meets is the if-bound tagged pass with replies through lo0.
+        let ranged = try #require(first(Packet(on: "en0", proto: .udp, source: "192.168.64.2", sport: 6885, tag: "WGEX_PX")))
+        #expect(ranged.action == .pass && ranged.tagged == "WGEX_PX" && ranged.interface?.name == "en0")
+        #expect(ranged.keepState && ranged.ifBound && ranged.replyTo?.name == "lo0")
         // Untagged traffic still uses the address exclusion and the DEC-126 bound-port pass.
         #expect(first(Packet(on: "en0", proto: .udp, source: "192.168.64.2", sport: 40001))?.destination == .literal("203.0.113.0/24"))
         let bound = try #require(first(Packet(on: "en0", proto: .udp, source: "192.168.64.2", sport: 1911, destination: "198.51.100.1")))
