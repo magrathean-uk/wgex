@@ -594,7 +594,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "RT-16": {
@@ -715,7 +715,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "CRASH-PF-DISABLE": {
@@ -735,7 +735,7 @@
       "detectionWindow": {
         "state": "detectionWindow",
         "maxSeconds": 7,
-        "source": "docs/architecture.md:457"
+        "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"
       }
     },
     "REBOOT-INTENT": {
