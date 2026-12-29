@@ -42,6 +42,8 @@ type Adapter struct {
 	ledger          Ledger
 	table, priority uint32
 	mu              sync.Mutex
+	// request asks the kernel; a test puts its own replies here.
+	request func(ctx context.Context, typ, flags uint16, body []byte) ([][]byte, error)
 }
 
 var _ ports.Routes = (*Adapter)(nil)
@@ -50,7 +52,7 @@ func New(ledger Ledger, table, priority uint32) (*Adapter, error) {
 	if ledger == nil || table == 0 || table == unix.RT_TABLE_MAIN || table == unix.RT_TABLE_LOCAL || table == unix.RT_TABLE_DEFAULT || priority == 0 {
 		return nil, errors.New("routes: exclusive table and priority required")
 	}
-	return &Adapter{ledger: ledger, table: table, priority: priority}, nil
+	return &Adapter{ledger: ledger, table: table, priority: priority, request: request}, nil
 }
 func failure(code contract.FailureCode) error { return contract.Failure{Code: code} }
 func validResource(r ports.Resource) bool {
@@ -193,7 +195,7 @@ func (a *Adapter) audit(ctx context.Context, in ports.RouteIntent) error {
 				}
 			}
 		}
-		routes, err := dump(ctx, unix.RTM_GETROUTE, family)
+		routes, err := a.dump(ctx, unix.RTM_GETROUTE, family)
 		if err != nil {
 			return err
 		}
@@ -206,7 +208,7 @@ func (a *Adapter) audit(ctx context.Context, in ports.RouteIntent) error {
 		if count != expected {
 			return failure(contract.ProtectionUnknown)
 		}
-		rules, err := dump(ctx, unix.RTM_GETRULE, family)
+		rules, err := a.dump(ctx, unix.RTM_GETRULE, family)
 		if err != nil {
 			return err
 		}
@@ -251,7 +253,7 @@ func (a *Adapter) Remove(ctx context.Context, r ports.Resource) error {
 	// Find surviving routes by their reserved table, protocol and ledger
 	// destination. Their recorded interface may have vanished or been replaced.
 	for _, f := range families(in) {
-		messages, e := dump(ctx, unix.RTM_GETROUTE, f)
+		messages, e := a.dump(ctx, unix.RTM_GETROUTE, f)
 		if e != nil {
 			return e
 		}
@@ -399,7 +401,7 @@ func tableOf(b []byte, as map[uint16][]byte, key uint16) uint32 {
 }
 func (a *Adapter) empty(ctx context.Context) error {
 	for _, f := range []byte{unix.AF_INET, unix.AF_INET6} {
-		rs, err := dump(ctx, unix.RTM_GETROUTE, f)
+		rs, err := a.dump(ctx, unix.RTM_GETROUTE, f)
 		if err != nil {
 			return err
 		}
@@ -411,7 +413,7 @@ func (a *Adapter) empty(ctx context.Context) error {
 				return failure(contract.PortNotOwned)
 			}
 		}
-		rules, err := dump(ctx, unix.RTM_GETRULE, f)
+		rules, err := a.dump(ctx, unix.RTM_GETRULE, f)
 		if err != nil {
 			return err
 		}
@@ -429,7 +431,7 @@ func (a *Adapter) hasRoute(ctx context.Context, r ports.Route) (bool, error) {
 		return false, err
 	}
 	wa := attrs(want[12:])
-	ms, err := dump(ctx, unix.RTM_GETROUTE, want[0])
+	ms, err := a.dump(ctx, unix.RTM_GETROUTE, want[0])
 	if err != nil {
 		return false, err
 	}
@@ -452,7 +454,7 @@ func (a *Adapter) hasRoute(ctx context.Context, r ports.Route) (bool, error) {
 	return false, nil
 }
 func (a *Adapter) hasRule(ctx context.Context, f byte) (bool, error) {
-	ms, err := dump(ctx, unix.RTM_GETRULE, f)
+	ms, err := a.dump(ctx, unix.RTM_GETRULE, f)
 	if err != nil {
 		return false, err
 	}
@@ -486,13 +488,18 @@ func (a *Adapter) ensureRule(ctx context.Context, f byte) error {
 	return a.change(ctx, unix.RTM_NEWRULE, ruleBody(f, a.table, a.priority), unix.NLM_F_CREATE|unix.NLM_F_EXCL)
 }
 func (a *Adapter) change(ctx context.Context, typ uint16, body []byte, flags uint16) error {
-	_, err := request(ctx, typ, unix.NLM_F_ACK|flags, body)
+	_, err := a.request(ctx, typ, unix.NLM_F_ACK|flags, body)
 	return err
 }
-func dump(ctx context.Context, typ uint16, f byte) ([][]byte, error) {
+func (a *Adapter) dump(ctx context.Context, typ uint16, f byte) ([][]byte, error) {
 	b := make([]byte, 12)
 	b[0] = f
-	return request(ctx, typ, unix.NLM_F_DUMP, b)
+	rows, err := a.request(ctx, typ, unix.NLM_F_DUMP, b)
+	// A kernel without IPv6 answers so. It has no IPv6 routes or rules to list; every other failure stays one.
+	if f == unix.AF_INET6 && errors.Is(err, unix.EAFNOSUPPORT) {
+		return nil, nil
+	}
+	return rows, err
 }
 func request(ctx context.Context, typ, flags uint16, body []byte) ([][]byte, error) {
 	if err := ctx.Err(); err != nil {
@@ -519,7 +526,7 @@ func request(ctx context.Context, typ, flags uint16, body []byte) ([][]byte, err
 	if err = unix.Sendto(fd, b, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, err
 	}
-	var out [][]byte
+	var got reply
 	buf := make([]byte, 1<<20)
 	for {
 		if err = ctx.Err(); err != nil {
@@ -543,28 +550,39 @@ func request(ctx context.Context, typ, flags uint16, body []byte) ([][]byte, err
 		if e != nil {
 			return nil, e
 		}
-		for _, m := range msgs {
-			if m.Header.Seq != 1 {
-				continue
-			}
-			if m.Header.Flags&unix.NLM_F_DUMP_INTR != 0 {
-				return nil, errors.New("routes: interrupted dump")
-			}
-			switch m.Header.Type {
-			case unix.NLMSG_DONE:
-				return out, nil
-			case unix.NLMSG_ERROR:
-				if len(m.Data) < 4 {
-					return nil, errors.New("routes: short netlink error")
-				}
-				code := int32(binary.NativeEndian.Uint32(m.Data))
-				if code == 0 {
-					return out, nil
-				}
-				return nil, fmt.Errorf("rtnetlink: %w", syscall.Errno(-code))
-			default:
-				out = append(out, append([]byte(nil), m.Data...))
-			}
+		if done, e := got.take(msgs); e != nil {
+			return nil, e
+		} else if done {
+			return got.rows, nil
 		}
 	}
+}
+
+// reply collects what the kernel answers to one request.
+type reply struct{ rows [][]byte }
+
+// take reads one batch of messages and says whether the reply is complete. After an error the rows are not the whole answer.
+func (r *reply) take(msgs []syscall.NetlinkMessage) (bool, error) {
+	for _, m := range msgs {
+		if m.Header.Seq != 1 {
+			continue
+		}
+		if m.Header.Flags&unix.NLM_F_DUMP_INTR != 0 {
+			return false, errors.New("routes: interrupted dump")
+		}
+		switch m.Header.Type {
+		case unix.NLMSG_DONE, unix.NLMSG_ERROR:
+			// Both carry a status: a dump that fails after its first part ends in NLMSG_DONE with a negative one.
+			if len(m.Data) < 4 {
+				return false, errors.New("routes: short netlink status")
+			}
+			if code := int32(binary.NativeEndian.Uint32(m.Data)); code != 0 {
+				return false, fmt.Errorf("rtnetlink: %w", syscall.Errno(-code))
+			}
+			return true, nil
+		default:
+			r.rows = append(r.rows, append([]byte(nil), m.Data...))
+		}
+	}
+	return false, nil
 }
