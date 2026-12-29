@@ -67,15 +67,15 @@ public struct MacDaemonComposition: Sendable {
     }
 
     /// What an install alone does not carry: a tunnel set to start before login gets its start-up choice again (a reinstalled
-    /// daemon has none), and one that starts without the app gets its current keys.
-    public func restoreAutomaticStart(_ profile: TunnelProfile) async throws {
+    /// daemon has none), and one that starts without the app gets its current keys. All of it on `connection`, the one that took
+    /// the install. It throws when any part is not known to be done, so that the caller keeps the tunnel for the next pass.
+    public func restoreAutomaticStart(_ profile: TunnelProfile, onConnection connection: Int) async throws {
         try checkGuard()
-        // A status another user's tunnel hides shows no armed tunnel of this one.
-        if case let .status(status)? = try? await client.request(.status), status.onDemand?.armedProfileID == profile.id {
-            try await client.armOnDemand(profile.id)
+        if try await client.armedProfileID(onConnection: connection) == profile.id {
+            try await client.armOnDemand(profile.id, onConnection: connection)
         }
         if profile.macOptions.startBeforeLogin {
-            try await client.setStartBeforeLogin(profile.id, enabled: true)
+            try await client.setStartBeforeLogin(profile.id, enabled: true, onConnection: connection)
         }
     }
 
