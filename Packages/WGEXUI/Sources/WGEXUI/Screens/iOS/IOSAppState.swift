@@ -127,6 +127,8 @@
         var listWasEmptyWhenRead: Bool { get }
         /// The kill switch offered at the first tunnel added outside the migration; nil until the person has answered.
         var firstTunnelOffer: IOSFirstTunnelOffer? { get set }
+        /// Tunnels whose chosen kill switch was tried in this launch. It is never saved: a later launch tries again.
+        var killSwitchAttempted: Set<UUID> { get set }
         /// The first-connect self-test while it runs; nil otherwise.
         var selfTestProgress: IOSSelfTestProgress? { get }
         /// The tunnel under test while `selfTestProgress` is set.

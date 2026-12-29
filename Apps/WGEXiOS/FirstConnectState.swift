@@ -10,6 +10,8 @@ import WGEXUI
 internal final class FirstConnectState {
     /// The kill switch answer at the first tunnel added outside the migration; nil until answered.
     internal var firstTunnelOffer: IOSFirstTunnelOffer?
+    /// Tunnels whose chosen kill switch was tried in this launch (see `IOSAppState`).
+    internal var killSwitchAttempted: Set<UUID> = []
     /// Whether the list was empty when the stored state was read, recorded with that read (see `IOSAppState`).
     internal var listWasEmptyWhenRead = false
     /// A save asked for before the stored state was read; it is made once the read has finished.
@@ -66,6 +68,10 @@ internal extension AppModel {
     }
 
     var listWasEmptyWhenRead: Bool { watch.listWasEmptyWhenRead }
+    var killSwitchAttempted: Set<UUID> {
+        get { watch.killSwitchAttempted }
+        set { watch.killSwitchAttempted = newValue }
+    }
     var firstTunnelOffer: IOSFirstTunnelOffer? {
         get { watch.firstTunnelOffer }
         set { watch.firstTunnelOffer = newValue }

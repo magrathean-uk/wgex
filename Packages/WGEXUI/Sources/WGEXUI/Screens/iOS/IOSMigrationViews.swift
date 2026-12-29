@@ -223,7 +223,6 @@
         let model: Model
         let isEnabled: Bool
         @State private var start = IOSMigrationConnectionStart()
-        @State private var attempted: Set<UUID> = []
 
         private struct Check: Equatable {
             var observation: IOSMigrationKillSwitch.Observation
@@ -249,10 +248,7 @@
         }
 
         /// Samples only while the tunnel that is up still waits for its kill switch.
-        private var waiting: Bool {
-            guard isEnabled, let id = model.activeProfileID, model.isTunnelOn(id) else { return false }
-            return model.killSwitchPending.contains(id)
-        }
+        private var waiting: Bool { isEnabled && model.killSwitchAwaitsSample }
 
         func body(content: Content) -> some View {
             content
@@ -275,8 +271,7 @@
 
         private func applyIfDue() async {
             let began = start.start(for: model.activeProfileID)
-            guard let id = model.killSwitchDue(connectionStart: began, attempted: attempted) else { return }
-            attempted.insert(id)
+            guard let id = model.claimKillSwitchDue(connectionStart: began) else { return }
             await model.applyPendingKillSwitch(to: id)
         }
     }
@@ -311,6 +306,19 @@
                 pending: killSwitchPending, untested: killSwitchUntested, observation: killSwitchObservation,
                 connectionStart: connectionStart, attempted: attempted, knownIDs: profiles.map(\.id),
             )
+        }
+
+        /// The due tunnel, claimed for this launch before any save begins: the window and the setup screen share the claims.
+        func claimKillSwitchDue(connectionStart: Date?) -> UUID? {
+            let due = killSwitchDue(connectionStart: connectionStart, attempted: killSwitchAttempted)
+            if let due { killSwitchAttempted.insert(due) }
+            return due
+        }
+
+        /// Whether a sample of the tunnel that is up could still lead to a save.
+        var killSwitchAwaitsSample: Bool {
+            guard let id = activeProfileID, isTunnelOn(id), !killSwitchAttempted.contains(id) else { return false }
+            return killSwitchPending.contains(id)
         }
 
         /// Saves the kill switch that was chosen for this tunnel, and restarts the tunnel when it is up, so what the person sees is
