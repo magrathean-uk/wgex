@@ -311,6 +311,31 @@
         }
 
         @Test
+        func `two watchers share one read, and the sample stays until the last of them leaves`() async throws {
+            let (model, _, runner) = try await rig(["Home"])
+            let home = model.profiles[0].id
+            let gate = try SampleGate(Self.sample(1500))
+            model.readStatistics = { await gate.read() }
+            await model.setTunnel(home, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(home) }
+            await gate.hold()
+            let page = Task { await model.watchStatistics() }
+            let setup = Task { await model.watchStatistics() }
+            try await TunnelListSupport.eventually { await gate.isHeld }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(await gate.reads == 1)
+            try await gate.release(Self.sample(1500), keepHolding: false)
+            try await TunnelListSupport.until { model.statisticsProfileID == home }
+            setup.cancel()
+            await setup.value
+            #expect(model.statistics?.peers.first?.rxBytes == 1500)
+            page.cancel()
+            await page.value
+            #expect(model.statistics == nil)
+            await finish(model, runner)
+        }
+
+        @Test
         func `a read that outlives a switch is dropped and never shown for the new tunnel`() async throws {
             let (model, _, runner) = try await rig(["Home", "Office"])
             let home = model.profiles[0].id, office = model.profiles[1].id

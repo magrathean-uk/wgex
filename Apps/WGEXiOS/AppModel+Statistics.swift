@@ -31,14 +31,34 @@ internal extension AppModel {
         statisticsProfileID = nil
     }
 
-    /// Reads a fresh sample every second only while a caller's task runs: a detail view on screen. Cancellation ends the
-    /// loop, and the tunnel extension then samples nothing for the app.
+    /// Keeps a fresh sample every second only while a caller's task runs: a view on screen. Callers share one sampling
+    /// loop; cancelling the last of them ends it, and the tunnel extension then samples nothing for the app.
     func watchStatistics() async {
+        guard !Task.isCancelled else { return }
+        statisticsSampling.watchers += 1
+        if statisticsSampling.task == nil {
+            statisticsSampling.task = Task { await sampleStatistics() }
+        }
+        do {
+            while true {
+                try await Task.sleep(for: .seconds(3600))
+            }
+        } catch {
+            // Cancelled: this caller no longer watches.
+        }
+        statisticsSampling.watchers -= 1
+        guard statisticsSampling.watchers == 0 else { return }
+        statisticsSampling.task?.cancel()
+        statisticsSampling.task = nil
+        clearStatistics()
+    }
+
+    private func sampleStatistics() async {
         while !Task.isCancelled {
             if backend != nil, let active = activeProfileID, isTunnelOn(active) {
                 let epoch = statisticsEpoch
                 let sample = try? await readStatistics()
-                // A read that outlived its tunnel (a switch, an external start, a restart) is dropped.
+                // A read that outlived its tunnel (a switch, an external start, a restart) or its watchers is dropped.
                 if epoch == statisticsEpoch, activeProfileID == active, !Task.isCancelled {
                     statistics = sample
                     statisticsProfileID = sample == nil ? nil : active
@@ -49,7 +69,6 @@ internal extension AppModel {
             do { try await Task.sleep(for: statisticsInterval) }
             catch { break }
         }
-        clearStatistics()
     }
 
     func clearStatistics() {
@@ -62,4 +81,10 @@ internal extension AppModel {
 internal struct StatisticsOwner: Equatable {
     internal let profileID: UUID?
     internal let generation: Generation?
+}
+
+/// The one sampling loop behind `watchStatistics`, and how many callers keep it running.
+internal struct StatisticsSampling {
+    internal var watchers = 0
+    internal var task: Task<Void, Never>?
 }
