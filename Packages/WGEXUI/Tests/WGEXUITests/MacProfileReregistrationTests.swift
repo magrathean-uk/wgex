@@ -256,17 +256,42 @@
         }
 
         @Test
-        func `a verified install on each connection asks the app to install missing tunnels`() async {
+        func `a verified install on each connection asks the app to install missing tunnels`() async throws {
             let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false))
             var ready = 0
             model.daemonHooks.secureInstallStatus = { .needsAttention(.bundleWritable) }
             model.daemonHooks.daemonReady = { ready += 1 }
+            // Only connection events start a read; each is awaited before the answer changes.
             model.receiveConnection(.connected(daemonBuild: 1))
-            await model.refreshSecureInstall()
+            let unverified = try #require(model.secureInstallTask)
+            await unverified.value
             #expect(ready == 0)
+
+            // A verified answer that arrives after its connection has gone counts for nothing.
+            var held: CheckedContinuation<Void, Never>?
+            model.daemonHooks.secureInstallStatus = {
+                await withCheckedContinuation { held = $0 }
+                return .verified
+            }
+            model.receiveConnection(.connected(daemonBuild: 1))
+            let superseded = try #require(model.secureInstallTask)
+            for _ in 0 ..< 10000 where held == nil {
+                await Task.yield()
+            }
+            let late = try #require(held)
+            model.receiveConnection(.disconnected(lastError: nil))
+            late.resume()
+            await superseded.value
+            #expect(ready == 0)
+
             model.daemonHooks.secureInstallStatus = { .verified }
-            await model.refreshSecureInstall()
-            #expect(ready >= 1)
+            for connection in 1 ... 2 {
+                model.receiveConnection(.connected(daemonBuild: 1))
+                let verified = try #require(model.secureInstallTask)
+                await verified.value
+                #expect(ready == connection)
+                model.receiveConnection(.disconnected(lastError: nil))
+            }
         }
 
         private static func keyCount(_ store: InMemorySecretStore, _ profiles: [TunnelProfile]) async throws -> Int {
