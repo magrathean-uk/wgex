@@ -300,54 +300,13 @@ Build flags in `build-xcframework.sh`: `GOTOOLCHAIN=local GOFLAGS=-mod=vendor GO
 
 ### 6.2 C ABI (`Engine/go/bridge/wgex.h`)
 
-```c
-#pragma once
-#include <stdint.h>
-#include <stddef.h>
+[`wgex.h`](../Engine/go/bridge/wgex.h) is the only declaration of the ABI: the structures, error codes, event kinds, functions, who frees what, and the rules for callbacks. [`abi_test.go`](../Engine/go/bridge/abi_test.go) fails when the function names in the header and in the bridge differ, and `EngineActor` refuses an engine whose `wgex_abi_version()` is not the header's `WGEX_ABI_VERSION`. The points that are easiest to get wrong:
 
-typedef int64_t wgex_handle;                 // > 0 valid; < 0 error code
-typedef enum { WGEX_OK = 0, WGEX_EINVAL = -1, WGEX_ENOMEM = -2, WGEX_EHANDLE = -3, WGEX_ETUN = -4,
-               WGEX_EBIND = -5, WGEX_ECONFIG = -6, WGEX_EUP = -7, WGEX_ESTATE = -8, WGEX_EINTERNAL = -99 } wgex_error_t;
-typedef void (*wgex_log_fn)(void *ctx, int32_t level, const char *msg, size_t len);     // msg not NUL-terminated; copy immediately
-typedef void (*wgex_event_fn)(void *ctx, int32_t kind, const char *json, size_t len);  // engine/health/transport events
+- **Creation.** `wgex_create_params` holds, in this order, the tunnel device, the interfaces its sockets are bound to, the transport, the mobile quirks, the log and event callbacks with their contexts, and `log_level`. `log_level` (0 default, which is info; 1 debug; 2 error; 3 off) drops a line before it is formatted. It is not the scale of the `level` that the log callback receives (0 debug, 1 info, 2 error).
+- **Blocking.** Only `wgex_resolve` waits on the network. It returns after at most servers × 2 attempts (UDP, then TCP for a truncated answer) × the attempt timeout, which is 2 s by default and at most 10 s, with 1 to 8 servers. Call it off the main thread. The other functions may wait for local work, such as opening sockets or, in `wgex_destroy` outside a callback, the teardown and the callbacks in flight.
+- **Late completion of a lookup.** The C call cannot be cancelled. `EngineActor.resolve` runs each call on a thread of its own and stops awaiting it at its deadline (by default 4 s for each server plus 1 s, at most 60 s) or when the task is cancelled. That ends only the await: the native call may keep its thread until it returns, and the wrapper then frees the late result and discards it. A lookup belongs to no engine handle, so `wgex_destroy` and `EngineActor.shutdown()` neither stop it nor wait for it.
 
-typedef struct {
-    int32_t     tun_kind;          // 0 = NE utun fd (mtu must be 0), 1 = packet fd (socketpair), 2 = create utun (root)
-    int32_t     tun_fd;            // for kinds 0 and 1
-    const char *tun_name;          // kind 2: "utun" (auto-assign); NULL otherwise
-    int32_t     mtu;               // kinds 1 and 2
-    int32_t     bind_ifindex_v4;   // 0 = unbound
-    int32_t     bind_ifindex_v6;   // 0 = unbound
-    const char *transport_json;    // TransportSpec; {"kind":"udp"} default
-    int32_t     mobile_quirks;     // 1 on iOS/tvOS: DisableSomeRoamingForBrokenMobileSemantics after each apply
-    wgex_log_fn log;   void *log_ctx;
-    wgex_event_fn event; void *event_ctx;
-} wgex_create_params;
-
-/* Process-wide settings; applied by the first wgex_create in the process, later calls with different values return WGEX_ESTATE.
-   queue_profile is ignored on macOS (wireguard-go queue sizes are consts there). */
-typedef struct { int64_t memory_limit_bytes; int32_t gc_percent; int32_t queue_profile; } wgex_process_params;
-int32_t      wgex_configure_process(const wgex_process_params *p);
-
-wgex_handle  wgex_create(const wgex_create_params *p);
-int32_t      wgex_set_config(wgex_handle h, const uint8_t *uapi, size_t len);        // full replace (replace_peers=true); parsed from bytes, never converted to a Go string; previous config restored on error
-int32_t      wgex_update_endpoints(wgex_handle h, const uint8_t *uapi, size_t len);  // only public_key / update_only=true / endpoint lines; no session loss
-int32_t      wgex_up(wgex_handle h);
-int32_t      wgex_down(wgex_handle h);
-int32_t      wgex_destroy(wgex_handle h);                                             // drains callbacks; returns only after no callback is in flight
-int32_t      wgex_bump_sockets(wgex_handle h, int32_t ifindex_v4, int32_t ifindex_v6); // rebind UDP inner transport; replaces a previous attempt, which then reports nothing
-int32_t      wgex_set_transport(wgex_handle h, const char *transport_json, size_t len); // swaps SwitchBind's inner transport; never blocks on network
-int32_t      wgex_force_handshake(wgex_handle h);                                     // per peer: ExpireCurrentKeypairs + SendHandshakeInitiation; no peer replacement
-int32_t      wgex_force_handshake_peer(wgex_handle h, const uint8_t *public_key, size_t len); // the same for one peer; the others keep their sessions
-int32_t      wgex_find_utun_fd(void);                                                 // iOS/tvOS: descriptor scan; -1 if none
-char        *wgex_public_stats_json(wgex_handle h);                                   // caller frees with wgex_free
-const char  *wgex_tun_name(wgex_handle h);
-int32_t      wgex_free_os_memory(void);
-void         wgex_free(void *p);
-const char  *wgex_build_info(void);                                                   // static JSON {app_version, build, engine_commit, go, script_sha}
-```
-
-Rules: no function blocks on the network; callbacks run on Go threads (unknown executor); `wgex_destroy` waits for callback drain with a `WaitGroup`; registry under `sync.Mutex`; no package-global logger; no signal handlers; `wgex_set_config` keeps the last good document and re-applies it when `IpcSet` fails.
+Implementation rules: the handle registry is guarded by a `sync.Mutex`; no package-global logger; no signal handlers.
 
 ### 6.3 Memory governor
 
