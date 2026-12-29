@@ -119,6 +119,21 @@ func TestChaosRules(t *testing.T) {
 	}
 }
 
+func TestLossFlagRange(t *testing.T) {
+	for value, ok := range map[string]bool{
+		"0": true, "0.5": true, "100": true,
+		"NaN": false, "Inf": false, "+Inf": false, "-Inf": false, "-1": false, "100.5": false,
+	} {
+		o, err := parseFlags([]string{"--loss", value}, io.Discard)
+		if err != nil {
+			t.Fatalf("--loss %s: %v", value, err)
+		}
+		if _, err := buildConfig(o); (err == nil) != ok {
+			t.Errorf("--loss %s: err = %v, want accepted %t", value, err, ok)
+		}
+	}
+}
+
 func TestHostsAndConf(t *testing.T) {
 	h, err := hosts(netip.MustParsePrefix("10.77.0.0/24"), 2)
 	if err != nil || h[0] != server4 || h[2] != client4b {

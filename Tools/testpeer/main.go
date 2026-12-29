@@ -155,7 +155,8 @@ func buildConfig(o *options) (Config, error) {
 		}
 		cfg.Chaos.AllowOnlyFrom = []netip.Prefix{p}
 	}
-	if o.loss < 0 || o.loss > 100 {
+	// NaN parses as a float and fails every comparison, so the range is required rather than its outside refused.
+	if !(o.loss >= 0 && o.loss <= 100) {
 		return cfg, errors.New("--loss must be 0..100")
 	}
 	if o.dropAfter < 0 || o.latencyMS < 0 || o.mtu < 576 || o.mtu > 65535 || o.counterInterval <= 0 {
