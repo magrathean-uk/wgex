@@ -250,7 +250,9 @@
                     field(MacStrings.dns, text: $model.draft.dns, target: .dns)
                 }
                 ForEach(Array(model.draft.peers.enumerated()), id: \.element.id) { index, peer in
-                    MacServerSection(model: model, peerID: peer.id, number: model.draft.peers.count > 1 ? index + 1 : nil)
+                    MacServerSection(
+                        model: model, peerID: peer.id, position: index, number: model.draft.peers.count > 1 ? index + 1 : nil,
+                    )
                 }
                 Section(MacStrings.advanced) {
                     field(MacStrings.listenPort, text: $model.draft.listenPort, target: .listenPort)
@@ -328,13 +330,21 @@
     package struct MacServerSection: View {
         @Bindable package var model: ProfileEditorModel
         package let peerID: UUID
+        /// Where the form found this server, checked before use: the list can change before the section is drawn again.
+        package let position: Int
         @State private var copier = SecretCopyController()
         @State private var confirmsPSKRotation = false
         /// Shown as "Server 1", "Server 2" when the tunnel has more than one server.
         package let number: Int?
 
+        private var currentIndex: Int? {
+            let peers = model.draft.peers
+            return peers.indices.contains(position) && peers[position].id == peerID
+                ? position : peers.firstIndex { $0.id == peerID }
+        }
+
         package var body: some View {
-            if let index = model.draft.peers.firstIndex(where: { $0.id == peerID }) {
+            if let index = currentIndex {
                 let peer = $model.draft.peers[index]
                 Section(number.map { MacStrings.serverNumber($0) } ?? MacStrings.server) {
                     MacCaptionedRow(model: model, field: .publicKey(peerID)) {
