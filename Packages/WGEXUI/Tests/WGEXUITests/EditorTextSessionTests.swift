@@ -103,12 +103,16 @@ private struct EditorTextSessionTests {
         let withKeys = model.draft.peers.filter { model.presharedKeyForField(peerID: $0.id) != nil }
         try #require(withKeys.count >= 1)
         let expected = Dictionary(uniqueKeysWithValues: withKeys.map { ($0.publicKey, model.presharedKeyForField(peerID: $0.id)) })
+        let order = model.draft.peers.map(\.publicKey)
+        try #require(Set(order).count >= 2)
         var session = EditorTextSession()
         try session.open(model, hidingKeys: true)
         let parts = session.text.components(separatedBy: "[Peer]")
         session.text = ([parts[0]] + parts.dropFirst().reversed()).joined(separator: "[Peer]")
+        #expect(session.isEdited)
         let returned = session.returnToForm(model)
         #expect(returned)
+        #expect(model.draft.peers.map(\.publicKey) == Array(order.reversed()))
         for peer in model.draft.peers {
             #expect(model.presharedKeyForField(peerID: peer.id) == expected[peer.publicKey] ?? nil)
         }
