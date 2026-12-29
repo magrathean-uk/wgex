@@ -28,6 +28,23 @@ class ReceiverTests(unittest.TestCase):
         receiver.poll()
         self.assertEqual(receiver.observations[0]["proto"], "tcp")
 
+    def test_another_protocols_marker_on_the_dns_port_is_ignored(self):
+        receiver = R.Receiver.__new__(R.Receiver)
+        receiver.scope, receiver.controls, receiver.observations = "outside_tunnel", set(), []
+        receiver.last_poll, receiver.healthy = time.monotonic(), True
+        sock = Mock()
+        source = ("192.0.2.9", 40000)
+        sock.recvfrom.side_effect = [(b"WGEXLEAK fixture", source), (R.payload("dns", "fixture-question"), source)]
+        key = Mock(fileobj=sock, data=("192.0.2.1", 5353, "dns"))
+        receiver.selector = Mock()
+        receiver.selector.select.return_value = [(key, 1)]
+        receiver.poll()
+        sock.sendto.assert_not_called()
+        self.assertEqual(receiver.observations, [])
+        receiver.poll()
+        sock.sendto.assert_called_once()
+        self.assertEqual([item["nonce"] for item in receiver.observations], ["fixture-question"])
+
     def test_system_resolver_edns_query_gets_a_well_formed_answer(self):
         query = bytearray(R.payload("dns", "fixture-system"))
         query[10:12] = b"\0\1"
