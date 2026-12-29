@@ -220,7 +220,8 @@ PY
 fixture_keys
 
 if bash "$T/govulncheck/run.sh" >"$OUT/govulncheck.log" 2>&1; then
-  printf 'ok    %-22s seven offline fallback and failure-propagation cases\n' govulncheck
+  printf 'ok    %-22s %d offline fallback and failure-propagation cases\n' govulncheck \
+    "$(grep -c '^govulncheck regression: .* passed$' "$OUT/govulncheck.log")"
   pass=$((pass + 1))
 else
   printf 'FAIL  %-22s fallback regression\n' govulncheck
