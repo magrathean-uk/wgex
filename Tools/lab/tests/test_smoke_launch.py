@@ -135,7 +135,8 @@ case "${0##*/}" in
   scp)
     files=()
     for arg; do if [[ -f "$arg" && "$arg" == */guest/* ]]; then files+=("$arg"); fi; done
-    guest cp "${files[@]}" "${!##*:}" ;;
+    target="${!#}"
+    guest cp "${files[@]}" "${target##*:}" ;;
   clean-guest.sh)
     case "$1" in
       header) echo header >"$3" ;;
