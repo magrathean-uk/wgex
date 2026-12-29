@@ -4450,7 +4450,8 @@ done
         os.symlink("absent.swift", root / "Apps/Dangling.swift")
         result, _ = prove()
         self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertIn("snapshot did not stage every copied/new file: Apps/Dangling.swift\n", result.stderr)
+        self.assertIn("snapshot cannot keep these symbolic links: Apps/Dangling.swift -> absent.swift "
+                      "(target is not a file in the snapshot)\n", result.stderr)
 
     def test_completeness_refuses_a_sourced_file_git_does_not_track(self):
         """M1-10t fix 1 item 1 (SCRIPTS-VERIFY F1): a tracked script that sources an untracked helper (present on disk) or a
@@ -9182,6 +9183,130 @@ class JobsCapTests(unittest.TestCase):
                 found = self.uncapped(text.replace(command + cap, command))
                 self.assertEqual(len(found), 1, found)
                 self.assertTrue(found[0][1].startswith(command), found)
+
+
+class StagedTreeTests(unittest.TestCase):
+    """The disposable tree of `just staged-tree-proof` holds what Git records: links as links, files with their modes."""
+    LINT = ('#!/bin/bash\ngit ls-files --stage >"$STAGED_TREE_SEEN"\n'
+            'git ls-files | while read -r name; do [[ ! -L "$name" ]] || echo "$name -> $(readlink "$name")"; done '
+            '>>"$STAGED_TREE_SEEN"\n')
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="wgex-staged-tree-", dir=os.environ.get("TMPDIR"))
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.root = self.work / "checkout"
+        for name in ("Config/Scripts/lib.sh", "Config/Scripts/build_root.py", "Config/Scripts/tests/staged-tree.py"):
+            self.write(name, (ROOT / name).read_text())
+        self.write("Tools/lint/check-licences.sh", "exit 0\n")
+        self.write("Sources/plain.txt", "plain\n")
+        self.write("Sources/tool.sh", "exit 0\n").chmod(0o755)
+        self.link("Tests/plain.txt", "../Sources/plain.txt")
+        self.link("Tests/again.txt", "plain.txt")
+        self.git("init", "-q", "--template=")
+        self.git("add", "-A")
+        (self.work / "bin").mkdir()
+        (self.work / "bin/just").write_text(self.LINT)
+        (self.work / "bin/just").chmod(0o755)
+        self.seen = self.work / "seen"
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def link(self, name, target):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.symlink_to(target)
+
+    def git(self, *arguments):
+        return subprocess.run(["git", "-C", str(self.root), *arguments], check=True, capture_output=True, text=True).stdout
+
+    def proof(self):
+        self.seen.unlink(missing_ok=True)
+        environment = os.environ | {"PATH": f"{self.work / 'bin'}:{os.environ['PATH']}", "TMPDIR": str(self.work),
+                                    "WGEX_BUILD_ROOT": str(self.work / "builds"), "STAGED_TREE_SEEN": str(self.seen)}
+        return subprocess.run([sys.executable, "-I", "-B", str(self.root / "Config/Scripts/tests/staged-tree.py")],
+                              env=environment, capture_output=True, text=True, timeout=60)
+
+    def module(self):
+        spec = importlib.util.spec_from_file_location("staged_tree", ROOT / "Config/Scripts/tests/staged-tree.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_the_linters_see_the_tree_that_git_records(self):
+        self.write("docs/new.md", "new\n")
+        self.link("docs/new-link.md", "new.md")
+        result = self.proof()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("(3 symbolic links), 2 new files all staged", result.stdout)
+        seen = self.seen.read_text().splitlines()
+        self.git("add", "-A")
+        self.assertEqual([line for line in seen if " -> " not in line], self.git("ls-files", "--stage").splitlines())
+        self.assertEqual([line for line in seen if " -> " in line],
+                         ["Tests/again.txt -> plain.txt", "Tests/plain.txt -> ../Sources/plain.txt",
+                          "docs/new-link.md -> new.md"])
+        modes = {line.split("\t")[1]: line.split()[0] for line in seen if " -> " not in line}
+        self.assertEqual((modes["Sources/plain.txt"], modes["Sources/tool.sh"], modes["Tests/plain.txt"]),
+                         ("100644", "100755", "120000"))
+
+    def test_a_link_that_reaches_no_copied_file_stops_the_proof(self):
+        self.write(".gitignore", "Sources/ignored.txt\n")
+        self.write("Sources/ignored.txt", "ignored, so the proof never copies it\n")
+        (self.work / "outside.txt").write_text("outside\n")
+        for target, reason in (("../Sources/gone.txt", "target is not a file in the snapshot"),
+                               ("../Sources/ignored.txt", "target is not a file in the snapshot"),
+                               ("../Sources", "target is not a file in the snapshot"),
+                               ("bad.txt", "target is not a file in the snapshot"),
+                               ("../Sources/gone/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/../plain.txt", "target is not a file in the snapshot"),
+                               ("../Sources/plain.txt/", "target is not a file in the snapshot"),
+                               ("../../outside.txt", "target outside the repository"),
+                               (str(self.root / "Sources/plain.txt"), "absolute target")):
+            with self.subTest(target=target):
+                self.link("Tests/bad.txt", target)
+                self.git("add", "Tests/bad.txt")
+                result = self.proof()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"Tests/bad.txt -> {target} ({reason})", result.stderr)
+                self.assertFalse(self.seen.exists(), "the linters ran")
+                (self.root / "Tests/bad.txt").unlink()
+
+    def test_a_deleted_target_stops_the_proof_and_a_deleted_file_does_not(self):
+        (self.root / "Sources/tool.sh").unlink()
+        result = self.proof()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        (self.root / "Sources/plain.txt").unlink()
+        result = self.proof()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Tests/plain.txt -> ../Sources/plain.txt (target is not a file in the snapshot)", result.stderr)
+
+    def test_an_index_that_differs_from_the_copy_is_refused(self):
+        module = self.module()
+        tree = self.work / "tree"
+        tree.mkdir()
+        copied = module.copy_files(self.root, self.git("ls-files").splitlines(), tree)
+
+        def git(*arguments, text=None):
+            return subprocess.run(["git", "-C", str(tree), *arguments], check=True, capture_output=True, text=True,
+                                  input=text).stdout.strip()
+        git("init", "-q", "--template=")
+        git("add", "-A")
+        module.check_index(tree, copied)
+        other = git("hash-object", "-w", "--stdin", text="../Sources/tool.sh")
+        for change, reason in ((("--cacheinfo", f"120000,{other},Tests/plain.txt"), "Tests/plain.txt (another link text)"),
+                               (("--cacheinfo", f"100644,{other},Tests/plain.txt"), "Tests/plain.txt (mode 100644, not 120000)"),
+                               (("--chmod=-x", "Sources/tool.sh"), "Sources/tool.sh (mode 100644, not 100755)"),
+                               (("--force-remove", "Sources/plain.txt"), "Sources/plain.txt (not staged)")):
+            with self.subTest(reason):
+                git("update-index", *change)
+                with self.assertRaisesRegex(RuntimeError, re.escape(reason)):
+                    module.check_index(tree, copied)
+                git("add", "-A")
+                module.check_index(tree, copied)
 
 
 class PackageResolvedTests(unittest.TestCase):
