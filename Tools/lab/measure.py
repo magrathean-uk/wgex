@@ -103,6 +103,8 @@ def effect(direction, traffic, text):
     return lines, failed
 
 
+# What tart/guest/peerloss.sh prints when its lift fails. A FAIL line of the injection is not here: verify and effect judge that step.
+LIFT_FAILURES = ("FAIL the lab anchor could not be flushed", "FAIL the pf reference could not be released")
 SAMPLE = re.compile(r"^S (\d+\.\d+) (ok|FAIL)(?: (.*))?$")
 
 
@@ -120,6 +122,13 @@ def parse_samples(text):
 
 def analyze(text):
     """(report lines, failed). Every figure is a number or an explicit FAIL, never blank."""
+    seen = set(text.splitlines())
+    unlifted = [line for line in LIFT_FAILURES if line in seen]
+    lines, failed = _figures(text)
+    return unlifted + lines, failed or bool(unlifted)
+
+
+def _figures(text):
     marks, samples = parse_samples(text)
     inject, lift = marks.get("inject"), marks.get("lift")
     if inject is None or lift is None:

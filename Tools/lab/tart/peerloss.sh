@@ -64,7 +64,7 @@ while IFS= read -r line; do rules+=("$line"); done < <(python3 -I -B "$measure" 
 # 2. Baseline, with the status sampler running for the whole run.
 total=$((baseline + hold + recover + 60))
 cleanup() {
-  run lift "$anchor" >/dev/null 2>&1 || true
+  run lift "$anchor" >>"$file" 2>&1 || log 'FAIL the clean-up on exit could not lift the block; see the lines above'
   run traffic-stop >/dev/null 2>&1 || true
   run sampler-stop >/dev/null 2>&1 || true
 }
@@ -89,7 +89,9 @@ effect_failed=0
 python3 -I -B "$measure" effect "$direction" "$traffic" "$capture" | tee -a "$file" || effect_failed=1
 
 # 4. Lift, watch recovery, collect the samples, then judge.
-run lift "$anchor" | tee -a "$file"
+# A lift that failed does not end the run here: the samples are still collected, and the judge names the reason.
+lift_failed=0
+run lift "$anchor" | tee -a "$file" || lift_failed=1
 sleep "$recover"
 run traffic-stop || true
 run sampler-stop >>"$file"
@@ -97,7 +99,7 @@ trap - EXIT
 log '== result'
 analysis=0
 python3 -I -B "$measure" analyze "$file" | tee -a "$file" || analysis=1
-if ((effect_failed || analysis)); then
+if ((effect_failed || lift_failed || analysis)); then
   log 'FAIL peerloss'
   exit 1
 fi
