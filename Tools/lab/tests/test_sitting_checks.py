@@ -378,6 +378,18 @@ class Fake(C.Runner):
         return [result for result in self.log if result.argv[0] == program]
 
 
+class TickingFake(Fake):
+    """A Fake whose clock moves on by `tick` seconds at every reading, as a real one does."""
+
+    def __init__(self, tick, rules=()):
+        super().__init__(rules)
+        self.tick = tick
+
+    def monotonic(self):
+        self.t += self.tick
+        return self.t
+
+
 def ok(out="", err=""):
     return (0, out, err)
 
@@ -1142,6 +1154,49 @@ class Watches(Base):
         for _, timeout in fake.timeouts:
             self.assertIsNotNone(timeout)
             self.assertLessEqual(timeout, 120)
+
+    def test_leakwatch_measures_with_a_fraction_of_a_second_to_spare(self):
+        # 50 samples of 0.37 s with 2 s between them leave 1.5 s: one more request of one second still fits.
+        def watch(last):
+            def answer(argv, fake):
+                if fake.t > 118:
+                    return last(argv, fake)
+                fake.t += 0.27  # and the 0.1 s that Fake.run adds
+                return http(VPS4)
+
+            return TickingFake(1e-6, [(["/usr/bin/curl", "-4"], answer)])
+
+        def hang(argv, fake):
+            fake.t += float(argv[argv.index("--max-time") + 1])
+            return (28, "", "curl: (28) timed out\n")
+
+        healthy = watch(lambda argv, fake: http(VPS4))
+        text = self.passes(["leakwatch", "--vps4", VPS4], healthy)
+        self.assertIn("no outage seen", text)
+        self.assertNotIn("not asked", text)
+        outage = watch(hang)
+        self.assertIn("exit 28", self.fails(["leakwatch", "--vps4", VPS4], outage, "VPS4 did not return within 120"))
+        for fake in (healthy, outage):
+            self.assertEqual(len(fake.timeouts), 51)
+            for (argv, timeout), start in zip(fake.timeouts, fake.starts):
+                self.assertLessEqual(start + float(argv[argv.index("--max-time") + 1]), 120)
+                self.assertLessEqual(start + timeout, 120.001)
+
+    def test_leakwatch_adds_no_outage_when_the_budget_runs_out_before_a_request(self):
+        def watch(first):
+            fake = TickingFake(0.2, [(["/usr/bin/curl", "-4"], first)])
+            # 1.1 s are left when the watch looks, and less than one when the probe does.
+            fake.sleep = lambda seconds: setattr(fake, "t", 118.9)
+            return fake
+
+        fake = watch(http(VPS4))
+        self.assertIn("no outage seen", self.passes(["leakwatch", "--vps4", VPS4], fake))
+        self.assertEqual(len(fake.timeouts), 1)
+        # An outage that was measured still stands, and a watch without any request proves nothing.
+        self.fails(["leakwatch", "--vps4", VPS4], watch(DNS_FAIL), "VPS4 did not return within 120")
+        fake = TickingFake(0.6)
+        self.fails(["leakwatch", "--vps4", VPS4, "--window", "2"], fake, "no probe ran")
+        self.assertEqual(fake.timeouts, [])
 
     def test_phasewatch_reply_after_the_window_fails(self):
         def answer(argv, fake):
