@@ -127,7 +127,7 @@ else
 fi
 
 if (($# == 0)); then
-  # Whole-tree run: check the vendor ledger and the explicit wgextest-only
+  # Whole-tree run: check the vendor ledger and the explicit test-only
   # module notices (gvisor, google/btree, x/exp and x/time), including licence texts.
   for module in gvisor.dev/gvisor github.com/google/btree golang.org/x/exp golang.org/x/time; do
     licence="Engine/go/vendor/$module/LICENSE"
