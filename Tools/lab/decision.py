@@ -11,6 +11,7 @@ Inputs: the Mac gate ledgers per guest OS (Tools/lab/gate-ledger.py), the scope 
 each (passed, failed, waived or unavailable) per guest OS, the iPhone and iPad records of Tools/device, and a stated Linux status.
 A row's `passed` counts only with its `evidence`: the path of the row's verdict.json, from the folder of the scope file or
 absolute. That verdict is opened and must be of the row, of this commit, of this guest OS and accepted live (check-verdicts.py).
+Each guest OS takes one ledger and one scope file, and each device family one record; a second one is an input fault.
 A track's verdict is read off its inputs by fixed rules and decides nothing else:
 
     withheld            a ledger step failed, was omitted or changed binaries, or the ledger lists no executed tests; a row
@@ -75,6 +76,14 @@ def split_assignment(text, what, problems):
         problems.append(f"{what}: expected NAME=VALUE, got {text!r}")
         return None, None
     return key, value
+
+
+def keep_first(records, key, value, problems, what):
+    """Keep one record per key. A second one is an input fault, whatever it says, so no order of the files hides a finding."""
+    if key in records:
+        problems.append(f"{what} is given more than once; name one file")
+    else:
+        records[key] = value
 
 
 class Track:
@@ -311,14 +320,14 @@ def build(args):
         os_name, path = split_assignment(text, "--mac-ledger", loose)
         data = load(path, mac_issues.problems, f"macOS {os_name} ledger") if path else None
         if data is not None and OS.fullmatch(os_name or ""):
-            ledgers[os_name] = data
+            keep_first(ledgers, os_name, data, mac_issues.problems, f"macOS {os_name} ledger")
         elif data is not None:
             loose.append(f"--mac-ledger OS must be 26 or 27, got {os_name!r}")
     for text in args.scope:
         os_name, path = split_assignment(text, "--scope", loose)
         data = load(path, mac_issues.problems, f"macOS {os_name} scope status") if path else None
         if data is not None and OS.fullmatch(os_name or ""):
-            scopes[os_name] = (data, Path(path).resolve().parent)
+            keep_first(scopes, os_name, (data, Path(path).resolve().parent), mac_issues.problems, f"macOS {os_name} scope status")
         elif data is not None:
             loose.append(f"--scope OS must be 26 or 27, got {os_name!r}")
     mobile_issues = Track("mobile")
@@ -326,7 +335,7 @@ def build(args):
         family, path = split_assignment(text, "--device", loose)
         data = load(path, mobile_issues.problems, f"{family} record") if path else None
         if data is not None and family in ("iphone", "ipad"):
-            devices[family] = data
+            keep_first(devices, family, data, mobile_issues.problems, f"{family} record")
         elif data is not None:
             loose.append(f"--device must be iphone or ipad, got {family!r}")
     waivers = {}

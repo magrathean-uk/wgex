@@ -15,6 +15,9 @@ signs and publishes nothing, and the owner's sign-off line stays empty until the
 | Linux status | stated by whoever ran it | `--linux passed|failed|waived|unavailable --linux-commit SHA --linux-reason TEXT` |
 | Dependency and licence reviews | `Tools/lint/notices.py --check`, `just check-package-deps`, govulncheck | `--review NAME=STATUS[:REASON]` |
 
+Give one ledger and one scope file per guest OS, and one record per device family. A second one makes its track **invalid**,
+whatever the files say.
+
 Every input must name the commit. A Mac ledger carries it as `candidate`; a scope file as `commit`; a device record as
 `candidate_sha` (a prefix of seven digits or more is accepted). A Linux `passed` or `failed` must name its commit too.
 
@@ -43,6 +46,8 @@ A failed step cannot be waived.
   step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
   class, a device record that does not hold the whole checklist or does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
+- A second ledger, scope file or device record for the same guest OS or device family is a fault too, in whatever order the
+  files are given.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.
 
