@@ -265,8 +265,8 @@ func TestLifecycleReadbackMismatch(t *testing.T) {
 	if !errors.Is(c.Start(context.Background(), q), ErrVerification) {
 		t.Fatal("expected verification error")
 	}
-	if reflect.DeepEqual(calls(f), []string{}) {
-		t.Fatal("no effects")
+	if !containsOrder(calls(f), []string{"routes:observe"}) {
+		t.Fatal("routes not read back", calls(f))
 	}
 }
 
