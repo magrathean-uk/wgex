@@ -670,19 +670,30 @@ class Guest:
         self.quit_works, self.unregister_hangs, self.offer_shown = True, False, True
         self.tunnel_after_install = True
         self.restarted = False
+        self.approval_pending = False
         self.purge = False
         self.calls = []
 
     def services(self):
         enabled = "[enabled, allowed, not notified]"
         disabled = "[disabled, allowed, not notified]"
+    def approve(self, deadline):
+        self.calls.append(("approve",))
+        self.approval_pending = True
+        return True
+
+    def finish_approval(self):
+        """The console step's result, only for an approval that was asked for, and only once."""
+        pending, self.approval_pending = self.approval_pending, False
+        return dict(result="typed", startedAt="2026-11-12T01:11:37Z") if pending else None
+
         return (f"launchdJob={'present' if self.daemon else 'absent'}\ndaemonPid={7869 if self.daemon else 'none'}\n"
                 f"btmDaemon={enabled if self.daemon else disabled}\nbtmApp={enabled if self.login_item else disabled}\n")
 
     def action(self, action, *args, **kw):
         self.calls.append((action,) + args)
         if action == "cli-start":
-            self.cli, self.purge = "running", args[0] == "purge"
+            self.cli, self.purge, self.cli_polls = "running", args[0] == "purge", 0
             return b"startedAt=1794445891.512\n"
         if action == "cli-result":
             self.cli_polls += 1
@@ -799,8 +810,7 @@ def driven(guest, **overrides):
                    generate=generate, observe=observe, quit_app=lambda: guest.calls.append(("quit",)) or setattr(guest, "app", False),
                    read_dump=guest.dump, click_id=guest.click, lab=guest.lab, open_settings=lambda: "1",
                    select_settings_tab=lambda *a: guest.calls.append(("tab",) + a[1:]), close_settings=lambda *a: None,
-                   console_approval=lambda deadline: guest.calls.append(("approve",)) or True,
-                   console_finish=lambda: dict(result="typed", startedAt="2026-11-12T01:11:37Z"), guest_action=guest_action,
+                   console_approval=guest.approve, console_finish=guest.finish_approval, guest_action=guest_action,
                    status=lambda *a, **kw: dict(phase="active", protection="protected") if guest.connected else dict(phase="failed", protection="blocked"),
                    pause=lambda seconds: setattr(live.runner, "clock", live.runner.clock + seconds))
     patches.update(overrides)
@@ -828,6 +838,9 @@ class DriverTests(unittest.TestCase):
         self.assertEqual([(r["state"], r["role"]) for r in records],
                          [("protected", "beforeUninstall:keep"), ("unprotected", "afterUninstall:keep"), ("protected", "afterFreshInstall:keep"),
                           ("protected", "beforeUninstall:purge"), ("unprotected", "afterUninstall:purge"), ("protected", "afterFreshInstall:purge")])
+        kinds = [call[0] for call in guest.calls]
+        for start in (i for i, kind in enumerate(kinds) if kind == "cli-start"):
+            self.assertEqual(kinds[start:kinds.index("cleanup", start)].count("approve"), 1, "each uninstall asks for its own approval")
         observation = live.row_observation
         self.assertEqual(observation["uninstall"]["variants"]["keep"]["cli"]["reply"]["result"], "uninstalled")
         self.assertEqual(sorted(n for n, c in checks(observation).items() if not c["met"]), [])
