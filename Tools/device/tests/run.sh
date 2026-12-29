@@ -171,6 +171,22 @@ printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
 
+# A step recorded twice is refused: rebuilding the list would keep one answer and drop the other.
+for place in before after; do
+  mkdir -p "$WORK/twice-$place"
+  cp "$WORK/r1/record-iphone.json" "$WORK/r1/record-iphone.md" "$WORK/twice-$place/"
+  python3 -I -c 'import json, sys
+record = json.load(open(sys.argv[1]))
+at = next(i for i, step in enumerate(record["steps"]) if step["id"] == "A2")
+record["steps"].insert(at + (sys.argv[2] == "after"), {"id": "A2", "result": "pass", "note": ""})
+json.dump(record, open(sys.argv[1], "w"))' "$WORK/twice-$place/record-iphone.json" "$place"
+  cp "$WORK/twice-$place/record-iphone.json" "$WORK/twice-$place.json"
+  cp "$WORK/twice-$place/record-iphone.md" "$WORK/twice-$place.md"
+  expect "a second A2 $place the failed one is refused" 1 "more than once: A2" -- rec "$WORK/twice-$place" "q"
+  cmp -s "$WORK/twice-$place.json" "$WORK/twice-$place/record-iphone.json" || fail "the record with a repeated step was rewritten"
+  cmp -s "$WORK/twice-$place.md" "$WORK/twice-$place/record-iphone.md" || fail "the Markdown beside a repeated step was rewritten"
+done
+
 # Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
 built() { # built <out>: one short sitting on the build at $app
   printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$1" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21

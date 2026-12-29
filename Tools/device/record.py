@@ -175,6 +175,10 @@ def new_record(args, template):
 
 def sync_steps(record, template):
     """Add template steps the record lacks (a new record has none) and fill the ones that wait for a feature."""
+    ids = [step["id"] for step in record["steps"]]
+    repeated = sorted({step for step in ids if ids.count(step) > 1})
+    if repeated:
+        raise Refused("the record has steps more than once: " + ", ".join(repeated))
     known = {step["id"]: step for step in record["steps"]}
     template_ids = {step["id"] for step in template["steps"]}
     if set(known) - template_ids:
