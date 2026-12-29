@@ -1250,16 +1250,23 @@ def cutover_before_reboot_check(before):
     return _check("cutoverStateBeforeReboot", met, **detail)
 
 
-def intent_restored_check(before, after):
+def intent_restored_check(before, after, missed_deadline_seconds=None):
     """M03-T07: REBOOT-INTENT passes only when the persisted intent is restored after the reboot: the intended profile recorded
-    before the reboot is the active one after it, active and protected. A missing pre-reboot profile is a gap, never a pass."""
+    before the reboot is the active one after it, active and protected. A missing pre-reboot profile is a gap, never a pass.
+    missed_deadline_seconds is the length of a restoration wait that expired: the check is then never met, and `after`, read
+    once the wait was over, only says whether the intent came back late or not at all."""
     before = before if isinstance(before, dict) else {}
     after = after if isinstance(after, dict) else {}
     wanted = before.get("activeProfileID")
-    met = (isinstance(wanted, str) and after.get("activeProfileID") == wanted and after.get("phase") == "active"
-           and after.get("protection") == "protected")
-    detail = dict(intendedProfileBeforeReboot=wanted, statusAfterBoot={key: after.get(key) for key in ("phase", "protection", "activeProfileID")})
-    if not met:
+    restored = (isinstance(wanted, str) and after.get("activeProfileID") == wanted and after.get("phase") == "active"
+                and after.get("protection") == "protected")
+    met = restored and missed_deadline_seconds is None
+    detail = dict(intendedProfileBeforeReboot=wanted, statusAfterBoot={key: after.get(key) for key in ("phase", "protection", "activeProfileID")},
+                  missedDeadlineSeconds=missed_deadline_seconds)
+    if restored and not met:
+        detail["gap"] = (f"intentRestoredLate: the intended profile was not active and protected within the {missed_deadline_seconds} s "
+                         "restoration wait, only on the read after it")
+    elif not met:
         detail["gap"] = ("intentNotRestored: no intended profile before the reboot" if not isinstance(wanted, str) else
                          "intentNotRestored: the intended profile is not active and protected after the reboot")
     return _check("intentRestoredAfterBoot", met, **detail)

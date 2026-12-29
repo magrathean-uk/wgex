@@ -3912,15 +3912,17 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
                 records.append(session.generate("protected", role="bootSecretsRecovery"))
             elif kind is None:
                 # M03-T07: the persisted intent must come back on its own after the reboot (no driver action); a deadline is
-                # recorded and leaves the check unmet, never a pass.
+                # recorded and leaves the check unmet, never a pass, even when the status read after it shows the intent restored.
+                missed_deadline = None
                 try:
                     session.await_status("protected", timeout=INTENT_RESTORE_WAIT_SECONDS, phase="active")
                 except PollDeadline:
-                    pass
+                    missed_deadline = INTENT_RESTORE_WAIT_SECONDS
                 session.status()
                 intent_after = verdict.intent_snapshot(session.last_status)
                 session.row_observation["intentAfterBoot"] = intent_after
-                restored = verdict.intent_restored_check(session.row_observation["intentBeforeReboot"], intent_after)
+                restored = verdict.intent_restored_check(session.row_observation["intentBeforeReboot"], intent_after,
+                                                         missed_deadline_seconds=missed_deadline)
                 checks.append(restored)
                 if not restored["met"]:
                     gaps.append(restored["gap"])
