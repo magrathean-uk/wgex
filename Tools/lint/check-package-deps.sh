@@ -70,7 +70,7 @@ for root in sys.argv[1:]:
         active = True
         stack = []
         for number, line in enumerate(path.read_text().splitlines(), 1):
-            text = line.strip()
+            text = line.split("//")[0].strip()
             if text.startswith("#if "):
                 values = possible(text[4:])
                 stack.append((active, False in values))
@@ -86,7 +86,7 @@ for root in sys.argv[1:]:
                 stack[-1] = (parent, False)
             elif text == "#endif" and stack:
                 active = stack.pop()[0]
-            elif active and (found := re.search(r"\bimport\s+(?:(?:class|struct|func|enum|protocol|var|let|typealias)\s+)?(WGEXTesting|WGEXDaemonCoreTesting)\b", text.split("//")[0])):
+            elif active and (found := re.search(r"\bimport\s+(?:(?:class|struct|func|enum|protocol|var|let|typealias)\s+)?(WGEXTesting|WGEXDaemonCoreTesting)\b", text)):
                 sys.stderr.write(f"{path}:{number}: Release imports {found.group(1)} (M1-01, M1-15)\n")
                 failed = True
 sys.exit(1 if failed else 0)
