@@ -45,12 +45,20 @@
             let root = try DesignShotDirectory.create(directory)
             let isPad = UIDevice.current.userInterfaceIdiom == .pad
             let device = isPad ? Self.pad : Self.phone
-            for screen in isPad ? Self.padScreens : Self.phoneScreens {
+            let screens = isPad ? Self.padScreens : Self.phoneScreens
+            let prefix = isPad ? "ipad" : "iphone"
+            // What this set owes, in both appearances: the script copies nothing unless every one of them was captured.
+            let owed = screens.flatMap { screen in [false, true].map { Self.name(prefix, screen, dark: $0) } }
+            try Data((owed.joined(separator: "\n") + "\n").utf8).write(to: root.appending(path: "\(prefix).expected"), options: .atomic)
+            for screen in screens {
                 let size = Self.tallScreens.contains(screen) ? CGSize(width: device.size.width, height: Self.editorFullHeight) : device.size
                 let data = try await render(screen, size: size, insets: device.insets, dark: dark)
-                let name = "\(isPad ? "ipad" : "iphone")-\(screen.rawValue)-\(dark ? "dark" : "light").png"
-                try data.write(to: root.appending(path: name))
+                try data.write(to: root.appending(path: Self.name(prefix, screen, dark: dark)))
             }
+        }
+
+        private static func name(_ prefix: String, _ screen: IOSScreenPreview.Screen, dark: Bool) -> String {
+            "\(prefix)-\(screen.rawValue)-\(dark ? "dark" : "light").png"
         }
 
         private func render(_ screen: IOSScreenPreview.Screen, size: CGSize, insets: UIEdgeInsets, dark: Bool) async throws -> Data {
