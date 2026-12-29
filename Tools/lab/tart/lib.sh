@@ -278,6 +278,14 @@ lab_trust() {
   # `wgex-lab-guest=macosNN` (M03-T11): trusting one guest replaces only lines
   # with its tag or its exact key (an untagged line from before the tag) and
   # keeps every other line, so the macOS 26 and macOS 27 guests both verify.
+  # A dry run without fixture tools has no guest to ask: it prints the plan and
+  # neither looks a key up nor touches the file.
+  if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
+    lab_print "$LAB_WRAPPER" ip "$LAB_VM"
+    lab_print ssh-keyscan -t ed25519 -T 5 '<guest address>'
+    printf 'ssh-host-key-pinned: plan (macos%s in %s)\n' "$LAB_GUEST_MAJOR" "$LAB_KNOWN_HOSTS"
+    return
+  fi
   local addresses address subnet key fingerprint tag line current="" kept="" written fields
   addresses="$(lab_inventory ip "$LAB_VM")"
   address="${addresses%%$'\n'*}"
