@@ -451,9 +451,19 @@ class ToolsRunTests(unittest.TestCase):
         self.assertIn("outside the repository", inside.stderr)
         self.assertFalse((ROOT / "evidence").exists())
         with tempfile.TemporaryDirectory() as directory:
-            wrong_vm = self.run_tool(script, "edit", "--out", directory, env={"WGEX_LAB_VM": "macos26-wgex"})
-            self.assertNotEqual(wrong_vm.returncode, 0)
+            no_user = self.run_tool(script, "edit", "--out", directory, env={"WGEX_LAB_VM": "macos26-wgex"})
+            self.assertNotEqual(no_user.returncode, 0)
+            self.assertIn("WGEX_LAB_USER=admin", no_user.stderr)
             self.assertEqual(os.listdir(directory), [])
+
+    def test_a_guest_that_is_not_a_lab_vm_is_refused_before_the_evidence_is_begun(self):
+        # The stub raises, so that a driver that lost the check goes no further towards a guest.
+        passed = AssertionError("the driver accepted the guest")
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(MID.L, "evidence_begin", side_effect=passed) as begin:
+            with self.assertRaises(SystemExit) as raised:
+                MID.main(["edit", "--out", directory], environ={"WGEX_LAB_VM": "work-mac", "WGEX_LAB_USER": "admin"})
+            self.assertIn("WGEX_LAB_VM=macos26-wgex", str(raised.exception))
+            begin.assert_not_called()
 
 
 class OwnerDialogTests(unittest.TestCase):
