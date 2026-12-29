@@ -41,10 +41,25 @@ inside() {
   case "$1" in *..*) return 1 ;; "$lab"/*) return 0 ;; *) return 1 ;; esac
 }
 run_token() { [[ "${1:-}" =~ ^[0-9a-f]{16}$ ]] || fail 'the token of the run is missing or malformed'; }
-# The rules in the product's anchor; none when it does not exist. Without the right to ask, nothing is known.
+# The rules in the anchor "$1"; none when it does not exist, which pfctl reports as a failure like any other: so the list of
+# anchors is asked first. Fails when pf cannot be read, because then nothing is known.
 anchor_rules() {
-  sudo -n true 2>/dev/null || return 1
-  sudo -n pfctl -a "$anchor" -sr 2>/dev/null || true
+  local anchors
+  anchors="$(sudo -n pfctl -a "${1%/*}" -s Anchors 2>/dev/null)" || return 1
+  [[ "$anchors"$'\n' != *"$1"$'\n'* ]] || sudo -n pfctl -a "$1" -sr 2>/dev/null
+}
+# The timer behind a ruleset: after 15 minutes it flushes the anchor "$1" while that still holds rules marked "$2", and leaves
+# no note "$3" of itself. By then the anchor can hold a later run's rules, or the product's. While pf cannot be read it waits on.
+dead_man() {
+  local rules
+  trap 'kill "$!" 2>/dev/null; exit' TERM
+  sleep 900 &
+  wait "$!"
+  until rules="$(anchor_rules "$1")" && { [[ "$rules" != *"$2"* ]] || sudo -n pfctl -a "$1" -F all; }; do
+    sleep 60 &
+    wait "$!"
+  done
+  rm -f "$3"
 }
 # Ends the timer of a ruleset that is gone. A process that got the number of a finished timer is left alone.
 retire_timer() {
@@ -134,13 +149,10 @@ case "${1:?action required}" in
     case "${2:-}" in
       on)
         [[ "$(phase || true)" == idle ]] || fail 'the tunnel is not idle; the product anchor must not be in use'
-        rules="$(anchor_rules)" || fail 'the product anchor could not be read'
+        rules="$(anchor_rules "$anchor")" || fail 'the product anchor could not be read'
         [[ -z "$rules" ]] || fail 'the product anchor already holds rules; refusing to replace them'
-        # A dead-man flush, as the peer-loss block has: the anchor never stays loaded if the host loses the guest. It flushes only
-        # rules of this run: by then the anchor can hold a later run's, or the product's.
-        # shellcheck disable=SC2016 # Expanded by the inner shell.
-        nohup bash -c 'trap "kill \$!; exit" TERM; sleep 900 & wait "$!"; [[ "$(sudo -n pfctl -a "$1" -sr 2>/dev/null)" != *"$2"* ]] || sudo -n pfctl -a "$1" -F all' \
-          _ "$anchor" "$mark" >/dev/null 2>&1 </dev/null &
+        # A dead-man flush, as the peer-loss block has: the anchor never stays loaded if the host loses the guest.
+        nohup bash -c "$(declare -f anchor_rules dead_man); dead_man \"\$@\"" _ "$anchor" "$mark" "$lab/oversize-$token.pid" >/dev/null 2>&1 </dev/null &
         echo "$!" >"$lab/oversize-$token.pid"
         # Distinct rules with a label each (at most 63 bytes): 9000 lines of about 140 bytes read back as more than 1 MiB.
         perl -e 'for $p (1000 .. 9999) { printf "block drop quick proto udp from 192.0.2.1 to 198.51.100.1 port = %d label \"%s%05d-xxxxxxxxxx\"\n", $p, $ARGV[0], $p }' "$mark" |
@@ -151,12 +163,12 @@ case "${1:?action required}" in
         echo "pf-section-bytes: $(sudo -n pfctl -a "$anchor" -sr 2>/dev/null | wc -c | tr -d ' ')"
         ;;
       off)
-        rules="$(anchor_rules)" || fail 'the product anchor could not be read, so the oversize ruleset may still be loaded'
+        rules="$(anchor_rules "$anchor")" || fail 'the product anchor could not be read, so the oversize ruleset may still be loaded'
         result='oversize: not held by this run'
         if [[ "$rules" == *"$mark"* ]]; then
           # Until the rules are gone the timer stays: it is the second try.
           sudo -n pfctl -a "$anchor" -F all >/dev/null 2>&1 || fail 'the oversize ruleset could not be flushed'
-          rules="$(anchor_rules)" || fail 'the product anchor could not be read back'
+          rules="$(anchor_rules "$anchor")" || fail 'the product anchor could not be read back'
           [[ "$rules" != *"$mark"* ]] || fail 'the oversize ruleset is still loaded'
           result='oversize: flushed'
         fi
@@ -197,7 +209,10 @@ case "${1:?action required}" in
         for entry in "$lab"/mnt-* "$lab"/dest-* "$lab"/*.dmg "$lab"/old-sha-*; do
           [[ ! -e "$entry" ]] || fail 'a destination of an unknown run is still there; look at it and remove it by hand'
         done
-        (set -o noclobber && printf '%s\n' "$token" >"$owner") 2>/dev/null || fail 'the destination could not be reserved'
+        # Written whole under another name, then linked: a run that is cut off never leaves a reservation without its token.
+        printf '%s\n' "$token" >"$lab/reserve-$token"
+        ln "$lab/reserve-$token" "$owner" 2>/dev/null || fail "the destination could not be reserved ($owner)"
+        rm -f "$lab/reserve-$token"
         dir="$lab/dest-$kind"
         old=wgex-diagnostics-old.zip
         image() {

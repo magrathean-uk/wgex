@@ -125,6 +125,9 @@ opened=1
 asu open -a /Applications/WGEX.app >/dev/null 2>&1 || log 'FAIL the app could not be opened'
 sleep 5
 
+# First, because it can be refused: a churn before it takes up to an hour.
+dest_asked=1
+step g dest prepare "$dest_kind" "$token" || exit 1
 # Setup that shapes the logs or the system sections.
 for s in $steps; do
   case "$s" in
@@ -139,8 +142,6 @@ for s in $steps; do
 done
 rec "export-setup-done-epoch: $(g now)"
 
-dest_asked=1
-step g dest prepare "$dest_kind" "$token" || exit 1
 dest="$(awk -F': ' '$1 == "dest-path" {print $2}' "$record" | tail -n 1)"
 [[ "$dest" == /Users/*/lab/diag/* ]] || {
   log 'FAIL the guest did not report a destination'

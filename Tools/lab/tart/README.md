@@ -270,8 +270,9 @@ guard and say why in the refusal.
   Only that run removes them, or for the ruleset a timer after 15 minutes when the
   host is gone; rules or images that were there before, or came later, stay. A
   clean-up that fails is a FAIL line and the run exits 1. A destination left by a
-  run that lost its host is refused by the next one, which names the token for
-  `dest release`.
+  run that lost its host is refused by the next one before its other steps. The
+  refusal names the token; `just lab clean script diag.sh dest release TOKEN`
+  removes what that run left.
 
 ### Procedures: one list
 

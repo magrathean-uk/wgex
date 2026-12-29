@@ -15,12 +15,13 @@ MINE, OTHER = "0123456789abcdef", "fedcba9876543210"
 FAKES = {
     "sudo": 'shift; exec "$@"',
     "plutil": "echo idle",
-    # -a ANCHOR -sr | -o none -a ANCHOR -f - | -a ANCHOR -F all
-    "pfctl": 'case "$*" in *-sr) cat "$FAKE/anchor" 2>/dev/null ;; *"-f -") cat >"$FAKE/new"; [[ ! -e "$FAKE/no-load" ]] || exit 1; '
+    # -a PARENT -s Anchors | -a ANCHOR -sr (fails for an anchor that does not exist) | -o none -a ANCHOR -f - | -a ANCHOR -F all
+    "pfctl": 'case "$*" in *Anchors) echo "  com.apple/other"; [[ ! -e "$FAKE/anchor" ]] || echo "  com.apple/wgex" ;; '
+             '*-sr) [[ ! -e "$FAKE/no-read" ]] || exit 1; cat "$FAKE/anchor" ;; *"-f -") cat >"$FAKE/new"; [[ ! -e "$FAKE/no-load" ]] || exit 1; '
              'mv "$FAKE/new" "$FAKE/anchor" ;; *"-F all") echo flush >>"$FAKE/flushes"; [[ ! -e "$FAKE/no-flush" ]] || exit 1; '
              ': >"$FAKE/anchor" ;; *) exit 64 ;; esac',
-    # The timer's 900 seconds pass when the test says so.
-    "sleep": 'for ((i = 0; i < 400; i++)); do [[ ! -e "$FAKE/elapsed" ]] || exit 0; /bin/sleep 0.05; done; exit 1',
+    # The timer's 900 seconds pass when the test says so; its later waits are short.
+    "sleep": '[[ "$1" == 900 ]] || exec /bin/sleep 0.05; for ((i = 0; i < 400; i++)); do [[ ! -e "$FAKE/elapsed" ]] || exit 0; /bin/sleep 0.05; done; exit 1',
     # A mounted image holds a file that only a detach takes away.
     "hdiutil": 'last="${*: -1}"; case "$1" in create) : >"$last" ;; attach) while [[ "$1" != -mountpoint ]]; do shift; done; '
                'cp -R "$FAKE/volume/." "$2/" 2>/dev/null || true; : >"$2/on-the-volume" ;; '
@@ -111,6 +112,7 @@ class GuestFixtureTests(unittest.TestCase):
         (self.fake / "elapsed").touch()
         self.wait(lambda: not self.runs(pid))
         self.assertEqual((self.anchor(), self.flushes()), ("", 1))
+        self.assertEqual(list(self.lab.iterdir()), [])
 
         (self.fake / "elapsed").unlink()
         self.guest("oversize", "on", MINE)
@@ -132,6 +134,35 @@ class GuestFixtureTests(unittest.TestCase):
         (self.fake / "no-load").touch()
         self.assertEqual(self.guest("oversize", "on", MINE)[0], 1)
         self.assertFalse((self.lab / f"oversize-{MINE}.pid").exists())
+        # A timer still there would flush what is loaded when its time is up.
+        (self.fake / "anchor").write_text("later rules\n")
+        (self.fake / "elapsed").touch()
+        time.sleep(1)
+        self.assertEqual((self.anchor(), self.flushes()), ("later rules\n", 0))
+
+    def test_rules_that_cannot_be_read_are_not_taken_for_an_empty_anchor(self):
+        (self.fake / "anchor").write_text("rules\n")
+        (self.fake / "no-read").touch()
+        code, out = self.guest("oversize", "on", MINE)
+        self.assertEqual((code, self.anchor()), (1, "rules\n"))
+        self.assertIn("could not be read", out)
+
+        (self.fake / "no-read").unlink()
+        (self.fake / "anchor").unlink()
+        self.assertEqual(self.guest("oversize", "on", MINE)[0], 0)
+        pid = self.timer(MINE)
+        (self.fake / "no-read").touch()
+        code, out = self.guest("oversize", "off", MINE)
+        self.assertEqual(code, 1)
+        self.assertIn("may still be loaded", out)
+        self.assertTrue(self.runs(pid))
+        # The timer does not give up on a failed read either.
+        (self.fake / "elapsed").touch()
+        time.sleep(0.5)
+        self.assertEqual(self.flushes(), 0)
+        (self.fake / "no-read").unlink()
+        self.wait(lambda: not self.runs(pid))
+        self.assertEqual((self.anchor(), self.flushes()), ("", 1))
 
     def test_a_run_prepares_and_releases_its_own_destination(self):
         for kind in ("normal", "readonly"):
@@ -224,13 +255,19 @@ class HostCleanUpTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual([c.split()[0] for c in calls], ["preflight"])
 
-    def test_a_refused_ruleset_is_cleaned_up_by_token_and_the_destination_is_not_touched(self):
+    def test_a_refused_destination_stops_the_run_before_its_other_steps(self):
+        code, _, calls = self.run_case(fail="dest prepare")
+        self.assertEqual(code, 1)
+        token = next(c for c in calls if c.startswith("dest prepare")).split()[-1]
+        self.assertRegex(token, "^[0-9a-f]{16}$")
+        self.assertEqual(calls[-1], f"dest release {token}")
+        self.assertFalse([c for c in calls if c.startswith("oversize")])
+
+    def test_a_refused_ruleset_is_cleaned_up_by_token(self):
         code, _, calls = self.run_case(fail="oversize on")
         self.assertEqual(code, 1)
         token = next(c for c in calls if c.startswith("oversize on")).split()[-1]
-        self.assertRegex(token, "^[0-9a-f]{16}$")
-        self.assertEqual(calls[-1], f"oversize off {token}")
-        self.assertFalse([c for c in calls if c.startswith("dest")])
+        self.assertEqual(calls[-2:], [f"oversize off {token}", f"dest release {token}"])
 
     def test_a_finished_run_releases_both_with_its_token_once(self):
         _, out, calls = self.run_case()
@@ -241,7 +278,7 @@ class HostCleanUpTests(unittest.TestCase):
         self.assertNotIn("FAIL clean-up", out)
 
     def test_two_runs_have_different_tokens(self):
-        tokens = {self.run_case(fail="oversize on")[2][-1] for _ in range(2)}
+        tokens = {self.run_case(fail="dest prepare")[2][-1] for _ in range(2)}
         self.assertEqual(len(tokens), 2)
 
     def test_a_clean_up_that_fails_is_reported_and_the_other_one_still_runs(self):
