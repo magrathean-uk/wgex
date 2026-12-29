@@ -35,14 +35,14 @@ export CLEAN_DEV_BUILDS="$HOME/wgex-builds"
 just build ios-device
 ```
 
-The app is then in `<checkout name>-<12 hex digits>/derived-data/Build/Products/Debug-iphoneos` under that folder. Keep the variable set for `just install-ios-device` and `just device`, which look for the app there.
+The app is then in `<base>/<checkout name>-<12 hex digits>/derived-data/Build/Products/Debug-iphoneos`, where `<base>` is `WGEX_BUILD_ROOT` if you set it, else `CLEAN_DEV_BUILDS`. Keep both variables as they were for the build when you run `just install-ios-device` or `just device`, which look for the app there.
 
 `just build ios-device` stops before it generates or compiles anything when:
 
 - **you add `release`**: `ios-device builds Debug only`. Use `ios-store` for a Release archive.
 - **`CLEAN_DEV_BUILDS` is not set, or is a relative path**: `ios-device needs an absolute CLEAN_DEV_BUILDS`. There is no fallback to `TMPDIR`, as there is for the other builds.
 - **`WGEX_BUILD_ROOT` points to another place**: `is not under CLEAN_DEV_BUILDS`. This variable outranks `CLEAN_DEV_BUILDS` for every build, so unset it or point it to a folder under `CLEAN_DEV_BUILDS`.
-- **the output folder is inside the checkout or is the folder that holds the checkout, or `WGEX_BUILD_ROOT` is relative**: `must be absolute, outside the repository and not the folder it is in`. Choose another folder.
+- **`<base>` is inside the checkout or is the folder that directly holds it, or `WGEX_BUILD_ROOT` is relative**: `must be absolute, outside the repository and not the folder it is in`. For a checkout at `~/src/wgex`, `~/src` is refused and `~/src/builds` is not.
 
 ## What the build gives you
 
