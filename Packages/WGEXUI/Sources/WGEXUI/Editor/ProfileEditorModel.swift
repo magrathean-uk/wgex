@@ -108,7 +108,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
+        return draft.editedValues != initialDraft.editedValues || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
             || sourceProfile.original?.text != initialOriginal
     }
 

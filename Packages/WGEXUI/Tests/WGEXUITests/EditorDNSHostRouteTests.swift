@@ -139,6 +139,19 @@ private struct EditorDNSHostRouteTests {
     }
 
     @Test
+    func `adding and removing a row leaves nothing to discard`() throws {
+        let model = try editor()
+        model.markSaved()
+        model.draft.peers[0].allowedIPs.add()
+        #expect(model.isDirty)
+        let added = try #require(model.draft.peers[0].allowedIPs.entries.last?.id)
+        model.draft.peers[0].allowedIPs.remove(id: added)
+        #expect(!model.isDirty && model.requestDiscard())
+        model.draft.peers[0].allowedIPs.entries[0].text = "192.0.2.0/24"
+        #expect(model.isDirty)
+    }
+
+    @Test
     func `split halves exclude and follow DNS writes exactly like 0_0_0_0 slash 0`() throws {
         let whole = try editor()
         let split = try editor()
