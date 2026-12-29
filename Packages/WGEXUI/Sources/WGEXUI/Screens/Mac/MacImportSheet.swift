@@ -87,6 +87,8 @@
                     }
                 }
             }
+            // On the whole sheet: the list is gone once fewer than two reviews are left, and they must be released then too.
+            .onChange(of: reviews.map(ObjectIdentifier.init), initial: true) { selection.prune(to: reviews) }
             .disabled(saving)
             .interactiveDismissDisabled(saving)
             .dropDestination(for: URL.self) { urls, _ in
@@ -207,7 +209,6 @@
                         .disabled(ticked.isEmpty || session.isPreparing).disabled(awaitsSavedTunnels)
                 }
             }
-            .onChange(of: reviews.map(ObjectIdentifier.init)) { selection.prune(to: reviews) }
         }
 
         // MARK: Parts
