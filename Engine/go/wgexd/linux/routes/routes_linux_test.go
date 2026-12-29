@@ -5,15 +5,18 @@ package routes
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 	"github.com/magrathean-uk/wgex/engine/wgexd/ports"
+	"golang.org/x/sys/unix"
 )
 
 type memoryLedger struct {
@@ -81,6 +84,84 @@ func TestPlanFixtures(t *testing.T) {
 		t.Fatal("non-host endpoint accepted")
 	}
 }
+
+// message is one netlink message that answers the request.
+func message(typ, flags uint16, data []byte) syscall.NetlinkMessage {
+	return syscall.NetlinkMessage{Header: syscall.NlMsghdr{Type: typ, Flags: flags, Seq: 1}, Data: data}
+}
+
+func status(code int32) []byte { return binary.NativeEndian.AppendUint32(nil, uint32(code)) }
+
+// done is the end of a dump with its completion status.
+func done(code int32) syscall.NetlinkMessage {
+	return message(unix.NLMSG_DONE, unix.NLM_F_MULTI, status(code))
+}
+
+func TestDumpCompletionStatus(t *testing.T) {
+	row := message(unix.RTM_NEWROUTE, unix.NLM_F_MULTI, []byte("row"))
+	cut := message(unix.NLMSG_DONE, unix.NLM_F_MULTI|unix.NLM_F_DUMP_INTR, make([]byte, 4))
+	for name, test := range map[string]struct {
+		end  syscall.NetlinkMessage
+		want error // nil for a complete dump, errAny for one that has no errno
+	}{
+		"complete":      {done(0), nil},
+		"out of memory": {done(-int32(unix.ENOMEM)), unix.ENOMEM},
+		"short status":  {message(unix.NLMSG_DONE, unix.NLM_F_MULTI, []byte{0, 0}), errAny},
+		"no status":     {message(unix.NLMSG_DONE, unix.NLM_F_MULTI, nil), errAny},
+		"interrupted":   {cut, errAny},
+		"refused":       {message(unix.NLMSG_ERROR, 0, status(-int32(unix.EPERM))), unix.EPERM},
+	} {
+		for _, rows := range []int{0, 2} {
+			var got reply
+			for range rows {
+				if finished, err := got.take([]syscall.NetlinkMessage{row}); finished || err != nil {
+					t.Fatalf("%s: a row ended the reply: %v %v", name, finished, err)
+				}
+			}
+			finished, err := got.take([]syscall.NetlinkMessage{test.end})
+			switch {
+			case test.want == nil:
+				if !finished || err != nil || len(got.rows) != rows {
+					t.Errorf("%s after %d rows: %v %v with %d rows", name, rows, finished, err, len(got.rows))
+				}
+			case finished || err == nil || (test.want != errAny && !errors.Is(err, test.want)):
+				t.Errorf("%s after %d rows: %v %v, want %v", name, rows, finished, err, test.want)
+			}
+		}
+	}
+}
+
+var errAny = errors.New("any error")
+
+func TestFailedDumpDuringRemovalKeepsTheLedger(t *testing.T) {
+	ctx := context.Background()
+	for _, failing := range []uint16{unix.RTM_GETRULE, unix.RTM_GETROUTE} {
+		for _, code := range []int32{0, -int32(unix.ENOMEM)} {
+			in := fixture()
+			l := &memoryLedger{in: in, table: 42900, priority: 12900, exists: true}
+			a, err := New(l, 42900, 12900)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.request = func(_ context.Context, typ, _ uint16, _ []byte) ([][]byte, error) {
+				end := done(0)
+				if typ == failing {
+					end = done(code)
+				}
+				var got reply
+				if _, err := got.take([]syscall.NetlinkMessage{end}); err != nil {
+					return nil, err
+				}
+				return got.rows, nil
+			}
+			err = a.Remove(ctx, in.Resource)
+			if failed := code != 0; l.exists != failed || failed != errors.Is(err, unix.ENOMEM) {
+				t.Errorf("request %d ending with %d: %v, ledger kept: %v", failing, code, err, l.exists)
+			}
+		}
+	}
+}
+
 func TestRouteKernel(t *testing.T) {
 	if os.Getenv("WGEX_ROUTE_PRIVILEGED") != "1" {
 		t.Skip("privileged container only")
