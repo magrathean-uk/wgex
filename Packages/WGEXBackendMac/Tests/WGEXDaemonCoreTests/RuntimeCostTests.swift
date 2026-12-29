@@ -36,12 +36,13 @@ private struct RuntimeCostTests {
         )
         try await monitoring.start()
         underlay.send(.init(snapshot: ControllerHarness.underlay, satisfied: true))
-        for _ in 0 ..< 10000 where !harness.clock.pendingSleeps.contains(.milliseconds(500)) {
-            await Task.yield()
-        }
+        try await waitForCondition { harness.clock.pendingSleeps.contains(.milliseconds(500)) }
         harness.clock.advance(.milliseconds(500))
-        for _ in 0 ..< 10000 where await harness.controller.status.protection != .unknown {
-            await Task.yield()
+        // `.unknown` is published before the retry time is stored: wait for the whole pass, or the time advances too early.
+        try await waitForCondition {
+            let reads = await reader.reads
+            let reconciling = await monitoring.reconciliationInFlight
+            return reads == 1 && !reconciling
         }
         #expect(await harness.controller.status.protection == .unknown)
         harness.clock.advance(.seconds(5)); await monitoring.retryPending()
