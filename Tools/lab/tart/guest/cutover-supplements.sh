@@ -21,15 +21,29 @@ profile_arg() {
   printf '%s\n' "$id"
 }
 router() { /sbin/route -n get default 2>/dev/null | awk '$1 == "gateway:" { print $2; exit }'; }
-unrelated_route_present() {
-  local gateway="$1"
-  /usr/sbin/netstat -rn -f inet | awk -v h="$unrelated_host" -v g="$gateway" '$1 == h && $2 == g && $NF == "en0" && $3 ~ /I/ { n++ } END { exit n != 1 }'
+# Each table is read on its own before its rows are counted, so a failed read is never an absent fixture: these print the
+# number of matching rows, or print nothing and fail.
+unrelated_route_rows() {
+  local gateway="$1" routes
+  routes="$(/usr/sbin/netstat -rn -f inet)" || return 1
+  awk -v h="$unrelated_host" -v g="$gateway" '$1 == h && $2 == g && $NF == "en0" && $3 ~ /I/ { n++ } END { print n + 0 }' <<<"$routes"
 }
-unrelated_reference_present() {
-  local token
-  read -r token <"$stage/unrelated.token"
+unrelated_reference_rows() {
+  local token references
+  read -r token <"$stage/unrelated.token" || return 1
   [[ "$token" =~ ^[0-9]+$ ]] || return 1
-  sudo -n /sbin/pfctl -s References 2>/dev/null | awk -v t="$token" '$2 == "pfctl" && $3 == t { n++ } END { exit n != 1 }'
+  references="$(sudo -n /sbin/pfctl -s References 2>/dev/null)" || return 1
+  awk -v t="$token" '$2 == "pfctl" && $3 == t { n++ } END { print n + 0 }' <<<"$references"
+}
+# The state of one fixture, from the function that counts its rows.
+fixture_state() {
+  local rows
+  rows="$("$@")" || rows=unknown
+  case "$rows" in
+    1) printf 'present\n' ;;
+    unknown) printf 'unknown\n' ;;
+    *) printf 'absent\n' ;;
+  esac
 }
 case "$action" in
   unrelated-up)
@@ -43,29 +57,33 @@ case "$action" in
     token="$(sudo -n /sbin/pfctl -E 2>&1 | awk '/^Token : [0-9]+$/ { print $3 }')"
     [[ "$token" =~ ^[0-9]+$ ]] || exit 1
     printf '%s\n' "$token" >"$stage/unrelated.token"
-    unrelated_route_present "$gateway"
-    unrelated_reference_present
+    [[ "$(unrelated_route_rows "$gateway")" == 1 ]] || exit 1
+    [[ "$(unrelated_reference_rows)" == 1 ]] || exit 1
     printf 'unrelated=up route=%s/32 en0 reference=1\n' "$unrelated_host"
     ;;
   unrelated-check)
     read -r gateway <"$stage/unrelated.router"
-    route=absent reference=absent
-    if unrelated_route_present "$gateway"; then route=present; fi
-    if unrelated_reference_present; then reference=present; fi
+    route="$(fixture_state unrelated_route_rows "$gateway")"
+    reference="$(fixture_state unrelated_reference_rows)"
     printf 'unrelated route=%s reference=%s\n' "$route" "$reference"
     [[ "$route" == present && "$reference" == present ]]
     ;;
   unrelated-down)
+    # A failed read stops the script at its assignment, before the records are removed, so the teardown can be tried again.
     if [[ -f "$stage/unrelated.router" ]]; then
       read -r gateway <"$stage/unrelated.router"
-      if unrelated_route_present "$gateway"; then sudo -n /sbin/route -n delete -host "$unrelated_host" -ifscope en0 >/dev/null; fi
-      if unrelated_route_present "$gateway"; then exit 1; fi
+      rows="$(unrelated_route_rows "$gateway")"
+      if [[ "$rows" != 0 ]]; then sudo -n /sbin/route -n delete -host "$unrelated_host" -ifscope en0 >/dev/null; fi
+      rows="$(unrelated_route_rows "$gateway")"
+      [[ "$rows" == 0 ]] || exit 1
     fi
     if [[ -f "$stage/unrelated.token" ]]; then
       read -r token <"$stage/unrelated.token"
       [[ "$token" =~ ^[0-9]+$ ]] || exit 1
-      if unrelated_reference_present; then sudo -n /sbin/pfctl -X "$token" >/dev/null 2>&1; fi
-      if unrelated_reference_present; then exit 1; fi
+      rows="$(unrelated_reference_rows)"
+      if [[ "$rows" != 0 ]]; then sudo -n /sbin/pfctl -X "$token" >/dev/null 2>&1; fi
+      rows="$(unrelated_reference_rows)"
+      [[ "$rows" == 0 ]] || exit 1
     fi
     rm -f "$stage/unrelated.router" "$stage/unrelated.token"
     printf 'unrelated=down\n'
@@ -178,7 +196,8 @@ case "$action" in
       prefix="$(field "$resource.routes.$index.prefixLength")"
       interface="$(field "$resource.routes.$index.interfaceName")"
       [[ "$interface" == "$utun" && "$interface" =~ ^utun[0-9]+$ ]] || continue
-      if /usr/sbin/netstat -rn -f inet | awk -v i="$interface" '$NF == i { n++ } END { exit n == 0 }'; then
+      routes="$(/usr/sbin/netstat -rn -f inet)"
+      if awk -v i="$interface" '$NF == i { n++ } END { exit n == 0 }' <<<"$routes"; then
         sudo -n /sbin/route -n delete -net "$destination/$prefix" -interface "$interface" >/dev/null 2>&1 || true
       fi
     done
@@ -195,18 +214,23 @@ case "$action" in
       printf 'remove %s\nquit\n' "$dns_key" | sudo -n /usr/sbin/scutil
     fi
     # Checks: the WGEX anchor empty, the trial's reference gone, no WGEX address, no canary, no DNS key; the job stays out.
+    # Each read is an assignment of its own: a failed one stops the drill there and never counts as an absent resource.
     rules="$(sudo -n /sbin/pfctl -a com.apple/wgex -sr 2>/dev/null)"
     [[ -z "$rules" ]] || exit 1
-    ! sudo -n /sbin/pfctl -s References 2>/dev/null | awk -v t="$token" '$2 == "pfctl" && $3 == t { n++ } END { exit n == 0 }' || exit 1
+    references="$(sudo -n /sbin/pfctl -s References 2>/dev/null)"
+    awk -v t="$token" '$2 == "pfctl" && $3 == t { n++ } END { exit n > 0 }' <<<"$references" || exit 1
     address="$(cat "$cutover/address")"
-    ! {
-      /sbin/ifconfig -a
-      /usr/sbin/netstat -rn
-    } | awk -v a="$address" '{ for (i = 1; i <= NF; i++) { split($i, p, /[%\/]/); if (p[1] == a) n++ } } END { exit n == 0 }' || exit 1
-    ! /usr/sbin/netstat -rn -f inet | awk '$1 == "192.0.2.1" { n++ } END { exit n == 0 }' || exit 1
+    [[ -n "$address" ]] || exit 1
+    interfaces="$(/sbin/ifconfig -a)"
+    routes="$(/usr/sbin/netstat -rn)"
+    printf '%s\n' "$interfaces" "$routes" |
+      awk -v a="$address" '{ for (i = 1; i <= NF; i++) { split($i, p, /[%\/]/); if (p[1] == a) n++ } } END { exit n > 0 }' || exit 1
+    routes="$(/usr/sbin/netstat -rn -f inet)"
+    awk '$1 == "192.0.2.1" { n++ } END { exit n > 0 }' <<<"$routes" || exit 1
     dns="$(printf 'show State:/Network/Service/%s/DNS\nquit\n' "$id" | scutil)"
     [[ "$dns" != *ServerAddresses* ]] || exit 1
-    if sudo -n /bin/launchctl print "system/$label" >/dev/null 2>&1; then exit 1; fi
+    if sudo -n /bin/launchctl print "system/$label" >/dev/null 2>&1; then printed=0; else printed=$?; fi
+    [[ "$printed" == 113 ]] || exit 1
     printf 'drill: anchor empty, reference released, address, canary and DNS key absent, job booted out\n'
     ;;
   *) exit 2 ;;
