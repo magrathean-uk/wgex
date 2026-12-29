@@ -501,7 +501,9 @@ def render() -> str:
         go_section(
             "Go modules (not distributed)",
             "Tools/testpeer",
-            "Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only; it is **not distributed** and none of its dependencies ship in any product.",
+            "Reported by `go-licenses report ./...` in `Tools/testpeer`. The test peer is a developer tool used for tests only, and its executable is **not distributed**. "
+            "The shipped engine also links `golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys` and `golang.zx2c4.com/wireguard`, "
+            "so they are listed under \"Go modules (distributed)\" as well. The other modules in this table ship in no product.",
         ),
     ]
     return "\n".join(p.rstrip() + "\n" for p in parts)

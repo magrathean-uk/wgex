@@ -1307,6 +1307,22 @@ class ToolingTests(unittest.TestCase):
             for origin in notices.parse_origins():
                 self.assertIn(f"### {origin}\n", section)
 
+    def test_test_peer_notice_names_the_modules_the_engine_ships(self):
+        """The test peer is not distributed, but the engine ships some of its modules: its preface names exactly those."""
+        text = (ROOT / "THIRD_PARTY_NOTICES.md").read_text()
+
+        def section(title):
+            preface, _, table = text.partition(f"\n## {title}\n")[2].partition("\n## ")[0].partition("\n| Module")
+            return preface, re.findall(r"^\| `([^`]+)` \| `v", table, re.M)
+
+        engine = section("Go modules (distributed)")[1]
+        preface, peer = section("Go modules (not distributed)")
+        # go-licenses names the common path of the packages used, so one table may say x/sys and the other x/sys/unix.
+        shared = {name for name in peer if any(f"{name}/".startswith(f"{other}/") or f"{other}/".startswith(f"{name}/") for other in engine)}
+        self.assertTrue(shared)
+        self.assertLess(shared, set(peer))
+        self.assertEqual(set(re.findall(r"`([\w-]+\.[\w.-]+/[^`\s]+)`", preface)), shared)
+
     def test_every_app_with_an_engine_extension_bundles_the_notices(self):
         """A tunnel extension links the Go engine and vendored code, so the app that carries it must bundle their notices."""
         targets = dict(re.findall(r"^  (WGEX[\w-]*):\n((?:    .*\n|\n)+)", (ROOT / "project.yml").read_text(), re.M))
