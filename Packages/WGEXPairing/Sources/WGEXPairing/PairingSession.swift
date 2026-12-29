@@ -18,6 +18,8 @@ public actor PairingSession {
     }
 
     public static let maximumAttempts = 3
+    /// What a receipt send still gets when the deadline passed while the store ran.
+    private static let receiptGrace: Duration = .seconds(5)
     private static let inbound: [State: PairingMessage.Kind] = [
         .awaitingHello: .hello, .awaitingKeyCommitAck: .keyCommitAck, .awaitingEncapsulation: .encapsulation,
         .awaitingSASCommit: .sasCommit, .awaitingSASReveal: .sasReveal, .awaitingSenderConfirmation: .confirm,
@@ -143,9 +145,13 @@ public actor PairingSession {
         } catch { try await fail(error) }
     }
 
-    /// Cancels unless the profile is already being committed; the store outcome then decides the end state.
+    /// Cancels unless the profile is already being committed; the store outcome then decides the end state. After the commit
+    /// it only closes the connection, which ends a receipt send that has stalled.
     public func cancel() async {
         guard state != .storing else { return }
+        if state == .completed {
+            await transport?.close(); return
+        }
         await terminate(.cancelled)
     }
 
@@ -237,8 +243,23 @@ private extension PairingSession {
         // The commit boundary: the sink persists atomically. Neither expiry nor cancellation interrupts it.
         do { try await sink.store(configuration) } catch { throw PairingError.storageFailed }
         let receipt = try PairingMessage(.receipt, [PairingCrypto.receipt(keys, binding: binding, transcript: transcript.digest)])
-        try? await transport?.send(receipt.encoded())
-        await terminate(.completed)
+        // Committed: the result is final whatever happens to the receipt.
+        state = .completed
+        expiryTask?.cancel()
+        await deliver(receipt)
+        await dropConnection()
+        await stopAdvertising()
+    }
+
+    /// Best effort, and bounded: the connection closes at the deadline, which ends a send that never completes.
+    func deliver(_ receipt: PairingMessage) async {
+        guard let transport else { return }
+        windowTask?.cancel()
+        let clock = clock; let limit = max(deadline, clock.now + Self.receiptGrace)
+        windowTask = Task {
+            do { try await clock.sleep(until: limit); await transport.close() } catch {}
+        }
+        try? await transport.send(receipt.encoded())
     }
 
     /// Asks before replacing an existing profile, then re-reads the destination: if it changed while the user
@@ -321,7 +342,9 @@ private extension PairingSession {
         if busy {
             await transport?.close() // The pending receive fails and takes the ordinary failure path.
         } else {
-            await dropConnection(); state = .failed
+            await dropConnection()
+            guard endError == nil else { return } // Cancelled or expired while the connection closed.
+            state = .failed
         }
     }
 
@@ -349,12 +372,14 @@ private extension PairingSession {
         await terminate(.expired)
     }
 
-    /// Ends this connection only: transport, context and derived keys go; the invitation may stay pending.
+    /// Ends this connection only: transport, context and derived keys go; the invitation may stay pending. The transport is
+    /// detached before its close suspends, so cancellation and expiry can run meanwhile; callers then check `endError`.
     func dropConnection() async {
         windowTask?.cancel()
         recipient = nil; keys = nil; shortAuthenticationString = nil
         sasNonce.resetBytes(in: 0 ..< sasNonce.count)
-        await transport?.close(); transport = nil
+        let closing = transport; transport = nil
+        await closing?.close()
     }
 
     /// A spent invitation is replaced at once, so the TV can show the next QR before the next connection.
@@ -372,6 +397,10 @@ private extension PairingSession {
         state = terminal; invitationKEM = nil
         expiryTask?.cancel()
         await dropConnection()
+        await stopAdvertising()
+    }
+
+    func stopAdvertising() async {
         if advertising {
             advertising = false; await advertiser.stop()
         }
@@ -392,6 +421,9 @@ private extension PairingSession {
             throw mapped
         }
         await dropConnection()
+        if let endError {
+            throw endError
+        }
         if attempts >= Self.maximumAttempts {
             await terminate(.exhausted)
         } else if spent {

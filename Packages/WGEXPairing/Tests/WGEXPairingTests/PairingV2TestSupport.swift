@@ -70,6 +70,8 @@ package struct PairingRig: Sendable {
     package let advertisement: TestAdvertisement
     package let clock: TestPairingClock
     package let mode: PairingMode
+    /// Replaces `tvWire` as the TV's transport, for a wrapper that holds a call back.
+    package var tvOverride: (any PairingTransport)?
 
     package static func make(
         mode: PairingMode = .qr, sink: RecordingPairingSink = RecordingPairingSink(), clock: TestPairingClock = TestPairingClock(),
@@ -92,7 +94,7 @@ package struct PairingRig: Sendable {
     }
 
     package func start() async throws {
-        try await tv.start(transport: tvWire); try await sender.start(transport: senderWire)
+        try await tv.start(transport: tvOverride ?? tvWire); try await sender.start(transport: senderWire)
     }
 
     /// Through the encapsulation: the TV has spent its invitation and committed to its SAS nonce.
