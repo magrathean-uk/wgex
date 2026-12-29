@@ -9,16 +9,19 @@ private struct IOSStatusPresentationTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     @Test(arguments: [
-        TunnelPhase.preparing(Generation(rawValue: 1)),
-        .configuring(Generation(rawValue: 1)),
-        .reasserting(Generation(rawValue: 1), reason: .pathChanged),
+        (TunnelPhase.preparing(Generation(rawValue: 1)), ProtectionVerdict.connecting, ProtectionAction.cancel),
+        (.configuring(Generation(rawValue: 1)), .connecting, .cancel),
+        (.reasserting(Generation(rawValue: 1), reason: .pathChanged), .reasserting, .disconnect),
     ])
-    func `transitions keep mac v2 neutral colour and existing consequences`(_ phase: TunnelPhase) {
+    func `transitions keep mac v2 neutral colour and existing consequences`(
+        phase: TunnelPhase, verdict: ProtectionVerdict, action: ProtectionAction,
+    ) {
         var status = TunnelStatus.idle
         status.phase = phase
         let value = IOSStatusPresentation(status: status, userInitiated: false, now: now)
         #expect(value.protection.colour == .unknown)
-        #expect(value.protection.action == (value.protection.verdict == .reasserting ? .disconnect : .cancel))
+        #expect(value.protection.verdict == verdict)
+        #expect(value.protection.action == action)
         #expect(!value.protection.secondary.isEmpty)
     }
 
