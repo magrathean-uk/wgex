@@ -214,6 +214,29 @@
         }
 
         @Test
+        func `a retried finish still says it clears only the service's data`() async {
+            var daemonFails = true
+            var appDataRemovals = 0
+            let uninstall = MacUninstall(
+                steps: MacUninstallSteps(
+                    uninstallDaemon: { _ in if daemonFails { throw ServiceError.unsupported } },
+                    unregisterDaemon: {}, unregisterLoginItem: {}, removeAppData: { appDataRemovals += 1 },
+                    pending: { MacPendingUninstall(completed: false, purgeState: true) },
+                ),
+                errorCopy: { _ in "failed" },
+            )
+            await uninstall.checkAtLaunch()
+            await uninstall.run()
+            let retry = uninstall.decision
+            #expect(retry.kind == .retry && retry.isDestructive && !retry.triggersOnReturn)
+            #expect(retry.title == MacStrings.tryAgainAndClearServiceData)
+            #expect(retry.consequence == MacStrings.finishUninstallConsequenceClear)
+            daemonFails = false
+            await uninstall.run()
+            #expect(uninstall.phase == .finished && appDataRemovals == 0)
+        }
+
+        @Test
         func `cancelling a finish offer restores the ordinary keep decision`() async {
             let uninstall = make(pending: MacPendingUninstall(completed: false, purgeState: true))
             await uninstall.checkAtLaunch()
