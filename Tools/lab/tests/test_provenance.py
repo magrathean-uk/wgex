@@ -86,6 +86,8 @@ class ReaderTests(unittest.TestCase):
                 return HEAD
             raise ValueError("missing ref")
         if args[0] == "log":
+            if isinstance(self.history, Exception):
+                raise self.history
             return self.history
         if args[0] == "diff":
             return self.diff
@@ -207,6 +209,32 @@ class ReaderTests(unittest.TestCase):
         self.row("--after-task", "M01-T03", expected=1, mentions=["precedes --after-task"])
         self.history = A + "\tM01-T030"
         self.row("--after-task", "M01-T03", expected=1, mentions=["missing Plan-Task"])
+
+    def test_task_bounds_share_one_history_read(self):
+        def log_calls():
+            return sum(call[0] == "log" for call in self.git_calls)
+
+        self.row()
+        self.assertEqual(log_calls(), 0)
+        both = ("--after-task", "M01-T02", "--after-task", "M01-T01")
+        self.row(*both)
+        self.assertEqual(log_calls(), 1)
+        # Each task keeps its own verdict, in the order asked for.
+        self.history = A + "\tM01-T010"
+        output = self.row(*both, expected=1)
+        self.assertEqual([line.split("Plan-Task: ")[1] for line in output.splitlines()], ["M01-T02", "M01-T01"])
+        # One commit can close both tasks, and every commit of a task counts, not only the first or the last.
+        self.history = A + "\tM01-T01,M01-T02"
+        self.row(*both)
+        for commits in ((HEAD, A), (A, HEAD)):
+            self.history = commits[0] + "\tM01-T01\n" + B + "\tM01-T02\n" + commits[1] + "\tM01-T01"
+            output = self.row(*both, expected=1, mentions=["precedes --after-task M01-T01"])
+            self.assertNotIn("M01-T02", output)
+
+    def test_failed_history_read_rejects_the_row(self):
+        for failure in (ValueError("git failed"), OSError("no git"), subprocess.TimeoutExpired("git", 1)):
+            self.history = failure
+            self.row("--after-task", "M01-T01", "--after-task", "M01-T02", expected=1, mentions=["verification failed"])
 
     def test_product_paths_and_effective_inputs(self):
         for path in ("Apps/WGEXMac/file.swift", "justfile", "Tools/lab/tart/build.sh", "Config/Scripts/lib.sh"):
