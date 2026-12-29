@@ -23,9 +23,9 @@ A track's verdict is read off its inputs by fixed rules and decides nothing else
 
 The exit status is 1 when an input is faulty: it names a different commit, a row or step has no status or an unknown one, a
 passed row's evidence cannot be read or does not show a pass, a device record does not hold every step of the checklist
-(Tools/device/template.json) exactly once or does not say that its build came from a clean tree, a waiver has no reason or names
-nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The owner sign-off line is printed
-empty and stays the owner's. Nothing is tagged, signed or published by this tool.
+(Tools/device/template.json) exactly once or does not say that its build came from a clean tree, a waiver has no reason in text
+or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The owner sign-off line is
+printed empty and stays the owner's. Nothing is tagged, signed or published by this tool.
 """
 import argparse
 import importlib.util
@@ -68,6 +68,11 @@ def load(path, problems, what):
 def same_commit(named, commit):
     """A full SHA equals the commit; an abbreviated one (7 or more hex digits, as device records allow) is its prefix."""
     return isinstance(named, str) and len(named) >= 7 and bool(re.fullmatch(r"[0-9a-f]+", named)) and commit.startswith(named)
+
+
+def reason_text(value):
+    """The trimmed reason of a waiver, or "" when it is not text: null, a number or a list in the JSON explains nothing."""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def split_assignment(text, what, problems):
@@ -159,7 +164,7 @@ def scope_findings(data, commit, os_name, rows, track, folder):
     if not isinstance(given, dict):
         track.problems.append(f"{where} has no rows object")
         return
-    counts = {status: [] for status in STATUSES}
+    counts, reasons = {status: [] for status in STATUSES}, {}
     for row in rows:
         entry = given.get(row)
         status = entry.get("status") if isinstance(entry, dict) else None
@@ -167,14 +172,16 @@ def scope_findings(data, commit, os_name, rows, track, folder):
             track.problems.append(f"{where}: row {row} has no status")
         elif status not in STATUSES:
             track.problems.append(f"{where}: row {row} has status {status!r}; use passed, failed, waived or unavailable")
-        elif status == "waived" and not str(entry.get("reason", "")).strip():
-            track.problems.append(f"{where}: row {row} is waived without a reason")
+        elif status == "waived" and not (reason := reason_text(entry.get("reason"))):
+            track.problems.append(f"{where}: row {row} is waived without a reason in text")
         elif status == "passed" and not str(entry.get("evidence") or "").strip():
             track.withheld.append(f"macOS {os_name} row {row} is marked passed without evidence (the path of its verdict.json)")
         elif status == "passed" and (found := evidence_problems(folder / str(entry["evidence"]).strip(), row, commit, os_name)):
             track.problems.append(f"{where}: row {row} is marked passed, but " + "; ".join(found))
         else:
             counts[status].append(row)
+            if status == "waived":
+                reasons[row] = reason
     for extra in sorted(set(given) - set(rows)):
         track.problems.append(f"{where}: row {extra} is not a scope row")
     for status in STATUSES:
@@ -186,9 +193,8 @@ def scope_findings(data, commit, os_name, rows, track, folder):
     for row in counts["unavailable"]:
         track.withheld.append(f"macOS {os_name} row {row} unavailable")
     for row in counts["waived"]:
-        reason = given[row]["reason"].strip()
-        track.waived.append(f"macOS {os_name} row {row}: {reason}")
-        track.lines.append(f"  waived {row}: {reason}")
+        track.waived.append(f"macOS {os_name} row {row}: {reasons[row]}")
+        track.lines.append(f"  waived {row}: {reasons[row]}")
 
 
 def mac_track(commit, ledgers, scopes, ledger_os, scope_os, rows):
@@ -342,9 +348,9 @@ def build(args):
     if args.waivers:
         data = load(args.waivers, mobile_issues.problems, "waivers")
         for item in (data or {}).get("waivers", []):
-            ident, reason = str(item.get("id")), str(item.get("reason", "")).strip()
+            ident, reason = str(item.get("id")), reason_text(item.get("reason"))
             if not reason:
-                mobile_issues.problems.append(f"waiver {ident} has no reason")
+                mobile_issues.problems.append(f"waiver {ident} has no reason in text")
             else:
                 waivers[ident] = reason
     ledger_os = [x for x in args.mac_os.split(",") if x]
