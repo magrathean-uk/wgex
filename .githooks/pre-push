@@ -26,4 +26,14 @@ if ! command -v just >/dev/null 2>&1; then
   echo "pre-push: just not found; run Tools/doctor/doctor.sh" >&2
   exit 1
 fi
+# just reads JUST_* before the gate can refuse them: with JUST_DRY_RUN it prints the recipe, runs no step and exits with 0.
+# The names are the ones that the gate itself refuses, from the same list.
+refused="$(python3 -I -B -c 'import os, sys
+sys.path.insert(0, "Config/Scripts")
+import knobs
+print(knobs.printable(knobs.just_execution_variables(os.environ)))')"
+if [[ -n "$refused" ]]; then
+  echo "pre-push: refused: inherited $refused changes what just runs, so just check could pass without running a gate step; unset it and push again" >&2
+  exit 1
+fi
 exec just check

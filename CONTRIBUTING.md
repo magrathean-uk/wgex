@@ -139,7 +139,8 @@ pre-commit run --all-files
 The repository also ships opt-in hooks in [`.githooks/`](.githooks):
 `pre-commit` (calls the global `pre-commit` hook first, then the
 pre-commit framework on staged files) and `pre-push` (runs `just check`; it refuses first when a pushed commit is not the
-one checked out or when the checkout has uncommitted or new files, because the gate would then test something else).
+one checked out or when the checkout has uncommitted or new files, because the gate would then test something else, and
+when a variable such as `JUST_DRY_RUN` is set, because `just` could then exit with 0 without running the gate).
 They are not enabled automatically. To enable them for this clone only:
 
 ```sh
