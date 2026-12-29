@@ -8597,6 +8597,39 @@ class PackageResolvedTests(unittest.TestCase):
             self.assertEqual(verifier.check(root, moved), [])
 
 
+class ShardedRunnerTests(unittest.TestCase):
+    """The exit status of this file's own command line, in one process and with --jobs. `unittest.TestSuite` is a name that
+    loads and holds no test."""
+
+    # A test on a tree of its own, so that nothing in the repository but the runner can turn these red.
+    PASSING = "PackageResolvedTests.test_a_generated_file_resolved_to_another_revision_fails_and_install_repairs_it"
+
+    def run_selftest(self, *arguments):
+        return subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).resolve()), *arguments],
+                              capture_output=True, text=True, timeout=120)
+
+    def test_an_empty_selection_fails_with_the_same_status_in_both_modes(self):
+        for mode in ((), ("--jobs", "1"), ("--jobs", "2")):
+            with self.subTest(mode=mode):
+                result = self.run_selftest(*mode, "unittest.TestSuite")
+                self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+                self.assertIn("NO TESTS RAN", result.stderr)
+                self.assertNotIn("OK", result.stdout + result.stderr)
+
+    def test_one_passing_test_with_more_workers_than_tests_succeeds(self):
+        result = self.run_selftest("--jobs", "8", self.PASSING)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tooling-selftest: 1 shards ran 1 of 1 tests: OK\n", result.stdout)
+
+    def test_a_failing_shard_fails_the_run(self):
+        """A name that does not exist loads as one test that fails, so the second shard is red and the first is not."""
+        result = self.run_selftest("--jobs", "2", self.PASSING, "NoSuchTests")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("===== shard 1/2 (1 tests, exit 0)\n", result.stdout)
+        self.assertIn("===== shard 2/2 (1 tests, exit 1)\n", result.stdout)
+        self.assertIn("tooling-selftest: 2 shards ran 2 of 2 tests: FAILED\n", result.stdout)
+
+
 def base64_encode(value):
     import base64
     return base64.b64encode(value).decode()
@@ -8613,11 +8646,15 @@ def test_ids(suite):
 def run_sharded(jobs, names):
     """`--jobs N`: the selected tests (every test without names) are dealt round-robin to N child runs of this file, each in its
     own process with its own scratch directories; their reports are printed in shard order and the status is the worst one.
+    A selection without a test is refused with status 5, which is what unittest.main returns for it.
     Every test builds a private tree under TMPDIR and nothing shares a fixed path, so the shards are independent. The default
     stays one process, in definition order."""
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromNames(names, sys.modules["__main__"]) if names else loader.loadTestsFromModule(sys.modules["__main__"])
     ids = [name.replace("__main__.", "", 1) for name in test_ids(suite)]
+    if not ids:
+        print("tooling-selftest: NO TESTS RAN", file=sys.stderr)
+        return 5
     shards = [ids[index::jobs] for index in range(min(jobs, len(ids)))]
     with tempfile.TemporaryDirectory(prefix="tooling-selftest-shards-", dir=os.environ.get("TMPDIR")) as scratch:
         children = []
