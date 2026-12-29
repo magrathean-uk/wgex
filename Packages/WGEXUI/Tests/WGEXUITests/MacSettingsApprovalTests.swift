@@ -61,7 +61,8 @@
                 spins += 1
                 await Task.yield()
             }
-            try #require(await daemon.held == proposal, "write not held: \(model.operationMessage ?? "no message"), prompts \(prompts)")
+            // Non-throwing, so that a failed check still releases the held write, joins it and disconnects.
+            #expect(await daemon.held == proposal, "write not held: \(model.operationMessage ?? "no message"), prompts \(prompts)")
             #expect(model.preferences.global == .defaults)
             #expect(await daemon.applied.isEmpty)
             await daemon.release()

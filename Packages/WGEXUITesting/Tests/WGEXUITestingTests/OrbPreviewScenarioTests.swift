@@ -29,6 +29,26 @@ private struct OrbPreviewScenarioTests {
     }
 
     @Test
+    func `an endless replay keeps one cycle of verdicts and one call`() async throws {
+        let scenario = OrbPreviewScenario(historyLimit: OrbPreviewScenario.script.count)
+        await scenario.begin()
+        // Five cycles of 14 fake seconds.
+        for _ in 0 ..< 70 {
+            try await scenario.clock.waitForSleepers(1)
+            scenario.tick()
+            await Self.waitFor { scenario.clock.sleeperCount == 1 }
+        }
+        let cycle: [ProtectionVerdict] = [
+            .connecting, .connecting, .protected, .reasserting, .protected, .blocked, .unprotected,
+        ]
+        await Self.waitFor { scenario.history == cycle }
+        #expect(scenario.history == cycle)
+        #expect(scenario.backend.calls == [.start(PreviewFixtures.profile.id, transport: nil)])
+        scenario.cancel()
+        #expect(scenario.clock.sleeperCount == 0)
+    }
+
+    @Test
     func `the script covers connect, path change, failure and stop`() {
         let phases = OrbPreviewScenario.script.map(\.phase)
         #expect(phases.first == .preparing(OrbPreviewScenario.generation))

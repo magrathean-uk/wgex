@@ -67,11 +67,9 @@
             statisticsProfileID = home.id
             statistics = TunnelStatistics(
                 generation: 3, sampledAt: now, interfaceName: "utun4", listenPort: nil,
-                peers: [PeerStatistics(
-                    publicKey: home.interface.publicKey, endpoint: home.peers.first?.endpoint,
-                    lastHandshake: now.addingTimeInterval(-18), rxBytes: 1_284_301_824, txBytes: 88_080_384,
-                    persistentKeepalive: 25,
-                )],
+                peers: PreviewFixtures.serverSample(
+                    of: home, lastHandshake: now.addingTimeInterval(-18), rxBytes: 1_284_301_824, txBytes: 88_080_384,
+                ),
             )
         }
 

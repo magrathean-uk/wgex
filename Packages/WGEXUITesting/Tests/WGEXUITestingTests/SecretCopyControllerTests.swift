@@ -24,9 +24,12 @@ private struct SecretCopyControllerTests {
         #expect(pasteboard.contents == placeholder)
         #expect(pasteboard.lastOptions == SecretPasteboardOptions(localOnly: true, expiresAt: nil))
         try await clock.waitForSleepers(1)
+        // A due sleeper leaves the clock at once, before its task runs, so the count tells when the clear is set for.
         clock.advance(by: .seconds(59))
+        #expect(clock.sleeperCount == 1)
         #expect(pasteboard.contents == placeholder)
         clock.advance(by: .seconds(1))
+        #expect(clock.sleeperCount == 0)
         await copier.scheduledClear?.value
         #expect(pasteboard.contents == nil)
         #expect(pasteboard.clearCount == 1)
@@ -92,8 +95,12 @@ private struct SecretCopyControllerTests {
         copier.copy(placeholder)
         try await clock.waitForSleepers(1)
         clock.advance(by: .seconds(30))
+        #expect(clock.sleeperCount == 1)
         #expect(pasteboard.contents == placeholder)
-        clock.advance(by: .seconds(30))
+        clock.advance(by: .seconds(29))
+        #expect(clock.sleeperCount == 1)
+        clock.advance(by: .seconds(1))
+        #expect(clock.sleeperCount == 0)
         await copier.scheduledClear?.value
         #expect(pasteboard.contents == nil)
         #expect(pasteboard.clearCount == 1)

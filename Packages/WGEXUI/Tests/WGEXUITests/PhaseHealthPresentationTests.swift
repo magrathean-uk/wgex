@@ -248,8 +248,17 @@ private struct PhaseHealthPresentationTests {
     @Test func `no row carries a masked or private value`() throws {
         let home = try profile()
         let shown = page(home, .idle, active: nil)
-        let everything = shown.groups.flatMap { $0.rows.flatMap { [$0.value, $0.copyValue] + $0.entries } }.joined()
-        #expect(!everything.lowercased().contains("private"))
+        let rows = shown.groups.flatMap(\.rows)
+        #expect(rows.map(\.id) == [
+            "tunnelAddress", "routes", "peer.0.name", "peer.0.publicKey",
+            "forceAllTraffic", "localNetwork", "exclusions", "onDemand", "mtu", "publicKey",
+        ])
+        for row in rows {
+            for text in [row.value, row.copyValue] + row.entries {
+                #expect(!text.contains(EditorKeyMask.token), "\(row.id)")
+                #expect(!text.lowercased().contains("private"), "\(row.id)")
+            }
+        }
     }
 
     @Test func `missing never observed and measured zero stay distinct`() throws {

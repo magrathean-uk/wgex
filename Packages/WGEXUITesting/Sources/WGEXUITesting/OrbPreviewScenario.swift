@@ -29,7 +29,7 @@ public final class OrbPreviewScenario {
 
     /// Latest status from the stream.
     public private(set) var status: TunnelStatus = .idle
-    /// Verdict of every status received, in order.
+    /// Verdict of every status received, in order; the latest ones only where the scenario was given a limit.
     public private(set) var history: [ProtectionVerdict] = []
 
     /// The fake clock driving the script.
@@ -37,9 +37,12 @@ public final class OrbPreviewScenario {
     /// The fake backend playing the script.
     @ObservationIgnored public let backend: FakeTunnelBackend
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private let historyLimit: Int?
 
-    /// Creates an idle scenario.
-    public init() {
+    /// Creates an idle scenario. A display that replays without end gives `historyLimit`, the verdicts to keep, and the
+    /// backend then forgets its calls on every cycle.
+    public init(historyLimit: Int? = nil) {
+        self.historyLimit = historyLimit
         backend = FakeTunnelBackend(clock: clock)
         backend.scriptStart(Self.script)
     }
@@ -60,8 +63,12 @@ public final class OrbPreviewScenario {
             }
         })
         let backend = backend
+        let forgetsCalls = historyLimit != nil
         tasks.append(Task {
             while !Task.isCancelled {
+                if forgetsCalls {
+                    backend.clearCalls()
+                }
                 do {
                     try await backend.start(PreviewFixtures.profile.id, transport: nil)
                 } catch {
@@ -99,5 +106,8 @@ public final class OrbPreviewScenario {
     private func receive(_ status: TunnelStatus) {
         self.status = status
         history.append(presentation.verdict)
+        if let historyLimit, history.count > historyLimit {
+            history.removeFirst(history.count - historyLimit)
+        }
     }
 }

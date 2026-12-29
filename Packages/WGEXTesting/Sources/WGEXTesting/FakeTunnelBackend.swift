@@ -75,6 +75,11 @@ public final class FakeTunnelBackend: TunnelBackend {
         state.withLock { $0.calls }
     }
 
+    /// Forgets the recorded calls, for a replay that runs without end.
+    public func clearCalls() {
+        state.withLock { $0.calls.removeAll() }
+    }
+
     /// Profiles currently installed.
     public var installedProfiles: [TunnelProfile] {
         state.withLock { Array($0.profiles.values) }

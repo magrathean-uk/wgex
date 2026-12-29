@@ -15,32 +15,6 @@
         internal let externalForm = Data([0xA5, 0x5A])
     }
 
-    /// Holds the first preference write before it reaches `MacPersistence`, so a test can remove the app data under it.
-    @MainActor
-    internal final class PreferenceGate {
-        private var held: CheckedContinuation<Void, Never>?
-        private var arrival: CheckedContinuation<Void, Never>?
-        private var arrived = false
-
-        internal func enter() async {
-            guard !arrived else { return }
-            arrived = true
-            arrival?.resume()
-            arrival = nil
-            await withCheckedContinuation { held = $0 }
-        }
-
-        internal func waitForWrite() async {
-            guard !arrived else { return }
-            await withCheckedContinuation { arrival = $0 }
-        }
-
-        internal func release() {
-            held?.resume()
-            held = nil
-        }
-    }
-
     /// One uninstall through the production composition, with stub daemon, service operations and stores.
     @MainActor
     internal struct UninstallRig {

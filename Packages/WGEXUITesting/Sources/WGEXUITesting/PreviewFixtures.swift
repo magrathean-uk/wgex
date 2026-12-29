@@ -49,6 +49,19 @@ public enum PreviewFixtures {
         createdAt: referenceDate,
     )
 
+    /// The measurement of `profile`'s first server, under that server's own key, so that a page can tell which address it is
+    /// talking to. Empty for a profile without a server.
+    public static func serverSample(of profile: TunnelProfile, lastHandshake: Date, rxBytes: UInt64, txBytes: UInt64)
+        -> [PeerStatistics]
+    {
+        profile.peers.prefix(1).map { peer in
+            PeerStatistics(
+                publicKey: peer.publicKey, endpoint: peer.endpoint, lastHandshake: lastHandshake, rxBytes: rxBytes, txBytes: txBytes,
+                persistentKeepalive: 25,
+            )
+        }
+    }
+
     /// A fake backend already showing `status`, with ``profile`` installed.
     public static func backend(showing status: TunnelStatus = .idle) async -> FakeTunnelBackend {
         let backend = FakeTunnelBackend()

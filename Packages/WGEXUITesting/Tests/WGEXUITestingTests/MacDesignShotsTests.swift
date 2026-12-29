@@ -47,8 +47,7 @@
         @Test(.enabled(if: directory != nil), arguments: [false, true])
         func `render the Mac previews to PNG`(_ dark: Bool) async throws {
             let directory = try #require(Self.directory)
-            let root = URL(filePath: directory, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let root = try DesignShotDirectory.create(directory)
             _ = NSApplication.shared
             for shot in shots {
                 let data = try await render(shot, dark: dark)

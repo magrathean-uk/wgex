@@ -166,6 +166,33 @@
         }
 
         @Test
+        func `cancelling after the first file was read leaves nothing and saves nothing`() async throws {
+            let rig = try MacRig()
+            defer { try? FileManager.default.removeItem(at: rig.root) }
+            let directory = rig.root.appendingPathComponent("in")
+            let folder = directory.appendingPathComponent("folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let first = directory.appendingPathComponent("T1.conf")
+            try Data(RoundTripKit.config(seed: 1).utf8).write(to: first)
+            try Data(RoundTripKit.config(seed: 2).utf8).write(to: folder.appendingPathComponent("T2.conf"))
+            let app = rig.app
+            var cancelled = false
+            app.folderListed = { [weak app] in
+                guard let app else { return }
+                app.folderListed = nil
+                #expect(app.importReviews.count == 1 && app.importSession.queue.count == 1)
+                app.cancelImport()
+                cancelled = true
+            }
+            await app.startImport([first, folder]).value
+            #expect(cancelled)
+            #expect(app.importReviews.isEmpty && app.importSession.sources.isEmpty && app.importSession.queue.isEmpty)
+            #expect(app.importSession.progress == nil && app.importSession.task == nil)
+            #expect(app.shell.profiles.isEmpty)
+            #expect(try await app.profileStore.list().isEmpty)
+        }
+
+        @Test
         func `a configuration with no peer and no address is added as a tunnel to finish`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
@@ -181,20 +208,35 @@
         }
 
         @Test
-        func `pasted text and an empty paste`() async throws {
+        func `pasted text makes a review, and a paste without a configuration says so and adds nothing`() async throws {
             let rig = try MacRig()
             defer { try? FileManager.default.removeItem(at: rig.root) }
-            var bytes = Array(RoundTripKit.config(seed: 1, peers: 3, extra: "MTU = 1380\nListenPort = 51999\n").utf8)
-            let parsed = try parseWgQuick(&bytes, name: "Imported tunnel")
-            rig.app.importReviews = [ImportReviewModel(parsed: parsed, existingProfiles: rig.app.shell.profiles)]
+            let line = MacStrings.clipboardHoldsNoConfiguration
+            let without: [String?] = [nil, "", "hello, nothing to see"]
+            // In the Add sheet the line stays in the sheet.
+            for text in without {
+                rig.app.importing = true
+                rig.app.importErrorMessage = nil
+                rig.app.importPasted(text)
+                #expect(rig.app.importErrorMessage == line)
+                #expect(rig.app.shell.operationMessage == nil && rig.app.importReviews.isEmpty)
+            }
+            rig.app.importing = false
+            rig.app.importPasted(RoundTripKit.config(seed: 1, peers: 3, extra: "MTU = 1380\nListenPort = 51999\n"))
+            #expect(rig.app.importing && rig.app.importReviews.count == 1 && rig.app.importErrorMessage == nil)
             await rig.addAll()
             let saved = try #require(rig.app.shell.profiles.first)
             #expect(saved.name == "Imported tunnel" && saved.peers.count == 3)
             #expect(saved.interface.mtu == 1380 && saved.interface.listenPort == 51999)
-            // Text with no configuration in it is refused with the one fixed line and adds nothing.
-            var junk = Array("hello, nothing to see".utf8)
-            #expect(throws: ConfigParseError.self) { _ = try parseWgQuick(&junk, name: "Imported tunnel") }
-            #expect(rig.app.shell.profiles.count == 1)
+            // With no sheet open it is the window's message.
+            for text in without {
+                rig.app.importing = false
+                rig.app.importErrorMessage = nil
+                rig.app.importPasted(text)
+                #expect(rig.app.importErrorMessage == line && rig.app.shell.operationMessage == line)
+                #expect(!rig.app.importing && rig.app.importReviews.isEmpty)
+            }
+            #expect(try await rig.app.profileStore.list().map(\.name) == ["Imported tunnel"])
         }
     }
 #endif

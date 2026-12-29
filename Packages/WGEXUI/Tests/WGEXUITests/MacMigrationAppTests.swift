@@ -82,7 +82,11 @@
             defer { try? FileManager.default.removeItem(at: root) }
             let model = app(root)
             try model.importURLs([conf("home.conf", in: root)])
-            await model.confirmAllImports()?.value
+            let saving = try #require(model.confirmAllImports())
+            await saving.value
+            // The count says nothing unless the file really was added.
+            #expect(try await model.profileStore.list().map(\.name) == ["home"])
+            #expect(model.importSession.addedNames == ["home"])
             #expect(model.shell.migration.importedCount == 0)
         }
 

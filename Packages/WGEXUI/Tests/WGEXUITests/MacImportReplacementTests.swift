@@ -105,13 +105,14 @@
 
         @Test
         func `confirming a stale decision hands the owner no replacement target`() throws {
-            let (model, _, _) = try rig()
+            let (model, a, _) = try rig()
             model.name = "A"
             model.setReplacing(true)
+            try #require(model.replacementTarget == a.id)
             model.name = "B"
-            var target: UUID?
-            model.confirm { _, _ in target = model.replacementTarget }
-            #expect(target == nil)
+            var targets: [UUID?] = []
+            #expect(model.confirm { _, _ in targets.append(model.replacementTarget) })
+            #expect(targets == [nil])
         }
     }
 #endif
