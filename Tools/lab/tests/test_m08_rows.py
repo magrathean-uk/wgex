@@ -552,6 +552,57 @@ class LifecycleTests(unittest.TestCase):
                         M.environment(Parser())
 
 
+class RemovalPageTests(unittest.TestCase):
+    """EXCL-REMOVE after Save: only a page that states an empty list shows that the exclusion is gone. The guest is faked; the
+    page reading goes through the driver's own read()."""
+
+    def page_check(self, element):
+        class Removal(M.Rows):
+            def __init__(self):
+                self.checks, self.evidence, self.guest = [], {}, GUEST
+                self.editor = True
+
+            def find(self, identifier, window="1"):
+                if identifier == "wgex.main.detail.exclusions":
+                    return element
+                return dict(role="AXButton") if self.editor else None
+
+            def press(self, identifier):
+                self.editor = identifier != "wgex.editor.save"
+
+            def anchor(self, label):
+                return "block drop all"
+
+            def install_profile(self, exclusions):
+                return "uuid"
+
+            def deactivate(self):
+                return True
+
+            def nothing(self, *args, **kwargs):
+                pass
+
+            ensure_service = en0 = activate = routes = traffic = open_app = select_tunnel = nothing
+
+        rows = Removal()
+        rows.row_remove()
+        return next(item["met"] for item in rows.checks if item["name"] == "pageShowsNone")
+
+    def test_the_empty_list_as_displayed_passes(self):
+        self.assertTrue(self.page_check(dict(value="None", title="", label="Exclusions")))
+
+    def test_a_page_that_still_reports_exclusions_fails(self):
+        for value in ("1 exclusion", "2 exclusions", M.EXCLUDED_RANGE):
+            with self.subTest(value=value):
+                self.assertFalse(self.page_check(dict(value=value, title="", label="Exclusions")))
+
+    def test_blank_text_and_a_missing_control_fail(self):
+        for element in (dict(value="", title="", label=""), dict(value=" ", title="", label=""),
+                        dict(value="", title="", label="Exclusions"), None):
+            with self.subTest(element=element):
+                self.assertFalse(self.page_check(element))
+
+
 class SittingBlockedIPv6Tests(unittest.TestCase):
     """The sitting helper's S2 with IPv6 blocked (sitting/checks.py; its other tests are in test_sitting_checks.py): one
     refused connection shows a blocked path only when no other service answered. A fake runner; no command runs."""
