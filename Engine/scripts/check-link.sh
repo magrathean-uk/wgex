@@ -36,13 +36,13 @@ if [[ "${1:-}" == --release ]]; then
   work="$(mktemp -d "${TMPDIR:?}/wgex-release-link.XXXXXX")"
   trap 'rm -rf "$work"' EXIT
   forbidden='labEscapeHatch|LabDiagnostics|LabFileSecretStore|FakeTunnelBackend|FakeServiceController|WGEXTesting|WGEXDaemonCoreTesting|InMemoryXPCTransport|InMemoryDaemonKeyProvider|TemporarySecureInstallSystem|LabHooks|LabPowerInjector|LabAdminGrant|addingLabFixtureAdmin|WGEX-LAB-ADMIN-FIXTURE|labAdminFixtureGranted|wgex-lab-admin-grant|admin authorisation: lab fixture|FakeDNSSession|FakeRouteKernel|FakeEngineResolver|FakePowerMonitor|FakeLoginSessionMonitor|FakeRouteMonitor|FakeUnderlayMonitor|wgex_test_|CWGEXEngineTest|com\.magrathean\.WGEXApp\.lab'
-  for binary in \
-    "$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon" \
-    "$products/Release/WGEX.app/Contents/MacOS/WGEX" \
-    "$products/Release/WGEX.app/Contents/Helpers/wgex" \
-    "$products/Release-iphonesimulator/WGEX.app/WGEX" \
-    "$products/Release-appletvsimulator/WGEX.app/WGEX"; do
-    [[ "$release_platform" != mac || "$binary" != *simulator* ]] || continue
+  binaries=("$products/Release/WGEX.app/Contents/MacOS/WGEXDaemon"
+    "$products/Release/WGEX.app/Contents/MacOS/WGEX"
+    "$products/Release/WGEX.app/Contents/Helpers/wgex")
+  if [[ "$release_platform" == all ]]; then
+    binaries+=("$products/Release-iphonesimulator/WGEX.app/WGEX" "$products/Release-appletvsimulator/WGEX.app/WGEX")
+  fi
+  for binary in "${binaries[@]}"; do
     [[ -f "$binary" ]] || die "missing Release product: $binary; run just build all release"
     nm "$binary" >"$work/nm" 2>/dev/null
     xcrun swift-demangle <"$work/nm" >"$work/demangled"

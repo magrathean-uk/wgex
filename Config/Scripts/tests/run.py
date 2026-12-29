@@ -6943,10 +6943,9 @@ echo "$status $out"'''
         self.assertIn("WGEX_LAB_BUILD, WGEX_OWN_MAC_BUILD", both.stderr)
 
 
-    def test_release_link_checks_own_mac_marker_in_both_products(self):
-        """Synthetic products exercise both modes and each Mac binary without launching either product."""
+    def release_link_tools(self):
+        """A folder with stand-ins for the tools that check-link.sh --release runs, and a daemon file it accepts."""
         import struct
-        marker = "Apple Development: Example Developer (A1B2C3D4E5)"
         bins = self.work / "link-bin"
         bins.mkdir()
         for name, script in {
@@ -6957,16 +6956,57 @@ echo "$status $out"'''
             path = bins / name
             path.write_text(script)
             path.chmod(0o755)
+        header = bytes.fromhex("cffaedfe") + struct.pack("<7I", 0x0100000C, 0, 2, 1, 16, 0, 0)
+        command = struct.pack("<IIII", 0x1D, 16, 48, 32)
+        signature = (struct.pack(">III", 0xFADE0CC0, 32, 1) + struct.pack(">II", 9, 20)
+                     + struct.pack(">II", 0xFADE8181, 16) + bytes(8))
+        return bins, header + command + signature
+
+    def test_release_link_checks_the_mac_products_whatever_the_folder_is_called(self):
+        """Only the target decides what is checked: a build folder named after the simulator must not skip the Mac products."""
+        bins, daemon = self.release_link_tools()
+        products = self.work / "simulator-builds/Products"
+        mac = tuple("Release/WGEX.app/Contents/" + name for name in ("MacOS/WGEXDaemon", "MacOS/WGEX", "Helpers/wgex"))
+        simulators = tuple(f"Release-{platform}/WGEX.app/WGEX" for platform in ("iphonesimulator", "appletvsimulator"))
+        for name in mac + simulators:
+            path = products / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(daemon + b"daemon\n" if name == mac[0] else b"client\n")
+        env = os.environ | {"PATH": f"{bins}:{os.environ['PATH']}"}
+
+        def check(platform):
+            result = subprocess.run(["bash", str(ROOT / "Engine/scripts/check-link.sh"), "--release", platform, "ordinary", str(products)],
+                                    env=env, capture_output=True, text=True, timeout=30)
+            return result, re.findall(r"Release nm \+ strings: clean (\S+)", result.stdout)
+
+        for platform, wanted in (("mac", mac), ("all", mac + simulators)):
+            result, checked = check(platform)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(checked, list(wanted))
+        for name in mac:
+            with self.subTest(product=name):
+                path = products / name
+                original = path.read_bytes()
+                path.write_bytes(original + b"FakeTunnelBackend\n")
+                result, _ = check("mac")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Release contains lab/testing symbols or strings: " + name, result.stderr)
+                path.write_bytes(original)
+        (products / mac[2]).unlink()
+        result, _ = check("mac")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing Release product", result.stderr)
+
+    def test_release_link_checks_own_mac_marker_in_both_products(self):
+        """Synthetic products exercise both modes and each Mac binary without launching either product."""
+        marker = "Apple Development: Example Developer (A1B2C3D4E5)"
+        bins, daemon = self.release_link_tools()
         products = self.work / "link-builds" / checkout_folder(ROOT) / "derived-data/Build/Products/Release/WGEX.app/Contents/MacOS"
         products.mkdir(parents=True)
         # The command line helper ships inside the app and is scanned for forbidden names like the two main binaries.
         helper = products.parent / "Helpers/wgex"
         helper.parent.mkdir()
         helper.write_text("cli\n")
-        header = bytes.fromhex("cffaedfe") + struct.pack("<7I", 0x0100000C, 0, 2, 1, 16, 0, 0)
-        command = struct.pack("<IIII", 0x1D, 16, 48, 32)
-        signature = (struct.pack(">III", 0xFADE0CC0, 32, 1) + struct.pack(">II", 9, 20)
-                     + struct.pack(">II", 0xFADE8181, 16) + bytes(8))
         env = os.environ | {"PATH": f"{bins}:{os.environ['PATH']}", "WGEX_BUILD_ROOT": str(self.work / "link-builds"),
                             "WGEX_OWN_MAC_LEAF": marker}
         for mode, daemon_marker, app_marker, expected in (
@@ -6975,8 +7015,7 @@ echo "$status $out"'''
             ("own-mac", True, False, 1), ("own-mac", False, False, 1),
         ):
             with self.subTest(mode=mode, daemon_marker=daemon_marker, app_marker=app_marker):
-                (products / "WGEXDaemon").write_bytes(header + command + signature +
-                                                       (marker if daemon_marker else "daemon").encode() + b"\n")
+                (products / "WGEXDaemon").write_bytes(daemon + (marker if daemon_marker else "daemon").encode() + b"\n")
                 (products / "WGEX").write_text((marker if app_marker else "app") + "\n")
                 arguments = ["bash", str(ROOT / "Engine/scripts/check-link.sh"), "--release", "mac"]
                 result = subprocess.run(arguments + ([mode] if mode else []),
