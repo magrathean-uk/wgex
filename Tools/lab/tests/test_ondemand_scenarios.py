@@ -335,6 +335,16 @@ class Catalogue(unittest.TestCase):
         for row in ("EN0-LOSS", "ONDEMAND-ETH", "POWER-WAKE", "M5.3-10", "M5.3-09", "LOGIN-SILENT"):
             self.assertEqual(table[row], "yes", row)
 
+    def test_the_uninstall_row_is_runnable_and_names_the_console_driver(self):
+        # Without WGEX_LAB_VNC_FILE there is no console driver, and both uninstall variants require an approval that it typed.
+        lines = [line.split(" | ") for line in P.table()[1:] if line.startswith("UNINSTALL | ")]
+        self.assertEqual(len(lines), 1)
+        _, runs, needs, command = lines[0]
+        self.assertEqual((runs, P.NEEDS["UNINSTALL"][1], command), ("yes", "fixture", "just lab verdict UNINSTALL"))
+        self.assertIn("console driver", needs)
+        self.assertIn("WGEX_LAB_VNC_FILE", needs)
+        self.assertNotIn("common setup", needs)
+
 
 if __name__ == "__main__":
     unittest.main()
