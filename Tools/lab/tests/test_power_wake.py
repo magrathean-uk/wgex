@@ -453,6 +453,7 @@ class PowerWakeParserTests(unittest.TestCase):
         text = self.TEXT.replace("lab power inject sleep pid=282", "lab power inject sleep pid=282 key=SECRET").replace("reason=wake", "reason=wake extra")
         value = V.parse_power(text)
         self.assertEqual([line[1] for line in value["injected"]], ["wake"], "a line with any other text is not an injected-event line")
+        self.assertEqual(value["daemonStatus"], [], "a line with any other text is not a status line")
 
 
 class PowerWakeWindowTests(unittest.TestCase):
