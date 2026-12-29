@@ -291,6 +291,18 @@ expect_caught notices-package-version-drift "$OUT/resolved-drift.json" "pinned a
 grep -v '^### Sparkle$' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-sparkle.md"
 expect_caught notices-missing-sparkle "$OUT/notices-no-sparkle.md" 'Swift package notices stale' \
   python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-sparkle.md"
+# Each linked Go module needs its table row and its licence text; the intact file is notices-packages-pass below.
+awk '/^#### /{skip = ($0 == "#### golang.zx2c4.com/wireguard")} !skip' "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-go-text.md"
+expect_caught notices-missing-go-text "$OUT/notices-no-go-text.md" 'licence section missing or stale: golang.zx2c4.com/wireguard' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-go-text.md"
+awk '/^## /{table = ($0 == "## Go modules (distributed)")} !(table && /^\| `golang.zx2c4.com\/wireguard` /)' \
+  "$LINT_ROOT/THIRD_PARTY_NOTICES.md" >"$OUT/notices-no-go-row.md"
+expect_caught notices-missing-go-row "$OUT/notices-no-go-row.md" 'sections do not match the rows of their table' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-no-go-row.md"
+# A row the check cannot read (here a trailing space) must not hide the missing text of its module.
+sed '/^| .golang.zx2c4.com\/wireguard. /s/$/ /' "$OUT/notices-no-go-text.md" >"$OUT/notices-odd-go-row.md"
+expect_caught notices-odd-go-row "$OUT/notices-odd-go-row.md" 'has a line that is not a module row' \
+  python3 -I "$L/notices.py" --check --notices "$OUT/notices-odd-go-row.md"
 expect_clean notices-packages-pass "$LINT_ROOT/THIRD_PARTY_NOTICES.md" python3 -I "$L/notices.py" --check
 # The Go modules linked into the engine: an allowed licence, and the vendored version of every one of them.
 go_notices="$LINT_ROOT/THIRD_PARTY_NOTICES.md"
