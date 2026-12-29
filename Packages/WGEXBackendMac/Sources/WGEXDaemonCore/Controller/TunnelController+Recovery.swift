@@ -136,10 +136,7 @@ public extension TunnelController {
         if operationID == slot {
             operation = nil
         }
-        let events = pendingEvents; pendingEvents = []
-        for (event, epoch) in events {
-            await consume(event, generation: epoch)
-        }
+        await deliverPendingEvents()
     }
 
     /// Expiry has already published its measured state and must back off: the runtime's requeue waits 5, 15, 60 s, and a

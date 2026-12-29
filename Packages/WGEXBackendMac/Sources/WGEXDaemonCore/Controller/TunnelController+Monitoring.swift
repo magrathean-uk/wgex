@@ -263,9 +263,21 @@ extension TunnelController {
             await consumeLifecycle(lifecycle, generation: generation)
             return
         }
-        if operation != nil {
-            pendingEvents.append((event, generation)); pendingEvents = Array(pendingEvents.suffix(32)); return
+        pendingEvents.append((event, generation)); pendingEvents = Array(pendingEvents.suffix(32))
+        await deliverPendingEvents()
+    }
+
+    /// The one way an event leaves the queue: oldest first, one at a time, while no operation runs, so that a later arrival
+    /// never overtakes an earlier one. Events of a replaced tunnel are dropped.
+    package func deliverPendingEvents() async {
+        while operation == nil, !pendingEvents.isEmpty {
+            let (event, epoch) = pendingEvents.removeFirst()
+            guard epoch == generation, engines[epoch] != nil else { continue }
+            await deliver(event, generation: epoch)
         }
+    }
+
+    private func deliver(_ event: EngineEvent, generation: Generation) async {
         let (evaluation, kind) = evaluate(event)
         if case let .handshakeCompleted(peer, _) = event {
             powerModel.handshakeCompleted()

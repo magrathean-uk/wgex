@@ -57,6 +57,23 @@ private struct ResilientMaintenanceTests {
         #expect(sawReasserting)
     }
 
+    @Test
+    func `an event queued behind a failed operation is delivered before newer ones`() async throws {
+        let harness = try ControllerHarness(); try await harness.install(); let epoch = try await harness.start()
+        let peer = harness.profile.peers[0].publicKey
+        let first = harness.clock.wallNow, second = first.addingTimeInterval(1)
+        await #expect(throws: HostTestError.self) {
+            try await harness.controller.maintenance { controller, generation in
+                await controller.consume(.handshakeCompleted(peer: peer, at: first), generation: generation)
+                throw HostTestError.injected
+            }
+        }
+        #expect(await harness.controller.status.health.lastHandshake == first)
+        await harness.controller.consume(.handshakeCompleted(peer: peer, at: second), generation: epoch)
+        harness.clock.advance(.seconds(5)); try await harness.controller.tick()
+        #expect(await harness.controller.status.health.lastHandshake == second)
+    }
+
     /// Routes, DNS, rules and the engine being right again says nothing about the server.
     @Test
     func `a maintenance retry stays reasserting and asks for a handshake until a server answers`() async throws {
