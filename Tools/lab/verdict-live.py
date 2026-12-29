@@ -4191,7 +4191,6 @@ def run(row_name, row, table, verdict, controls, runner=None, probe_path=None, f
         tail = bool(lead) and all(window.get("expectationMet") is True for window in lead)
     else:
         tail = bool(states) and states[-1].get("role") == "unprotectedTail" and states[-1].get("expectationMet") is True
-    (session.output / "steps.json").write_text(json.dumps(session.ledger, indent=2))
     # M1-10o fix pass 2 (F4, run 8e: M5.3-10 took 3273 s of its 3600 s alarm, 1796 s of it in 29 dumps): the row's total
     # GUI time, every completed `just lab gui` command in the ledger, so the next run measures the walk budget.
     gui_seconds = round(sum(item["end"] - item["start"] for item in session.ledger
