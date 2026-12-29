@@ -69,9 +69,12 @@ class Run8Runner(replay.RecordedRunner):
         self.tail_lines = []
         # M1-10n: the selected Settings tab titles the window (macOS Settings) until Command-W closes it.
         self.settings_tab = None
+        # The app shows the Lockdown toggle and the sign-in window offer on different pages. None: one window with both, as
+        # recorded in run 8; the Lockdown press leaves the window on "Protection", and selecting a profile opens "tunnel".
+        self.page, self.page_keys_work = None, True
 
     def title(self):
-        return self.settings_tab or super().title()
+        return self.settings_tab or ("Protection" if self.page == "Protection" else super().title())
 
     def toggle_shown(self):
         """The Allow LAN toggle's AX value as the main window dump shows it (M1-10t: the driver reads it before every press);
@@ -100,6 +103,8 @@ class Run8Runner(replay.RecordedRunner):
         for identifier, (role, name, (x, y)) in CONTROLS.items():
             if self.lockdown and identifier == "wgex.main.openCaptiveWindow" and not self.offers_under_lockdown:
                 continue  # the app offers no sign-in window under Lockdown
+            if identifier == {"Protection": "wgex.main.openCaptiveWindow", "tunnel": "wgex.protection.lockdown"}.get(self.page):
+                continue  # on the other page
             value = self.popup_value if role == "AXPopUpButton" else ""
             if identifier == "wgex.protection.allowLocalNetwork":
                 value = self.toggle_shown()
@@ -152,12 +157,14 @@ class Run8Runner(replay.RecordedRunner):
         args = argv[2:] if argv[:1] == ["just"] else []
         if args[:2] == ["gui", "dump"]:
             base = super().run(argv, data, timeout, env).stdout.decode().splitlines()
+            if self.page == "Protection":
+                base = [line for line in base if "| id=wgex.main.action |" not in line]
             return self.reply(argv, ("\n".join(base + self.dump()[1:]) + "\n").encode())
         if args[:2] in (["gui", "click"], ["gui", "press"]):
             # gui press APP WINDOW IDENTIFIER press X Y ROLE [LABEL] actuates the control at its fallback point (M1-10j).
             target = POSITIONS.get(replay.press_point(args))
             if target == "wgex.protection.lockdown" and self.toggle_works:
-                self.lockdown = not self.lockdown
+                self.lockdown, self.page = not self.lockdown, "Protection"
             elif target == "wgex.protection.allowLocalNetwork" and self.allow_lan_works:
                 self.allow_lan = not self.allow_lan
             elif target == LIVE.BOOT_STARTUP_LABEL and self.boot_choice_works:
@@ -171,6 +178,8 @@ class Run8Runner(replay.RecordedRunner):
                 self.captive_until = None
             elif target in ("wgex.settings.tab.service", "wgex.settings.tab.protection"):
                 self.settings_tab = CONTROLS[target][1]
+        if args[:2] == ["gui", "keys"] and args[4] == "wgex.main.profiles" and self.page and self.page_keys_work:
+            self.page = "tunnel"
         if args[:2] == ["gui", "run"] and any('keystroke "w" using command down' in arg for arg in args):
             self.settings_tab = None
         if args[:2] == ["gui", "run"] and any('keystroke "1 minute"' in arg for arg in args):
@@ -399,6 +408,27 @@ class En0LossTests(unittest.TestCase):
         self.assertFalse(check(result, "zeroLanReceiptsDuringLoss:full4")["met"])
 
 
+class LockdownDumpRunner(Run8Runner):
+    """Run8Runner whose tunnel page dumps after Lockdown is on each take the next (line, offered) of `reads`:
+    the dump's last line (None: an older helper without one) and whether the offer is shown. The last one repeats.
+    The first such dump is select_profile's read of the title and takes none."""
+
+    def __init__(self, *reads):
+        super().__init__()
+        self.reads, self.served, self.title_read = reads, 0, False
+
+    def run(self, argv, data=None, timeout=100, env=None):
+        if argv[:4] != ["just", "lab", "gui", "dump"] or self.page != "tunnel":
+            return super().run(argv, data, timeout, env)
+        if not self.title_read:
+            self.title_read = True
+            return super().run(argv, data, timeout, env)
+        line, self.offers_under_lockdown = self.reads[min(self.served, len(self.reads) - 1)]
+        self.served += 1
+        text = super().run(argv, data, timeout, env).stdout.decode()
+        return self.reply(argv, (text + (line + "\n" if line else "")).encode())
+
+
 class CaptiveTests(unittest.TestCase):
     def test_expiry_end_and_app_kill_close_the_window_and_none_is_offered_under_lockdown(self):
         runner, result = run_row("M5.3-10")
@@ -435,6 +465,56 @@ class CaptiveTests(unittest.TestCase):
         runner.offers_under_lockdown = True
         _, result = run_row("M5.3-10", runner, accepted=False)
         self.assertFalse(check(result, "noWindowUnderLockdown")["met"])
+
+    def lockdown_window(self, *reads, accepted=False):
+        """(check, number of dumps served) of M5.3-10 when the no-window step reads these dumps."""
+        runner = LockdownDumpRunner(*reads)
+        _, result = run_row("M5.3-10", runner, accepted=accepted)
+        return check(result, "noWindowUnderLockdown"), runner.served
+
+    def test_an_unread_part_of_the_window_is_no_absent_offer(self):
+        """The tunnel page's action is in every one of these dumps and the offer in none, but part was never read."""
+        for line in ["ax-walk: elements=31 truncated=1 errors=0", "ax-walk: elements=31 truncated=0 errors=2", "ax-dump=failed exit=1"]:
+            with self.subTest(line=line):
+                item, _ = self.lockdown_window((line, False))
+                self.assertEqual((item["met"], item["offered"]), (False, None))
+
+    def test_the_protection_page_is_no_place_to_miss_the_offer(self):
+        """The toggle's page never shows the offer: the row returns to the tunnel page, and fails when it cannot."""
+        runner = Run8Runner()
+        runner.offers_under_lockdown = True
+        _, result = run_row("M5.3-10", runner, accepted=False)
+        self.assertEqual((runner.page, check(result, "noWindowUnderLockdown")["offered"]), ("tunnel", True))
+        runner = Run8Runner()
+        runner.page_keys_work = False
+        _, result = run_row("M5.3-10", runner, accepted=False)
+        self.assertTrue(any(gap.startswith("profileSelectionMismatch:") for gap in result["gaps"]), result["gaps"])
+        self.assertFalse(any(c["name"] == "noWindowUnderLockdown" and c["met"] for c in result["checks"]))
+
+    def test_the_way_back_counts_the_settings_rows_below_the_profiles(self):
+        runner, _ = run_row("M5.3-10")
+        up = [c for c in commands(runner) if " gui keys WGEX 1 wgex.main.profiles up " in c][-1]
+        dump = runner.run(["just", "lab", "gui", "dump", "WGEX", "1"]).stdout.decode()
+        self.assertEqual(LIVE.settings_rows(dump + dump), 2, "each page once")
+        self.assertEqual(int(up.split(" up ")[1].split()[0]), len(LIVE.sidebar_rows(dump)) + 2)
+
+    def test_a_complete_read_without_the_offer_passes(self):
+        complete = "ax-walk: elements=31 truncated=0 errors=0"
+        for name, reads in [("complete", [(complete, False)]), ("older helper", [(None, False)]),
+                            ("complete retry", [("ax-walk: elements=9 truncated=1 errors=0", False), (complete, False)])]:
+            with self.subTest(name):
+                item, served = self.lockdown_window(*reads, accepted=True)
+                self.assertEqual((item["met"], item["offered"]), (True, False))
+                self.assertEqual(served, len(reads))
+
+    def test_a_visible_offer_counts_in_any_read(self):
+        complete, partial = "ax-walk: elements=31 truncated=0 errors=0", "ax-walk: elements=31 truncated=1 errors=0"
+        for name, reads in [("complete", [(complete, True)]), ("partial", [(partial, True)]),
+                            ("partial, then gone", [(partial, True), (complete, False)]),
+                            ("seen by a retry", [(partial, False), (partial, True), (complete, False)])]:
+            with self.subTest(name):
+                item, _ = self.lockdown_window(*reads)
+                self.assertEqual((item["met"], item["offered"]), (False, True))
 
     def test_a_window_that_never_closes_fails_closed_and_restores_the_relay(self):
         runner = Run8Runner()
