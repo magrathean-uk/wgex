@@ -502,16 +502,21 @@ class Lab:
                 return last
             time.sleep(step)
 
-    def dialog_up(self):
-        """SecurityAgent shows its one window (the real administrator dialog). Read only; nothing is typed or pressed."""
-        return self.session.gap_action("agent-state", check=False).strip() == b"agent=running windows=1"
+    def dialog_state(self):
+        """The real administrator dialog: "up" (SecurityAgent shows its one window), "closed" (no SecurityAgent, or one with no
+        window) or "unknown" (any other answer: unreadable, empty, several windows). Read only; nothing is typed or pressed."""
+        answer = self.session.gap_action("agent-state", check=False).strip()
+        if answer == b"agent=running windows=1":
+            return "up"
+        return "closed" if answer in (b"agent=absent", b"agent=running windows=0") else "unknown"
 
     def owner_dialog(self, seen_seconds, gone_seconds):
-        """The owner's step at a real administrator dialog: "never" (none appeared), "waiting" (still up at the bound) or
-        "answered" (it came and went; what the owner chose is read from the product's state, not from here)."""
-        if not self.rows.wait("administrator dialog", seen_seconds, self.dialog_up):
+        """The owner's step at a real administrator dialog: "never" (none appeared), "waiting" (not seen to close
+        within the bound: still up, or its state could not be read) or "answered" (it came and went; what the owner chose is
+        read from the product's state, not from here)."""
+        if not self.rows.wait("administrator dialog", seen_seconds, lambda: self.dialog_state() == "up"):
             return "never"
-        if not self.rows.wait("owner answer", gone_seconds, lambda: not self.dialog_up()):
+        if not self.rows.wait("owner answer", gone_seconds, lambda: self.dialog_state() == "closed"):
             return "waiting"
         return "answered"
 
