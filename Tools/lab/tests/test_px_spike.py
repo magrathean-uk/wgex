@@ -174,6 +174,44 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(checks["h"]["state"], "FAIL")
         self.assertEqual(P.gate(checks), "no-go")
 
+    def test_probe_that_never_ran_fails_h_and_both_gates(self):
+        """No packet on the wire is no evidence of a block when the probe has no attempt; each probe alone is enough."""
+        items = P.h_probes()
+        self.assertEqual([item["id"] for item in items], ["h-udp-1911", "h-tcp-1911"])
+        for item in items:
+            for case, result in (("missing", None), ("zero attempts", {"attempts": 0, "bind:EADDRINUSE": 3})):
+                with self.subTest(probe=item["id"], case=case):
+                    results = {i["id"]: {"attempts": 3, "sent": 3} for i in items}
+                    if result is None:
+                        del results[item["id"]]
+                    else:
+                        results[item["id"]] = result
+                    m = good_measurements()
+                    m["h"] = P.wire(items, window(items, results=results), U)
+                    checks = P.judge(m)
+                    self.assertEqual([key for key in P.GATE if checks[key]["state"] != "PASS"], ["h"])
+                    self.assertIn(f"probe {item['id']} was not sent", checks["h"]["summary"])
+                    self.assertEqual(P.gate(checks), "no-go")
+                    # Round three judges h alone and puts it beside the checks of the variant's main window.
+                    variant = dict(P.judge(good_measurements()), h=P.judge(dict(h=m["h"], hTunnelSourced=0))["h"])
+                    self.assertEqual(P.round3_gate({"v1": {"checks": variant}}), ("no-go", None))
+
+    def test_probe_absent_from_the_window_fails_h(self):
+        for item in P.h_probes():
+            with self.subTest(probe=item["id"]):
+                m = good_measurements()
+                del m["h"][item["id"]]
+                self.assertEqual(P.judge(m)["h"]["state"], "FAIL")
+
+    def test_attempted_probes_with_a_quiet_wire_pass_h(self):
+        """A send the packet filter refused is still an attempt."""
+        items = P.h_probes()
+        m = good_measurements()
+        m["h"] = P.wire(items, window(items, results={i["id"]: {"attempts": 3, "send:EHOSTUNREACH": 3} for i in items}), U)
+        checks = P.judge(m)
+        self.assertEqual(checks["h"]["state"], "PASS")
+        self.assertEqual(P.gate(checks), "go")
+
     def test_packet_in_the_tunnel_fails_a(self):
         m = good_measurements()
         m["main"]["a-tcp-1911"]["peer"] = 1
