@@ -166,6 +166,12 @@ public extension DaemonClient {
 }
 
 package extension DaemonClient {
+    /// Connection setup's subscription; false while the service is recovering, when `ready()` asks again later.
+    func subscribeUnlessRecovering() async throws -> Bool {
+        do { _ = try await exchange(.subscribeEvents(includeLogs: false)) } catch DaemonError.recovering { return false }
+        return true
+    }
+
     /// Connection setup's status read; nil while startup restores the policy, when the daemon answers `recovering` within
     /// the request budget instead of a publication (DEC-011), so setup spends no sequence number and the run's first
     /// publication reaches this client as an event or a later read.
