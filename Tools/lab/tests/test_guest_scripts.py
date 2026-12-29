@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -188,7 +189,10 @@ class PeerlossGuestTests(GuestHarness):
             with self.subTest(left=left):
                 token.write_text("4242\n")
                 (self.bin / "sudo").write_text(FAKES["sudo"].replace("esac", "esac" + refuse))
-                subprocess.run(["bash", "-c", timer, "_", "1", "com.apple/000.wgex-lab", str(token)], check=False, timeout=60,
+                watchdog = self.root / "watchdog"
+                watchdog.write_text("block\n")  # the timer still owns its block; its lock program is a no-op here
+                subprocess.run(["bash", "-c", timer, "_", "1", "com.apple/000.wgex-lab", str(token), str(watchdog), "block",
+                                str(self.root / "lock"), "1"], check=False, timeout=60,
                                env={"PATH": f"{self.bin}:/usr/bin:/bin", "LOG": str(self.log), "STATE": str(self.state)})
                 self.assertEqual(token.exists(), left)
 
@@ -261,6 +265,155 @@ esac
                 result = subprocess.run(["bash", "-euc", check + '\nif valid_lifetime "$1"; then echo yes; else echo no; fi', "bash", value],
                                         capture_output=True, text=True, timeout=10, check=False)
                 self.assertEqual(result.stdout, "yes\n" if valid else "no\n", result.stderr)
+
+
+class PeerlossWatchdogTests(GuestHarness):
+    """The timer that lifts a block by itself, run for real against a fake pf and a clock that only the test moves."""
+    ANCHOR = "com.apple/000.wgex-lab"
+    TOOLS = {
+        # pf as far as these tests need it: one anchor (file `rules`) and one reference, whose token is new each time.
+        "sudo": r"""#!/bin/bash
+printf 'sudo %s\n' "$*" >>"$LOG"
+[[ ! -e "$STATE/refuse" || "$*" != *"$(cat "$STATE/refuse")"* ]] || exit 1
+case "$*" in
+  *'-s info'*) [[ -e "$STATE/reference" ]] && echo 'Status: Enabled for 0 days' || echo 'Status: Disabled' ;;
+  *'pfctl -E'*)
+    echo x >>"$STATE/references"
+    echo "$((4000 + $(wc -l <"$STATE/references")))" >"$STATE/reference"
+    echo "Token : $(cat "$STATE/reference")"
+    ;;
+  *'pfctl -X '*) [[ "${!#}" == "$(cat "$STATE/reference" 2>/dev/null)" ]] && rm "$STATE/reference" ;;
+  *'-f -'*) cat >"$STATE/rules" ;;
+  *'-F all'*)
+    if [[ -e "$STATE/hold" ]]; then echo x >>"$STATE/held"; fi
+    while [[ -e "$STATE/hold" ]]; do /bin/sleep 0.02; done
+    rm -f "$STATE/rules"
+    ;;
+esac
+""",
+        "nohup": "#!/bin/bash\n\"$@\"\necho ended >>\"$STATE/ended\"\n",
+        "sleep": r"""#!/bin/bash
+due=$(($(cat "$STATE/clock") + $1))
+echo "$due" >>"$STATE/due"
+while (($(cat "$STATE/clock") < due)) && [[ -d "$STATE" ]]; do /bin/sleep 0.02; done
+""",
+    }
+
+    def setUp(self):
+        super().setUp()
+        for name, text in self.TOOLS.items():
+            (self.bin / name).write_text(text)
+        self.advance(0)
+        self.addCleanup(self.advance, 10**6)
+
+    def lines(self, name):
+        path = self.state / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    def wait_for(self, name, count):
+        limit = time.monotonic() + 30
+        while len(self.lines(name)) < count:
+            self.assertLess(time.monotonic(), limit, f"{name}: {self.lines(name)}, expected {count}")
+            time.sleep(0.01)
+
+    def set_clock(self, now):
+        (self.state / "clock.new").write_text(f"{now}\n")
+        (self.state / "clock.new").replace(self.state / "clock")
+
+    def advance(self, now):
+        """Moves the clock, and returns when every timer that is due by then has finished."""
+        self.set_clock(now)
+        self.wait_for("ended", sum(int(due) <= now for due in self.lines("due")))
+
+    def inject(self, seconds):
+        timers = len(self.lines("due"))
+        result = self.run_script("peerloss.sh", "inject", str(seconds), self.ANCHOR, "192.0.2.10", *PeerlossGuestTests.RULES)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.wait_for("due", timers + 1)
+        self.assertTrue(self.in_force())
+
+    def lift(self):
+        return self.run_script("peerloss.sh", "lift", self.ANCHOR).stdout
+
+    def in_force(self):
+        """Whether the block is loaded and pf is on; one without the other is a broken measurement or a leftover."""
+        rules, reference = (self.state / "rules").exists(), (self.state / "reference").exists()
+        self.assertEqual(rules, reference)
+        return rules
+
+    def test_the_timer_of_a_finished_run_leaves_the_next_run_alone(self):
+        # A block of 10 s has a timer of 40 s. With 2 s of recovery the next block is loaded long before it is due.
+        self.inject(40)
+        self.advance(10)
+        self.assertNotIn("FAIL", self.lift())
+        self.advance(12)
+        self.inject(40)
+        before = self.calls()
+        self.advance(40)
+        self.assertEqual(self.lines("ended"), ["ended"])
+        self.assertTrue(self.in_force(), "the first run's timer lifted the second run's block")
+        self.assertEqual(self.calls(), before, "the first run's timer still reached pf")
+        self.advance(52)
+        self.assertFalse(self.in_force(), "the second run's own timer still lifts its block")
+
+    def test_the_timer_cleans_up_an_interrupted_run_and_a_late_lift_is_harmless(self):
+        self.inject(40)
+        self.advance(39)
+        self.assertTrue(self.in_force())
+        self.advance(40)
+        self.assertFalse(self.in_force())
+        for _ in range(2):
+            self.assertNotIn("FAIL", self.lift())
+        self.assertFalse(self.in_force())
+
+    def test_a_new_run_takes_over_what_an_interrupted_one_left(self):
+        self.inject(40)
+        self.advance(20)
+        self.inject(40)
+        self.advance(40)
+        self.assertTrue(self.in_force(), "the interrupted run's timer lifted the new block")
+        self.advance(60)
+        self.assertFalse(self.in_force(), "the new timer also releases the reference that the first run took")
+
+    def test_a_failed_lift_leaves_the_timer_to_try_again(self):
+        self.inject(40)
+        (self.state / "refuse").write_text(" -F all")
+        self.assertIn("FAIL the lab anchor could not be flushed", self.lift())
+        (self.state / "refuse").unlink()
+        self.assertTrue((self.state / "rules").exists())
+        self.advance(40)
+        self.assertFalse(self.in_force())
+
+    def test_a_refused_release_keeps_the_token_for_the_timer(self):
+        self.inject(40)
+        (self.state / "refuse").write_text(" -X ")
+        self.assertIn("FAIL the pf reference could not be released", self.lift())
+        (self.state / "refuse").unlink()
+        self.assertTrue((self.state / "reference").exists())
+        self.advance(40)
+        self.assertFalse(self.in_force(), "the timer had no token left to release")
+
+    def test_a_new_block_waits_for_an_older_timer_that_is_already_at_work(self):
+        self.inject(40)
+        hold = self.state / "hold"
+        hold.write_text("")
+        self.addCleanup(hold.unlink, missing_ok=True)
+        self.set_clock(40)
+        self.wait_for("held", 1)
+        results = []
+        args = ("peerloss.sh", "inject", "40", self.ANCHOR, "192.0.2.10", *PeerlossGuestTests.RULES)
+        run = threading.Thread(target=lambda: results.append(self.run_script(*args)))
+        run.start()
+        # Without the lock the new block is loaded within this second, and the old timer then flushes it.
+        run.join(1)
+        hold.unlink()
+        run.join()
+        self.assertEqual(results[0].returncode, 0, results[0].stdout + results[0].stderr)
+        self.wait_for("ended", 1)
+        self.wait_for("due", 2)
+        self.assertTrue(self.in_force(), "the old timer lifted the new block")
+        self.advance(80)
+        self.assertFalse(self.in_force())
 
 
 class RestartUpGuestTests(GuestHarness):

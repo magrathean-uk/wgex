@@ -124,18 +124,19 @@ a blank figure.
   5. At the end of the block the drop counters are read: a blocked direction
      that dropped nothing fails (an idle inbound count of 0 is reported, not
      failed: the peer sends nothing unprompted).
-  6. The block is lifted (a guest-side timer lifts it even if the host is lost),
-     the run waits for recovery, and the report prints the baseline, the
-     first-flip time after the block, the recovery time after the lift, failed
-     samples and sample gaps. `--baseline`, `--block-for` and `--recover` set the
-     phases (20, 60 and 60 s by default). "State never changed" needs samples
-     from before the block until after the lift, at most 2.5 s apart, and the
-     first one after the lift must still show the baseline. Otherwise the
-     first-flip line is a `FAIL` and the run fails. A lift that fails is a
-     `FAIL` line and fails the run too. The token of a pf reference that could
-     not be released stays in the guest, in `~/lab/peerloss/pf-token`, for the
-     next try. A reboot of the guest ends the reference itself; delete the file
-     then, or later runs keep failing on it.
+  6. The block is lifted (a guest-side timer lifts it even if the host is lost;
+     a lift that worked cancels that timer, and a new block replaces it, so it
+     never touches a later run), the run waits for recovery, and the report
+     prints the baseline, the first-flip time after the block, the recovery time
+     after the lift, failed samples and sample gaps. `--baseline`, `--block-for`
+     and `--recover` set the phases (20, 60 and 60 s by default). "State never
+     changed" needs samples from before the block until after the lift, at most
+     2.5 s apart, and the first one after the lift must still show the baseline.
+     Otherwise the first-flip line is a `FAIL` and the run fails. A lift that
+     fails is a `FAIL` line and fails the run too. The token of a pf reference
+     that could not be released stays in the guest, in
+     `~/lab/peerloss/pf-token`, for the next try. A reboot of the guest ends the
+     reference itself; delete the file then, or later runs keep failing on it.
   Traffic variants ping the peer's tunnel address 10.77.0.1 five times a second.
   The product's own anchor passes the endpoint with `keep state`, and an
   established state bypasses a block rule added later, so right after the rules
