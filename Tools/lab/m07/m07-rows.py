@@ -78,6 +78,7 @@ SERVICE_RUNNING = "Running"
 INSTALL_VERIFIED = "Verified"
 # Bounds (seconds). The approval waits match AUTH-REAL and the UNINSTALL row.
 APP_SECONDS = 60
+QUIT_SECONDS = 20
 SERVICE_SECONDS = 180
 ADMIN_SECONDS = 300
 TUNNEL_SECONDS = 90
@@ -455,6 +456,24 @@ class Rows:
         self.session.lab("gui", "activate", "WGEX")
         if not self.wait("main window", APP_SECONDS, lambda: "AXWindow" in self.dump("wgex.main.surface")):
             raise RuntimeError("WGEX showed no window after open -a")
+
+    def quit_app(self):
+        """Quit WGEX and see it exit: open_app would only bring a running one to the front. An app that still runs at the
+        bound is a failed quit; a last reading that is neither running nor exited shows nothing about the app: a driver fault."""
+        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit')
+        state = None
+
+        def exited():
+            nonlocal state
+            state = self.session.uninstall_fields("app-state").get("app")
+            return state == "exited"
+
+        gone = self.wait("app exited", QUIT_SECONDS, exited)
+        if not gone and state != "running":
+            raise RuntimeError(f"whether WGEX exited could not be read (app-state {state})")
+        self.checks.append(check("appQuit", gone, "the app exits when it is asked to quit"))
+        if not gone:
+            raise ProductFailure(f"WGEX still ran {QUIT_SECONDS} s after it was asked to quit")
 
     def dump(self, identifier=None, window="1"):
         """One dump of the main window (sheets included): the helper's targeted walk for identifier (the AXWindow line and
@@ -1219,8 +1238,7 @@ class Rows:
         self.checks.append(check("restoredAll", all(restored), f"{sum(restored)} of {len(names)} tunnels of the row are stored again"))
         self.checks.append(check("restoredCount", len(self.tunnels()) == total, f"the sidebar lists {len(self.tunnels())} tunnels, {total} before the export"))
         # 4. Restart the app and the service.
-        self.session.lab("gui", "run", "osascript", "-e", 'tell application "WGEX" to quit')
-        self.wait("app exited", 20, lambda: self.session.uninstall_fields("app-state").get("app") == "exited")
+        self.quit_app()
         self.session.ssh(shlex.join(["bash", script, "restart-service"]), deadline=180)
         # A pid in launchctl is not proof; the service must answer a real status request.
         if not self.wait("service answering", SERVICE_SECONDS, lambda: self.service_running() and self.protection() is not None, interval=3):
