@@ -117,14 +117,8 @@
             #expect(MigrationCopy.selfTestFailed("x").contains("has disconnected"))
         }
 
-        @Test func `the Open WireGuard button follows the app being installed and opening it is the only thing it does`() {
-            let model = MacMigrationModel()
-            #expect(model.wireGuardInstalled() == false, "nothing installed by default: no button")
-            var opened = 0
-            model.wireGuardInstalled = { true }
-            model.openWireGuard = { opened += 1 }
-            model.openWireGuard()
-            #expect(opened == 1)
+        @Test func `nothing counts as an installed WireGuard app by default`() {
+            #expect(MacMigrationModel().wireGuardInstalled() == false)
         }
 
         // MARK: 3. Watching after a good migration

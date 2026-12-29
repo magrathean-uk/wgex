@@ -167,6 +167,16 @@
             #expect(onboarding.contains("model.finishSetupLater()"), "the window's close button is Finish Later too")
         }
 
+        /// Read from the source: nothing here presses the view's button.
+        @Test func `the Open WireGuard button's source asks whether the app is installed and calls the opener`() throws {
+            let view = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacOnboardingView+Migration.swift")
+            #expect(view.contains(
+                "var openWireGuardButton: some View {\n"
+                    + "            if model.migration.wireGuardInstalled() {\n"
+                    + "                Button(MigrationCopy.openWireGuard) { model.migration.openWireGuard() }\n",
+            ))
+        }
+
         @Test func `the banner and the menu row use the setup route, and the status item handles the row`() throws {
             let notices = try source("Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/Migration/MacMigrationNotices.swift")
             #expect(notices.contains("model.routeWindow(.setup)"))
