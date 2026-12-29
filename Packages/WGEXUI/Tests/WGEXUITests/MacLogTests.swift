@@ -181,6 +181,14 @@
             #expect(!unsupported.available)
         }
 
+        @Test func `a read cancelled because the log went out of sight is not a failed read`() async {
+            let log = MacActivityLog { _ in throw CancellationError() }
+            let read = Task { await log.refresh() }
+            read.cancel()
+            await read.value
+            #expect(log.available)
+        }
+
         @Test func `a failed save throws and writes nothing`() {
             let log = MacActivityLog { _ in [] }
             let missing = FileManager.default.temporaryDirectory.appending(path: "wgex-missing-\(UUID().uuidString)/log.txt")
@@ -198,8 +206,8 @@
                 contentsOf: root.appending(path: "Sources/WGEXUI/Screens/Mac/MacLogPage.swift"),
                 encoding: .utf8,
             )
-            #expect(view.contains(".task(id: showsRaw)"))
-            #expect(view.contains("guard showsRaw else { return }"))
+            #expect(view.contains(".task(id: showsRaw && surfaceVisible)"))
+            #expect(view.contains("guard showsRaw, surfaceVisible else { return }"))
             #expect(view.contains("await log.refresh()"))
             #expect(view.contains("panel.allowedContentTypes = [.plainText]"))
             #expect(view.contains("try MacAppPagesPresentation.saveLog(text, to: url)"))
