@@ -37,8 +37,9 @@ case "$action" in
     fi
     evidence_begin "$file" tart/check.sh tart/guest/settings-check.sh
     # The saved value comes from the profile document in the guest; the check passes only if it equals the expectation.
-    if ! saved="$(guest_run settings-check.sh killswitch "$name" 2>&1)"; then
-      echo "killswitch: FAIL cannot read the saved kill switch of $name: ${saved:0:120}" | tee -a "$file"
+    # Only stdout is the value: the macOS 27 notices and the reason of a failed read stay on stderr.
+    if ! saved="$(guest_run settings-check.sh killswitch "$name")"; then
+      echo "killswitch: FAIL cannot read the saved kill switch of $name; the reason is on stderr" | tee -a "$file"
       exit 1
     fi
     echo "saved $saved, expected killSwitch=$want" >>"$file"
