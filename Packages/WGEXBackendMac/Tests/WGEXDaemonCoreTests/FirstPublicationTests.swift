@@ -183,6 +183,9 @@ private struct FirstPublicationTests {
         let client = rig.client(transport)
         let status = Task { await WGEXCLICore(client: client, service: IdleService()).run(["status", "--json"]) }
         try await waitForCondition { await transport.requests.contains(.statusTelemetry) }
+        // Recorded is not yet delivered: the read has to be at the fence while the restore is still held.
+        let dispatcher = rig.composition.dispatcher
+        try await waitForCondition { await (dispatcher.startupFence?.waiting ?? 0) == 1 }
         #expect(!rig.harness.trace.calls.contains("pf.error"))
         await restoring.release()
         let result = await status.value
@@ -378,16 +381,18 @@ private struct FirstPublicationTests {
         let reporting = HostClock()
         let rig = try await RestartRig(reportingClock: manual(reporting))
         let stuck = RestoreLatch()
-        let running = rig.run(refresh: { await stuck.wait() })
+        // Not the default: the reporting heartbeat sleeps as long on this clock, and waiting for it arms no deadline.
+        let bound = Duration.seconds(4)
+        let running = rig.run(refresh: { await stuck.wait() }, refreshBound: bound)
         try await waitForCondition { await stuck.entered }
-        try await untilPending(reporting, DaemonComposition.startupRefreshBound)
-        // A read sent after 3 s is still held when the bound passes at 5 s, and carries the first publication as `startup`.
+        try await untilPending(reporting, bound)
+        // A read sent after 3 s is still held when the bound passes at 4 s, and carries the first publication as `startup`.
         reporting.advance(.seconds(3))
         let transport = try await rig.raw()
         let read = Task { try await RestartRig.call(transport, .statusTelemetry) }
         try await waitForCondition { reporting.pendingSleeps.contains(StartupFence.statusHold) }
         #expect(!rig.harness.trace.calls.contains("pf.error"))
-        reporting.advance(DaemonComposition.startupRefreshBound - .seconds(3))
+        reporting.advance(bound - .seconds(3))
         guard case let .statusTelemetry(held) = try await read.value else { throw HostTestError.injected }
         #expect(rig.harness.trace.calls.contains("pf.error"))
         let first = try #require(held.startup)
