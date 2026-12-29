@@ -162,6 +162,14 @@ private struct CLIAppSpoolTests {
         // Requests within the scan bound got a truthful "busy"; the rest were deleted unread.
         let busy = left.filter { $0.hasSuffix(".response") && $0 != old.lastPathComponent }
         #expect(busy.count == 28)
+        let answered = try busy.map { name in
+            let data = try Data(contentsOf: spool.directory.appendingPathComponent(name))
+            let reply = try JSONDecoder().decode(CLIAppResponse.self, from: data)
+            #expect(reply == CLIAppResponse(id: reply.id, status: .busy))
+            #expect(name == "\(reply.id.uuidString).response")
+            return reply.id
+        }
+        #expect(Set(answered) == Set(flood[4 ..< 32].map(\.id)))
         #expect(FileManager.default.fileExists(atPath: old.path) && FileManager.default.fileExists(atPath: temporary.path))
 
         _ = spool.pendingRequests(now: Date().addingTimeInterval(CLIAppSpool.defaultWait + 5))
