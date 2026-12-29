@@ -176,7 +176,7 @@ If a tunnel with the same name or key already exists, you see **A tunnel with th
 
 | What you see | What it means |
 |---|---|
-| No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver. | The configuration has no `DNS` line. The tunnel works, but name lookups may not use it. Add a DNS line in the editor. |
+| No DNS is set. DNS queries will use the network's resolver and can leak outside the tunnel. Add a DNS line with your VPN's resolver. | The configuration names no DNS server: it has no `DNS` line, or its lines hold only search domains or nothing. The tunnel works, but name lookups may not use it. Add a DNS server in the editor. |
 | This setting is not used by WGEX and was ignored. Nothing else is needed for the tunnel to work. | A line that WGEX does not use was dropped. |
 | This setting is not recognised and cannot be applied. | A line WGEX does not know. |
 | Commands such as PostUp are kept in the text but are not run. | The file has hook lines. See [Hook lines](#hook-lines). |

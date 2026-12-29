@@ -201,6 +201,21 @@ private struct DiagnosticsTests {
     }
 
     @Test
+    func `no placeholder calls the rest of an archive complete while other parts are missing`() throws {
+        let archive = try DiagnosticsBundleBuilder(redactor: Redactor()).build(
+            rings: [], sources: [FaultySection(fault: .toolFailed), FaultySection(fault: .unreadable), SmallSection()],
+            context: DiagnosticsBundleContext(omittedLogLines: 3),
+        )
+        let entries = try ZIPInspection.entries(archive.archive)
+        let manifest = try JSONDecoder().decode(Partial.self, from: #require(entries["manifest.json"]))
+        #expect(manifest.notes.count == 3)
+        let placeholders = entries.filter { $0.key.hasPrefix("sections/0-") || $0.key.hasPrefix("sections/1-") }
+            .values.map { String(decoding: $0, as: UTF8.self) }
+        #expect(placeholders.count == 2)
+        #expect(placeholders.allSatisfy { $0.contains("manifest.json") && !$0.contains("complete") })
+    }
+
+    @Test
     func `a failing section's raw error text never reaches the archive`() throws {
         let archive = try DiagnosticsBundleBuilder(redactor: Redactor()).build(rings: [], sources: [FaultySection(fault: .unreadable)])
         #expect(!String(decoding: archive.archive, as: UTF8.self).contains("sensitive-source-detail"))

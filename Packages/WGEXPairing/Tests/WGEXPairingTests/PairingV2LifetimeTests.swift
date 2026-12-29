@@ -27,9 +27,103 @@ private actor ReceiveProbe: PairingTransport {
     }
 }
 
+/// Holds back either the first close or the receipt send, until `release` or, for the send, a close.
+private actor HoldingTransport: PairingTransport {
+    enum Hold { case firstClose, receipt }
+
+    private let inner: InMemoryPairingTransport
+    private let hold: Hold
+    private var held: CheckedContinuation<Void, Never>?
+    private var closes = 0
+    private(set) var parked = false
+
+    init(_ inner: InMemoryPairingTransport, hold: Hold) {
+        self.inner = inner; self.hold = hold
+    }
+
+    func send(_ message: Data) async throws {
+        if hold == .receipt, (try? PairingMessage.decode(message))?.kind == .receipt {
+            parked = true
+            await withCheckedContinuation { held = $0 }
+            throw PairingError.closed
+        }
+        try await inner.send(message)
+    }
+
+    func receive() async throws -> Data {
+        try await inner.receive()
+    }
+
+    func close() async {
+        closes += 1
+        if hold == .firstClose, closes == 1 {
+            parked = true
+            await withCheckedContinuation { held = $0 }
+        } else if hold == .receipt {
+            release()
+        }
+        await inner.close()
+    }
+
+    func release() {
+        held?.resume(); held = nil
+    }
+}
+
 /// In-memory links have no timeout of their own; the limit turns a stalled exchange into a failure.
 @Suite(.timeLimit(.minutes(1)))
 private struct PairingV2LifetimeTests {
+    @Test(arguments: [true, false], [true, false])
+    func `cancellation or expiry while a failed connection closes stays terminal`(cancel: Bool, spent: Bool) async throws {
+        var rig = try await PairingRig.make()
+        let wire = HoldingTransport(rig.tvWire, hold: .firstClose)
+        rig.tvOverride = wire
+        let failing: Task<Void, any Error>
+        if spent {
+            try await rig.handshake()
+            let sas = try #require(await rig.tv.shortAuthenticationString)
+            failing = Task { [tv = rig.tv] in try await tv.confirmSAS(sas, accepted: false) }
+        } else {
+            try await rig.tv.start(transport: wire)
+            try await rig.senderWire.send(Data([0xFF]))
+            failing = Task { [tv = rig.tv] in try await tv.advance() }
+        }
+        #expect(await eventually { await wire.parked })
+        if cancel {
+            await rig.tv.cancel()
+        } else {
+            rig.clock.advance(by: .seconds(120))
+            #expect(await eventually { [tv = rig.tv] in await tv.state == .expired })
+        }
+        await wire.release()
+        let expected: PairingError = cancel ? .cancelled : .expired
+        await expectPairingError(expected) { try await failing.value }
+        #expect(await rig.tv.state == (cancel ? .cancelled : .expired))
+        await expectPairingError(expected) { try await rig.tv.checkExpiry() }
+        #expect(await rig.tv.retainsKeyMaterial == false)
+        #expect(await rig.advertisement.stops == 1); #expect(await rig.sink.stores == 0)
+    }
+
+    @Test(arguments: [true, false])
+    func `a stalled receipt send ends by cancellation or the deadline and the store stands`(cancel: Bool) async throws {
+        var rig = try await PairingRig.make()
+        let wire = HoldingTransport(rig.tvWire, hold: .receipt)
+        rig.tvOverride = wire
+        try await rig.handshake(); try await rig.confirm()
+        try await rig.sender.sendProfile(PairingFixtures.profile())
+        let receiving = Task { [tv = rig.tv] in try await tv.advance() }
+        #expect(await eventually { await wire.parked })
+        #expect(await rig.tv.state == .completed)
+        if cancel {
+            await rig.tv.cancel()
+        } else {
+            rig.clock.advance(by: .seconds(120))
+        }
+        try await receiving.value
+        #expect(await rig.tv.state == .completed); #expect(await rig.sink.stores == 1)
+        #expect(await rig.tv.retainsKeyMaterial == false); #expect(await rig.advertisement.stops == 1)
+    }
+
     @Test
     func `a spent invitation is replaced at once and its QR no longer pairs`() async throws {
         let rig = try await PairingRig.make()

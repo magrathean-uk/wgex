@@ -271,3 +271,20 @@ private struct ImportReviewTests {
         #expect(Mirror(reflecting: model).children.isEmpty)
     }
 }
+
+private extension ImportReviewTests {
+    @Test(arguments: [
+        ("192.0.2.53, team.example, corp.example", "192.0.2.53 · Search domains: team.example, corp.example"),
+        ("192.0.2.53", "192.0.2.53"),
+        ("team.example", "None · Search domains (not used without a DNS server): team.example"),
+        (", ,", "None"),
+    ])
+    func `the review shows the search domains a file imports`(line: String, shown: String) throws {
+        var text = try String(decoding: EditorFixtures.bytes(), as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: false).filter { !$0.hasPrefix("DNS") }.joined(separator: "\n")
+        text = text.replacingOccurrences(of: "[Interface]\n", with: "[Interface]\nDNS = \(line)\n")
+        let model = try ImportReviewModel(parsed: parseWgQuick(Array(text.utf8), name: "Home"))
+        #expect(model.summary.dns == shown)
+        #expect(model.listNotes.filter { $0.hasPrefix("Search domains") }.count == (shown.contains("Search domains") ? 1 : 0))
+    }
+}

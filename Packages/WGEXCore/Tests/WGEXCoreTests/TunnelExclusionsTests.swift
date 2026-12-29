@@ -122,6 +122,18 @@ private struct TunnelExclusionsTests {
         #expect(Self.codes(profile).contains(message))
     }
 
+    @Test(arguments: ["Vpn.Example.net.:51820", "vpn.example.net.:51820", "VPN.example.NET:51820"])
+    func `an endpoint name overlaps its exclusion whatever its case or trailing dot`(endpoint: String) throws {
+        var profile = try Self.parsed().profile
+        profile.peers[0].endpoint = try Endpoint(endpoint)
+        for entry in ["vpn.example.net", "vpn.example.net."] {
+            profile.exclusions = try TunnelExclusions(entries: [entry])
+            #expect(Self.codes(profile).contains(UserStrings.exclusionOverlapsTunnel))
+        }
+        profile.exclusions = try TunnelExclusions(entries: ["other.example.net"])
+        #expect(!Self.codes(profile).contains(UserStrings.exclusionOverlapsTunnel))
+    }
+
     @Test
     func `validation refuses too many entries invalid names and duplicates`() throws {
         var profile = try Self.parsed().profile

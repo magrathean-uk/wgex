@@ -83,7 +83,7 @@ public struct DiagnosticsSection: Sendable, CustomStringConvertible, CustomDebug
         self.kind = kind; unavailableReason = reason
         text = reason == .keysUnreadable
             ? "This section was left out (\(reason.rawValue)): without every stored tunnel and key it cannot be redacted safely."
-            : "This section was unavailable (\(reason.rawValue)); the rest of the archive is complete."
+            : "This section was unavailable (\(reason.rawValue)); manifest.json lists what is missing from the archive."
     }
 
     fileprivate func redacted(using redactor: Redactor) -> Data {

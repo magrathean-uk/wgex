@@ -100,6 +100,21 @@ private struct SharedLogFileTests {
     }
 
     @Test
+    func `the newest line survives an eviction under the smallest cap`() throws {
+        let dir = try directory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = SharedLogFile(directory: dir, capBytes: 0)
+        let long = String(repeating: ". ", count: SharedLogFile.maxLineBytes / 2)
+        log.append(String(repeating: ".", count: 81), process: .app)
+        log.append(long, process: .app)
+        #expect(log.read().map(\.message) == [long])
+        let size = try #require(FileManager.default.attributesOfItem(atPath: log.url.path)[.size] as? Int)
+        #expect(size <= log.capBytes)
+        log.append("after", process: .app)
+        #expect(log.read().last?.message == "after")
+    }
+
+    @Test
     func `the log stays 0600 after an eviction`() throws {
         let dir = try directory()
         defer { try? FileManager.default.removeItem(at: dir) }

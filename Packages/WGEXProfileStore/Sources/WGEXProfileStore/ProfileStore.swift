@@ -44,7 +44,7 @@ public actor ProfileStore {
     public func list() throws -> [TunnelProfile] {
         let directory = container.appendingPathComponent("profiles", isDirectory: true)
         guard let names = try Self.ifPresent({ try FileManager.default.contentsOfDirectory(atPath: directory.path) }) else { return [] }
-        reclaimInterruptedWrites(in: directory)
+        reclaimInterruptedWrites(in: directory, names: names)
         let ids = names.filter { $0.hasSuffix(".json") }.compactMap { UUID(uuidString: String($0.dropLast(5))) }
             .sorted { $0.uuidString < $1.uuidString }
         return ids.compactMap { id in
@@ -61,16 +61,13 @@ public actor ProfileStore {
     /// A write that was killed between creating its temporary file and the rename leaves `.<uuid>.tmp` behind. Such a file
     /// is never a profile (`list` reads only `<uuid>.json`), so it is removed once it is clearly not a write in progress.
     /// Only names this store creates are touched.
-    private func reclaimInterruptedWrites(in directory: URL, olderThan age: TimeInterval = 600) {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
-        guard let entries = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: keys, options: [],
-        ) else { return }
-        for url in entries {
-            let name = url.lastPathComponent
+    private func reclaimInterruptedWrites(in directory: URL, names: [String], olderThan age: TimeInterval = 600) {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
+        for name in names {
+            let url = directory.appendingPathComponent(name)
             guard name.hasPrefix("."), name.hasSuffix(".tmp"), name.count == 41,
                   UUID(uuidString: String(name.dropFirst().dropLast(4))) != nil,
-                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                  let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true,
                   let modified = values.contentModificationDate, Date().timeIntervalSince(modified) > age
             else { continue }
             try? FileManager.default.removeItem(at: url)
