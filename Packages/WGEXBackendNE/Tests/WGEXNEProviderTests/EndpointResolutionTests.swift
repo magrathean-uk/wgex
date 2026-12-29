@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+import dnssd
 import Foundation
 import Synchronization
 import Testing
@@ -234,6 +235,16 @@ private struct EndpointResolutionTests {
         guard case .active = await controller.status.phase else { Issue.record("Not active"); return }
         #expect(await system.settings.count == 1)
         await controller.stopTunnel(reason: 1)
+    }
+
+    /// Asked of this Mac only, for a name that cannot exist: nothing goes to a network.
+    @Test
+    func `a query whose replies cannot be delivered fails at once`() async {
+        await #expect(throws: TunnelError.backendUnavailable) {
+            try await ScopedAddressQuery.run(name: "wgex.invalid", interfaceIndex: UInt32.max) { _, _ in
+                DNSServiceErrorType(kDNSServiceErr_Unknown)
+            }
+        }
     }
 
     @Test

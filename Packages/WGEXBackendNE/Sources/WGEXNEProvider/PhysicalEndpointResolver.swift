@@ -279,7 +279,11 @@ private final class LookupAnswers<Key: Hashable & Sendable, Answer: Sendable>: S
 /// One `DNSServiceGetAddrInfo` query for IPv4 and IPv6 addresses on one interface index. Every DNS-SD call and all state
 /// stay on `queue`. It ends when both families have answered, two seconds after the first address, on a DNS-SD error
 /// or timeout (with the addresses found so far), or on cancellation.
-private final class ScopedAddressQuery: @unchecked Sendable {
+package final class ScopedAddressQuery: @unchecked Sendable {
+    /// Hands the query's replies to its queue; `DNSServiceSetDispatchQueue` outside tests.
+    package typealias Register = @Sendable (DNSServiceRef, DispatchQueue) -> DNSServiceErrorType
+
+    private let register: Register
     private let queue = DispatchQueue(label: "wgex.resolve.exclusion")
     private var reference: DNSServiceRef?
     private var continuation: CheckedContinuation<[IPAddressRange], any Error>?
@@ -288,8 +292,14 @@ private final class ScopedAddressQuery: @unchecked Sendable {
     private var graceStarted = false
     private var cancelled = false
 
-    static func run(name: String, interfaceIndex: UInt32) async throws -> [IPAddressRange] {
-        let query = ScopedAddressQuery()
+    private init(register: @escaping Register) {
+        self.register = register
+    }
+
+    package static func run(
+        name: String, interfaceIndex: UInt32, register: @escaping Register = { DNSServiceSetDispatchQueue($0, $1) },
+    ) async throws -> [IPAddressRange] {
+        let query = ScopedAddressQuery(register: register)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 query.queue.async { query.start(name: name, interfaceIndex: interfaceIndex, continuation: continuation) }
@@ -323,7 +333,10 @@ private final class ScopedAddressQuery: @unchecked Sendable {
             return
         }
         reference = created
-        DNSServiceSetDispatchQueue(created, queue)
+        // Without a queue no reply ever arrives, and the wait would take the deadline that the later names share.
+        if Int(register(created, queue)) != kDNSServiceErr_NoError {
+            finish(.failure(TunnelError.backendUnavailable))
+        }
     }
 
     private func reply(flags: DNSServiceFlags, error: DNSServiceErrorType, address: UnsafePointer<sockaddr>?) {
