@@ -50,9 +50,7 @@ private struct NetworkEventRetryTests {
         await gate.wait()
         await reader.report(second)
         underlay.send(.init(snapshot: second, satisfied: true))
-        for _ in 0 ..< 1000 {
-            await Task.yield()
-        }
+        try await waitForCondition { await monitors.pendingUnderlay == second }
         #expect(await reader.count == 2)
         await gate.release()
         await retry.value

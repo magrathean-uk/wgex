@@ -125,22 +125,14 @@ private struct MonitorActionReplayTests {
         try await monitoring.start()
         flag.arm()
         login.send(consoleUID: nil)
-        for _ in 0 ..< 20000 where flag.armed {
-            await Task.yield()
-        }
-        for _ in 0 ..< 5000 {
-            await Task.yield()
-        }
+        try await waitForCondition { await monitoring.pendingLifecycleRetries == 1 }
+        #expect(!flag.armed)
         #expect(!h.trace.calls.contains("engine.shutdown"))
         login.send(consoleUID: 501)
-        for _ in 0 ..< 5000 {
-            await Task.yield()
-        }
+        try await waitForCondition { await monitoring.actionRevision == 2 }
+        #expect(await monitoring.pendingLifecycleRetries == 0)
         #expect(!h.trace.calls.contains("engine.shutdown"))
         h.clock.advance(.seconds(61)); await monitoring.retryPending()
-        for _ in 0 ..< 5000 {
-            await Task.yield()
-        }
         let afterRetry = h.trace.calls.contains("engine.shutdown")
         #expect(h.journal.snapshot().loginSuspended != true)
         #expect(h.journal.snapshot().intent != nil)
@@ -162,12 +154,8 @@ private struct MonitorActionReplayTests {
         try await monitoring.start()
         await h.controller.postponeMaintenanceRetry()
         flag.arm(); login.send(consoleUID: nil)
-        for _ in 0 ..< 20000 where flag.armed {
-            await Task.yield()
-        }
-        for _ in 0 ..< 5000 {
-            await Task.yield()
-        }
+        try await waitForCondition { await monitoring.pendingLifecycleRetries == 1 }
+        #expect(!flag.armed)
         #expect(!h.trace.calls.contains("engine.shutdown"))
         h.clock.advance(.seconds(5)); await monitoring.retryPending()
         #expect(h.journal.snapshot().loginSuspended == true)
@@ -187,17 +175,12 @@ private struct MonitorActionReplayTests {
         try await monitoring.start()
         await h.controller.postponeMaintenanceRetry()
         h.trace.fail(at: "engine.bump"); power.send(.wake)
-        for _ in 0 ..< 20000 where !h.trace.calls.contains("engine.bump") {
-            await Task.yield()
-        }
-        for _ in 0 ..< 5000 {
-            await Task.yield()
-        }
+        try await waitForCondition { await monitoring.pendingLifecycleRetries == 1 }
+        #expect(h.trace.calls.filter { $0 == "engine.bump" }.count == 1)
         if superseded {
             power.send(.sleep)
-            for _ in 0 ..< 5000 {
-                await Task.yield()
-            }
+            try await waitForCondition { await monitoring.actionRevision == 2 }
+            #expect(await monitoring.pendingLifecycleRetries == 0)
         }
         h.clock.advance(.seconds(5)); await monitoring.retryPending()
         #expect(h.trace.calls.filter { $0 == "engine.bump" }.count == (superseded ? 1 : 2))
