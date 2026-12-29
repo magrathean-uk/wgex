@@ -8089,6 +8089,54 @@ if args[0] == "archive":
                 device[key] = value
         return device
 
+    # Inside an outer sandbox lib.sh adds the nested-sandbox flags (a probe of the caller's environment); they are no
+    # signing or build setting, so the simulator assertion is about everything else.
+    SANDBOX_FLAGS = ("-IDEPackageSupportDisableManifestSandbox=YES", "-IDEPackageSupportDisablePluginExecutionSandbox=YES",
+                     "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "ENABLE_USER_SCRIPT_SANDBOXING=NO")
+
+    def options(self, call):
+        """The words of an xcodebuild call without the build directories it was given: their names come from TMPDIR, so they
+        may hold any word. Only an operand inside the builds directory is left out; an option in its place stays."""
+        return [word for index, word in enumerate(call)
+                if call[max(index - 1, 0)] not in ("-derivedDataPath", "-archivePath")
+                or not Path(word).is_relative_to(self.builds)]
+
+    def forbidden_in_device_build(self, call):
+        return [word for word in self.options(call)
+                if re.search(r"(?i)archive|export|distribution|developer id|WGEX_BUNDLE_ID_BASE", word)]
+
+    def forbidden_in_simulator_build(self, call):
+        return [word for word in self.options(call) if word == "-allowProvisioningUpdates"
+                or "=" in word and not word.startswith("generic/") and word not in self.SANDBOX_FLAGS]
+
+    def forbidden_in_store_archive(self, call):
+        return [word for word in self.options(call)
+                if re.search(r"(?i)exportArchive|upload|altool|notar|WGEX_LAB_BUILD", word)]
+
+    def test_forbidden_options_are_told_from_scratch_directory_names(self):
+        cases = (
+            (("ios-device",), self.forbidden_in_device_build,
+             ("archive", "-exportArchive", "-exportOptionsPlist", "CODE_SIGN_IDENTITY=Developer ID Application",
+              "WGEX_BUNDLE_ID_BASE=org.example")),
+            (("ios",), self.forbidden_in_simulator_build, ("-allowProvisioningUpdates", "CODE_SIGN_STYLE=Manual")),
+            (("ios-store", "release", self.TEAM), self.forbidden_in_store_archive,
+             ("-exportArchive", "upload", "WGEX_LAB_BUILD=1")),
+        )
+        for folder in ("archive", "foo=bar", "upload"):
+            self.builds = self.work / folder / "builds"
+            self.builds.mkdir(parents=True)
+            for args, forbidden, words in cases:
+                with self.subTest(folder=folder, args=args):
+                    result = self.run_script("Config/Scripts/build.sh", *args, extra={"CLEAN_DEV_BUILDS": str(self.builds)})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    call = self.calls("xcodebuild-calls")[-1]
+                    self.assertTrue(any(folder in word for word in call), call)
+                    self.assertEqual(forbidden(call), [])
+                    for word in words:
+                        self.assertEqual(forbidden([*call, word]), [word])
+                        # Not hidden either when it stands where a directory belongs.
+                        self.assertEqual(forbidden([*call, "-derivedDataPath", word]), [word])
+
     # --- just build ios-device -------------------------------------------------------------------------------------------
 
     def test_device_build_uses_development_signing_only(self):
@@ -8110,8 +8158,7 @@ if args[0] == "archive":
                                 "CODE_SIGN_IDENTITY=Apple Development", "PROVISIONING_PROFILE_SPECIFIER=",
                                 "WGEX_RESTRICTED_ENTITLEMENTS=YES"):
                     self.assertIn(setting, call)
-                for word in call:
-                    self.assertNotRegex(word, r"(?i)archive|export|distribution|developer id|WGEX_BUNDLE_ID_BASE")
+                self.assertEqual(self.forbidden_in_device_build(call), [])
                 self.assertIn("Debug-iphoneos", result.stdout)
                 self.assertIn("--configuration Debug", (self.work / "steps").read_text())
 
@@ -8120,12 +8167,7 @@ if args[0] == "archive":
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         (call,) = self.calls("xcodebuild-calls")
         self.assertIn("generic/platform=iOS Simulator", call)
-        # Inside an outer sandbox lib.sh adds the nested-sandbox flags (a probe of the caller's environment); they are no
-        # signing or build setting, so the assertion is about everything else.
-        sandbox = ("-IDEPackageSupportDisableManifestSandbox=YES", "-IDEPackageSupportDisablePluginExecutionSandbox=YES",
-                   "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox", "ENABLE_USER_SCRIPT_SANDBOXING=NO")
-        self.assertEqual([word for word in call if "=" in word and not word.startswith("generic/") and word not in sandbox], [])
-        self.assertNotIn("-allowProvisioningUpdates", call)
+        self.assertEqual(self.forbidden_in_simulator_build(call), [])
 
     def test_device_build_refusals_build_nothing(self):
         cases = (
@@ -8164,8 +8206,7 @@ if args[0] == "archive":
         for setting in ("-allowProvisioningUpdates", "CODE_SIGN_STYLE=Automatic", "DEVELOPMENT_TEAM=" + self.TEAM,
                         "PROVISIONING_PROFILE_SPECIFIER=", "WGEX_RESTRICTED_ENTITLEMENTS=YES"):
             self.assertIn(setting, call)
-        for word in call:
-            self.assertNotRegex(word, r"(?i)exportArchive|upload|altool|notar|WGEX_LAB_BUILD")
+        self.assertEqual(self.forbidden_in_store_archive(call), [])
         self.assertEqual(self.calls("xcrun-calls"), [])
         self.assertIn("--configuration Release", (self.work / "steps").read_text())
         self.assertIn("nothing was exported or uploaded", result.stdout)
