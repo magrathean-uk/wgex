@@ -24,6 +24,7 @@ S = load("od_scenarios", LAB / "ondemand/scenarios.py")
 P = load("od_pending", LAB / "pending-rows.py")
 T0 = 1_800_000_000.0
 RUN = "0123456789abcdef"
+REQUESTED, OTHER = "11111111-2222-3333-4444-55555555AAAA", "66666666-7777-8888-9999-00000000BBBB"
 UP = dict(phase="active", protection="protected", armed=True, activated=True, network="ethernet", decision="connect")
 
 
@@ -31,7 +32,7 @@ def line(at, pid=100, refs=1, evaluated=1.0, **state):
     state = {**UP, **state}
     decision = {"state": state["decision"]} if state["decision"] else None
     status = dict(phase=state["phase"], protection=state["protection"],
-                  onDemand=dict(armedProfileID="11111111-2222-3333-4444-555555555555" if state["armed"] else None, activated=state["activated"],
+                  onDemand=dict(armedProfileID=state.get("profile", REQUESTED) if state["armed"] else None, activated=state["activated"],
                                 network=state["network"], decision=decision, evaluatedAtContinuous=evaluated))
     return f"{T0 + at:.3f} pid={pid} refs={refs} {json.dumps(status)}"
 
@@ -110,7 +111,7 @@ class ManualStop(unittest.TestCase):
 
 
 def dup_record(unprotected=False, restarts=0, extra_pid=None, settle_late=False, refs=1, evaluations=2):
-    lines = ["meta coalesced-count=2", mark(5, "burst-start-coalesced"), mark(5.1, "link-down-coalesced-1"), mark(5.3, "link-up-coalesced-1"),
+    lines = [f"meta profile-id={REQUESTED}", "meta coalesced-count=2", mark(5, "burst-start-coalesced"), mark(5.1, "link-down-coalesced-1"), mark(5.3, "link-up-coalesced-1"),
              mark(5.5, "link-down-coalesced-2"), mark(5.7, "link-up-coalesced-2"), mark(6, "burst-end-coalesced"),
              mark(40 if settle_late else 9, "settled-coalesced")]
     burst = dict(phase="reasserting", protection="unprotected" if unprotected else "blocked", refs=refs)
@@ -163,6 +164,29 @@ def slow_stop_record(overlap=True, up_rc=0, settle=True):
     return lines + run(segments)
 
 
+class RequestedProfile(unittest.TestCase):
+    """Another profile that is armed and activated proves nothing about the one the record names."""
+    ROWS = {"OD-DUP-EVENTS": (lambda: dup_record(), ["coalesced:recoveredAfterLastLink"]),
+            "OD-OFFLINE-BOOT": (lambda: offline_record(), ["armedStateSurvivedReboot", "reconnectedWhenNetworkReturns"])}
+
+    def test_another_armed_profile_does_not_pass_for_the_requested_one(self):
+        for row, (record, names) in self.ROWS.items():
+            with self.subTest(row=row):
+                self.assertEqual(failing(row, [line.replace(f'"{REQUESTED}"', f'"{OTHER}"') for line in record()]), names)
+
+    def test_the_case_of_the_identifier_does_not_matter(self):
+        for row, (record, _) in self.ROWS.items():
+            with self.subTest(row=row):
+                self.assertEqual(failing(row, [line.replace(f'"{REQUESTED}"', f'"{REQUESTED.lower()}"') for line in record()]), [])
+
+    def test_a_record_that_does_not_name_its_profile_cannot_be_judged(self):
+        for row, (record, _) in self.ROWS.items():
+            with self.subTest(row=row):
+                outcome = result(row, [line for line in record() if "profile-id" not in line])
+                self.assertEqual(list(outcome), ["recordComplete"])
+                self.assertIn("does not name the profile", outcome["recordComplete"]["detail"])
+
+
 class SlowStop(unittest.TestCase):
     def test_a_start_during_the_stop_that_wins_passes(self):
         self.assertEqual(failing("OD-SLOW-STOP-START", slow_stop_record()), [])
@@ -182,7 +206,7 @@ class SlowStop(unittest.TestCase):
 def offline_record(unprotected=False, armed=True, connect=False, back=True, online=True):
     offline = dict(phase="reasserting", protection="unprotected" if unprotected else "blocked", armed=armed, activated=True, network="none",
                    decision="connect" if connect else "hold")
-    lines = [mark(0, "agent-up"), mark(40, "network-restored")]
+    lines = [f"meta profile-id={REQUESTED}", mark(0, "agent-up"), mark(40, "network-restored")]
     lines += [mark(60, "settled")] if back else []
     segments = [(0, 40, offline), (40, 60, dict(phase="configuring", protection="blocked")), (60, 90, {} if back else offline)]
     return lines + run(segments)

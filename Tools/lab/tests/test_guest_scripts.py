@@ -369,6 +369,100 @@ class ObserverGuestTests(GuestHarness):
         self.assertEqual(self.calls(), [])
 
 
+class OnDemandProfileTests(GuestHarness):
+    """Every check of the on-demand rows is about the requested profile, and each evaluation reads one status response."""
+    RUN = "0123456789abcdef"
+    # `on-demand ID on` arms ID, unless the file `stuck` says that another profile stays armed.
+    WGEX = r"""#!/bin/bash
+case "$1" in
+  list) printf '{"tunnels":[{"name":"wgex-lab-default","id":"%s"},{"name":"wgex-lab-other","id":"%s"}]}\n' "$REQUESTED" "$OTHER" ;;
+  status)
+    echo status >>"$LOG"
+    [[ ! -f "$STATE/unreadable" ]] || { echo 'not json'; exit; }
+    armed="$(cat "$STATE/armed")"
+    printf '{"phase":"active","protection":"protected","onDemand":{"armedProfileID":%s,"activated":true}}\n' "${armed:-null}"
+    ;;
+  on-demand)
+    echo "arm $2" >>"$LOG"
+    [[ -f "$STATE/stuck" ]] || printf '"%s"' "$2" >"$STATE/armed"
+    ;;
+esac
+""".replace("$REQUESTED", PROFILE_ID).replace("$OTHER", OTHER_ID)
+
+    def setUp(self):
+        super().setUp()
+        (self.app / "Contents/Helpers/wgex").write_text(self.WGEX)
+        profiles = self.home / "Library/Application Support/WGEX/profiles"
+        profiles.mkdir(parents=True)
+        (profiles / f"{PROFILE_ID}.json").write_text(json.dumps({"profile": {"onDemand": {"ethernetOnly": {}}}}))
+
+    def armed(self, value):
+        (self.state / "armed").write_text(value)
+
+    def action(self, *args):
+        guard = (GUEST / "guard.sh").read_text()
+        field = guard[guard.index("guest_tunnel_field() {"):]
+        (self.root / "with-field").mkdir(exist_ok=True)
+        text = field + (GUEST / "ondemand.sh").read_text()
+        script = self.root / "with-field/ondemand.sh"
+        script.write_text(text.replace("/Applications/WGEX.app", str(self.app)))
+        self.log.write_text("")
+        return self.run_script(str(script), self.RUN, *args)
+
+    def test_a_baseline_with_another_profile_armed_arms_the_requested_one(self):
+        self.armed(f'"{OTHER_ID}"')
+        result = self.action("baseline", "wgex-lab-default", "20")
+        self.assertEqual((result.returncode, result.stdout), (0, f"baseline ok {PROFILE_ID}\n"), result.stderr)
+        self.assertEqual(self.calls(), ["status", f"arm {PROFILE_ID}", "status"], "one status response for each evaluation")
+
+    def test_a_baseline_never_passes_while_another_profile_stays_armed(self):
+        self.armed(f'"{OTHER_ID}"')
+        (self.state / "stuck").write_text("")
+        result = self.action("baseline", "wgex-lab-default", "1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL wgex-lab-default was not armed", result.stdout)
+
+    def test_the_requested_profile_already_armed_is_the_baseline_whatever_the_case_of_its_identifier(self):
+        for identity in (PROFILE_ID, PROFILE_ID.lower()):
+            with self.subTest(identity=identity):
+                self.armed(f'"{identity}"')
+                self.assertEqual(self.action("baseline", "wgex-lab-default", "20").returncode, 0)
+                self.assertEqual(self.calls(), ["status"])
+
+    def test_no_armed_profile_or_an_unreadable_status_is_no_baseline(self):
+        (self.state / "stuck").write_text("")
+        for armed, unreadable in (("", False), (f'"{PROFILE_ID}"', True)):
+            with self.subTest(unreadable=unreadable):
+                self.armed(armed)
+                if unreadable:
+                    (self.state / "unreadable").write_text("")
+                self.assertEqual(self.action("baseline", "wgex-lab-default", "1").returncode, 1)
+
+    def test_a_scenario_refuses_another_armed_profile_and_its_record_names_the_requested_one(self):
+        self.armed(f'"{OTHER_ID}"')
+        refused = self.action("dup-events", "wgex-lab-default", "od-dup-events")
+        self.assertIn("FAIL the baseline does not hold", refused.stdout)
+        self.armed(f'"{PROFILE_ID}"')
+        done = self.action("dup-events", "wgex-lab-default", "od-dup-events")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"meta profile-id={PROFILE_ID}\n", done.stdout)
+        self.assertIn("mark settled-coalesced ", done.stdout)
+
+    def test_the_boot_with_no_network_is_observed_for_the_profile_it_was_prepared_with(self):
+        directory = self.home / "lab/ondemand"
+        directory.mkdir(parents=True)
+        for name, text in (("offline-service", "Ethernet"), ("offline-prev-boot", "1"), ("offline-profile", PROFILE_ID)):
+            (directory / name).write_text(text + "\n")
+        (self.bin / "sysctl").write_text("#!/bin/bash\necho '{ sec = 2, usec = 0 }'\n")
+        (self.bin / "sysctl").chmod(0o755)
+        self.armed(f'"{PROFILE_ID}"')
+        observed = self.action("offline-observe", "od-offline-boot", "1")
+        self.assertIn(f"meta profile-id={PROFILE_ID}\n", observed.stdout)
+        self.assertIn("mark settled ", observed.stdout)
+        (directory / "offline-profile").unlink()
+        self.assertIn("FAIL no offline-prepare record", self.action("offline-observe", "od-offline-boot", "1").stdout)
+
+
 class ResetOnboardingGuestTests(GuestHarness):
     """The app's first-run state is onboardingComplete and the migration record in mac-preferences.json (MacPersistence);
     tunnel documents are profiles/, their lab key files lab-secrets/. The fake app keeps running until it is told to quit."""
