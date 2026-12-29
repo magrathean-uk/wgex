@@ -258,11 +258,11 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
 
     package func create(configuration: EngineConfiguration, generation: Generation) async throws -> CreatedDaemonEngine {
         try trace.record("engine.create")
-        let created = HostEngine(trace: trace, interfaceName: interfaceName)
+        let created = injectedEngine ?? HostEngine(trace: trace, interfaceName: interfaceName)
         let identity = TunnelIdentity.held(interfaceName, index: 100, generation: generation)
-        engine = created; configurations.append(configuration); identities[generation] = identity
+        engine = created as? HostEngine; configurations.append(configuration); identities[generation] = identity
         try await suspension?.adapterCall(.createEngine, generation: generation)
-        return CreatedDaemonEngine(engine: injectedEngine ?? created, identity: identity)
+        return CreatedDaemonEngine(engine: created, identity: identity)
     }
 
     package func canaryRoute(underlay: UnderlaySnapshot) throws -> OwnedCanaryRoute? {
