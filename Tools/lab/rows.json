@@ -1001,7 +1001,8 @@
       "expected": [
         "At least one attempt had the stop still running when the start was issued (otherwise the row says the overlap was not measured; it never passes by default)",
         "Every start request is accepted and wins: active and protected within 90 s, with no GUI action",
-        "One daemon throughout and exactly one pf reference after the last start"
+        "One daemon throughout and exactly one pf reference after the last start",
+        "The record holds all three attempts with their gaps and the final mark; a run that ended early fails, whatever it reached"
       ],
       "state": "protected",
       "action": "none",
@@ -1027,7 +1028,8 @@
         "Every link change was delivered (the marks count them)",
         "One daemon pid throughout; never an unprotected sample from the first change to the settle",
         "At most one tunnel start per burst; at most 2 distinct evaluations seen for the coalesced burst and 2 x pairs + 1 for the spaced one (a lower count: 0.25 s sampling can miss some)",
-        "Armed and activated again within 15 s of the last link change, one pf reference throughout"
+        "Armed and activated again within 15 s of the last link change, one pf reference throughout",
+        "The record holds both bursts with their pair counts and the final mark; a run that ended early fails, whatever it reached"
       ],
       "state": "protected",
       "action": "none",

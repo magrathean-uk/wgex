@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import contextlib
+import re
 import tempfile
 import unittest
 
@@ -109,9 +110,14 @@ class ManualStop(unittest.TestCase):
         self.assertEqual(list(result("OD-MANUAL-STOP-CYCLE", lines)), ["recordComplete"])
 
 
+def link_pairs(phase, count, start, gap):
+    """The marks of `count` en0 down/up pairs from `start`, `gap` seconds between each change."""
+    return [mark(start + (2 * index + up) * gap, f"link-{'up' if up else 'down'}-{phase}-{index + 1}") for index in range(count) for up in (0, 1)]
+
+
 def dup_record(unprotected=False, restarts=0, extra_pid=None, settle_late=False, refs=1, evaluations=2):
-    lines = ["meta coalesced-count=2", mark(5, "burst-start-coalesced"), mark(5.1, "link-down-coalesced-1"), mark(5.3, "link-up-coalesced-1"),
-             mark(5.5, "link-down-coalesced-2"), mark(5.7, "link-up-coalesced-2"), mark(6, "burst-end-coalesced"),
+    """A whole run. The arguments spoil the coalesced burst; the spaced one after it is quiet."""
+    lines = ["meta coalesced-count=8", mark(5, "burst-start-coalesced"), *link_pairs("coalesced", 8, 5.05, 0.05), mark(6, "burst-end-coalesced"),
              mark(40 if settle_late else 9, "settled-coalesced")]
     burst = dict(phase="reasserting", protection="unprotected" if unprotected else "blocked", refs=refs)
     lines += run([(0, 5, dict(refs=refs))])
@@ -128,6 +134,11 @@ def dup_record(unprotected=False, restarts=0, extra_pid=None, settle_late=False,
         lines += run([(at, 12, dict(refs=refs))])
     if extra_pid:
         lines.append(line(6.1, pid=extra_pid, refs=refs))
+    spaced = 46 if settle_late else 14
+    lines += ["meta spaced-count=4", mark(spaced, "burst-start-spaced"), *link_pairs("spaced", 4, spaced, 0.9), mark(spaced + 7.2, "burst-end-spaced"),
+              mark(spaced + 9, "settled-spaced"), mark(spaced + 14, "end")]
+    lines += run([(spaced - 5 if settle_late else 12, spaced, dict(refs=refs)), (spaced, spaced + 8, dict(phase="reasserting", protection="blocked", refs=refs)),
+                  (spaced + 8, spaced + 15, dict(refs=refs))])
     return lines
 
 
@@ -155,11 +166,19 @@ class DuplicateEvents(unittest.TestCase):
 
 
 def slow_stop_record(overlap=True, up_rc=0, settle=True):
-    lines = ["meta gap-1=0", mark(5, "stop-issued-1"), mark(5.02, "start-issued-1", "gap=0"), mark(5.5, "up-returned-1", f"rc={up_rc} start requested"),
-             mark(6 if overlap else 5.01, "down-returned-1", "rc=0")]
-    lines += [mark(12, "settled-1")] if settle else [mark(100, "unsettled-1")]
-    segments = [(0, 5, {}), (5, 7, dict(phase="stopping", protection="blocked")), (7, 12, dict(phase="configuring", protection="blocked")),
-                (12, 20, {} if settle else dict(phase="failed", protection="blocked"))]
+    """A whole run: three attempts that all go the way the arguments say."""
+    lines, segments, begin = [], [(0, 5, {})], 5
+    for attempt, gap in ((1, 0), (2, 100), (3, 300)):
+        start, settled = begin + 0.02 + gap / 1000, begin + (7 if settle else 95)
+        lines += [f"meta gap-{attempt}={gap}", mark(begin, f"stop-issued-{attempt}"), mark(start, f"start-issued-{attempt}", f"gap={gap}"),
+                  mark(begin + 0.5, f"up-returned-{attempt}", f"rc={up_rc} start requested"),
+                  mark(begin + 1 if overlap else start - 0.01, f"down-returned-{attempt}", "rc=0"),
+                  mark(settled, f"settled-{attempt}" if settle else f"unsettled-{attempt}")]
+        segments += [(begin, begin + 2, dict(phase="stopping", protection="blocked")), (begin + 2, begin + 7, dict(phase="configuring", protection="blocked")),
+                     (begin + 7, settled + 5, {} if settle else dict(phase="failed", protection="blocked"))]
+        begin = settled + 5
+    lines.append(mark(begin, "end"))
+    segments.append((begin, begin + 1, {} if settle else dict(phase="failed", protection="blocked")))
     return lines + run(segments)
 
 
@@ -239,6 +258,63 @@ class SignInLinkLoss(unittest.TestCase):
 
     def test_recovery_beyond_the_bound_fails(self):
         self.assertIn("recoveredWithoutAClick", failing("OD-SIGNIN-LINKLOSS", signin_record(recovered_at=200)))
+
+
+def cut_before(lines, name):
+    """The record as an interrupted run leaves it just before the mark `name`. The meta lines all stay: a parameter that was
+    recorded is no proof that its case ran."""
+    at = next(float(item.split(" ")[2]) for item in lines if item.startswith(f"mark {name} "))
+    return [item for item in lines if item.startswith("meta ") or float(item.split(" ")[2 if item.startswith("mark ") else 0]) < at]
+
+
+class WholeRun(unittest.TestCase):
+    # Per row: a passing run, and the marks right before which every case so far is complete and in order.
+    ROWS = {"OD-DUP-EVENTS": (dup_record, ("burst-start-spaced", "end")),
+            "OD-SLOW-STOP-START": (slow_stop_record, ("stop-issued-2", "stop-issued-3", "end"))}
+
+    def test_a_run_that_ended_between_two_cases_or_before_the_end_fails_although_each_case_passes(self):
+        for row, (record, cuts) in self.ROWS.items():
+            for name in cuts:
+                with self.subTest(row=row, cut=name):
+                    lines = cut_before(record(), name)
+                    cases = S.CHECKS[row](S.parse("\n".join(lines) + "\n"))
+                    self.assertTrue(cases and all(item["met"] for item in cases), cases)
+                    outcome = result(row, lines)
+                    self.assertEqual([key for key, item in outcome.items() if not item["met"]], ["wholeRun"])
+                    self.assertIn("no mark ", outcome["wholeRun"]["detail"])
+                    self.assertIn("end", outcome["wholeRun"]["detail"])
+
+    def test_a_run_cut_at_any_mark_fails(self):
+        for row, (record, _) in self.ROWS.items():
+            for item in S.parse("\n".join(record()))["marks"]:
+                with self.subTest(row=row, cut=item["name"]):
+                    self.assertNotEqual(failing(row, cut_before(record(), item["name"])), [])
+
+    def test_a_burst_or_a_gap_other_than_the_scheduled_one_fails(self):
+        short = [item for item in dup_record() if "-coalesced-8 " not in item]
+        self.assertEqual(failing("OD-DUP-EVENTS", [item.replace("coalesced-count=8", "coalesced-count=7") for item in short]), ["wholeRun"])
+        self.assertEqual(failing("OD-SLOW-STOP-START", [item.replace("meta gap-3=300", "meta gap-3=0") for item in slow_stop_record()]), ["wholeRun"])
+        self.assertEqual(failing("OD-SLOW-STOP-START", [item for item in slow_stop_record() if item != "meta gap-2=100"]), ["wholeRun"])
+
+    def test_the_command_passes_a_complete_recovered_record_and_fails_an_interrupted_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "record")
+            for row, (record, _) in self.ROWS.items():
+                for lines, expected in ((record(), 0), (cut_before(record(), "end"), 1)):
+                    with self.subTest(row=row, expected=expected):
+                        path.write_text("\n".join([f"meta run-id={RUN}"] + lines) + "\n")
+                        out = io.StringIO()
+                        with contextlib.redirect_stdout(out):
+                            self.assertEqual(S.main(["check", row, str(path), RUN]), expected)
+                        self.assertIn("wholeRun: FAIL" if expected else "wholeRun: ok", out.getvalue())
+
+    def test_the_plan_is_what_the_guest_runs(self):
+        guest = (LAB / "tart/guest/ondemand.sh").read_text(encoding="utf-8")
+        bursts = re.findall(r"^    burst ([a-z]+) (\d+) \d+$", guest, re.MULTILINE)
+        self.assertEqual({name: int(count) for name, count in bursts}, S.BURST_PAIRS)
+        gaps = re.findall(r"^    for gap in ([\d ]+); do$", guest, re.MULTILINE)
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual({str(index): int(gap) for index, gap in enumerate(gaps[0].split(), 1)}, S.ATTEMPT_GAPS_MS)
 
 
 class Command(unittest.TestCase):
