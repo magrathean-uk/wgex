@@ -107,11 +107,23 @@
             await shell.toggleMenuTunnel(saved.id)
             #expect(shell.operationMessage == MacStrings.activationNeedsAddressAndServer)
             #expect(rig.backend.calls.isEmpty)
+            // A shell that may start at login, so that eligibility is what stops it: it reads the status before any start.
+            shell.receiveService(.enabled)
+            shell.receiveConnection(.connected(daemonBuild: 1))
+            var reads = 0
+            shell.daemonHooks.currentStatus = { reads += 1; return .idle }
             var options = saved
             options.macOptions.autoConnectAtLogin = true
             shell.profiles = [options]
             await shell.connectAtLogin()
+            #expect(reads == 0)
             #expect(rig.backend.calls.isEmpty)
+            var complete = try EditorFixtures.profile()
+            complete.macOptions.autoConnectAtLogin = true
+            shell.profiles = [complete]
+            await shell.connectAtLogin()
+            #expect(reads == 1)
+            #expect(rig.backend.calls == [.install(complete.id), .start(complete.id, transport: nil)])
             // Deactivate, Cancel and Check Again are not blocked.
             shell.receive(TunnelStatus(
                 phase: .active(Generation(rawValue: 1)), protection: .protected, transport: nil, health: .idle, recentEvents: [],
@@ -129,6 +141,14 @@
             #expect(!editor.canSave)
             #expect(editor.diagnostics.contains { $0.diagnostic.message == MacStrings.incompleteTunnelOptions })
             editor.draft.macOptions.autoConnectAtLogin = false
+            #expect(editor.canSave)
+            // On-demand is refused by itself, with start-up off.
+            editor.draft.onDemandForm = MacOnDemandForm(policy: MacActiveEditRig.rule)
+            #expect(!editor.canSave)
+            #expect(editor.diagnostics.contains { $0.diagnostic.message == MacStrings.incompleteTunnelOptions })
+            editor.draft.onDemandForm = MacOnDemandForm(policy: .off)
+            #expect(editor.canSave)
+            #expect(!editor.diagnostics.contains { $0.diagnostic.message == MacStrings.incompleteTunnelOptions })
             try await editor.save(using: rig.app.saveEditor)
             await rig.app.shell.saveStartup(.login)
             #expect(rig.app.shell.operationMessage == MacStrings.incompleteTunnelOptions)
