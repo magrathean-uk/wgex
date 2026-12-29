@@ -381,7 +381,9 @@ private extension IOSFirstConnectTests {
         var split = IOSSelfTestProgress()
         split.handshake = .passed; split.dns = .skipped(.noDNS); split.traffic = .skipped(.splitTunnel); split.fallback = .passed
         let rows = PlatformStrings.selfTestRows(split)
-        #expect(rows.count == 4 && rows[1].state.hasPrefix("Skipped") && rows[2].state.hasPrefix("Skipped"))
+        #expect(rows.count == 4 && rows[2].state.hasPrefix("Skipped"))
+        // The tunnel may have a DNS server that is not asked: the row must not deny it.
+        #expect(rows[1].state == "Skipped: no DNS server to test through this tunnel")
         var full = IOSSelfTestProgress()
         full.handshake = .passed; full.dns = .passed; full.traffic = .failed(.noTraffic)
         let fullRows = PlatformStrings.selfTestRows(full)
