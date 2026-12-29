@@ -252,6 +252,7 @@ guard and say why in the refusal.
   dialog's Cancel, a Login Items approval). Administrator steps use the lab grant (`just lab admin-grant`) only; a password is
   never typed. They drive the app through the M07 accessibility helpers over the guarded session (`just lab clean ssh`), not
   through `tart exec`. Each driver's docstring gives its run order; the rules are in `Tools/lab/lifecycle/lifecycle.py`.
+  A `midsave create` that rolled back to no tunnel prints neither `keysLoad` nor `daemonAcceptsTunnel`.
 - `just lab diag cases | plan --case C | run --case C --out DIR` exercises the
   diagnostics export and Save Log through the real app (issue 14): Help >
   Export Diagnostics... and the Log page's Save Log, with the save panel driven
@@ -301,8 +302,7 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 
 The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
 `Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). The pass lines above are what the offline tests check the parsers
-against; none of these procedures has run in a guest yet. A `midsave create` that rolled back to no tunnel has none to test,
-so it prints neither `keysLoad` nor `daemonAcceptsTunnel`.
+against; none of these procedures has run in a guest yet.
 
 ## Legacy SSH route
 
