@@ -66,6 +66,8 @@ SCRIPT_SHA="$(source_digest)"
 configure_caches
 BUILD="$(build_root)"
 OUT="$BUILD/engine/out"
+# One lock for every engine build of this tree, single slices too: they share the Go cache of a clean build.
+LOCK_DIR="$BIN_DIR"
 if ((single)); then
   BIN_DIR="$BUILD/engine/slices/$slices"
   OUT="$BIN_DIR/out"
@@ -74,7 +76,7 @@ elif [[ -n "${WGEX_ENGINE_OUT:-}" ]]; then
 fi
 XCF="$BIN_DIR/WGEXEngine.xcframework"
 # One build per tree at a time: take the lock before the up-to-date check, so a waiting writer sees the winner's build.
-acquire_binary_lock "$BIN_DIR"
+acquire_binary_lock "$LOCK_DIR"
 remove_build_leftovers "$BIN_DIR"
 if ((force == 0 && single == 0)) && python3 -I "$ENGINE_SCRIPTS/source-digest.py" --verify "$BIN_DIR" --toolchain "${toolchain[@]}" 2>/dev/null; then
   # The archive was built by the tools in its provenance, which the verify above proved equal to the found ones.
