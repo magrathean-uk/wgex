@@ -4315,13 +4315,19 @@ done
             'D="$(dirname "$0")/sub"\nsource "$D/x.sh"\n': "subdirectory",
             'D=$(dirname "$0")/sub\nsource "${D}/x.sh"\n': "subdirectory",
         }
-        accepted = [
-            'D="$(dirname "$0")"\nsource "$D/x.sh"\n', 'D="$(cd "$(dirname "$0")" && pwd)"\nsource "$D/x.sh"\n',
-            'D=$(dirname "$0")\nsource "${D}/x.sh"\n', 'D=`dirname $0`\nsource "$D"/x.sh\n', 'readonly D="$(dirname "$0")"\n. "$D/x.sh"\n',
-            'D="$(dirname "$0")"\nsource "$D/x.sh"\nsource "$D/x.sh"\n', 'source "$(dirname "$0")/x.sh"\n',
-            'D="$(dirname "$0")"\nf() { D="$(dirname "$0")"; source "$D/x.sh"; }\nf\n',  # the same value again is no change
-            '. "$(cd "$(dirname "$0")" && pwd)/x.sh"\n', 'source $(dirname $0)/x.sh\n', "source `dirname $0`/x.sh\n",
-        ]
+        accepted = {  # the number of source commands in each script: the scanner must report every one
+            'D="$(dirname "$0")"\nsource "$D/x.sh"\n': 1,
+            'D="$(cd "$(dirname "$0")" && pwd)"\nsource "$D/x.sh"\n': 1,
+            'D=$(dirname "$0")\nsource "${D}/x.sh"\n': 1,
+            'D=`dirname $0`\nsource "$D"/x.sh\n': 1,
+            'readonly D="$(dirname "$0")"\n. "$D/x.sh"\n': 1,
+            'D="$(dirname "$0")"\nsource "$D/x.sh"\nsource "$D/x.sh"\n': 2,
+            'source "$(dirname "$0")/x.sh"\n': 1,
+            'D="$(dirname "$0")"\nf() { D="$(dirname "$0")"; source "$D/x.sh"; }\nf\n': 1,  # the same value again is no change
+            '. "$(cd "$(dirname "$0")" && pwd)/x.sh"\n': 1,
+            'source $(dirname $0)/x.sh\n': 1,
+            "source `dirname $0`/x.sh\n": 1,
+        }
         with self.under_root(root):
             for text, word in refused.items():
                 with self.subTest(refused=text):
@@ -4337,11 +4343,11 @@ done
             self.assertNotIn("subdirectory", source_lines("lib/s.sh")[0][2] or "")
             # no decoy at the root: the script directory is the only anchor of a dirname head, whatever else exists
             (root / "x.sh").write_text("ROOTED=1\n")
-            for text in accepted:
+            for text, count in accepted.items():
                 with self.subTest(accepted=text):
                     (root / "lib/s.sh").write_text(text)
                     entries = source_lines("lib/s.sh")
-                    self.assertEqual([(entry[1], entry[2]) for entry in entries], [(["lib/x.sh"], None)] * len(entries), entries)
+                    self.assertEqual([(entry[1], entry[2]) for entry in entries], [(["lib/x.sh"], None)] * count, entries)
             # an unknown variable head keeps both anchors, so the same tree is still ambiguous for it
             (root / "lib/s.sh").write_text('source "$D/x.sh"\n')
             self.assertIn("ambiguous", source_lines("lib/s.sh")[0][2])
