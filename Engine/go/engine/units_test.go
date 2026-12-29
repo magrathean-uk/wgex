@@ -89,29 +89,54 @@ func FuzzPublicStatsNoSecrets(f *testing.F) {
 		if bytes.Contains(out, []byte("private_key")) || bytes.Contains(out, []byte("preshared_key")) {
 			t.Fatalf("secret field name in %s", out)
 		}
-		publics := map[string]bool{}
-		for _, line := range bytes.Split(dump, []byte{'\n'}) {
-			if k, v, ok := bytes.Cut(line, []byte{'='}); ok && string(k) == "public_key" {
-				publics[strings.ToLower(string(v))] = true
-			}
-		}
-		for _, line := range bytes.Split(dump, []byte{'\n'}) {
-			k, v, ok := bytes.Cut(line, []byte{'='})
-			if !ok || (string(k) != "private_key" && string(k) != "preshared_key") || len(v) == 0 {
-				continue
-			}
-			if publics[strings.ToLower(string(v))] {
-				continue // the same bytes also appear as a public key
-			}
-			if len(v) >= 8 && bytes.Contains(out, v) {
-				t.Fatalf("secret value leaked: %s", out)
-			}
-			if raw, err := hex.DecodeString(string(v)); err == nil && len(raw) == 32 &&
-				bytes.Contains(out, []byte(base64.StdEncoding.EncodeToString(raw))) {
-				t.Fatalf("secret value leaked as base64: %s", out)
-			}
+		// Looking for a secret value in the output would also find fixed field
+		// names and public values that happen to be the same text.
+		if ignoredLinesShow(dump, fuzzStats) {
+			t.Fatalf("a secret line reached the output: %s", out)
 		}
 	})
+}
+
+func fuzzStats(dump []byte) []byte {
+	out, err := publicStatsJSON(parseUAPIGet(dump), "", time.Unix(0, 0))
+	if err != nil {
+		return []byte(err.Error())
+	}
+	return out
+}
+
+// ignoredLinesShow reports that removing the private_key and preshared_key
+// lines of dump, and nothing else, changes what stats returns.
+func ignoredLinesShow(dump []byte, stats func([]byte) []byte) bool {
+	var rest []byte
+	for _, line := range bytes.SplitAfter(dump, []byte{'\n'}) {
+		k, _, ok := bytes.Cut(line, []byte{'='})
+		if !ok || (string(k) != "private_key" && string(k) != "preshared_key") {
+			rest = append(rest, line...)
+		}
+	}
+	return !bytes.Equal(stats(dump), stats(rest))
+}
+
+func TestIgnoredLinesShow(t *testing.T) {
+	secret, public := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	for _, dump := range []string{
+		"private_key=sampled_at\n",
+		"private_key=" + secret + "\npublic_key=" + public + "\npreshared_key=rx_bytes\n",
+		"public_key=" + public + "\nendpoint=192.0.2.1:1\npreshared_key=192.0.2.1:1",
+	} {
+		if ignoredLinesShow([]byte(dump), fuzzStats) {
+			t.Errorf("false leak for %q", dump)
+		}
+	}
+	// A collector that did copy a secret line must be caught.
+	leaky := func(dump []byte) []byte {
+		_, value, _ := bytes.Cut(dump, []byte("private_key="))
+		return append(fuzzStats(dump), value...)
+	}
+	if !ignoredLinesShow([]byte("private_key="+secret+"\n"), leaky) {
+		t.Error("copied secret not seen")
+	}
 }
 
 func TestValidateFullConfig(t *testing.T) {
