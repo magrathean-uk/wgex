@@ -36,6 +36,7 @@ class WindowDumpRunner(element.DumpRunner):
         super().__init__([NO_WINDOW], press=press, scroll=scroll)
         self.before, self.after, self.scrolled = list(before), {key: list(value) for key, value in after.items()}, False
         self.deadlines, self.presses, self.press_cost = set(deadlines), list(presses or []), press_cost
+        self.post_scroll_starts = []
 
     def run(self, argv, data=None, timeout=100, env=None):
         args = argv[2:] if argv[:1] == ["just"] else []
@@ -43,6 +44,8 @@ class WindowDumpRunner(element.DumpRunner):
             self.scrolled = True
         if args[:2] == ["gui", "dump"]:
             self.commands.append(list(argv))
+            if self.scrolled:
+                self.post_scroll_starts.append(self.clock)
             self.clock += 0.01
             if self.scrolled and args[3] in self.deadlines:
                 raise subprocess.TimeoutExpired(argv, timeout)
@@ -81,10 +84,11 @@ class Run8cSequenceTests(unittest.TestCase):
     def test_the_run8c_sequence_reaches_press_only_after_the_search_budget_is_spent(self):
         # Entries 67-73: six dumps without the toggle, then the one that found it; 74-75 scroll=none; 76-80 re-dumps without it.
         runner, live = session([VANISHED] * 6 + [RUN8C], {"1": [VANISHED], "2": [NO_WINDOW]})
-        self.assertEqual(live.click_id(LOCKDOWN, timeout=1.3), "element")
+        # The seventh dump starts at 1.26 s, inside the budget; the scroll ends at 1.28 s, past it.
+        self.assertEqual(live.click_id(LOCKDOWN, timeout=1.265), "element")
         verbs = [argv[3] for argv in runner.commands if argv[:3] == ["just", "lab", "gui"]]
         self.assertEqual(verbs, ["dump"] * 7 + ["scroll", "dump", "dump", "press"], "one bounded post-scroll pass, then press-only")
-        self.assertGreater(runner.monotonic(), 1000.0 + 1.3, "the search budget was spent before the post-scroll pass")
+        self.assertGreater(runner.post_scroll_starts[0], 1000.0 + 1.265, "the search budget was spent before the post-scroll pass")
         self.assertEqual([argv[2] for argv in gui(runner, "dump")[7:]], ["1", "2"], "window 1 again, then every other window")
         self.assertEqual(gui(runner, "press"), [press_only("1")])
         self.assertEqual(gui(runner, "click"), [])

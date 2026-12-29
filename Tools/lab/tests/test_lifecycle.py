@@ -358,9 +358,10 @@ class RemovalRuleTests(unittest.TestCase):
             L.sentinel_checks(L.parse_fields("sentinelFile=intact\n"))
 
     def test_sidebar_must_list_exactly_the_stored_tunnels(self):
-        v = view(store({A: OLD, B: DRAFT}))
-        self.assertEqual(L.listed_check(v, [A.lower(), B])["status"], "ok")
-        self.assertEqual(L.listed_check(v, [A])["status"], "FAIL")
+        lettered = "ABCDEF01-2345-4678-9ABC-DEF012345678"
+        v = view(store({lettered: OLD, B: DRAFT}))
+        self.assertEqual(L.listed_check(v, [lettered.lower(), B])["status"], "ok")
+        self.assertEqual(L.listed_check(v, [lettered])["status"], "FAIL")
 
     def test_the_interruption_must_land_between_the_steps(self):
         self.assertEqual(L.interruption_landed({"killed": "1", "containerPresent": "true"})["status"], "ok")
@@ -385,7 +386,7 @@ class UpgradeRuleTests(unittest.TestCase):
         self.assertEqual(L.downgrade_refused(quick_exit)[0]["status"], "FAIL")
         serving = L.parse_fields("build=7\nfloor=8\nrefusedLines=1\nanswer=ok\n")
         self.assertEqual(L.downgrade_refused(serving)[0]["status"], "FAIL")
-        same = L.parse_fields("build=8\nfloor=8\nrefusedLines=0\nanswer=none\n")
+        same = L.parse_fields("build=8\nfloor=8\nrefusedLines=1\nanswer=none\n")
         self.assertEqual(L.downgrade_refused(same)[0]["status"], "FAIL")
         with self.assertRaises(L.Unreadable):
             L.downgrade_refused(L.parse_fields("build=7\nfloor=8\nrefusedLines=1\n"))
@@ -451,9 +452,19 @@ class ToolsRunTests(unittest.TestCase):
         self.assertIn("outside the repository", inside.stderr)
         self.assertFalse((ROOT / "evidence").exists())
         with tempfile.TemporaryDirectory() as directory:
-            wrong_vm = self.run_tool(script, "edit", "--out", directory, env={"WGEX_LAB_VM": "macos26-wgex"})
-            self.assertNotEqual(wrong_vm.returncode, 0)
+            no_user = self.run_tool(script, "edit", "--out", directory, env={"WGEX_LAB_VM": "macos26-wgex"})
+            self.assertNotEqual(no_user.returncode, 0)
+            self.assertIn("WGEX_LAB_USER=admin", no_user.stderr)
             self.assertEqual(os.listdir(directory), [])
+
+    def test_a_guest_that_is_not_a_lab_vm_is_refused_before_the_evidence_is_begun(self):
+        # The stub raises, so that a driver that lost the check goes no further towards a guest.
+        passed = AssertionError("the driver accepted the guest")
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(MID.L, "evidence_begin", side_effect=passed) as begin:
+            with self.assertRaises(SystemExit) as raised:
+                MID.main(["edit", "--out", directory], environ={"WGEX_LAB_VM": "work-mac", "WGEX_LAB_USER": "admin"})
+            self.assertIn("WGEX_LAB_VM=macos26-wgex", str(raised.exception))
+            begin.assert_not_called()
 
 
 class OwnerDialogTests(unittest.TestCase):
@@ -938,11 +949,27 @@ class ReinstallFixtureTests(unittest.TestCase):
         self.assertIn("must already be saved", plan("import"))
 
 
+class ScriptedTime:
+    """`time` for a driver whose next scripted read, not the wait, changes the result."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 class OrderTests(unittest.TestCase):
     def midsave(self, lab, kind="edit"):
         report = L.Report(None, io.StringIO())
+        self.clock = ScriptedTime()
         try:
-            MID.run(kind, lab, report)
+            with mock.patch.object(MID, "time", self.clock):
+                MID.run(kind, lab, report)
         except MID.Stop as error:
             report.add(L.check("driver", False, str(error)))
         return report
@@ -960,6 +987,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions), calls)
         after_kill = calls[next(i for i, call in enumerate(calls) if call.startswith("guest app-kill")):]
         self.assertEqual(after_kill.count("open-app"), 2, after_kill)
+        self.assertEqual(self.clock.sleeps, [3], "one wait, for the one pending save")
         self.assertNotIn("FAIL", " ".join(line for line in (L.line(i) for i in report.items) if "driver" in line))
 
     def test_a_daemon_that_does_not_stop_is_never_saved_against_and_is_released(self):

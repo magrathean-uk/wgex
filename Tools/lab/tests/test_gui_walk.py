@@ -37,6 +37,12 @@ def code(source):
     return "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("--"))
 
 
+def open_tries(source):
+    """How many AppleScript `try` blocks are still open at the end of comment-stripped source."""
+    lines = [line.strip() for line in source.splitlines()]
+    return lines.count("try") - lines.count("end try")
+
+
 def press_only(window):
     return ["press", "WGEX", window, LOCKDOWN, "press-only", "AXCheckBox"]
 
@@ -198,7 +204,8 @@ class BestReadTests(unittest.TestCase):
         ranked = sorted([NO_WINDOW, "", TRUNCATED_WALK, ERRORS_WALK, COMPLETE_ERRORS_WALK, COMPLETE_WALK], key=LIVE.dump_rank)
         self.assertEqual(ranked[2:], [TRUNCATED_WALK, ERRORS_WALK, COMPLETE_ERRORS_WALK, COMPLETE_WALK])
         self.assertEqual({LIVE.dump_rank(NO_WINDOW), LIVE.dump_rank("")}, {(0, 0, 0, 0)})
-        self.assertGreater(LIVE.dump_rank(COMPLETE_ERRORS_WALK), LIVE.dump_rank(ERRORS_WALK), "more element lines beat fewer errors")
+        short_clean = TRUNCATED + "ax-walk: elements=5 truncated=0 errors=0\n"
+        self.assertGreater(LIVE.dump_rank(COMPLETE_ERRORS_WALK), LIVE.dump_rank(short_clean), "more element lines beat fewer errors")
         runner, live = element.session(TRUNCATED_WALK, NO_WINDOW)
         self.assertEqual(live.read_dump("1", check=False), TRUNCATED_WALK, "a failed re-read never replaces a readable one")
         self.assertEqual(len(element.gui(runner, "dump")), 2, "and it ends the retries")
@@ -284,7 +291,7 @@ class WalkHelperShapeTests(unittest.TestCase):
                 self.assertIn("if walkCount is greater than or equal to WALK_ELEMENT_BUDGET then", source)
                 self.assertIn("if walkDepth is less than WALK_DEPTH_LIMIT then", source)
                 window = source.index("set childCount to count of UI elements of window winIdx")
-                self.assertNotIn("try", source[source.rindex("\n", 0, window - 1):window], "a missing window still fails the helper")
+                self.assertEqual(open_tries(source[:window]), 0, "a missing window still fails the helper")
 
     def test_the_dump_walk_keeps_the_line_format_and_ends_with_its_summary(self):
         source = code(helper("ax-dump.applescript"))

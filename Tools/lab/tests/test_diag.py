@@ -31,7 +31,7 @@ def line(at, message=FAILED):
     return {"time": stamp(at), "date": int(round(at * 1000)), "category": "daemon", "message": message}
 
 
-def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, started=None, tamper=False):
+def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, started=None, tamper=False, unlisted=False):
     lines = [line(START + 10), line(START + 20)] if lines is None else lines
     files = {"logs/process-0.json": json.dumps(lines).encode()}
     files.update({f"sections/0-{k}-0.txt": v for k, v in (sections or {"pf": b"anchor wgex all\n", "dns": b"resolver #1\n"}).items()})
@@ -41,6 +41,8 @@ def archive(lines=None, partial=False, notes=(), omitted=0, sections=None, start
         manifest["collectorStartedAt"] = stamp(started)
     if tamper:
         files["sections/0-dns-0.txt"] = b"changed after hashing"
+    if unlisted:
+        files["sections/0-extra-0.txt"] = b"not in the manifest"
     files["manifest.json"] = json.dumps(manifest).encode()
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
@@ -86,7 +88,11 @@ class CompleteArchive(unittest.TestCase):
                 self.assertFalse(run("complete", record(), archive(omitted=count))["manifest-shape"][0])
 
     def test_an_entry_changed_after_hashing_or_not_listed_fails(self):
+        self.assertTrue(run("complete", record(), archive())["manifest-hashes"][0])
         self.assertFalse(run("complete", record(), archive(tamper=True))["manifest-hashes"][0])
+        ok, detail = run("complete", record(), archive(unlisted=True))["manifest-hashes"]
+        self.assertFalse(ok)
+        self.assertIn("mismatch: []; not listed: ['sections/0-extra-0.txt']", detail)
 
     def test_timestamps_going_backwards_or_a_wrong_time_text_fail(self):
         back = archive([line(START + 20), line(START + 10)])

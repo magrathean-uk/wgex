@@ -12,6 +12,8 @@ FAKE = """#!/bin/bash
 # Fake limactl and fake peer: records calls; the peer's profile action prints a private key marker.
 echo "$0 $*" >>"$FAKE_LOG"
 case "$1" in
+  # peer.sh removes the configuration when it returns, so it is kept here as limactl saw it.
+  create) cp "${@: -1}" "$FAKE_LOG.yaml" ;;
   list) exit 1 ;;
   shell)
     args="$*"
@@ -57,6 +59,9 @@ class PeerUpTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.log.read_text()
         self.assertIn("create --name wg-peer", calls)
+        given = (self.root / "calls.yaml").read_text()
+        self.assertIn('\nimages:\n  - location: "https://example.invalid/debian.qcow2"\n    arch: aarch64\n'
+                      f'    digest: "{digest}"\n', given)
         self.assertIn("provision.sh up", calls)
         self.assertIn("--generate-keys", calls)
         # The profile exists with no group or other access, and nothing of it reached the terminal.

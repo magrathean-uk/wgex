@@ -51,7 +51,7 @@ def scripted(outcome):
     class Rehearsal:
         def __init__(self, session, guest):
             self.session, self.guest, self.profile, self.gaps, self.unrelated = session, guest, None, [], []
-            self.checks = {key: dict(met=outcome == "pass", summary="synthetic") for key in READER.REHEARSAL_CHECKS}
+            self.checks = {key: dict(met=outcome in ("pass", "gap"), summary="synthetic") for key in READER.REHEARSAL_CHECKS}
 
         def run(self):
             if outcome == "interrupt":
@@ -122,7 +122,12 @@ class ProducerReaderAgreementTests(unittest.TestCase):
     def test_a_gap_is_not_accepted_even_with_every_check_true(self):
         code, run_id = self.produce("gap")
         self.assertEqual(code, 1)
-        self.assertTrue(any("gaps" in error or "liveAcceptance" in error for error in self.reader(run_id)))
+        record = self.read("verdict.json")
+        self.assertTrue(record["rehearsalCompleted"])
+        self.assertEqual([(record[key], record["checks"][key]["met"]) for key in READER.REHEARSAL_CHECKS], [(True, True)] * 14)
+        self.assertEqual((record["gaps"], record["contractErrors"]), (["synthetic gap"], ["gaps must be an empty list"]))
+        self.assertEqual((record["liveAcceptance"], self.read("attempt.json")["state"]), (False, "rejected"))
+        self.assertIn("gaps must be an empty list", self.reader(run_id))
 
     def test_an_interrupted_run_after_a_success_is_rejected_and_the_success_is_kept(self):
         _, first = self.produce("pass")

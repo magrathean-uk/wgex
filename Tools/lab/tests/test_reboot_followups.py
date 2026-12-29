@@ -47,17 +47,17 @@ class PreventRelaunchGuestTests(unittest.TestCase):
         count = listed + (1 if wgex_listed else 0)
         list_reply = "printf '(\\n%s)\\n' " + shlex.quote(entries) if count else "return 1"
         if clears:   # the saved list is gone once the action has deleted it
-            list_reply = f"if [[ -e {deleted} ]]; then return 1; fi; " + list_reply
+            list_reply = f"if [[ -e {shlex.quote(str(deleted))} ]]; then return 1; fi; " + list_reply
         pgrep_reply, write_reply = "echo 512" if app_running else "return 1", "return 0" if write_works else "return 1"
         stub = f'''
 pgrep() {{ {pgrep_reply}; }}
 stat() {{ echo {console}; }}
 id() {{ echo {ssh}; }}
 defaults() {{
-  printf '%s\\n' "$*" >>{log}
+  printf '%s\\n' "$*" >>{shlex.quote(str(log))}
   case "$*" in
     *write*) {write_reply} ;;
-    *delete*) touch {deleted}; return 0 ;;
+    *delete*) touch {shlex.quote(str(deleted))}; return 0 ;;
     *TALLogoutSavesState*) echo {savesstate} ;;
     *LoginwindowLaunchesRelaunchApps*) echo {relaunch} ;;
     *TALAppsToRelaunchAtLogin*) {list_reply} ;;
@@ -569,7 +569,7 @@ sysctl() {{ echo "{{ sec = {self.NOW - 90}, usec = 0 }} Sat Nov  1 10:00:00 2026
 pgrep() {{ case "$*" in *WGEXDaemon*) echo 336 ;; *) return 1 ;; esac; }}
 ps() {{ if [[ "{daemon}" == none ]]; then return 1; fi; echo " {daemon}"; }}
 logstub() {{
-  printf '%s\\n' "$*" >>{calls}
+  printf '%s\\n' "$*" >>{shlex.quote(str(calls))}
   {"return 1" if not log_works else ""}
   case "$*" in
     *'process == "WGEX"'*)

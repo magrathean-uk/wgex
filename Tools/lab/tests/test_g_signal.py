@@ -87,13 +87,26 @@ class DriverSignalTests(unittest.TestCase):
     def test_m53_07_signals_the_approval_wait_after_the_press_and_the_new_daemon(self):
         for swap_after, expected in ((2, ["approval-wait deadline", "approval-seen"]), (10 ** 6, ["approval-wait deadline"])):
             with self.subTest(swap_after=swap_after), tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as directory:
-                session, _, _ = corpus.DriverTests.update_session(None, directory, swap_after=swap_after)
-                stderr = io.StringIO()
-                with contextlib.redirect_stderr(stderr), contextlib.suppress(corpus.LIVE.RowFailure):
+                session, calls, _ = corpus.DriverTests.update_session(None, directory, swap_after=swap_after)
+                # The signals join the fixture's own list of events, beside its `finish` press and the daemon it samples.
+                stderr, sample = io.StringIO(), session.handoff_sample
+                stderr.write = lambda text, _write=stderr.write: (calls.append(("signal", text.split()[1])), _write(text))[1]
+
+                def sampled(observation):
+                    recovered = sample(observation)
+                    calls.append(("daemonPid", observation["samples"][-1]["daemonPid"]))
+                    return recovered
+                session.handoff_sample = sampled
+                swaps = swap_after == 2
+                missing = contextlib.nullcontext() if swaps else self.assertRaises(corpus.LIVE.RowFailure)
+                with contextlib.redirect_stderr(stderr), missing as failure:
                     session.update_row("full4")
                 self.assertEqual(events(stderr.getvalue()), expected)
-                if swap_after > 2:
-                    self.assertEqual(session.row_observation["update"]["finishPressed"], True)
+                self.assertLess(calls.index("finish"), calls.index(("signal", "approval-wait")), "the press comes before the cue")
+                if swaps:
+                    self.assertLess(calls.index(("daemonPid", 402)), calls.index(("signal", "approval-seen")))
+                else:
+                    self.assertEqual(failure.exception.reason, "updateApprovalMissing")
 
 
 if __name__ == "__main__":

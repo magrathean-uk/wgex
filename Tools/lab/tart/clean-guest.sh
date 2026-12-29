@@ -223,15 +223,15 @@ case "$action" in
     done
     exec_wait
     exec_is_lab
-    label="$(guest_label)"
-    [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
     # A dry run only plans (the offline tests set WGEX_LAB_TEST_BIN, whose fake guest answers, and walk the whole flow).
+    # It comes before the label, which no guest is there to report.
     if [[ "$LAB_DRY" == 1 && -z "${WGEX_LAB_TEST_BIN:-}" ]]; then
-      guest_script bootstrap.sh facts "$label" </dev/null
       printf 'Plan: load the daemon if launchd does not know it; read the running daemon (executable, start time) and the install time of the bundle; restart a daemon that is older than the install; fail with the reason when the installed build is not the running one.\n'
       printf 'Floor refusal: %s. Plain route failing: %s.\n' "$([[ "$reset" == 1 ]] && echo 'reset the build floor (--reset-floor)' || echo 'name --reset-floor and stop')" "$([[ "$reboot" == 1 ]] && echo 'stop and start the guest through the wrapper (--reboot), then verify' || echo 'stop and name --reboot')"
       exit
     fi
+    label="$(guest_label)"
+    [[ "$label" =~ ^com\.magrathean\.[a-zA-Z0-9.-]+$ ]] || lab_die 'installed bundle has no single daemon plist'
     # The plain route: load, judge, restart a stale daemon, judge again.
     if bootstrap_plain "$label"; then exit; fi
     # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".

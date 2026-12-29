@@ -313,12 +313,6 @@ class ConsoleMainTests(unittest.TestCase):
         self.assertEqual(clock[0], 1030.0)
         self.assertTrue(all(step <= 1.0 for step in waited))
 
-    def test_connect_retries_until_tart_publishes_then_fails_by_name(self):
-        empty = private(self.dir, "empty.txt", "")
-        with patch.object(console.time, "time", side_effect=[0, 1, 99999]):
-            with self.assertRaisesRegex(console.ConsoleError, "VNC connect failed: no vnc:// address"):
-                console.connect(empty, 10, FakeClient)
-
     def test_the_cli_never_takes_a_password_argument(self):
         source = (LAB / "console" / "console.py").read_text()
         self.assertNotIn("--password", source)
@@ -417,9 +411,13 @@ class ConsoleDeadlineTests(unittest.TestCase):
         empty = private(self.dir, "empty.txt", "")
         with self.assertRaisesRegex(console.ConsoleError, "VNC connect failed: no vnc:// address"):
             console.connect(empty, self.clock.now + 5, FakeClient)
-        self.assertLessEqual(self.clock.now, 1005.0 + 1e-9)
-        client = console.connect(self.vnc, self.clock.now + 5, FakeClient)
-        self.assertEqual(client.deadline, self.clock.now + 5)
+        self.assertAlmostEqual(self.clock.now, 1005.0)
+
+    def test_connect_retries_within_one_call_until_tart_publishes(self):
+        deadline = self.clock.now + 5
+        with patch.object(console, "vnc_endpoint", side_effect=[console.ConsoleError("not yet"), (60057, "able-baker")]) as lookup:
+            client = console.connect(self.vnc, deadline, FakeClient)
+        self.assertEqual((lookup.call_count, client.port, client.deadline), (2, 60057, deadline))
 
 
 class StallingServer:

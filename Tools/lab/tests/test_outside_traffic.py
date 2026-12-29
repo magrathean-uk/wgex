@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import socket
 import struct
@@ -211,7 +212,7 @@ class CaptureCoverageTests(unittest.TestCase):
                 root = Path(directory)
                 for name in ("state", "pcap", "bin"):
                     (root / name).mkdir()
-                script = source.replace("state=/var/run/wgex-lab-capture", f"state={root}/state").replace('"/Users/$user/lab/pcap"', f'"{root}/pcap"')
+                script = source.replace("state=/var/run/wgex-lab-capture", f"state={shlex.quote(str(root / 'state'))}").replace('"/Users/$user/lab/pcap"', f'"{root}/pcap"')
                 script = script.replace('if ((EUID != 0)); then exec sudo -n bash "$0"; fi\n', "").replace("\nsleep 1\n", "\n")
                 self.assertNotIn("sudo", script)
                 (root / "stop-capture.sh").write_text(script)
@@ -245,11 +246,11 @@ class CaptureRestartTests(unittest.TestCase):
         (self.root / "guard.sh").write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n")
         for name in ("start-capture.sh", "stop-capture.sh"):
             text = (ROOT / "Tools/lab/tart/capture" / name).read_text()
-            for real, stand_in in (("state=/var/run/wgex-lab-capture", f"state={self.root}/state"),
+            for real, stand_in in (("state=/var/run/wgex-lab-capture", f"state={shlex.quote(str(self.root / 'state'))}"),
                                    ('"/Users/$user/lab/pcap"', f'"{self.root}/pcap"')):
                 self.assertEqual(text.count(real), 1)
                 text = text.replace(real, stand_in)
-            text = text.replace("/usr/sbin/tcpdump -n", f"{self.root}/bin/tcpdump -n")
+            text = text.replace("/usr/sbin/tcpdump -n", shlex.quote(str(self.root / "bin/tcpdump")) + " -n")
             text = re.sub(r"if \(\(EUID != 0\)\); then exec sudo .*; fi\n", "", text)
             self.assertNotIn("sudo", text)
             # The stand-in needs far less time to start than tcpdump, and no packet is on its way to it.

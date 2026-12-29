@@ -115,6 +115,12 @@ class ReplayTests(unittest.TestCase):
 
     def test_records_already_in_the_checkpoint_are_skipped(self):
         stale = json.dumps({"durable": True, "removed": [], "sequence": CHECKPOINT_SEQUENCE, "set": {"pfToken": "1"}}, sort_keys=True).encode()
+        alone = self.replay(log_bytes([stale]))
+        self.assertEqual(alone.returncode, 0, alone.stderr)
+        document = json.loads(alone.stdout)
+        # Alone, so that no newer record can write over a stale one that was applied.
+        self.assertTrue(document["journalSequence"] == CHECKPOINT_SEQUENCE and "pfToken" not in document,
+                        "the stale record was applied (values not shown)")
         result = self.replay(log_bytes([stale] + records()))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(json.loads(result.stdout)["pfToken"] == EXPECTED["pfToken"], "the stale record was applied (values not shown)")
@@ -366,6 +372,11 @@ boot_session() {{ printf '66666666-6666-4666-8666-666666666666\\n'; }}
 """
         return subprocess.run([shell, "-c", prelude + body], capture_output=True, check=False)
 
+    def empty_stage(self):
+        """Both shells write the same files, so one shell's must not be there to be read as the other's."""
+        shutil.rmtree(self.stage)
+        self.stage.mkdir()
+
     def stage_files(self):
         return {path.name: path.read_text() for path in sorted(self.stage.iterdir())}
 
@@ -379,6 +390,7 @@ boot_session() {{ printf '66666666-6666-4666-8666-666666666666\\n'; }}
     def test_the_trial_resources_come_from_the_replayed_journal(self):
         for shell in ["/bin/zsh", "/bin/bash"]:
             with self.subTest(shell=shell):
+                self.empty_stage()
                 result = self.run_body(shell, remember_body())
                 self.assertEqual(result.returncode, 0, result.stderr)
                 same(self, self.stage_files(), {
@@ -396,6 +408,7 @@ boot_session() {{ printf '66666666-6666-4666-8666-666666666666\\n'; }}
         strip = "perl -MJSON::PP -e 'my $j = JSON::PP->new; my $d = $j->decode(do { local $/; <STDIN> }); delete @$d{qw(pfToken pfTokenPID pfBootSession)}; print $j->encode($d)'"
         for shell in ["/bin/zsh", "/bin/bash"]:
             with self.subTest(shell=shell):
+                self.empty_stage()
                 result = self.run_body(shell, remember_body(), document_filter=strip)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 files = self.stage_files()
@@ -418,6 +431,7 @@ boot_session() {{ printf '66666666-6666-4666-8666-666666666666\\n'; }}
     def test_replay_failures_are_retried_until_the_deadline(self):
         for shell in ["/bin/zsh", "/bin/bash"]:
             with self.subTest(shell=shell):
+                self.empty_stage()
                 provider, calls = self.flaky_provider(2)
                 calls.unlink(missing_ok=True)
                 result = self.run_body(shell, remember_body(), wait=10, provider=provider)

@@ -80,6 +80,11 @@ esac
 }
 
 
+# Where the fixture app stands for /Applications/WGEX.app in a script's text. Relative to the working directory, because the
+# scripts use the path unquoted and the scratch path may hold spaces.
+APP = "./WGEX.app"
+
+
 class GuestHarness(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -100,12 +105,13 @@ class GuestHarness(unittest.TestCase):
             (self.state / name).write_text(text + "\n")
 
     def run_script(self, name, *args, ages="01:30", timeout=60):
-        text = (GUEST / name).read_text().replace("/Applications/WGEX.app", str(self.app))
+        text = (GUEST / name).read_text().replace("/Applications/WGEX.app", APP)
         script = self.root / "script.sh"
         script.write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n" + text)
         env = {"PATH": f"{self.bin}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.home), "LOG": str(self.log),
                "STATE": str(self.state), "AGES": ages}
-        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=timeout, check=False)
+        return subprocess.run(["bash", str(script), *args], cwd=self.root, env=env, capture_output=True, text=True, timeout=timeout,
+                              check=False)
 
     def calls(self):
         return self.log.read_text().splitlines()
@@ -222,7 +228,7 @@ esac
     def sampler(self):
         """The lifetime the sampler was started with. It starts in the background, so its line may come a moment later."""
         for _ in range(100):
-            if found := re.findall(rf"^nohup bash \S+/sampler\.sh \S+/record-{self.LABEL} (\S+)$", self.log.read_text(), re.M):
+            if found := re.findall(rf"^nohup bash .+/sampler\.sh .+/record-{self.LABEL} (\S+)$", self.log.read_text(), re.M):
                 return found
             time.sleep(0.05)
         return []
@@ -674,7 +680,7 @@ esac
         (self.root / "with-field").mkdir(exist_ok=True)
         text = field + (GUEST / "ondemand.sh").read_text()
         script = self.root / "with-field/ondemand.sh"
-        script.write_text(text.replace("/Applications/WGEX.app", str(self.app)))
+        script.write_text(text.replace("/Applications/WGEX.app", APP))
         self.log.write_text("")
         return self.run_script(str(script), self.RUN, *args)
 
@@ -1002,7 +1008,7 @@ print(json.dumps(value) if isinstance(value, bool) else value)
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         script = self.root / "slow-stop.sh"
-        script.write_text(f"{prelude}\nguest_tunnel_field() {{ echo {PROFILE_ID}; }}\n" + (GUEST / "ondemand.sh").read_text().replace("/Applications/WGEX.app", str(self.app)))
+        script.write_text(f"{prelude}\nguest_tunnel_field() {{ echo {PROFILE_ID}; }}\n" + (GUEST / "ondemand.sh").read_text().replace("/Applications/WGEX.app", APP))
         result = self.run_script(str(script), self.RUN, "slow-stop-start", "wgex-lab-default", "od-slow-stop-start")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout

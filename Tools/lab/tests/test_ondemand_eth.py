@@ -140,13 +140,13 @@ class ProbeIdentityTests(unittest.TestCase):
             (tmp / "pgrep.txt").write_text("".join(line + "\n" for line in pgrep_lines))
             (tmp / "ps.txt").write_text("".join(line + "\n" for line in ps_lines))
             (tmp / "cli").write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(status or dict(phase='active', protection='protected'))}\nEOF\n")
-            (tmp / "pgrep").write_text("#!/bin/sh\nf=" + str(tmp / "pgrep.txt") + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"$l\"\nexit 0\n")
-            (tmp / "ps").write_text("#!/bin/sh\nf=" + str(tmp / "ps.txt") + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"  $l\"\nexit 0\n")
-            (tmp / "kill").write_text("#!/bin/sh\necho \"$@\" >> " + str(tmp / "kills.txt") + "\n")
+            (tmp / "pgrep").write_text("#!/bin/sh\nf=" + shlex.quote(str(tmp / "pgrep.txt")) + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"$l\"\nexit 0\n")
+            (tmp / "ps").write_text("#!/bin/sh\nf=" + shlex.quote(str(tmp / "ps.txt")) + "\nl=$(head -n1 \"$f\")\nsed -i '' 1d \"$f\"\n[ -n \"$l\" ] && echo \"  $l\"\nexit 0\n")
+            (tmp / "kill").write_text("#!/bin/sh\necho \"$@\" >> " + shlex.quote(str(tmp / "kills.txt")) + "\n")
             (tmp / "sudo").write_text("#!/bin/sh\nshift\nexec \"$@\"\n")
             for name in ("cli", "pgrep", "ps", "kill", "sudo"):
                 (tmp / name).chmod(0o755)
-            harness = (f'set -euo pipefail\nstage={shlex.quote(str(GUEST))}\ncli={tmp}/cli\nnow() {{ echo 1794291790.123; }}\n'
+            harness = (f'set -euo pipefail\nstage={shlex.quote(str(GUEST))}\ncli={shlex.quote(str(tmp / "cli"))}\nnow() {{ echo 1794291790.123; }}\n'
                        f'{ident}\nset -- {action} {self.ID}\n{case}\n')
             result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, timeout=30,
                                     env=dict(PATH=f"{tmp}:/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(tmp)))

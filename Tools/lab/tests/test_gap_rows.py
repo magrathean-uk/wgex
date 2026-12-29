@@ -394,10 +394,10 @@ class DetectionWindowTests(unittest.TestCase):
     def test_the_catalogue_carries_the_window_and_its_bound_for_the_three_rows_and_only_those(self):
         bound = TABLE["states"]["detectionWindow"]
         self.assertEqual((bound["claim"], bound["maxSeconds"], bound["denyOutside"], bound["source"]),
-                         ("unknown", 7, False, "docs/architecture.md:457"))
+                         ("unknown", 7, False, "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"))
         for name, row in ROWS.items():
             if name in ("CRASH-TOKEN", "CRASH-PF-DISABLE", "M5.4-07"):
-                self.assertEqual(row["detectionWindow"], {"state": "detectionWindow", "maxSeconds": 7, "source": "docs/architecture.md:457"})
+                self.assertEqual(row["detectionWindow"], {"state": "detectionWindow", "maxSeconds": 7, "source": "docs/architecture.md:358 (canary every 5 s); Tools/lab/gap-rows.py:8 (2 s for the check)"})
             else:
                 self.assertNotIn("detectionWindow", row, name)
 
