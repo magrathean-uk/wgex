@@ -126,6 +126,7 @@
             let editor = try await rig.editor(original)
             editor.draft.dns = "10.9.9.9"
             try await editor.save(using: rig.app.saveEditor)
+            #expect(try await rig.app.profileStore.load(original.id).interface.dns.map(\.stringRepresentation) == ["10.9.9.9"])
             #expect(rig.backend.calls.isEmpty)
         }
 
