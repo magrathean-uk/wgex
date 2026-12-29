@@ -225,6 +225,25 @@ private struct ImportReviewTests {
     }
 
     @Test
+    func `a Replace choice set aside by another name does not come back for a tunnel with a new key`() throws {
+        let model = try ImportReviewModel(parsed: EditorFixtures.parsed())
+        let home = TunnelProfile(name: "Home")
+        model.refreshExisting([home])
+        model.setReplacing(true)
+        model.name = "Travel"
+        #expect(!model.isReplacing)
+        model.refreshExisting([home, TunnelProfile(name: "Other")])
+        model.name = "Home"
+        #expect(model.replacementTarget == home.id, "the same tunnel is still the one that was chosen")
+        model.name = "Travel"
+        var rekeyed = home
+        rekeyed.interface.publicKey = try PublicKey(rawValue: Data(repeating: 75, count: 32))
+        model.refreshExisting([rekeyed])
+        model.name = "Home"
+        #expect(model.replacementCandidate == home.id && !model.isReplacing, "Replace is chosen again")
+    }
+
+    @Test
     func `ignored hooks remain warnings in import review`() throws {
         let model = try ImportReviewModel(parsed: EditorFixtures.parsed("with-hooks-rejected"))
         #expect(model.errors.isEmpty)
