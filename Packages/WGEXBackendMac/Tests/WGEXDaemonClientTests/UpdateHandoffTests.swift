@@ -56,23 +56,23 @@ private struct UpdateHandoffTests {
     @Test
     func `an unregister that never calls back still ends registered once the daemon is gone`() async throws {
         let service = BootoutService(unregister: .hangAfterBootout)
+        defer { service.release() }
         let states = try await handoff(service, limits: UpdateHandoffLimits(
             unregister: .seconds(60), registration: .seconds(5), statusPoll: .milliseconds(10),
         ))
         #expect(service.calls == ["unregister", "register"])
         #expect(states == [.finishing, .ready])
-        service.release()
     }
 
     @Test
     func `an unregister that never calls back times out and registration goes ahead`() async throws {
         let service = BootoutService(unregister: .hang)
+        defer { service.release() }
         let states = try await handoff(service, limits: UpdateHandoffLimits(
             unregister: .milliseconds(100), registration: .seconds(5), statusPoll: .milliseconds(10),
         ))
         #expect(service.calls == ["unregister", "register"])
         #expect(states == [.finishing, .ready])
-        service.release()
     }
 
     @Test
@@ -218,9 +218,18 @@ private struct UpdateHandoffTests {
         try await DaemonUpdateHandoff.reregister(retried, limits: Self.fast)
         #expect(retried.calls == ["unregister", "register", "register"])
         let pending = BootoutService(unregister: .hang, register: .stay(.requiresApproval))
+        defer { pending.release() }
         try await DaemonUpdateHandoff.reregister(pending, limits: Self.fast)
         #expect(pending.calls == ["unregister", "register"])
-        pending.release()
+    }
+
+    @Test
+    func `a fake released before its unregister parks does not strand the call`() async throws {
+        let service = BootoutService(unregister: .hang)
+        service.release()
+        service.release()
+        try await service.unregister()
+        #expect(service.calls == ["unregister"])
     }
 
     // MARK: A daemon of an older protocol version
@@ -336,6 +345,8 @@ private final class BootoutService: ServiceControlling, ServiceStatusReporting {
         var registerFailures = 0
         var observers: [UUID: AsyncStream<ServiceState>.Continuation] = [:]
         var parked: [CheckedContinuation<Void, Never>] = []
+        /// These fakes are single use: once released, a call that parks later returns at once.
+        var released = false
     }
 
     private let unregisterBehaviour: Unregister
@@ -429,10 +440,11 @@ private final class BootoutService: ServiceControlling, ServiceStatusReporting {
         }
     }
 
-    /// Resumes any unregister call that is still waiting for its callback.
+    /// Resumes any unregister call that is waiting for its callback, and lets a later one through.
     func release() {
         let parked = storage.withLock { storage in
             defer { storage.parked = [] }
+            storage.released = true
             return storage.parked
         }
         for continuation in parked {
@@ -442,7 +454,15 @@ private final class BootoutService: ServiceControlling, ServiceStatusReporting {
 
     private func park() async {
         await withCheckedContinuation { continuation in
-            storage.withLock { $0.parked.append(continuation) }
+            let released = storage.withLock { storage in
+                if !storage.released {
+                    storage.parked.append(continuation)
+                }
+                return storage.released
+            }
+            if released {
+                continuation.resume()
+            }
         }
     }
 }
