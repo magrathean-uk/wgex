@@ -242,6 +242,17 @@ def probe_sent(win):
     return sent.isdigit() and int(sent) > 0
 
 
+def judge_routes(checks, allowed, spec):
+    """The AllowedIPs of the imported profile, as whole routes: exactly those that make a lab profile full or split."""
+    if not allowed:
+        checks.cannot("routesAsNamed", "the record does not name the AllowedIPs")
+        return
+    routes = set(allowed.split(","))
+    found = "full" if routes in FULL_ROUTES else "split" if routes == SPLIT_ROUTES else "neither the full nor the split lab routes"
+    wanted = "full" if spec["full"] else "split"
+    checks.add("routesAsNamed", found == wanted, f"AllowedIPs are {found}, the variant says {wanted}")
+
+
 def judge(profile, raw):
     """The checks of one run as a Checks object. `raw` is the host script's record."""
     spec, steps, checks = PROFILES[profile], split_steps(raw), Checks()
@@ -295,17 +306,6 @@ def judge(profile, raw):
         else:
             checks.add(kind + "Restored", *compare("\n".join(before), "\n".join(after), kind))
     return checks
-
-
-def judge_routes(checks, allowed, spec):
-    """The AllowedIPs of the imported profile, as whole routes: exactly those that make a lab profile full or split."""
-    if not allowed:
-        checks.cannot("routesAsNamed", "the record does not name the AllowedIPs")
-        return
-    routes = set(allowed.split(","))
-    found = "full" if routes in FULL_ROUTES else "split" if routes == SPLIT_ROUTES else "neither the full nor the split lab routes"
-    wanted = "full" if spec["full"] else "split"
-    checks.add("routesAsNamed", found == wanted, f"AllowedIPs are {found}, the variant says {wanted}")
 
 
 def judge_counters(checks, steps, iface):
