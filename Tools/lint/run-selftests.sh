@@ -140,6 +140,12 @@ expect_caught licence-mpl-former-spdx "$T/licences/mpl-former-path" 'SPDX identi
 expect_caught licence-unknown-spdx "$T/licences/unknown-spdx" 'LicenseRef-Proprietary. is not on the allowlist' "$LG" "$T/licences/unknown-spdx"
 expect_caught licence-file "$T/licences/bad-licence-file" 'LICENSE: licence file is not a recognised' "$LG" "$T/licences/bad-licence-file"
 expect_clean licence-pass "$T/licences/pass" "$LG" "$T/licences/pass"
+# Empty and blank licence files carry no licence; made here, so that the tree holds no empty files.
+mkdir -p "$OUT/nolicence"
+: >"$OUT/nolicence/LICENSE"
+printf '\n\n' >"$OUT/nolicence/COPYING.txt"
+expect_caught licence-file-empty "$OUT/nolicence/LICENSE" 'LICENSE: licence file is not a recognised' "$LG" "$OUT/nolicence/LICENSE"
+expect_caught licence-file-blank "$OUT/nolicence/COPYING.txt" 'COPYING.txt: licence file is not a recognised' "$LG" "$OUT/nolicence/COPYING.txt"
 
 # Secret scanner exclusions (P0-19): the same key-shaped string is allowed under
 # Tests/Fixtures, Tools/testpeer/testdata, Vendor, Engine/go/vendor and
