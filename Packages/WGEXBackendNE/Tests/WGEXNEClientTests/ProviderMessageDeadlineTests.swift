@@ -213,9 +213,11 @@ private struct ProviderMessageDeadlineTests {
     @Test
     func `nil and oversize replies are configuration errors and a sized reply passes`() {
         #expect(throws: (any Error).self) { try providerReplyOutcome(nil).get() }
-        let oversize = Data(count: ProviderCodec.maximumBytes + 1)
+        // The documented limit, written out so that the client's codec cannot move it unnoticed.
+        #expect(ProviderCodec.maximumBytes == 256 * 1024)
+        let oversize = Data(count: 256 * 1024 + 1)
         #expect(throws: (any Error).self) { try providerReplyOutcome(oversize).get() }
-        let exact = Data(count: ProviderCodec.maximumBytes)
+        let exact = Data(count: 256 * 1024)
         #expect((try? providerReplyOutcome(exact).get()) == exact)
     }
 }
