@@ -100,8 +100,8 @@ public enum ZipArchiveReader {
     ) throws {
         let leaf = name.split(separator: "/", omittingEmptySubsequences: false).last ?? ""
         accounting?.acquire(bytes.count)
+        defer { accounting?.release(&bytes) }
         try visit(String(leaf.dropLast(5)), &bytes)
-        accounting?.release(&bytes)
     }
 
     /// Deterministic measurement of what a `scan` holds, for tests. `live` is the decoded payload bytes the reader still

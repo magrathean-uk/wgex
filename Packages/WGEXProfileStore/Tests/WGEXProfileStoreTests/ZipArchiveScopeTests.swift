@@ -41,6 +41,22 @@ private struct ZipArchiveScopeTests {
         #expect(skipped.dropFirst().allSatisfy { $0.hasSuffix("é.txt") && !$0.contains("\u{FFFD}") && !$0.contains("├") })
     }
 
+    @Test
+    func `a visitor that throws leaves no payload counted`() throws {
+        struct Stop: Error {}
+        let archive = try Self.archive([Entry(name: Array("a.conf".utf8), bytes: [65])])
+        let accounting = ZipArchiveReader.Accounting()
+        #expect(throws: Stop.self) {
+            try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in
+                bytes[0] = 0
+                throw Stop()
+            }
+        }
+        #expect(accounting.live == 0)
+        try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in bytes[0] = 0 }
+        #expect(accounting.peak == 1 && accounting.live == 0 && accounting.unwiped == 0)
+    }
+
     @Test(arguments: [false, true])
     func `an oversized entry named like Finder metadata is judged by its first bytes and never expanded`(compressed: Bool) throws {
         let size = ZipArchiveReader.maximumEntryBytes + 1
