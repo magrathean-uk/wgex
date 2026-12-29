@@ -121,13 +121,14 @@ class LedgerTests(unittest.TestCase):
 
     def test_a_step_without_a_command_is_a_usage_error(self):
         self.begin()
-        for given in ((), ("--",)):
+        for given in ((), ("--",), ("--", "--"), ("--", "--", "true")):
             err = io.StringIO()
             with self.subTest(given), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
                 G.main(["step", "--ledger", str(self.ledger), "--name", "empty", *given])
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn("step needs a command after --", err.getvalue())
         self.assertEqual(self.data()["steps"], [])
+        self.assertFalse((self.tmp / "ledger.json.logs").exists())  # the name stays free for a corrected call
 
     def test_a_step_refuses_to_run_once_head_or_the_tree_moved(self):
         self.begin()
