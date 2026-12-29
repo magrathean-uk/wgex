@@ -330,6 +330,8 @@ t_a_failed_staple_resumes_without_another_upload() {
   assert_eq "$(marker_value "$v/NOTARISED" dmg)" "$(sha_of "$v/WGEX-$V.dmg")" || return 1
   (cd "$v" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) || fail_now "SHA256SUMS does not describe the stapled files" || return 1
   # A run that stopped just before NOTARISED left the stapled image in place; it is known as well.
+  [[ "$(marker_value "$v/NOTARY-ACCEPTED" dmg)" != "$(marker_value "$v/NOTARY-ACCEPTED" stapled)" ]] ||
+    fail_now "the fixture's stapled image is the submitted one" || return 1
   rm -f "$v/NOTARISED"
   WGEX_RELEASE_SEND_TO_APPLE=$V fixture_run "$fx" mac notarise >/dev/null 2>&1 || fail_now "the stapled image must be recognised" || return 1
   assert_eq "$(calls | grep -c "notarytool submit")" 1 || return 1

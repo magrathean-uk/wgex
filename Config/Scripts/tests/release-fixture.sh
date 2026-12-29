@@ -116,6 +116,9 @@ fixture_tools() {
   fixture_stub "$bin" xcrun 'if [[ "$1 $2" == "notarytool submit" ]]; then
   [[ -z "${STUB_NOTARY_STDERR-}" ]] || echo "Waiting for the notary service (progress on stderr)" >&2
   if [[ -n "${STUB_NOTARY_RAW-}" ]]; then echo "$STUB_NOTARY_RAW"; else echo "{\"id\":\"fixture-id\",\"status\":\"${STUB_NOTARY_STATUS:-Accepted}\"}"; fi
+elif [[ "$1 $2" == "stapler staple" && "$3" == *.dmg ]]; then
+  # A ticket changes the disk image, so the submitted and the stapled image have different hashes.
+  grep -qx "stapled ticket" "$3" || echo "stapled ticket" >>"$3"
 fi'
   fixture_stub "$bin" codesign "if [[ \"\$1\" == -dv ]]; then
   {
