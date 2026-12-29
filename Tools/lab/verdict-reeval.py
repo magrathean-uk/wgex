@@ -40,7 +40,7 @@ def load_module(name, path):
 V = load_module("wgex_verdict", LAB / "verdict.py")
 ROWS = json.loads((LAB / "rows.json").read_bytes())["rows"]
 SHOWN = ("firstProtectedAt", "appStartedAt", "daemonStartedAt", "protectedOnlyAfterAppSeen", "excludedPreRestartStatusLines", "unknownProtectionCount",
-         "failedPhaseCount", "unprotectedCount", "diagnostics", "gap")
+         "failedPhaseCount", "unprotectedCount", "diagnostics", "gap", "measured", "notMeasured")
 
 
 class InputError(Exception):
@@ -99,7 +99,8 @@ def evaluate_capture(capture, committed=None):
     else:
         checks = V.reboot_intent_checks(boot)
     result["checks"] = [summarise(check) for check in checks]
-    result["rowPassOnRecomputedChecks"] = all(check["met"] for check in checks if check.get("measured") is not False)
+    # Every check must be met. One that measured nothing stays met beside measured false, so one that is not met is a failure.
+    result["rowPassOnRecomputedChecks"] = all(check["met"] for check in checks)
     if committed is not None:
         stored = {check["name"]: check for check in committed.get("checks", []) if isinstance(check, dict)}
         recomputed = {check["name"]: check for check in checks}
