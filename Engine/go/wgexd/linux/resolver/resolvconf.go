@@ -219,7 +219,8 @@ func (r *ResolvConf) Observe(ctx context.Context, resource ports.Resource) (port
 		return ports.ResolverIntent{}, confFailure(err)
 	}
 	if !bytes.Equal(current, record.Applied) {
-		return ports.ResolverIntent{}, contract.Failure{Code: contract.ProtectionUnknown}
+		// The ledger names this resource, so a recovery may ask for its removal, which still refuses a file that others wrote.
+		return ports.ResolverIntent{Resource: resource}, contract.Failure{Code: contract.ProtectionUnknown}
 	}
 	return ports.ResolverIntent{Resource: resource, Servers: append([]netip.Addr(nil), record.Servers...), DefaultRoute: true}, nil
 }
