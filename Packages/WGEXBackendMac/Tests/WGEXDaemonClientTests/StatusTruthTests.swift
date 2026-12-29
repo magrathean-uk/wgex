@@ -216,7 +216,6 @@ package actor ScriptedStatusTransport: XPCTransport {
     }
 
     package var dropStatus = false
-    package var statusDelay: Duration = .zero
 
     package init(daemonBuild: Int = 10, measuredAtContinuous: TimeInterval = XPCClock.continuousSeconds) {
         self.daemonBuild = daemonBuild
@@ -270,9 +269,6 @@ package actor ScriptedStatusTransport: XPCTransport {
                 return try await RequestDeadline(clock: .init(now: { 0 }, sleep: { _ in })).wait(
                     for: .status, begin: { _ in }, interrupted: { [callbacks] in await callbacks?.invalidated() },
                 )
-            }
-            if statusDelay != .zero {
-                try await ContinuousClock().sleep(for: statusDelay)
             }
             var status = TunnelStatus.idle
             status.sequence = 1
