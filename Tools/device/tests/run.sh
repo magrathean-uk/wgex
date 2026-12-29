@@ -157,8 +157,10 @@ expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
 
 # Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
-built() { # built <out>: one short sitting on the build at $app
-  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$1" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21
+built() { # built <out> [extra arguments]: one short sitting on the build at $app
+  local out="$1"
+  shift
+  printf 'q\n' | "${RECORD[@]}" --app "$app" --device iphone --out "$out" --no-devicectl --model "iPhone 17" --os "iOS 27.0" --date 2026-12-21 "$@"
 }
 expect "a record refuses an app that its build file does not describe" 1 "is not the one that 'just device build' made" -- built "$WORK/b1"
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree dirty >/dev/null
@@ -166,6 +168,12 @@ expect "a record reads the build file" 3 "Saved." -- built "$WORK/b1"
 grep -qF "| Candidate revision | \`$first\` (working tree had uncommitted changes) |" "$WORK/b1/record-iphone.md" || fail "the build's revision or tree state is not in the record"
 grep -qF '| Version and build | 2026.12.0 (7) |' "$WORK/b1/record-iphone.md" || fail "the build's version is not in the record"
 expect "the same build resumes" 3 "Resuming" -- built "$WORK/b1"
+for field in version build; do
+  expect "a $field that is not the built app's is refused" 1 "is not the $field of the built app" -- \
+    built "$WORK/b3" "--$field" 8
+  [[ ! -e "$WORK/b3/record-iphone.json" ]] || fail "a refused $field was saved"
+done
+expect "the built app's own version and build are accepted" 3 "Saved." -- built "$WORK/b4" --version 2026.12.0 --build 7
 make_app three
 "${STAMP[@]}" write --app "$app" --revision "$first" --tree clean >/dev/null
 expect "another build of the same revision does not resume" 1 "belongs to another build" -- built "$WORK/b1"

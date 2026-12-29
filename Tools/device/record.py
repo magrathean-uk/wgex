@@ -164,8 +164,12 @@ def new_record(args, template):
     if not facts["sha"]:
         built = build_file(args)
         facts["sha"], tree, digest = built["revision"], built["tree_clean"], built["app_digest"]
-        facts["version"] = facts["version"] or built.get("version")
-        facts["build"] = facts["build"] or built.get("build")
+        # The record vouches for this app by its digest, so its version and build number are the app's own.
+        for key in ("version", "build"):
+            stamped = built.get(key)
+            if stamped and facts[key] not in (None, stamped):
+                raise Refused(f"--{key} {facts[key]!r} is not the {key} of the built app ({stamped}); leave --{key} out")
+            facts[key] = stamped or facts[key]
     facts["version"] = facts["version"] or check.xcconfig_value(ROOT, "MARKETING_VERSION") or ""
     facts["build"] = facts["build"] or check.xcconfig_value(ROOT, "CURRENT_PROJECT_VERSION") or ""
     for key, value in facts.items():
