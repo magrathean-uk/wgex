@@ -27,25 +27,19 @@ import (
 
 // fakeTUN is an in-memory tun.Device: reads block until Close.
 type fakeTUN struct {
-	in     chan []byte
 	events chan wgtun.Event
 	closed chan struct{}
 	once   sync.Once
 }
 
 func newFakeTUN() *fakeTUN {
-	return &fakeTUN{in: make(chan []byte), events: make(chan wgtun.Event), closed: make(chan struct{})}
+	return &fakeTUN{events: make(chan wgtun.Event), closed: make(chan struct{})}
 }
 
 func (t *fakeTUN) File() *os.File { return nil }
-func (t *fakeTUN) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
-	select {
-	case p := <-t.in:
-		sizes[0] = copy(bufs[0][offset:], p)
-		return 1, nil
-	case <-t.closed:
-		return 0, os.ErrClosed
-	}
+func (t *fakeTUN) Read(_ [][]byte, _ []int, _ int) (int, error) {
+	<-t.closed
+	return 0, os.ErrClosed
 }
 func (t *fakeTUN) Write(bufs [][]byte, _ int) (int, error) { return len(bufs), nil }
 func (t *fakeTUN) MTU() (int, error)                       { return 1420, nil }
@@ -77,7 +71,6 @@ type recorder struct {
 	mu     sync.Mutex
 	logs   []string
 	events []recordedEvent
-	cond   chan struct{}
 }
 
 type recordedEvent struct {
@@ -85,20 +78,12 @@ type recordedEvent struct {
 	data map[string]any
 }
 
-func newRecorder() *recorder { return &recorder{cond: make(chan struct{}, 1)} }
-
-func (r *recorder) poke() {
-	select {
-	case r.cond <- struct{}{}:
-	default:
-	}
-}
+func newRecorder() *recorder { return &recorder{} }
 
 func (r *recorder) log(_ int32, msg []byte) {
 	r.mu.Lock()
 	r.logs = append(r.logs, string(msg))
 	r.mu.Unlock()
-	r.poke()
 }
 
 func (r *recorder) event(kind EventKind, data []byte) {
@@ -107,7 +92,6 @@ func (r *recorder) event(kind EventKind, data []byte) {
 	r.mu.Lock()
 	r.events = append(r.events, recordedEvent{kind, m})
 	r.mu.Unlock()
-	r.poke()
 }
 
 func (r *recorder) count(substr string) int {
