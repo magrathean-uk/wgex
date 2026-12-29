@@ -75,6 +75,31 @@
             #expect(login.last == false)
         }
 
+        @Test func `a startup change from a stale copy goes onto the stored document, read once`() async throws {
+            let cached = TunnelProfile(name: "Home")
+            var stored = cached
+            stored.name = "Office"
+            var daemon: [String] = []
+            var documents: [String] = []
+            var loads = 0
+            var fail = false
+            let controller = MacStartupController(
+                saveDaemon: { profile, _ in daemon.append(profile.name) },
+                setLoginItem: { _ in
+                    if fail {
+                        throw TunnelError.permissionDenied
+                    }
+                },
+                saveDocument: { documents.append($0.name) },
+                loadProfiles: { loads += 1; return [stored] },
+            )
+            try await controller.save(cached, option: .login)
+            #expect(daemon == ["Office"] && documents == ["Office"] && loads == 1)
+            fail = true
+            await #expect(throws: TunnelError.permissionDenied) { try await controller.save(cached, option: .login) }
+            #expect(daemon == ["Office", "Office", "Office"] && documents == ["Office", "Office"])
+        }
+
         @Test func `login item system errors have login recovery copy`() async {
             let controller = MacStartupController(
                 saveDaemon: { _, _ in }, setLoginItem: { _ in throw ServiceError.system(code: 5) }, saveDocument: { _ in },
