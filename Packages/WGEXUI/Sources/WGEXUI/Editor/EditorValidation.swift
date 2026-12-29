@@ -15,6 +15,16 @@ public extension ProfileEditorModel {
             EditorDiagnostic(incompleteAllowed ? Self.allowingIncomplete(issue) : issue, fields: fields(for: issue))
         }
         result += hookConversionNotes.map { EditorDiagnostic($0, fields: [.summary]) }
+        // What is saved must export as a file that imports again. Only a tunnel near the line bound can fail that.
+        let lineLimit = ParseLimits.default.maximumLines
+        if candidate.peers.count * 6 + candidate.hooks.count + 16 > lineLimit,
+           serialiseWgQuick(candidate).count(where: { $0 == "\n" }) > lineLimit
+        {
+            result.append(EditorDiagnostic(
+                ConfigDiagnostic(severity: .error, code: .limitExceeded, message: UserStrings.exportLineLimit),
+                fields: [.summary],
+            ))
+        }
         // A written MTU the tunnel cannot apply is replaced in the candidate; say so, and never block Save for it.
         if let resolution = TunnelMTU.resolve(text: draft.mtu, hasIPv6Address: candidate.interface.addresses.contains(where: \.isIPv6)),
            resolution.isAdjusted, let note = TunnelMTU.warning(resolution)
