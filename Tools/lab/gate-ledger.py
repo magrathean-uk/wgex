@@ -279,8 +279,8 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     if args.command_name == "step":
-        args.command = [item for item in args.command if item != "--"] if args.command[:1] == ["--"] else args.command
-        if not args.command:
+        args.command = args.command[1:] if args.command[:1] == ["--"] else args.command  # later ones belong to the command
+        if args.command[:1] in ([], ["--"]):
             parser().error("step needs a command after --")
     return dict(begin=begin, step=step, omit=omit, binaries=binaries, tests=tests, verify=verify)[args.command_name](args)
 

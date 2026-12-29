@@ -107,6 +107,29 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", "gate-a", "--", "true")[0], 1)  # names are single use
         self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", "gate-b", "--", "true")[0], 0)
 
+    def test_only_the_leading_separator_is_removed_from_a_step_command(self):
+        self.begin()
+        cases = (("own-separator", ("--", "runner", "--", "-case"), ["runner", "--", "-case"]),
+                 ("ordinary", ("--", "runner", "-case"), ["runner", "-case"]),
+                 ("no-separator", ("runner", "--", "-case"), ["runner", "--", "-case"]))
+        for name, given, expected in cases:
+            with self.subTest(name), mock.patch.object(G.subprocess, "run", return_value=mock.Mock(returncode=0)) as runner:
+                self.assertEqual(self.run_main("step", "--ledger", str(self.ledger), "--name", name, *given)[0], 0)
+                runner.assert_called_once()
+                self.assertEqual(runner.call_args.args[0], expected)
+                self.assertEqual(self.data()["steps"][-1]["argv"], expected)
+
+    def test_a_step_without_a_command_is_a_usage_error(self):
+        self.begin()
+        for given in ((), ("--",), ("--", "--"), ("--", "--", "true")):
+            err = io.StringIO()
+            with self.subTest(given), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+                G.main(["step", "--ledger", str(self.ledger), "--name", "empty", *given])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("step needs a command after --", err.getvalue())
+        self.assertEqual(self.data()["steps"], [])
+        self.assertFalse((self.tmp / "ledger.json.logs").exists())  # the name stays free for a corrected call
+
     def test_a_step_refuses_to_run_once_head_or_the_tree_moved(self):
         self.begin()
         self.git[("rev-parse", "HEAD")] = "e" * 40
