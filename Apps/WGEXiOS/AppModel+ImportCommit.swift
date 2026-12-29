@@ -143,9 +143,12 @@ internal extension AppModel {
 
     /// Follows live status for the tunnel an Add and Activate asked to start.
     func observeImportOutcome(_ update: TunnelStatus) {
-        guard let outcome = importOutcome, outcome.isAwaited else { return }
-        let names = update.activeProfileID.map { $0 == outcome.profileID } ?? (requestedProfileID == outcome.profileID)
-        guard names else { return }
+        guard let outcome = importOutcome else { return }
+        if let other = update.activeProfileID, other != outcome.profileID {
+            importOutcome?.observeOther(update.phase, name: profiles.first { $0.id == other }?.name)
+            return
+        }
+        guard outcome.isAwaited, update.activeProfileID != nil || requestedProfileID == outcome.profileID else { return }
         importOutcome?.observe(update.phase)
         guard importOutcome?.awaitsReply == true, watch.replyWatch == nil else { return }
         watch.replyWatch = Task {
@@ -157,18 +160,22 @@ internal extension AppModel {
     }
 
     /// The system calls a tunnel connected once its settings are applied. Only a handshake shows that the server answered, and
-    /// a sample holds none but the running session's. It looks until one comes, the tunnel ends or the result is dismissed;
-    /// after `replyTiming.limit` the result says that no reply has come yet.
+    /// a sample holds none but the running session's. It looks until one comes, the tunnel ends, another tunnel takes over or
+    /// the result is dismissed; after `replyTiming.limit` the result says that no reply has come yet.
     private func followReply(_ id: UUID) async {
         let deadline = ContinuousClock.now.advanced(by: watch.replyTiming.limit)
         while let outcome = importOutcome, outcome.profileID == id, outcome.awaitsReply {
+            let epoch = statisticsEpoch
             let sample = try? await readStatistics()
-            guard importOutcome?.profileID == id else { return }
-            if let sample, isTunnelOn(id), sample.peers.contains(where: { $0.lastHandshake != nil }) {
+            // The connection can have changed during the read. The reply is then about an earlier session, even if this tunnel is
+            // on again: neither outcome is published, and a result that is still open starts a new wait.
+            guard epoch == statisticsEpoch, let current = importOutcome, current.profileID == id, current.awaitsReply else { return }
+            let isOn = isTunnelOn(id)
+            if isOn, let sample, sample.peers.contains(where: { $0.lastHandshake != nil }) {
                 importOutcome?.answered()
                 return
             }
-            if ContinuousClock.now >= deadline, importOutcome?.start == .connecting {
+            if isOn, ContinuousClock.now >= deadline, importOutcome?.start == .connecting {
                 let quiet = profiles.first(where: { $0.id == id }).map { IOSImportOutcome.staysQuiet($0) } ?? false
                 importOutcome?.unanswered(quiet: quiet)
             }

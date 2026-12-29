@@ -408,31 +408,31 @@
     }
 
     /// Holds statistics reads on demand, so a reply can arrive after the tunnel changed.
-    private actor SampleGate {
+    internal actor SampleGate {
         private var held: CheckedContinuation<TunnelStatistics, Never>?
         private var holding = false
         private var next: TunnelStatistics
-        private(set) var reads = 0
+        internal private(set) var reads = 0
 
-        init(_ sample: TunnelStatistics) {
+        internal init(_ sample: TunnelStatistics) {
             next = sample
         }
 
-        var isHeld: Bool {
+        internal var isHeld: Bool {
             held != nil
         }
 
-        func read() async -> TunnelStatistics {
+        internal func read() async -> TunnelStatistics {
             reads += 1
             guard holding else { return next }
             return await withCheckedContinuation { held = $0 }
         }
 
-        func hold() {
+        internal func hold() {
             holding = true
         }
 
-        func release(_ sample: TunnelStatistics, keepHolding: Bool) {
+        internal func release(_ sample: TunnelStatistics, keepHolding: Bool) {
             holding = keepHolding
             next = sample
             held?.resume(returning: sample)
