@@ -81,13 +81,14 @@ private struct StatusFreshnessClockTests {
         let transport = ScriptedStatusTransport(measuredAtContinuous: 100)
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, clock: time.clock)
         await client.useStalenessSleep(time.park)
+        defer { Task { await client.disconnect() } } // Also on failure: it ends the parked wait.
         _ = try await client.connect()
         await transport.emit(.status(claim(sequence: 2, measured: 100, verified: 100)))
-        while await client.sequenceFloor < 2 { await Task.yield() }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         #expect(try #require(await next(client) { $0.protection == .protected }).protection == .protected)
 
         // 25 s later: no event arrived, only the clock moved. The tick must age the claim out.
-        while !time.waits(15) { await Task.yield() }
+        try await pollUntil("the client waits 15 s") { time.waits(15) }
         time.set(125)
         time.tick()
         let expired = try #require(await next(client) { $0.protection == .unknown })
@@ -97,7 +98,7 @@ private struct StatusFreshnessClockTests {
         // A fresh heartbeat with the old verification stays unknown and says verification, not reporting, expired.
         time.set(126)
         await transport.emit(.status(claim(sequence: 3, measured: 126, verified: 100)))
-        while await client.sequenceFloor < 3 { await Task.yield() }
+        try await pollUntil("the heartbeat is taken") { await client.sequenceFloor >= 3 }
         let heartbeat = try #require(await next(client) { $0.serviceResponding })
         #expect(heartbeat.protection == .unknown)
         #expect(heartbeat.verificationExpired)
@@ -118,13 +119,14 @@ private struct StatusFreshnessClockTests {
         let transport = ScriptedStatusTransport(measuredAtContinuous: 100)
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10, clock: time.clock)
         await client.useStalenessSleep(time.park)
+        defer { Task { await client.disconnect() } } // Also on failure: it ends the parked wait.
         _ = try await client.connect()
-        while !time.waits(15) { await Task.yield() } // a report counts for 15 s
+        try await pollUntil("the client waits 15 s") { time.waits(15) } // a report counts for 15 s
 
         // The verification of this claim is 10 s old, so it runs out after 10 s more, before the report does.
         time.set(110)
         await transport.emit(.status(claim(sequence: 2, measured: 110, verified: 100)))
-        while !time.waits(10) { await Task.yield() }
+        try await pollUntil("the client waits 10 s") { time.waits(10) }
 
         // After the last limit has passed the task ends; nothing waits until a status arrives.
         time.set(140)

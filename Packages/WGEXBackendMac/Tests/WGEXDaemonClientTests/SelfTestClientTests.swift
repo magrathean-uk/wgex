@@ -243,7 +243,8 @@ private struct SelfTestClientTests {
         let transport = CancellableTransport(recording)
         let client = DaemonClient(transport: transport, clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
         let running = Task { try await client.firstConnectWithSelfTest(UUID()) }
-        while await !transport.testing { await Task.yield() }
+        defer { running.cancel() }
+        try await pollUntil("the self-test request is sent") { await transport.testing }
         running.cancel()
         await #expect(throws: CancellationError.self) { try await running.value }
         let abort = try #require(try await sent(recording).last { $0.body.kind == .abortCutover })

@@ -71,15 +71,17 @@ private struct StatusTruthTests {
         await transport.pauseHello()
         let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
         let start = Task { try await client.start(UUID(), transport: nil) }
-        while await !transport.helloPending {
-            await Task.yield()
+        // Also on failure: nothing may stay parked at the hello.
+        defer {
+            start.cancel()
+            Task { await transport.releaseHello() }
         }
+        try await pollUntil("the hello is held") { await transport.helloPending }
         let originalIntent = await client.pendingIntent
         let stop = Task { try await client.stopCurrent() }
+        defer { stop.cancel() }
         // Wait for admission, not elapsed wall time, before the transport releases hello.
-        while await client.pendingIntent == originalIntent {
-            await Task.yield()
-        }
+        try await pollUntil("the stop is admitted") { await client.pendingIntent != originalIntent }
         await transport.releaseHello()
         try await stop.value
         do {
@@ -166,9 +168,7 @@ private struct StatusTruthTests {
         status.sequence = 2; status.measuredAt = Date(); status.measuredAtContinuous = 0
         status.onDemand = OnDemandStatus(armedProfileID: UUID(), network: .wifi, ssid: needsName ? .settling : .notRequired)
         await transport.emit(.status(status))
-        while await client.sequenceFloor < 2 {
-            await Task.yield()
-        }
+        try await pollUntil("the status is taken") { await client.sequenceFloor >= 2 }
         await transport.dropNextStatus()
         await #expect(throws: DaemonError.disconnected) { try await client.refreshStatus() }
         for _ in 0 ..< 1000 {
