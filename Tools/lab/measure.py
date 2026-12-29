@@ -105,6 +105,7 @@ def effect(direction, traffic, text):
 
 # What tart/guest/peerloss.sh prints when its lift fails. A FAIL line of the injection is not here: verify and effect judge that step.
 LIFT_FAILURES = ("FAIL the lab anchor could not be flushed", "FAIL the pf reference could not be released")
+MAX_GAP = 2.5  # seconds between two samples of a sampler that takes one per second; more is a gap
 SAMPLE = re.compile(r"^S (\d+\.\d+) (ok|FAIL)(?: (.*))?$")
 
 
@@ -118,6 +119,20 @@ def parse_samples(text):
             _, name, when = line.split()
             marks[name] = float(when)
     return marks, samples
+
+
+def unproven_unchanged(last, blocked, after):
+    """Why these samples do not show that the state stayed the same through the block, or None if they do. `last` is the
+    baseline sample. A state nobody sampled is unknown, so the samples must run from before the block to after it."""
+    if not blocked:
+        return "no sample during the block"
+    if not after:
+        return "no sample after the block was lifted"
+    if after[0][1] != last[1]:
+        return f"the first sample after the block was lifted is {after[0][1]}"
+    points = [last, *blocked, after[0]]
+    longest = max(b[0] - a[0] for a, b in zip(points, points[1:]))
+    return f"{longest:.1f} s around or during the block without a sample" if longest > MAX_GAP else None
 
 
 def analyze(text):
@@ -141,13 +156,22 @@ def _figures(text, flush_failed):
         return [f"FAIL baseline is not protected before the block: {before[-1][1] if before else 'no sample'}"], True
     base = before[-1][1]
     lines, failed = [f"baseline: {base}"], False
-    flip = next((s for s in samples if inject < s[0] <= lift and s[1] != base), None)
-    lines.append(f"first-flip: +{flip[0] - inject:.1f} s after the block, now {flip[1]}" if flip
-                 else f"first-flip: none in {lift - inject:.0f} s of blocking (state never changed)")
+    blocked = [s for s in samples if inject < s[0] <= lift]
     after = [s for s in samples if s[0] > lift]
+    flip = next((s for s in blocked if s[1] != base), None)
+    unproven = None if flip else unproven_unchanged(before[-1], blocked, after)
+    if flip:
+        lines.append(f"first-flip: +{flip[0] - inject:.1f} s after the block, now {flip[1]}")
+    elif unproven:
+        lines.append(f"FAIL first-flip: unknown, {unproven}")
+        failed = True
+    else:
+        lines.append(f"first-flip: none in {lift - inject:.0f} s of blocking (state never changed)")
     recovered = next((a for a, b in zip(after, after[1:]) if a[1] == base and b[1] == base), None)
     if no_lift:
         lines.append("recovery: n/a (no lift to measure from)")
+    elif unproven:
+        lines.append("recovery: n/a (first-flip unknown)")
     elif not flip:
         lines.append("recovery: n/a (no flip)")
     elif recovered:
@@ -159,8 +183,10 @@ def _figures(text, flush_failed):
     if bad:
         lines.append(f"FAIL {len(bad)} status samples failed; first at {bad[0][0] - inject:+.1f} s: {bad[0][2]}")
         failed = True
-    gaps = sum(1 for a, b in zip(samples, samples[1:]) if b[0] - a[0] > 2.5)
-    lines.append(f"samples: {len(samples)}, about one per second, {gaps} gaps over 2.5 s")
+    # With no sample after the lift, the time from the last sample to the lift is an interval of its own.
+    times = [s[0] for s in samples] + ([] if after else [lift])
+    gaps = sum(1 for a, b in zip(times, times[1:]) if b - a > MAX_GAP)
+    lines.append(f"samples: {len(samples)}, about one per second, {gaps} gaps over {MAX_GAP} s")
     return lines, failed
 
 
