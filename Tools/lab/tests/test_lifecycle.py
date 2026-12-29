@@ -391,6 +391,55 @@ class EvidenceTests(unittest.TestCase):
                 L.evidence_begin(existing, [], run=lambda *a, **k: subprocess.CompletedProcess(a, 0))
             self.assertEqual(existing.read_text(), "keep")
 
+    def removal(self, out, *argv):
+        """removal.py's main over a stubbed header writer, with no guest: the phase itself only notes whether it is the continuation."""
+        begin = KEEP.L.evidence_begin
+
+        def header(command, check):
+            Path(command[-1]).write_text("revision: x\n")
+            return subprocess.CompletedProcess(command, 0)
+
+        def phase(name, variant, args, lab, report):
+            report.note(f"ran {name} {variant} continue={args.resume}")
+
+        with mock.patch.object(KEEP.L, "evidence_begin", lambda path, scripts: begin(path, scripts, run=header)), \
+                mock.patch.object(KEEP.L, "Lab", lambda tag: FakeLab()), mock.patch.object(KEEP, "run", phase), \
+                mock.patch("sys.stdout", io.StringIO()) as printed:
+            KEEP.main([*argv, "--out", str(out)], {"WGEX_LAB_VM": "macos26-wgex", "WGEX_LAB_USER": "admin"})
+        return printed.getvalue()
+
+    def test_a_reinstall_and_its_continuation_share_a_directory(self):
+        for variant in ("keep", "purge"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory)
+                first, second = out / f"removal-reinstall-{variant}.txt", out / f"removal-reinstall-{variant}-continue.txt"
+                self.removal(out, "reinstall", variant)
+                before = first.read_text()
+                self.removal(out, "reinstall", variant, "--continue")
+                self.assertEqual(first.read_text(), before)
+                self.assertIn(f"ran reinstall {variant} continue=False", before)
+                self.assertIn(f"ran reinstall {variant} continue=True", second.read_text())
+                scripts = {Path(script).name for script in KEEP.SCRIPTS}
+                for record in (first, second):
+                    self.assertEqual(set(os.listdir(f"{record}.scripts")), scripts)
+                self.assertEqual(len(os.listdir(out)), 4)
+                # A second continuation would write over the first one, so it is refused.
+                kept = second.read_text()
+                with self.assertRaisesRegex(SystemExit, "must be a new absolute path"):
+                    self.removal(out, "reinstall", variant, "--continue")
+                self.assertEqual((first.read_text(), second.read_text()), (before, kept))
+
+    def test_the_plan_names_the_file_the_run_writes(self):
+        runs = [("reinstall", *variant, *resume) for variant in ((), ("keep",), ("purge",)) for resume in ((), ("--continue",))]
+        for argv in (*runs, ("remove", "click"), ("cancel",), ("cancel", "--continue")):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as directory:
+                plan = self.removal(directory, *argv, "--dry-run")
+                self.assertEqual(os.listdir(directory), [])
+                self.removal(directory, *argv)
+                written = [name for name in os.listdir(directory) if name.endswith(".txt")]
+                self.assertEqual(len(written), 1)
+                self.assertIn(f"at the top of OUT/{written[0]}\n", plan)
+
 
 # Order of the destructive steps, against a scripted fake of the guest.
 
