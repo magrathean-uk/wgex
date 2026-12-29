@@ -27,6 +27,11 @@ row's tunnel is deleted first: Review refuses a key another tunnel uses), activa
   once the tunnel is up (the row waits for the status to show the name resolved), on the local network only for a tunnel
   that sets no DNS server.
 
+Every traffic window needs the kill switch in force: `wgex status --json` must give protection protected and killSwitchActive
+true right before the window (else the row stops: notMeasured, or failed when a check was already not met) and right after it
+(else the row fails). An imported tunnel starts with the switch off and no row turns it on yet, so a row left alone stops at
+its first window.
+
 A probe expectation is one of: en0 (seen leaving the guest's en0, not inside the tunnel at the peer), tunnel (seen at
 the peer, not on en0), blocked (on neither; pf drops before the en0 tap) or en0nat (on en0 sourced from the guest's
 physical address, never the tunnel address: the full port exclusion's translation). Every outbound en0 packet in a window is
@@ -34,8 +39,8 @@ classified (endpoint, SSH escape hatch, DHCP, link scope, excluded address, excl
 leak, and DNS (53/853) to anywhere is a DNS leak, excluded addresses included.
 
 Exit: 0 passed, 1 failed (a product check not met), 2 driver fault (the job retries once, DEC-118), 3 not measured
-(precondition missing). The verdict (DIR/ROW/verdict.json) carries the checks, the first cause and the measured build
-and guest provenance that the unchanged check-verdicts.py reads; captures and the step ledger stay under the build root.
+(precondition missing and no check failed before it). The verdict (DIR/ROW/verdict.json) carries the checks, the first
+cause and the measured build and guest provenance that the unchanged check-verdicts.py reads; captures and the step ledger stay under the build root.
 """
 import argparse
 from datetime import datetime, timezone
@@ -444,6 +449,19 @@ def name_resolved(raw, name, address):
     return None
 
 
+def switch_reading(raw):
+    """The (protection, killSwitchActive) of one `wgex status --json` document, None for each field it does not carry. A
+    connection is protected with its kill switch on or off, so only killSwitchActive speaks for the switch."""
+    raw = raw if isinstance(raw, dict) else {}
+    return raw.get("protection"), raw.get("killSwitchActive")
+
+
+def switch_in_force(reading):
+    """True only for a protected status that says killSwitchActive true: false, null and a missing field never count."""
+    protection, active = reading
+    return protection == "protected" and active is True
+
+
 def check(name, met, summary):
     return dict(name=name, met=bool(met), summary=summary)
 
@@ -463,14 +481,17 @@ def parse_fields(text):
 
 
 def outcome(checks, error=None):
-    """(result, firstCause) from the checks and the exception that stopped the row, if any."""
+    """(result, firstCause) from the checks and the exception that stopped the row, if any. A precondition missing later in
+    the row never hides a check that was already measured and not met: that row failed."""
+    unmet = [item for item in checks if not item["met"]]
     if isinstance(error, Precondition):
+        if unmet:
+            return "failed", f"{unmet[0]['name']}: {unmet[0]['summary']}; the row then stopped at a precondition: {error}"
         return "notMeasured", "precondition: " + str(error)
     if isinstance(error, ProductFailure):
         return "failed", str(error)
     if error is not None:
         return "driverFault", f"driver: {type(error).__name__}: {error}"[:300]
-    unmet = [item for item in checks if not item["met"]]
     if unmet:
         return "failed", f"{unmet[0]['name']}: {unmet[0]['summary']}"
     return ("passed", None) if checks else ("failed", "no checks recorded")
@@ -766,7 +787,7 @@ class Rows:
             self.select_tunnel()
             self.press("wgex.main.action")
             on = self.wait(TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
-        self.checks.append(check(name, on, "the tunnel is active with the kill switch on (daemon protection protected)"))
+        self.checks.append(check(name, on, "the daemon reported protection protected"))
         if not on:
             raise ProductFailure("the tunnel did not reach protected")
 
@@ -830,8 +851,16 @@ class Rows:
         return outcomes, leaks, result
 
     def traffic(self, label, probes, ctx, seconds=0, resolve=(), protected=True):
-        outcomes, leaks, result = self.window(label, probes, ctx, seconds, resolve)
+        """One window and its checks. With `protected` the kill switch must be in force in the status read right before the
+        window, else the row stops there, and still in the one read right after it. Nothing is claimed between the two."""
         prefix = "" if label == "main" else label + ":"
+        if protected:
+            before = switch_reading(self.status_document())
+            samples = self.evidence[prefix + "killSwitch"] = dict(before=before)
+            if not switch_in_force(before):
+                raise Precondition(f"window {label} needs protection protected and killSwitchActive true at its start; "
+                                   f"the status gave {before[0]} and {before[1]}")
+        outcomes, leaks, result = self.window(label, probes, ctx, seconds, resolve)
         self.checks.extend(probe_checks(prefix, outcomes))
         watched = result.get("ended", 0) - result.get("started", 0)
         self.checks.append(check(prefix + "noLeak", leaks["leakCount"] == 0,
@@ -840,7 +869,9 @@ class Rows:
         if seconds:
             self.checks.append(check(prefix + "watchLength", watched >= seconds, f"the watch lasted {watched:.0f} s (at least {seconds} s)"))
         if protected:
-            self.checks.append(check(prefix + "stillProtected", self.protection() == "protected", "the kill switch held through the window"))
+            after = samples["after"] = switch_reading(self.status_document())
+            self.checks.append(check(prefix + "stillProtected", switch_in_force(after), "the status read before and the one read after the window "
+                                     f"both give protection protected and killSwitchActive true (after: {after[0]} and {after[1]})"))
 
     # Rows.
     def row_address(self):
