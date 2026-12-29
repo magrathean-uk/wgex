@@ -221,4 +221,35 @@ private struct SystemTruthTests {
         #expect(await updates.until { _ in true }.map { isActive($0, second) } == true)
         await client.shutdown()
     }
+
+    @Test
+    func `a stop that no notification follows is reported as down`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        // The fake's stop takes the tunnel down and tells the status stream nothing.
+        try await client.stop(profile.id)
+        #expect(await updates.until { $0.phase == .idle }?.activeProfileID == nil)
+        // Stopping it again, while it is idle, shows no stopping state.
+        try await client.stop(profile.id)
+        var fresh = Updates(client)
+        #expect(await fresh.until { _ in true }?.phase == .idle)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a stop of a tunnel that already went down behind the client leaves the report idle`() async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        await system.emit(profile.id, .disconnected, stream: false)
+        try await client.stop(profile.id)
+        let next = await updates.until { _ in true }
+        #expect(next?.phase == .idle && next?.activeProfileID == nil)
+        await client.shutdown()
+    }
 }

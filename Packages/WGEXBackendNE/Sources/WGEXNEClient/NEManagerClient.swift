@@ -313,13 +313,23 @@ public actor NEManagerClient: TunnelBackend {
                 }
                 guard revision == intent else { throw TunnelError.cancelled }
             }
-            // Stopping a profile that is not up never takes the report from the tunnel that is.
-            if profileIDs[id] != nil,
-               focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected)
+            let read = find(id)?.status ?? known?.status
+            if let read, !Self.isUp(read) {
+                // Already down: no change will be notified, so nothing is shown as stopping. A report that still has it up
+                // takes what was just read.
+                if let published, published.manager == id, Self.isUp(published.status) {
+                    statuses[id] = read
+                    report(read, of: id)
+                }
+            } else if profileIDs[id] != nil,
+                      focus == nil || focus == id || VPNManagerRecord.isLive(statuses[id] ?? known?.status ?? .disconnected)
             {
+                // Stopping a profile that is not up never takes the report from the tunnel that is.
                 focus = id; publish(.disconnecting, for: id)
             }
             try await stopReported(id, last: known?.status)
+            // The stop is confirmed, with or without a notification that says so.
+            await settle(id, assumed: .disconnecting, unread: .disconnected)
             return outcome
         } catch { throw Self.map(error) }
     }
@@ -340,6 +350,17 @@ private extension NEManagerClient {
             }
             throw error
         }
+    }
+
+    /// Ends a status this client assumed for its own operation when no notification has ended it: reads the system and
+    /// reports what it says, or `unread` when it cannot be read. A newer status, heard meanwhile, stands.
+    func settle(_ id: UUID, assumed: VPNStatus, unread: VPNStatus?) async {
+        guard published?.manager == id, published?.status == assumed else { return }
+        try? await reload()
+        guard let status = find(id)?.status ?? unread, status != assumed,
+              published?.manager == id, published?.status == assumed else { return }
+        statuses[id] = status
+        report(status, of: id)
     }
 
     func apply(_ desired: VPNManagerRecord, over old: VPNManagerRecord, operation: UInt64) async throws {
