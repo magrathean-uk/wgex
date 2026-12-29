@@ -7,6 +7,7 @@ import WGEXDaemonProtocol
 package final class PFMemoryJournal: PFTokenJournalling {
     private let value = Mutex(PFTokenState())
     package let failWrite: Bool
+    private let dns = Mutex((fails: false, attempts: [[String]]()))
     package init(failWrite: Bool = false, token: String? = nil) {
         self.failWrite = failWrite
         value.withLock { $0 = PFTokenState(token: token, bootSession: try? SystemBootSession.read(), pid: 123) }
@@ -36,8 +37,22 @@ package final class PFMemoryJournal: PFTokenJournalling {
     }
 
     package func writeDNSRecovery(destinations: [String]) throws {
-        guard !failWrite else { throw DaemonFailure.pfJournal }
+        let fails = dns.withLock {
+            if !destinations.isEmpty { $0.attempts.append(destinations) }
+            return $0.fails && !destinations.isEmpty
+        }
+        guard !failWrite, !fails else { throw DaemonFailure.pfJournal }
         value.withLock { $0.dnsDestinations = destinations.isEmpty ? nil : destinations }
+    }
+
+    /// Fails only a write that records resolvers; ownership and translation writes go through.
+    package func failDNSRecovery(_ fails: Bool) {
+        dns.withLock { $0.fails = fails }
+    }
+
+    /// Every non-empty resolver record a write was asked for, committed or not.
+    package var dnsRecoveryAttempts: [[String]] {
+        dns.withLock { $0.attempts }
     }
 
     /// A previous process's system-resolver record.
@@ -58,6 +73,8 @@ package final class PFMemoryJournal: PFTokenJournalling {
 package actor PFScriptedSystem: PacketFilterSystem {
     package var calls: [[String]] = []
     package var loaded = ""
+    /// Every committed ruleset, with the resolver record the journal held when it was committed.
+    package private(set) var commits: [(text: String, dnsDestinations: [String]?)] = []
     package var mismatch = false
     package var missingStock = false
     /// Filter rules the main ruleset holds ahead of the stock anchor, as another program would have loaded them.
@@ -200,6 +217,7 @@ package actor PFScriptedSystem: PacketFilterSystem {
         if arguments == ["-o", "none", "-a", "com.apple/wgex", "-f", "-"] {
             journalWasWrittenBeforeLoad = journal.readToken() == "99"
             loaded = String(decoding: input, as: UTF8.self)
+            commits.append((loaded, journal.readState().dnsDestinations))
         }
         return ruleResult(arguments)
     }
