@@ -36,9 +36,9 @@ A failed step cannot be waived.
   executed tests; when a row or step failed or is unavailable, or a passed row names no evidence; or when a required ledger (macOS 26 and 27), scope file (26) or record is missing.
 - **pass-with-waivers**: nothing failed or is unavailable and at least one waiver is in force. Waivers are listed with their reasons.
 - **pass**: everything stated passed.
-- **invalid**: the track's input is faulty. The command then exits 1. Faults are: an input that names a different commit, a row or
-  step with no status (or an unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence
-  class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
+- **invalid**: the track's input is faulty. The command then exits 1. Faults are: an input that names a different commit, a
+  second ledger or scope file for one macOS version, a second record for one device family, a row or step with no status (or an
+  unknown one), evidence that cannot be read or does not show the pass, a ledger of an unknown evidence class, a device record that does not say that its build came from a clean tree, a waiver with no reason or with nothing to waive, a Linux result without its commit.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.

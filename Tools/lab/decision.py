@@ -20,9 +20,9 @@ A track's verdict is read off its inputs by fixed rules and decides nothing else
     pass                everything stated passed
     invalid             an input is faulty (see below), so the track says nothing
 
-The exit status is 1 when an input is faulty: it names a different commit, a row or step has no status or an unknown one, a
-passed row's evidence cannot be read or does not show a pass, a device record does not say that its build came from a clean tree,
-a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
+The exit status is 1 when an input is faulty: it names a different commit, a second ledger, scope file or device record is given for
+one OS or device, a row or step has no status or an unknown one, a passed row's evidence cannot be read or does not show a pass, a
+device record does not say that its build came from a clean tree, a waiver has no reason or names nothing it can waive. A withheld verdict is a finding, not a fault: read the verdict lines. The
 owner sign-off line is printed empty and stays the owner's. Nothing is tagged, signed or published by this tool.
 """
 import argparse
@@ -73,6 +73,14 @@ def split_assignment(text, what, problems):
         problems.append(f"{what}: expected NAME=VALUE, got {text!r}")
         return None, None
     return key, value
+
+
+def keep_first(records, key, value, problems, what):
+    """Keep one record per key. A second one is an input fault, whatever it says, so no order of the files hides a finding."""
+    if key in records:
+        problems.append(f"{what} is given more than once; name one file")
+    else:
+        records[key] = value
 
 
 class Track:
@@ -296,14 +304,14 @@ def build(args):
         os_name, path = split_assignment(text, "--mac-ledger", loose)
         data = load(path, mac_issues.problems, f"macOS {os_name} ledger") if path else None
         if data is not None and OS.fullmatch(os_name or ""):
-            ledgers[os_name] = data
+            keep_first(ledgers, os_name, data, mac_issues.problems, f"macOS {os_name} ledger")
         elif data is not None:
             loose.append(f"--mac-ledger OS must be 26 or 27, got {os_name!r}")
     for text in args.scope:
         os_name, path = split_assignment(text, "--scope", loose)
         data = load(path, mac_issues.problems, f"macOS {os_name} scope status") if path else None
         if data is not None and OS.fullmatch(os_name or ""):
-            scopes[os_name] = (data, Path(path).resolve().parent)
+            keep_first(scopes, os_name, (data, Path(path).resolve().parent), mac_issues.problems, f"macOS {os_name} scope status")
         elif data is not None:
             loose.append(f"--scope OS must be 26 or 27, got {os_name!r}")
     mobile_issues = Track("mobile")
@@ -311,7 +319,7 @@ def build(args):
         family, path = split_assignment(text, "--device", loose)
         data = load(path, mobile_issues.problems, f"{family} record") if path else None
         if data is not None and family in ("iphone", "ipad"):
-            devices[family] = data
+            keep_first(devices, family, data, mobile_issues.problems, f"{family} record")
         elif data is not None:
             loose.append(f"--device must be iphone or ipad, got {family!r}")
     waivers = {}

@@ -179,6 +179,31 @@ class Faults(unittest.TestCase):
         verdicts, _ = self.fault(scopes={"26": scope(commit=OTHER)})
         self.assertEqual(verdicts["mac"]["verdict"], "invalid")
 
+    def test_a_second_file_for_one_os_or_device_is_a_fault_in_either_order(self):
+        cases = (("--mac-ledger", "26", ledger("26", exit_code=1), "mac", "macOS 26 ledger"),
+                 ("--mac-ledger", "27", ledger("27", candidate=OTHER), "mac", "macOS 27 ledger"),
+                 ("--scope", "26", scope(RT_22="failed"), "mac", "macOS 26 scope status"),
+                 ("--device", "iphone", device("iphone", results={"C6": "fail"}), "mobile", "iphone record"),
+                 ("--device", "ipad", device("ipad", sha=OTHER), "mobile", "ipad record"))
+        for flag, key, bad, track, what in cases:
+            for bad_first in (True, False):
+                with self.subTest(flag=flag, key=key, bad_first=bad_first):
+                    run = Run(self)
+                    path = Path(run.dir.name, "second.json")
+                    path.write_text(json.dumps(bad))
+                    # Straight after "record" it comes before the good file of the same key, at the end after it.
+                    at = 1 if bad_first else len(run.argv)
+                    run.argv[at:at] = [flag, f"{key}={path}"]
+                    status, data, text = run.go()
+                    self.assertEqual(status, 1, text)
+                    self.assertEqual({name: v["verdict"] for name, v in data["verdicts"].items()},
+                                     dict({"mac": "pass", "mobile": "pass", "experimental": "pass"}, **{track: "invalid"}))
+                    self.assertIn(f"{what} is given more than once; name one file", data["verdicts"][track]["problems"])
+
+    def test_one_ledger_and_one_scope_file_for_each_os_are_accepted(self):
+        status, data, text = Run(self, scopes={"26": scope("26"), "27": scope("27")}).go()
+        self.assertEqual((status, data["verdicts"]["mac"]["verdict"], data["verdicts"]["mobile"]["verdict"]), (0, "pass", "pass"), text)
+
     def test_evidence_that_does_not_show_the_pass_is_a_fault(self):
         good = live_verdict("RT-22")
         for bad, why in ((dict(good, row="RT-21"), "row differs"), (dict(good, liveAcceptance=False), "liveAcceptance must be true"),
