@@ -89,20 +89,14 @@
 
         // MARK: Removed app data
 
-        private final class Removal {
-            var underWay = false
-        }
-
         /// The folder in a container of its own, as in the app, so that a removal can delete the whole container.
-        private func setUpInContainer() async throws -> (setup: Setup, container: URL, removal: Removal) {
+        private func setUpInContainer() async throws -> (setup: Setup, container: URL) {
             let base = try await setUp()
             let container = base.rig.root.appendingPathComponent("container")
             let spool = CLIAppSpool(directory: container.appendingPathComponent("cli-requests"))
             let server = MacCLIRequestServer(model: base.rig.app, spool: spool)
             server.confirm = base.server.confirm
-            let removal = Removal()
-            server.allowed = { !removal.underWay }
-            return (Setup(rig: base.rig, server: server, spool: spool), container, removal)
+            return (Setup(rig: base.rig, server: server, spool: spool), container)
         }
 
         private func until(_ condition: () -> Bool) async throws {
@@ -113,12 +107,12 @@
         }
 
         @Test func `removed app data stays away while the app is still open, until WGEX is set up again`() async throws {
-            let (setup, container, removal) = try await setUpInContainer()
+            let (setup, container) = try await setUpInContainer()
             defer { tearDown(setup) }
             setup.server.start()
             #expect(try await killSwitch(setup, true) == .done)
 
-            removal.underWay = true
+            await setup.rig.app.persistence.suspendWrites()
             try FileManager.default.removeItem(at: container)
             // The watcher has seen the removal once it lets go of the folder.
             try await until { !setup.server.isWatching }
@@ -130,17 +124,17 @@
             #expect(!FileManager.default.fileExists(atPath: container.path))
             #expect(!setup.server.isWatching)
 
-            removal.underWay = false
+            setup.rig.app.persistence.resumeWrites()
             setup.server.resume()
             #expect(setup.server.isWatching)
             #expect(try await killSwitch(setup, false) == .done)
         }
 
         @Test func `a removal that stops half-way serves nothing, and what waits is served after a new setup`() async throws {
-            let (setup, _, removal) = try await setUpInContainer()
+            let (setup, _) = try await setUpInContainer()
             defer { tearDown(setup) }
             setup.server.start()
-            removal.underWay = true
+            await setup.rig.app.persistence.suspendWrites()
             let id = try #require(setup.rig.app.shell.profiles.first?.id)
             let request = CLIAppRequest(action: .setKillSwitch, profileID: id, enabled: true)
             let waiting = Task { try await setup.spool.submit(request, wait: 20, poll: .milliseconds(5)) }
@@ -151,18 +145,18 @@
             #expect(FileManager.default.fileExists(atPath: file.path))
             #expect(setup.rig.app.shell.profiles.first?.protection.killSwitch == false)
             // The folder is still there and still watched, so only the resume makes the server look again.
-            removal.underWay = false
+            setup.rig.app.persistence.resumeWrites()
             setup.server.resume()
             #expect(try await waiting.value.status == .done)
         }
 
         @Test func `a yes given after the removal began changes nothing`() async throws {
-            let (setup, _, removal) = try await setUpInContainer()
+            let (setup, _) = try await setUpInContainer()
             defer { tearDown(setup) }
             setup.server.start()
             #expect(try await killSwitch(setup, true) == .done)
             setup.server.confirm = { _, _ in
-                removal.underWay = true
+                await setup.rig.app.persistence.suspendWrites()
                 return .approved
             }
             #expect(try await killSwitch(setup, false) == .failed)

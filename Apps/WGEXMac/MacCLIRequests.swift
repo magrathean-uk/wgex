@@ -56,7 +56,9 @@
         internal var windowWait: Duration = .seconds(5)
         /// False from the moment an uninstall removes the app's data until WGEX is set up again. The folder lies in that data, and
         /// looking for requests creates it when it is absent, so nothing is watched or served then.
-        internal var allowed: @MainActor () -> Bool = { true }
+        private var allowed: Bool {
+            !model.persistence.writesSuspended
+        }
 
         internal init(model: MacAppModel, spool: CLIAppSpool = .standard) {
             self.model = model; self.spool = spool
@@ -65,7 +67,7 @@
         /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one; the
         /// app calls this again each time it becomes active, so a repaired folder is picked up then.
         internal func start() {
-            guard allowed(), source == nil, (try? spool.prepareDirectory()) != nil else { return }
+            guard allowed, source == nil, (try? spool.prepareDirectory()) != nil else { return }
             let descriptor = open(spool.directory.path, O_EVTONLY | O_CLOEXEC)
             guard descriptor >= 0 else { return }
             let watcher = DispatchSource.makeFileSystemObjectSource(
@@ -94,7 +96,7 @@
         }
 
         internal func wake() {
-            guard allowed() else { return }
+            guard allowed else { return }
             if promptShowing { answerWhilePrompting(); return }
             if draining { again = true; return }
             Task { await drain() }
@@ -114,7 +116,7 @@
             defer { draining = false }
             repeat {
                 again = false
-                guard allowed(), let request = spool.pendingRequests(now: Date()).first, spool.claim(request) else { continue }
+                guard allowed, let request = spool.pendingRequests(now: Date()).first, spool.claim(request) else { continue }
                 let received = Date()
                 await spool.respond(CLIAppResponse(id: request.id, status: handle(request, received: received)))
                 again = true
@@ -293,7 +295,7 @@
             promptShowing = true
             let answer = await confirm(prompt, expiry)
             promptShowing = false
-            return answer == .approved && (Date() >= expiry || !allowed()) ? .expired : answer
+            return answer == .approved && (Date() >= expiry || !allowed) ? .expired : answer
         }
 
         /// A modal question with Cancel as the default button: a stray Return typed at the terminal must not approve it.
@@ -357,8 +359,6 @@
         func startCLIRequests() {
             guard daemon != nil else { return }
             let server = MacCLIRequestServer.running ?? MacCLIRequestServer(model: self)
-            let persistence = persistence
-            server.allowed = { !persistence.writesSuspended }
             MacCLIRequestServer.running = server
             server.start()
         }
