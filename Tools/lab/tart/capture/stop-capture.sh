@@ -36,7 +36,7 @@ for record in "$state/"*.pid; do
   elif [[ "${record##*/}" != utun* ]]; then
     ended+=("$(basename "$record" .pid)")
   fi
-  rm -f "$record"
+  rm -f "$record" "${record%.pid}.boot"
 done
 pcaps="/Users/$user/lab/pcap"
 # Only completed capture files become readable to key-only scp.
