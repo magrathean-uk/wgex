@@ -58,7 +58,10 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    `run`), waits for the agent and the lab marker, and judges the daemon again.
    The floor file is removed only with `--reset-floor` as well (`--reset-floor
    --reboot`); `--reboot` alone for a floor refusal stops and names
-   `--reset-floor`. Any other cause points at the daemon log and the approval path
+   `--reset-floor`. After the restart the floor is read again: only a floor that
+   is above the bundle at that moment is named as the cause. A refusal that is
+   only in the log is reported as an earlier one, beside the daemon's latest
+   failure. Any other cause points at the daemon log and the approval path
    in "First registration and approval" (Login Items approval is the app's, not
    the script's).
 6. `just lab clean import VARIANT FILE|-` pipes a profile from a host file (or

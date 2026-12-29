@@ -235,24 +235,20 @@ case "$action" in
     # The plain route: load, judge, restart a stale daemon, judge again.
     if bootstrap_plain "$label"; then exit; fi
     # A reused guest keeps the highest build the daemon ever admitted: say that, never a generic "not loaded".
-    floor=0
-    if cause="$(guest_script floor.sh cause </dev/null)"; then
-      floor=1
-      printf '%s\n' "$cause" >&2
-    fi
-    if [[ "$floor" == 1 ]]; then
+    if guest_script floor.sh cause </dev/null >&2; then
       [[ "$reset" == 1 ]] || lab_die 'the new build cannot start: the daemon refused this older bundle (build floor). Rerun bootstrap with --reset-floor (lab guests only), or install a newer Lab build'
       # floor.sh reset boots the daemon out and in again; a background-item daemon cannot be bootstrapped again that way.
       if guest_script floor.sh reset </dev/null && bootstrap_plain "$label"; then exit; fi
       [[ "$reboot" == 1 ]] || lab_die 'the floor was reset but the installed daemon is not running: launchctl cannot load a booted-out background-item daemon again (error 5). Rerun bootstrap with --reset-floor --reboot'
       guest_script floor.sh clear </dev/null
     else
-      [[ "$reboot" == 1 ]] || lab_die "the installed build is not the running daemon and the build floor is not the cause; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), approve it in the app (Login Items) as in README 'First registration and approval', or rerun bootstrap with --reboot"
+      [[ "$reboot" == 1 ]] || lab_die "the installed build is not the running daemon and the build floor was not found above it; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"'), approve it in the app (Login Items) as in README 'First registration and approval', or rerun bootstrap with --reboot"
     fi
     exec_reboot
     if bootstrap_plain "$label"; then exit; fi
-    if [[ "$floor" == 1 ]] || guest_script floor.sh cause </dev/null >/dev/null 2>&1; then lab_die 'the installed daemon is still not running after the restart; the build floor is still above the bundle (run bootstrap --reset-floor --reboot again)'; fi
-    lab_die 'the installed daemon is not running after the restart; see the daemon log in the guest'
+    # Judge again: what stopped the daemon before the restart (a floor that is cleared by now) is no evidence about this start.
+    if guest_script floor.sh cause </dev/null >&2; then lab_die 'the installed daemon is not running after the restart; the build floor is above the bundle. Rerun bootstrap with --reset-floor --reboot'; fi
+    lab_die "the installed daemon is not running after the restart and the build floor was not found above the bundle; see the daemon log in the guest (/usr/bin/log show --last 5m --predicate 'process == \"WGEXDaemon\"')"
     ;;
   admin-grant)
     # Lab-only stand-in for the administrator dialog: creates (or with --restore removes) the root-owned fixture that a Lab
