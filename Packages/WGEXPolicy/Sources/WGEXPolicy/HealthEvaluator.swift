@@ -82,9 +82,6 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         case let .txWithoutRx(peer, since):
             if let peer {
                 answering.removeValue(forKey: peer)
-                for (other, answeredAt) in answering where now - answeredAt > thresholds.handshakeLifetime {
-                    answering.removeValue(forKey: other); expired.insert(other)
-                }
             } else {
                 answering = [:]
             }
@@ -123,12 +120,28 @@ public struct HealthEvaluator<Time: HealthClock>: Sendable {
         return evaluate()
     }
 
-    /// Called on events or by the networking owner's bookkeeping tick, never UI sampling.
+    /// Called on events, by an owner that executes the requests it returns.
     public mutating func evaluate() -> HealthEvaluation {
+        judge(asking: true)
+    }
+
+    /// The same judgement for the networking owner's bookkeeping tick, never UI sampling. It asks nobody and returns no
+    /// requests: one that is due stays for the next event.
+    public mutating func evaluateOnTick() -> HealthEvaluation {
+        judge(asking: false)
+    }
+
+    private mutating func judge(asking: Bool) -> HealthEvaluation {
         let now = clock.now
         guard path == .satisfied else { return result(.offline) }
         guard carrier == .connected else { return result(.degraded(reason: "carrierUnavailable")) }
-        let requests = probe(at: now)
+        // Only beside a silent peer: an idle tunnel without failures needs no fresh answer.
+        if failures.keys.contains(where: { $0 != nil }) {
+            for (peer, answeredAt) in answering where now - answeredAt > thresholds.handshakeLifetime {
+                answering.removeValue(forKey: peer); expired.insert(peer)
+            }
+        }
+        let requests = asking ? probe(at: now) : []
         // With another peer answering, one silent peer says nothing about the tunnel as a whole. Without one, the peer that
         // fell silent last decides, so it gets its own probe and grace first.
         if answering.isEmpty, let failure = failures.values.max(by: { $0.observed < $1.observed }) {

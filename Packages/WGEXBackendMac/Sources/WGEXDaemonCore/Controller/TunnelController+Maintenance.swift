@@ -223,7 +223,7 @@ extension TunnelController {
             publishIfChanged(from: before)
             return
         }
-        snapshot.health.level = healthLevel(health.evaluate())
+        snapshot.health.level = healthLevel(health.evaluateOnTick())
         try await checkPeerLost(epoch: epoch)
         publishIfChanged(from: before)
         // Excluded names resolve through the tunnel's DNS only once the tunnel is active, and again when due.
