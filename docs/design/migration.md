@@ -226,15 +226,16 @@ The existing trial confirms only on a human's word. Three checks are new and bel
 |---|---|---|
 | Handshake | `TunnelHealth.lastHandshake` is newer than the start of the trial | existing health in `TunnelStatus` |
 | DNS through the tunnel | one UDP query, socket bound to the tunnel interface as the daemon's other resolver sockets are (`IP_BOUND_IF`, ADR-011), to the first of the profile's DNS servers that lies inside the routes the tunnel installed, for an `A` record of `captive.apple.com`, gets any well-formed answer, even one without an address. Without such a server the step does not run (see the outcomes below) | new probe |
-| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Where the HEAD does not run, the fallback gives the evidence (see the outcomes below) | new probe |
+| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Where the HEAD does not run, the fallback gives the evidence, unless the step fails instead (see the outcomes below) | new probe |
 
-**What the daemon reports.** Once the handshake has passed, the case decides which steps run. A step that does not run is `notApplicable` with its reason, not failed, with the one exception in the table. While the DNS query has not passed, the two steps after it are `notAttempted` (`SelfTestRunner`, `SelfTestRunnerTests`, `SelfTestFullTunnelTests`):
+**What the daemon reports.** Once the handshake has passed, the case decides which steps run. A step that does not run is `notApplicable` with its reason, not failed, except where the table says that it fails. While the DNS query has not passed, the two steps after it are `notAttempted` (`SelfTestRunner`, `SelfTestRunnerTests`, `SelfTestFullTunnelTests`):
 
 | Case | `dns` | `traffic` (the HEAD) | `fallback` |
 |---|---|---|---|
 | A resolved address is inside the installed routes | runs | runs | `notNeeded` |
 | Split tunnel: the resolved addresses are all outside the installed routes, even where `AllowedIPs` would cover them | runs | `splitTunnel` | runs: a TCP connect to the DNS server's port 53 (a reset counts as an answer), then growth of the received bytes |
-| The DNS answer holds no address the HEAD can use | runs | `noUsableAddress` | runs, as for a split tunnel |
+| The DNS answer holds no address the HEAD can use (none, or only a sinkhole's), and the peers do not route all IPv4 or the DNS is split | runs | `noUsableAddress` | runs, as for a split tunnel |
+| The same, but the peers route all IPv4 and the DNS is not split | runs and stays passed; the name is looked up again on each retry | fails with `noTraffic` while no answer holds a usable address, although no HEAD was sent | `notAttempted` |
 | No usable DNS server, and the peers do not route all IPv4 | `noDNS` | `noDNS` | runs: one datagram into the tunnel, then growth of the received bytes (weak evidence) |
 | No usable DNS server, and the peers route all IPv4 | `noDNS` | runs, with an address from the daemon's own resolver; only that lookup leaves the tunnel | `notNeeded` |
 | The same, but that lookup gives no usable address | `noDNS` | fails with `noTraffic` or `timedOut`, although no HEAD was sent | `notAttempted` |

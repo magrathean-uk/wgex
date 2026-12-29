@@ -352,6 +352,21 @@ private extension SelfTestControllerTests {
     }
 
     @Test
+    func `a DNS answer without an address fails a full tunnel unless its DNS serves some domains only`() async throws {
+        for (policy, traffic) in [
+            (DNSPolicy.tunnelAll, SelfTestStepOutcome.failed(.noTraffic)),
+            (.split(["office.example.test"]), .notApplicable(.noUsableAddress)),
+        ] {
+            let probes = FakeSelfTestProbes()
+            probes.onResolve = { _ in .addresses([]) }
+            let rig = try await trial(handshake: true, probes: probes) { $0.protection.dnsPolicy = policy }
+            let result = try await test(rig)
+            #expect(result.dns == .passed && result.traffic == traffic)
+            #expect(probes.calls.heads.isEmpty)
+        }
+    }
+
+    @Test
     func `a user exclusion carves its range out of the routes, so a HEAD to it is not attempted`() async throws {
         let probes = FakeSelfTestProbes()
         probes.onResolve = { _ in .addresses(["17.253.144.10"]) }
