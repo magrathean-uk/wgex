@@ -158,8 +158,9 @@
 
         private var listContent: some View {
             let ticked = selection.ticked(in: reviews)
-            let plan = ImportBatchPlan(reviews, existing: reviews.first?.existingProfiles ?? []) { selection.isTicked($0) }
-            let addTitle = selection.buttonTitle(in: reviews)
+            let tickedIDs = Set(ticked.map(\.id))
+            let plan = ImportBatchPlan(reviews, existing: reviews.first?.existingProfiles ?? []) { tickedIDs.contains($0.id) }
+            let addTitle = MacImportSelection.buttonTitle(ticked: ticked.count, in: reviews)
             let blocked = reviews.count { !$0.canImport && $0.saveState != .saving }
             return VStack(alignment: .leading, spacing: 14) {
                 Text(MacStrings.reviewTunnelsTitle).font(MacDesign.heading).lineLimit(1)
@@ -167,11 +168,11 @@
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         LazyVStack(spacing: 0) {
-                            ForEach(reviews) { review in
-                                if review !== reviews.first {
+                            ForEach(Array(reviews.enumerated()), id: \.element.id) { index, review in
+                                if index > 0 {
                                     Divider().padding(.leading, 12)
                                 }
-                                listRow(review, index: reviews.firstIndex { $0 === review } ?? 0, item: plan[review])
+                                listRow(review, index: index, item: plan[review])
                             }
                         }.macCard(padding: 0)
                         skippedList
