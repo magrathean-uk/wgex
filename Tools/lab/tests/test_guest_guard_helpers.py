@@ -122,6 +122,34 @@ class GuardHelpers(Harness):
         result = self.call("guest_tunnel_field wgex-lab-default id")
         self.assertEqual((result.returncode, result.stdout), (2, ""))
 
+    def test_a_tunnel_in_row_65_is_found(self):
+        others = [tunnel(f"wgex-lab-other-{index}") for index in range(64)]
+        self.set_wgex(LIST % ",".join([*others, tunnel("wgex-lab-default", False)]))
+        result = self.call("guest_tunnel_field wgex-lab-default killSwitch")
+        self.assertEqual((result.returncode, result.stdout), (0, "false\n"), result.stderr)
+
+    def test_one_name_in_rows_64_and_65_is_refused(self):
+        others = [tunnel(f"wgex-lab-other-{index}") for index in range(63)]
+        self.set_wgex(LIST % ",".join([*others, tunnel("wgex-lab-default"), tunnel("wgex-lab-default")]))
+        result = self.call("guest_tunnel_field wgex-lab-default id")
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
+    def test_no_name_counts_while_a_saved_tunnel_cannot_be_read(self):
+        complete = LIST % tunnel("wgex-lab-default")
+        for name, text in (("one unreadable", complete.replace('"unreadable":0', '"unreadable":1')),
+                           ("no count", complete.replace('"unreadable":0,', "")),
+                           ("cut short", complete[:-1])):
+            with self.subTest(name):
+                self.assertNotEqual(text, complete)
+                self.set_wgex(text)
+                result = self.call("guest_tunnel_field wgex-lab-default id")
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+
+    def test_a_field_the_tunnel_does_not_have_is_no_value(self):
+        self.set_wgex(LIST % tunnel("wgex-lab-default"))
+        result = self.call("guest_tunnel_field wgex-lab-default nope")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
     def test_an_unreadable_list_is_not_an_empty_one(self):
         self.set_wgex("")
         self.fake_wgex.write_text("#!/bin/bash\nexit 16\n")

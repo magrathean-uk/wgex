@@ -195,18 +195,32 @@ guest_daemon_facts() {
   guest_daemon_answer
 }
 # The saved tunnel with this exact name, read through the product's own `wgex list --json` (a name is what the app and the CLI
-# resolve; two tunnels with one name are refused as the CLI refuses them). $1 is the name, $2 the field: id, killSwitch or state.
-# Prints the value; fails when the list is unreadable, no tunnel has the name or two do.
+# resolve). As in the CLI, a name counts only in a complete list: with an unreadable saved tunnel, that one could share it.
+# $1 is the name, $2 the field: id, killSwitch or state. Prints the value; otherwise prints nothing and returns 2 when two
+# tunnels have the name, 1 when the list or the field cannot be read, the list is not complete or no tunnel has the name.
 guest_tunnel_field() {
-  local json i name found=
+  local json
   json="$(perl -e 'alarm shift; exec @ARGV or die' 20 /Applications/WGEX.app/Contents/Helpers/wgex list --json 2>/dev/null)" || return 1
-  for ((i = 0; i < 64; i++)); do
-    name="$(plutil -extract "tunnels.$i.name" raw -o - - <<<"$json" 2>/dev/null)" || break
-    if [[ "$name" == "$1" ]]; then
-      [[ -z "$found" ]] || return 2
-      found="$i"
-    fi
-  done
-  [[ -n "$found" ]] || return 1
-  plutil -extract "tunnels.$found.$2" raw -o - - <<<"$json"
+  perl -MJSON::PP -e '
+    my ($name, $field) = @ARGV;
+    local $/;
+    my $list = eval { decode_json(<STDIN>) };
+    exit 1 unless ref $list eq "HASH" && ref $list->{tunnels} eq "ARRAY";
+    my $unreadable = $list->{unreadable};
+    exit 1 unless defined $unreadable && !ref $unreadable && $unreadable eq "0";
+    my @found;
+    for my $tunnel (@{$list->{tunnels}}) {
+      exit 1 unless ref $tunnel eq "HASH" && defined $tunnel->{name} && !ref $tunnel->{name};
+      my $bytes = $tunnel->{name};
+      utf8::encode($bytes);
+      push @found, $tunnel if $bytes eq $name;
+    }
+    exit 2 if @found > 1;
+    exit 1 unless @found;
+    my $value = $found[0]{$field};
+    $value = $value ? "true" : "false" if JSON::PP::is_bool($value);
+    exit 1 if !defined $value || ref $value;
+    utf8::encode($value);
+    print "$value\n";
+  ' "$1" "$2" <<<"$json"
 }
