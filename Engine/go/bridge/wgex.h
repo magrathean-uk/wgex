@@ -79,7 +79,7 @@ typedef struct {
 } wgex_create_params;
 
 /* Process-wide settings. memory_limit_bytes 0 = runtime default; gc_percent 0 = default,
-   -1 = GC off; queue_profile 0 = default, 1 = constrained (256-deep queues and pools; applies
+   -1 = GC off; queue_profile 0 = default, 1 = constrained (the sizes in engine/memgov.go; applies
    under GOOS=ios only, wireguard-go queue sizes are constants on macOS). Applied immediately
    and only before the first wgex_create. A repeat with the accepted values returns WGEX_OK,
    also after a create, and applies nothing. Different values, or a first call after a
