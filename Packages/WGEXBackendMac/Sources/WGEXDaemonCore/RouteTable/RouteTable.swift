@@ -460,7 +460,7 @@ private extension RouteTable {
         #if WGEX_LAB_BUILD
             if let code = (error as? DaemonFailure)?.systemStatus {
                 let kind: DaemonDiagnostics.RouteKind = if canary?.routes.contains(route) == true {
-                    route == canary?.route ? .canary : .underlayIPv4
+                    route == canary?.route ? .canary : route.destination.contains(":") ? .underlayIPv6 : .underlayIPv4
                 } else {
                     route.destination.contains(":") ? .tunnelIPv6 : .tunnelIPv4
                 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
@@ -287,6 +288,31 @@ private extension PortExclusionRouteTests {
         #expect(stack.model.owned.isEmpty)
         await stack.controller.cancelBackgroundWork()
     }
+
+    #if WGEX_LAB_BUILD
+        @Test(arguments: ["::", "8000::"])
+        func `a refused scoped IPv6 half is named as IPv6`(_ half: String) async throws {
+            let stack = try await ModelStack()
+            try stack.model.assign([IPAddressRange("2001:db8:2::10/64")], to: "en0")
+            try stack.model.failAdds(of: half, error: ENETUNREACH, scoped: true)
+            try await Self.moved(stack, ipv6Router: "fe80::1")
+            await stack.host.ports.setAnswers(["2001:db8:1::7"])
+            var profile = stack.host.profile
+            profile.interface.addresses = try ["10.77.0.2/24", "fd77::2/64"].map(IPAddressRange.init)
+            profile.peers[0].allowedIPs = try ["0.0.0.0/0", "::/0"].map(IPAddressRange.init)
+            profile.protection.ipv6Policy = .tunnel
+            _ = try await stack.host.registry.installProfile(profile, expectedRevision: 1, connectionUID: ControllerHarness.uid)
+            let lines = Mutex<[String]>([])
+            try await DaemonDiagnostics.$publicLineObserver.withValue({ line in lines.withLock { $0.append(line) } }) {
+                _ = try await stack.start()
+            }
+            let refusals = lines.withLock { $0.filter { $0.hasPrefix("route install failed") } }
+            #expect(refusals.contains("route install failed, route: underlay ipv6 code: 51"))
+            #expect(!refusals.contains { $0.contains("underlay ipv4") })
+            try await stack.controller.stop(profileID: stack.host.profile.id, connectionUID: ControllerHarness.uid)
+            await stack.controller.cancelBackgroundWork()
+        }
+    #endif
 
     /// The Mac's own on-link route for a local network with one of the tunnel's ranges is no other VPN: the tunnel comes up
     /// without that route, says so, and takes the route back on the next network.
