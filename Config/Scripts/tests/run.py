@@ -8882,6 +8882,91 @@ if args[0] == "archive":
         self.assertEqual(unknown.returncode, 2)
         self.assertIn("expected mac, ios, ios-device, ios-store, tv or all", unknown.stderr)
 
+    # --- just build all -------------------------------------------------------------------------------------------------
+
+    def prepare_all_builds(self):
+        """Records each engine check beside the generator calls and stages products for the three platforms. xcodebuild exits
+        with the `ios_status` of control.json for the iOS build, the engine check with its `engine_status`."""
+        (self.tree / "Config/Scripts/build.sh").chmod(0o755)  # `all` runs the script itself, as in a checkout
+        self.put("Engine/scripts/source-digest.py", '''import json, os, pathlib, sys
+work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
+with (work / "steps").open("a") as steps:
+    steps.write("source-digest.py\\n")
+sys.exit(json.loads((work / "control.json").read_text()).get("engine_status", 0))
+''')
+        self.stub("xcodebuild", '''#!/usr/bin/env python3
+import json, os, pathlib, plistlib, sys
+work = pathlib.Path(os.environ["WGEX_TEST_WORK"])
+args = sys.argv[1:]
+with (work / "xcodebuild-calls").open("a") as calls:
+    calls.write(json.dumps(args) + "\\n")
+option = lambda name: args[args.index(name) + 1]
+if option("-scheme") == "WGEX-iOS":
+    status = json.loads((work / "control.json").read_text()).get("ios_status", 0)
+    if status:
+        print("** BUILD FAILED **")
+        sys.exit(status)
+products = pathlib.Path(option("-derivedDataPath")) / "Build/Products"
+info = products / {"WGEX-Mac": "Debug/WGEX.app/Contents/Info.plist",
+                   "WGEX-iOS": "Debug-iphonesimulator/WGEX.app/Info.plist",
+                   "WGEX-TV": "Debug-appletvsimulator/WGEX.app/Info.plist"}[option("-scheme")]
+info.parent.mkdir(parents=True, exist_ok=True)
+info.write_bytes(plistlib.dumps({"WGEXEngineRevision": "0123456789ab"}))
+print("** BUILD SUCCEEDED **")
+''')
+        self.stub("plutil", '''#!/usr/bin/env python3
+import plistlib, sys
+assert sys.argv[1] == "-extract" and sys.argv[3:6] == ["raw", "-o", "-"], sys.argv
+print(plistlib.load(open(sys.argv[6], "rb"))[sys.argv[2]])
+''')
+
+    def preparation_steps(self):
+        steps = (self.work / "steps").read_text().splitlines()
+        return [Path(line.split()[0]).name for line in steps]
+
+    def built_schemes(self):
+        return [call[call.index("-scheme") + 1] for call in self.calls("xcodebuild-calls")]
+
+    PREPARATION = ["source-digest.py", "gen.sh", "generate-build-identifiers.sh"]
+
+    def test_all_prepares_once_for_each_platform_in_order(self):
+        self.prepare_all_builds()
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.built_schemes(), ["WGEX-Mac", "WGEX-iOS", "WGEX-TV"])
+        self.assertEqual(self.preparation_steps(), self.PREPARATION * 3)
+
+    def test_one_platform_prepares_once(self):
+        self.prepare_all_builds()
+        for platform, scheme in (("mac", "WGEX-Mac"), ("ios", "WGEX-iOS"), ("tv", "WGEX-TV")):
+            with self.subTest(platform=platform):
+                for name in ("steps", "xcodebuild-calls"):
+                    (self.work / name).unlink(missing_ok=True)
+                result = self.run_script("Config/Scripts/build.sh", platform, "debug")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.built_schemes(), [scheme])
+                self.assertEqual(self.preparation_steps(), self.PREPARATION)
+
+    def test_all_stops_at_a_failing_ios_build_with_its_status(self):
+        self.prepare_all_builds()
+        self.control({"ios_status": 37})
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 37, result.stdout + result.stderr)
+        self.assertEqual(self.built_schemes(), ["WGEX-Mac", "WGEX-iOS"])
+
+    def test_all_builds_nothing_with_a_stale_engine_or_an_unknown_configuration(self):
+        self.prepare_all_builds()
+        self.control({"engine_status": 3})
+        result = self.run_script("Config/Scripts/build.sh", "all", "debug")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(self.preparation_steps(), ["source-digest.py"])
+        (self.work / "steps").unlink()
+        result = self.run_script("Config/Scripts/build.sh", "all", "fast")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("unknown configuration: fast", result.stderr)
+        self.assertFalse((self.work / "steps").exists())
+        self.assertEqual(self.calls("xcodebuild-calls"), [])
+
     # --- just build ios-store -------------------------------------------------------------------------------------------
 
     def test_store_archive_is_signed_for_the_owners_team_and_never_exports_or_uploads(self):
