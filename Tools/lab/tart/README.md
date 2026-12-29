@@ -260,7 +260,9 @@ guard and say why in the refusal.
   (more than 4096 daemon status lines, counted from the Lab daemon's own log
   lines), `section-oversize` (a pf section over 1 MiB), `low-space` (a 4 MiB disk
   image filled to the last block), `readonly` (a read-only image), `denied` (a
-  folder that refuses writes), `cancelled`, `save-log`. The guest unpacks the
+  folder that refuses writes), `cancelled`, `save-log`. A case that needs a
+  failed connection stops before its next step unless the guest saw the
+  connection fail and the tunnel return to idle. The guest unpacks the
   archive and compares it with the keys of the imported lab profiles without
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
