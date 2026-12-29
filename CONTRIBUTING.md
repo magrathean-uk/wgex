@@ -120,8 +120,15 @@ root per guest and per class, never the daily Mac's own build, and no hosted job
 **signed test** and **Release** (which must carry no Lab code: `just check-release-link`). `Tools/lab/gate-ledger.py` records, for one class
 and guest OS, the candidate, OS and Xcode/Swift versions, every step's exit (kept when non-zero), omissions with reasons, digests of the
 installed app, helper and CLI before and after, and the hosted tests actually executed (names and counts; a build-for-testing log executed
-none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and run
-`gate-ledger.py verify --qualification --initial FIRST --require-tests NAME`; changed binaries, stale logs, omissions and a missing step fail.
+none). Capture an initial ledger, then repeat the whole gate on the fixed candidate in a second ledger and verify that second ledger
+against the first:
+
+```sh
+python3 -I -B Tools/lab/gate-ledger.py verify --ledger SECOND --qualification --initial FIRST --require-tests NAME
+```
+
+Changed binaries, stale logs, omissions and a missing step fail.
+
 Before any matrix row is credited, `python3 -I Tools/lab/sitting/checks.py protocol --worktree PATH` must show the same client protocol in `Envelope.swift`,
 `Tools/lab/corpus/corpus.py` and the corpus client.
 
