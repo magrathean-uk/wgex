@@ -318,8 +318,9 @@ public nonisolated struct IOSSelfTestRunner: Sendable {
     private func growthStep(_ state: inout State, _ sample: IOSSelfTestSample, deadline _: Duration) async {
         guard state.progress.fallback != .passed else { return }
         var latest = sample
-        if state.progress.dns != .passed, state.baselineRx.map({ sample.rxBytes > $0 }) != true, let target = plan.nudgeTarget {
-            await probes.nudge(address: target)
+        // This sample may be the baseline itself, read before the DNS reply arrived: look again before judging.
+        if state.baselineRx.map({ sample.rxBytes > $0 }) != true {
+            if state.progress.dns != .passed, let target = plan.nudgeTarget { await probes.nudge(address: target) }
             if case let .reading(after) = await tunnel.sample() { latest = after }
         }
         let grew = state.baselineRx.map { latest.rxBytes > $0 } ?? false
