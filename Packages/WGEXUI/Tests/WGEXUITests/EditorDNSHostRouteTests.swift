@@ -110,6 +110,34 @@ private struct EditorDNSHostRouteTests {
         #expect(hostRoutes(model) == (excluded ? ["10.77.0.5/32", "10.77.0.53/32"] : ["10.77.0.5/32"]))
     }
 
+    @Test(arguments: [
+        ("192.0.2.1", "192.0.2.5/32", "192.0.2.5", "192.0.2.53", "192.0.2.53/32"),
+        ("2001:db8::1", "2001:db8::5/128", "2001:db8::5", "2001:db8::53", "2001:db8::53/128"),
+    ])
+    func `a helper route changed by hand is kept when a later DNS edit passes through it`(
+        first: String, own: String, passing: String, last: String, added: String,
+    ) throws {
+        let model = try editor(dns: "")
+        let id = try #require(model.draft.peers.first?.id)
+        model.excludePrivateNetworks(peerID: id)
+        model.draft.dns = first
+        let row = model.draft.peers[0].allowedIPs.entries.count - 1
+        model.draft.peers[0].allowedIPs.entries[row].text = own
+        model.draft.dns = passing
+        model.draft.dns = last
+        #expect(hostRoutes(model) == [own, added])
+    }
+
+    @Test
+    func `a helper route changed in the whole list is the person's own too`() {
+        var list = AllowedIPsModel(publicSet)
+        list.reconcileDNSHostRoutes(from: [], to: ["192.0.2.1"], settled: [])
+        list = list.edited(as: list.text.replacingOccurrences(of: "192.0.2.1/32", with: "192.0.2.5/32"))
+        list.reconcileDNSHostRoutes(from: ["192.0.2.1"], to: ["192.0.2.5"], settled: [])
+        list.reconcileDNSHostRoutes(from: ["192.0.2.5"], to: ["192.0.2.53"], settled: [])
+        #expect(list.texts == publicSet + ["192.0.2.5/32", "192.0.2.53/32"])
+    }
+
     @Test
     func `split halves exclude and follow DNS writes exactly like 0_0_0_0 slash 0`() throws {
         let whole = try editor()
