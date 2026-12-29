@@ -158,12 +158,21 @@ private struct PacketFilterEnforcerTests {
     }
 
     @Test
-    func `token is durable before first load and released after the verified empty load`() async throws {
+    func `a blocking load precedes enable, the saved token the first connecting load, and release the empty one`() async throws {
         let journal = PFMemoryJournal()
         let recording = PFScriptedSystem(journal: journal)
         let enforcer = try make(journal: journal, system: recording)
         try await enforcer.apply(.connecting(resolvers: ["192.0.2.53"], endpoints: ["198.51.100.1:51820"]))
-        #expect(await recording.journalWasWrittenBeforeLoad)
+        let commits = await recording.commits, applied = await recording.calls
+        #expect(commits.count == 2)
+        // The fail-safe text goes in before there is a reference; only the requested text passes the server's port.
+        let replacement = try #require(commits.first)
+        #expect(replacement.text.hasSuffix("block drop quick all\n") && !replacement.text.contains("port 51820"))
+        #expect(replacement.token == nil)
+        let connecting = try #require(commits.first { $0.text.contains("port 51820") })
+        #expect(connecting.token == "99", "the token was not saved before the first connecting load")
+        let load = try #require(applied.firstIndex(of: ["-o", "none", "-a", "com.apple/wgex", "-f", "-"]))
+        #expect(try load < #require(applied.firstIndex(of: ["-E"])))
         #expect(await enforcer.verificationStatus == .rulesVerified)
         try await enforcer.apply(.lockdown)
         let calls = await recording.calls
@@ -219,13 +228,16 @@ private struct PacketFilterEnforcerTests {
 
     @Test
     func `journal failure prevents enable and leaves the blocking replacement loaded`() async throws {
-        let journal = PFMemoryJournal(failWrite: true), recording = PFScriptedSystem(journal: PFMemoryJournal())
+        let journal = PFMemoryJournal(failWrite: true), recording = PFScriptedSystem(journal: journal)
         let enforcer = try make(journal: journal, system: recording)
         await #expect(throws: (any Error).self) { try await enforcer.apply(.lockdown) }
         let calls = await recording.calls
         #expect(!calls.contains(["-E"]))
         #expect(!calls.contains(["-X", "99"]))
-        #expect(calls.contains { $0.contains("-f") })
+        // A syntax check is no load: the blocking text has to be committed.
+        let commits = await recording.commits
+        #expect(!commits.isEmpty)
+        #expect(commits.allSatisfy { $0.text.hasSuffix("block drop quick all\n") && $0.token == nil })
         #expect(await enforcer.verificationStatus == .unknown)
     }
 

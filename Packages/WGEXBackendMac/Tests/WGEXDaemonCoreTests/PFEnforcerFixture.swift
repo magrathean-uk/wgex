@@ -98,7 +98,14 @@ package actor PFScriptedSystem: PacketFilterSystem {
     }
 
     private let journal: PFMemoryJournal
-    package private(set) var journalWasWrittenBeforeLoad = false
+    /// Every load of the anchor, with the token `journal` held then: nil before the reference is saved, and always nil for a
+    /// journal the enforcer does not write.
+    package struct Commit: Sendable {
+        package let text: String
+        package let token: String?
+    }
+
+    package private(set) var commits: [Commit] = []
     package init(journal: PFMemoryJournal) {
         self.journal = journal
     }
@@ -198,8 +205,8 @@ package actor PFScriptedSystem: PacketFilterSystem {
             return try PFCommandResult(stdout: PFTranscripts.stdout("anchors"), stderr: PFTranscripts.preamble)
         }
         if arguments == ["-o", "none", "-a", "com.apple/wgex", "-f", "-"] {
-            journalWasWrittenBeforeLoad = journal.readToken() == "99"
             loaded = String(decoding: input, as: UTF8.self)
+            commits.append(.init(text: loaded, token: journal.readToken()))
         }
         return ruleResult(arguments)
     }
