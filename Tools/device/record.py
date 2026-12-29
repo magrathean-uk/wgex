@@ -11,6 +11,7 @@ Exit status: 0 complete, 3 saved but steps still open, 1 refused, 2 usage.
 """
 import argparse
 import datetime
+import ipaddress
 import json
 import os
 import re
@@ -66,8 +67,24 @@ def ask_field(name, prompt):
         print("  Not accepted: letters, digits, spaces and . , ( ) + / - only, one line.")
 
 
+def names_ipv6(note):
+    """Whether a word of the note is an IPv6 address, compressed or not; brackets, ports and zones are cut off."""
+    for word in re.split(r"[^0-9A-Za-z:.]+", note):
+        word = re.sub(r"^[A-Za-z]*[G-Zg-z][A-Za-z]*:", "", word.strip("."))  # a label such as "address:"
+        if word.endswith(":") and not word.endswith("::"):
+            word = word[:-1]
+        if ":" not in word or not any(c.isalnum() for c in word):
+            continue
+        try:
+            ipaddress.IPv6Address(word)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
 def private_note_problem(note):
-    if PRIVATE.search(note):
+    if PRIVATE.search(note) or names_ipv6(note):
         return "that looks like a key, an address or an endpoint; describe what you saw without it"
     if len(note) > 200:
         return "keep the note to one short line (200 characters)"

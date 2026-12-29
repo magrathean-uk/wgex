@@ -168,6 +168,7 @@ expect "a record without a build file or --sha is refused" 1 "state it with --sh
 grep -qF '(working tree not checked)' "$WORK/r1/record-iphone.md" || fail "a revision given by hand must read as not checked"
 echo "ok: a revision given by hand reads as not checked"
 
+v6=0
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"
 expect "private-looking notes are refused" 3 "looks like a key, an address or an endpoint" -- \
@@ -176,6 +177,15 @@ if grep -rqE "$key|192\.0\.2\.7|example\.net|Endpoint" "$WORK/r2"; then fail "pr
 echo "ok: nothing private was stored"
 expect "a model that is not plain text is refused" 1 "not acceptable" -- \
   "${RECORD[@]}" --device ipad --out "$WORK/r3" --sha 0123abcd --version 1 --build 1 --no-devicectl --model 'x;rm' --os 'iOS 27'
+
+# Compressed, bracketed and labelled IPv6 addresses are refused too; only the replacement note is kept. A time of day stays.
+for address in '2001:db8::1' '[2001:db8::1]:51820' 'peer:2001:db8::1.' 'fe80::1%en0'; do
+  out="$WORK/v6-$((++v6))"
+  expect "a note naming $address is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\nno reply from %s today\nfailed at 12:30\nq\n' "$address")"
+  grep -q '| FAIL | failed at 12:30 |' "$out/record-iphone.md" || fail "the replacement note is not in the record"
+  if grep -rqE 'db8|fe80' "$out"; then fail "an IPv6 address reached the record"; fi
+done
 
 # devicectl: only the marketing name and OS are used; the device name and UDID never reach the record.
 cat >"$WORK/devices.json" <<'JSON'
