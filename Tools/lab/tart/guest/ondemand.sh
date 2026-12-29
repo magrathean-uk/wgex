@@ -37,6 +37,9 @@ fi
 valid_label() { [[ "${1:-}" =~ ^[a-z0-9-]{1,32}$ ]]; }
 valid_name() { [[ "${1:-}" =~ ^wgex-lab-[a-z0-9-]+$ ]]; }
 valid_seconds() { [[ "${1:-}" =~ ^[1-9][0-9]{0,2}$ ]]; }
+# The sampler's lifetime is the sum of the scenario's durations and its slack, so it may be longer than one argument may be.
+# The longest is signin-run's: 999 s of loss, a window of 999 s and 400 s.
+valid_lifetime() { [[ "${1:-}" =~ ^[1-9][0-9]{0,3}$ ]] && (($1 <= 2398)); }
 fail() {
   printf 'FAIL %s\n' "$1"
   exit 1
@@ -104,7 +107,7 @@ SAMPLER
 }
 begin() { # begin LABEL SECONDS [PROFILE-ID]: a fresh record that names the run and the profile under test, and a detached sampler
   local rec
-  { valid_label "$1" && valid_seconds "$2"; } || fail 'bad label or seconds'
+  { valid_label "$1" && valid_lifetime "$2"; } || fail 'bad label or seconds'
   rec="$(record "$1")"
   : >"$rec"
   meta "$1" run-id "$run_id"

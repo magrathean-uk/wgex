@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 GUEST = Path(__file__).resolve().parents[1] / "tart/guest"
@@ -188,6 +189,76 @@ class PeerlossGuestTests(GuestHarness):
                 subprocess.run(["bash", "-c", timer, "_", "1", "com.apple/000.wgex-lab", str(token)], check=False, timeout=60,
                                env={"PATH": f"{self.bin}:/usr/bin:/bin", "LOG": str(self.log), "STATE": str(self.state)})
                 self.assertEqual(token.exists(), left)
+
+
+class SignInSamplerGuestTests(GuestHarness):
+    """The sampler of the on-demand sign-in row lives as long as the window, the link loss and 400 s together. Each of the two
+    durations is an argument of at most 999 s; their sum may be longer."""
+    RUN = "0123456789abcdef"
+    LABEL = "od-signin-linkloss"
+    # The tunnel is blocked until the confirm press opens the window, and again after the End press.
+    ASU = r"""#!/bin/bash
+case "$*" in
+  *confirmCaptiveWindow*) echo captiveWindow >"$STATE/protection" ;;
+  *endCaptiveWindow*) echo blocked >"$STATE/protection" ;;
+esac
+"""
+
+    def signin(self, loss, window):
+        for path, text in ((self.home / "lab/gui/asu.sh", self.ASU), (self.app / "Contents/Helpers/wgex", "#!/bin/bash\n"),
+                           (self.bin / "plutil", '#!/bin/bash\ncat "$STATE/protection"\n')):
+            path.write_text(text)
+            path.chmod(0o755)
+        (self.state / "protection").write_text("blocked\n")
+        self.log.write_text("")
+        return self.run_script("ondemand.sh", self.RUN, "signin-run", "wgex-lab-default", loss, window, self.LABEL)
+
+    def sampler(self):
+        """The lifetime the sampler was started with. It starts in the background, so its line may come a moment later."""
+        for _ in range(100):
+            if found := re.findall(rf"^nohup bash \S+/sampler\.sh \S+/record-{self.LABEL} (\S+)$", self.log.read_text(), re.M):
+                return found
+            time.sleep(0.05)
+        return []
+
+    def test_every_window_the_app_offers_is_sampled_to_its_end_with_the_default_loss(self):
+        host = (GUEST.parent / "ondemand.sh").read_text()
+        loss = re.search(r"^profile=full loss=(\d+) ", host, re.M).group(1)
+        page = (GUEST.parents[3] / "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacProtectionPage.swift").read_text()
+        picker = page[page.index("captiveWindowSeconds"):page.index("MacStrings.signInWindow)")]
+        choices = re.findall(r"\.tag\((\d+)\)", picker)
+        self.assertEqual(choices, ["60", "120", "300", "600"])
+        for window in choices:
+            with self.subTest(window=window):
+                result = self.signin(loss, window)
+                self.assertEqual((result.returncode, result.stdout), (0, f"signin-run done {self.LABEL}\n"), result.stderr)
+                self.assertEqual(self.sampler(), [str(int(window) + int(loss) + 400)])
+
+    def test_a_lifetime_may_pass_three_digits_up_to_the_longest_valid_input(self):
+        for loss, window, lifetime in (("20", "578", "998"), ("20", "579", "999"), ("20", "580", "1000"), ("999", "999", "2398")):
+            with self.subTest(lifetime=lifetime):
+                result = self.signin(loss, window)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(self.sampler(), [lifetime])
+
+    def test_a_duration_that_is_no_number_of_one_to_three_digits_starts_nothing(self):
+        for bad in ("", "0", "060", "1000", "99999", "-5", "6e2", "600s", "SECONDS"):
+            for loss, window in ((bad, "600"), ("20", bad)):
+                with self.subTest(loss=loss, window=window):
+                    result = self.signin(loss, window)
+                    self.assertEqual((result.returncode, result.stdout), (1, "FAIL usage: signin-run NAME LOSS WINDOW LABEL\n"), result.stderr)
+                    self.assertEqual(self.calls(), [])
+                    self.assertFalse((self.home / f"lab/ondemand/record-{self.LABEL}").exists())
+
+    def test_the_lifetime_itself_is_bounded(self):
+        text = (GUEST / "ondemand.sh").read_text()
+        check = re.search(r"^valid_lifetime\(\) .*$", text, re.M).group(0)
+        for value, valid in (("1", True), ("999", True), ("1000", True), ("2398", True), ("2399", False), ("9999", False), ("10000", False),
+                             ("0", False), ("01020", False), ("-1", False), ("", False), ("SECONDS", False)):
+            with self.subTest(value=value):
+                result = subprocess.run(["bash", "-euc", check + '\nif valid_lifetime "$1"; then echo yes; else echo no; fi', "bash", value],
+                                        capture_output=True, text=True, timeout=10, check=False)
+                self.assertEqual(result.stdout, "yes\n" if valid else "no\n", result.stderr)
 
 
 class RestartUpGuestTests(GuestHarness):
