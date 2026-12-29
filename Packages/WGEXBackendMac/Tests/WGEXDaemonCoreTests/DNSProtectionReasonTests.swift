@@ -102,6 +102,21 @@ private struct DNSProtectionReasonTests {
         await harness.controller.cancelBackgroundWork()
     }
 
+    @Test(arguments: [false, true])
+    func `a supplemental resolver on another interface counts beside one through the tunnel`(supplemental: Bool) async throws {
+        let underlay = UnderlaySnapshot(
+            v4: 4, v6: 6, resolvers: ["192.0.2.53"], interfaceNames: ["underlay-test"],
+            supplementalResolvers: supplemental ? ["198.51.100.53%en9"] : [],
+        )
+        let harness = try ControllerHarness(underlay: underlay)
+        await harness.ports.setSelectedInterface("utun-test", for: "192.0.2.53")
+        var profile = harness.profile; profile.interface.dns = []
+        _ = try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: 501)
+        _ = try await harness.start()
+        #expect(await harness.controller.status.systemDNSRoute == (supplemental ? .outsideTunnel : .tunnel))
+        await harness.controller.cancelBackgroundWork()
+    }
+
     @Test
     func `planned full-tunnel routes alone make no claim`() async throws {
         let harness = try ControllerHarness()
