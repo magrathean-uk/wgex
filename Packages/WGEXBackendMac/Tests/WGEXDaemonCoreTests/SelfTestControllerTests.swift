@@ -102,7 +102,9 @@ private struct SelfTestControllerTests {
         let result = try await test(rig)
         #expect(!result.passed && result.handshake == .failed(.noHandshake) && result.disconnected)
         await assertRolledBack(rig.harness)
-        try await rig.harness.controller.stopCurrentIfNeeded(reason: .userRequested, uid: Self.uid) // Nothing left to do.
+        let started = try await rig.harness.start()
+        #expect(started > rig.generation)
+        #expect(await rig.harness.controller.status.phase == .active(started))
     }
 
     @Test
@@ -461,5 +463,10 @@ private extension SelfTestControllerTests {
         // The client retries exactly this reply (`DaemonError.busy`) while the trial is armed.
         #expect(await harness.controller.handle(.confirmCutover, context: context, secrets: nil) == .error(.busy))
         #expect(await harness.controller.cutoverIsArmed)
+        await harness.handshake(rig.generation)
+        #expect(await harness.controller.status.phase == .active(rig.generation))
+        #expect(await harness.controller.handle(.confirmCutover, context: context, secrets: nil) == .ok)
+        #expect(await harness.controller.status.cutover == .confirmed)
+        await assertStillUp(harness)
     }
 }
