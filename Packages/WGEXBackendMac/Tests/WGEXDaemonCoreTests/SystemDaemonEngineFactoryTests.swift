@@ -6,22 +6,21 @@ import WGEXDaemonProtocol
 import WGEXEngineInterface
 
 private struct SystemDaemonEngineFactoryTests {
-    #if WGEX_LAB_BUILD
-        @Test(arguments: [EngineConfiguration.LogLevel.info, .debug, .error, .off])
-        func `factory log clamp follows the compiled Lab flag`(level: EngineConfiguration.LogLevel) async {
-            #if WGEX_LAB_BUILD
-                let expected = level
-            #else
-                let expected = EngineConfiguration.LogLevel.info
-            #endif
-            let factory = SystemDaemonEngineFactory(logLevel: level, makeEngine: { configuration in
-                #expect(configuration.logLevel == expected)
-                throw HostTestError.injected
-            })
-            let configuration = EngineConfiguration(tun: .createUTun(mtu: 1280), bindInterfaceIndexV4: 1, bindInterfaceIndexV6: 1)
-            await #expect(throws: HostTestError.self) { try await factory.create(configuration: configuration, generation: .initial) }
-        }
-    #endif
+    @Test(arguments: [EngineConfiguration.LogLevel.info, .debug, .error, .off])
+    func `factory log clamp follows the compiled Lab flag`(level: EngineConfiguration.LogLevel) async {
+        #if WGEX_LAB_BUILD
+            let expected = level
+        #else
+            let expected = EngineConfiguration.LogLevel.info
+        #endif
+        let factory = SystemDaemonEngineFactory(logLevel: level, makeEngine: { configuration in
+            #expect(configuration.logLevel == expected)
+            throw HostTestError.injected
+        })
+        let configuration = EngineConfiguration(tun: .createUTun(mtu: 1280), bindInterfaceIndexV4: 1, bindInterfaceIndexV6: 1)
+        await #expect(throws: HostTestError.self) { try await factory.create(configuration: configuration, generation: .initial) }
+    }
+
     @Test(arguments: [UInt32?.none, 0, 1], [UInt32?.none, 0, 1])
     func `both socket families must be bound before engine construction`(v4: UInt32?, v6: UInt32?) async {
         let trace = HostTrace()
