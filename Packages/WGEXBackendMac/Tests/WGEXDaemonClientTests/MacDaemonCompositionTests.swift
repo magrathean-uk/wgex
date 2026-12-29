@@ -6,6 +6,37 @@ import WGEXDaemonClient
 import WGEXDaemonProtocol
 import WGEXProfileStore
 
+/// Runs `onLoad` while a key is being read, once it is set: the time between the status read and the request that carries the key.
+private actor InterruptingSecretStore: SecretStore {
+    private let inner = InMemorySecretStore()
+    private var onLoad: (@Sendable () async -> Void)?
+
+    func interrupt(with action: @escaping @Sendable () async -> Void) {
+        onLoad = action
+    }
+
+    func store(_ secret: consuming SecretBytes, for id: SecretID) async throws(SecretStoreError) {
+        try await inner.store(secret, for: id)
+    }
+
+    func load(_ id: SecretID) async throws(SecretStoreError) -> SecretBytes {
+        await onLoad?()
+        return try await inner.load(id)
+    }
+
+    func delete(_ id: SecretID) async throws(SecretStoreError) {
+        try await inner.delete(id)
+    }
+
+    func replace(_ id: SecretID, with secret: consuming SecretBytes) async throws(SecretStoreError) {
+        try await inner.replace(id, with: secret)
+    }
+
+    func exists(_ id: SecretID) async throws(SecretStoreError) -> Bool {
+        try await inner.exists(id)
+    }
+}
+
 @Suite(.timeLimit(.minutes(1)))
 private struct MacDaemonCompositionTests {
     private func composition(_ transport: any XPCTransport, permitted: Bool = true) -> MacDaemonComposition {
@@ -156,9 +187,10 @@ private struct MacDaemonCompositionTests {
     }
 
     /// A tunnel whose replaced registration was armed for on-demand: what a pass does after the install.
-    private func armedAfterInstall() async throws -> (RecordingClientTransport, MacDaemonComposition, TunnelProfile, Int) {
+    private func armedAfterInstall(
+        store: any SecretStore = InMemorySecretStore(),
+    ) async throws -> (RecordingClientTransport, MacDaemonComposition, TunnelProfile, Int) {
         let (service, _, transport, _) = clientFixture()
-        let store = InMemorySecretStore()
         let account = SecretID(profileID: service.id, kind: .privateKey)
         var fixture = Data(repeating: 0xA5, count: 32)
         try await store.store(SecretBytes(wiping: &fixture), for: account)
@@ -225,6 +257,24 @@ private struct MacDaemonCompositionTests {
             try await app.client.setStartBeforeLogin(profile.id, enabled: true, onConnection: connection)
         }
         #expect(await transport.requests.count == before)
+        await app.client.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func `a connection replaced while the key is read gets neither the arming nor the start-up choice`(armed: Bool) async throws {
+        let store = InterruptingSecretStore()
+        var (transport, app, profile, connection) = try await armedAfterInstall(store: store)
+        if !armed { await transport.queue([.status(.idle)], for: .status) }
+        profile.macOptions.startBeforeLogin = true
+        await store.interrupt { [transport, app] in
+            await transport.interrupt()
+            _ = try? await app.refreshDaemon()
+        }
+        await #expect(throws: DaemonError.disconnected) {
+            try await app.restoreAutomaticStart(profile, onConnection: connection)
+        }
+        #expect(await app.client.connected, "the replacement connection is up")
+        #expect(await !transport.requests.contains(where: isAutomaticStart))
         await app.client.disconnect()
     }
 }
