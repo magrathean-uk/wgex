@@ -71,6 +71,8 @@ EXPORT_COMMAND = "wgex.main.exportAllCommand"
 EXPORT_CONFIRM = "wgex.export.confirmAll"
 EXPORT_TITLE = "Export All Tunnels\u2026"
 HANDSHAKE_LIMIT = 120
+# The clock comes last and only after a successful wg, so its line also proves that the list is complete.
+HANDSHAKE_READ = "sudo -n wg show wg0 latest-handshakes && date +%s"
 # Settings pages in the unified window's sidebar (MacSettingsTab.sidebarPages) and an identifier only that page shows.
 PAGES = {"general": ("wgex.settings.hideDockIcon", 0), "protection": ("wgex.protection.lockdown", 1),
          "service": ("wgex.service.uninstallOpen", 2)}
@@ -341,18 +343,26 @@ def lab_names_in(names, wanted):
     return [item for item in wanted if item not in stems]
 
 
-def handshake_epoch(text):
-    """The newest handshake time in `wg show wg0 latest-handshakes` (public key, tab, epoch seconds); 0 when there is none."""
-    stamps = []
-    for line in (text or "").splitlines():
-        parts = line.split("\t")
-        if len(parts) == 2 and parts[1].strip().isdigit():
-            stamps.append(int(parts[1]))
-    return max(stamps, default=0)
+def handshake_sample(text):
+    """(newest handshake, peer clock) from HANDSHAKE_READ: one line per peer (public key, tab, epoch seconds; 0 before the first
+    handshake), then the clock, which is printed only when wg succeeded. (None, None) when the read failed, lists no peer or
+    holds any other line: only a complete read says that there was no handshake."""
+    lines = (text or "").splitlines()
+    if len(lines) < 2 or not re.fullmatch(r"[0-9]+", lines[-1]):
+        return None, None
+    records = [re.fullmatch(r"[^\t ]+\t([0-9]+)", line) for line in lines[:-1]]
+    if not all(records):
+        return None, None
+    return max(int(record[1]) for record in records), int(lines[-1])
 
 
 def fresh_handshake(before, after, now, limit=HANDSHAKE_LIMIT):
-    """(met, summary): a handshake newer than the one the peer held before the restored tunnel started, and recent."""
+    """(met, summary): a handshake newer than the one the peer held before the restored tunnel started, and recent. A reading
+    that is None could not be made, so nothing is known to be new."""
+    if before is None:
+        return False, "cannot be made: the peer's handshake before the restored tunnel started was not readable"
+    if after is None or now is None:
+        return False, "cannot be made: the peer's handshake after the restored tunnel started was not readable"
     if after <= 0:
         return False, "the peer shows no handshake"
     if after <= before:
@@ -1147,6 +1157,10 @@ class Rows:
         # is gone; the row only checks the page still shows the kill switch state.
         self.checks.append(check("killSwitchShown", self.shown("wgex.protection.killSwitch"), "the page shows the kill switch state"))
 
+    def peer_handshake(self):
+        """The lab peer's newest handshake and its clock, in one call; (None, None) when they cannot be read."""
+        return handshake_sample(self.session.peer("sh", "-c", HANDSHAKE_READ, check=False).decode(errors="replace"))
+
     def export_restore(self):
         """Issue 13: Export All Tunnels through the app, remove every tunnel, import the archive, restart app and service,
         connect the restored lab tunnel and read the handshake at the peer (an observer outside the app)."""
@@ -1230,12 +1244,11 @@ class Rows:
         restored_id = self.profile_id(LAB_TUNNEL)
         if not restored_id:
             raise ProductFailure(f"{LAB_TUNNEL} is not stored after the restart")
-        peer_before = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
+        peer_before, _ = self.peer_handshake()
         self.session.ssh(shlex.join([self.live.CLI, "up", restored_id, "--json"]), check=False)
         on = self.wait("protected", TUNNEL_SECONDS, lambda: self.protection() == "protected", interval=1)
         self.checks.append(check("restoredConnects", on, "the restored tunnel reaches protected after the app and service restart"))
-        peer_after = handshake_epoch(self.session.peer("sudo", "-n", "wg", "show", "wg0", "latest-handshakes", check=False).decode(errors="replace"))
-        peer_now = int(self.session.peer("date", "+%s", check=False).decode(errors="replace").strip() or 0)
+        peer_after, peer_now = self.peer_handshake()
         self.checks.append(check("peerHandshake", *fresh_handshake(peer_before, peer_after, peer_now)))
         # 6. The archive's keys must not be in the app's or the daemon's log; then the temporary archive goes.
         hits = self.session.ssh(shlex.join(["bash", script, "log-scan", "1800", archive]), check=False).decode(errors="replace")
