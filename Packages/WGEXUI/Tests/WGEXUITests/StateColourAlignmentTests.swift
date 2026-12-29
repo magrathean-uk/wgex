@@ -79,14 +79,18 @@ private struct StateColourAlignmentTests {
         guard let data = try? Data(contentsOf: url) else { return } // not present in a packaged checkout
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let colors = try #require(object["colors"] as? [[String: Any]])
+        var appearances: [Bool] = []
         for entry in colors {
             let isDark = (entry["appearances"] as? [[String: String]])?.contains { $0["value"] == "dark" } ?? false
+            appearances.append(isDark)
             let components = try #require((entry["color"] as? [String: Any])?["components"] as? [String: String])
             let channel = { (key: String) -> Int in Int(components[key]?.dropFirst(2) ?? "", radix: 16) ?? -1 }
             let hex = String(format: "#%02X%02X%02X", channel("red"), channel("green"), channel("blue"))
             #expect(hex == DesignSheet.Colours.accent.value(dark: isDark).hex, "dark \(isDark)")
         }
-        #expect(colors.count == 2)
+        // One entry for light and one for dark, in either order.
+        #expect(appearances.count(where: { $0 }) == 1)
+        #expect(appearances.count(where: { !$0 }) == 1)
     }
 
     @Test func `the sheet's destructive and primary Mac kinds resolve to native styles`() {
