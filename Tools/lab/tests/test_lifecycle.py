@@ -518,6 +518,79 @@ class FakeLab:
         return L.service_view(services())
 
 
+class RebootTests(unittest.TestCase):
+    """The reboot is credited only for a valid boot id that differs from a valid one read before the restart request."""
+    SHUTDOWN = "ssh sudo -n shutdown -r now"
+
+    def reboot(self, *readings):
+        """The reboot phase over scripted `boot-id` answers (an exception is raised); the last one repeats until the deadline.
+        Returns the fake guest, the status of each check, and the Stop message if the run stopped."""
+        lab, pending, clock = FakeLab(), list(readings), [0.0]
+        self.guest = lab
+        original = lab.fields
+
+        def fields(action, *args):
+            answer = original(action, *args)
+            if action == "app-state":
+                return {"app": "exited"}
+            if action == "sentinel":
+                return {"sentinelFile": "intact", "sentinelKeychain": "present"}
+            if action != "boot-id":
+                return answer
+            reading = pending.pop(0) if len(pending) > 1 else pending[0]
+            if isinstance(reading, Exception):
+                raise reading
+            return L.parse_fields(reading)
+
+        def ssh(command, **kw):
+            lab.log.add("ssh " + command)
+            self.assertIs(kw.get("check"), False)  # the disconnect of a working reboot is tolerated
+            return b""
+
+        lab.fields, lab.ssh = fields, ssh
+        lab.services = lambda: L.service_view(services(job="absent", pid="none", btm=()))
+        lab.watch_no_reregister = lambda seconds: lab.services()
+        report, stopped = L.Report(None, io.StringIO()), None
+        fake_time = mock.Mock(monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        with mock.patch.object(KEEP, "time", fake_time):
+            try:
+                KEEP.run("reboot", None, None, lab, report)
+            except KEEP.Stop as error:
+                stopped = str(error)
+        return lab, names(report.items), stopped
+
+    def test_no_restart_is_requested_without_a_valid_first_reading(self):
+        for first in ("", "boot=\n", "boot=0\n", "boot=unknown\n", "boot=1793294280x\n", "boot=-5\n", "boot=1793 294\n", "boot=\u0661\u0662\n"):
+            with self.subTest(first=first):
+                lab, checks, stopped = self.reboot(first, "boot=1793294280\n")
+                self.assertIn("no valid boot id", stopped or "")
+                self.assertNotIn(self.SHUTDOWN, lab.log.calls)
+                self.assertEqual(checks, {})
+
+    def test_a_failed_first_read_requests_no_restart(self):
+        with self.assertRaises(RuntimeError):
+            self.reboot(RuntimeError("ssh failed"))
+        self.assertNotIn(self.SHUTDOWN, self.guest.log.calls)
+
+    def test_the_same_or_an_unusable_later_reading_is_not_a_reboot(self):
+        for later in ("boot=1793294280\n", "", "boot=\n", "boot=unknown\n", "boot=1793294999x\n", RuntimeError("ssh failed")):
+            with self.subTest(later=later):
+                lab, checks, stopped = self.reboot("boot=1793294280\n", later)
+                self.assertIsNone(stopped)
+                self.assertEqual(checks, {"rebooted": "FAIL"})
+                self.assertEqual(lab.log.calls.count(self.SHUTDOWN), 1)
+
+    def test_a_genuine_change_passes_after_failed_and_repeated_reads(self):
+        lab, checks, stopped = self.reboot("boot=1793294280\n", "boot=1793294280\n", RuntimeError("ssh failed"), OSError("closed"),
+                                           "boot=\n", "boot=1793294999\n")
+        self.assertIsNone(stopped)
+        self.assertEqual(checks["rebooted"], "ok")
+        self.assertEqual(checks["appNotRunning"], "ok")
+        self.assertEqual(set(checks.values()), {"ok"}, checks)
+        self.assertEqual(lab.log.calls.count(self.SHUTDOWN), 1)
+        self.assertEqual(lab.log.calls.count("guest boot-id"), 6)
+
+
 class OrderTests(unittest.TestCase):
     def midsave(self, lab, kind="edit"):
         report = L.Report(None, io.StringIO())
