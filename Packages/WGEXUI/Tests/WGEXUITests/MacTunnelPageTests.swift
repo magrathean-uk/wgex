@@ -190,13 +190,12 @@
         }
 
         @Test func `a profile with DNS has no system resolver row`() throws {
-            var reported = try status(.active, active: home().id)
+            var reported = status(.active, active: nil)
             reported.systemDNSRoute = .tunnel
-            let model = try MacShellModel(
-                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: true),
-                profiles: [home()], status: reported, now: date,
-            )
-            #expect(value(page(model), "dns")?.hasPrefix("System resolver") != true)
+            let shown = try page(shell(status: reported))
+            #expect(shown.status.state == .active)
+            #expect(rows(shown).filter { $0.id == "dns" }.map(\.value) == ["10.8.0.1"])
+            #expect(!rows(shown).contains { $0.id == "nameLookups" })
         }
 
         @Test(arguments: [
