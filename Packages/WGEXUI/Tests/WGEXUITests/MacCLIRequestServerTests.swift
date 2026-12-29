@@ -126,6 +126,7 @@
         func `a tunnel changed while the alert is up is neither overwritten nor changed behind the person's back`() async throws {
             let setup = try await setUp(tunnels: 2)
             defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            defer { setup.person.whileAsking = nil } // the callbacks hold `setup`, which holds `person`
             let first = setup.rig.app.shell.profiles[0], second = setup.rig.app.shell.profiles[1]
             #expect(try await ask(killSwitch(first.id, true), setup) == .done)
             #expect(try await ask(killSwitch(second.id, true), setup) == .done)
@@ -156,6 +157,7 @@
         func `a request that arrives while the alert is up is answered busy and does not queue`() async throws {
             let setup = try await setUp()
             defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            defer { setup.person.whileAsking = nil } // the callbacks hold `setup`, which holds `person`
             let profile = try #require(setup.rig.app.shell.profiles.first)
             #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
             let other = killSwitch(profile.id, false)
@@ -180,6 +182,7 @@
         func `the folder watcher works while the alert is up, so a second request is answered busy at once`() async throws {
             let setup = try await setUp()
             defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            defer { setup.person.whileAsking = nil } // the callbacks hold `setup`, which holds `person`
             let profile = try #require(setup.rig.app.shell.profiles.first)
             #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
             let planted = CLIAppRequest(action: .openExportAll)
@@ -298,6 +301,7 @@
         func `time in the queue counts towards the two minutes of the command line`() async throws {
             let setup = try await setUp()
             defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            defer { setup.person.whileAsking = nil } // the callbacks hold `setup`, which holds `person`
             let profile = try #require(setup.rig.app.shell.profiles.first)
             #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
             setup.person.answer = true
@@ -439,6 +443,7 @@
         func `a tunnel changed while the export question is up is not opened`() async throws {
             let setup = try await setUp()
             defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            defer { setup.person.whileAsking = nil } // the callbacks hold `setup`, which holds `person`
             let profile = try #require(setup.rig.app.shell.profiles.first)
             setup.person.answer = true
             setup.person.whileAsking = { setup.rig.app.shell.profiles[0].name = "Renamed" }
