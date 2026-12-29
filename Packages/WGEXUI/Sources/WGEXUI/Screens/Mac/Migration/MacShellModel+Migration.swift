@@ -54,7 +54,7 @@
         /// A migration step is shown, and the run remembers it.
         func moveSetup(to step: MacOnboardingStep) {
             // Arriving at "Turn off WireGuard" never shows an earlier look: Continue waits for the new one.
-            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() }
+            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() } else { migration.abandonTurnOffCheck() }
             onboardingStep = step
             persistSetupProgress()
         }
@@ -167,6 +167,7 @@
         func finishSetupLater() {
             showsOnboarding = false
             migration.confirmingContinueAnyway = false
+            migration.abandonTurnOffCheck()
             if migrationRunActive, !migrationSetupUnfinished {
                 closeMigrationRun()
                 migration.resetForSetup()
