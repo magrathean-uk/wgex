@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
@@ -422,7 +423,17 @@ private extension DaemonCompositionPFTests {
             context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: { await system.probe() },
         )
         let controller = makeController(harness, enforcer: enforcer, measurePolicyInVerifier: true)
-        _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        #if WGEX_LAB_BUILD
+            let lines = Mutex<[String]>([])
+            try await DaemonDiagnostics.$publicLineObserver.withValue({ line in lines.withLock { $0.append(line) } }) {
+                _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+            }
+            let verdicts = lines.withLock { $0.filter { $0.hasPrefix("verifier:") } }
+            #expect(verdicts.contains("verifier: unknown"))
+            #expect(!verdicts.contains("verifier: protected"))
+        #else
+            _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        #endif
         guard case .active = await controller.status.phase else {
             await Issue.record("the start was refused: \(controller.status.phase)"); return
         }
