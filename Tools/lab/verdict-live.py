@@ -1437,7 +1437,9 @@ class Session:
     def press_finish_update(self, keep_probing=lambda: None):
         """Settings > Service shows Finish update once the new app sees an older daemon (MacDaemonBridge offerUpdate).
         keep_probing runs between the steps of opening Settings, selecting the tab and the offer wait, so the hand-off probes stay
-        continuous through the slow console steps (M03-T17); returns the guest time of the press."""
+        continuous through the slow console steps (M03-T17). Returns the guest time of the press and the peer's own clock,
+        read only once the press has returned: a handshake of the old connection during the slow navigation is then older than
+        that bound (update.handshake_after). None when the peer's clock cannot be read."""
         window = self.open_settings(keep_probing)
         self.select_settings_tab(window, "Service", keep_probing)
         keep_probing()
@@ -1453,7 +1455,7 @@ class Session:
         # Identifier only (targeted walk), as every other identified press: the dumped title of this button did not match its
         # label live (M03-T07 phase B), while the identifier is unique on the Service tab.
         self.click(None, FINISH_UPDATE, window=window)
-        return pressed
+        return pressed, (self.peer_handshake() or {}).get("now")
 
     def start_probe(self, state, role):
         """One hand-off marker generator in the background, with its own nonce and record file (M5.3-07)."""
@@ -1595,9 +1597,7 @@ class Session:
             phase.update(state="blocked", label="handoff")
             keep_probing(force=True)
             self.pause(1)
-            # The peer's own clock, read before the press: a handshake after the hand-off is not older than this.
-            observation["peerSince"] = (self.peer_handshake() or {}).get("now")
-            observation["pressedAt"] = self.press_finish_update(keep_probing)
+            observation["pressedAt"], observation["peerSince"] = self.press_finish_update(keep_probing)
             observation.update(offerShown=True, finishPressed=True)
             pressed, swapped = self.runner.monotonic(), None
             g_signal("approval-wait", UPDATE_APPROVAL_SECONDS)
