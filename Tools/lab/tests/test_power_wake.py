@@ -133,14 +133,17 @@ class PowerWakeRowTests(unittest.TestCase):
         self.assertIn("variantsObserved", names)
         self.assertGreater(check(result, "zeroLanReceiptsDuringWindow:long")["probeAttempts"], 0)
         roles = [window["role"] for window in result["states"]]
-        for role in ("protected:short", "powerWake:short", "automaticRecovery:short", "protected:long", "powerWake:long", "automaticRecovery:long"):
-            self.assertIn(role, roles)
+        self.assertEqual([role for role in roles if role.endswith((":short", ":long"))],
+                         ["protected:short", "powerWake:short", "automaticRecovery:short",
+                          "protected:long", "powerWake:long", "automaticRecovery:long"])
 
     def test_a_power_event_is_injected_after_a_protected_window_and_recovery_is_awaited_without_user_action(self):
         runner, _ = run_row()
         lines = run8.commands(runner)
         order = [next(i for i, c in enumerate(lines) if f"verdict-actions.sh power-inject {seconds} " in c) for seconds in (3, 130)]
         self.assertLess(order[0], order[1])
+        between = [c for c in lines[order[0]:order[1]] if " generate " in c and "--state protected" in c]
+        self.assertEqual(len(between), 2, "the short recovery and the long baseline come between the two injections")
         for index in order:
             before = [i for i, c in enumerate(lines[:index]) if " generate " in c and "--state protected" in c]
             self.assertTrue(before, "a protected marker window comes first")
