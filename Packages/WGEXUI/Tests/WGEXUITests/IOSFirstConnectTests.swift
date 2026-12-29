@@ -282,6 +282,16 @@ private struct IOSFirstConnectTests {
         #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "203.0.113.4")
         split.peers[0].allowedIPs = []
         #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == nil)
+        // The preferred documentation addresses are passed over too when they are this device's own.
+        split.interface.addresses = try ["192.0.2.1/32", "2001:db8::1/128"].map { try IPAddressRange($0) }
+        split.peers[0].allowedIPs = try [IPAddressRange("192.0.2.0/24")]
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "192.0.2.2")
+        split.peers[0].allowedIPs = try [IPAddressRange("2001:db8::/64")]
+        #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == "2001:db8::2")
+        for own in ["192.0.2.1/32", "2001:db8::1/128"] {
+            split.peers[0].allowedIPs = try [IPAddressRange(own)]
+            #expect(IOSSelfTestPlan(profile: split, connectionStart: start).nudgeTarget == nil)
+        }
     }
 
     private func test(
