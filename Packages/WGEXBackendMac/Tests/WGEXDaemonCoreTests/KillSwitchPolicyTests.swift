@@ -124,7 +124,7 @@ private struct KillSwitchPolicyTests {
     }
 
     @Test
-    func `lockdown on refuses the sign-in window, so no text opens one`() throws {
+    func `lockdown on refuses the sign-in window, so no text opens one`() {
         #expect(throws: DaemonFailure.pfInvalidInput("sign-in window under Lockdown")) {
             try lines(.error, profile(), captive: true, lockdown: true)
         }
