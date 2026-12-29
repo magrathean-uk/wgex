@@ -96,13 +96,12 @@ private struct OnDemandCLITests {
         )
         let client = DaemonClient(transport: RecordingClientTransport(dispatcher), clientVersion: "1.0", clientBuild: 10, jitter: { 1 })
         let requests = await client.wifiNetworkRequests()
+        // Connecting subscribes; no second subscription.
         _ = try await client.connect()
-        _ = try await client.request(.subscribeEvents(includeLogs: false))
         await dispatcher.publish(.wifiNetworkRequested(interfaceName: "en0"), profileID: nil)
-        for await name in requests {
-            #expect(name == "en0")
-            break
-        }
+        // A silent stream ends with nil when the time limit cancels the test, a finished one at once.
+        var iterator = requests.makeAsyncIterator()
+        #expect(await iterator.next() == "en0")
         await client.disconnect()
     }
 }
