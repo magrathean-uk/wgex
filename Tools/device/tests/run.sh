@@ -71,6 +71,29 @@ expect "check refuses an extension identifier that is not under the app's" 1 "tu
 broken point Extensions/WGEXTunnel-iOS/Info.plist 's/com.apple.networkextension.packet-tunnel/com.apple.widget-extension/'
 expect "check refuses an extension that is not a packet tunnel" 1 "is not a com.apple.networkextension.packet-tunnel" -- "${CHECK[@]}" --root "$WORK/point"
 
+# Malformed input is one more problem in the list, never a traceback that hides the others.
+malformed() { # malformed <name> <file> <content> <text>: that file replaced, beside an unrelated fault in the other target
+  local dir="$WORK/$1" rc=0 out
+  fixture "$dir"
+  printf '%s' "$3" >"$dir/$2"
+  sed 's/group\.\$(WGEX_BUNDLE_ID_BASE)/group.example.other/' "$dir/Apps/WGEXiOS/WGEXiOS.entitlements" >"$dir/edited"
+  mv "$dir/edited" "$dir/Apps/WGEXiOS/WGEXiOS.entitlements"
+  out="$("${CHECK[@]}" --root "$dir" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] || fail "$1: exit $rc, wanted 1: $out"
+  grep -qF -- "$4" <<<"$out" || fail "$1: missing '$4' in: $out"
+  grep -qF -- "WGEXiOS application groups" <<<"$out" || fail "$1: the other problem is not reported: $out"
+  ! grep -qF Traceback <<<"$out" || fail "$1: traceback: $out"
+  echo "ok: $1 is reported with the other problems"
+}
+ext_info=Extensions/WGEXTunnel-iOS/Info.plist
+malformed arrayroot "$ext_info" '<plist version="1.0"><array/></plist>' "Info.plist is not a property list dictionary"
+malformed truncated "$ext_info" '<?xml version="1.0"?><plist version="1.0"><dict>' "Info.plist is missing or is not a property list"
+malformed nsextension "$ext_info" '<plist version="1.0"><dict><key>NSExtension</key><string>x</string></dict></plist>' \
+  "names no NSExtensionPrincipalClass"
+malformed entitlementtypes Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements \
+  '<plist version="1.0"><dict><key>com.apple.developer.networking.networkextension</key><integer>1</integer><key>keychain-access-groups</key><array><integer>1</integer></array></dict></plist>' \
+  "lacks the packet-tunnel-provider"
+
 # --- device.sh: arguments and the dry-run plan, in a throwaway git repository so a dirty tree can be made ------------------
 mkdir -p "$WORK/repo/Tools" "$WORK/repo/Config"
 cp -R "$ROOT/Tools/device" "$WORK/repo/Tools/"
