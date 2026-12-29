@@ -186,15 +186,14 @@ private struct PortNATTeardownGateTests {
         }
 
         func mutate(generation: Generation?, _ body: (inout DaemonJournalDocument) throws -> Void) throws {
-            if fault.on.withLock({ $0 }) {
-                let before = base.snapshot().cutover
-                var probe = base.snapshot()
-                try body(&probe)
-                if probe.cutover?.state != before?.state || probe.cutover?.rollbackPending != before?.rollbackPending {
+            try base.mutate(generation: generation) { document in
+                let armed = fault.on.withLock { $0 }
+                let before = armed ? document.cutover : nil
+                try body(&document)
+                if armed, document.cutover?.state != before?.state || document.cutover?.rollbackPending != before?.rollbackPending {
                     throw HostTestError.injected
                 }
             }
-            try base.mutate(generation: generation, body)
         }
 
         func purgeStateFiles() throws {
