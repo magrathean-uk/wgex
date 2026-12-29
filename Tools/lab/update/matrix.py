@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Issue 7: the upgrade matrix over two identified bundles, in the guest.
 
-  matrix.py SCENARIO --out DIR [--base WGEX.app] [--next WGEX.app] [--dry-run] [--owner-wait S] [--after-approval]
+  matrix.py SCENARIO --out DIR [--base WGEX.app] [--next WGEX.app] [--dry-run] [--owner-wait S] [--after-approval [--attempt DIR]]
 
 The base bundle and the next bundle are Lab builds of one commit whose CURRENT_PROJECT_VERSION differs (the next one is built
 by Tools/lab/update/build.sh, version above the base; M5.3-07 builds the same pair). Their versions and code-directory hashes
@@ -26,18 +26,24 @@ Scenarios:
   pending-approval      the background item registration is reset; the app shows approval needed, not a missing profile
 
 Needs the owner (exit 3, never a pass): the administrator dialog in decline-retry, the Login Items approval in System Settings
-(pending-approval, and killed-handoff when the registration was lost). Rerun with --after-approval once done. Administrator
+(pending-approval, and killed-handoff when the registration was lost). Rerun with --after-approval once done, with the same
+bundles and the same --out (or --attempt DIR, the first run's --out, when this evidence goes elsewhere): a first run that ends
+waiting for that step, with no failed check, closes its evidence with a `pending:` line naming its own guest snapshot and bundle
+pair, and the rerun fails before any check unless that line is there and matches. A missed Cancel at the first dialog of
+decline-retry is not such a step: a resume would skip the decline, so run the scenario again. Administrator
 authorisation otherwise comes only from the lab grant (`just lab admin-grant`); the evidence header records it. A password is never
 typed or scripted. Exit 0 all checks ok, 1 a check failed, 3 needs the owner.
 """
 import argparse
 import importlib.util
+import json
 import os
 import plistlib
 import re
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 
@@ -53,7 +59,8 @@ LAB = L.LAB
 ROOT = L.ROOT
 SCENARIOS = ("downgrade", "old-app-new-service", "new-app-old-service", "killed-handoff", "decline-retry", "pending-approval")
 LAB_PROFILE = "wgex-lab-default"
-SNAPSHOT = "mx-before"
+ATTEMPT = re.compile(r"mx-[0-9a-f]{32}")  # one guest snapshot name per attempt, so no other run can replace it
+PENDING = "pending: "
 RUN_SECONDS = 120
 REFUSAL_SECONDS = 150  # a refusing daemon lives 60 s before it exits; its log line comes first
 OFFER_SECONDS = 120
@@ -96,11 +103,12 @@ def steps(scenario, after_approval=False):
              ("bundles", "identify both bundles: version and code-directory hash from the host, signature checked; the next build must exceed "
                          "the base; send both to the guest and stage them"),
              ("setup", SETUP[scenario]),
-             ("snapshot", "save the store digests in the guest and read the registrations")]
+             ("snapshot", "save the store digests in the guest under a name of this attempt alone and read the registrations")]
     body = [("scenario", text) for text in BODY[scenario]]
     if after_approval:
-        first = first[:2]
-        body = [("resume", "after the owner's step: the service must run (the snapshot from the first run is the reference)")]
+        first = [first[0], ("pending", f"read the pending attempt from upgrade-{scenario}.txt of the first run: same scenario, same bundle pair, "
+                                       "its own snapshot still in the guest; anything else fails here"), first[1]]
+        body = [("resume", "after the owner's step: the service must run (that attempt's snapshot is the reference)")]
     last = [("end", "unchanged: profile documents and key references equal the snapshot; works: one pf reference, one background item, "
                     f"{LAB_PROFILE} connects and the lab peer's latest handshake is newer than the connect")]
     return first + body + last
@@ -135,15 +143,43 @@ def ordered(base_version, next_version):
     return int(next_version) > int(base_version)
 
 
+def pending_line(scenario, snapshot, bundles):
+    """The last evidence line of a first run that waits for the owner: what a resume has to match."""
+    return PENDING + json.dumps(dict(scenario=scenario, snapshot=snapshot, bundles=bundles), sort_keys=True)
+
+
+def read_pending(path, scenario):
+    """(snapshot name, bundle pair) of the attempt that waits in the evidence file `path`; Stop when there is none or it is not
+    an attempt of `scenario`."""
+    try:
+        lines = Path(path).read_text().splitlines()
+    except FileNotFoundError:
+        lines = []
+    found = [raw[len(PENDING):] for raw in lines if raw.startswith(PENDING)]
+    if len(found) != 1:
+        raise Stop(f"no pending attempt of {scenario} in {Path(path).name} of the first run: start the scenario again without --after-approval")
+    try:
+        record = json.loads(found[0])
+        snapshot, bundles, owner = record["snapshot"], record["bundles"], record["scenario"]
+    except (ValueError, KeyError, TypeError):
+        raise Stop("the pending attempt's line is malformed") from None
+    if owner != scenario or not isinstance(snapshot, str) or not ATTEMPT.fullmatch(snapshot):
+        raise Stop(f"the pending attempt is not one of {scenario}")
+    return snapshot, bundles
+
+
 def default_paths():
     update = L.load("matrix_update", LAB / "update/update.py")
     return update.build_base().parent / "derived-data/Build/Products/Lab/WGEX.app", update.app_path()
 
 
 class Matrix:
-    def __init__(self, lab, report, args):
-        self.lab, self.report, self.args = lab, report, args
+    def __init__(self, scenario, lab, report, args):
+        self.scenario, self.lab, self.report, self.args = scenario, lab, report, args
         self.rows, self.session = lab.rows, lab.session
+        self.snapshot_name = self.pending_bundles = None
+        if args.after_approval:
+            self.snapshot_name, self.pending_bundles = read_pending((args.attempt or args.out) / f"upgrade-{scenario}.txt", scenario)
 
     # Bundles in the guest.
     def stage_bundles(self):
@@ -154,10 +190,13 @@ class Matrix:
                 raise Stop(f"{name} bundle not found: {path}")
             if subprocess.run(["codesign", "--verify", "--deep", "--strict", str(path)], capture_output=True, check=False).returncode != 0:
                 raise Stop(f"{name} bundle signature is not valid: {path}")
-            identities[name] = bundle_identity(path)
+            identities[name] = list(bundle_identity(path))
             self.report.note(f"bundle {name}: build {identities[name][0]} cdhash {identities[name][1]}")
         if not ordered(identities["base"][0], identities["next"][0]):
             raise Stop("the next bundle's build must exceed the base bundle's (build it with Tools/lab/update/build.sh)")
+        if self.args.after_approval and identities != self.pending_bundles:
+            raise Stop("the bundles are not the pair of the pending attempt: resume with the same --base and --next")
+        self.identities = identities
         for name, path in (("base", self.args.base), ("next", self.args.next)):
             archive = self.session.output / f"{name}.zip"
             subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(path), str(archive)], check=True)
@@ -195,14 +234,28 @@ class Matrix:
             raise Stop(f"the {name} daemon runs but the recorded floor is {floor}, not its build {self.builds[name]}")
 
     def snapshot(self):
-        self.lab.guest("snapshot", "save", SNAPSHOT)
-        self.before = L.store_view(L.parse_fields(self.lab.guest("snapshot", "show", SNAPSHOT)))
+        self.snapshot_name = "mx-" + uuid.uuid4().hex
+        self.lab.guest("snapshot", "save", self.snapshot_name)
+        self.load_snapshot()
+        self.report.note(f"snapshot {self.snapshot_name}: {len(self.before['profiles'])} tunnel(s), registrations {self.lab.services()['btm']}")
+
+    def load_snapshot(self):
+        """This attempt's snapshot, never another one's, is the reference of every `unchanged` check."""
+        self.before = L.store_view(L.parse_fields(self.lab.guest("snapshot", "show", self.snapshot_name)))
         if not self.before["profiles"]:
             raise Stop("precondition: the guest has no saved tunnels (import wgex-lab-default and a synthetic tunnel first)")
         self.lab_id = self.rows.profile_id(LAB_PROFILE)
         if not self.lab_id:
             raise Stop(f"precondition: {LAB_PROFILE} is not saved")
-        self.report.note(f"snapshot: {len(self.before['profiles'])} tunnel(s), registrations {self.lab.services()['btm']}")
+
+    def await_owner(self, name, step):
+        """The owner's step that a rerun with --after-approval continues from. A run with a failed check is over: it leaves nothing
+        to resume and says so."""
+        failed = any(item["status"] == L.FAIL for item in self.report.items)
+        after = "start the scenario again: a check failed, so this run cannot be resumed" if failed else "rerun with --after-approval"
+        self.report.add(L.needs_owner(name, f"{step}, then {after}"))
+        if not failed:
+            self.report.emit(pending_line(self.scenario, self.snapshot_name, self.identities))
 
     # Common ends.
     def unchanged(self, tag):
@@ -298,7 +351,7 @@ def new_app_old_service(m):
     m.listed("new-app")
     m.unchanged("new-app")
     if not m.need_grant(True):
-        m.report.add(L.needs_owner("finishUpdate", "no lab grant: press Finish update and approve the dialog yourself, then rerun with --after-approval"))
+        m.await_owner("finishUpdate", "no lab grant: press Finish update and approve the dialog yourself")
         return
     finish_update(m, "new-app")
 
@@ -327,8 +380,7 @@ def killed_handoff(m):
     m.rows.open_app()
     back = m.rows.wait("service back", RUN_SECONDS * 2, lambda: m.pid().isdigit() and m.daemon_is("next", 5))
     if not back:
-        m.report.add(L.needs_owner("serviceApproval", "the service did not come back by itself: approve WGEX in System Settings > Login Items, "
-                                                       "then rerun with --after-approval"))
+        m.await_owner("serviceApproval", "the service did not come back by itself: approve WGEX in System Settings > Login Items")
         return
     m.report.add(L.check("recoveredOnRelaunch", True))
 
@@ -362,7 +414,7 @@ def decline_retry(m):
     m.report.note(f"OWNER STEP 2: approve the administrator dialog at the guest console (up to {m.args.owner_wait} s)")
     outcome = m.lab.owner_dialog(60, m.args.owner_wait)
     if outcome != "answered":
-        m.report.add(L.needs_owner("retry", "the retry's dialog was not answered: approve it, then rerun with --after-approval"))
+        m.await_owner("retry", "the retry's dialog was not answered: approve it")
         return
     m.report.add(L.check("handoffCompleted@retry", bool(m.daemon_is("next")), "the newer daemon did not take over after the retry"))
 
@@ -383,7 +435,7 @@ def pending_approval(m):
     m.report.add(L.check("approvalNeededShown", bool(approval), "the app shows no service notice or Login Items action after the reset"))
     m.listed("pending")
     m.unchanged("pending")
-    m.report.add(L.needs_owner("serviceApproval", "approve WGEX in System Settings > Login Items (this cannot be driven), then rerun with --after-approval"))
+    m.await_owner("serviceApproval", "approve WGEX in System Settings > Login Items (this cannot be driven)")
 
 
 RUNNERS = {"downgrade": downgrade, "old-app-new-service": old_app_new_service, "new-app-old-service": new_app_old_service,
@@ -391,14 +443,11 @@ RUNNERS = {"downgrade": downgrade, "old-app-new-service": old_app_new_service, "
 
 
 def run(scenario, lab, report, args):
+    m = Matrix(scenario, lab, report, args)  # a resume without a pending attempt stops here, before the guest is touched
     lab.stage()
-    m = Matrix(lab, report, args)
-    m.stage_bundles()
     if args.after_approval:
-        m.before = L.store_view(L.parse_fields(lab.guest("snapshot", "show", SNAPSHOT)))
-        m.lab_id = lab.rows.profile_id(LAB_PROFILE)
-        if not m.lab_id:
-            raise Stop(f"precondition: {LAB_PROFILE} is not saved")
+        m.load_snapshot()  # before the bundles are sent: without it there is nothing to compare with
+    m.stage_bundles()
     RUNNERS[scenario](m)
     if any(item["status"] != L.OK for item in report.items):
         return  # a failed check or the owner's step ends the run here; the end checks need a compatible pair
@@ -414,7 +463,10 @@ def main(argv=None, environ=None):
     parser.add_argument("--next", help="the next WGEX.app (default: the Tools/lab/update/build.sh output)")
     parser.add_argument("--owner-wait", type=int, default=300, help="seconds to wait for the owner at an administrator dialog")
     parser.add_argument("--after-approval", action="store_true", help="the owner's step is done: continue from there")
+    parser.add_argument("--attempt", type=Path, metavar="DIR", help="with --after-approval: the first run's --out (default: this --out)")
     args = parser.parse_args(argv)
+    if args.attempt and not args.after_approval:
+        parser.error("--attempt goes with --after-approval")
     if args.owner_wait < 1:
         parser.error("--owner-wait is whole seconds")
     if args.dry_run:
@@ -422,7 +474,7 @@ def main(argv=None, environ=None):
         return 0
     default_base, default_next = default_paths()
     args.base, args.next = args.base or str(default_base), args.next or str(default_next)
-    out = L.evidence_dir(args, environ)
+    out = args.out = L.evidence_dir(args, environ)
     if environ.get("WGEX_LAB_VM") not in ("macos26-wgex", "macos27-wgex") or environ.get("WGEX_LAB_USER") != "admin":
         raise SystemExit("run with WGEX_LAB_VM=macos26-wgex or macos27-wgex and WGEX_LAB_USER=admin")
     tag = args.scenario + ("-after-approval" if args.after_approval else "")

@@ -316,7 +316,9 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 | Decision record | `python3 -I -B Tools/lab/decision.py record --commit SHA --mac-ledger 26=L26.json --mac-ledger 27=L27.json --scope 26=S26.json --device iphone=R.json ...` | three `verdict:` lines (`pass` or `pass-with-waivers`), exit 0 | the evidence of the rows above | 23 |
 
 The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
-`Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). The pass lines above are what the offline tests check the parsers
+`Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). An upgrade scenario that stopped for the owner is resumed with
+`--after-approval`, the same bundles and the same `--out`, or with another `--out` and `--attempt DIR`, where `DIR` is the first
+run's. It fails unless the first run's evidence names that pending attempt. The pass lines above are what the offline tests check the parsers
 against; none of these procedures has run in a guest yet.
 
 ## Legacy SSH route
