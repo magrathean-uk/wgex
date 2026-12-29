@@ -276,6 +276,8 @@ private extension IOSImportTests {
         let text = try IOSImportFixtures.fixture().text
         model.importFile(IOSImportFixtures.zip([("a.conf", Array(text.utf8)), ("b.conf", Array(text.utf8))]), name: "x", isArchive: true)
         #expect(model.pendingReviewCount == 2)
+        // One entry at a time was measured; without the measurement the zeros below say nothing.
+        #expect(accounting.peak == text.utf8.count)
         #expect(accounting.unwiped == 0)
         #expect(accounting.retained == 0)
         #expect(accounting.live == 0)
@@ -343,6 +345,35 @@ private extension IOSImportTests {
         #expect(model.profiles.map(\.name) == ["First", "Second"])
         model.openHeldImport()
         #expect(model.review == nil && model.operationMessage == IOSImportMessage.unreadableFile)
+    }
+
+    @Test(arguments: [1, 2])
+    func `files held behind a refusal open only once each refusal is dismissed`(refusals: Int) async throws {
+        let model = makeModel()
+        defer { finish(model) }
+        let second = try Data(IOSImportFixtures.fixture().text.utf8)
+        try model.importFile(Data(IOSImportFixtures.fixture().text.utf8), name: "First", isArchive: false)
+        model.installProfile = { _ in
+            await MainActor.run {
+                for _ in 0 ..< refusals {
+                    model.openIncomingFile(at: URL(fileURLWithPath: "/nonexistent/missing.conf"))
+                }
+                model.importFile(second, name: "Second", isArchive: false)
+            }
+        }
+        await model.confirmImport()
+        model.installProfile = { _ in }
+        for _ in 0 ..< refusals {
+            model.openHeldImport()
+            #expect(model.review == nil && model.refusedFile == IOSImportMessage.unreadableFile)
+            // The screen asks again while the alert is still up.
+            model.openHeldImport()
+            #expect(model.review == nil && model.refusedFile == IOSImportMessage.unreadableFile)
+            model.dismissRefusedFile()
+        }
+        model.openHeldImport()
+        #expect(model.review?.name == "Second" && model.pendingReviewCount == 1)
+        #expect(model.refusedFile == nil)
     }
 
     @Test

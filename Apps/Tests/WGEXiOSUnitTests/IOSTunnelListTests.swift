@@ -187,11 +187,19 @@
             let rig = try await rig(["Home"])
             let model = rig.model
             let home = try #require(model.profiles.first)
+            let gate = InstallGate(fake: rig.fake)
+            model.installProfile = { try await gate.install($0) }
             await model.openEditor(home)
             let editor = try #require(model.editor)
             var renamed = try editor.validatedProfile()
             renamed.name = "Home renamed"
-            await model.commitEdit(renamed, model: editor)
+            let edit = Task { await model.commitEdit(renamed, model: editor) }
+            try await TunnelListSupport.eventually { await gate.waiting == 1 }
+            // Checked while the install is held: progress shown and cleared again would pass after the edit.
+            #expect(model.applyingProfileID == nil)
+            #expect(model.isBusy)
+            await gate.open()
+            _ = await edit.value
             #expect(model.applyingProfileID == nil)
             #expect(model.profiles.first?.name == "Home renamed")
             #expect(starts(rig.fake).isEmpty)
@@ -271,7 +279,9 @@
             #expect(statisticsCalls(rig.fake) == sampled)
             await rig.finish()
         }
+    }
 
+    private extension IOSTunnelListTests {
         @Test
         func `a failed sample shows nothing rather than stale counters`() async throws {
             let rig = try await rig(["Home"])

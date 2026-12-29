@@ -105,6 +105,7 @@ public nonisolated enum WGEXAccessibility {
         Entry(screen: .export, id: "wgex.export.done", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.exportFile", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.qr", requiredAtLaunch: false),
+        Entry(screen: .export, id: "wgex.export.qrImage", requiredAtLaunch: false),
         Entry(screen: .export, id: "wgex.export.share", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.status", requiredAtLaunch: false),
         Entry(screen: .importReview, id: "wgex.importReview.skipped", requiredAtLaunch: false),

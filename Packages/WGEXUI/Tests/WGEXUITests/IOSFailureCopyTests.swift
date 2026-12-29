@@ -13,6 +13,13 @@ private struct IOSFailureCopyTests {
         #expect(text.contains("permission to add VPN configurations") && text.contains("Try again"))
     }
 
+    @Test(arguments: ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"])
+    func `a missing profile gives the settings advice whatever its identifier`(_ text: String) throws {
+        let id = try #require(UUID(uuidString: text))
+        #expect(IOSFailureCopy.startFailure(.profileNotFound(id))
+            == "The tunnel could not start. Its settings need attention. Review the tunnel and save it again.")
+    }
+
     @Test
     func `every start failure is plain text with the category only, no code and no identifier`() {
         let errors: [TunnelError] = [
