@@ -129,6 +129,7 @@ class Repro:
         self.m08.TUNNEL = TUNNEL  # the row helpers name their tunnel by this module global
         self.session = self.live.Session("M04-T43-" + args.mode, {}, no_install=True)
         self.rows = self.m08.Rows(self.session, self.live, 1, self.auth)
+        self.rows.select_tunnel = self.select_tunnel  # the row helper takes the first sidebar row; other tunnels may stand above
         self.report = Path(args.report) if args.report else Path(self.session.output)
         self.report.mkdir(parents=True, exist_ok=True)
         self.log_path = self.report / f"routed-endpoint-{args.mode}.log"
@@ -198,6 +199,11 @@ class Repro:
         self.session.guest_file((HERE / "routed-endpoint-guest.sh").read_bytes(), "routed-endpoint-guest.sh")
         self.rows.ensure_service()
 
+    def select_tunnel(self):
+        """The tunnel page of wgex-lab-routed, whatever other lab tunnels the guest holds."""
+        self.session.lab("gui", "activate", "WGEX")
+        self.session.select_profile(TUNNEL.removeprefix("wgex-lab-"))
+
     def ensure_profile(self, endpoint):
         """wgex-lab-routed for this endpoint, always imported idle through Review from the guest's current full4 file. An
         import of an earlier run is deleted, never reused: its keys may be older than the file's, and nothing here may read
@@ -206,14 +212,19 @@ class Repro:
         self.act("make-conf", wanted)
         self.rows.open_app()
         self.rows.dismiss_reviews()
+        earlier = self.rows.profile_id()
         self.rows.delete_previous()
         self.session.lab("gui", "run", "open", "-a", "WGEX", f"/Users/{self.live.GUEST_USER}/lab/{TUNNEL}.conf")
         if not self.rows.await_id("wgex.importReview.importLabel"):
             raise RuntimeError("Review did not open for the profile")
-        if self.rows.shown("wgex.importReview.duplicate"):
-            raise RuntimeError("Review still matches an existing tunnel after the previous one was deleted")
         self.rows.press("wgex.importReview.importLabel")
-        uuid = self.rows.wait(30, self.rows.profile_id)
+
+        def imported():
+            # An earlier tunnel that outlived its deletion keeps the name, and Review then adds the new one under another.
+            found = self.rows.profile_id()
+            return found if found != earlier else None
+
+        uuid = self.rows.wait(30, imported)
         if not uuid:
             raise RuntimeError("the profile was not stored after Import")
         self.log(f"profile {TUNNEL} {uuid} imported (endpoint {wanted})")
