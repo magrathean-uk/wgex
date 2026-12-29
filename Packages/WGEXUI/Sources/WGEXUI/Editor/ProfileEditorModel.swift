@@ -33,6 +33,9 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public let isScratch: Bool
 
     @ObservationIgnored package private(set) var sourceProfile: TunnelProfile
+    /// The document this editor opened on, whatever changes in the app's list or on disk while it is open. The owner's save
+    /// replaces this version only.
+    public let openedProfile: TunnelProfile
     @ObservationIgnored private var initialDraft: ProfileEditorDraft
     @ObservationIgnored private var privateKey: EditorSecret?
     @ObservationIgnored private var presharedKeys: [UUID: EditorSecret] = [:]
@@ -65,7 +68,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
         isScratch: Bool = false,
     ) {
         let initial = ProfileEditorDraft(profile)
-        sourceProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
+        sourceProfile = profile; openedProfile = profile; draft = initial; initialDraft = initial; initialOriginal = profile.original?.text
         iosOnDemand = IOSOnDemandForm(policy: profile.onDemand)
         publicKey = profile.interface.publicKey; self.publicKeysInUse = publicKeysInUse
         self.allowsIncomplete = allowsIncomplete; self.isScratch = isScratch
@@ -93,7 +96,7 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     public var profileID: UUID { sourceProfile.id }
 
     /// The kill switch the editor opened with. The app compares it with the saved profile before the editor's own save.
-    public var openedKillSwitch: Bool { sourceProfile.protection.killSwitch }
+    public var openedKillSwitch: Bool { openedProfile.protection.killSwitch }
 
     public var description: String {
         "ProfileEditorModel(<redacted>)"
