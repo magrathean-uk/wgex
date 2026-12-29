@@ -264,8 +264,10 @@ guard and say why in the refusal.
   archive and compares it with the keys of the imported lab profiles without
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
-  no lab key to compare against fails. `redaction-setup` cannot be made from
-  outside the product and fails by name. `--dry-run` prints the plan only.
+  no lab key to compare against fails. A window that could not be read completely
+  is recorded as `unreadable`, never as showing no message. `redaction-setup`
+  cannot be made from outside the product and fails by name. `--dry-run` prints
+  the plan only.
 
 ### Procedures: one list
 

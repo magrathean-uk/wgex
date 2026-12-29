@@ -123,23 +123,53 @@ dest="$(awk -F': ' '$1 == "dest-path" {print $2}' "$record" | tail -n 1)"
 }
 old=wgex-diagnostics-old.zip
 
-# Reads the sheet state: saved (the Reveal button exists), error (with the message), or idle.
+# Reads the main window into `dump`. It succeeds only when the helper ran and walked the whole window (and, for an identifier,
+# did not find it): a failed, empty or cut-short read cannot show that a message is absent.
+read_window() {
+  dump="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 "$@" 2>&1)" || return 1
+  grep -Eq '^ax-walk: elements=[1-9][0-9]* truncated=0 errors=0( target=missing)?[[:space:]]*$' <<<"$dump"
+}
+# Reads the sheet state: saved (the Reveal button exists), error (with the message), idle, or unreadable. A message can come
+# late, so idle needs a complete round after the first five; three more rounds are for reads that failed.
 sheet_state() {
-  local n text
-  for ((n = 0; n < 6; n++)); do
-    text="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 wgex.settings.revealDiagnostics 2>&1 || true)"
-    if [[ "$text" == *'target=found'* ]]; then
+  local n complete dump
+  for ((n = 1; n <= 9; n++)); do
+    complete=1
+    read_window wgex.settings.revealDiagnostics || complete=0
+    if [[ "$dump" == *'target=found'* ]]; then
       echo saved
       return
     fi
-    text="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 wgex.settings.diagnosticsError 2>&1 || true)"
-    if [[ "$text" == *'target=found'* ]]; then
-      echo "error: $(printf '%s\n' "$text" | awk -F' [|] ' 'NR == 2 {sub(/^name=/, "", $2); print $2}')"
+    read_window wgex.settings.diagnosticsError || complete=0
+    if [[ "$dump" == *'target=found'* ]]; then
+      echo "error: $(printf '%s\n' "$dump" | awk -F' [|] ' 'NR == 2 {sub(/^name=/, "", $2); print $2}')"
+      return
+    fi
+    if ((n > 5 && complete)); then
+      echo idle
       return
     fi
     sleep 2
   done
-  echo idle
+  echo unreadable
+}
+# The same for the Log page: error, idle, or unreadable after three reads that were not complete.
+log_state() {
+  local n complete dump
+  for ((n = 1; n <= 3; n++)); do
+    sleep 2
+    complete=1
+    read_window || complete=0
+    if [[ "$dump" == *'The log could not be saved.'* ]]; then
+      echo error
+      return
+    fi
+    if ((complete)); then
+      echo idle
+      return
+    fi
+  done
+  echo unreadable
 }
 wait_panel() {
   local deadline=$((SECONDS + 40))
@@ -210,12 +240,9 @@ if ((do_log)); then
   else
     rec 'log-panel: none'
   fi
-  sleep 2
-  dump="$(asu osascript "$GUEST_GUI/ax-dump.applescript" WGEX 1 2>&1 || true)"
-  if [[ "$dump" == *'The log could not be saved.'* ]]; then
-    rec 'log-ui: error'
-    rec 'log-message: The log could not be saved.'
-  else rec 'log-ui: idle'; fi
+  ui="$(log_state)"
+  rec "log-ui: $ui"
+  [[ "$ui" != error ]] || rec 'log-message: The log could not be saved.'
   state_of log "$target" || exit 1
 fi
 
