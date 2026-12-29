@@ -118,6 +118,31 @@ class AnalyzeTests(unittest.TestCase):
         self.assertFalse(failed)
         self.assertTrue(any(line.startswith("first-flip: none in 60 s") for line in lines), lines)
 
+    def test_a_failed_lift_fails_an_otherwise_good_run_and_keeps_its_reason(self):
+        good = run([(t, GOOD if t < 112 or t >= 170 else BAD) for t in range(80, 240)])
+        for reason in M.LIFT_FAILURES:
+            lines, failed = M.analyze(good + "\n" + reason)
+            self.assertTrue(failed, reason)
+            self.assertEqual(lines[0], reason)
+            self.assertIn("recovery: +10.0 s", "\n".join(lines), "the figures stay in the report")
+            self.assertEqual(M.analyze(good.replace("E lift 160.0", reason))[0][0], reason, "a run with no lift mark says why")
+
+    def test_a_failed_flush_keeps_the_figures_that_need_no_lift(self):
+        blocked = run([(t, GOOD if t < 112 else BAD) for t in range(80, 240)]).replace("E lift 160.0", M.LIFT_FAILURES[0])
+        lines, failed = M.analyze(blocked)
+        self.assertTrue(failed)
+        self.assertEqual(lines, [M.LIFT_FAILURES[0], f"baseline: {GOOD}", f"first-flip: +12.0 s after the block, now {BAD}",
+                                 "recovery: n/a (no lift to measure from)", "samples: 160, about one per second, 0 gaps over 2.5 s"])
+
+    def test_the_guest_prints_the_failures_the_analysis_looks_for(self):
+        guest = (Path(M.__file__).parent / "tart/guest/peerloss.sh").read_text()
+        for reason in M.LIFT_FAILURES:
+            self.assertIn(f"echo '{reason}'", guest)
+
+    def test_a_failure_of_the_injection_step_is_left_to_its_own_judge(self):
+        good = run([(t, GOOD) for t in range(80, 240)])
+        self.assertFalse(M.analyze(good + "\nFAIL pfctl could not kill the states towards the endpoint")[1])
+
 
 class RestartTests(unittest.TestCase):
     def test_delay_rc_and_message_of_a_trial_are_kept(self):

@@ -70,7 +70,8 @@ SAMPLER
     shift 4
     [[ "$anchor" =~ ^com\.apple/[0-9a-z.-]+$ && "$max" =~ ^[0-9]+$ && "$ep" =~ ^([0-9]+\.){3}[0-9]+$ ]] || exit 1
     # Dead-man switch: the block lifts by itself even if the host loses the guest, so a run never strands the guest.
-    nohup bash -c 'sleep "$1"; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || sudo -n pfctl -X "$(cat "$3")"' _ "$max" "$anchor" "$stage/pf-token" >/dev/null 2>&1 </dev/null &
+    # It removes the token it released, so that a later lift does not try to release it again.
+    nohup bash -c 'sleep "$1"; sudo -n pfctl -a "$2" -F all; [ ! -s "$3" ] || { sudo -n pfctl -X "$(cat "$3")" && rm -f "$3"; }' _ "$max" "$anchor" "$stage/pf-token" >/dev/null 2>&1 </dev/null &
     block info
     sudo -n pfctl -s info 2>/dev/null || true
     info="$(sudo -n pfctl -s info 2>/dev/null || true)"
@@ -104,14 +105,26 @@ SAMPLER
     sudo -n pfctl -a "${2:?anchor}" -vsr 2>/dev/null || true
     ;;
   lift)
-    sudo -n pfctl -a "${2:?anchor}" -F all >/dev/null 2>&1 || echo 'FAIL the lab anchor could not be flushed'
-    printf 'E lift %s\n' "$(now)"
+    # The mark says that the block is gone, so a failed flush writes none. The token file goes only after the release worked:
+    # another lift can then try again. measure.py knows both FAIL lines (LIFT_FAILURES), and the exit status says the same.
+    failed=0
+    if sudo -n pfctl -a "${2:?anchor}" -F all >/dev/null 2>&1; then
+      printf 'E lift %s\n' "$(now)"
+    else
+      echo 'FAIL the lab anchor could not be flushed'
+      failed=1
+    fi
     if [[ -s "$stage/pf-token" ]]; then
-      sudo -n pfctl -X "$(<"$stage/pf-token")" >/dev/null 2>&1 || echo 'FAIL the pf reference could not be released'
-      rm -f "$stage/pf-token"
+      if sudo -n pfctl -X "$(<"$stage/pf-token")" >/dev/null 2>&1; then
+        rm -f "$stage/pf-token"
+      else
+        echo 'FAIL the pf reference could not be released'
+        failed=1
+      fi
     fi
     block lab-rules-after-lift
     sudo -n pfctl -a "$2" -sr 2>/dev/null || true
+    exit "$failed"
     ;;
   *) exit 2 ;;
 esac

@@ -141,6 +141,49 @@ class PeerlossGuestTests(GuestHarness):
         self.assertEqual((result.returncode, result.stdout), (0, "192.0.2.10 51820 en0\n"), result.stderr)
         self.assertNotIn("SYNTHETIC", result.stdout + result.stderr)
 
+    def lift(self, *failing, token="4242"):
+        """One lift with a saved token, in which each pfctl call that contains one of `failing` fails."""
+        stage = self.home / "lab/peerloss"
+        stage.mkdir(parents=True, exist_ok=True)
+        (stage / "pf-token").write_text(token + "\n")
+        refuse = "".join(f"\n[[ \"$*\" != *'{text}'* ]] || exit 1" for text in failing)
+        (self.bin / "sudo").write_text(FAKES["sudo"].replace("esac", "esac" + refuse))
+        return self.run_script("peerloss.sh", "lift", "com.apple/000.wgex-lab"), stage / "pf-token"
+
+    def test_a_lift_that_worked_leaves_one_mark_and_no_token(self):
+        result, token = self.lift()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(re.findall(r"(?m)^E lift \d+\.\d+$", result.stdout)), 1, result.stdout)
+        self.assertNotIn("FAIL", result.stdout)
+        self.assertFalse(token.exists())
+        self.index(r"pfctl -X 4242$")
+
+    def test_a_failed_flush_fails_the_lift_and_writes_no_mark(self):
+        result, token = self.lift(" -F all")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL the lab anchor could not be flushed", result.stdout.splitlines())
+        self.assertNotIn("E lift", result.stdout)
+        self.assertFalse(token.exists(), "the reference was released all the same")
+
+    def test_a_failed_release_fails_the_lift_and_keeps_the_token_for_the_next_one(self):
+        result, token = self.lift(" -X ")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL the pf reference could not be released", result.stdout.splitlines())
+        self.assertIn("E lift", result.stdout, "the block itself is gone")
+        self.assertEqual(token.read_text(), "4242\n")
+
+    def test_the_timer_of_the_block_removes_a_token_only_when_it_released_it(self):
+        text = (GUEST / "peerloss.sh").read_text()
+        timer = re.search(r"nohup bash -c '([^']+)' _ ", text)[1]
+        token = self.root / "pf-token"
+        for refuse, left in (("", False), ("\n[[ \"$*\" != *' -X '* ]] || exit 1", True)):
+            with self.subTest(left=left):
+                token.write_text("4242\n")
+                (self.bin / "sudo").write_text(FAKES["sudo"].replace("esac", "esac" + refuse))
+                subprocess.run(["bash", "-c", timer, "_", "1", "com.apple/000.wgex-lab", str(token)], check=False, timeout=60,
+                               env={"PATH": f"{self.bin}:/usr/bin:/bin", "LOG": str(self.log), "STATE": str(self.state)})
+                self.assertEqual(token.exists(), left)
+
 
 class RestartUpGuestTests(GuestHarness):
     def setUp(self):

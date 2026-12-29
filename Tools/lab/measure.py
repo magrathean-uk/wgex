@@ -103,6 +103,8 @@ def effect(direction, traffic, text):
     return lines, failed
 
 
+# What tart/guest/peerloss.sh prints when its lift fails. A FAIL line of the injection is not here: verify and effect judge that step.
+LIFT_FAILURES = ("FAIL the lab anchor could not be flushed", "FAIL the pf reference could not be released")
 SAMPLE = re.compile(r"^S (\d+\.\d+) (ok|FAIL)(?: (.*))?$")
 
 
@@ -120,8 +122,18 @@ def parse_samples(text):
 
 def analyze(text):
     """(report lines, failed). Every figure is a number or an explicit FAIL, never blank."""
+    seen = set(text.splitlines())
+    unlifted = [line for line in LIFT_FAILURES if line in seen]
+    lines, failed = _figures(text, LIFT_FAILURES[0] in unlifted)
+    return unlifted + lines, failed or bool(unlifted)
+
+
+def _figures(text, flush_failed):
     marks, samples = parse_samples(text)
     inject, lift = marks.get("inject"), marks.get("lift")
+    no_lift = lift is None and flush_failed and bool(samples)
+    if no_lift:
+        lift = samples[-1][0]  # no moment of lifting is known: the figures before it still count
     if inject is None or lift is None:
         return ["FAIL the run has no inject or lift mark (it did not finish)"], True
     before = [s for s in samples if s[0] < inject]
@@ -134,7 +146,9 @@ def analyze(text):
                  else f"first-flip: none in {lift - inject:.0f} s of blocking (state never changed)")
     after = [s for s in samples if s[0] > lift]
     recovered = next((a for a, b in zip(after, after[1:]) if a[1] == base and b[1] == base), None)
-    if not flip:
+    if no_lift:
+        lines.append("recovery: n/a (no lift to measure from)")
+    elif not flip:
         lines.append("recovery: n/a (no flip)")
     elif recovered:
         lines.append(f"recovery: +{recovered[0] - lift:.1f} s after the block was lifted")
