@@ -71,7 +71,8 @@ through to `tart exec` (it already passes `clone`, `set`, `run`, `get`, `ip`).
    and build, the lab fixtures in force and the UTC time. The measurement commands below write
    it themselves at the top of each file they create, at the moment they create
    it, and save the exact scripts used (with their SHA-256) in `FILE.scripts/`
-   beside it, each under its path in `Tools/lab/`; nothing is a static copy. `WGEX_LAB_APP` selects a non-default
+   beside it, each under its path in `Tools/lab/`; nothing is a static copy. The
+   lifecycle, update and removal rows keep theirs under the bare file name. `WGEX_LAB_APP` selects a non-default
    bundle. Work in progress on a branch can be measured with
    `WGEX_LAB_ALLOW_DIRTY=1` (or `header --allow-dirty`): the header then says
    `git-tree: dirty`, so that evidence can never pass for a clean revision.

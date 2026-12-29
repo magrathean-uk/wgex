@@ -65,6 +65,7 @@ class EvidenceScriptsTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("lab: cannot", result.stderr)
                 self.assertNotIn("script:", target.read_text())
+                self.assertRegex(target.read_text().splitlines()[-1], r"^FAIL cannot (save|hash) ", "the file says that it is not whole")
 
 
 if __name__ == "__main__":

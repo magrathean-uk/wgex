@@ -16,6 +16,11 @@ measure_die() {
 guest_run() {
   bash "$MEASURE_DIR/clean-guest.sh" ${MEASURE_DRY[@]+"${MEASURE_DRY[@]}"} script "$@"
 }
+# Ends a run whose evidence file exists already: the reason stays in the file, so that a part of one never reads as a whole one.
+evidence_die() {
+  printf 'FAIL %s\n' "$2" >>"$1"
+  measure_die "$2"
+}
 # Starts an evidence file: the header is computed now, from this checkout, the receipt and the guest (revision, tree state,
 # receipt hash, guest OS build, fixtures in force, UTC time), never copied from an earlier file. The exact scripts used are
 # saved beside it, each under its path in Tools/lab/ (a host script and its guest script can share a name), and the hash is
@@ -31,9 +36,9 @@ evidence_begin() {
   copy="$file.scripts"
   mkdir -p "$copy"
   for script in "$@"; do
-    { mkdir -p "$copy/$(dirname "$script")" && cp "$LAB_ROOT/Tools/lab/$script" "$copy/$script"; } || measure_die "cannot save $script in $copy"
+    { mkdir -p "$copy/$(dirname "$script")" && cp "$LAB_ROOT/Tools/lab/$script" "$copy/$script"; } || evidence_die "$file" "cannot save $script in $copy"
     digest="$(shasum -a 256 <"$copy/$script" | cut -d' ' -f1)" || digest=''
-    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || measure_die "cannot hash $copy/$script"
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || evidence_die "$file" "cannot hash $copy/$script"
     printf 'script: %s sha256 %s\n' "$script" "$digest" >>"$file"
   done
   printf '\n' >>"$file"
