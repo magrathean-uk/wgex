@@ -30,7 +30,8 @@
         }
 
         private var shownIsEmpty: Bool {
-            showsRaw ? log.buffer.entries.isEmpty : lines.isEmpty
+            // One line per event, so emptiness needs no formatting.
+            showsRaw ? log.buffer.entries.isEmpty : model.status.recentEvents.isEmpty
         }
 
         package var body: some View {
