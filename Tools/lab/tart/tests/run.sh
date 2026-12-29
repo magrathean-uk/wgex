@@ -999,6 +999,20 @@ rm -rf "$ev"
 run_refuse 'a read that fails after printing the expected value fails the check' 'killswitch: FAIL cannot read the saved kill switch of wgex-lab-default' "${ks27[@]}" FAKE_KILLSWITCH_FAIL=late "${ks_check[@]}" on
 output_has 'the reason of a failed read stays visible' "^$guest_notice\$"
 rm -rf "$ev" "$facts_dir/reads"
+# The guest script itself, with a fake plutil: only true or false is a saved value, and anything else says why it is refused.
+ks_home="$work/ks-home"
+mkdir -p "$ks_home/Library/Application Support/WGEX/profiles" "$work/ks-bin"
+touch "$ks_home/Library/Application Support/WGEX/profiles/one.json"
+cat >"$work/ks-bin/plutil" <<'PLUTIL'
+#!/usr/bin/env bash
+case "$2" in profile.name) echo wgex-lab-default ;; profile.protection.killSwitch) echo "$FAKE_SAVED" ;; *) exit 1 ;; esac
+PLUTIL
+chmod +x "$work/ks-bin/plutil"
+# shellcheck disable=SC2016 # expanded by the inner shell
+ks_read=(env PATH="$work/ks-bin:$PATH" HOME="$ks_home" bash -c 'guest_guard() { :; }; script="$1"; shift; source "$script"' _ "$base/guest/settings-check.sh" killswitch wgex-lab-default)
+run_ok 'the guest reads a saved kill switch' env FAKE_SAVED=true "${ks_read[@]}"
+output_has 'the guest prints the saved value' '^killSwitch=true$'
+run_refuse 'the guest says why an invalid saved kill switch is refused' '^FAIL wgex-lab-default has a saved killSwitch that is neither true nor false$' env FAKE_SAVED=invalid "${ks_read[@]}"
 run_ok 'check exclusions passes when only the Expire countdown moved' env PATH="$work/py-bin:$PATH" WGEX_LAB_APP="$work/WGEX.app" FAKE_FACTS_DIR="$facts_dir" bash "$base/lab.sh" --dry-run check exclusions --out "$ev"
 output_has 'exclusions prints its check line' '^exclusions: ok pf rules and routes unchanged across the dump$'
 rm -rf "$ev" "$facts_dir/reads"
