@@ -7,7 +7,10 @@ public struct ImportReviewSummary: Equatable {
     public let peerCount: Int
     public let addresses: String
     public let routes: String
+    /// The DNS servers, then the search domains under their own label.
     public let dns: String
+    /// The search domains with their label, which says when no server puts them to use; nil when the file has none.
+    public let searchDomains: String?
     /// What the file sends outside the tunnel, every entry named; nil when it excludes nothing.
     public let exclusions: String?
     /// Warnings only; errors are shown as the reason an item is unavailable.
@@ -28,19 +31,23 @@ public extension ImportReviewModel {
         }
         let routes = RouteSummary.text(profile)
         let addresses = profile.interface.addresses.map(\.stringRepresentation).joined(separator: ", ")
-        let dns = profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")
+        let servers = profile.interface.dns.map(\.stringRepresentation).joined(separator: ", ")
+        let domains = profile.interface.searchDomains.joined(separator: ", ")
+        let domainLabel = servers.isEmpty ? ImportCopy.unusedSearchDomains : MacStrings.searchDomains
+        let searchDomains = domains.isEmpty ? nil : "\(domainLabel): \(domains)"
+        let dns = [servers.isEmpty ? ImportCopy.none : servers, searchDomains].compactMap(\.self).joined(separator: " · ")
         let exclusions = profile.exclusions.entries.map(\.text).joined(separator: ", ")
         return ImportReviewSummary(
             destination: destination, peerCount: profile.peers.count,
             addresses: addresses.isEmpty ? MacStrings.unavailable : addresses,
-            routes: routes, dns: dns.isEmpty ? ImportCopy.none : dns,
+            routes: routes, dns: dns, searchDomains: searchDomains,
             exclusions: exclusions.isEmpty ? nil : exclusions,
             warnings: diagnostics.filter { $0.severity == .warning },
         )
     }
 
     /// What a row of the iPhone and iPad list says under the tunnel before it can be added: what the file sends outside the
-    /// tunnel, every entry named, then each distinct warning with its line.
+    /// tunnel, every entry named, its search domains, then each distinct warning with its line.
     var listNotes: [String] {
         let summary = summary
         let exclusions = summary.exclusions.map { ["\(MacStrings.exclusions): \($0)"] } ?? []
@@ -48,6 +55,8 @@ public extension ImportReviewModel {
             issue.line.map { "\(EditorStrings.line($0)): \(issue.message)" } ?? issue.message
         }
         var seen = Set<String>()
-        return (exclusions + warnings + ImportReviewScreen.hookLines(for: summary.warnings)).filter { seen.insert($0).inserted }
+        let domains = summary.searchDomains.map { [$0] } ?? []
+        return (exclusions + domains + warnings + ImportReviewScreen.hookLines(for: summary.warnings))
+            .filter { seen.insert($0).inserted }
     }
 }

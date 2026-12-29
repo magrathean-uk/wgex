@@ -9,6 +9,7 @@ public nonisolated enum ImportCopy {
     public static let retry = "Choose Add to try again."
     public static let skippedTitle = "Not read"
     public static let none = "None"
+    public static let unusedSearchDomains = "Search domains (not used without a DNS server)"
     public static let confFileTooLarge = "This .conf file is larger than 256 KiB, the most WGEX reads."
     public static let archiveTooLarge = "This archive is larger than WGEX reads."
     public static let fileTooLarge = "This file is larger than 256 KiB, the most WGEX reads."
