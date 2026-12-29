@@ -26,6 +26,21 @@ private struct ZipArchiveScopeTests {
         #expect(try ZipArchiveReader.archive(Self.archive(entries)).map(\.0) == ["Büro", "Café", "\u{A0}", "Müller"])
     }
 
+    @Test
+    func `a skipped file is named as its configuration would be, however long the name`() throws {
+        let stem: [UInt8] = [0x42, 0x81, 0x72, 0x6F] // "Büro" in code page 437.
+        // Both cuts of the long names fall inside a two-byte character.
+        let long = String(repeating: "é", count: 1500) + "/a" + String(repeating: "é", count: 1500) + ".txt"
+        let entries = [
+            Entry(name: stem + Array(".txt".utf8), bytes: [1]), Entry(name: stem + Array(".conf".utf8), bytes: [65]),
+            Entry(name: Array(long.utf8), bytes: [1]), Entry(name: Array("a".utf8) + Array(long.utf8), bytes: [1]),
+        ]
+        let skipped = try ZipArchiveReader.scanNamingSkipped(Self.archive(entries)) { name, _ in #expect(name == "Büro") }
+        #expect(skipped.first == "Büro.txt")
+        #expect(skipped.count == 3)
+        #expect(skipped.dropFirst().allSatisfy { $0.hasSuffix("é.txt") && !$0.contains("\u{FFFD}") && !$0.contains("├") })
+    }
+
     @Test(arguments: [false, true])
     func `an oversized entry named like Finder metadata is judged by its first bytes and never expanded`(compressed: Bool) throws {
         let size = ZipArchiveReader.maximumEntryBytes + 1
