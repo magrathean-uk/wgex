@@ -938,11 +938,27 @@ class ReinstallFixtureTests(unittest.TestCase):
         self.assertIn("must already be saved", plan("import"))
 
 
+class ScriptedTime:
+    """`time` for a driver whose next scripted read, not the wait, changes the result."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 class OrderTests(unittest.TestCase):
     def midsave(self, lab, kind="edit"):
         report = L.Report(None, io.StringIO())
+        self.clock = ScriptedTime()
         try:
-            MID.run(kind, lab, report)
+            with mock.patch.object(MID, "time", self.clock):
+                MID.run(kind, lab, report)
         except MID.Stop as error:
             report.add(L.check("driver", False, str(error)))
         return report
@@ -960,6 +976,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions), calls)
         after_kill = calls[next(i for i, call in enumerate(calls) if call.startswith("guest app-kill")):]
         self.assertEqual(after_kill.count("open-app"), 2, after_kill)
+        self.assertEqual(self.clock.sleeps, [3], "one wait, for the one pending save")
         self.assertNotIn("FAIL", " ".join(line for line in (L.line(i) for i in report.items) if "driver" in line))
 
     def test_a_daemon_that_does_not_stop_is_never_saved_against_and_is_released(self):
