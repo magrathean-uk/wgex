@@ -2,8 +2,12 @@
 """M08-T16: the port-exclusion spike driver's pure parts (rule text generation, pfctl read-back and state parsing, probe
 plans, wire judgement and the go/no-go verdict) and the guest scripts' guards. Never a VM, never a guest, never a socket."""
 import importlib.util
+import json
 from pathlib import Path
+import tempfile
+import types
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -241,6 +245,52 @@ class RoundThreeTests(unittest.TestCase):
         bad = dict(good, b=P.judged("FAIL", "x"))
         self.assertEqual(P.round3_gate({"v1": {"checks": bad}, "v2": {"checks": good}}), ("go", "v2"))
         self.assertEqual(P.round3_gate({"v0": {"checks": good}, "v1": {"checks": bad}}), ("no-go", None))
+
+
+class TruncatedPeerRecordTests(unittest.TestCase):
+    """Spike.capture() with a fake session and clock: the route-to-only window (check h), whose probes must be seen nowhere."""
+
+    def h_state(self, dropped):
+        items = P.h_probes()
+        record = dict(packets=[], dropped=dropped)
+        result = dict(probes={item["id"]: dict(attempts=3, sent=3) for item in items})
+
+        class Session:
+            nonce, stage, captures = "n", "/stage", {}
+
+            def start_capture(self, iface, label):
+                self.captures["/remote/" + iface] = iface
+
+            def ssh(self, command, check=True, deadline=None):
+                return json.dumps(result).encode() if "m08-actions.sh probe" in command else b""
+
+            def peer(self, *args, check=True):
+                return json.dumps(record if args[-1].endswith(".json") else {}).encode()
+
+            def guest_file(self, data, name):
+                pass
+
+            def command(self, args, timeout=None):
+                return b""
+
+        session = Session()
+        spike = P.Spike(session, types.SimpleNamespace(tunnel_interfaces=lambda text: ["utun5"]), 1)
+        clock = types.SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None)
+        with tempfile.TemporaryDirectory() as folder, unittest.mock.patch.object(P, "time", clock), \
+                unittest.mock.patch.object(P.M08, "time", clock):
+            session.output = Path(folder)
+            try:
+                window, _ = spike.capture("h", items)
+            finally:
+                self.assertEqual(json.loads((session.output / "px-h-peer.json").read_text()), record, "the record is kept as evidence")
+        return P.judge(dict(good_measurements(), h=P.wire(items, window, U)))["h"]["state"]
+
+    def test_a_complete_record_can_show_that_nothing_reached_the_peer(self):
+        self.assertEqual(self.h_state(0), "PASS")
+
+    def test_a_record_with_omitted_packets_is_not_judged(self):
+        with self.assertRaisesRegex(P.M08.Precondition, "7 packets omitted"):
+            self.h_state(7)
 
 
 class GuestScriptTests(unittest.TestCase):

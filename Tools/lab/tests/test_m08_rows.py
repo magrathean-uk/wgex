@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import struct
 import tempfile
+import types
 import unittest
 import unittest.mock
 
@@ -196,6 +197,53 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(M.outcome([M.check("a", True, "s"), M.check("b", False, "t")]), ("failed", "b: t"))
         self.assertEqual(M.outcome([M.check("a", True, "s")]), ("passed", None))
         self.assertEqual(M.outcome([])[0], "failed")
+
+
+class TruncatedPeerRecordTests(unittest.TestCase):
+    """Rows.window() with a fake session and clock: one blocked probe that neither en0 nor the peer record shows."""
+
+    def window(self, dropped):
+        probe = next(p for p in M.address_probes() if p["expect"] == "blocked")
+        record = dict(packets=[[1.0, "udp", M.TUNNEL_ADDRESS, 1, M.TUNNEL_DST, 2, 0]], dropped=dropped)
+        result = dict(started=0, ended=1, probes={probe["id"]: dict(attempts=3, sent=3)})
+
+        class Session:
+            nonce, stage, captures = "n", "/stage", {}
+
+            def start_capture(self, iface, label):
+                self.captures["/remote/" + iface] = iface
+
+            def ssh(self, command, check=True, deadline=None):
+                return json.dumps(result).encode() if "m08-actions.sh probe" in command else b""
+
+            def peer(self, *args, check=True):
+                return json.dumps(record if args[-1].endswith(".json") else {}).encode()
+
+            def guest_file(self, data, name):
+                pass
+
+            def command(self, args, timeout=None):
+                return b""
+
+        session = Session()
+        rows = M.Rows(session, types.SimpleNamespace(tunnel_interfaces=lambda text: ["utun5"]), 1)
+        with tempfile.TemporaryDirectory() as folder, \
+                unittest.mock.patch.object(M, "time", types.SimpleNamespace(monotonic=lambda: 0.0, sleep=lambda seconds: None)):
+            session.output = Path(folder)
+            try:
+                return rows.window("main", [probe], M.context(GUEST))[0][probe["id"]]
+            finally:
+                self.assertEqual(json.loads((session.output / "main-peer.json").read_text()), record, "the record is kept as evidence")
+
+    def test_a_complete_record_can_show_that_a_probe_was_blocked(self):
+        self.assertTrue(self.window(0)["met"])
+
+    def test_a_record_with_omitted_packets_is_not_measured(self):
+        with self.assertRaises(M.Precondition) as caught:
+            self.window(1)
+        result, cause = M.outcome([], caught.exception)
+        self.assertEqual(result, "notMeasured")
+        self.assertIn("1 packets omitted", cause)
 
 
 class RecordTests(unittest.TestCase):
