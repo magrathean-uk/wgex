@@ -91,6 +91,7 @@ Cites `Tools/docs/check.py`, `./Tools/docs/check.py`, `Tools/docs/check.py:12`,
 ![image](img.png "t") [angle](<b c.md>) [angle titled](<b c.md> 't')
 [fragment](b.md#section) [query](b.md?x=1) [encoded](b%20c.md)
 [[nested] text](b.md) [![badge](img.png)](b.md) [`code`](b.md)
+[titled](b.md "Use [x](missing.md) and [x][missing] here")
 [url](https://example.org/x) [mail](mailto:someone@example.org)
 [proto](//example.org/x) [frag](#local) [up](../sibling.md)
 [escaped](c\(\).md) [escaped hash](b.md\#x) and a literal \` backtick,
@@ -212,6 +213,8 @@ negative "broken fragment file part" '[gone](missing.md#section)' \
   "relative link does not resolve: missing.md"
 negative "broken link inside nested image link" '[![badge](missing.png)](b.md)' \
   "relative link does not resolve: missing.png"
+negative "broken destination before a title with link syntax" '[x](missing.md "Use [x](b.md) here")' \
+  "relative link does not resolve: missing.md"
 negative "absolute link target" '[gone](/b.md)' "absolute link target: /b.md"
 negative "empty link target" '[gone]()' "empty link target"
 negative "malformed inline link" '[gone](missing.md "unterminated)' \

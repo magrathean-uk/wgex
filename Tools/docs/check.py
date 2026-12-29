@@ -393,7 +393,9 @@ def target_problem(raw, doc):
 
 def parse_inline(text, start):
     """Parse an inline destination and title after the "](" at start, on a
-    view with escapes masked. Return (dest_start, dest_end) or None."""
+    view with escapes masked. Return (dest_start, dest_end, close) or None,
+    where close is the index of the closing ")"; a title lies between
+    dest_end and close."""
     i = start + 2
     n = len(text)
 
@@ -440,7 +442,7 @@ def parse_inline(text, start):
         if after is None:
             return None
     if after < n and text[after] == ")":
-        return span
+        return (*span, after)
     return None
 
 
@@ -520,6 +522,8 @@ def check_file(path, errors):
         )
 
     for match in re.finditer(r"\]\(", struct):
+        if struct[match.start()] != "]":
+            continue  # inside the title of an earlier link
         if opening_bracket(struct, match.start()) < 0:
             continue
         number = line_of(struct, match.start())
@@ -527,6 +531,8 @@ def check_file(path, errors):
         if span is None:
             errors.append(f"{path}:{number}: malformed inline link or image")
             continue
+        # A title is plain text: brackets in it are neither links nor references.
+        struct = blank(struct, span[1], span[2])
         problem = target_problem(orig[span[0] : span[1]], path)
         if problem:
             errors.append(f"{path}:{number}: {problem}")
