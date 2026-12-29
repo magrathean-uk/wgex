@@ -122,7 +122,9 @@ Closing WGEX does not deactivate the tunnel.
 
 ## Adding a tunnel
 
-You need a WireGuard configuration made for this device. Do not reuse the same private key on two devices at once. If you do, WGEX warns you, because it can interrupt both connections.
+You need a WireGuard configuration made for this device. Do not use the same private key on two devices, because that can interrupt both connections. WGEX cannot see the tunnels on your other devices, so it cannot warn you about this.
+
+When you import or edit a tunnel, WGEX compares its key only with the other tunnels saved in WGEX on this device, and warns you if one has the same key. The Mac app also compares the tunnels in one import with each other. Without a warning, the key can still be in use on another device.
 
 ### On the Mac
 
