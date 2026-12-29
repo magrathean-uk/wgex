@@ -92,7 +92,12 @@
         /// (in the Add sheet when it is open, else as the window's message).
         func pasteImport() {
             guard !refusedWhileSaving() else { return }
-            guard let text = NSPasteboard.general.string(forType: .string),
+            importPasted(NSPasteboard.general.string(forType: .string))
+        }
+
+        /// What Paste does with the clipboard's text, apart from reading it, so that tests leave the system's clipboard alone.
+        func importPasted(_ text: String?) {
+            guard let text,
                   text.range(of: "[interface]", options: .caseInsensitive) != nil
             else {
                 importErrorMessage = MacStrings.clipboardHoldsNoConfiguration
