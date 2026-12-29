@@ -59,6 +59,31 @@
             }
         }
 
+        @Test func `a report that expires while the menu is built gives one reading`() {
+            let profile = TunnelProfile(name: "Home")
+            var status = TunnelStatus(
+                phase: .active(generation), protection: .protected, transport: nil, health: .idle, recentEvents: [],
+            )
+            status.activeProfileID = profile.id
+            status.measuredAt = date
+            status.measuredAtContinuous = 1000
+            let model = MacShellModel(
+                dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false),
+                profiles: [profile], now: date,
+            )
+            model.receive(status, at: date)
+            model.receiveConnection(.connected(daemonBuild: 1))
+            // Each reading of the clock is ten seconds later, so the report expires between two readings of the verdict.
+            var clock = 990.0
+            model.daemonHooks.continuousNow = { clock += 10; return clock }
+            let summary = MacStatusSummary(model: model)
+            #expect(summary.verdict == .protected)
+            #expect(summary.icon == .verified)
+            #expect(summary.title == "Status: Active")
+            let expired = MacStatusSummary(model: model)
+            #expect(expired.verdict == .unknown && expired.icon == .unknown && expired.title == "Status: Unknown")
+        }
+
         @Test func `an old report keeps the unknown mark and shows its age in the line and tooltip`() {
             let model = shell(phase: .active(generation), protection: .protected)
             model.tick(at: date.addingTimeInterval(120))
