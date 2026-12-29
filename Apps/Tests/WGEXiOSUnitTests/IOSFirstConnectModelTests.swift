@@ -19,6 +19,39 @@
         func nudge(address _: String) async {}
     }
 
+    /// Holds one answer until the test releases it, whether or not the waiting task was cancelled.
+    private actor HeldAnswer {
+        private(set) var entered = false
+        private var released = false
+        private var held: CheckedContinuation<Void, Never>?
+
+        func wait() async {
+            entered = true
+            if !released {
+                await withCheckedContinuation { held = $0 }
+            }
+        }
+
+        func release() {
+            released = true
+            held?.resume()
+            held = nil
+        }
+    }
+
+    /// A passing run whose web request answers only when released.
+    private struct HeldProbes: IOSSelfTestProbing {
+        let answer: HeldAnswer
+        func resolve(host _: String, server _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { .success }
+        func addresses(host _: String, timeout _: Duration) async -> [String] { ["198.51.100.7"] }
+        func head(host _: String, address _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome {
+            await answer.wait()
+            return .success
+        }
+
+        func nudge(address _: String) async {}
+    }
+
     /// What the app does with the self-test's verdict, and what it watches after setup, on the fake backend.
     @MainActor @Suite(.serialized)
     private struct IOSFirstConnectModelTests {
@@ -84,6 +117,30 @@
             await test.value
             #expect(model.selfTestFailure == nil && model.selfTestProgress == nil)
             #expect(model.migration?.selfTestDue(for: id) == true && !fake.calls.contains(.stop(id)))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test(arguments: [false, true])
+        func `a check cancelled while its web request is held judges nothing`(cancels: Bool) async throws {
+            let (model, fake, runner) = try await TunnelListSupport.rig(["Home"])
+            let id = migrated(model)
+            // Room for the whole run while the request is held.
+            model.selfTestTiming = (.seconds(10), .milliseconds(50))
+            let answer = HeldAnswer()
+            model.selfTestProbes = HeldProbes(answer: answer)
+            await model.setTunnel(id, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(id) }
+            let test = Task { await model.runSelfTest(id, connectionStart: .now - 60) }
+            try await TunnelListSupport.eventually { await answer.entered }
+            if cancels {
+                test.cancel()
+            }
+            await answer.release()
+            await test.value
+            // Uncancelled, the same answers record a pass.
+            #expect(model.migration?.selfTestDue(for: id) == cancels)
+            #expect(model.selfTestFailure == nil && !fake.calls.contains(.stop(id)))
+            #expect(model.selfTestProgress == nil && model.selfTestProfileID == nil)
             await TunnelListSupport.finish(model, runner)
         }
 
