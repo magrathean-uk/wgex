@@ -89,10 +89,12 @@ class ReaderTests(unittest.TestCase):
             if isinstance(self.history, Exception):
                 raise self.history
             return self.history
-        if args[0] == "diff":
-            return self.diff
-        if args[0] == "ls-files":
-            return self.untracked
+        if args[0] in ("diff", "ls-files"):
+            # Like Git, report only what lies at or under one of the paths after "--".
+            selected = args[args.index("--") + 1:]
+            changed = self.diff if args[0] == "diff" else self.untracked
+            return "\n".join(path for path in changed.splitlines()
+                             if any(path == root or path.startswith(root + "/") for root in selected))
         raise AssertionError(args)
 
     def read(self, path, *args, **kwargs):
