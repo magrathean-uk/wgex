@@ -126,7 +126,12 @@ public actor DNSConfigurator: DaemonDNSConfiguring {
             guard let resource = journal.snapshot().resources.first(where: { $0.generation == generation }),
                   let key = resource.dnsKey, let configuration = resource.dns else { return }
             let expected = try SyntheticDNSValue(configuration: configuration, searchOrder: searchOrder)
-            guard let existing = try await session.read(key: key), existing == expected else { return }
+            let existing = try await session.read(key: key)
+            guard let existing, existing == expected else {
+                // Gone or replaced: what was published here no longer makes a later value at this key ours.
+                if published[key] != existing { published.removeValue(forKey: key) }
+                return
+            }
             try await session.remove(key: key)
             published.removeValue(forKey: key)
         } catch let error as DaemonFailure where error.isPortFailure { throw error }

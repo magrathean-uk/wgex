@@ -19,7 +19,8 @@ internal extension WGEXCLICore {
         internal static let declined: Int32 = 10
     }
 
-    /// Rewrites the tunnel argument of a command from a name to its UUID, so every command below takes both. A command whose
+    /// Rewrites the tunnel argument of a command from a name to its UUID, so every command below takes both (`killswitch` and
+    /// `export` need the saved tunnel itself and use `savedTunnel`). A command whose
     /// shape is wrong is returned untouched and ends as usage, exactly as before. A name that matches nothing, or more than
     /// one tunnel, ends the command here with the candidates listed.
     func resolvingTunnelArgument(_ args: [String], json: Bool) -> Result<[String], CLIResult> {
@@ -28,13 +29,12 @@ internal extension WGEXCLICore {
         case "down" where args.count == 2: 1
         case "on-demand" where args.count == 3: 1
         case "boot-intent" where args.count == 3: 1
-        case "killswitch" where args.count == 3: 1
         case "cutover" where args.count == 5 && args[1] == "start": 2
         default: nil
         }
         // An option (`up --help`) is never a name; a tunnel whose name starts with a dash is reached by its UUID.
         guard let index, !args[index].hasPrefix("-") else { return .success(args) }
-        switch tunnelID(args[index], json: json) {
+        switch tunnelID(args[index], json: json, in: catalog) {
         case let .success(id):
             var resolved = args
             resolved[index] = id.uuidString
@@ -43,7 +43,24 @@ internal extension WGEXCLICore {
         }
     }
 
-    func tunnelID(_ argument: String, json: Bool) -> Result<UUID, CLIResult> {
+    /// The saved tunnel a command names, resolved and taken from one reading of the store, so that a change between two
+    /// readings never turns a name into another tunnel.
+    func savedTunnel(_ argument: String, json: Bool) -> Result<TunnelProfile, CLIResult> {
+        let reading = Result { try catalog.read() }
+        switch tunnelID(argument, json: json, in: CLITunnelCatalog { try reading.get() }) {
+        case let .failure(result): return .failure(result)
+        case let .success(id):
+            guard let profile = (try? reading.get())?.tunnels.first(where: { $0.id == id }) else {
+                return .failure(render(
+                    ["error": "tunnelNotFound", "id": id.uuidString], json: json,
+                    text: "tunnelNotFound: no saved tunnel has that UUID; run wgex list\n", code: TunnelExit.notFound,
+                ))
+            }
+            return .success(profile)
+        }
+    }
+
+    func tunnelID(_ argument: String, json: Bool, in catalog: CLITunnelCatalog) -> Result<UUID, CLIResult> {
         // A name is looked up in the store of the user this process runs as; under sudo that is root's, which is empty.
         if UUID(uuidString: argument) == nil, effectiveUserID() == 0 { return .failure(runWithoutSudo(json: json)) }
         do {
@@ -118,7 +135,7 @@ internal extension WGEXCLICore {
             ]
         }
         let fields: [String: Any] = ["tunnels": rows, "daemonReachable": status != nil, "unreadable": reading.unreadable]
-        var text = ordered.isEmpty ? "no tunnels\n" : Self.table(rows)
+        var text = ordered.isEmpty ? "no tunnels\n" : Self.table(rows, measured: status != nil)
         if status == nil { text += "daemon unavailable: states are unknown\n" }
         if reading.unreadable > 0 { text += "\(reading.unreadable) saved tunnel(s) cannot be read here; open WGEX\n" }
         return render(fields, json: json, text: text)
@@ -134,11 +151,13 @@ internal extension WGEXCLICore {
         }
     }
 
-    private static func table(_ rows: [[String: Any]]) -> String {
+    /// Without an answer from the service (`measured` false) nothing is known about on-demand, so no row says `off`.
+    private static func table(_ rows: [[String: Any]], measured: Bool) -> String {
         func cells(_ row: [String: Any]) -> [String] {
             [
                 CLIText.plain(row["name"] as? String ?? ""), row["id"] as? String ?? "", row["state"] as? String ?? "",
-                (row["killSwitch"] as? Bool) == true ? "on" : "off", (row["onDemand"] as? Bool) == true ? "on" : "off",
+                (row["killSwitch"] as? Bool) == true ? "on" : "off",
+                measured ? ((row["onDemand"] as? Bool) == true ? "on" : "off") : "unknown",
             ]
         }
         let all = [["NAME", "UUID", "STATE", "KILL SWITCH", "ON-DEMAND"]] + rows.map(cells)
@@ -155,14 +174,15 @@ internal extension WGEXCLICore {
     /// app's crash-safe save, so the running app makes it: `on` at once, `off` after the person approves a prompt there. This
     /// tool saves nothing itself and, after a "done", reads the saved tunnel again and reports what is actually stored.
     func killSwitch(_ args: [String], json: Bool) async -> CLIResult {
-        guard args.count == 3, let id = UUID(uuidString: args[1]), ["on", "off"].contains(args[2]) else { return usage(json: json) }
+        // An option is never a name, as in `resolvingTunnelArgument`.
+        guard args.count == 3, !args[1].hasPrefix("-"), ["on", "off"].contains(args[2]) else { return usage(json: json) }
         let enabled = args[2] == "on"
-        guard let reading = try? catalog.read(), let profile = reading.tunnels.first(where: { $0.id == id }) else {
-            return render(
-                ["error": "tunnelNotFound", "id": id.uuidString], json: json,
-                text: "tunnelNotFound: no saved tunnel has that UUID; run wgex list\n", code: TunnelExit.notFound,
-            )
+        let profile: TunnelProfile
+        switch savedTunnel(args[1], json: json) {
+        case let .failure(result): return result
+        case let .success(saved): profile = saved
         }
+        let id = profile.id
         let name = CLIText.plain(profile.name)
         guard profile.protection.killSwitch != enabled else {
             return render(

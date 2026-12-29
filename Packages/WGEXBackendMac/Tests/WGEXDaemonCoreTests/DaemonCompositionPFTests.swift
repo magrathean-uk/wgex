@@ -422,7 +422,10 @@ private extension DaemonCompositionPFTests {
             context: PFContext(underlay: PFInterface("en0"), consoleUID: 501), canaryProbe: { await system.probe() },
         )
         let controller = makeController(harness, enforcer: enforcer, measurePolicyInVerifier: true)
-        _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        let verdicts = try await labVerifierLines {
+            _ = try await controller.start(profileID: harness.profile.id, connectionUID: 501, secrets: ControllerHarness.bundle())
+        }
+        #expect(verdicts?.contains("verifier: unknown") != false && verdicts?.contains("verifier: protected") != true)
         guard case .active = await controller.status.phase else {
             await Issue.record("the start was refused: \(controller.status.phase)"); return
         }

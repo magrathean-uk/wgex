@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// swiftformat:disable redundantInternal
 #if WGEX_LAB_BUILD
     import Foundation
     import Synchronization
@@ -97,3 +98,22 @@
         }
     }
 #endif
+
+#if WGEX_LAB_BUILD
+    import Synchronization
+    @testable import WGEXDaemonCore
+#endif
+
+/// The public `verifier:` lines of `body`; nil outside Lab builds, which emit none.
+internal func labVerifierLines(_ body: @Sendable () async throws -> Void) async rethrows -> [String]? {
+    #if WGEX_LAB_BUILD
+        let lines = Mutex<[String]>([])
+        try await DaemonDiagnostics.$publicLineObserver.withValue({ line in lines.withLock { $0.append(line) } }) {
+            try await body()
+        }
+        return lines.withLock { $0.filter { $0.hasPrefix("verifier:") } }
+    #else
+        try await body()
+        return nil
+    #endif
+}

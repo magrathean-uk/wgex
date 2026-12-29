@@ -103,7 +103,8 @@ public actor SecureInstall: SecureInstallChecking {
                 identity = cached.identity
             } else {
                 identity = try system.checkIdentity(bundlePath: canonical, daemonPath: executable)
-                identityCache = (entries, identity)
+                // Only a match is remembered: a failure may be a momentary refusal of the checker, so the next call asks again.
+                identityCache = identity.bundle == .matched && identity.daemon == .matched ? (entries, identity) : nil
             }
             report.bundleIdentity = identity.bundle; report.daemonIdentity = identity.daemon
             if identity.bundle != .matched || identity.daemon != .matched {

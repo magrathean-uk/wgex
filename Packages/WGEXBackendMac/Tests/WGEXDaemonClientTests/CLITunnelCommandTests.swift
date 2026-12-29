@@ -323,3 +323,63 @@ private struct CLITunnelCommandTests {
         await client.disconnect()
     }
 }
+
+private extension CLITunnelCommandTests {
+    @Test
+    func `list calls on-demand unknown while the service cannot answer`() async throws {
+        let (service, _, transport, client) = clientFixture()
+        let home = try Sample.tunnel("Home", id: service.id, killSwitch: true)
+        _ = try await client.connect()
+        await transport.override(.error(.disconnected))
+        let core = cli(tunnels: [home], client: client)
+
+        let text = await core.run(["list"])
+        let row = try #require(text.output.split(separator: "\n").dropFirst().first)
+        #expect(row.split(separator: " ").suffix(3) == ["unknown", "on", "unknown"])
+        let json = await core.run(["list", "--json"])
+        let fields = try #require(JSONSerialization.jsonObject(with: Data(json.output.utf8)) as? [String: Any])
+        #expect(fields["daemonReachable"] as? Bool == false)
+
+        await transport.override(nil)
+        let answered = await core.run(["list"])
+        let measured = try #require(answered.output.split(separator: "\n").dropFirst().first)
+        #expect(measured.split(separator: " ").last == "off")
+        await client.disconnect()
+    }
+
+    @Test(arguments: [["export", "Home"], ["killswitch", "Home", "off"]])
+    func `a named export or unchanged kill switch resolves and loads from one reading`(_ arguments: [String]) async throws {
+        let (_, _, _, client) = clientFixture()
+        let first = try Sample.tunnel("Home"), renamed = try Sample.tunnel("Work", id: first.id)
+        let other = try Sample.tunnel("Home")
+        let reads = Mutex(0)
+        let catalog = CLITunnelCatalog {
+            let count = reads.withLock { $0 += 1; return $0 }
+            return CLITunnelReading(tunnels: count == 1 ? [first] : [renamed, other])
+        }
+        let result = await cli(client: client, catalog: catalog).run(arguments + ["--json"])
+        #expect(result.exitCode == 0)
+        #expect(result.output.contains(first.id.uuidString))
+        #expect(reads.withLock { $0 } == 1)
+        await client.disconnect()
+    }
+
+    @Test
+    func `import does not promise Replace for an unfinished file that matches a complete tunnel`() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (_, _, _, client) = clientFixture()
+        let core = try cli(tunnels: [Sample.tunnel("Draft")], client: client)
+        let draft = folder.appendingPathComponent("Draft.conf")
+
+        try Data(Sample.conf().replacingOccurrences(of: "Address = 10.0.0.2/32\n", with: "").utf8).write(to: draft)
+        let unfinished = await core.run(["import", draft.path, "--dry-run"])
+        #expect(unfinished.output.contains("the app only adds it as a new tunnel"))
+        #expect(!unfinished.output.contains("Replace"))
+
+        try Data(Sample.conf().utf8).write(to: draft)
+        let complete = await core.run(["import", draft.path, "--dry-run"])
+        #expect(complete.output.contains("the app offers Replace or Add as a new tunnel"))
+        await client.disconnect()
+    }
+}

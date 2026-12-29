@@ -468,3 +468,30 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 }
+
+private extension CLIFailureCategoriesTests {
+    /// Each read is held at the startup fence, so none follows the four of `observe`.
+    @Test(arguments: [["status"], ["status", "--json"], ["cutover", "status"], ["cutover", "status", "--json"]])
+    func `a status that stays recovering ends after its four reads`(_ arguments: [String]) async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        let before = await transport.requests.count
+        await transport.override(.error(.recovering))
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(arguments)
+        #expect(result.exitCode == 5)
+        #expect(!result.output.contains("protection="))
+        let reads = await transport.requests.dropFirst(before).map(\.kind).filter { $0 == .status || $0 == .statusTelemetry }
+        #expect(reads == Array(repeating: .statusTelemetry, count: 4))
+        await client.disconnect()
+    }
+
+    @Test
+    func `a status that answers on the fourth read is shown`() async throws {
+        let (_, _, transport, client) = clientFixture()
+        _ = try await client.connect()
+        await transport.queue(Array(repeating: .error(.recovering), count: 3), for: .statusTelemetry)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status"])
+        #expect(result.exitCode == 0)
+        await client.disconnect()
+    }
+}

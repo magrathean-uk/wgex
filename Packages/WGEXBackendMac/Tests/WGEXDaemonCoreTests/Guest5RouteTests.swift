@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
@@ -25,6 +26,25 @@ private struct Guest5RouteTests {
             #expect(message.error == ESRCH)
             #expect(RouteMessageCodec.isReply(message, operation: operation, sequence: 19, pid: 100))
         }
+    }
+
+    /// A sleep after each unrelated message would use up the two seconds before the reply at the end is read.
+    @Test
+    func `a reply queued behind unrelated messages is read before the deadline`() async throws {
+        let h = try NetworkPortHarness()
+        func message(sequence: Int32, pid: Int32) throws -> Data {
+            try RouteMessageCodec.build(.add, route: h.route, index: 7, sequence: sequence, pid: pid)
+        }
+        let request = try message(sequence: 19, pid: 100)
+        let unrelated = try [message(sequence: 19, pid: 101), message(sequence: 20, pid: 100), Data([1])]
+        let queue = Mutex((0 ..< 300).map { unrelated[$0 % unrelated.count] } + [request])
+        let socket = SystemRouteSocket(operations: .init(
+            open: { 123 }, write: { _, _ in nil },
+            read: { _ in queue.withLock { $0.isEmpty ? nil : $0.removeFirst() } }, close: { _ in },
+        ))
+        let reply = try await socket.exchange(request)
+        #expect(RouteMessageCodec.isReply(reply, operation: .add, sequence: 19, pid: 100))
+        #expect(queue.withLock { $0.isEmpty })
     }
 
     @Test
