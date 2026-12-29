@@ -56,12 +56,14 @@ def split_steps(text):
 
 
 def sections(text):
-    """Guest output is `== name` followed by that block's lines."""
+    """Guest output is `== name` followed by that block's lines. A repeated capture or peer (wg0) block adds to the earlier
+    one, so that no packet is lost; any other repeated section replaces it."""
     found, name = {}, None
     for line in text.splitlines():
         if line.startswith("== "):
             name = line[3:].strip()
-            found[name] = []
+            if name not in found or not name.startswith(("capture ", "wg0 ")):
+                found[name] = []
         elif name:
             found[name].append(line)
     return found
