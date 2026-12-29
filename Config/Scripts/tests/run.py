@@ -5800,8 +5800,8 @@ else:
         return stubs, state, world / "simctl-calls", {"STUB_SIM_STATE": str(state), "STUB_SIM_LOG": str(world / "simctl-calls"),
                                                        "STUB_XCODEBUILD_CALLS": str(world / "xcodebuild-calls")}
 
-    def ios_test_tree(self):
-        root = self.work / "ios-tree"
+    def ios_test_tree(self, parent=""):
+        root = self.work / parent / "ios-tree"
         for name in ("Config/Scripts/lib.sh", "Config/Scripts/test.sh"):
             (root / name).parent.mkdir(parents=True, exist_ok=True)
             self.copy_source(ROOT / name, root / name)
@@ -5811,6 +5811,11 @@ else:
         pin_fixture_project(root, "name: fixture\n")
         stamp_fixture_project(root)
         return root
+
+    @staticmethod
+    def checkout_key(root):
+        """The simulator key of a run without a stable key, computed here on its own: <checkout name>-<path digest>."""
+        return f"{root.name}-{hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:12]}"
 
     def run_hosted(self, root, world, target, key):
         stubs, _, _, extra = world
@@ -5887,15 +5892,45 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         names = sorted(device["name"] for devices in json.loads(world[1].read_text())["devices"].values() for device in devices
                        if device["name"].startswith("WGEX "))
-        self.assertEqual(names, ["WGEX iPhone coretrack001", "WGEX iPhone ios-tree"])
+        self.assertEqual(names, ["WGEX iPhone coretrack001", f"WGEX iPhone {self.checkout_key(root)}"])
         self.assertEqual(len([call for call in self.simctl_calls(world) if call[1] == "create"]), 2)
         destinations = self.xcodebuild_destinations(world)
         self.assertEqual(len(set(destinations[:3])), 1)
         self.assertNotEqual(destinations[0], destinations[3])
 
+    def test_same_named_checkouts_do_not_share_an_interactive_simulator_device(self):
+        """Two checkouts with one directory name get a device each without a stable key, and doctor looks up the one the tests use."""
+        roots = [self.ios_test_tree(parent) for parent in ("one", "two")]
+        world = self.simulator_world("sim-same-name")
+        for session in ({}, {"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, {"CLEAN_DEV_SESSION": "c-14e0dd4f8472"}):
+            for root in roots:
+                result = self.run_hosted(root, world, "ios", session)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        owned = {device["name"]: device["udid"] for devices in json.loads(world[1].read_text())["devices"].values()
+                 for device in devices if device["name"].startswith("WGEX ")}
+        names = [f"WGEX iPhone {self.checkout_key(root)}" for root in roots]
+        self.assertEqual(len(set(names)), 2)
+        self.assertEqual(sorted(owned), sorted(names))
+        self.assertEqual(self.xcodebuild_destinations(world), [f"id={owned[name]}" for name in names] * 3)
+        # a stable key still names the device whatever the checkout
+        for root in roots:
+            result = self.run_hosted(root, world, "ios", {"CLEAN_DEV_SESSION": "x-coretrack001"})
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("test: simulator WGEX iPhone coretrack001 ", result.stdout)
+        self.assertEqual(len(set(self.xcodebuild_destinations(world)[6:])), 1)
+        for name in ("Tools/doctor/doctor.sh", "Toolchain.lock"):
+            (roots[1] / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, roots[1] / name)
+        env = {name: value for name, value in os.environ.items() if name != "CODEX_THREAD_ID"}
+        env |= {"PATH": f"{world[0]}:{os.environ['PATH']}", "WGEX_OFFLINE": "1", "CLEAN_DEV_SESSION": "c-000000000000"} | world[3]
+        result = subprocess.run(["bash", str(roots[1] / "Tools/doctor/doctor.sh")], env=env, capture_output=True, text=True)
+        self.assertEqual(re.findall(r"^INFO +wgex simulator +(.*)$", result.stdout, re.M),
+                         [f"{names[1]} (present, {owned[names[1]]})"], result.stdout + result.stderr)
+
     def test_simulator_key_is_ascii_distinct_and_never_empty(self):
-        """M1-26 fix 6: LC_ALL=C reduction; "_" and "-" stay distinct; short keys whole; an empty key uses the checkout name."""
+        """M1-26 fix 6: LC_ALL=C reduction; "_" and "-" stay distinct; short keys whole; an empty key uses the checkout key."""
         root = self.ios_test_tree()
+        checkout = self.checkout_key(root)
         cases = [  # (environment, expected device name)
             ({"CLEAN_DEV_SESSION": "x-coretrack001"}, "coretrack001"),
             ({"CLEAN_DEV_SESSION": "x-ab_cd-ef"}, "ab.cd-ef"),
@@ -5906,11 +5941,11 @@ else:
             ({"CODEX_THREAD_ID": "019a-wgexcoretrack001"}, "wgexcoretrack001"[-12:]),
             ({"CLEAN_DEV_SESSION": "x-xxxxcaf\u00e9ab12", "LC_ALL": "en_US.UTF-8"}, "xxxxcafab12"),
             ({"CLEAN_DEV_SESSION": "x-ab.cd"}, "abcd"),
-            ({"CLEAN_DEV_SESSION": "x-!!!"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "x-"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, "ios-tree"),
-            ({"CLEAN_DEV_SESSION": "c-"}, "ios-tree"),
-            ({}, "ios-tree"),
+            ({"CLEAN_DEV_SESSION": "x-!!!"}, checkout),
+            ({"CLEAN_DEV_SESSION": "x-"}, checkout),
+            ({"CLEAN_DEV_SESSION": "c-19cbe308d40f"}, checkout),
+            ({"CLEAN_DEV_SESSION": "c-"}, checkout),
+            ({}, checkout),
         ]
         for extra, key in cases:
             with self.subTest(extra=extra):
@@ -5999,6 +6034,22 @@ else:
             rows[case] = found[0][1]
         self.assertEqual(rows["absent"], "WGEX iPhone coretrack001 (will be created on first hosted test)")
         self.assertEqual(rows["present"], "WGEX iPhone coretrack001 (present, ABCDEF01-2345-6789-ABCD-EF0123456789)")
+
+    def test_doctor_names_a_refused_build_base_as_the_reason_for_no_simulator_name(self):
+        """Without a stable key the name needs the build folder: the row gives the resolver's reason, not a missing key."""
+        tree = self.work / "doctor-base-tree"
+        for name in ("Tools/doctor/doctor.sh", "Toolchain.lock"):
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, tree / name)
+        world = self.simulator_world("doctor-base")
+        env = {name: value for name, value in os.environ.items() if name != "CODEX_THREAD_ID"}
+        env |= {"PATH": f"{world[0]}:{os.environ['PATH']}", "WGEX_OFFLINE": "1", "CLEAN_DEV_SESSION": "c-19cbe308d40f",
+                "WGEX_BUILD_ROOT": "relative/builds"} | world[3]
+        result = subprocess.run(["bash", str(tree / "Tools/doctor/doctor.sh")], env=env, capture_output=True, text=True)
+        rows = re.findall(r"^(\w+) +wgex simulator +(.*)$", result.stdout, re.M)
+        self.assertEqual(len(rows), 1, result.stdout + result.stderr)
+        self.assertEqual(rows[0][0], "INFO")
+        self.assertRegex(rows[0][1], r"^no name: build_root: WGEX_BUILD_ROOT/build base must be absolute")
 
     # ---- M1-26 fix pass 1: no leaked or half-made devices, runtime-checked reuse, bounded simctl calls, sim-prune ----
 
