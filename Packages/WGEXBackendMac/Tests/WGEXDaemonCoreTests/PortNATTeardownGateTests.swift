@@ -293,6 +293,12 @@ private struct PortNATTeardownGateTests {
         await gate.enable()
         let stop = Task { await S.stop(rig) }
         await gate.wait()
+        // The deadline arms on a task of its own. Armed after the advance, nothing would ever move the clock to it.
+        do { try await waitForCondition { rig.harness.clock.pendingSleeps.contains(.seconds(60)) } } catch {
+            await gate.release()
+            _ = await stop.value
+            throw error
+        }
         let start = await rig.system.calls.count
         rig.harness.clock.advance(.seconds(61))
         #expect(await !stop.value, "the stop expires")
