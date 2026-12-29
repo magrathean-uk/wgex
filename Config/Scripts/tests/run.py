@@ -2729,6 +2729,51 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         archive.write_text("corrupted archive")
         self.assertNotEqual(self.digest(root, "--verify", str(binary)).returncode, 0)
 
+    def test_verify_reads_each_archive_once_for_both_of_its_checks(self):
+        """The checksum and the embedded digest are taken from the same bytes, so they can never judge two different files."""
+        spec = importlib.util.spec_from_file_location("source_digest_under_test", ROOT / "Engine/scripts/source-digest.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        root = self.digest_tree()
+        digest = module.source_digest(root)
+        read, original = [], Path.read_bytes
+
+        def counted(path):
+            if path.name == "libwgex.a":
+                read.append(path.parent.name)
+            return original(path)
+
+        for test_support in (False, True):
+            platforms = ("macos",) if test_support else ("macos", "ios", "tvos", "ios-simulator", "tvos-simulator")
+            binary = self.work / f"binary-{test_support}"
+            xcf = binary / ("WGEXEngineTest.xcframework" if test_support else "WGEXEngine.xcframework")
+
+            def write(content):
+                libraries, slices = [], {}
+                for platform in platforms:
+                    archive = xcf / platform / "libwgex.a"
+                    archive.parent.mkdir(parents=True, exist_ok=True)
+                    archive.write_bytes(content)
+                    slices[platform] = {"libwgex_sha256": hashlib.sha256(content).hexdigest()}
+                    library = dict(LibraryIdentifier=platform, LibraryPath="libwgex.a", SupportedPlatform=platform.split("-")[0],
+                                   SupportedArchitectures=["arm64"])
+                    libraries.append(library | ({"SupportedPlatformVariant": "simulator"} if platform.endswith("-simulator") else {}))
+                (xcf / "Info.plist").write_bytes(plistlib.dumps({"AvailableLibraries": libraries}))
+                (binary / ("provenance-test.json" if test_support else "provenance.json")).write_text(
+                    json.dumps({"source_sha256": digest, "slices": slices}))
+
+            with self.subTest(test_support=test_support), patch.object(Path, "read_bytes", counted):
+                write(b"archive " + digest.encode())
+                read.clear()
+                module.verify(root, binary, test_support)
+                self.assertEqual(sorted(read), sorted(platforms))
+                (xcf / "macos/libwgex.a").write_bytes(b"changed " + digest.encode())
+                with self.assertRaisesRegex(ValueError, "archive checksum differs"):
+                    module.verify(root, binary, test_support)
+                write(b"archive with another digest")
+                with self.assertRaisesRegex(ValueError, "lacks the source digest"):
+                    module.verify(root, binary, test_support)
+
     def test_single_slice_cannot_select_production_output(self):
         root = self.digest_tree()
         for name in ("Engine/scripts/build-xcframework.sh", "Engine/scripts/lib.sh",
