@@ -15,7 +15,8 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case replaced(by: String?)
         /// The tunnel is on and no handshake came in time. `quiet` is a tunnel for which that is normal.
         case noReply(quiet: Bool)
-        /// The start did not happen; `connection` says why, when that is known, and what is connected now.
+        /// The start did not happen, or the tunnel was on (`isUp`) and went off before the server had answered; `connection` says
+        /// why, when that is known, and what is connected now.
         case failed(connection: String)
     }
 
@@ -77,13 +78,19 @@ public struct IOSImportOutcome: Equatable, Sendable {
     }
 
     /// Live status names another tunnel, `name`, as the one that is on or on its way up. That ends the wait only once this one
-    /// was on: before that it is a late report about the tunnel that ran before.
+    /// was on: before that it is a late report about the tunnel that ran before. The system can report this tunnel's end first.
     public mutating func observeOther(_ phase: TunnelPhase, name: String?) {
-        guard awaitsReply else { return }
+        guard awaitsReply || wentOff else { return }
         switch phase {
         case .idle, .failed, .stopping: break
         default: start = .replaced(by: name)
         }
+    }
+
+    /// The tunnel was on and went off again before the server had answered.
+    private var wentOff: Bool {
+        if case .failed = start { return isUp }
+        return false
     }
 
     /// A split tunnel without a keepalive sends nothing until something uses one of its addresses, so no handshake is no sign
@@ -118,6 +125,7 @@ public struct IOSImportOutcome: Equatable, Sendable {
         case .replaced(nil): "“\(name)” was on, then the connection changed to another tunnel."
         case .noReply(quiet: true): "“\(name)” is on, no reply yet. \(PlatformStrings.noReplyQuietNote)"
         case .noReply(quiet: false): "“\(name)” is on, but the server has not answered."
+        case let .failed(connection) where isUp: "“\(name)” was on, then it went off. It is saved and stays in the list. \(connection)"
         case let .failed(connection): "“\(name)” could not be started. It is saved and stays in the list. \(connection)"
         }
     }

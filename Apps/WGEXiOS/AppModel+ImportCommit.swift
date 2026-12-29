@@ -93,12 +93,12 @@ internal extension AppModel {
 
     /// Follows live status for the tunnel an Add and Activate asked to start.
     func observeImportOutcome(_ update: TunnelStatus) {
-        guard let outcome = importOutcome, outcome.isAwaited else { return }
+        guard let outcome = importOutcome else { return }
         if let other = update.activeProfileID, other != outcome.profileID {
             importOutcome?.observeOther(update.phase, name: profiles.first { $0.id == other }?.name)
             return
         }
-        guard update.activeProfileID != nil || requestedProfileID == outcome.profileID else { return }
+        guard outcome.isAwaited, update.activeProfileID != nil || requestedProfileID == outcome.profileID else { return }
         importOutcome?.observe(update.phase)
         guard importOutcome?.awaitsReply == true, watch.replyWatch == nil else { return }
         watch.replyWatch = Task {

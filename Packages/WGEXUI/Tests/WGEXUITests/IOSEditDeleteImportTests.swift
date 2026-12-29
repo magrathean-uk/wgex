@@ -192,39 +192,6 @@ private struct IOSEditDeleteImportTests {
     }
 
     @Test
-    func `another tunnel that takes over ends the wait once this one was on`() {
-        let generation = Generation(rawValue: 1), other = Generation(rawValue: 2)
-        var outcome = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting, previousName: "Home")
-        // Before Office was on, a report about Home is late and says nothing about Office.
-        outcome.observeOther(.active(generation), name: "Home")
-        outcome.observe(.preparing(other))
-        outcome.observeOther(.active(generation), name: "Home")
-        #expect(outcome.start == .connecting)
-        outcome.observe(.active(other))
-        outcome.observeOther(.stopping(generation, reason: .userRequested), name: "Home")
-        #expect(outcome.awaitsReply)
-        for reply in [false, true] {
-            var ended = outcome
-            if reply { ended.unanswered(quiet: false) }
-            ended.observeOther(.preparing(Generation(rawValue: 3)), name: "Cafe")
-            #expect(!ended.isAwaited && ended.isFinished)
-            #expect(ended.startLine == "“Office” was on, then the connection changed to “Cafe”.")
-            // A reply that was under way, or the end of the wait, changes nothing afterwards.
-            ended.answered()
-            ended.unanswered(quiet: false)
-            #expect(ended.start == .replaced(by: "Cafe"))
-        }
-        // A tunnel that is not in the list has no name to give.
-        var unnamed = outcome
-        unnamed.observeOther(.active(Generation(rawValue: 3)), name: nil)
-        #expect(unnamed.startLine == "“Office” was on, then the connection changed to another tunnel.")
-        // An answered result is settled.
-        outcome.answered()
-        outcome.observeOther(.active(Generation(rawValue: 3)), name: "Cafe")
-        #expect(outcome.start == .started)
-    }
-
-    @Test
     func `only a split tunnel without a keepalive is expected to stay quiet`() throws {
         func tunnel(_ routes: [String], keepalive: UInt16? = nil) throws -> TunnelProfile {
             var tunnel = profile("Home")
@@ -293,6 +260,63 @@ private struct IOSEditDeleteImportTests {
         #expect(IOSSelectionRecovery.replacement(removed: ids[0], oldIDs: [ids[0]], newIDs: []) == nil)
         // The selection survived.
         #expect(IOSSelectionRecovery.replacement(removed: ids[0], oldIDs: ids, newIDs: ids) == nil)
+    }
+}
+
+/// #202: the tunnel was on, and its connection ended or changed before the server had answered.
+private extension IOSEditDeleteImportTests {
+    @Test
+    func `another tunnel that takes over ends the wait once this one was on`() {
+        let generation = Generation(rawValue: 1), other = Generation(rawValue: 2)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting, previousName: "Home")
+        // Before Office was on, a report about Home is late and says nothing about Office.
+        outcome.observeOther(.active(generation), name: "Home")
+        outcome.observe(.preparing(other))
+        outcome.observeOther(.active(generation), name: "Home")
+        #expect(outcome.start == .connecting)
+        outcome.observe(.active(other))
+        outcome.observeOther(.stopping(generation, reason: .userRequested), name: "Home")
+        #expect(outcome.awaitsReply)
+        for reply in [false, true] {
+            var ended = outcome
+            if reply { ended.unanswered(quiet: false) }
+            ended.observeOther(.preparing(Generation(rawValue: 3)), name: "Cafe")
+            #expect(!ended.isAwaited && ended.isFinished)
+            #expect(ended.startLine == "“Office” was on, then the connection changed to “Cafe”.")
+            // A reply that was under way, or the end of the wait, changes nothing afterwards.
+            ended.answered()
+            ended.unanswered(quiet: false)
+            #expect(ended.start == .replaced(by: "Cafe"))
+        }
+        // A tunnel that is not in the list has no name to give.
+        var unnamed = outcome
+        unnamed.observeOther(.active(Generation(rawValue: 3)), name: nil)
+        #expect(unnamed.startLine == "“Office” was on, then the connection changed to another tunnel.")
+        // An answered result is settled.
+        outcome.answered()
+        outcome.observeOther(.active(Generation(rawValue: 3)), name: "Cafe")
+        #expect(outcome.start == .started)
+    }
+
+    @Test(arguments: [false, true])
+    func `a tunnel that was on and went off is not called never started`(afterNoReply: Bool) {
+        let generation = Generation(rawValue: 1), other = Generation(rawValue: 2)
+        var outcome = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting)
+        outcome.observe(.active(generation))
+        if afterNoReply { outcome.unanswered(quiet: false) }
+        outcome.observe(.stopping(generation, reason: .userRequested))
+        outcome.observe(.idle)
+        #expect(!outcome.isAwaited)
+        #expect(outcome.startLine == "“Office” was on, then it went off. It is saved and stays in the list. Nothing is connected.")
+        // The system can report the end before the tunnel that takes over.
+        outcome.observeOther(.preparing(other), name: "Cafe")
+        #expect(outcome.start == .replaced(by: "Cafe"))
+        // A tunnel that never came on did not start, whatever runs afterwards.
+        var never = IOSImportOutcome(profileID: UUID(), name: "Office", start: .connecting)
+        never.observe(.preparing(generation))
+        never.observe(.idle)
+        never.observeOther(.active(other), name: "Cafe")
+        #expect(never.startLine.contains("could not be started"))
     }
 }
 
