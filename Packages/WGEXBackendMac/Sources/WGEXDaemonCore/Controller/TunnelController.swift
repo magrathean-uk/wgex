@@ -55,6 +55,9 @@ public actor TunnelController {
         didSet {
             if !acceptingRequests {
                 revokeCommitAdmissions(DaemonFailure.controllerRecoveryRequired)
+            } else if !oldValue {
+                // A failed update or a reinstall: on-demand decides again, on the state as it is now.
+                scheduleOnDemand(.inputSettled)
             }
         }
     }

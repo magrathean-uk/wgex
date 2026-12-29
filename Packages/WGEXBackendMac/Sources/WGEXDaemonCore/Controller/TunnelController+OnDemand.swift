@@ -257,7 +257,10 @@ internal extension TunnelController {
         repeat {
             onDemand.rerun = false
             await drainLifecycle()
-            guard let armed = onDemand.armed, onDemand.settleToken == nil, onDemand.ask == nil, onDemand.pendingInputs == 0 else {
+            // With admission closed no ticket passes, so a decision would be taken again and again.
+            guard acceptingRequests, let armed = onDemand.armed, onDemand.settleToken == nil, onDemand.ask == nil,
+                  onDemand.pendingInputs == 0
+            else {
                 publishOnDemand()
                 return
             }
@@ -285,7 +288,8 @@ internal extension TunnelController {
         if needsRecovery || startup.reconciliationPending {
             return .paused(.recovering)
         }
-        if cutoverIsArmed {
+        // An unfinished rollback refuses every action as an armed trial does.
+        if cutoverIsArmed || journal.snapshot().cutover?.rollbackPending == true {
             return .paused(.cutoverArmed)
         }
         if !armed.startBeforeLogin, !onDemandOwnerIsConsole(armed) {
