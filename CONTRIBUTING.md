@@ -206,7 +206,9 @@ settings also leave the digest unchanged. It reuses a complete archive only when
 archive checksums match. The source digest is embedded in the existing
 `wgex_build_info().script_sha` field and recorded as `source_sha256` in provenance.
 `just engine --force` rebuilds; `just engine macos` writes a separate archive
-under the build root and leaves the production five-slice archive untouched.
+under the build root and leaves the production five-slice archive untouched. It
+takes the same lock as a full build, because a clean build of either kind empties
+the same Go cache.
 
 One engine build runs per tree at a time. `just engine` and `just engine-test`
 take an exclusive kernel lock (`flock`) on `Packages/WGEXEngine/.Binary.build.lock`

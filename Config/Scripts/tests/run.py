@@ -3307,6 +3307,72 @@ PY
                          ["WGEXEngine.xcframework", "WGEXEngineTest.xcframework", "provenance-test.json", "provenance.json"])
         self.assertTrue(self.engine_lock_is_free(root), "the build lock is still held")
 
+    def test_a_clean_full_build_and_a_clean_single_slice_never_share_the_go_cache_at_once(self):
+        """Both empty the per-slice cache of a clean build, so the second must wait for the first, whichever it is."""
+        root, env = self.engine_verifiable_writer_tree()
+        (root / "Packages/WGEXEngine/Binary").mkdir(parents=True)
+        library = root / "Engine/scripts/lib.sh"
+        library.write_text(library.read_text() + r'''
+build_slice() {
+  mkdir -p "$2" "$3"
+  if [[ "$1" == macos ]]; then
+    printf 'enter %s\n' "$$" >>"$WGEX_TEST_EVENTS"
+    printf '%s' "$$" >"$3/marker"
+    until [[ -e "$WGEX_TEST_GATE" ]]; do sleep 0.05; done
+    [[ "$(cat "$3/marker" 2>/dev/null)" == "$$" ]] || die "another build emptied the Go cache in use"
+    printf 'leave %s\n' "$$" >>"$WGEX_TEST_EVENTS"
+  fi
+  printf '%s' "$SCRIPT_SHA" >"$2/libwgex.a"
+}
+''')
+        script = str(root / "Engine/scripts/build-xcframework.sh")
+        slices = self.work / "builds" / checkout_folder(root) / "engine/slices/macos"
+        full, single = ["--clean"], ["--clean", "macos"]
+        for number, (first, second) in enumerate(((full, single), (single, full))):
+            with self.subTest(first=first, second=second):
+                events, gate = self.work / f"events-{number}", self.work / f"gate-{number}"
+                given = env | {"WGEX_TEST_EVENTS": str(events), "WGEX_TEST_GATE": str(gate), "WGEX_ENGINE_LOCK_WAIT": "60"}
+                logs = [self.work / f"log-{number}-{name}" for name in ("first", "second")]
+                running = []
+
+                def start(arguments, log):
+                    with open(log, "w") as handle:
+                        running.append(subprocess.Popen(["bash", script, *arguments], env=given, stdout=handle, stderr=subprocess.STDOUT))
+
+                def wait_until(ready, what):
+                    deadline = time.monotonic() + 60
+                    while not ready():
+                        self.assertLess(time.monotonic(), deadline, what + "\n" + "\n".join(log.read_text() for log in logs if log.exists()))
+                        time.sleep(0.05)
+
+                try:
+                    start(first, logs[0])
+                    wait_until(lambda: events.exists() and events.read_text(), "the first build never started to compile")
+                    impatient = {"WGEX_ENGINE_LOCK_WAIT": "0", "WGEX_TEST_EVENTS": os.devnull, "WGEX_TEST_GATE": "/"}
+                    refused = subprocess.run(["bash", script, *second], env=given | impatient, capture_output=True, text=True, timeout=60)
+                    self.assertNotEqual(refused.returncode, 0, "a build that may not wait started beside a running one")
+                    self.assertIn(".Binary.build.lock", refused.stderr)
+                    start(second, logs[1])
+                    wait_until(lambda: "waiting for the engine build" in logs[1].read_text() or len(events.read_text().splitlines()) > 1,
+                               "the second build neither waited nor compiled")
+                    gate.touch()
+                    for process, log in zip(running, logs):
+                        self.assertEqual(process.wait(timeout=120), 0, log.read_text())
+                finally:
+                    gate.touch()
+                    for process in running:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait()
+                lines = [line for line in events.read_text().splitlines() if not line.startswith("exit")]
+                self.assertEqual(lines, [f"{step} {process.pid}" for process in running for step in ("enter", "leave")])
+        self.assertEqual(self.digest(root, "--verify", str(root / "Packages/WGEXEngine/Binary")).returncode, 0)
+        self.assertEqual(list(json.loads((slices / "provenance.json").read_text())["slices"]), ["macos"])
+        self.assertTrue(self.engine_lock_is_free(root))
+        reused = self.run_engine_writer(root, env, "build-xcframework.sh")
+        self.assertEqual(reused.returncode, 0, reused.stderr)
+        self.assertIn("using existing five-slice XCFramework", reused.stdout)
+
     def engine_lock_is_free(self, root):
         """True when no process holds the engine build lock (a missing lock file is free; an old directory lock is not)."""
         lock = root / self.ENGINE_LOCK
