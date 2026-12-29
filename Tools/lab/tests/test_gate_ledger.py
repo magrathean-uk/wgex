@@ -196,6 +196,13 @@ class LedgerTests(unittest.TestCase):
                 self.assertTrue(any(needle in p for p in problems), problems)
         self.assertTrue(any("--initial" in p for p in G.verify_problems(qualified, True, None)))
 
+    def test_the_documented_qualification_command_verifies_the_second_ledger_against_the_first(self):
+        prefix = "python3 -I -B Tools/lab/gate-ledger.py "
+        lines = [line for line in (ROOT / "CONTRIBUTING.md").read_text().splitlines() if line.startswith(prefix + "verify ")]
+        self.assertEqual(len(lines), 1, lines)
+        args = G.parser().parse_args(lines[0].removeprefix(prefix).split())
+        self.assertEqual((args.ledger, args.initial, args.qualification, args.require_tests), ("SECOND", "FIRST", True, ["NAME"]))
+
     def test_no_tag_is_named_anywhere_in_the_tool(self):
         text = (ROOT / "Tools/lab/gate-ledger.py").read_text()
         self.assertNotIn("M04-rc", text)
