@@ -27,6 +27,11 @@ def module(name, filename):
 
 
 LIVE = module("recorded_live", "verdict-live.py")
+# Every Session makes a capture folder under the build root. For this recorded driver the build root is a folder of the test
+# process, removed when the process ends, so that the evidence can still be read by the assertions that follow a run.
+BUILD = tempfile.TemporaryDirectory(prefix="wgex-lab-replay-")
+CHECKOUT = LIVE.STATE.build_root(ROOT).name
+LIVE.STATE.build_root = lambda *_: Path(BUILD.name).resolve() / CHECKOUT
 V = module("recorded_verdict", "verdict.py")
 TABLE = json.loads((ROOT / "Tools/lab/leak-expectations.json").read_text())
 ROWS = json.loads((ROOT / "Tools/lab/rows.json").read_text())["rows"]
