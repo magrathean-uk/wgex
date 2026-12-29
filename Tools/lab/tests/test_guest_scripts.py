@@ -644,7 +644,7 @@ class OnDemandProfileTests(GuestHarness):
     # `on-demand ID on` arms ID, unless the file `stuck` says that another profile stays armed.
     WGEX = r"""#!/bin/bash
 case "$1" in
-  list) printf '{"tunnels":[{"name":"wgex-lab-default","id":"%s"},{"name":"wgex-lab-other","id":"%s"}]}\n' "$REQUESTED" "$OTHER" ;;
+  list) printf '{"unreadable":0,"tunnels":[{"name":"wgex-lab-default","id":"%s"},{"name":"wgex-lab-other","id":"%s"}]}\n' "$REQUESTED" "$OTHER" ;;
   status)
     echo status >>"$LOG"
     [[ ! -f "$STATE/unreadable" ]] || { echo 'not json'; exit; }
