@@ -265,6 +265,19 @@ class ReceiverHealthCauseTests(unittest.TestCase):
         self.assertEqual(record["healthCause"], "startControl")
         self.assertNotIn("healthPollGapSeconds", record)
 
+    def test_a_successful_end_control_keeps_the_gap_it_ran_into(self):
+        receiver = self.receiver()
+
+        def control(label):
+            receiver.last_poll = time.monotonic() - 2.0
+            receiver.poll()
+            return True
+        with patch.object(receiver, "control", side_effect=control):
+            receiver.finish()
+        record = receiver.record(9)
+        self.assertEqual(record["healthCause"], "pollGap")
+        self.assertTrue(all(item["healthy"] is False for item in record["receiverCoverage"]))
+
     def test_a_healthy_receiver_has_no_cause_fields(self):
         receiver = self.receiver()
         with patch.object(receiver, "control", return_value=True):

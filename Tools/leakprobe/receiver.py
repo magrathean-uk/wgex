@@ -207,11 +207,10 @@ class Receiver:
         return self.healthy
 
     def finish(self):
-        """The end control exchange; same short-circuit as before: a receiver already unhealthy skips it."""
-        was_healthy = self.healthy
-        self.healthy = was_healthy and self.control("end")
-        if was_healthy and not self.healthy:
-            self.health_cause = "endControl"
+        """The end control exchange; a receiver already unhealthy skips it. Success does not restore health: a poll gap
+        seen while the exchange runs stands."""
+        if self.healthy and not self.control("end"):
+            self.healthy, self.health_cause = False, "endControl"
 
     def health(self):
         """Cause fields for the record: absent while healthy. A failed control exchange names itself; otherwise the cause is the
