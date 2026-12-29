@@ -43,13 +43,13 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def run_text(argv, cwd=ROOT):
-    """stdout of a read-only query; empty on any failure."""
+def run_text(argv, cwd=ROOT, failed=""):
+    """Output of a read-only query; `failed` when it cannot start, times out or exits non-zero."""
     try:
         done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return (done.stdout + done.stderr).strip() if done.returncode == 0 else ""
+        return failed
+    return (done.stdout + done.stderr).strip() if done.returncode == 0 else failed
 
 
 def candidate_problems(sha, cwd=ROOT):
@@ -59,7 +59,10 @@ def candidate_problems(sha, cwd=ROOT):
     problems = []
     if run_text(["git", "rev-parse", "HEAD"], cwd) != sha:
         problems.append("HEAD is not the candidate; check out the candidate commit")
-    if run_text(["git", "status", "--porcelain", "--untracked-files=no"], cwd) != "":
+    status = run_text(["git", "status", "--porcelain", "--untracked-files=no"], cwd, failed=None)  # empty output means clean
+    if status is None:
+        problems.append("git status failed; whether tracked files match the candidate is unknown")
+    elif status:
         problems.append("tracked files differ from the candidate commit")
     if not run_text(["git", "branch", "--remotes", "--contains", sha], cwd):
         problems.append("no remote branch contains the candidate; it is not public")
@@ -117,8 +120,9 @@ def guard(ledger):
 
 def step(args):
     ledger = load(args.ledger)
-    if guard(ledger):
-        return refuse(guard(ledger))
+    problems = guard(ledger)
+    if problems:
+        return refuse(problems)
     if any(item["name"] == args.name for item in ledger["steps"] + ledger["omissions"]):
         return refuse(["step name %s is already recorded" % args.name])
     log_dir = Path(str(args.ledger) + ".logs")
@@ -157,8 +161,9 @@ def tree_digests(paths):
 
 def binaries(args):
     ledger = load(args.ledger)
-    if guard(ledger):
-        return refuse(guard(ledger))
+    problems = guard(ledger)
+    if problems:
+        return refuse(problems)
     found, repeated = tree_digests(args.paths)
     if not found:
         return refuse(["no files under the given paths"])
