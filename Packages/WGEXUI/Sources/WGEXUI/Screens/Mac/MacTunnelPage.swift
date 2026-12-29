@@ -342,13 +342,13 @@
             .padding([.horizontal, .bottom], 16)
         }
 
-        /// Saves for the selected tunnel, which is this page's tunnel (`saveStartup` acts on the selection).
+        /// Saves for this page's tunnel, named here because the selection can change before the task runs.
         var startup: Binding<MacStartupOption> {
             Binding(
                 get: { MacStartupOption(options: model.profiles.first { $0.id == profile.id }?.macOptions ?? profile.macOptions) },
                 set: { option in
                     guard model.selectedProfileID == profile.id else { return }
-                    Task { await model.saveStartup(option) }
+                    Task { await model.saveStartup(option, for: profile.id) }
                 },
             )
         }

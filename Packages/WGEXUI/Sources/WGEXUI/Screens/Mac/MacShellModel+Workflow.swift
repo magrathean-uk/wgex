@@ -86,6 +86,16 @@
         /// Commits an exclusive off/login/boot choice before updating the profile cache.
         func saveStartup(_ option: MacStartupOption) async {
             guard let profile = selectedProfile else { operationMessage = MacStrings.addAProfileBeforeChoosingA; return }
+            await saveStartup(option, of: profile)
+        }
+
+        /// The same for a choice made on one tunnel's page: dropped when that tunnel is no longer the selected one, or is gone.
+        func saveStartup(_ option: MacStartupOption, for id: UUID) async {
+            guard let profile = selectedProfile, profile.id == id else { return }
+            await saveStartup(option, of: profile)
+        }
+
+        private func saveStartup(_ option: MacStartupOption, of profile: TunnelProfile) async {
             guard option != MacStartupOption(options: profile.macOptions) else { return }
             // DEC-088: a tunnel without an address or a server has nothing to start at login or boot.
             guard option == .off || canActivate(profile) else { operationMessage = MacStrings.incompleteTunnelOptions; return }

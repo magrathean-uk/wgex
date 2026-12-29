@@ -261,6 +261,22 @@
         }
 
         @Test
+        func `a startup choice whose tunnel is no longer selected or gone is dropped`() async {
+            var saved: [UUID] = []
+            let model = shell(operations: MacShellOperations(saveStartup: { profile, _ in saved.append(profile.id) }))
+            let first = TunnelProfile(name: "First"), second = TunnelProfile(name: "Second")
+            model.profiles = [first, second]
+            model.selectedProfileID = second.id
+            await model.saveStartup(.login, for: first.id)
+            #expect(saved.isEmpty)
+            model.profiles = [second]
+            await model.saveStartup(.login, for: first.id)
+            #expect(saved.isEmpty)
+            await model.saveStartup(.login, for: second.id)
+            #expect(saved == [second.id])
+        }
+
+        @Test
         func `startup persists exclusive options and boot requires secure install`() async throws {
             let root = Self.scratch()
             defer { try? FileManager.default.removeItem(at: root) }
