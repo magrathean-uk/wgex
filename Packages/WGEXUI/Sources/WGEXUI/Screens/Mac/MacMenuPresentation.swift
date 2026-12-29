@@ -152,7 +152,9 @@
                     title: name,
                     command: .tunnel(profile.id),
                     enabled: !model.hostGuarded && !incomplete && (isOwner || isDestination
-                        ? (available || model.pendingAction == .connecting(profile.id)) : (!unknown && available)),
+                        ? (available || model.pendingAction == .connecting(profile.id)) : (!unknown && available))
+                        // Disarming needs the service: the last report still says armed after it has gone.
+                        && (model.tunnelEffect(profile) != .disableOnDemandAndDeactivate || model.canRunTunnelEffect(profile)),
                     checked: ticked,
                     help: incomplete ? model.activationBlocker(profile) ?? MacStrings.activationNeedsAddressAndServer
                         : name == profile.name ? effectHelp : profile.name + "\n" + effectHelp,

@@ -147,6 +147,21 @@
             #expect(rig.log.stops == 1)
         }
 
+        @Test func `the menu's armed row is disabled while the service is disconnected`() throws {
+            let rig = try rig(.armedUp)
+            func rowEnabled() -> Bool? {
+                MacMenuPresentation(model: rig.model).rows.first { $0.id == rig.a.id.uuidString }?.enabled
+            }
+            #expect(rowEnabled() == true)
+            rig.model.receiveConnection(.disconnected(lastError: nil))
+            #expect(rig.model.tunnelEffect(rig.a) == .disableOnDemandAndDeactivate)
+            #expect(!rig.model.canRunTunnelEffect(rig.a))
+            #expect(rowEnabled() == false)
+            rig.model.receiveConnection(.connected(daemonBuild: 10))
+            #expect(rowEnabled() == rig.model.canRunTunnelEffect(rig.a))
+            #expect(rowEnabled() == true)
+        }
+
         @Test(arguments: [MacPendingAction.disconnecting, .arming(UUID()), .disarming(UUID())])
         func `Cancel is not offered while a command that cannot be cancelled is running`(_ pending: MacPendingAction) throws {
             let rig = try rig(.armedUp)
