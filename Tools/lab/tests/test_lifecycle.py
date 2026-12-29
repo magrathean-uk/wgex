@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import unittest.mock
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 LAB = ROOT / "Tools/lab"
@@ -515,6 +515,103 @@ class FakeLab:
         return L.service_view(services())
 
 
+class ReinstallLab(FakeLab):
+    """The guest after a removal: `present` is the store document and the sidebar, `fixture` whether wgex-lab-default is saved."""
+
+    def __init__(self, present, fixture, baseline=None):
+        super().__init__()
+        self.stores = [store(present)]
+        self.baseline = store(present if baseline is None else baseline)
+        self.rows.tunnels = lambda: list(present)
+        self.rows.shown = lambda identifier: identifier == "wgex.main.setup"
+        self.rows.profile_id = lambda name: A if fixture and name == KEEP.LAB_PROFILE else None
+
+    def guest(self, action, *args, **kw):
+        super().guest(action, *args, **kw)
+        return self.baseline if action == "snapshot" else ""
+
+    def watch_no_reregister(self, seconds, step=10):
+        return L.service_view(services(job="absent", pid="none", pf=0, btm=[]))
+
+    def daemon_verdict(self):
+        return ("ok", "pid 412")
+
+
+class ReinstallFixtureTests(unittest.TestCase):
+    """The connection fixture wgex-lab-default over a purge (removed, so imported again) and a keep (part of the baseline)."""
+
+    IMPORT = "just lab clean import default FILE"
+
+    def reinstall(self, lab, variant, resume):
+        args = type("Args", (), dict(resume=resume, app="WGEX.app", newer=False))
+        report = L.Report(None, io.StringIO())
+        installed = subprocess.CompletedProcess([], 0)
+        with mock.patch.object(KEEP.subprocess, "run", return_value=installed):
+            KEEP.run("reinstall", variant, args, lab, report)
+        return report, {item["name"]: item for item in report.items}
+
+    def test_after_a_purge_the_empty_store_is_proved_before_the_fixture_import_is_asked_for(self):
+        report, items = self.reinstall(ReinstallLab({}, fixture=False), "purge", resume=False)
+        order = [item["name"] for item in report.items]
+        self.assertEqual(items["noTunnelsAfterPurge"]["status"], "ok")
+        self.assertLess(order.index("noTunnelsAfterPurge"), order.index("serviceApproval"))
+        self.assertEqual(report.code(), 3)
+        detail = items["serviceApproval"]["detail"]
+        positions = [detail.index(part) for part in ("Login Items", "import wgex-lab-default", self.IMPORT, "reinstall purge --continue")]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_a_fixture_that_is_already_there_fails_the_empty_store_check(self):
+        report, items = self.reinstall(ReinstallLab({A: OLD}, fixture=True), "purge", resume=False)
+        self.assertEqual(items["noTunnelsAfterPurge"]["status"], "FAIL")
+        self.assertEqual(report.code(), 1)
+
+    def test_resuming_a_purge_without_the_fixture_names_the_missing_step_and_never_connects(self):
+        lab = ReinstallLab({}, fixture=False)
+        report, items = self.reinstall(lab, "purge", resume=True)
+        self.assertEqual(items["connectionFixture"]["status"], "NEEDS-OWNER")
+        self.assertIn(self.IMPORT, items["connectionFixture"]["detail"])
+        self.assertEqual(report.code(), 3)
+        self.assertNotIn("connected", items)
+        self.assertFalse(any(call.startswith("guest connect") for call in lab.log.calls), lab.log.calls)
+
+    def test_resuming_a_purge_with_the_fixture_connects_and_checks_the_handshake(self):
+        lab = ReinstallLab({A: OLD}, fixture=True, baseline={B: DRAFT})
+        report, items = self.reinstall(lab, "purge", resume=True)
+        self.assertEqual((items["connected"]["status"], items["handshake"]["status"]), ("ok", "ok"))
+        self.assertNotIn("profileDocumentsUnchanged", items)  # the purge ended the baseline
+        self.assertEqual(report.code(), 0)
+        lab.peer_handshakes = lambda: "200\nK=\t50\n"
+        self.assertEqual(self.reinstall(lab, "purge", resume=True)[1]["handshake"]["status"], "FAIL")
+
+    def test_keep_still_compares_the_digests_and_asks_for_no_import_after_the_reinstall(self):
+        report, items = self.reinstall(ReinstallLab({A: OLD}, fixture=True), "keep", resume=False)
+        self.assertEqual((items["profileDocumentsUnchanged"]["status"], report.code()), ("ok", 3))
+        self.assertNotIn("import", items["serviceApproval"]["detail"])
+        self.assertEqual(self.reinstall(ReinstallLab({A: OLD}, fixture=True), "keep", resume=True)[0].code(), 0)
+        # A fixture imported only after the baseline changes the tunnel set, so the digests fail.
+        late = ReinstallLab({A: OLD, B: DRAFT}, fixture=True, baseline={B: DRAFT})
+        self.assertEqual(self.reinstall(late, "keep", resume=True)[1]["profileDocumentsUnchanged"]["status"], "FAIL")
+
+    def test_keep_without_the_fixture_fails_and_says_it_belongs_before_the_baseline(self):
+        lab = ReinstallLab({B: DRAFT}, fixture=False)
+        with self.assertRaises(KEEP.Stop) as stop:
+            self.reinstall(lab, "keep", resume=True)
+        self.assertIn("before the baseline", str(stop.exception))
+        self.assertLess(len(f"Stop: {stop.exception}"), 300)  # main() cuts the FAIL detail there
+        self.assertFalse(any(call.startswith("guest connect") for call in lab.log.calls), lab.log.calls)
+
+    def test_the_plans_name_the_fixture_where_it_is_needed(self):
+        def plan(*args, **kw):
+            return "\n".join(text for _, text in KEEP.steps(*args, **kw))
+        self.assertIn(self.IMPORT, plan("reinstall", "purge"))
+        self.assertNotIn(self.IMPORT, plan("reinstall", "keep"))
+        names_ = [name for name, _ in KEEP.steps("reinstall", "purge", resume=True)]
+        self.assertLess(names_.index("fixture"), names_.index("connect"))
+        phases = [name for name, _ in KEEP.steps("import")]
+        self.assertLess(phases.index("fixture"), phases.index("baseline"))
+        self.assertIn("must already be saved", plan("import"))
+
+
 class OrderTests(unittest.TestCase):
     def midsave(self, lab, kind="edit"):
         report = L.Report(None, io.StringIO())
@@ -597,103 +694,6 @@ class OrderTests(unittest.TestCase):
         with self.assertRaises(KEEP.Stop):
             KEEP.run("deny", None, Args, lab, report)
         self.assertFalse(any(call.startswith("press") for call in lab.log.calls))
-
-
-class ReinstallLab(FakeLab):
-    """The guest after a removal: `present` is the store document and the sidebar, `fixture` whether wgex-lab-default is saved."""
-
-    def __init__(self, present, fixture, baseline=None):
-        super().__init__()
-        self.stores = [store(present)]
-        self.baseline = store(present if baseline is None else baseline)
-        self.rows.tunnels = lambda: list(present)
-        self.rows.shown = lambda identifier: identifier == "wgex.main.setup"
-        self.rows.profile_id = lambda name: A if fixture and name == KEEP.LAB_PROFILE else None
-
-    def guest(self, action, *args, **kw):
-        super().guest(action, *args, **kw)
-        return self.baseline if action == "snapshot" else ""
-
-    def watch_no_reregister(self, seconds, step=10):
-        return L.service_view(services(job="absent", pid="none", pf=0, btm=[]))
-
-    def daemon_verdict(self):
-        return ("ok", "pid 412")
-
-
-class ReinstallFixtureTests(unittest.TestCase):
-    """The connection fixture wgex-lab-default over a purge (removed, so imported again) and a keep (part of the baseline)."""
-
-    IMPORT = "just lab clean import default FILE"
-
-    def reinstall(self, lab, variant, resume):
-        args = type("Args", (), dict(resume=resume, app="WGEX.app", newer=False))
-        report = L.Report(None, io.StringIO())
-        installed = subprocess.CompletedProcess([], 0)
-        with unittest.mock.patch.object(KEEP.subprocess, "run", return_value=installed):
-            KEEP.run("reinstall", variant, args, lab, report)
-        return report, {item["name"]: item for item in report.items}
-
-    def test_after_a_purge_the_empty_store_is_proved_before_the_fixture_import_is_asked_for(self):
-        report, items = self.reinstall(ReinstallLab({}, fixture=False), "purge", resume=False)
-        order = [item["name"] for item in report.items]
-        self.assertEqual(items["noTunnelsAfterPurge"]["status"], "ok")
-        self.assertLess(order.index("noTunnelsAfterPurge"), order.index("serviceApproval"))
-        self.assertEqual(report.code(), 3)
-        detail = items["serviceApproval"]["detail"]
-        positions = [detail.index(part) for part in ("Login Items", "import wgex-lab-default", self.IMPORT, "reinstall purge --continue")]
-        self.assertEqual(positions, sorted(positions))
-
-    def test_a_fixture_that_is_already_there_fails_the_empty_store_check(self):
-        report, items = self.reinstall(ReinstallLab({A: OLD}, fixture=True), "purge", resume=False)
-        self.assertEqual(items["noTunnelsAfterPurge"]["status"], "FAIL")
-        self.assertEqual(report.code(), 1)
-
-    def test_resuming_a_purge_without_the_fixture_names_the_missing_step_and_never_connects(self):
-        lab = ReinstallLab({}, fixture=False)
-        report, items = self.reinstall(lab, "purge", resume=True)
-        self.assertEqual(items["connectionFixture"]["status"], "NEEDS-OWNER")
-        self.assertIn(self.IMPORT, items["connectionFixture"]["detail"])
-        self.assertEqual(report.code(), 3)
-        self.assertNotIn("connected", items)
-        self.assertFalse(any(call.startswith("guest connect") for call in lab.log.calls), lab.log.calls)
-
-    def test_resuming_a_purge_with_the_fixture_connects_and_checks_the_handshake(self):
-        lab = ReinstallLab({A: OLD}, fixture=True, baseline={B: DRAFT})
-        report, items = self.reinstall(lab, "purge", resume=True)
-        self.assertEqual((items["connected"]["status"], items["handshake"]["status"]), ("ok", "ok"))
-        self.assertNotIn("profileDocumentsUnchanged", items)  # the purge ended the baseline
-        self.assertEqual(report.code(), 0)
-        lab.peer_handshakes = lambda: "200\nK=\t50\n"
-        self.assertEqual(self.reinstall(lab, "purge", resume=True)[1]["handshake"]["status"], "FAIL")
-
-    def test_keep_still_compares_the_digests_and_asks_for_no_import_after_the_reinstall(self):
-        report, items = self.reinstall(ReinstallLab({A: OLD}, fixture=True), "keep", resume=False)
-        self.assertEqual((items["profileDocumentsUnchanged"]["status"], report.code()), ("ok", 3))
-        self.assertNotIn("import", items["serviceApproval"]["detail"])
-        self.assertEqual(self.reinstall(ReinstallLab({A: OLD}, fixture=True), "keep", resume=True)[0].code(), 0)
-        # A fixture imported only after the baseline changes the tunnel set, so the digests fail.
-        late = ReinstallLab({A: OLD, B: DRAFT}, fixture=True, baseline={B: DRAFT})
-        self.assertEqual(self.reinstall(late, "keep", resume=True)[1]["profileDocumentsUnchanged"]["status"], "FAIL")
-
-    def test_keep_without_the_fixture_fails_and_says_it_belongs_before_the_baseline(self):
-        lab = ReinstallLab({B: DRAFT}, fixture=False)
-        with self.assertRaises(KEEP.Stop) as stop:
-            self.reinstall(lab, "keep", resume=True)
-        self.assertIn("before the baseline", str(stop.exception))
-        self.assertLess(len(f"Stop: {stop.exception}"), 300)  # main() cuts the FAIL detail there
-        self.assertFalse(any(call.startswith("guest connect") for call in lab.log.calls), lab.log.calls)
-
-    def test_the_plans_name_the_fixture_where_it_is_needed(self):
-        def plan(*args, **kw):
-            return "\n".join(text for _, text in KEEP.steps(*args, **kw))
-        self.assertIn(self.IMPORT, plan("reinstall", "purge"))
-        self.assertNotIn(self.IMPORT, plan("reinstall", "keep"))
-        names_ = [name for name, _ in KEEP.steps("reinstall", "purge", resume=True)]
-        self.assertLess(names_.index("fixture"), names_.index("connect"))
-        phases = [name for name, _ in KEEP.steps("import")]
-        self.assertLess(phases.index("fixture"), phases.index("baseline"))
-        self.assertIn("must already be saved", plan("import"))
 
 
 if __name__ == "__main__":
