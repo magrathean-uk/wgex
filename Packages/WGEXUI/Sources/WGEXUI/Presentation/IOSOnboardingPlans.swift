@@ -119,6 +119,12 @@ public nonisolated enum IOSOnboardingStep: Int, CaseIterable, Sendable {
         }
     }
 
+    /// Where a run saved on this step comes back: here while the run still shows it, else on the import step, when the
+    /// tunnels the later steps were about are gone.
+    public func resumed(imported: Bool, fromWireGuard: Bool) -> IOSOnboardingStep {
+        Self.sequence(imported: imported, fromWireGuard: fromWireGuard).contains(self) ? self : .bringTunnels
+    }
+
     /// The step after this one in `sequence(imported:fromWireGuard:)`; nil after the last.
     public func following(imported: Bool, fromWireGuard: Bool) -> IOSOnboardingStep? {
         Self.sequence(imported: imported, fromWireGuard: fromWireGuard).first { $0.rawValue > rawValue }

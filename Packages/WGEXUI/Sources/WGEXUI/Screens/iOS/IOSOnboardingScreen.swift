@@ -221,8 +221,8 @@
             if var progress = model.migration, progress.resumesOnLaunch {
                 progress.resume()
                 model.migration = progress
-                // The closing step needs a tunnel; a run without one goes back to the import.
-                step = progress.step == .connect && !hasImported ? .bringTunnels : progress.step
+                // The later steps need an imported tunnel; a run without one goes back to the import.
+                step = progress.step.resumed(imported: hasImported, fromWireGuard: fromWireGuard)
                 killSwitchOn = progress.killSwitchChosen
             }
         }

@@ -44,6 +44,15 @@ private struct IOSOnboardingPlanTests {
 
     // MARK: Explanation before the first request (#36)
 
+    @Test func `A run saved on a step that needs a deleted import comes back on the import step`() {
+        for saved in [IOSOnboardingStep.turnOffWireGuard, .killSwitch, .connect] {
+            #expect(saved.resumed(imported: false, fromWireGuard: true) == .bringTunnels)
+            #expect(saved.resumed(imported: true, fromWireGuard: true) == saved)
+        }
+        #expect(IOSOnboardingStep.turnOffWireGuard.resumed(imported: true, fromWireGuard: false) == .bringTunnels)
+        #expect(IOSOnboardingStep.bringTunnels.resumed(imported: false, fromWireGuard: false) == .bringTunnels)
+    }
+
     @Test func `Setup explains before any step that can install`() {
         #expect(IOSOnboardingStep.explainVPN.rawValue < IOSOnboardingStep.bringTunnels.rawValue)
         #expect(IOSOnboardingStep.welcome.previous == nil)
