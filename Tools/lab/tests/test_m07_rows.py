@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -288,13 +289,52 @@ class ExportRestoreTests(unittest.TestCase):
         self.assertEqual(M.lab_names_in(["wgex-lab-default.conf", "wgex-lab-a.conf"], ["wgex-lab-default", "wgex-lab-b"]), ["wgex-lab-b"])
 
     def test_only_a_newer_recent_peer_handshake_counts(self):
-        text = "AAAA\t1700000100\nBBBB\t0\n"
-        self.assertEqual(M.handshake_epoch(text), 1700000100)
-        self.assertEqual(M.handshake_epoch("error: wg0 missing"), 0)
+        text = "AAAA\t1700000100\nBBBB\t0\n1700000130\n"
+        self.assertEqual(M.handshake_sample(text), (1700000100, 1700000130))
         self.assertTrue(M.fresh_handshake(1700000000, 1700000100, 1700000130)[0])
+        self.assertTrue(M.fresh_handshake(0, 1700000100, 1700000130)[0], "the peer had none before")
         self.assertFalse(M.fresh_handshake(1700000100, 1700000100, 1700000130)[0], "the old handshake of the tunnel before the export")
+        self.assertFalse(M.fresh_handshake(1700000101, 1700000100, 1700000130)[0], "older than the first reading")
         self.assertFalse(M.fresh_handshake(0, 1700000100, 1700000400)[0], "too old")
+        self.assertFalse(M.fresh_handshake(0, 1700000100, 1700000099)[0], "in the future of the peer's own clock")
         self.assertFalse(M.fresh_handshake(0, 0, 1700000400)[0], "none at all")
+
+    def test_a_peer_without_a_handshake_is_not_an_unreadable_one(self):
+        self.assertEqual(M.handshake_sample("AAAA\t0\n1700000130\n"), (0, 1700000130))
+        for text in (None, "", "error: wg0 missing", "1700000130\n", "AAAA\t1700000100\n", "AAAA\t17000\nBBBB\t0",
+                     "AAAA\t\n1700000130\n", "AAAA\tnever\n1700000130\n", "\t0\n1700000130\n", "AAAA 0\n1700000130\n",
+                     "AAAA\t1700000100\nBBBB\n1700000130\n", "AAAA\t0\nsh: date: not found\n"):
+            with self.subTest(text=text):
+                self.assertEqual(M.handshake_sample(text), (None, None))
+
+    def handshake_check(self, first, second):
+        """The verdict on two peer reads, taken as the row takes them. A read is (exit code of wg, its output, the peer clock)."""
+        reads = [first, second]
+
+        def peer(*argv, check=True):
+            self.assertEqual((argv[:2], check), (("sh", "-c"), False))
+            code, output, now = reads.pop(0)
+            with tempfile.TemporaryDirectory() as folder:
+                # The command's own shell line runs: only sudo (with wg behind it) and date are replaced.
+                for name, body in (("sudo", f"printf '%s' \"$WG_OUTPUT\"; exit {code}"), ("date", f"echo {now}")):
+                    (Path(folder) / name).write_text("#!/bin/sh\n" + body + "\n")
+                    (Path(folder) / name).chmod(0o755)
+                return subprocess.run(["/bin/sh", *argv[1:]], env=dict(PATH=folder, WG_OUTPUT=output), stdout=subprocess.PIPE).stdout
+
+        rows = M.Rows(SimpleNamespace(peer=peer), None, None, 1)
+        before, _ = rows.peer_handshake()
+        return M.fresh_handshake(before, *rows.peer_handshake())
+
+    def test_an_unreadable_first_read_never_makes_an_old_handshake_new(self):
+        same = (0, "AAAA\t100\n", 130)
+        for first in ((1, "", 90), (0, "", 90), (1, "AAAA\t0\n", 90), (0, "AAAA\t\n", 90)):
+            with self.subTest(first=first):
+                met, summary = self.handshake_check(first, same)
+                self.assertFalse(met)
+                self.assertIn("before the restored tunnel started was not readable", summary)
+        self.assertEqual(self.handshake_check((0, "AAAA\t0\n", 90), (1, "AAAA\t100\n", 130))[0], False)
+        self.assertEqual(self.handshake_check((0, "AAAA\t0\n", 90), same)[0], True)
+        self.assertEqual(self.handshake_check(same, same)[0], False)
 
     def test_the_log_scan_passes_only_when_it_read_lines_and_found_no_key(self):
         self.assertTrue(M.no_key_logged("log-secret-hits 0 lines 42\n"))
