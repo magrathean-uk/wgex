@@ -135,7 +135,7 @@ case "$name" in
             [[ "${FAKE_RESET_FAIL:-0}" != 1 ]] || exit 1
             ;;
           *' bash clear'*) : >"$FAKE_FACTS_DIR/floor-removed" ;;
-          *LaunchDaemons*plist*'basename'*) printf 'com.magrathean.WGEXApp.dev.daemon\n' ;;
+          *LaunchDaemons*plist*'basename'*) printf '%s\n' "${FAKE_LABEL:-com.magrathean.WGEXApp.dev.daemon}" ;;
           *'launchctl print'*) printf '\tstate = running\n' ;;
         esac
         ;;
@@ -1192,6 +1192,19 @@ cp "$facts_dir/1" "$facts_dir/last"
 run_refuse 'bootstrap does not accept a running daemon that answers no request' 'not-answering' env FAKE_FACTS_DIR="$facts_dir" bash "$clean" --dry-run bootstrap
 absent 'a daemon that is new but silent is not restarted as if it were old' ' bash restart '
 run_refuse 'bootstrap refuses an unknown argument' 'usage: clean-guest.sh' bash "$clean" --dry-run bootstrap --force
+# Without the test tools a dry run has no guest to ask: it prints the plan and runs nothing. The wrapper here only logs.
+mkdir -p "$work/plan-vm"
+# shellcheck disable=SC2016 # expanded by the logging wrapper
+printf '#!/usr/bin/env bash\necho vm-tart >>"$FAKE_LOG"\nexit 1\n' >"$work/plan-vm/vm-tart"
+chmod +x "$work/plan-vm/vm-tart"
+for flags in '' '--reset-floor' '--reboot' '--reset-floor --reboot'; do
+  # shellcheck disable=SC2086 # the flags are separate words
+  run_ok "clean bootstrap dry run prints its plan ($flags)" env -u WGEX_LAB_TEST_BIN WGEX_LAB_VM_ROOT="$work/plan-vm" bash "$base/lab.sh" --dry-run clean bootstrap $flags
+  output_has 'the plan is printed' '^Plan: load the daemon'
+  absent 'the plan runs no guest command' 'vm-tart'
+done
+run_refuse 'bootstrap refuses a guest whose daemon label is not the product one' 'no single daemon plist' env FAKE_LABEL=com.example.daemon bash "$clean" --dry-run bootstrap
+absent 'no daemon is loaded under a refused label' ' bash load '
 # Header: WGEX_LAB_ALLOW_DIRTY=1 reaches the evidence header as --allow-dirty (the measurement commands cannot pass a flag);
 # what the header then says about a dirty tree is tested in test_evidence_header.py.
 mkdir -p "$work/py-bin"
