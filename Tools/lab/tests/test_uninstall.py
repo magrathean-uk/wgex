@@ -486,6 +486,9 @@ class GuestActionTests(unittest.TestCase):
         empty = 'sudo() { case "$*" in "-n pfctl -a com.apple -s Anchors") printf "  com.apple/200.AirDrop\\n" ;; *) printf "No pf starter references held\\n" ;; esac; }\n'
         result = self.run_action("pf", stub=empty.replace('*) printf "No pf starter references held\\n"', '"-n pfctl -s References") printf "No pf starter references held\\n" ;; *) '))
         self.assertEqual(result.stdout, "anchorListed=false\nanchorRules=0\nanchorTables=0\nanchorNested=0\nreferences=0\n", result.stderr)
+        held = ('sudo() { case "$*" in "-n pfctl -s References") printf "TOKENS:\\nPID      Process Name                 TOKEN'
+                '                    TIMESTAMP\\n282      WGEXDaemon                   1234567890               0 days 00:00:12\\n" ;; esac; }\n')
+        self.assertIn("\nreferences=1\n", self.run_action("pf", stub=held).stdout, "one reference row is counted")
 
     def test_pf_reads_that_fail_are_unknown_not_zero(self):
         # REV-M03-T15 item 3: a failing pfctl is never a confirmed empty anchor or no reference.
