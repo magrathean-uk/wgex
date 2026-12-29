@@ -83,6 +83,7 @@
             authorise: Bool = true,
             preferenceGate: PreferenceGate? = nil,
             memory: MacUninstallMemory = MacUninstallMemory(),
+            resumeRequests: @escaping () -> Void = {},
         ) async throws -> Self {
             let log = UninstallLog()
             let root = MacWorkflowTests.scratch()
@@ -117,6 +118,7 @@
                 removePreferences: { [log] in log.append("defaults.remove") },
                 quit: { [log] in log.append("quit") },
                 memory: memory,
+                resumeRequests: resumeRequests,
                 removalWait: MacIdleWait(attempts: 2) {},
             )
             let model = makeModel(
@@ -191,6 +193,19 @@
             #expect(try await !rig.keyExists())
             #expect(!FileManager.default.fileExists(atPath: rig.root.path))
             #expect(try await rig.profilesOnDisk().isEmpty)
+        }
+
+        @Test
+        func `setting WGEX up again after a removal that failed lets the app write and serve requests again`() async throws {
+            var resumed = 0
+            let rig = try await UninstallRig.make(keychainFailures: 1, resumeRequests: { resumed += 1 })
+            rig.uninstall.removeProfilesAndSettings = true
+            await rig.uninstall.run()
+            #expect(rig.uninstall.phase != .finished)
+            #expect(rig.persistence.writesSuspended && resumed == 0)
+            rig.uninstall.serviceRegistered()
+            #expect(!rig.persistence.writesSuspended)
+            #expect(resumed == 1)
         }
 
         @Test

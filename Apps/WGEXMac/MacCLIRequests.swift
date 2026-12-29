@@ -54,6 +54,11 @@
         internal var pollInterval: Duration = .milliseconds(400)
         /// How long an export waits for the main window to show. Tests shorten it.
         internal var windowWait: Duration = .seconds(5)
+        /// False from the moment an uninstall removes the app's data until WGEX is set up again. The folder lies in that data, and
+        /// looking for requests creates it when it is absent, so nothing is watched or served then.
+        private var allowed: Bool {
+            !model.persistence.writesSuspended
+        }
 
         internal init(model: MacAppModel, spool: CLIAppSpool = .standard) {
             self.model = model; self.spool = spool
@@ -62,7 +67,7 @@
         /// Watches the spool folder and serves what is waiting. Does nothing when the folder is not the user's private one; the
         /// app calls this again each time it becomes active, so a repaired folder is picked up then.
         internal func start() {
-            guard source == nil, (try? spool.prepareDirectory()) != nil else { return }
+            guard allowed, source == nil, (try? spool.prepareDirectory()) != nil else { return }
             let descriptor = open(spool.directory.path, O_EVTONLY | O_CLOEXEC)
             guard descriptor >= 0 else { return }
             let watcher = DispatchSource.makeFileSystemObjectSource(
@@ -91,6 +96,7 @@
         }
 
         internal func wake() {
+            guard allowed else { return }
             if promptShowing { answerWhilePrompting(); return }
             if draining { again = true; return }
             Task { await drain() }
@@ -110,7 +116,7 @@
             defer { draining = false }
             repeat {
                 again = false
-                guard let request = spool.pendingRequests(now: Date()).first, spool.claim(request) else { continue }
+                guard allowed, let request = spool.pendingRequests(now: Date()).first, spool.claim(request) else { continue }
                 let received = Date()
                 await spool.respond(CLIAppResponse(id: request.id, status: handle(request, received: received)))
                 again = true
@@ -282,13 +288,14 @@
 
         // MARK: Alert
 
-        /// Asks, and answers `expired` for a yes that comes after the command line has stopped waiting: nothing changes then.
+        /// Asks, and answers `expired` for a yes that comes after the command line has stopped waiting, or while the app's data
+        /// is being removed: nothing changes then.
         private func ask(_ prompt: Prompt, received: Date) async -> Answer {
             let expiry = received.addingTimeInterval(CLIAppSpool.defaultWait)
             promptShowing = true
             let answer = await confirm(prompt, expiry)
             promptShowing = false
-            return answer == .approved && Date() >= expiry ? .expired : answer
+            return answer == .approved && (Date() >= expiry || !allowed) ? .expired : answer
         }
 
         /// A modal question with Cancel as the default button: a stray Return typed at the terminal must not approve it.
@@ -331,6 +338,18 @@
                 with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
                 subtype: 0, data1: 0, data2: 0,
             ) { NSApp.postEvent(wake, atStart: true) }
+        }
+    }
+
+    internal extension MacCLIRequestServer {
+        var isWatching: Bool {
+            source != nil
+        }
+
+        /// WGEX is set up again after an uninstall that removed or was to remove the app's data: serves what is waiting.
+        func resume() {
+            start()
+            wake()
         }
     }
 
