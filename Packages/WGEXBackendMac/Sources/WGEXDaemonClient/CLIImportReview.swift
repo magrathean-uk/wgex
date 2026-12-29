@@ -22,10 +22,13 @@ internal struct CLIImportItem: Equatable {
     internal var outcome: Outcome
     internal var errors: [ConfigDiagnostic]
     internal var warnings: [ConfigDiagnostic]
-    /// Saved tunnels with the same name or the same private key. The app offers Replace or Add as new for these.
+    /// Saved tunnels with the same name or the same private key. The app offers Replace or Add as new for these, unless
+    /// `replacementRefused`.
     internal var matches: [ImportEvaluation.Duplicate] = []
     /// Their names, for the printout (a name is only ever shown, never parsed).
     internal var matchNames: [UUID: String] = [:]
+    /// The file is unfinished and would replace a complete tunnel, so the app only adds it.
+    internal var replacementRefused = false
 
     internal var isAddable: Bool { outcome != .blocked }
 }
@@ -122,6 +125,7 @@ internal enum CLIImportReader {
             source: source, name: name, outcome: unique == name ? .ready : .renamed(unique), errors: [], warnings: warnings,
         )
         item.matches = evaluation.duplicates
+        item.replacementRefused = evaluation.replacementRefusedUnfinished
         item.matchNames = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0.name) })
         return item
     }

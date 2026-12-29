@@ -300,6 +300,25 @@ private struct CLITunnelCommandTests {
     }
 
     @Test
+    func `import does not promise Replace for an unfinished file that matches a complete tunnel`() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (_, _, _, client) = clientFixture()
+        let core = cli(tunnels: [try Sample.tunnel("Draft")], client: client)
+        let draft = folder.appendingPathComponent("Draft.conf")
+
+        try Data(Sample.conf().replacingOccurrences(of: "Address = 10.0.0.2/32\n", with: "").utf8).write(to: draft)
+        let unfinished = await core.run(["import", draft.path, "--dry-run"])
+        #expect(unfinished.output.contains("the app only adds it as a new tunnel"))
+        #expect(!unfinished.output.contains("Replace"))
+
+        try Data(Sample.conf().utf8).write(to: draft)
+        let complete = await core.run(["import", draft.path, "--dry-run"])
+        #expect(complete.output.contains("the app offers Replace or Add as a new tunnel"))
+        await client.disconnect()
+    }
+
+    @Test
     func `import names the exclusions a file carries in a comment`() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }

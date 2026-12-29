@@ -86,7 +86,9 @@ internal extension WGEXCLICore {
             for match in item.matches {
                 let saved = CLIText.plain(item.matchNames[match.id] ?? "a saved tunnel")
                 let why = match.sameName && match.samePublicKey ? "name and key" : match.sameName ? "name" : "private key"
-                text += "  note: \"\(saved)\" has the same \(why); the app offers Replace or Add as a new tunnel\n"
+                let offer = item.replacementRefused
+                    ? "this file is unfinished, so the app only adds it as a new tunnel" : "the app offers Replace or Add as a new tunnel"
+                text += "  note: \"\(saved)\" has the same \(why); \(offer)\n"
             }
             for issue in item.errors { text += "  error: " + describe(issue) + "\n" }
             for issue in item.warnings { text += "  warning: " + describe(issue) + "\n" }
