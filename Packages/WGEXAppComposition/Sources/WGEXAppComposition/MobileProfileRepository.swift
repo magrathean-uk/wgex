@@ -241,7 +241,7 @@ public final class MobileProfileRepository {
             try writeJournal(journal)
         }
         try crashPoint?(.deletionIntentWritten)
-        try await finishDeletion(profile, in: &journal, manager: manager)
+        try await finishDeletion(profile, in: &journal, manager: manager) { try self.crashPoint?(.retired) }
         try writeJournal(journal)
     }
 
@@ -303,8 +303,10 @@ public final class MobileProfileRepository {
 extension MobileProfileRepository {
     /// Everything of the tunnel goes, the document last: its manager, the items of the document the caller holds and of the
     /// stored one, and those an unfinished save wrote or was to replace. On success the journal holds nothing about it; the
-    /// caller writes it.
-    private func finishDeletion(_ profile: TunnelProfile, in journal: inout Journal, manager: Manager) async throws {
+    /// caller writes it. `itemsDeleted` runs before the document goes.
+    private func finishDeletion(
+        _ profile: TunnelProfile, in journal: inout Journal, manager: Manager, itemsDeleted: () throws -> Void = {},
+    ) async throws {
         try await removeManager(profile.id, manager)
         let saves = journal.pendingSaves.filter { $0.profileID == profile.id }
         let stored = try? await storedDocument(profile.id)
@@ -316,7 +318,7 @@ extension MobileProfileRepository {
             do { try await keychain.delete(id) }
             catch SecretStoreError.notFound { /* Already gone. */ }
         }
-        try crashPoint?(.retired)
+        try itemsDeleted()
         do { try await store.delete(profile.id) }
         catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
         journal.pendingSaves.removeAll { $0.profileID == profile.id }

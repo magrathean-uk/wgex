@@ -535,7 +535,7 @@ Look for: after the second reopen the tunnel is either fully there (listed, one 
 **Needs:** debug-launch
 
 1. With a saved tunnel and a second one beside it, launch with `intentWritten`, then (separately) with each of `keysStored`, `documentSaved`, `installed`, `committed` and `retired`. In each launch edit the first tunnel and save: change Keepalive from 25 to 30 and replace its preshared key by generating a new one (a keys-changing edit passes every point).
-2. Repeat once with `intentWritten`, `documentSaved` and `installed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
+2. Repeat once with `intentWritten`, `documentSaved`, `installed` and `committed` for an edit of the on-demand options only (the tunnel page > Edit > On-demand activation > Save): no key is replaced, so `keysStored` and `retired` do not occur.
 3. After each kill reopen twice and open the first tunnel's page.
 
 Look for: the tunnel shows either all of the old values or all of the new ones, the same on both reopens; it is listed once; Settings > VPN has one configuration for it; the second tunnel is unchanged; after a reopen with a tunnel that was active, the status never claims Active unless Settings > VPN agrees.

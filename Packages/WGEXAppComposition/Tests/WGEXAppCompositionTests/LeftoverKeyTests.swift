@@ -57,7 +57,9 @@ private struct LeftoverKeyTests {
         let (locked, lockedWipes) = await clean(repository(), protectedData: false)
         #expect(locked == .undecided && lockedWipes == 0)
         // An intention journalled before the document exists: nothing is stored yet, but the items are about to be live.
-        _ = try? await save(via: repository(crash: { if $0 == .intentWritten { throw MobileProfileRepository.SimulatedTermination() } }))
+        await #expect(throws: MobileProfileRepository.SimulatedTermination.self) {
+            try await save(via: repository(crash: { if $0 == .intentWritten { throw MobileProfileRepository.SimulatedTermination() } }))
+        }
         let (pending, pendingWipes) = await clean(repository())
         #expect(pending == .notEmpty && pendingWipes == 0)
         _ = await repository().restore(manager: manager)
