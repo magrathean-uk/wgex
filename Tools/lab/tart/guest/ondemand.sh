@@ -203,6 +203,7 @@ case "$action" in
     for gap in 0 100 300; do
       attempt=$((attempt + 1))
       meta "$label" "gap-$attempt" "$gap"
+      rm -f "$dir/down-returned-$label" # a job that never opens its file must not leave the earlier attempt's result to read
       mark "$label" "stop-issued-$attempt"
       # The background job takes the time itself, as soon as the stop returns. Taken here after the join, it would always be
       # later than the start, and the judge would see an overlap that never was.

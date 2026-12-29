@@ -525,7 +525,7 @@ for key in sys.argv[2].split("."):
 print(json.dumps(value) if isinstance(value, bool) else value)
 """
 
-    def record(self, mode):
+    def record(self, mode, prelude=""):
         (self.state / "mode").write_text(mode)
         (self.state / "clock").write_text("")
         (self.app / "Contents/Helpers/wgex").write_text(self.WGEX)
@@ -533,7 +533,7 @@ print(json.dumps(value) if isinstance(value, bool) else value)
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         script = self.root / "slow-stop.sh"
-        script.write_text(f"guest_tunnel_field() {{ echo {PROFILE_ID}; }}\n" + (GUEST / "ondemand.sh").read_text().replace("/Applications/WGEX.app", str(self.app)))
+        script.write_text(f"{prelude}\nguest_tunnel_field() {{ echo {PROFILE_ID}; }}\n" + (GUEST / "ondemand.sh").read_text().replace("/Applications/WGEX.app", str(self.app)))
         result = self.run_script(str(script), self.RUN, "slow-stop-start", "wgex-lab-default", "od-slow-stop-start")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
@@ -570,6 +570,13 @@ print(json.dumps(value) if isinstance(value, bool) else value)
         failed = self.judged(record)
         self.assertIn("cannot be made", failed["attempt1:recordComplete"])
         self.assertIn("overlapObserved", failed)
+
+    def test_the_result_of_an_earlier_attempt_is_never_read_again(self):
+        # With noclobber a job cannot open a result file that is still there, so it ends before it has written anything.
+        record = self.record("start-first", prelude="set -o noclobber")
+        ended, started = self.times(record, "down-returned"), self.times(record, "start-issued")
+        self.assertEqual((len(ended), len(started)), (3, 3), record)
+        self.assertTrue(all(end > start for end, start in zip(ended, started)), record)
 
 
 if __name__ == "__main__":
