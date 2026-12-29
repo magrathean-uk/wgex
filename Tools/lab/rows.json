@@ -1133,7 +1133,7 @@
       "action": "none",
       "profile": "full4",
       "dependencies": {},
-      "gap": "No lab driver yet: the product can ask for the extension (More Time in the app, `wgex signin extend`), but no lab step drives it or compares the two close times, so nothing has been measured in a guest. After the extension the app withdraws More Time and the command answers `alreadyExtended` itself, so neither shows the daemon's own refusal of a further request; that is covered only by a unit test (ControllerMonitoringTests).",
+      "gap": "No lab driver yet: the app (More Time) and `wgex signin extend` can ask for the extension, but no lab step does. Neither sends a further request, so only a unit test (ControllerMonitoringTests) covers the daemon's refusal.",
       "limitations": [
         "Declared pending; `just lab ondemand run OD-SIGNIN-EXTEND` prints the reason and exits non-zero"
       ]
