@@ -159,6 +159,31 @@ private struct IOSOnDemandEditorTests {
         #expect(!model.canSave)
     }
 
+    @Test(arguments: [
+        ([""], IOSOnDemandForm.Issue.nameLength),
+        (["Home", "Home"], .duplicate),
+        ([String(repeating: "a", count: 33)], .nameLength),
+    ])
+    func `a Save refused in Edit as Text names the list problem and its section`(
+        _ names: [String], _ issue: IOSOnDemandForm.Issue,
+    ) throws {
+        let model = try editor(policy: .off)
+        model.iosOnDemand = IOSOnDemandForm(wifi: true, match: .only, networks: names.map { .init(name: $0) })
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.apply(to: model))
+        #expect(!model.canSave)
+        session.saveBlocked(model)
+        let named = session.problems.filter { $0.contains(IOSOnDemandStrings.section) }
+        #expect(named.count == 1)
+        #expect(named.first?.hasSuffix(issue.message) == true)
+
+        model.iosOnDemand.networks = [.init(name: "Home")]
+        #expect(session.apply(to: model))
+        #expect(model.canSave)
+        #expect(!session.problems.contains { $0.contains(IOSOnDemandStrings.section) })
+    }
+
     @Test
     func `the list holds at most the official bound`() {
         var form = IOSOnDemandForm(wifi: true, match: .except)
