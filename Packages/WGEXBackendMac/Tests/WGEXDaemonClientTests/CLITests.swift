@@ -458,6 +458,18 @@ private struct CLIFailureCategoriesTests {
         await client.disconnect()
     }
 
+    @Test
+    func `recovering CLI reports measured unprotected instead of inventing blocking`() async {
+        let (service, dispatcher, _, client) = clientFixture()
+        await dispatcher.setRecovering(true)
+        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", service.id.uuidString])
+        #expect(result.exitCode == 5)
+        #expect(result.output.contains("protection=unprotected"))
+        await client.disconnect()
+    }
+}
+
+private extension CLIFailureCategoriesTests {
     /// Each read is held at the startup fence, so none follows the four of `observe`.
     @Test(arguments: [["status"], ["status", "--json"], ["cutover", "status"], ["cutover", "status", "--json"]])
     func `a status that stays recovering ends after its four reads`(_ arguments: [String]) async throws {
@@ -480,16 +492,6 @@ private struct CLIFailureCategoriesTests {
         await transport.queue(Array(repeating: .error(.recovering), count: 3), for: .statusTelemetry)
         let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["status"])
         #expect(result.exitCode == 0)
-        await client.disconnect()
-    }
-
-    @Test
-    func `recovering CLI reports measured unprotected instead of inventing blocking`() async {
-        let (service, dispatcher, _, client) = clientFixture()
-        await dispatcher.setRecovering(true)
-        let result = await WGEXCLICore(client: client, service: CLIServiceState()).run(["up", service.id.uuidString])
-        #expect(result.exitCode == 5)
-        #expect(result.output.contains("protection=unprotected"))
         await client.disconnect()
     }
 }
