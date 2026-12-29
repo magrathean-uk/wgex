@@ -292,6 +292,19 @@ private struct HookServiceTests {
     }
 
     @Test
+    func `a hook skipped for lack of time is never logged as started`() async throws {
+        let log = LogSink()
+        let hooks = HookService(
+            store: InMemoryHookConsentStore(), shell: TracingShellStub(), paths: HookPathSafety(inspect: { _ in nil }, resolve: { $0 }),
+            log: { _, line in log.add(line) },
+        )
+        let subject = profile([hook(.postDown, "tool")])
+        try hooks.grant(profile: subject, hash: #require(subject.hooksConsentHash))
+        #expect(await hooks.run(.postDown, profile: subject, interface: "utun1", budget: HookBudget(.zero)) == .failed)
+        #expect(log.all == ["PostDown hook 1 not started: the time for this operation's hooks is used up"])
+    }
+
+    @Test
     func `the hooks of one operation share a time budget`() async throws {
         let scratch = try Scratch()
         let (hooks, subject) = try consented([hook(.postDown, "touch \(scratch.path("late"))")])
