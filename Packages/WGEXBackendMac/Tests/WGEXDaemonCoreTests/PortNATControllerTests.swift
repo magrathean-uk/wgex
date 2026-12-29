@@ -201,10 +201,17 @@ internal struct PortNATDisconnectTableTests {
     }
 
     /// Every case holds a fault that fails on its own path. `blockingAfterEmpty` alone fails nothing: no blocking load
-    /// follows the empty commit of a disconnect that succeeds.
+    /// follows the empty commit of a disconnect that succeeds. Re-applying `.disconnected` over a completed stop only
+    /// commits the empty anchor and reads it back, so nothing else fails there unless one of those two does first.
     internal static let cases = Path.allCases.flatMap { path in
-        faultSets.filter { !Set($0).subtracting(inert(path)).subtracting([.blockingAfterEmpty]).isEmpty }
-            .map { Case(path: path, faults: $0) }
+        faultSets.filter { reaches(path, $0) }.map { Case(path: path, faults: $0) }
+    }
+
+    private static func reaches(_ path: Path, _ faults: [Fault]) -> Bool {
+        if path == .reapplied {
+            return faults.contains(.emptyCommit) || faults.contains(.emptyReadBack)
+        }
+        return !Set(faults).subtracting(inert(path)).subtracting([.blockingAfterEmpty]).isEmpty
     }
 
     internal static func inject(_ faults: [Fault], _ rig: S.Rig) async {
@@ -392,7 +399,11 @@ internal struct PortNATDisconnectTableTests {
             translated = false
             await Self.check(rig, controller, translated: false, "\(label) completed stop")
             await Self.inject(item.faults, rig)
+            let start = await rig.system.calls.count
             try? await controller.setGlobalSettings(.defaults, connectionUID: ControllerHarness.uid)
+            try await Self.expectEmptyCommit(rig, since: start, label)
+            #expect(await Self.failed(controller.status.phase), "\(label): the failed re-apply is published")
+            #expect(await controller.maintenanceState.retryAt != nil, "\(label): a retry is armed")
             await Self.check(rig, controller, translated: false, "\(label) re-applied")
             await Self.tick(rig, controller)
             await Self.check(rig, controller, translated: false, "\(label) periodic retry under the faults")
@@ -409,6 +420,23 @@ internal struct PortNATDisconnectTableTests {
         }
         #expect(await Self.check(rig, controller, translated: translated, "\(label) end"), "\(label): the disconnect completes")
         #expect(await !rig.system.pfEnabled, "\(label): the reference is released last")
+    }
+
+    /// The first commit since call `start` is of the empty anchor, whether or not pfctl took it.
+    private static func expectEmptyCommit(_ rig: S.Rig, since start: Int, _ label: String) async throws {
+        let calls = await rig.system.calls, anchors = await rig.system.anchorAfter
+        let load = try #require(calls[start...].firstIndex(of: L.commit), "\(label): nothing was re-applied")
+        #expect(anchors[load].isEmpty, "\(label): the re-applied text is the empty anchor")
+    }
+
+    @Test
+    internal func `a settings change after a completed stop re-applies the empty anchor`() async throws {
+        let rig = try await S.rig()
+        #expect(await S.stop(rig))
+        let start = await rig.system.calls.count
+        try await rig.harness.controller.setGlobalSettings(.defaults, connectionUID: ControllerHarness.uid)
+        try await Self.expectEmptyCommit(rig, since: start, "clean re-apply")
+        #expect(await Self.check(rig, rig.harness.controller, translated: false, "clean re-apply"))
     }
 }
 

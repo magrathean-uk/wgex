@@ -1,9 +1,61 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import Synchronization
 import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
+
+/// Reports each policy load before the host fake sees it; `failing` throws from the first.
+private actor LoadObservingPolicy: DaemonPolicyManaging {
+    private let base: HostPorts
+    private var failing: Bool
+    private let observe: @Sendable () -> Void
+    init(base: HostPorts, failing: Bool, observe: @escaping @Sendable () -> Void) {
+        self.base = base; self.failing = failing; self.observe = observe
+    }
+
+    func apply(_ policy: PacketFilterPolicy) async throws(DaemonFailure) {
+        observe()
+        if failing {
+            failing = false
+            throw DaemonFailure.pfVerification
+        }
+        try await base.apply(policy)
+    }
+
+    func current() async -> PacketFilterPolicy {
+        await base.current()
+    }
+
+    func setModifiers(_ modifiers: PolicyModifiers) async throws {
+        try await base.setModifiers(modifiers)
+    }
+
+    func acquireToken(existing: String?) async throws -> String {
+        try await base.acquireToken(existing: existing)
+    }
+
+    func releaseToken(_ token: String) async throws {
+        try await base.releaseToken(token)
+    }
+
+    func verification() async -> PFVerificationStatus {
+        await base.verification()
+    }
+
+    func verifyEvaluation() async throws {
+        try await base.verifyEvaluation()
+    }
+
+    func configureProfile(_ profile: TunnelProfile) async throws {
+        await base.configureProfile(profile)
+    }
+
+    func blocksTraffic() async -> Bool {
+        await base.blocksTraffic()
+    }
+}
 
 @Suite(.timeLimit(.minutes(1)))
 private struct MaintenanceRecoveryNotesTests {
@@ -13,6 +65,29 @@ private struct MaintenanceRecoveryNotesTests {
         try harness.journal.mutate(generation: nil) { $0.cleanShutdownAt = Date() }
         try await harness.controller.prepareStartupBlocking()
         #expect(harness.journal.snapshot().cleanShutdownAt == nil)
+    }
+
+    /// The idle journal above loads no policy; under Lockdown the preparation does, and the mark must be gone by then.
+    @Test(arguments: [false, true])
+    func `startup preparation has cleared the clean marker at its first policy load`(loadFails: Bool) async throws {
+        let harness = try ControllerHarness()
+        var settings = MacGlobalSettings.defaults; settings.lockdown = true
+        try harness.journal.mutate(generation: nil) { $0.settings = settings; $0.cleanShutdownAt = Date() }
+        let ports = harness.ports
+        let cleared = Mutex<[Bool]>([])
+        let controller = try harness.replacementController(policyFactory: { journal in
+            LoadObservingPolicy(base: ports, failing: loadFails) {
+                let gone = journal.snapshot().cleanShutdownAt == nil
+                cleared.withLock { $0.append(gone) }
+            }
+        })
+        if loadFails {
+            await #expect(throws: (any Error).self) { try await controller.prepareStartupBlocking() }
+        } else {
+            try await controller.prepareStartupBlocking()
+        }
+        #expect(cleared.withLock { $0.first } == true)
+        await controller.cancelBackgroundWork()
     }
 
     @Test

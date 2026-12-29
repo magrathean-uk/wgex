@@ -19,12 +19,25 @@ private struct OperationQueueRegressionTests {
             try await harness.controller.maintenance { _, epoch in try await gate.before(.verify, generation: epoch) }
         }
         await gate.wait()
-        harness.clock.advance(.seconds(10))
-        for _ in 0 ..< 1000 {
-            await Task.yield()
+        let ended = Mutex(false)
+        let watch = Task {
+            await timer.value
+            ended.withLock { $0 = true }
         }
+        do {
+            // The maintenance's own deadline first, so that only a later one can show a full minute after the advance.
+            try await waitForCondition { harness.clock.pendingSleeps.contains(.seconds(60)) }
+            harness.clock.advance(.seconds(10))
+            // A close that waits for the maintenance drains it under a deadline of its own.
+            try await waitForCondition { harness.clock.pendingSleeps.contains(.seconds(60)) || ended.withLock { $0 } }
+        } catch {
+            await gate.release()
+            _ = await maintenance.result
+            throw error
+        }
+        #expect(!ended.withLock { $0 }, "the timer's close did not wait for the maintenance")
         #expect(harness.journal.snapshot().captiveWindow != nil)
-        await gate.release(); try await maintenance.value; await timer.value
+        await gate.release(); try await maintenance.value; await watch.value
         #expect(harness.journal.snapshot().captiveWindow == nil)
         #expect(await harness.controller.status.phase == .active(harness.journal.snapshot().generation))
     }
@@ -42,10 +55,24 @@ private struct OperationQueueRegressionTests {
         let removal = Task { try await fixture.call(.removeProfile(harness.profile.id, purgeSecrets: false)) }
         await gate.wait()
         let requested = anotherProfile ? other.id : harness.profile.id
-        let start = Task { try await fixture.call(.startIntent(profileID: requested, transport: nil, hasSecrets: false)) }
-        for _ in 0 ..< 1000 {
-            await Task.yield()
+        let ended = Mutex(false)
+        let start = Task {
+            defer { ended.withLock { $0 = true } }
+            return try await fixture.call(.startIntent(profileID: requested, transport: nil, hasSecrets: false))
         }
+        // While the removal is held, the other profile's start waits for its stop; the removed profile's is refused at once.
+        do {
+            try await waitForCondition {
+                let waiting = await !harness.controller.stopWaiters.isEmpty
+                return waiting || ended.withLock { $0 }
+            }
+        } catch {
+            await gate.release()
+            _ = await removal.result
+            _ = await start.result
+            throw error
+        }
+        #expect(ended.withLock { $0 } == !anotherProfile)
         await gate.release()
         #expect(try await removal.value == .ok)
         let reply = try await start.value

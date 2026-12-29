@@ -126,6 +126,8 @@ private struct OffActorSuspensionTests {
         let first: Watched<Generation>?
         let run: Task<Void, Never>?
         let baseline: (configure: Int, confirm: Int)
+        /// Holds the secure-install check of a user settings change, the one request that leaves nothing else to observe.
+        let settingsCheck: HeldSecureInstall?
 
         init(_ scenario: Scenario) async throws {
             self.scenario = scenario
@@ -136,7 +138,13 @@ private struct OffActorSuspensionTests {
             }
             gate = StepGate(point: step)
             rig = scenario.context == .boot ? try await BootRig.make() : nil
-            harness = try rig?.harness ?? ControllerHarness()
+            settingsCheck = scenario.interference == .settings && scenario.context == .user ? HeldSecureInstall() : nil
+            let secureInstall: any SecureInstallChecking = if let settingsCheck {
+                settingsCheck
+            } else {
+                VerifiedSecureInstall()
+            }
+            harness = try rig?.harness ?? ControllerHarness(secureInstall: secureInstall)
             controller = rig?.controller ?? harness.controller
             if rig == nil {
                 try await harness.install()
@@ -152,6 +160,8 @@ private struct OffActorSuspensionTests {
             let harness = harness
             first = rig == nil ? Watched { try await harness.start() } : nil
             await gate.wait()
+            // Armed once the start is parked, so the start's own checks have gone by.
+            await settingsCheck?.holdNext()
         }
 
         static func deviceCalls(_ harness: ControllerHarness) -> (configure: Int, confirm: Int) {
@@ -161,6 +171,7 @@ private struct OffActorSuspensionTests {
 
         func teardown() {
             run?.cancel()
+            settingsCheck?.latch.open()
             let rig = rig, gate = gate
             Task { await rig?.runtime.stop(); await gate.release() }
         }
@@ -182,13 +193,13 @@ private struct OffActorSuspensionTests {
 
         /// Waits until the interfering request has demonstrably reached the controller, so it always arrives while the run is
         /// parked: most reserve a new generation on entry; a refused boot-time start finishes at once; a user settings change
-        /// only queues behind the start and leaves nothing to observe.
+        /// only queues behind the start, so its secure-install check is held until seen.
         func awaitArrival(of other: Watched<Void>, parked generation: Generation) async throws {
             switch (scenario.interference, scenario.context) {
             case (.settings, .user):
-                for _ in 0 ..< 1000 {
-                    await Task.yield()
-                }
+                let check = try #require(settingsCheck)
+                try await check.latch.waited()
+                check.latch.open()
             case (.start, .boot): _ = try await other.outcome()
             default:
                 let controller = controller
@@ -238,6 +249,10 @@ private struct OffActorSuspensionTests {
         // Bounded waits: a regression that parks either request fails here instead of hanging the run.
         let result = try await other.outcome()
         let first = try await parked.first?.outcome()
+        if scenario.interference == .settings, scenario.context == .user {
+            let latest = await parked.controller.currentGeneration
+            #expect(latest == generation, "only the parked start's generation ran")
+        }
         if scenario.interference == .start, scenario.context == .user {
             #expect(first?.isFailure == true, "the superseded start must not report success")
         }

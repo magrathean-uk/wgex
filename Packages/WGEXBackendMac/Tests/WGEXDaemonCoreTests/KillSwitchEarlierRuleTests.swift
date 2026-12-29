@@ -170,7 +170,7 @@ private struct KillSwitchEarlierRuleTests {
 
     @Test
     func `the walk reads at most three levels and sixteen anchors, then stops without an error`() async throws {
-        // A chain four levels deep with the pass at the fourth level is not seen; nor is a pass behind sixteen others.
+        // A chain four levels deep with the pass at the fourth level is not seen; nor is a pass behind the sixteenth read.
         let deep = EarlierRulePFSystem()
         await deep.inject("anchor \"a\" all\n")
         await deep.setAnchor("a", rules: "anchor \"b\" all\n")
@@ -181,15 +181,19 @@ private struct KillSwitchEarlierRuleTests {
         #expect(!first.earlier)
         #expect(await deep.anchorsRead == ["a", "a/b", "a/b/c"])
 
-        let wide = EarlierRulePFSystem()
+        // The wildcard's listing is one of the sixteen reads, which leaves fifteen for its children.
         let names = (0 ..< 20).map { "w/c\(String(format: "%02d", $0))" }
+        for (passing, seen) in [(14, true), (15, false)] {
+            let wide = EarlierRulePFSystem()
         await wide.inject("anchor \"w/*\" all\n")
         await wide.setAnchor("w", rules: "", children: names)
         for name in names {
-            await wide.setAnchor(name, rules: name == names[17] ? Self.https : "")
+                await wide.setAnchor(name, rules: name == names[passing] ? Self.https : "")
         }
         let second = try await claim(wide)
-        #expect(!second.earlier && second.status == .protected)
-        #expect(await wide.anchorsRead.count <= 16)
+            #expect(second.earlier == seen && second.status == (seen ? .unknown : .protected))
+            #expect(await wide.anchorsListed == ["w"])
+            #expect(await wide.anchorsRead == Array(names.prefix(15)))
+        }
     }
 }

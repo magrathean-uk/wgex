@@ -112,6 +112,32 @@ private struct FencedStartupMonitorTests {
         await monitors.stop()
     }
 
+    @Test(arguments: [false, true])
+    func `a launched rig and its runtime are released, also after a failed monitor start`(failing: Bool) async throws {
+        weak var rig: FencedRig?
+        weak var runtime: DaemonRuntime?
+        do {
+            let held = try await FencedRig(failFirstMonitorStart: failing)
+            try await held.launch()
+            try await held.freshInstall()
+            if failing {
+                try await FencedRig.until { held.monitorAttempts.withLock { $0 } == 1 }
+            } else {
+                try await held.settled()
+            }
+            await held.monitors.stop()
+            await held.runtime.stop()
+            rig = held; runtime = held.runtime
+        }
+        // An attempt still unwinding holds the runtime for a moment.
+        var waits = 0
+        while rig != nil || runtime != nil, waits < 5000 {
+            try await Task.sleep(for: .milliseconds(1)); waits += 1
+        }
+        #expect(rig == nil)
+        #expect(runtime == nil)
+    }
+
     @Test
     func `before the uninstall completes a secure install leaves the launch inert`() async throws {
         let rig = try await FencedRig(completeUninstall: false)
@@ -166,16 +192,19 @@ private final class FencedRig: Sendable {
     func launch() async throws {
         await fixture.composition.run(
             runtime: runtime, startListener: {},
-            startMonitors: { [self] in
-                let attempt = monitorAttempts.withLock { value -> Int in value += 1; return value }
-                if failFirstMonitorStart, attempt == 1 {
+            // Weak: the runtime keeps both callbacks, and the rig owns the runtime.
+            startMonitors: { [weak self] in
+                let rig = try #require(self, "the rig went away before a monitor start")
+                let attempt = rig.monitorAttempts.withLock { value -> Int in value += 1; return value }
+                if rig.failFirstMonitorStart, attempt == 1 {
                     throw HostTestError.injected
                 }
-                try await monitors.start()
+                try await rig.monitors.start()
             },
-            refreshUnderlay: { [self] in
-                reads.withLock { $0 += 1 }
-                await controller.updateStartupUnderlay(UnderlayEvent(snapshot: FencedStartupMonitorTests.current, satisfied: true))
+            refreshUnderlay: { [weak self] in
+                let rig = try #require(self, "the rig went away before an underlay read")
+                rig.reads.withLock { $0 += 1 }
+                await rig.controller.updateStartupUnderlay(UnderlayEvent(snapshot: FencedStartupMonitorTests.current, satisfied: true))
             },
         )
         try await fixture.connect()

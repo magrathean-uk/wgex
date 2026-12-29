@@ -50,6 +50,18 @@ public actor DaemonNetworkMonitoring {
         queuedActions.count
     }
 
+    /// Whether a route change waits for the next batch, and which underlay does; tests wait on both before moving the clock.
+    package var pendingRouteChange: Bool {
+        pending.contains(where: \.isRoute)
+    }
+
+    package var pendingUnderlay: UnderlaySnapshot? {
+        pending.compactMap { trigger -> UnderlaySnapshot? in
+            guard case let .underlay(value) = trigger else { return nil }
+            return value.snapshot
+        }.first
+    }
+
     private let revisions = MonitorActionRevisions()
     private var streamSink: AsyncStream<NetworkTrigger>.Continuation?
     private var lifecycleBarriers: [UUID: CheckedContinuation<Void, Never>] = [:]

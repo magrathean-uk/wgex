@@ -76,7 +76,7 @@ private struct ExclusionPortTests {
     }
 
     @Test
-    func `no port rule without enforcement, on a loopback canary, in the blocking replacement or without ports`() throws {
+    func `no port rule when disconnected, on a loopback canary or without ports, and the port text survives read-back`() throws {
         let modifiers = try PFModifiers(exclusionPorts: Self.ports() + Self.ports())
         #expect(try modifiers.exclusionPorts == Self.ports().sorted())
         #expect(try PacketFilterRenderer.render(phase: .disconnected, modifiers: modifiers, context: Self.context()).isEmpty)

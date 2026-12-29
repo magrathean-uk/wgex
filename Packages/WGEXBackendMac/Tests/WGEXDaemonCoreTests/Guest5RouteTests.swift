@@ -15,9 +15,8 @@ private struct Guest5RouteTests {
         _ operation: RouteOperation,
         _ ipv6: Bool,
     ) async throws {
-        let h = try NetworkPortHarness()
         let socket = SystemRouteSocket(operations: .init(open: { 123 }, write: { _, _ in ESRCH }, read: { _ in nil }, close: { _ in }))
-        let route = ipv6 ? RouteSpec(destination: "8000::", prefixLength: 1, interfaceName: "utun7") : h.route
+        let route = RouteSpec(destination: ipv6 ? "8000::" : "128.0.0.0", prefixLength: 1, interfaceName: "utun7")
         let data = try RouteMessageCodec.build(operation, route: route, index: 7, sequence: 19, pid: 100)
         if operation == .add {
             await #expect(throws: DaemonFailure.hostSystem(ESRCH)) { try await socket.exchange(data) }

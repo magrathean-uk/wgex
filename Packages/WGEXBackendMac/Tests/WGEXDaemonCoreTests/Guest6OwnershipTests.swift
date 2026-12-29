@@ -111,7 +111,7 @@ private struct Guest6OwnershipTests {
         let h = try NetworkPortHarness(), model = DarwinRouteKernelModel()
         model.attach("en0", index: 4); model.attach(h.identity.name, index: 7)
         try model.seed("192.0.2.1", scope: 4, index: 4, flags: 0x1004807, gateway: "192.0.2.254")
-        let canary = try journalCanary(h, model: model, router: "192.0.2.254")
+        let canary = try h.journalCanary(model: model, router: "192.0.2.254")
         let table = RouteTable(journal: h.journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 123)
         try await table.install(h.resources.routes, generation: h.generation)
         #expect(model.canaries.count == 1)
@@ -126,7 +126,7 @@ private struct Guest6OwnershipTests {
         let h = try NetworkPortHarness(), model = DarwinRouteKernelModel()
         model.attach("en0", index: 4); model.attach(h.identity.name, index: 7)
         try model.seed("192.0.2.1", scope: 4, index: 4, flags: 0x1000807, gateway: "192.0.2.254")
-        _ = try journalCanary(h, model: model, router: "192.0.2.254")
+        _ = try h.journalCanary(model: model, router: "192.0.2.254")
         let table = RouteTable(journal: h.journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 123)
         await #expect(throws: DaemonFailure.foreignRoute) { try await table.install(h.resources.routes, generation: h.generation) }
         try await table.removeRoutes(of: h.generation)
@@ -140,7 +140,7 @@ private struct Guest6OwnershipTests {
         let h = try NetworkPortHarness(), model = DarwinRouteKernelModel()
         model.attach("en0", index: 4); model.attach(h.identity.name, index: 7)
         try model.seed("192.0.2.1", scope: 4, index: 4, flags: 0x1020047, gateway: "192.0.2.254")
-        _ = try journalCanary(h, model: model, router: "192.0.2.254")
+        _ = try h.journalCanary(model: model, router: "192.0.2.254")
         let table = RouteTable(journal: h.journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 123)
         try await table.install(h.resources.routes, generation: h.generation)
         #expect(model.canaries.map(\.flags) == [0x1004807])
@@ -254,19 +254,11 @@ private struct Guest6OwnershipTests {
         }
     #endif
 
-    private func journalCanary(_ h: NetworkPortHarness, model: DarwinRouteKernelModel, router: String) throws -> OwnedCanaryRoute {
-        let physical = try #require(model.identity(named: "en0"))
-        let canary = try OwnedCanaryRoute(identity: physical, router: router)
-        try h.journal.mutate(generation: h.generation) { $0.resources[0].identity = model.identity(named: "utun7") }
-        try h.journal.mutate(generation: h.generation) { $0.resources[0].canaryRoute = canary; $0.resources[0].routes.append(canary.route) }
-        return canary
-    }
-
     private func installCanary(
         _ h: NetworkPortHarness, model: DarwinRouteKernelModel, router: String,
     ) async throws -> OwnedCanaryRoute {
         model.attach("en0", index: 4); model.attach(h.identity.name, index: 7)
-        let canary = try journalCanary(h, model: model, router: router)
+        let canary = try h.journalCanary(model: model, router: router)
         let table = RouteTable(journal: h.journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 123)
         try await table.install(h.resources.routes, generation: h.generation)
         #expect(model.canaries.count == 1)

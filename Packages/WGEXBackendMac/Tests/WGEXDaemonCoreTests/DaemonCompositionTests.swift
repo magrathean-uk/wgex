@@ -45,10 +45,11 @@ package final class CompositionFixture: Sendable {
     }
 
     package func connect() async throws {
-        try await transport.connect(callbacks: .init(event: { [self] data in
+        // Weak: the transport and the dispatcher both keep the callback, and the fixture owns them.
+        try await transport.connect(callbacks: .init(event: { [weak self] data in
             let event = try? WireCodec.decode(Event.self, from: data)
             if let event {
-                events.withLock { $0.append(event) }
+                self?.events.withLock { $0.append(event) }
             }
         }))
         guard case .hello = try await call(.hello(clientVersion: "test", clientBuild: 11)) else {
@@ -350,5 +351,25 @@ package extension Reply {
             return status.protection
         }
         return nil
+    }
+}
+
+private extension DaemonCompositionTests {
+    @Test(arguments: [false, true])
+    func `a connected fixture goes away with its harness and state directory`(invalidates: Bool) async throws {
+        weak var fixture: CompositionFixture?
+        weak var harness: ControllerHarness?
+        let root: URL
+        do {
+            let held = try CompositionFixture(harness: ControllerHarness())
+            try await held.connect()
+            if invalidates {
+                await held.transport.invalidate()
+            }
+            fixture = held; harness = held.harness; root = held.harness.root
+        }
+        #expect(fixture == nil)
+        #expect(harness == nil)
+        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }

@@ -61,3 +61,14 @@ internal enum PortNATFixture {
         states.contains { $0.contains(source + ":") }
     }
 }
+
+internal extension PFNATSystem {
+    /// The blocking commits, from the first release on, that came while the daemon's reference was gone or pf was disabled.
+    /// Loads before that release are left out: the replacement that comes before the first `-E` is in order.
+    var blockingCommitsWithoutReference: [Int] {
+        guard let release = calls.firstIndex(where: { $0.first == "-X" }) else { return [] }
+        return calls.indices[release...].filter { index in
+            calls[index] == PortNATFixture.commit && PortNATFixture.isBlocking(anchorAfter[index]) && !ownedAfter[index]
+        }
+    }
+}

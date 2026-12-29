@@ -375,9 +375,10 @@ private struct HookControllerTests {
     private func harness(
         failing: @escaping @Sendable (String) -> Bool = { _ in false },
         diagnostics: any DaemonDiagnosticsProviding = UnavailableDaemonDiagnostics(),
+        log: @escaping @Sendable (UUID, String) -> Void = { _, _ in },
     ) throws -> ControllerHarness {
         try ControllerHarness(diagnostics: diagnostics, hookLines: Self.lines, hooks: { trace in
-            HookService(store: InMemoryHookConsentStore(), shell: TracingShell(trace: trace, failing: failing))
+            HookService(store: InMemoryHookConsentStore(), shell: TracingShell(trace: trace, failing: failing), log: log)
         })
     }
 
@@ -428,10 +429,23 @@ private struct HookControllerTests {
         await gate.wait()
         let fenced = await harness.controller.currentGeneration
         #expect(await harness.controller.status.phase == .stopping(fenced, reason: .userRequested), "not connected while PreDown runs")
-        let second = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
-        while await harness.controller.currentGeneration == fenced {
-            await Task.yield()
+        let ended = Mutex(false)
+        let second = Task {
+            defer { ended.withLock { $0 = true } }
+            try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid)
         }
+        // PreDown ignores cancellation, so the gate has to open however this wait ends.
+        do {
+            try await waitForCondition {
+                await harness.controller.currentGeneration != fenced || ended.withLock { $0 }
+            }
+        } catch {
+            await gate.release()
+            _ = await first.result
+            _ = await second.result
+            throw error
+        }
+        #expect(await harness.controller.currentGeneration != fenced, "the second stop ended without superseding the first")
         await gate.release()
         _ = try await second.value
         _ = await first.result
@@ -463,9 +477,13 @@ private struct HookControllerTests {
 
     @Test
     func `a failing PostUp is logged and the tunnel stays up`() async throws {
-        let harness = try harness(failing: { $0.hasPrefix("post-up") }); try await harness.install(); try await consent(harness)
+        let logged = Mutex<[String]>([])
+        let harness = try harness(failing: { $0.hasPrefix("post-up") }, log: { _, line in logged.withLock { $0.append(line) } })
+        try await harness.install(); try await consent(harness)
         let epoch = try await harness.start()
         #expect(await harness.controller.status.phase == .active(epoch))
+        #expect(harness.trace.calls.filter { $0.hasPrefix("hook: post-up") } == ["hook: post-up utun-test"])
+        #expect(logged.withLock { $0.contains("PostUp hook 1 failed with exit status 1") })
     }
 
     @Test

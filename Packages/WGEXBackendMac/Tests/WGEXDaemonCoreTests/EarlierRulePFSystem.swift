@@ -113,6 +113,11 @@ package actor EarlierRulePFSystem: PacketFilterSystem {
         return PFCommandResult(stderr: PFTranscripts.preamble)
     }
 
+    /// The anchors whose children were listed (`pfctl -a <name> -s Anchors`), in order.
+    package var anchorsListed: [String] {
+        calls.filter { $0.count == 4 && $0[0] == "-a" && $0[2] == "-s" && $0[3] == "Anchors" }.map { $0[1] }
+    }
+
     /// The anchors whose rules were read (`pfctl -a <name> -sr`), in order.
     package var anchorsRead: [String] {
         calls.filter { $0.count == 3 && $0[0] == "-a" && $0[2] == "-sr" && $0[1] != "com.apple/wgex" }.map { $0[1] }

@@ -64,6 +64,20 @@ private struct PortNATDoubleFaultTests {
         await T.tick(rig, controller)
         #expect(await T.check(rig, controller, translated: true, "release write fault healed"))
         #expect(await !rig.system.pfEnabled)
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
+    }
+
+    /// The end state cannot show the order, so the check of the rows that release must see it in the calls.
+    @Test
+    func `a blocking commit between a release and the reacquisition is caught though the end state is right`() async throws {
+        let system = PFNATSystem(), text = PFNATSystem.finalDrop + "\n"
+        for arguments in [["-E"], L.commit, ["-X", "99"], L.commit, ["-E"], L.commit] {
+            _ = try await system.run(arguments: arguments, input: Data(arguments == L.commit ? text.utf8 : "".utf8), deadline: 1)
+        }
+        let loaded = await system.loaded, enabled = await system.pfEnabled, held = await system.referenceHeld
+        #expect(L.isBlocking(loaded) && enabled && held)
+        #expect(await system.blockingCommitsWithoutReference == [3])
     }
 
     /// Finding 2: the stop's DNS removal fails twice, so its retry waits in the longer backoff; a tick before it is due
@@ -280,6 +294,12 @@ private struct PortNATTeardownGateTests {
         await gate.enable()
         let stop = Task { await S.stop(rig) }
         await gate.wait()
+        // The deadline arms on a task of its own. Armed after the advance, nothing would ever move the clock to it.
+        do { try await waitForCondition { rig.harness.clock.pendingSleeps.contains(.seconds(60)) } } catch {
+            await gate.release()
+            _ = await stop.value
+            throw error
+        }
         let start = await rig.system.calls.count
         rig.harness.clock.advance(.seconds(61))
         #expect(await !stop.value, "the stop expires")
@@ -363,12 +383,24 @@ private struct PortNATTeardownGateTests {
         #expect(trial.state != .confirmed && trial.state != .rolledBack(reason: .aborted), "the trial stays armed")
         #expect(await controller.maintenanceState.retryAt != nil, "the failed rollback arms the periodic retry")
         await T.check(rig, controller, translated: true, "rollback with its record lost")
+        // Storage heals first, so this retry gets as far as the empty anchor and meets the read fault there.
         fault.on.withLock { $0 = false }
+        let start = await rig.system.calls.count
+        await T.tick(rig, controller)
+        let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
+        let empty = try #require(
+            calls.indices.first { calls[$0] == L.commit && anchors[$0].isEmpty }, "the retry never committed the empty anchor",
+        )
+        #expect(calls.indices.contains { $0 > empty && calls[$0] == ["-a", "com.apple/wgex", "-sr"] && anchors[$0].isEmpty })
+        #expect(rig.harness.journal.snapshot().cutover?.rollbackPending == true, "the unread anchor leaves the rollback pending")
+        #expect(await controller.maintenanceState.retryAt != nil, "and arms another retry")
+        await T.check(rig, controller, translated: true, "rollback retry under the read fault")
         await T.heal(rig)
         await T.tick(rig, controller)
         let healed = try #require(rig.harness.journal.snapshot().cutover)
         #expect(healed.state == .rolledBack(reason: .aborted) && !healed.rollbackPending, "the retry rolled back: \(healed.state)")
         #expect(await T.check(rig, controller, translated: true, "rollback completed"))
+        #expect(await !rig.system.pfEnabled, "the reference is released")
     }
 
     /// Finding R1-4: `-X` drops the last reference (pf disabled) but reports an error, and the follow-up reference read
@@ -388,6 +420,8 @@ private struct PortNATTeardownGateTests {
         await T.tick(rig, controller)
         #expect(await T.check(rig, controller, translated: true, "release read-back fault healed"))
         #expect(await !rig.system.pfEnabled)
+        let unowned = await rig.system.blockingCommitsWithoutReference
+        #expect(unowned.isEmpty, "blocking loads pf would not evaluate, at calls \(unowned)")
     }
 
     /// Finding R1-6 (low): the restart after a failed disconnect cannot clear the clean-shutdown marker. The first
