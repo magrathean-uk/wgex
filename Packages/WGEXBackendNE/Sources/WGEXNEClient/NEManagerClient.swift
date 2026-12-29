@@ -29,7 +29,7 @@ public actor NEManagerClient: TunnelBackend {
     internal var focus: UUID?
     /// Latest status per manager from the system's events.
     internal var statuses: [UUID: VPNStatus] = [:]
-    /// Profile id per manager, kept across reloads so a status always names its profile.
+    /// Profile id per manager, kept while a successful load still lists the manager, so a status always names its profile.
     internal var profileIDs: [UUID: UUID] = [:]
     internal var published: (manager: UUID, status: VPNStatus)?
     /// What the running session's provider has said of its exclusions; nil until it has answered (NEManagerClient+Report.swift).
@@ -534,6 +534,25 @@ private extension NEManagerClient {
         records = loaded
         for record in loaded {
             profileIDs[record.id] = record.configuration.profileID
+        }
+        retire(allBut: Set(loaded.map(\.id)))
+    }
+
+    /// A manager that a successful load no longer lists is gone: nothing more of it is reported or waited for, and the report
+    /// moves to another manager that is up, or says idle.
+    private func retire(allBut present: Set<UUID>) {
+        for id in profileIDs.keys.filter({ !present.contains($0) }) {
+            profileIDs[id] = nil; statuses[id] = nil; unapplied[id] = nil
+            awaitingConnection.remove(id)
+            attempts[id, default: 0] &+= 1
+        }
+        guard let gone = focus, !present.contains(gone) else { return }
+        focus = nil; published = nil; providerReport = nil
+        if let next = Self.preferred(records ?? []) {
+            generation = generation.next(); focus = next.id
+            publish(next.status, for: next.id)
+        } else {
+            hub.publish(composed(.disconnected))
         }
     }
 

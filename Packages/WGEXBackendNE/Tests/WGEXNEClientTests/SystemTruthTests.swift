@@ -185,4 +185,40 @@ private struct SystemTruthTests {
         #expect(await client.savedTunnels()?.first?.isIdle == false)
         await client.shutdown()
     }
+
+    @Test
+    func `a manager that a later load no longer lists is withdrawn from the report, and its late events are ignored`() async throws {
+        let (profile, other) = try Profiles.pair()
+        let system = ParitySystem(records: [record(profile, .connected), record(other, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, profile) } != nil)
+        // A failed read keeps what was last read.
+        await system.failLoads(1)
+        #expect(await client.savedTunnels() == nil)
+        // Removed outside the app, with no disconnect event.
+        try await system.remove(profile.id)
+        #expect(await client.savedTunnels()?.map(\.profileID) == [other.id])
+        #expect(await updates.until { $0.phase == .idle }?.activeProfileID == nil)
+        // A late event of the removed manager is not heard: the next report is the other tunnel's.
+        await system.replay(profile.id, .connected)
+        await system.emit(other.id, .connecting)
+        let next = await updates.until { _ in true }
+        #expect(next?.activeProfileID == other.id)
+        await client.shutdown()
+    }
+
+    @Test
+    func `a load that replaces the reported manager moves the report to the one that is up`() async throws {
+        let (first, second) = try Profiles.pair()
+        let system = ParitySystem(records: [record(first, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        #expect(await updates.until { isActive($0, first) } != nil)
+        try await system.remove(first.id)
+        try await system.save(record(second, .connected))
+        #expect(await client.savedTunnels()?.map(\.profileID) == [second.id])
+        #expect(await updates.until { _ in true }.map { isActive($0, second) } == true)
+        await client.shutdown()
+    }
 }
