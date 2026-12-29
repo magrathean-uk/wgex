@@ -211,3 +211,17 @@ private struct DiagnosticsReplySizeTests {
         #expect(text.contains("unavailable (too-large)") == (sectionKilobytes != [4]))
     }
 }
+
+@Suite(.timeLimit(.minutes(1)))
+private struct LogReplyOrderTests {
+    @Test
+    func `a late line with an earlier date does not displace a newer one from a bounded reply`() async throws {
+        let adapter = DaemonDiagnosticsAdapter()
+        let first = UUID(), second = UUID()
+        adapter.recordEngine("three", date: Date(timeIntervalSince1970: 3), profileID: first)
+        adapter.recordEngine("one", date: Date(timeIntervalSince1970: 1), profileID: first)
+        adapter.recordEngine("two", date: Date(timeIntervalSince1970: 2), profileID: second)
+        let lines = try await adapter.logs(since: nil, limit: 1, visibleProfileIDs: [first, second])
+        #expect(lines.map(\.message) == ["three"])
+    }
+}

@@ -97,3 +97,19 @@ private struct LogRingTests {
         #expect(lines.allSatisfy { $0.message.utf8.count == 700 })
     }
 }
+
+@Test
+func `the newest lines across rings are chosen by date before any is redacted`() {
+    let first = LogRing(), second = LogRing()
+    func date(_ seconds: Double) -> Date {
+        Date(timeIntervalSince1970: seconds)
+    }
+    first.append("three", category: .engine, date: date(3))
+    first.append("one", category: .engine, date: date(1))
+    second.append("two", category: .daemon, date: date(2))
+    var redacted = 0
+    let newest = LogRing.newestLines(in: [first, second], since: nil, limit: 2) { redacted += 1; return $0 }
+    #expect(newest.lines.map(\.line.message) == ["two", "three"])
+    #expect(newest.lines.map(\.ring) == [1, 0])
+    #expect(newest.matching == 3 && redacted == 2)
+}
