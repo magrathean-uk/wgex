@@ -56,7 +56,9 @@ differ, and every packaged slice exports exactly those 19 symbols.
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
-and log lines (queue 1024) are dropped and counted when a queue is full. At
+and log lines (queue 1024) are dropped, uncounted, when their queue is full. The
+fatal `deviceClosed` event has a slot of its own, so other events cannot push it
+out. `callbackDrops` of the Swift package counts only its own streams. At
 synchronous destroy, queued events and at most 16 queued log lines are still delivered.
 An in-callback destroy immediately stops delivery and discards queued callbacks;
 the callback requesting destruction is the last one.
