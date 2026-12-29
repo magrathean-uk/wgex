@@ -233,7 +233,9 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
 
     /// Appends each route that is not already an exact entry.
     private mutating func appendMissing(_ routes: [CIDRBlock]) {
-        for route in routes where !blocks.contains(route) {
+        guard !routes.isEmpty else { return }
+        var present = Set(blocks)
+        for route in routes where present.insert(route).inserted {
             helperRoutes[nextID] = route.description
             add(route.description)
         }
