@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -111,7 +112,7 @@ esac
             for name in ("cli", "sudo", "pfctl"):
                 (stage / name).chmod(0o700)
             script = (ROOT / "Tools/lab/tart/guest/endpoint-name.sh").read_text()
-            (stage / "endpoint-name.sh").write_text(script.replace("cli=/Applications/WGEX.app/Contents/Helpers/wgex", "cli=" + str(cli)))
+            (stage / "endpoint-name.sh").write_text(script.replace("cli=/Applications/WGEX.app/Contents/Helpers/wgex", "cli=" + shlex.quote(str(cli))))
             env = dict(os.environ, PATH=str(stage) + ":" + os.environ["PATH"], NAME_TEST_DIR=str(stage))
             run = subprocess.run(["bash", str(stage / "endpoint-name.sh"), "endpoint-name-fail",
                                   "00000000-0000-4000-8000-000000000101"], env=env, capture_output=True, timeout=20)

@@ -4,6 +4,7 @@ daemon's launchd throttle read from the installed plist (never a number assumed)
 request, and the tunnel list the product itself prints. What is proven is the logic around the guest's tools, not the guest."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -54,11 +55,12 @@ class Harness(unittest.TestCase):
         (self.state / "status").write_text(status)
 
     def call(self, snippet, ages="5", path=None):  # ages: the daemon's age in seconds, one value per look
-        text = GUARD.read_text().replace("/Applications/WGEX.app", str(self.app))
+        # Relative to the working directory: the scripts use the app's path unquoted, and the scratch path may hold spaces.
+        text = GUARD.read_text().replace("/Applications/WGEX.app", "./WGEX.app")
         script = self.root / "guard.sh"
         script.write_text(text)
         env = {"PATH": path or f"{self.bin}:/usr/bin:/bin", "STATE": str(self.state), "AGES": ages, "HOME": str(self.root)}
-        return subprocess.run(["bash", "-c", f"source {script}; {snippet}"], env=env, capture_output=True, text=True, timeout=60, check=False)
+        return subprocess.run(["bash", "-c", f"source {shlex.quote(str(script))}; {snippet}"], cwd=self.root, env=env, capture_output=True, text=True, timeout=60, check=False)
 
     def sleeps(self):
         path = self.state / "sleeps"
@@ -162,7 +164,7 @@ class RestartOrder(Harness):
     def run_script(self, path, *args, ages="3 80"):
         guest = self.root / "guest"
         guest.mkdir(exist_ok=True)
-        replaced = lambda text: text.replace("/Applications/WGEX.app", str(self.app))  # noqa: E731
+        replaced = lambda text: text.replace("/Applications/WGEX.app", "./WGEX.app")  # noqa: E731
         (guest / "guard.sh").write_text(replaced(GUARD.read_text()) + "\nguest_guard() { :; }\n")
         script = guest / Path(path).name
         # As the clean route sends it: the guard first, the script after (the scripts that source the guard find it beside them).
@@ -170,7 +172,7 @@ class RestartOrder(Harness):
         self.fake("sudo", 'printf "sudo %s\\n" "$*" >>"$STATE/calls"; case "$*" in *kickstart*) echo kicked >>"$STATE/calls" ;; esac\n')
         self.fake("sleep", 'echo sleep >>"$STATE/calls"\n')
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "STATE": str(self.state), "AGES": ages, "HOME": str(self.root)}
-        return subprocess.run(["bash", str(script), *args], env=env, capture_output=True, text=True, timeout=60, check=False)
+        return subprocess.run(["bash", str(script), *args], cwd=self.root, env=env, capture_output=True, text=True, timeout=60, check=False)
 
     def calls(self):
         return (self.state / "calls").read_text().splitlines()
