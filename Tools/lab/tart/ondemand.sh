@@ -55,6 +55,8 @@ if [[ "$row" == OD-SIGNIN-EXTEND || "$row" == OD-WIFI-* || "$row" == OD-REAL-* |
   exit 1
 fi
 python3 -I -B "$scenarios" plan "$row" >/dev/null || measure_die "unknown row $row; try: just lab ondemand list"
+# Sets LAB_WAIT_READY for the offline boot below. guest_run's own copy is in another process, so it never arrives here.
+lab_bounds
 name=wgex-lab-default
 [[ "$profile" == split ]] || name=wgex-lab-full4
 label="$(printf '%s' "$row" | tr '[:upper:]' '[:lower:]')"
