@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import warnings
 import zipfile
 
 spec = importlib.util.spec_from_file_location("diag", Path(__file__).resolve().parents[1] / "diag.py")
@@ -88,6 +90,47 @@ class CompleteArchive(unittest.TestCase):
 
     def test_a_connect_that_never_failed_is_reported(self):
         self.assertFalse(run("complete", record(**{"connect-result": "timeout phase=active"}), archive())["connect-failed"][0])
+
+
+class ZipMembers(unittest.TestCase):
+    """zip_files reads each entry once and checks the CRC of each, also when a name is used twice."""
+
+    def zipped(self, *members, compression=zipfile.ZIP_STORED):
+        out = io.BytesIO()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # zipfile warns about the name that is used twice
+            with zipfile.ZipFile(out, "w", compression) as z:
+                for name, data in members:
+                    z.writestr(name, data)
+        return out.getvalue()
+
+    def test_every_entry_is_opened_once(self):
+        blob = self.zipped(("a.txt", b"first"), ("b.txt", b"other" * 200), ("a.txt", b"second"), compression=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(io.BytesIO(blob)) as z:
+            entries = [info.header_offset for info in z.infolist()]
+        opened, real = [], zipfile.ZipFile.open
+
+        def counting(self, name, *args, **kwargs):
+            opened.append((name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)).header_offset)
+            return real(self, name, *args, **kwargs)
+
+        with mock.patch.object(zipfile.ZipFile, "open", counting):
+            files = D.zip_files(blob)
+        self.assertEqual(opened, entries)
+        self.assertEqual(files, {"a.txt": b"second", "b.txt": b"other" * 200})
+
+    def test_a_member_that_fails_its_crc_is_rejected(self):
+        blob = archive()
+        self.assertEqual(blob.count(b"resolver #1"), 1)
+        ok, detail = run("complete", record(), blob.replace(b"resolver #1", b"resolver #2"))["archive-opens"]
+        self.assertFalse(ok)
+        self.assertIn("CRC", detail)
+
+    def test_a_bad_crc_in_an_earlier_entry_of_the_same_name_is_rejected(self):
+        blob = self.zipped(("a.txt", b"first"), ("a.txt", b"second"))
+        self.assertEqual(blob.count(b"first"), 1)
+        with self.assertRaises(zipfile.BadZipFile):
+            D.zip_files(blob.replace(b"first", b"fIrst"))
 
 
 class KeyScan(unittest.TestCase):

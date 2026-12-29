@@ -112,9 +112,8 @@ def epoch(record, key):
 
 def zip_files(blob):
     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-        if archive.testzip() is not None:
-            raise zipfile.BadZipFile("a member fails its CRC")
-        return {name: archive.read(name) for name in archive.namelist()}
+        # Reading a member to its end checks its CRC. By entry, not by name: a name used twice would read the last one twice.
+        return {info.filename: archive.read(info) for info in archive.infolist()}
 
 
 def archive_checks(checks, blob, expected, record, case):
