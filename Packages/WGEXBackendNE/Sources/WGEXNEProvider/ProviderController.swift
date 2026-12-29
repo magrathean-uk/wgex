@@ -407,7 +407,8 @@ internal extension ProviderController {
     }
 
     private func reassertTimedOut(generation current: Generation) async {
-        guard current == generation, case .reasserting = status.phase else { return }
+        // A sleep that had already ended when a newer reassertion cancelled it still arrives here, as a cancelled task.
+        guard !Task.isCancelled, current == generation, case .reasserting = status.phase else { return }
         reassertTask = nil
         status.phase = .active(current)
         log("Reassert timed out")

@@ -119,6 +119,30 @@ private struct ProviderControllerTests {
         await eventually { h.clock.sleeperCount == 0 }
     }
 
+    @Test
+    func `a reassert timer that had already ended does not end the reassertion that replaced it`() async throws {
+        let h = try Harness()
+        try await h.start()
+        await h.controller.sleep()
+        h.clock.advance(10)
+        try await h.controller.wake()
+        await eventually { h.clock.sleeperCount == 1 }
+        h.clock.holdWakes()
+        h.clock.advance(90)
+        #expect(h.clock.heldWakes == 1)
+        await h.controller.sleep()
+        h.clock.advance(10)
+        try await h.controller.wake()
+        h.clock.releaseWakes()
+        for _ in 0 ..< 1000 {
+            await Task.yield()
+        }
+        #expect(await h.system.reasserting)
+        h.clock.advance(90)
+        await eventually { await !h.system.reasserting }
+        await h.controller.stopTunnel(reason: 1)
+    }
+
     enum Overtaking: CaseIterable { case cancelled, stopped, restarted, reloadStopped }
 
     /// The last thing a start does is set up its monitors; whatever arrives meanwhile must still end it.
