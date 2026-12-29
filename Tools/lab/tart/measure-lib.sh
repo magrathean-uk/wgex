@@ -18,10 +18,11 @@ guest_run() {
 }
 # Starts an evidence file: the header is computed now, from this checkout, the receipt and the guest (revision, tree state,
 # receipt hash, guest OS build, fixtures in force, UTC time), never copied from an earlier file. The exact scripts used are
-# saved beside it with their hashes (L4), so the file says which version of the tooling produced it.
+# saved beside it, each under its path in Tools/lab/ (a host script and its guest script can share a name), and the hash is
+# read from the saved copy (L4), so the file says which version of the tooling produced it.
 # usage: evidence_begin FILE SCRIPT...   (paths relative to Tools/lab/, e.g. tart/peerloss.sh)
 evidence_begin() {
-  local file="$1" script copy
+  local file="$1" script copy digest
   shift
   [[ "$file" == /* && ! -e "$file" ]] || measure_die 'evidence file must be a new absolute path'
   case "$file" in "$LAB_ROOT"/*) measure_die 'evidence never goes into the repository' ;; esac
@@ -30,8 +31,10 @@ evidence_begin() {
   copy="$file.scripts"
   mkdir -p "$copy"
   for script in "$@"; do
-    cp "$LAB_ROOT/Tools/lab/$script" "$copy/$(basename "$script")"
-    printf 'script: %s sha256 %s\n' "$script" "$(shasum -a 256 <"$LAB_ROOT/Tools/lab/$script" | cut -d' ' -f1)" >>"$file"
+    { mkdir -p "$copy/$(dirname "$script")" && cp "$LAB_ROOT/Tools/lab/$script" "$copy/$script"; } || measure_die "cannot save $script in $copy"
+    digest="$(shasum -a 256 <"$copy/$script" | cut -d' ' -f1)" || digest=''
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || measure_die "cannot hash $copy/$script"
+    printf 'script: %s sha256 %s\n' "$script" "$digest" >>"$file"
   done
   printf '\n' >>"$file"
 }
