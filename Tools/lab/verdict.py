@@ -1489,9 +1489,12 @@ def power_wake_checks(observation):
         during = [sample for sample in samples if window and start <= sample[0] <= end]
         unprotected = sum(sample[2] not in ("protected", "blocked") for sample in during)
         gap = _power_gap([sample[0] for sample in during], start, end) if window else None
-        checks.append(_check("neverUnprotected:" + str(variant), bool(during) and unprotected == 0 and gap <= POWER_SAMPLE_GAP_SECONDS,
-                             sampleCount=len(during), unprotectedCount=unprotected, maxGapSeconds=gap))
+        # The daemon can publish unprotected and recover between two samples, so its own status lines in the same window count too.
         daemon_status = item.get("daemonStatus") or []
+        published = sum(entry[2] == "unprotected" for entry in daemon_status if window and start <= entry[0] <= end)
+        checks.append(_check("neverUnprotected:" + str(variant), bool(during) and unprotected == 0 and published == 0
+                             and gap <= POWER_SAMPLE_GAP_SECONDS,
+                             sampleCount=len(during), unprotectedCount=unprotected, daemonUnprotectedCount=published, maxGapSeconds=gap))
         protected = power_protected_again(samples, wake, daemon_status, item.get("statusLinesDropped")) if instants else None
         recovery = protected - wake if protected is not None else None
         coverage_gap = _power_gap([sample[0] for sample in samples if wake <= sample[0] <= wake + POWER_WAKE_SECONDS],

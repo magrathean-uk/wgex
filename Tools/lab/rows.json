@@ -854,7 +854,7 @@
       ],
       "expected": [
         "Both injected-event log lines (lab power inject sleep, then lab power inject wake) are in the daemon log, one each, in order, the sleep held for the requested time",
-        "Never unprotected from the injected sleep until the first protected sample after the wake",
+        "Never unprotected from the injected sleep until protected again after the wake, in the guest samples and in the daemon's own status lines",
         "Traffic (protected) within 3 s after the wake, timed from the wake log line to the first protected sample after the last non-protected one (a stale protected status never counts)",
         "Exactly one pf reference in every sample throughout",
         "Zero outside-tunnel marked receipts from the sleep until protected again, with probes attempted (full4)",
