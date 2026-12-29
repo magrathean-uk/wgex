@@ -294,11 +294,12 @@ def judge(case, record, archive=None):
     elif expected in ("none", "cancelled"):
         attempt_none(checks, record, "archive", case, ARCHIVE_NOT_SAVED)
     if spec["log"] == "saved":
-        size = number(record, "log-target-bytes")
-        checks.add("log-saved", record.get("log-panel") == "saved" and record.get("log-target") == "present" and bool(size),
+        size, failed = number(record, "log-target-bytes"), number(record, "log-failed-lines")
+        checks.add("log-saved", record.get("log-panel") == "saved" and record.get("log-target") == "present" and size is not None and size > 0,
                    f"panel={record.get('log-panel')} target={record.get('log-target')} bytes={record.get('log-target-bytes')}")
         checks.add("log-readable-text", record.get("log-text") == "utf8", f"text check: {record.get('log-text', 'not observed')}")
-        checks.add("log-has-failure", record.get("log-failed-lines") not in (None, "0"), "the saved events never mention the failed connection")
+        checks.add("log-has-failure", failed is not None and failed > 0,
+                   f"lines that mention the failed connection: {record.get('log-failed-lines', 'not observed') or 'unreadable'}")
         checks.add("log-no-temp-file", record.get("log-temp-files") == "0", f"temp files: {record.get('log-temp-files', 'not observed')}")
         scan_checks(checks, record, "log-key-scan")
     elif spec["log"] in ("none", "cancelled"):
