@@ -112,6 +112,15 @@ def provenance_tools(binary):
     return f"{data['go']}, Xcode {data['xcode']}"
 
 
+def check_archive(archive, checksum, digest):
+    """Both checks look at the same bytes, read once. They are freed on return, before the next slice is read."""
+    content = archive.read_bytes()
+    if hashlib.sha256(content).hexdigest() != checksum:
+        raise ValueError("XCFramework archive checksum differs")
+    if digest.encode() not in content:
+        raise ValueError("XCFramework build info lacks the source digest")
+
+
 def verify(root, binary, test_support, toolchain=None):
     refuse_links(root, binary, test_support)
     provenance = binary / ("provenance-test.json" if test_support else "provenance.json")
@@ -146,10 +155,7 @@ def verify(root, binary, test_support, toolchain=None):
         identifier = library["LibraryIdentifier"]
         archive = xcf / identifier / library["LibraryPath"]
         refuse_link(archive, identifier, "archive")
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != data["slices"][key]["libwgex_sha256"]:
-            raise ValueError("XCFramework archive checksum differs")
-        if digest.encode() not in archive.read_bytes():
-            raise ValueError("XCFramework build info lacks the source digest")
+        check_archive(archive, data["slices"][key]["libwgex_sha256"], digest)
         headers = xcf / identifier / library["HeadersPath"]
         refuse_link(headers, identifier, "headers directory")
         for name in TEST_HEADERS if test_support else HEADERS:
