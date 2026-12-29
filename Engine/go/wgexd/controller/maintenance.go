@@ -281,6 +281,7 @@ func (m *Maintenance) run(ctx context.Context, r LifecycleRecord, q MaintenanceR
 	if err := c.ports.Routes.Apply(ctx, q.Routes); err != nil {
 		return fail(err)
 	}
+	result.record.resolverRemoved = false
 	if err := c.save(ctx, &result.record, "maintenance-resolver"); err != nil {
 		return fail(err)
 	}

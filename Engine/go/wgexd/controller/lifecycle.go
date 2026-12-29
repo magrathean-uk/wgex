@@ -35,6 +35,9 @@ type LifecycleRecord struct {
 	RoutesAttempted   bool
 	ResolverAttempted bool
 	EngineUncertain   bool
+	// resolverRemoved spares a retried teardown a second DNS removal: the
+	// engine that proved ownership of the link may be gone by then. Not stored.
+	resolverRemoved bool
 }
 
 // LifecycleJournal persists an intent before each effect. Save must be atomic
@@ -181,7 +184,7 @@ func (c *Lifecycle) Start(ctx context.Context, req StartRequest) error {
 			go func() {
 				r := v.(lifecycleResult)
 				if !r.cleaned {
-					cleanupErr := c.rollback(r.record)
+					cleanupErr := c.rollback(&r.record)
 					r.err = errors.Join(r.err, cleanupErr)
 					r.cleanupFailed = cleanupErr != nil
 				}
@@ -230,7 +233,7 @@ func (c *Lifecycle) start(ctx context.Context, q StartRequest) lifecycleResult {
 	r.Routes.TunnelRoutes = slices.Clone(q.Routes.TunnelRoutes)
 	// Any failed apply may have made changes, so rollback includes that step.
 	fail := func(err error) lifecycleResult {
-		cleanupErr := c.rollback(r)
+		cleanupErr := c.rollback(&r)
 		return lifecycleResult{record: r, err: errors.Join(err, cleanupErr), cleaned: true, cleanupFailed: cleanupErr != nil}
 	}
 	if err := c.save(ctx, &r, "intent"); err != nil {
@@ -350,12 +353,13 @@ func sameFilter(a, b ports.FilterIntent) bool {
 
 // rollback keeps or restores the block until all owned resources are removed.
 // Each removal is attempted even if another fails; a failure retains the block.
-func (c *Lifecycle) rollback(r LifecycleRecord) error {
+// r notes what was removed, so the caller keeps it for a retry.
+func (c *Lifecycle) rollback(r *LifecycleRecord) error {
 	ctx := context.Background()
 	block := r.Filter
 	block.TunnelInterface = ""
 	var errs []error
-	if err := c.save(ctx, &r, "rollback"); err != nil {
+	if err := c.save(ctx, r, "rollback"); err != nil {
 		errs = append(errs, err)
 	}
 	if r.BlockAttempted {
@@ -365,9 +369,11 @@ func (c *Lifecycle) rollback(r LifecycleRecord) error {
 			errs = append(errs, errors.Join(ErrVerification, err))
 		}
 	}
-	if r.ResolverAttempted {
+	if r.ResolverAttempted && !r.resolverRemoved {
 		if err := c.ports.Resolver.Remove(ctx, r.Resolver.Resource); err != nil {
 			errs = append(errs, err)
+		} else {
+			r.resolverRemoved = true
 		}
 	}
 	if r.RoutesAttempted {
@@ -384,12 +390,12 @@ func (c *Lifecycle) rollback(r LifecycleRecord) error {
 		}
 	}
 	if len(errs) == 0 {
-		if err := c.save(ctx, &r, "removeFilter"); err != nil {
+		if err := c.save(ctx, r, "removeFilter"); err != nil {
 			errs = append(errs, err)
 		} else if r.BlockAttempted {
 			if err := c.ports.Filter.Remove(ctx, r.Resource); err != nil {
 				errs = append(errs, err)
-				if saveErr := c.save(ctx, &r, "rollback"); saveErr != nil {
+				if saveErr := c.save(ctx, r, "rollback"); saveErr != nil {
 					errs = append(errs, saveErr)
 				}
 				if holdErr := c.ports.Filter.Apply(ctx, block); holdErr != nil {
@@ -401,10 +407,10 @@ func (c *Lifecycle) rollback(r LifecycleRecord) error {
 		}
 	}
 	if len(errs) == 0 {
-		if err := c.save(ctx, &r, "stopped"); err != nil {
+		if err := c.save(ctx, r, "stopped"); err != nil {
 			errs = append(errs, err)
 			// The failed write may still be on disk, where it would end recovery.
-			if saveErr := c.save(ctx, &r, "rollback"); saveErr != nil {
+			if saveErr := c.save(ctx, r, "rollback"); saveErr != nil {
 				errs = append(errs, saveErr)
 			}
 			if holdErr := c.ports.Filter.Apply(ctx, block); holdErr != nil {
@@ -460,12 +466,14 @@ func (c *Lifecycle) Stop(ctx context.Context) error {
 	c.done = make(chan struct{})
 	c.mu.Unlock()
 	defer c.release()
-	err := c.rollback(r)
+	err := c.rollback(&r)
+	c.mu.Lock()
 	if err == nil {
-		c.mu.Lock()
 		c.active = nil
-		c.mu.Unlock()
+	} else {
+		c.active = &r
 	}
+	c.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("teardown: %w", err)
 	}
