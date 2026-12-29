@@ -316,14 +316,19 @@ public final class DaemonJournal: DaemonJournalling {
     private let directory: StateDirectory
     private let state: Mutex<JournalState>
     private let transactions = NSLock()
-    /// This launch found the stored files damaged and replaced them (`DaemonJournal.repairIfDamaged`).
+    /// This launch found the stored files damaged and replaced them (`DaemonJournal.loadRepairingDamage`).
     public let replacedDamagedFiles: Bool
 
     /// `repairingDamage` is the daemon's start: a damaged journal is replaced by a safe one instead of refusing every launch.
     public init(directory: StateDirectory, repairingDamage: Bool = false) throws {
         self.directory = directory
-        replacedDamagedFiles = try repairingDamage && Self.repairIfDamaged(directory)
-        var (restored, migrate) = try Self.load(directory)
+        var restored: JournalState, migrate: Bool
+        if repairingDamage {
+            (restored, migrate, replacedDamagedFiles) = try Self.loadRepairingDamage(directory)
+        } else {
+            (restored, migrate) = try Self.load(directory)
+            replacedDamagedFiles = false
+        }
         state = Mutex(restored)
         if migrate {
             restored.logBytes = try checkpoint(restored)
