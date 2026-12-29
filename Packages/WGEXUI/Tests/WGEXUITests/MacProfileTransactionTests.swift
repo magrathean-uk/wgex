@@ -131,14 +131,22 @@
             let parsed = try EditorFixtures.parsed()
             let saved = try await first.save(parsed.profile, secrets: parsed.secrets, previous: nil)
             await #expect(throws: TunnelError.timedOut) { try await first.delete(saved) }
+            let journalURL = root.appendingPathComponent("mac-profile-transactions.json")
+            let pending = try Data(contentsOf: journalURL)
+            let recorded = try #require(JSONSerialization.jsonObject(with: pending) as? [String: Any])
+            let deleting = try #require(recorded["deleting"] as? [[String: Any]])
+            #expect(deleting.map { $0["id"] as? String } == [saved.id.uuidString])
+            #expect(try !EditorFixtures.containsSecret(String(decoding: pending, as: UTF8.self)))
             let resumed = MacProfileRepository(container: root, store: store, secrets: secrets, removeProfile: { id, purge in
                 #expect(purge)
                 throw TunnelError.profileNotFound(id)
             })
             try await resumed.reconcile()
             #expect(try await store.list().isEmpty)
-            let journal = try String(contentsOf: root.appendingPathComponent("mac-profile-transactions.json"), encoding: .utf8)
-            #expect(try !EditorFixtures.containsSecret(journal))
+            let bytes = try Data(contentsOf: journalURL)
+            let journal = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+            #expect((journal["deleting"] as? [Any])?.isEmpty == true)
+            #expect(try !EditorFixtures.containsSecret(String(decoding: bytes, as: UTF8.self)))
         }
 
         @Test func `permanent removal denials leave the automatic retry queue`() async throws {
