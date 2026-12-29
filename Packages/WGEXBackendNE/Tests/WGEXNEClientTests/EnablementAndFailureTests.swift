@@ -141,6 +141,69 @@ private struct EnablementAndFailureTests {
         await client.shutdown()
     }
 
+    /// The adapter reports every manager again on each load, also while the reason is still being looked up.
+    @Test
+    func `the reason for a failed start survives a repeated idle status and is told once`() async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.scriptDisconnectReason(.secretsUnavailable)
+        await system.holdNextReason()
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .disconnected)
+        await system.waitUntilReasonHeld()
+        let idle = await updates.until { $0.phase == .idle }
+        #expect(idle != nil)
+        await repeatIdle(first.id, on: system, seenBy: client)
+        await system.releaseReason()
+        let failed = await updates.until { isFailed($0) }
+        #expect(failed?.phase == .failed(.secretsUnavailable, blockedByPolicy: false, needsSecrets: true))
+        // Repeated once more after the answer, idle asks nothing again and takes nothing back.
+        await repeatIdle(first.id, on: system, seenBy: client)
+        var tail = Updates(client)
+        let current = await tail.until { _ in true }
+        #expect(current.map { isFailed($0) } == true)
+        #expect(current?.recentEvents.count { $0.kind == .failed(.secretsUnavailable) } == 1)
+        await client.shutdown()
+    }
+
+    @Test(arguments: [true, false])
+    func `a reason that comes after a newer start is dropped even when that start ends idle too`(systemReports: Bool) async throws {
+        let (first, _) = try Profiles.pair()
+        let system = ParitySystem(records: [Profiles.record(first, .disconnected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        var updates = Updates(client)
+        await system.scriptDisconnectReason(.timedOut)
+        await system.holdNextReason()
+        await system.emit(first.id, .connecting)
+        await system.emit(first.id, .disconnected)
+        await system.waitUntilReasonHeld()
+        await system.scriptDisconnectReason(nil)
+        if systemReports {
+            try await client.start(first.id, transport: nil)
+            await system.emit(first.id, .connecting)
+            await system.emit(first.id, .disconnected)
+        } else {
+            // Refused at once: the system never reports a change, and the client itself ends the report at idle.
+            await system.failStart(.backendUnavailable)
+            await #expect(throws: TunnelError.backendUnavailable) { try await client.start(first.id, transport: nil) }
+        }
+        let coming = await updates.until { if case .preparing = $0.phase { true } else { false } }
+        #expect(coming != nil)
+        let idle = await updates.until { $0.phase == .idle }
+        #expect(idle != nil)
+        await system.releaseReason()
+        for _ in 0 ..< 200 {
+            await Task.yield()
+        }
+        var tail = Updates(client)
+        let current = await tail.until { _ in true }
+        #expect(current?.phase == .idle)
+        #expect(current?.recentEvents.contains { $0.kind == .failed(.timedOut) } == false)
+        await client.shutdown()
+    }
+
     @Test
     func `a newer start is never overwritten by the reason for the earlier failure`() async throws {
         let (first, _) = try Profiles.pair()
@@ -175,4 +238,21 @@ private struct EnablementAndFailureTests {
             #expect(DisconnectReason.category(domain: domain, code: code) == expected)
         }
     }
+}
+
+private func isFailed(_ status: TunnelStatus) -> Bool {
+    if case .failed = status.phase { true } else { false }
+}
+
+/// The adapter says again that the manager is down; returns once the client has read that.
+private func repeatIdle(_ manager: UUID, on system: ParitySystem, seenBy client: NEManagerClient) async {
+    let before = await client.sequences[manager]
+    await system.replay(manager, .disconnected)
+    for _ in 0 ..< 10000 {
+        if await client.sequences[manager] != before {
+            return
+        }
+        await Task.yield()
+    }
+    Issue.record("the repeated status was never read")
 }

@@ -39,6 +39,9 @@ public actor NEManagerClient: TunnelBackend {
     /// What happened since this client was made, with the handshakes the provider has told of, oldest first.
     internal var events: [TunnelEvent] = []
     internal var sequences: [UUID: UInt64] = [:]
+    /// Which connection attempt of a manager a start-failure reason belongs to: advanced by each real change of its status and by
+    /// each start, stop or remove of its tunnel as it arrives. A repeated status leaves it, and an entry is never dropped.
+    internal var attempts: [UUID: UInt64] = [:]
     private var observer: Task<Void, Never>?
     /// What each running tunnel last took, kept from the moment a changed profile is saved over it until the change is
     /// applied or the tunnel goes down, so a retried install re-applies a change that failed instead of skipping it.
@@ -213,6 +216,7 @@ public actor NEManagerClient: TunnelBackend {
     public func remove(_ id: UUID, purgeSecrets: Bool) async throws(TunnelError) {
         intent &+= 1
         supersede()
+        endAttempt(ofProfile: id)
         await acquire()
         defer { release() }
         do {
@@ -233,6 +237,7 @@ public actor NEManagerClient: TunnelBackend {
     public func start(_ id: UUID, transport: TransportID?) async throws(TunnelError) {
         intent &+= 1
         supersede()
+        endAttempt(ofProfile: id)
         let revision = intent
         await acquire()
         defer { release() }
@@ -270,6 +275,7 @@ public actor NEManagerClient: TunnelBackend {
     public func stopTunnel(_ id: UUID) async throws(TunnelError) -> StopOutcome {
         intent &+= 1
         supersede()
+        endAttempt(ofProfile: id)
         let revision = intent
         await acquire()
         defer { release() }
@@ -441,6 +447,7 @@ private extension NEManagerClient {
         guard statuses[id] != event.status else { return }
         let previous = statuses[id]
         statuses[id] = event.status
+        attempts[id, default: 0] &+= 1
         if let index = records?.firstIndex(where: { $0.id == id }) {
             records?[index].status = event.status
         }
@@ -452,10 +459,10 @@ private extension NEManagerClient {
         }
         // A tunnel that never came up leaves its reason with the system, not in the status.
         if previous == .connecting, event.status == .disconnected {
-            let system = system
+            let system = system, attempt = attempts[id]
             Task { [weak self] in
                 if let reason = await system.lastDisconnectReason(id) {
-                    await self?.reportStartFailure(id, reason: reason, after: event.sequence)
+                    await self?.reportStartFailure(id, reason: reason, of: attempt)
                 }
             }
         }

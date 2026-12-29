@@ -48,6 +48,9 @@ package actor ParitySystem: VPNManagerSystem {
     private let loadHeldSignal = AsyncStream<Void>.makeStream()
     private var saveError = TunnelError.backendUnavailable
     private var disconnectReason: TunnelError?
+    private var holdsReason = false
+    private var heldReason: CheckedContinuation<Void, Never>?
+    private let reasonHeldSignal = AsyncStream<Void>.makeStream()
     private var restart = RestartScript.connectsAtOnce
     private var confirmations: [UUID: Confirmation] = [:]
     private let armedSignal = AsyncStream<Void>.makeStream()
@@ -125,8 +128,30 @@ package actor ParitySystem: VPNManagerSystem {
         disconnectReason = reason
     }
 
-    package func lastDisconnectReason(_: UUID) -> TunnelError? {
-        disconnectReason
+    package func lastDisconnectReason(_: UUID) async -> TunnelError? {
+        let reason = disconnectReason
+        if holdsReason {
+            holdsReason = false
+            await withCheckedContinuation { continuation in
+                heldReason = continuation
+                reasonHeldSignal.continuation.yield()
+            }
+        }
+        return reason
+    }
+
+    /// The next question for a reason is answered with what is scripted now, but only on `releaseReason()`.
+    package func holdNextReason() {
+        holdsReason = true
+    }
+
+    package func waitUntilReasonHeld() async {
+        var iterator = reasonHeldSignal.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    package func releaseReason() {
+        heldReason?.resume(); heldReason = nil
     }
 
     /// On-demand or Settings brings the tunnel back up; it reads the saved record.
