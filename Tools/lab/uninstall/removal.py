@@ -53,6 +53,7 @@ SHEET_SECONDS = 45
 SETTLE_SECONDS = 2
 WATCH_SECONDS = 30
 KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{43}=")
+BOOT_ID = re.compile(r"[1-9][0-9]*")
 SCRIPTS = ("Tools/lab/lifecycle/lifecycle.py", "Tools/lab/uninstall/removal.py", "Tools/lab/lifecycle/guest-lifecycle.sh")
 
 
@@ -92,8 +93,8 @@ def steps(phase, variant=None, app=None, resume=False):
                            ("final", "wait for the final screen; read the service independently; Quit"),
                            ("data", "keep: digests equal the baseline; purge: container and keys gone"),
                            ("sentinel", "sentinels intact")],
-        reboot=[("boot", "read the boot id; sudo shutdown -r now over the guarded session"),
-                ("back", "wait for the guest and a different boot id"),
+        reboot=[("boot", "read the boot id, which must be a number, else FAIL; sudo shutdown -r now over the guarded session"),
+                ("back", "wait for the guest and a different, equally valid boot id"),
                 ("service", "launchd has no job, no enabled item"),
                 ("watch", f"watch {WATCH_SECONDS} s: nothing registers itself again; the app is not running"),
                 ("sentinel", "sentinels intact")],
@@ -190,6 +191,12 @@ def parse_snapshot(lab):
     return L.parse_fields(lab.guest("snapshot", "show", BASELINE))
 
 
+def boot_id(lab):
+    """The guest's boot id (kern.boottime in seconds), or None when the answer holds no usable number."""
+    value = lab.fields("boot-id").get("boot", "")
+    return value if BOOT_ID.fullmatch(value) else None
+
+
 def run(phase, variant, args, lab, report):
     rows = lab.rows
     lab.stage()
@@ -265,14 +272,17 @@ def run(phase, variant, args, lab, report):
         report.add(*L.digests_unchanged(before_store, L.store_view(lab.fields("store"))))
         report.add(*L.guarded("sentinel", lambda: L.sentinel_checks(lab.fields("sentinel", "check"))))
     elif phase == "reboot":
-        boot = lab.fields("boot-id").get("boot")
+        boot = boot_id(lab)
+        if not boot:
+            raise Stop("precondition: the guest gave no valid boot id before the reboot, so no restart was requested")
+        # Unchecked: a reboot that works can cut this SSH session. Only the boot id read afterwards counts.
         lab.session.ssh("sudo -n shutdown -r now", check=False)
         back = None
         deadline = time.monotonic() + 600
         while time.monotonic() < deadline:
             time.sleep(10)
             try:
-                back = lab.fields("boot-id").get("boot")
+                back = boot_id(lab)
             except (RuntimeError, OSError):
                 back = None
             if back and back != boot:
