@@ -313,14 +313,15 @@
         @Test func `ticked tunnel deactivates and another tunnel stops the previous first`() async throws {
             let backend = FakeTunnelBackend()
             let model = try shell(backend: backend)
-            let first = model.profiles[0]
-            let second = model.profiles[1]
+            let (first, second) = (model.profiles[0], model.profiles[1])
             model.daemonHooks.stopCurrent = { try await backend.stop(first.id) }
             await model.toggleMenuTunnel(first.id)
             #expect(backend.calls.contains(.stop(first.id)))
+            let before = backend.calls.count
             await model.toggleMenuTunnel(second.id)
-            let stop = try #require(backend.calls.lastIndex(of: .stop(first.id)))
-            let start = try #require(backend.calls.firstIndex(of: .start(second.id, transport: nil)))
+            let switching = backend.calls.dropFirst(before)
+            let stop = try #require(switching.firstIndex(of: .stop(first.id)))
+            let start = try #require(switching.firstIndex(of: .start(second.id, transport: nil)))
             #expect(stop < start)
             model.receiveConnection(.disconnected(lastError: nil))
             let count = backend.calls.count
