@@ -158,6 +158,18 @@ private struct HealthEvaluatorTests {
     }
 
     @Test
+    func `the reported start is that of the earliest open episode, whenever it was heard`() throws {
+        let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
+        let first = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
+        let second = try PublicKey(rawValue: Data(repeating: 2, count: PublicKey.byteCount))
+        clock.advance(.seconds(60))
+        _ = evaluator.consume(.txWithoutRx(peer: first, since: .seconds(40)))
+        #expect(evaluator.consume(.txWithoutRx(peer: second, since: .seconds(10))).txWithoutRxSince == .seconds(10))
+        #expect(evaluator.consume(.handshakeCompleted(peer: second, at: Date())).txWithoutRxSince == .seconds(40))
+        #expect(evaluator.consume(.handshakeCompleted(peer: first, at: Date())).txWithoutRxSince == nil)
+    }
+
+    @Test
     func `the tunnel is unresponsive only once the last answering peer is silent too`() throws {
         let clock = TestHealthClock(); var evaluator = HealthEvaluator(clock: clock)
         let first = try PublicKey(rawValue: Data(repeating: 1, count: PublicKey.byteCount))
