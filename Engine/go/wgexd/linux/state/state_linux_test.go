@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"
 	"sync"
@@ -324,5 +325,37 @@ func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 		if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
 			t.Fatalf("owner %v", e)
 		}
+	}
+}
+
+func TestOpenRetriesAFailedParentSync(t *testing.T) {
+	for _, name := range []string{"parent", "store"} {
+		t.Run(name, func(t *testing.T) {
+			parent := t.TempDir()
+			path := filepath.Join(parent, "state")
+			failing := map[string]string{"parent": parent, "store": path}[name]
+			actual, broken := fsync, true
+			fsync = func(fd int) error {
+				var got, want unix.Stat_t
+				if broken && unix.Fstat(fd, &got) == nil && unix.Stat(failing, &want) == nil && got.Dev == want.Dev && got.Ino == want.Ino {
+					return errors.New("injected sync failure")
+				}
+				return actual(fd)
+			}
+			defer func() { fsync = actual }()
+			// The third attempt finds every directory already made.
+			for range 3 {
+				if s, err := Open(path); err == nil {
+					s.Close()
+					t.Fatal("opened without the parent sync")
+				}
+			}
+			broken = false
+			s, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+		})
 	}
 }
