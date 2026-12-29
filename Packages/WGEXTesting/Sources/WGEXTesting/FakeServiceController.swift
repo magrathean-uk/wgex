@@ -38,6 +38,11 @@ public final class FakeServiceController: ServiceControlling {
         storage.withLock { $0.calls }
     }
 
+    /// Streams from ``state`` that are still being read.
+    public var subscriberCount: Int {
+        storage.withLock { $0.continuations.count }
+    }
+
     /// Moves to `next` and notifies observers (for example "user approved").
     public func transition(to next: ServiceState) {
         let targets = storage.withLock { state in
