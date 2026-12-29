@@ -427,6 +427,19 @@ class HWindowTests(unittest.TestCase):
         self.row([self.flushed()], [self.flushed()], statuses=[("protected", 5), ("protected", 5), ("protected", 6)]).h_window(m, [])
         self.assertEqual(self.judge(m)["state"], "PASS")
 
+    def test_an_unreadable_status_after_the_heal_takes_its_bound_from_the_next_tick(self):
+        """The status read once the heal was seen failed or had no tick: the first tick read later may be cached, so only
+        a protected tick later than that one counts."""
+        for lost in ((None, None), ("protected", None)):
+            for later, passes in (([("protected", 5)], False), ([("protected", 5), ("unknown", 6)], False), ([lost], False),
+                                  ([("protected", 5), ("protected", 6)], True), ([lost, ("protected", 5), ("protected", 6)], True)):
+                with self.subTest(lost=lost, later=later):
+                    m = self.m()
+                    self.row([self.flushed()], [self.flushed()], statuses=[("protected", 5), lost, *later]).h_window(m, [])
+                    self.assertIs(m["hHeal"]["protectedAfter"], passes)
+                    self.assertEqual(self.judge(m)["state"], "PASS" if passes else "FAIL")
+                    self.assertLessEqual(m["hHeal"]["tickAfterHealSeconds"], R.TICK_SECONDS * 2 + 1)
+
     def test_a_restore_on_either_side_of_the_probes_is_discarded_and_retried(self):
         """DEC-157 Low: a heal seen right after the flush retries like one seen after the probes, never aborts."""
         flushed, restored = self.flushed(), self.restored()

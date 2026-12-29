@@ -438,11 +438,14 @@ class AnyRow(PX.Spike):
 
     def protected_tick(self, after, seconds=TICK_SECONDS * 2):
         """The first protected status whose verification tick is later than `after`, or the last status read when none
-        comes in time. A cached status (the tick `after` or older) never counts."""
+        comes in time. A cached status (the tick `after` or older) never counts. When `after` is None (that status could
+        not be read), the first tick read here becomes the bound and does not count itself: it may be cached too."""
         deadline, status = time.monotonic() + seconds, (None, None)
         while True:
             status = self.status()
-            if protected_after(status, after):
+            if after is None:
+                after = status[1]
+            elif protected_after(status, after):
                 return status, True
             if time.monotonic() > deadline:
                 return status, False
