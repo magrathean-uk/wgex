@@ -175,19 +175,28 @@
 
     package actor ControllerShellStartGate: DaemonStepObserving {
         private var parked: CheckedContinuation<Void, Never>?
+        private var released = false
         private let ready = AsyncStream<Void>.makeStream()
         package func before(_ step: DaemonStep, generation _: Generation) async {
-            guard step == .createEngine else { return }
+            guard step == .createEngine, !released else { return }
             await withCheckedContinuation { parked = $0; ready.continuation.yield(()) }
         }
 
-        package func wait() async {
+        /// False when the start ended, or the waiting task was cancelled, before reaching the checkpoint.
+        package func wait() async -> Bool {
             for await _ in ready.stream {
-                return
+                return true
             }
+            return false
         }
 
+        package func startEnded() {
+            ready.continuation.finish()
+        }
+
+        /// Also keeps a start that has not reached the checkpoint yet from parking there.
         package func release() {
+            released = true
             parked?.resume(); parked = nil
         }
     }

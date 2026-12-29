@@ -134,8 +134,14 @@ private struct ExportClarityTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let app = try String(contentsOf: root.appending(path: "Apps/WGEXMac/WGEXMacApp.swift"), encoding: .utf8)
         let sheet = try String(contentsOf: root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Export/ExportSheet.swift"), encoding: .utf8)
-        let scene = try #require(app.components(separatedBy: "ExportSheet(model: export)").last?.prefix(300))
-        #expect(!scene.contains("MacStrings.done"))
+        // The whole export presentation, from its `.sheet` to the end of the main window's view.
+        let opening = app.components(separatedBy: ".sheet(isPresented: Binding(get: { model.exportModel != nil }")
+        try #require(opening.count == 2)
+        let closing = opening[1].components(separatedBy: "private struct MacOnboardingSheet")
+        try #require(closing.count == 2)
+        let scene = closing[0]
+        #expect(scene.components(separatedBy: "ExportSheet(model: export)").count == 2)
+        #expect(!scene.contains("Button") && !scene.contains(".done"))
         #expect(sheet.components(separatedBy: "EditorStrings.done").count - 1 == 2) // one button: title and control label
     }
 }

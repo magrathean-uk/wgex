@@ -8,6 +8,8 @@
     /// The silent login launch (LOGIN-SILENT, DEC-021) as a pure decision over the launch inputs.
     @MainActor
     private struct MacLaunchDecisionTests {
+        /// A synthetic sender that is never this process, whose own events are deliberately ignored.
+        private nonisolated static let senderPID: pid_t = getpid() == 4242 ? 4243 : 4242
         private static let loginItem = MacLaunchSignals(isOpenApplication: true, loginItemFlag: true, sender: nil)
         private static let ordinary = MacLaunchSignals(isOpenApplication: true, loginItemFlag: false, sender: "Dock")
 
@@ -34,8 +36,8 @@
             let parameter = Self.openEvent()
             parameter.setParam(NSAppleEventDescriptor(boolean: true), forKeyword: keyAELaunchedAsLogInItem)
             #expect(MacLoginLaunch.signals(parameter)?.loginItemFlag == true)
-            let names: (pid_t) -> String? = { $0 == 4242 ? "loginwindow" : nil }
-            let sent = MacLoginLaunch.signals(plain, senderPID: { _ in 4242 }, processName: names)
+            let names: (pid_t) -> String? = { $0 == Self.senderPID ? "loginwindow" : nil }
+            let sent = MacLoginLaunch.signals(plain, senderPID: { _ in Self.senderPID }, processName: names)
             #expect(sent?.sender == "loginwindow")
             #expect(sent?.isLoginLaunch == true)
             // No sender, or the app itself as sender, names no process.
@@ -118,10 +120,10 @@
             documents.setParam(NSAppleEventDescriptor(string: "payload-marker"), forKeyword: keyAEPropData)
             let line = MacLoginLaunch.launchEventSummary(
                 stage: "did-finish", event: documents, isDefaultLaunch: false, isLoginLaunch: false,
-                senderPID: { _ in 4242 }, processName: { _ in "Finder" },
+                senderPID: { _ in Self.senderPID }, processName: { _ in "Finder" },
             )
             #expect(line == "Launch event did-finish: eventClass=aevt eventID=odoc openApplication=false loginItemFlag=false " +
-                "senderPID=4242 sender=Finder defaultLaunch=false loginLaunch=false")
+                "senderPID=\(Self.senderPID) sender=Finder defaultLaunch=false loginLaunch=false")
             #expect(!line.contains("secret-tunnel"))
             #expect(!line.contains("payload-marker"))
 

@@ -135,6 +135,8 @@
             let editor = try await rig.editor(original)
             let peer = try #require(editor.draft.peers.first { $0.presharedReference != nil })
             editor.removePresharedKey(peerID: peer.id)
+            rig.app.editor = editor
+            try #require(rig.app.editor === editor)
             rig.secrets.refusesDeletion.withLock { $0 = true }
             try await editor.save(using: rig.app.saveEditor)
             let stored = try await rig.app.profileStore.load(original.id)
