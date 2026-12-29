@@ -2650,6 +2650,44 @@ private let package = Package(
             self.assertNotIn(value, polluted.stdout + polluted.stderr)
         self.assertNotIn("\x1b[", polluted.stdout + polluted.stderr)
 
+    def test_digest_proof_checks_the_forced_rebuild_and_the_warm_reuse(self):
+        spec = importlib.util.spec_from_file_location("prove_digest", ROOT / "Config/Scripts/tests/prove-digest.py")
+        proof = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proof)
+        assembled = b"==> assemble WGEXEngine.xcframework\n"
+        reused = b"==> engine: source digest and toolchain match; using existing five-slice XCFramework\n"
+        cases = (
+            ("expected", assembled, reused, True, None),
+            ("no outputs", assembled, reused, False, "left no production archive"),
+            ("force ignored", reused, reused, True, "--force did not rebuild"),
+            ("warm rebuild", assembled, assembled, True, "did not reuse"),
+            ("silent warm build", assembled, b"", True, "did not reuse"),
+        )
+        for name, forced, warm, outputs, failure in cases:
+            with self.subTest(name):
+                root = self.work / "digest" / name
+                (root / "Engine/go/bridge").mkdir(parents=True)
+                (root / "Engine/go/bridge/main.go").write_text("package main\n")
+                binary = root / "Packages/WGEXEngine/Binary"
+                if outputs:
+                    (binary / "WGEXEngine.xcframework").mkdir(parents=True)
+                    (binary / "WGEXEngine.xcframework/Info.plist").write_text("fixture")
+                    (binary / "provenance.json").write_text("{}")
+
+                def run(command, *, cwd, stdout, stderr):
+                    label = Path(stdout.name).stem
+                    stdout.write({"digest-refusal": b"run 'just engine' before building", "digest-force": forced,
+                                  "digest-warm-skip": warm}.get(label, b""))
+                    return subprocess.CompletedProcess(command, 1 if label == "digest-refusal" else 0)
+
+                with patch.object(proof, "ROOT", root), patch.object(proof.subprocess, "run", run), \
+                        patch.object(proof.subprocess, "check_output", return_value=str(root / "build")), patch("builtins.print"):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, failure):
+                            proof.main()
+                    else:
+                        proof.main()
+
     def test_fuzz_findings_stay_in_test_temp(self):
         for parent in ("scratch", "scratch space"):
             with self.subTest(parent=parent):
