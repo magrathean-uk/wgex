@@ -13,12 +13,36 @@ WGEX is built from a public checkout with your own Apple Developer account. Ther
 ```sh
 just doctor      # compare local tools with the minimum versions
 just bootstrap   # doctor, engine, engine-test, gen (first checkout)
-just build mac   # also: ios, ios-device, tv, all; add release for a release build
+just build mac   # also: ios, tv, all; add release for a release build
 just test mac    # also: ios, tv, all, or a package name
 just check       # fast gate: lint, macOS matrix, debug build, unit and race tests
 ```
 
 `just build mac` signs ad hoc. `just build ios-store release <TEAM_ID>` archives the iPhone and iPad app for the App Store or TestFlight with your team and the full entitlements (a plain Xcode archive of Release is ad hoc and carries none of them); it refuses without a team, or with a team other than the `WGEX_TEAM` in your local settings file (below), and never exports or uploads. `ios` and `tv` build for the simulators. `ios-store`, `ios-device` and `build-own-mac` need your own signing identity: copy `Config/Local.xcconfig.example` to the same name without `.example` (git-ignored) and set your team, certificate and provisioning profile. Nothing personal is committed.
+
+### iPhone and iPad builds
+
+| For | Command | Configuration |
+| --- | --- | --- |
+| Simulator | `just build ios` | Debug, or Release with `just build ios release` |
+| Your own device, development-signed | `just build ios-device` | Debug only |
+| App Store or TestFlight archive | `just build ios-store release <TEAM_ID>` | Release only |
+
+The device build also needs `CLEAN_DEV_BUILDS`, the absolute path of a folder for build output outside the checkout. The other two builds do not. Export it in the shell you build from:
+
+```sh
+export CLEAN_DEV_BUILDS="$HOME/wgex-builds"
+just build ios-device
+```
+
+The app is then in `<checkout name>-<12 hex digits>/derived-data/Build/Products/Debug-iphoneos` under that folder. Keep the variable set for `just install-ios-device` and `just device`, which look for the app there.
+
+`just build ios-device` stops before it generates or compiles anything when:
+
+- **you add `release`**: `ios-device builds Debug only`. Use `ios-store` for a Release archive.
+- **`CLEAN_DEV_BUILDS` is not set, or is a relative path**: `ios-device needs an absolute CLEAN_DEV_BUILDS`. There is no fallback to `TMPDIR`, as there is for the other builds.
+- **`WGEX_BUILD_ROOT` points to another place**: `is not under CLEAN_DEV_BUILDS`. This variable outranks `CLEAN_DEV_BUILDS` for every build, so unset it or point it to a folder under `CLEAN_DEV_BUILDS`.
+- **the output folder is inside the checkout or is the folder that holds the checkout, or `WGEX_BUILD_ROOT` is relative**: `must be absolute, outside the repository and not the folder it is in`. Choose another folder.
 
 ## What the build gives you
 
