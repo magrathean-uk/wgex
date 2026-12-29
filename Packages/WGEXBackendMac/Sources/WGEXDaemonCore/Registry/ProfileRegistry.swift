@@ -202,9 +202,9 @@ public actor ProfileRegistry {
 
     public func profileIDs(ownedBy uid: UInt32) throws -> Set<UUID> {
         if !ownersComplete {
-            let records = try repository.all()
-            ownerCache = Dictionary(uniqueKeysWithValues: records.map { ($0.registration.profile.id, $0.ownerUID) })
-            for damaged in try repository.damagedRegistrations() where ownerCache[damaged.profileID] == nil {
+            let found = try repository.registrations()
+            ownerCache = Dictionary(uniqueKeysWithValues: found.readable.map { ($0.registration.profile.id, $0.ownerUID) })
+            for damaged in found.damaged where ownerCache[damaged.profileID] == nil {
                 ownerCache[damaged.profileID] = damaged.ownerUID
             }
             ownersComplete = true
@@ -292,9 +292,10 @@ public actor ProfileRegistry {
     /// The tunnel to start before login. A damaged record of another tunnel is left out; one of the tunnel that starts before
     /// login answers from its repair copy, and without one it is reported, never taken as no choice.
     public func bootIntent() throws -> TunnelIntent? {
-        let profiles = try repository.all().filter { $0.startBeforeLoginOverride == true }
+        let found = try repository.registrations()
+        let profiles = found.readable.filter { $0.startBeforeLoginOverride == true }
         guard profiles.count <= 1 else { throw DaemonFailure.registryMultipleBootProfiles }
-        guard try !repository.damagedRegistrations().contains(where: { $0.startsBeforeLogin && !$0.hasRepairCopy })
+        guard !found.damaged.contains(where: { $0.startsBeforeLogin && !$0.hasRepairCopy })
         else { throw DaemonFailure.stateInvalidDocument }
         guard let record = profiles.first else { return nil }
         try Self.validate(record.registration)
