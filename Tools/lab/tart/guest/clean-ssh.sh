@@ -53,13 +53,31 @@ fi
   exit 1
 }
 
-# The lab key's line is the only one this script ever writes or removes; any other authorised key stays.
-drop_lab_line() {
-  [[ -f "$authorized" ]] || return 0
-  local keep
-  keep="$(grep -v -F " $tag" "$authorized" || true)"
-  if [[ -n "$keep" ]]; then
-    printf '%s\n' "$keep" >"$authorized"
+# The lab key's line is the only one this script ever writes or removes: this key shape and exactly this comment, nothing
+# before or after. Any other line stays, whatever its comment holds.
+lab_entry="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43} $tag"
+next=""
+trap '[[ -z "$next" ]] || rm -f -- "$next"' EXIT
+
+# Prints authorized_keys without the lab key's line, and fails when it could not be read or filtered. cat does the reading
+# because grep can take a read error for the end of the file; grep's own status 1 only says that no other line is left.
+other_lines() {
+  [[ -e "$authorized" ]] || return 0
+  local status=(0 0)
+  cat -- "$authorized" | LC_ALL=C grep -a -v -x -E -- "$lab_entry" || status=("${PIPESTATUS[@]}")
+  ((status[0] == 0 && status[1] <= 1))
+}
+
+# Swaps in the other lines plus the given lab line, if any. The file is replaced only once the new one is complete.
+replace_lab_line() {
+  next="$(mktemp "$home/.ssh/.wgex-lab.XXXXXX")"
+  other_lines >"$next" || {
+    echo 'guest: cannot read or filter authorized_keys; it is unchanged' >&2
+    exit 1
+  }
+  if (($#)); then printf '%s\n' "$1" >>"$next"; fi
+  if [[ -s "$next" ]]; then
+    mv -f -- "$next" "$authorized"
   else
     rm -f -- "$authorized"
   fi
@@ -69,9 +87,7 @@ if [[ "$mode" == apply ]]; then
   umask 077
   mkdir -p "$home/.ssh"
   chmod 0700 "$home/.ssh"
-  drop_lab_line
-  printf '%s %s\n' "$public_key" "$tag" >>"$authorized"
-  chmod 0600 "$authorized"
+  replace_lab_line "$public_key $tag"
   # sshd uses the first value it reads and macOS's own 100-macos.conf comes after a name that sorts before it.
   sudo -n mkdir -p /etc/ssh/sshd_config.d
   {
@@ -105,10 +121,12 @@ if [[ "$mode" == apply ]]; then
   }
   echo 'ssh: remote login on, key-only, one lab key authorised'
 else
-  drop_lab_line
   sudo -n rm -f -- "$dropin"
   sudo -n launchctl bootout system/com.openssh.sshd 2>/dev/null || true
   sudo -n launchctl disable system/com.openssh.sshd
+  # Only after Remote Login is off, so that an error here cannot leave it on. A directory that cannot be searched may hide
+  # the file: then this fails too.
+  if [[ -e "$authorized" || (-d "$home/.ssh" && ! -x "$home/.ssh") ]]; then replace_lab_line; fi
   if /usr/bin/nc -z -w 3 127.0.0.1 22 2>/dev/null; then
     echo 'guest: port 22 still answers after turning Remote Login off' >&2
     exit 1
@@ -117,8 +135,8 @@ else
     echo 'guest: the sshd drop-in is still there' >&2
     exit 1
   }
-  ! grep -qF " $tag" "$authorized" 2>/dev/null || {
-    echo 'guest: the lab key is still authorised' >&2
+  [[ ! -e "$authorized" ]] || other_lines | cmp -s - "$authorized" || {
+    echo 'guest: cannot confirm that the lab key is no longer authorised' >&2
     exit 1
   }
   echo 'ssh: remote login off, drop-in and lab key removed'
