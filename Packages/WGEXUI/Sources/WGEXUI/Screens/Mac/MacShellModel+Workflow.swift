@@ -99,6 +99,12 @@
         /// about the background service stays in the window), and when secure install verifies from Background Service.
         func completeOnboarding() async {
             preferences.onboardingComplete = true
+            await savePreferencesNow()
+        }
+
+        /// Writes without waiting for the debounce, through the app's one writer where there is one, so that the change is
+        /// written once. A shell without that writer saves directly.
+        internal func savePreferencesNow() async {
             if let flushPreferences {
                 await flushPreferences()
             } else {

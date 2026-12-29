@@ -33,7 +33,7 @@
             await perform {
                 try await self.operations.setOpenAtLogin(enabled)
                 self.preferences.openAtLogin = enabled
-                await self.savePreferences()
+                await self.savePreferencesNow()
             }
         }
 
