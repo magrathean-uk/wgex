@@ -7,7 +7,7 @@ public struct OriginalText: Codable, Sendable, Hashable {
     package static let redactionMarker = "$WGEX_REDACTED$"
 
     /// Parsed secrets use "$WGEX_SECRET:<ref-id>$"; other key-shaped tokens use "$WGEX_REDACTED$".
-    /// Ignored directive values, including inline comments, become "<removed>".
+    /// Lines WGEX does not use (`Table = 1234`, `FwMark`, `SaveConfig`) and comments are kept as written, except for such tokens.
     public var text: String
     /// Digest of the raw import bytes, keys included. Held only while an import is in memory: the stored form does not carry
     /// it (a digest over a key lets anyone with a guess confirm it), and a document that has one is read without it.
@@ -80,12 +80,10 @@ public struct OriginalText: Codable, Sendable, Hashable {
 
     package init(
         redacting raw: UnsafeRawBufferPointer, secrets: [(Range<Int>, String)], publicValues: [Range<Int>],
-        ignoredValues: [Range<Int>] = [],
     ) {
-        let protected = (secrets.map(\.0) + publicValues + ignoredValues).sorted { $0.lowerBound < $1.lowerBound }
+        let protected = (secrets.map(\.0) + publicValues).sorted { $0.lowerBound < $1.lowerBound }
         let redactions = OriginalKeyRedactor.ranges(in: raw, excluding: protected)
-        let irreversible = (redactions.map { ($0, Self.redactionMarker) } + ignoredValues.map { ($0, "<removed>") })
-            .sorted { $0.0.lowerBound < $1.0.lowerBound }
+        let irreversible = redactions.map { ($0, Self.redactionMarker) }
         let replacements = (secrets + irreversible).sorted { $0.0.lowerBound < $1.0.lowerBound }
         var publicBytes: [UInt8] = []; publicBytes.reserveCapacity(raw.count)
         defer {

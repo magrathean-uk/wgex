@@ -70,7 +70,7 @@ public func serialiseWgQuick(_ profile: TunnelProfile, secrets: borrowing Parsed
 
 /// Restores the retained import bytes, including BOM, comments, spacing and line endings.
 /// Export the original only while the profile is unedited; use normalised export after edits.
-/// When original.wasRedacted is true, unparsed key-shaped tokens and ignored directive values remain irreversibly redacted.
+/// When original.wasRedacted is true, unparsed key-shaped tokens and unreadable comment bytes stay replaced.
 public func exportOriginalWgQuick(_ original: OriginalText, secrets: borrowing ParsedSecrets) throws -> SecretText {
     let restored = try restoreWgQuickText(original.text, secrets: secrets, preserveLiteralMarkers: true)
     let hash = restored.bytes.withUnsafeBytes { raw in
