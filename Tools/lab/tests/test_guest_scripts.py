@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 
@@ -160,7 +161,11 @@ case "$*" in
     ;;
   *'pfctl -X '*) [[ "${!#}" == "$(cat "$STATE/reference" 2>/dev/null)" ]] && rm "$STATE/reference" ;;
   *'-f -'*) cat >"$STATE/rules" ;;
-  *'-F all'*) rm -f "$STATE/rules" ;;
+  *'-F all'*)
+    if [[ -e "$STATE/hold" ]]; then echo x >>"$STATE/held"; fi
+    while [[ -e "$STATE/hold" ]]; do /bin/sleep 0.02; done
+    rm -f "$STATE/rules"
+    ;;
 esac
 """,
         "nohup": "#!/bin/bash\n\"$@\"\necho ended >>\"$STATE/ended\"\n",
@@ -188,10 +193,13 @@ while (($(cat "$STATE/clock") < due)) && [[ -d "$STATE" ]]; do /bin/sleep 0.02; 
             self.assertLess(time.monotonic(), limit, f"{name}: {self.lines(name)}, expected {count}")
             time.sleep(0.01)
 
-    def advance(self, now):
-        """Moves the clock, and returns when every timer that is due by then has finished."""
+    def set_clock(self, now):
         (self.state / "clock.new").write_text(f"{now}\n")
         (self.state / "clock.new").replace(self.state / "clock")
+
+    def advance(self, now):
+        """Moves the clock, and returns when every timer that is due by then has finished."""
+        self.set_clock(now)
         self.wait_for("ended", sum(int(due) <= now for due in self.lines("due")))
 
     def inject(self, seconds):
@@ -251,6 +259,37 @@ while (($(cat "$STATE/clock") < due)) && [[ -d "$STATE" ]]; do /bin/sleep 0.02; 
         (self.state / "refuse").unlink()
         self.assertTrue((self.state / "rules").exists())
         self.advance(40)
+        self.assertFalse(self.in_force())
+
+    def test_a_refused_release_keeps_the_token_for_the_timer(self):
+        self.inject(40)
+        (self.state / "refuse").write_text(" -X ")
+        self.assertIn("FAIL the pf reference could not be released", self.lift())
+        (self.state / "refuse").unlink()
+        self.assertTrue((self.state / "reference").exists())
+        self.advance(40)
+        self.assertFalse(self.in_force(), "the timer had no token left to release")
+
+    def test_a_new_block_waits_for_an_older_timer_that_is_already_at_work(self):
+        self.inject(40)
+        hold = self.state / "hold"
+        hold.write_text("")
+        self.addCleanup(hold.unlink, missing_ok=True)
+        self.set_clock(40)
+        self.wait_for("held", 1)
+        results = []
+        args = ("peerloss.sh", "inject", "40", self.ANCHOR, "192.0.2.10", *PeerlossGuestTests.RULES)
+        run = threading.Thread(target=lambda: results.append(self.run_script(*args)))
+        run.start()
+        # Without the lock the new block is loaded within this second, and the old timer then flushes it.
+        run.join(1)
+        hold.unlink()
+        run.join()
+        self.assertEqual(results[0].returncode, 0, results[0].stdout + results[0].stderr)
+        self.wait_for("ended", 1)
+        self.wait_for("due", 2)
+        self.assertTrue(self.in_force(), "the old timer lifted the new block")
+        self.advance(80)
         self.assertFalse(self.in_force())
 
 
