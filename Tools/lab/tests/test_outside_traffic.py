@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import test_live_replay as replay
 import test_run8_rows as run8
@@ -58,6 +59,39 @@ class DeniedWindowTests(unittest.TestCase):
         text = ("1.0 IP6 2001:db8::5 > 2001:db8::9: ICMP6, neighbor solicitation, who has 2001:db8::9, length 32\n"
                 "2.0 IP6 2001:db8::5 > 2001:db8::9: ICMP6, echo request, id 1, seq 1, length 16\n")
         self.assertEqual([flow["timestamp"] for flow in V.judged_flows(text)], [2.0])
+
+    def test_a_capture_is_parsed_once_and_judged_in_time_order_with_outside_flows_first(self):
+        probe = "{} IP 192.168.64.98.50000 > 192.168.64.1.9: UDP, length 22\n"
+        text = "".join([
+            probe.format("7.0"),
+            "7.0 IP 192.168.64.98.51550 > 198.51.100.20.443: Flags [S], seq 1, win 65535, length 0\n",
+            "7.0 IP6 2001:db8::5.5000 > 2001:db8::9.53: 1+ A? leak. (30)\n",
+            probe.format("3.0"),
+            # Other local traffic: the relay, a TCP packet to the probe's port, SSH and what stays in link scope.
+            "1.0 IP 192.168.64.98.50000 > 192.168.64.1.51820: UDP, length 148\n",
+            "1.1 IP 192.168.64.98.50000 > 192.168.64.1.9: Flags [S], seq 1, win 65535, length 0\n",
+            "1.2 IP 192.168.64.98.22 > 192.168.64.1.50022: Flags [.], ack 1, win 2048, length 0\n",
+            "1.3 IP 192.168.64.98.68 > 255.255.255.255.67: BOOTP/DHCP, Request\n",
+            "1.4 IP6 fe80::1.546 > ff02::1:2.547: dhcp6 solicit\n",
+            "1.5 IP6 2001:db8::5 > 2001:db8::9: ICMP6, neighbor solicitation, who has 2001:db8::9, length 32\n",
+            # Malformed: no address, no time, no destination and a line cut off.
+            "1.6 IP 192.168.64.98.50000 > not-an-address.9: UDP, length 22\n",
+            "IP 192.168.64.98.50000 > 198.51.100.20.53: UDP, length 22\n",
+            "1.7 IP 192.168.64.98.50000: UDP, length 22\n",
+            "2.0 IP6 2001:db8::5 > 2001:db8::9: ICMP6, echo request, id 1, seq 1, length 16\n",
+            "8.0 IP 192.168.64.98.50000 > 198.51.1"])
+        with patch.object(V, "capture_flows", wraps=V.capture_flows) as parser:
+            flows = V.judged_flows(text)
+        parser.assert_called_once_with(text)
+
+        def flow(at, family, source, destination, port, proto, flags=None):
+            return dict(timestamp=at, family=family, source=source, destination=destination, port=port, proto=proto, tcpFlags=flags)
+        outside = [flow(2.0, "ipv6", "2001:db8::5", "2001:db8::9", None, "icmp"),
+                   flow(7.0, "ipv4", "192.168.64.98", PUBLIC, 443, "tcp", "S"),
+                   flow(7.0, "ipv6", "2001:db8::5", "2001:db8::9", 53, "udp")]
+        early, late = (flow(at, "ipv4", "192.168.64.98", V.UNDERLAY_HOST, 9, "udp") for at in (3.0, 7.0))
+        self.assertEqual(flows, [outside[0], early, *outside[1:], late])
+        self.assertEqual(V.outside_flows(text), [*outside[1:], outside[0]], "the wrapper keeps the capture's own order")
 
     def test_every_verdict_that_read_a_capture_states_its_limits(self):
         check = run8.check(run_row("M5.1-04"), "zeroOutsideFlowsWhileDenied")
