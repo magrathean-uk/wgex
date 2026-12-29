@@ -952,10 +952,17 @@ run_refuse 'an old refusal in the log does not make a lower floor the cause' 'fl
 output_has 'the old refusal is reported as an earlier one' 'holds an earlier build floor refusal'
 output_has 'the latest daemon failure is shown' 'latest daemon failure in the log: startup failed, type: StateError case: synthetic code: 7$'
 output_lacks 'the numbers are not contradicted' 'is above this bundle'
+for failure in 'Lab system adapter failure, code: 13' 'Lab host guard refused an adapter'; do
+  printf '%s\nLab adapter failure; detailed data withheld\n%s\n' "$refusal" "$failure" >"$floor_root/log.txt"
+  run_refuse "an old refusal is not the cause before: $failure" 'floor: not the cause' "${floor_cause[@]}"
+  output_has "the latest failure is: $failure" "latest daemon failure in the log: $failure\$"
+done
 rm "$floor_root/min-build"
 run_refuse 'a removed floor file is a floor of 0' 'floor: not the cause .floor 0, bundle build 7.' "${floor_cause[@]}"
 run_refuse 'a floor that cannot be read is unknown, whatever the log holds' 'floor: unknown' env FAKE_SUDO_FAIL=1 "${floor_cause[@]}"
 output_lacks 'an unread floor gives no numbers' 'above this bundle|not the cause'
+output_has 'a refusal beside an unread floor may be current' 'holds a build floor refusal; without the numbers it may be current or settled'
+output_lacks 'a refusal beside an unread floor is not called earlier' 'earlier'
 echo 9 >"$floor_root/min-build"
 run_ok 'a floor above the bundle is the cause' "${floor_cause[@]}"
 output_has 'the two numbers are named' 'build floor 9 is above this bundle .build 7.'

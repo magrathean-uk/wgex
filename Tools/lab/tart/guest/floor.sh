@@ -23,9 +23,12 @@ case "${1:?action required}" in
   cause)
     # Only the current numbers decide. The log reaches back past a reset, an install or a reboot, so a refusal in it may be
     # settled by now: it is reported as history, next to the daemon's latest failure.
-    failures="$(/usr/bin/log show --last 5m --info --style compact --predicate 'process == "WGEXDaemon"' 2>/dev/null | grep ' failed, type: ' || true)"
+    # The patterns are the three forms in which a Lab daemon logs a failure (logLabFailure in Daemon/WGEXDaemon/main.swift).
+    failures="$(/usr/bin/log show --last 5m --info --style compact --predicate 'process == "WGEXDaemon"' 2>/dev/null | grep -E ' failed, type: |Lab system adapter failure, code: |Lab host guard refused an adapter' || true)"
     above=1
+    numbers=1
     if [[ ! "$floor" =~ ^[0-9]+$ || ! "$build" =~ ^[0-9]+$ ]]; then
+      numbers=0
       echo 'floor: unknown: the recorded floor or the bundle build cannot be read as a number'
     elif ((floor > build)); then
       above=0
@@ -34,7 +37,11 @@ case "${1:?action required}" in
       printf 'floor: not the cause (floor %s, bundle build %s)\n' "$floor" "$build"
     fi
     if ((above != 0)) && [[ "$failures" == *'type: FloorError case: downgradeDetected'* ]]; then
-      echo 'floor: the daemon log of the last 5 minutes holds an earlier build floor refusal; it says nothing about the floor now'
+      if [[ "$numbers" == 1 ]]; then
+        echo 'floor: the daemon log of the last 5 minutes holds an earlier build floor refusal; it says nothing about the floor now'
+      else
+        echo 'floor: the daemon log of the last 5 minutes holds a build floor refusal; without the numbers it may be current or settled'
+      fi
     fi
     [[ -z "$failures" ]] || printf 'floor: latest daemon failure in the log: %s\n' "$(tail -n 1 <<<"$failures")"
     exit "$above"
