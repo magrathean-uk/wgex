@@ -307,21 +307,30 @@ private extension ExportScenarioTests {
         #expect(result.manifest.collectorStartedAt == "2023-11-14T22:14:20.000Z")
     }
 
-    @Test
-    func `a restarted shared log keeps earlier lines and labels a torn line left by a crash`() throws {
+    @Test(arguments: [
+        Data("17000000010".utf8),
+        Data("1700000001000\tapp".utf8),
+        Data("1700000001000\tapp\t".utf8),
+        Data("1700000001000\tapp\tTorn".utf8),
+        Data("1700000001000\tapp\tTorn ".utf8) + Data([0xC3]),
+    ])
+    func `a restarted shared log keeps earlier lines and labels a torn line left by a crash`(fragment: Data) throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let before = SharedLogFile(directory: directory)
         before.append("App session started", process: .app, date: Self.base)
         let handle = try FileHandle(forWritingTo: before.url)
         try handle.seekToEnd()
-        try handle.write(contentsOf: Data("17000000010".utf8))
+        try handle.write(contentsOf: fragment)
         try handle.close()
+        #expect(before.snapshot().skippedLines == 1)
+        #expect(before.read().map(\.message) == ["App session started"])
 
         let after = SharedLogFile(directory: directory)
         after.append("App session started", process: .app, date: Self.base + 60)
         let text = String(decoding: after.export(now: Self.base + 120), as: UTF8.self)
         #expect(text.contains("# PARTIAL: 1 unreadable line was left out\n"))
+        #expect(after.read().map(\.message) == ["App session started", "App session started"])
         #expect(text.contains("2023-11-14T22:13:20.000Z [app] App session started\n"))
         #expect(text.contains("2023-11-14T22:14:20.000Z [app] App session started\n"))
     }
