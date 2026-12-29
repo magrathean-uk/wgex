@@ -97,9 +97,10 @@ private struct ScreenAwakeHoldTests {
 
         value = false
         hold.acquire()
+        hold.acquire()
         #expect(value == true)
         hold.release()
-        #expect(value == false)
+        #expect(value == false && !hold.isHolding)
         hold.release()
         #expect(value == false)
     }
