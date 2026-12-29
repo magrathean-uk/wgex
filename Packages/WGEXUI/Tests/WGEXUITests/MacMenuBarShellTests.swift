@@ -137,7 +137,7 @@
                     service.transition(to: .enabled)
                 }
             }
-            /// A bounded wait that also ends on cancellation; a watch that never gets there is stopped and joined.
+            // A bounded wait that also ends on cancellation; a watch that never gets there is stopped and joined.
             func requireDaemonRunning(_ step: Comment) async throws {
                 for _ in 0 ..< 5000 where !model.daemonRunning && !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(1))

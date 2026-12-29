@@ -93,10 +93,14 @@
                 await daemon.client.disconnect()
                 await model.secureInstallTask?.value
             }
-            for _ in 0 ..< 1000 where released != nil {
+            await expectRelease(of: { released })
+        }
+
+        private func expectRelease(of shell: () -> MacShellModel?) async {
+            for _ in 0 ..< 1000 where shell() != nil {
                 await Task.yield()
             }
-            #expect(released == nil)
+            #expect(shell() == nil)
         }
 
         @Test

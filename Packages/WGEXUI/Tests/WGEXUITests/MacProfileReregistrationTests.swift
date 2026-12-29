@@ -259,7 +259,9 @@
             await repository.whenIdle { passes += 1 }
             #expect(passes == 2)
         }
+    }
 
+    private extension MacProfileReregistrationTests {
         @Test
         func `a verified install on each connection asks the app to install missing tunnels`() async throws {
             let model = MacShellModel(dependencies: .init(backend: FakeTunnelBackend(), service: FakeServiceController(), simulated: false))

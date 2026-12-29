@@ -98,7 +98,10 @@ private struct MacSourceContractTests {
 
     @Test func `fake backend selection is compiled only for Debug or Lab`() throws {
         // The app reads the argument itself; the shared helper keeps the same guard.
-        for path in ["Apps/WGEXMac/MacAppModel+Composition.swift", "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacShellDependencies.swift"] {
+        let paths = [
+            "Apps/WGEXMac/MacAppModel+Composition.swift", "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacShellDependencies.swift",
+        ]
+        for path in paths {
             let source = try String(contentsOf: root.appending(path: path), encoding: .utf8)
             #expect(fakeSelectorGuards(in: source) == [true], "\(path)")
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 
+// swiftformat:disable redundantInternal
 #if os(macOS)
     import Foundation
     import Testing
@@ -10,23 +11,23 @@
 
     /// An app in a fresh scratch folder whose daemon registrations are recorded and can be made to fail. The caller removes `root`.
     @MainActor
-    struct MacEmptyTunnelRig {
+    internal struct MacEmptyTunnelRig {
         @MainActor
-        final class InstallLog {
-            var ids: [UUID] = []
-            var removals: [UUID] = []
+        internal final class InstallLog {
+            internal var ids: [UUID] = []
+            internal var removals: [UUID] = []
             /// Removals that throw before one succeeds.
-            var failingRemovals = 0
+            internal var failingRemovals = 0
             /// Installations that throw (the daemon registers nothing) before one succeeds.
-            var failingInstalls = 0
+            internal var failingInstalls = 0
         }
 
-        let root: URL
-        let app: MacAppModel
-        let backend: FakeTunnelBackend
-        let installs: InstallLog
+        internal let root: URL
+        internal let app: MacAppModel
+        internal let backend: FakeTunnelBackend
+        internal let installs: InstallLog
 
-        static func make() -> MacEmptyTunnelRig {
+        internal static func make() -> MacEmptyTunnelRig {
             let root = MacWorkflowTests.scratch()
             let persistence = MacPersistence(container: root, simulated: true)
             let secrets = InMemorySecretStore()

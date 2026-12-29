@@ -102,13 +102,13 @@
                 await gate.startEnded()
             }
             let arrived = await gate.wait()
-            var failure: (any Error)?
+            var failures: [any Error] = []
             if arrived {
-                do { try await body() } catch { failure = error }
+                do { try await body() } catch { failures.append(error) }
             }
             await gate.release()
-            do { try await connecting.value } catch { failure = failure ?? error }
-            if let failure {
+            do { try await connecting.value } catch { failures.append(error) }
+            if let failure = failures.first {
                 await fixture.close()
                 throw failure
             }
