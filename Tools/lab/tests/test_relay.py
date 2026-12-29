@@ -18,10 +18,13 @@ class RelayTests(unittest.TestCase):
         front, back = Mock(), Mock()
         relay = RELAY.Relay(front, ("192.168.64.12", 51820))
         relay.backs[("192.168.64.5", 1234)] = (back, 10)
+        healthy = Mock()
+        relay.backs[("192.168.64.6", 4321)] = (healthy, 9)
         back.recv.side_effect = OSError(errno.ECONNREFUSED, "fixture")
         relay.receive_back(back, 11)
-        self.assertEqual(relay.backs, {})
+        self.assertEqual(relay.backs, {("192.168.64.6", 4321): (healthy, 9)})
         back.close.assert_called_once()
+        healthy.close.assert_not_called()
         front.close.assert_not_called()
 
     def test_idle_and_capacity_trim_close_sockets(self):
