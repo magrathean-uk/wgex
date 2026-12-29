@@ -66,6 +66,14 @@
             }
         }
 
+        /// Messages of any number in a bounded area that scrolls, so that the buttons below never leave the sheet.
+        func boundedScroll(maxHeight: CGFloat, @ViewBuilder content: () -> some View) -> some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { content() }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
+        }
+
         /// Progress while files are read; Cancel stays in the button row.
         @ViewBuilder var preparationFooter: some View {
             if let progress = session.progress {
@@ -85,15 +93,19 @@
             VStack(alignment: .leading, spacing: 14) {
                 Text(ImportCopy.trashTitle).font(MacDesign.heading).lineLimit(1)
                 trashOfferList
-                if session.trashFailed {
-                    Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if session.trashFailed || !session.notices.isEmpty || !session.skipped.isEmpty {
+                    boundedScroll(maxHeight: 220) {
+                        if session.trashFailed {
+                            Text(ImportCopy.trashFailed).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        ForEach(session.notices, id: \.self) { notice in
+                            Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        skippedList
+                    }
                 }
-                ForEach(session.notices, id: \.self) { notice in
-                    Text(notice).font(MacDesign.small).foregroundStyle(MacDesign.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                skippedList
                 if waitingFiles > 0 {
                     Text(ImportCopy.filesWaiting(waitingFiles)).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         .fixedSize(horizontal: false, vertical: true)

@@ -83,7 +83,9 @@
                             chooseFile: chooseFile, paste: paste, createEmpty: createEmpty, dismiss: cancel,
                             message: errorMessage,
                         )
-                        skippedList
+                        if !session.skipped.isEmpty {
+                            boundedScroll(maxHeight: 220) { skippedList }
+                        }
                     }
                 }
             }
