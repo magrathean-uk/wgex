@@ -7,6 +7,8 @@ import WGEXDaemonProtocol
 /// Readiness-driven PF_ROUTE observation; construction never opens a socket.
 public actor SystemRouteMonitor: RouteMonitoring {
     private var source: any DispatchSourceRead?
+    /// Counts starts, so that a stream that ends late stops only its own subscription.
+    private var subscription: UInt64 = 0
     /// Creates an inert route monitor.
     public init() {}
     /// Opens a nonblocking socket with room for route bursts.
@@ -24,7 +26,8 @@ public actor SystemRouteMonitor: RouteMonitoring {
             else { close(fd); throw DaemonFailure.hostSystem(errno) }
             let pair = AsyncStream<RouteNotification>.makeStream()
             source = Self.makeSource(fd: fd, sink: pair.continuation)
-            pair.continuation.onTermination = { [weak self] _ in Task { await self?.stop() } }
+            subscription += 1
+            pair.continuation.onTermination = { [weak self, subscription] _ in Task { await self?.stop(subscription: subscription) } }
             return pair.stream
         #else
             throw DaemonFailure.hostUnsupportedPlatform
@@ -34,6 +37,13 @@ public actor SystemRouteMonitor: RouteMonitoring {
     /// Cancels the source; its cancellation handler owns descriptor closure.
     public func stop() {
         source?.cancel(); source = nil
+    }
+
+    /// The cleanup of an ended stream runs in its own task, which may come after the next start.
+    private func stop(subscription ended: UInt64) {
+        if ended == subscription {
+            stop()
+        }
     }
 
     isolated deinit { source?.cancel() }
