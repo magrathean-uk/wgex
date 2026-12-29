@@ -318,7 +318,17 @@ step explicitly says to use the guest terminal or the wrapper directory.
 
 ## One-time owner setup
 
-1. Either clone a macOS 26 guest you already have: in the wrapper
+1. Select the legacy guest first, in the shell that runs the later steps. Without
+   this the scripts use the clean guest's `admin` account and lab-only key:
+
+   ```sh
+   unset WGEX_LAB_USER WGEX_LAB_VM WGEX_LAB_SNAPSHOT_PREFIX
+   export WGEX_LAB_GUEST=legacy                  # user labuser
+   export WGEX_LAB_KEY="$HOME/.ssh/id_ed25519"   # or the private key you will authorise in step 2
+   ```
+
+   Repeat this in every new shell that runs a lab command for this guest, the
+   agent loop below included. Then either clone a macOS 26 guest you already have: in the wrapper
    directory, `./vm-tart clone SOURCE_VM macos26-wgex`, where `SOURCE_VM` is a
    guest of your choosing, or use the IPSW route below. Hosts may run macOS 26.x
    or 27.x. Provisioning accepts guest ProductVersion 26.x; 27.x is also
@@ -331,7 +341,7 @@ step explicitly says to use the guest terminal or the wrapper directory.
 2. In `$WGEX_LAB_VM_ROOT`, run
    `./vm-tart run --vnc macos26-wgex`. Complete Setup Assistant with administrator
    `labuser`; use the lab login standard. Enable Remote Login in System Settings.
-   Authorise the Mac key's public half in this guest user's `authorized_keys`.
+   Authorise the public half of `WGEX_LAB_KEY` in this guest user's `authorized_keys`.
    The private key stays on the Mac. Never put a password in a command or file.
 3. Establish the lab standard of passwordless sudo inside the guest. If needed,
    open the **guest terminal**, use `sudo visudo -f
@@ -343,13 +353,20 @@ step explicitly says to use the guest terminal or the wrapper directory.
    If macOS requires Full Disk Access for `systemsetup`, grant it in the guest
    and rerun provisioning; this has not been verified on the new guest.
 4. Resolve the address through `./vm-tart ip --resolver arp macos26-wgex`, with
-   `./vm-tart ip --resolver dhcp macos26-wgex` as fallback. Compare the guest's
-   SSH host-key fingerprint in its terminal before accepting the key from the
-   Mac. Set `K` to the private key you authorised (the same path as
-   `WGEX_LAB_KEY`), then
-   `ssh -F /dev/null -o IdentityAgent=none -i "$K" -o IdentitiesOnly=yes
-   labuser@ADDRESS` for the first interactive connection. Automation requires
-   an already trusted host key, key authentication and no SSH agent.
+   `./vm-tart ip --resolver dhcp macos26-wgex` as fallback. In the
+   **guest terminal**, print the guest's SSH host-key fingerprint with
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Compare it before accepting
+   the key from the Mac:
+   `ssh -F /dev/null -o IdentityAgent=none -i "$WGEX_LAB_KEY" -o IdentitiesOnly=yes
+   labuser@ADDRESS` for the first interactive connection. That connection records
+   the key only in `~/.ssh/known_hosts`, which automation does not read.
+   Then run `just lab trust` from the repository. It pins the host key in
+   `$WGEX_LAB_VM_ROOT/wgex-known_hosts` (`WGEX_LAB_VM_ROOT` defaults to
+   `~/wgex-lab-vm`), the file every lab script reads, and prints its fingerprint.
+   Compare that with the one in the guest terminal. If they differ, do not go on:
+   delete the line tagged `wgex-lab-guest=macos26` from that file and find out
+   which machine answered. Automation requires this pinned host key, key
+   authentication and no SSH agent.
 5. Run `bash Tools/lab/tart/provision.sh`. Enter a new password for the
    non-admin `tester` account on terminal stdin when prompted; terminal echo
    is disabled. Do not use a password literal, environment variable or file.
@@ -411,9 +428,9 @@ Other commands: `just lab ssh [-- command ...]`, `just lab snapshot NAME`,
 Every restore clones the snapshot, which gives the guest a new MAC and address;
 the guest host key is therefore pinned for the host-only subnet in
 `$WGEX_LAB_VM_ROOT/wgex-known_hosts` (`-o UserKnownHostsFile`), written
-once by `just lab trust` (trust on first use; compare the printed fingerprint
-with the one accepted when the guest was provisioned). `~/.ssh/known_hosts` is
-not used.
+once by `just lab trust` in step 4 of the setup (trust on first use; compare the
+printed fingerprint with the one shown in the guest terminal). The lab scripts do
+not use `~/.ssh/known_hosts`.
 Restore validates that the source clone exists and is stopped before deleting
 only the working VM. Snapshots are local Tart clones, never registry pulls.
 Both snapshot and restore print elapsed time through guarded SSH readiness;
@@ -604,9 +621,10 @@ just lab restore base      # macos27-base -> macos27-wgex
 just lab ssh -- sw_vers
 ```
 
-`WGEX_LAB_USER` (default `labuser`) is the SSH and console user, also read by
-`verdict-live.py`. `WGEX_LAB_SNAPSHOT_PREFIX` (default `$WGEX_LAB_VM-`) must
-start with the VM's family (`macos27-`) and end with `-`; a snapshot or restore
+`WGEX_LAB_USER` (default `admin`, or `labuser` with `WGEX_LAB_GUEST=legacy`) is
+the SSH and console user, also read by `verdict-live.py`.
+`WGEX_LAB_SNAPSHOT_PREFIX` (default `$WGEX_LAB_VM-`) must start with the VM's
+family (`macos27-`) and end with `-`; a snapshot or restore
 that would name the working VM itself is refused. A `macos27` VM must report
 macOS 27.x; a `macos26` VM still accepts 27.x with the note.
 

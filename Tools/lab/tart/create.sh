@@ -28,4 +28,4 @@ if [[ "$approved" == 1 ]]; then
 fi
 printf 'Next (owner):\n  cd %s\n  ./vm-tart run --vnc %s\n' "$(dirname "$LAB_WRAPPER")" "$LAB_VM"
 printf 'Complete Setup Assistant as %s (administrator), enable Remote Login and authorise the Mac SSH public key.\n' "$LAB_USER"
-printf 'Verify the SSH host key interactively; then from the repository:\n  bash Tools/lab/tart/provision.sh\nProvisioning checks guest ProductVersion is 26.x (27.x also accepted with a note) before changing anything.\n'
+printf 'Verify the SSH host key interactively; then from the repository:\n  just lab trust   # compare the printed fingerprint with the one in the guest terminal\n  bash Tools/lab/tart/provision.sh\nProvisioning checks guest ProductVersion is 26.x (27.x also accepted with a note) before changing anything.\n'
