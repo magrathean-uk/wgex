@@ -4558,6 +4558,22 @@ require_current_engine() { printf 'archive guard: %s\\n' "$*" >&2; return 84; }
             self.assertEqual(result.returncode, 84, result.stdout + result.stderr)
             self.assertEqual(result.stderr.strip(), f"archive guard: {flag}".strip())
 
+    def test_a_screenshot_run_that_saved_no_picture_fails(self):
+        # The UI test skips when a variable is missing, and xcodebuild passes a run of skipped tests.
+        script = ("""eval "$(sed -n '/^shots_run() {/,/^}/p' "$1")"
+shots="$2" pictures="$3"
+shots_device() { printf 'udid\\ttype\\truntime\\n'; }
+xcrun() { :; }
+xcode() { [[ "$pictures" == 0 ]] || { mkdir -p "$shots/$label/light" && : >"$shots/$label/light/01.png"; }; }
+shots_run phone 'iPhone'
+""")
+        for pictures in ("1", "0"):
+            with self.subTest(pictures=pictures):
+                result = subprocess.run(["bash", "-c", script, "_", str(ROOT / "Config/Scripts/test.sh"), str(self.work / f"shots-{pictures}"), pictures],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 1 - int(pictures), result.stdout + result.stderr)
+                self.assertEqual("without saving a picture for phone" in result.stderr, pictures == "0", result.stderr)
+
     def test_lab_build_dry_run_does_not_require_engine(self):
         root = self.work / "lab-dry"
         for name in ("Config/Scripts/lib.sh", "Tools/lab/tart/lib.sh", "Tools/lab/tart/build.sh"):
