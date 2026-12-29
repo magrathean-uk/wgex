@@ -267,14 +267,6 @@ private struct KillSwitchSwitchTests {
         return (fixture, second)
     }
 
-    /// Waits (in real time, up to two seconds) for the deadline task the fake clock woke to leave the idle phase.
-    private func settle(_ fixture: CompositionFixture) async {
-        for _ in 0 ..< 200 {
-            if await fixture.harness.controller.status.phase != .idle { return }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     @Test
     func `a switch hands the intent over and keeps blocking until the new tunnel starts`() async throws {
         let (fixture, second) = try await rig(secondKillSwitch: true)
@@ -291,8 +283,19 @@ private struct KillSwitchSwitchTests {
     func `a new tunnel that does not start within 30 seconds is in its ordinary failed state`(killSwitch: Bool) async throws {
         let (fixture, second) = try await rig(secondKillSwitch: killSwitch)
         #expect(try await fixture.call(.stop(profileID: fixture.harness.profile.id, reason: .userRequested), switchingTo: second.id) == .ok)
-        fixture.harness.clock.advance(.seconds(31))
-        await settle(fixture)
+        let clock = fixture.harness.clock
+        // The deadline registers on a task of its own, and counts from then.
+        try await waitForCondition { clock.pendingSleeps.contains(.seconds(30)) }
+        clock.advance(.seconds(29))
+        #expect(clock.pendingSleeps.contains(.seconds(1)))
+        #expect(fixture.harness.journal.snapshot().intent?.profileID == second.id)
+        #expect(await fixture.harness.controller.status.phase == .idle)
+        #expect(await fixture.harness.controller.status.protection == .blocked)
+        clock.advance(.seconds(1))
+        try await waitForCondition {
+            guard case .failed = await fixture.harness.controller.status.phase else { return false }
+            return true
+        }
         let status = await fixture.harness.controller.status
         guard case .failed = status.phase else {
             Issue.record("expected the failed state, got \(status.phase)")
