@@ -64,7 +64,7 @@ Generated client configs route everything into the tunnel by default. **The peer
   - TTL is 0, and every query is logged as `dns_query`.
 - UDP echo on port 7. A `WGEXLEAK <nonce>` payload is also recorded as an `in_tunnel` marker.
 - UDP markers on port 8088.
-- ICMP and ICMPv6 echo: the gVisor stack answers these itself. `TestTunnelServices` checks this from a netstack client.
+- ICMP and ICMPv6 echo: the gVisor stack answers these itself. `TestTunnelServices` checks the IPv4 echo from a netstack client; no test sends an ICMPv6 echo.
 
 ## Leak-detection model (receiver-based)
 

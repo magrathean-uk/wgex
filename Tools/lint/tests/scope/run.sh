@@ -51,7 +51,9 @@ printf global > '$out/global-ran'
 STUB
 chmod +x "$out/bin/git" "$out/global/pre-commit"
 if PATH="$out/bin:/usr/bin:/bin" /bin/bash "$root/.githooks/pre-commit" >"$out/hook.log" 2>&1; then exit 1; fi
-[ -f "$out/global-ran" ] && grep -q 'refusing commit' "$out/hook.log"
+# One command each: set -e ignores a failure on the left of &&.
+[ -f "$out/global-ran" ]
+grep -q 'refusing commit' "$out/hook.log"
 cat >"$out/bin/pre-commit" <<STUB
 #!/bin/sh
 printf framework > '$out/framework-ran'

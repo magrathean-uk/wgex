@@ -93,8 +93,13 @@ else
   fail=$((fail + 1))
 fi
 
-expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Release imports WGEXTesting' \
+expect_caught release-imports "$T/release-imports/Unsafe.swift" 'Unsafe\.swift:1: Release imports WGEXTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports"
+# Each conditional branch by its own line, so that the unconditional import above cannot stand in for it.
+expect_caught release-imports-else "$T/release-imports/Unsafe.swift" ':5: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/Unsafe.swift"
+expect_caught release-imports-elseif "$T/release-imports/Unsafe.swift" ':10: Release imports WGEXTesting' \
+  "$L/check-package-deps.sh" --release-imports "$T/release-imports/Unsafe.swift"
 expect_caught release-imports-daemon-testing "$T/release-imports/UnsafeDaemonTesting.swift" 'Release imports WGEXDaemonCoreTesting' \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/UnsafeDaemonTesting.swift"
 expect_caught release-imports-commented-endif "$T/release-imports/UnsafeCommentedEndif.swift" ':6: Release imports WGEXDaemonCoreTesting' \

@@ -9,6 +9,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 seconds="${1:-${WGEX_FUZZ_SECONDS:-60}}"
 seed="${2:-20261025}"
+[[ "$seconds" =~ ^0*[1-9][0-9]*$ ]] || {
+  echo 'usage: Tools/fuzz/run.sh [seconds-per-target] [seed]; seconds must be a positive integer' >&2
+  exit 2
+}
 # shellcheck source=Config/Scripts/lib.sh
 source "$root/Config/Scripts/lib.sh"
 configure_caches
@@ -28,10 +32,6 @@ build=(swift build -j "$WGEX_JOBS" -c release ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"$
 "${build[@]}" >&2
 binary="$("${build[@]}" --show-bin-path)/swift-fuzz"
 
-[[ "$seconds" =~ ^[0-9]+$ ]] || {
-  echo 'seconds must be a non-negative integer' >&2
-  exit 2
-}
 status=0
 "$binary" "$campaign_root" "$seconds" "$seed" "$pending" || status=$?
 

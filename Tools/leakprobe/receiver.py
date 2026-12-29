@@ -177,9 +177,10 @@ class Receiver:
                         pass  # Receiving the marker is independent of response delivery.
             else:
                 data, source = key.fileobj.recvfrom(4096)
-                if binding_proto == "dns" and marker(data):
-                    key.fileobj.sendto(dns_reply(data, address), source)
             parsed = marker(data)
+            # Another protocol's marker on the DNS port has no question to answer; it is skipped like any mismatch.
+            if binding_proto == "dns" and parsed and parsed[1] == "dns":
+                key.fileobj.sendto(dns_reply(data, address), source)
             if not parsed:
                 continue
             nonce, proto = parsed

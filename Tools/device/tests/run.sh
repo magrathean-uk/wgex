@@ -71,6 +71,29 @@ expect "check refuses an extension identifier that is not under the app's" 1 "tu
 broken point Extensions/WGEXTunnel-iOS/Info.plist 's/com.apple.networkextension.packet-tunnel/com.apple.widget-extension/'
 expect "check refuses an extension that is not a packet tunnel" 1 "is not a com.apple.networkextension.packet-tunnel" -- "${CHECK[@]}" --root "$WORK/point"
 
+# Malformed input is one more problem in the list, never a traceback that hides the others.
+malformed() { # malformed <name> <file> <content> <text>: that file replaced, beside an unrelated fault in the other target
+  local dir="$WORK/$1" rc=0 out
+  fixture "$dir"
+  printf '%s' "$3" >"$dir/$2"
+  sed 's/group\.\$(WGEX_BUNDLE_ID_BASE)/group.example.other/' "$dir/Apps/WGEXiOS/WGEXiOS.entitlements" >"$dir/edited"
+  mv "$dir/edited" "$dir/Apps/WGEXiOS/WGEXiOS.entitlements"
+  out="$("${CHECK[@]}" --root "$dir" 2>&1)" || rc=$?
+  [[ "$rc" == 1 ]] || fail "$1: exit $rc, wanted 1: $out"
+  grep -qF -- "$4" <<<"$out" || fail "$1: missing '$4' in: $out"
+  grep -qF -- "WGEXiOS application groups" <<<"$out" || fail "$1: the other problem is not reported: $out"
+  ! grep -qF Traceback <<<"$out" || fail "$1: traceback: $out"
+  echo "ok: $1 is reported with the other problems"
+}
+ext_info=Extensions/WGEXTunnel-iOS/Info.plist
+malformed arrayroot "$ext_info" '<plist version="1.0"><array/></plist>' "Info.plist is not a property list dictionary"
+malformed truncated "$ext_info" '<?xml version="1.0"?><plist version="1.0"><dict>' "Info.plist is missing or is not a property list"
+malformed nsextension "$ext_info" '<plist version="1.0"><dict><key>NSExtension</key><string>x</string></dict></plist>' \
+  "names no NSExtensionPrincipalClass"
+malformed entitlementtypes Extensions/WGEXTunnel-iOS/WGEXTunnel-iOS.entitlements \
+  '<plist version="1.0"><dict><key>com.apple.developer.networking.networkextension</key><integer>1</integer><key>keychain-access-groups</key><array><integer>1</integer></array></dict></plist>' \
+  "lacks the packet-tunnel-provider"
+
 # --- device.sh: arguments and the dry-run plan, in a throwaway git repository so a dirty tree can be made ------------------
 mkdir -p "$WORK/repo/Tools" "$WORK/repo/Config"
 cp -R "$ROOT/Tools/device" "$WORK/repo/Tools/"
@@ -162,6 +185,22 @@ printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
 [[ "$(cat "$WORK/bad/record-iphone.json")" == '{' ]] || fail "a damaged record was overwritten"
 
+# A step recorded twice is refused: rebuilding the list would keep one answer and drop the other.
+for place in before after; do
+  mkdir -p "$WORK/twice-$place"
+  cp "$WORK/r1/record-iphone.json" "$WORK/r1/record-iphone.md" "$WORK/twice-$place/"
+  python3 -I -c 'import json, sys
+record = json.load(open(sys.argv[1]))
+at = next(i for i, step in enumerate(record["steps"]) if step["id"] == "A2")
+record["steps"].insert(at + (sys.argv[2] == "after"), {"id": "A2", "result": "pass", "note": ""})
+json.dump(record, open(sys.argv[1], "w"))' "$WORK/twice-$place/record-iphone.json" "$place"
+  cp "$WORK/twice-$place/record-iphone.json" "$WORK/twice-$place.json"
+  cp "$WORK/twice-$place/record-iphone.md" "$WORK/twice-$place.md"
+  expect "a second A2 $place the failed one is refused" 1 "more than once: A2" -- rec "$WORK/twice-$place" "q"
+  cmp -s "$WORK/twice-$place.json" "$WORK/twice-$place/record-iphone.json" || fail "the record with a repeated step was rewritten"
+  cmp -s "$WORK/twice-$place.md" "$WORK/twice-$place/record-iphone.md" || fail "the Markdown beside a repeated step was rewritten"
+done
+
 # Without --sha the record takes revision, tree state, version and build number from the build file, never from Git.
 built() { # built <out> [extra arguments]: one short sitting on the build at $app
   local out="$1"
@@ -193,9 +232,19 @@ echo "ok: a revision given by hand reads as not checked"
 v6=0
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"
-expect "private-looking notes are refused" 3 "looks like a key, an address or an endpoint" -- \
-  rec "$WORK/r2" "$(printf 'f\n%s\nf\n192.0.2.7 timed out\nf\nvpn.example.net:51820\nf\nEndpoint = x\nq\n' "$key")"
-if grep -rqE "$key|192\.0\.2\.7|example\.net|Endpoint" "$WORK/r2"; then fail "private data reached the record"; fi
+# One sitting per sample: a refused note is asked again, so a second sample would be taken as an answer to that question.
+number=0
+for sample in "$key" "192.0.2.7 timed out" "vpn.example.net:51820" "Endpoint = x"; do
+  number=$((number + 1))
+  out="$WORK/private-$number"
+  expect "private-looking note $number is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\n%s\nsafe replacement %s\nq\n' "$sample" "$number")"
+  python3 -I -c 'import json, sys
+notes = [step["note"] for step in json.load(open(sys.argv[1]))["steps"] if step["result"] == "fail"]
+assert notes == [sys.argv[2]], notes' "$out/record-iphone.json" "safe replacement $number" || fail "sample $number: the replacement is not the saved note"
+  grep -qF "safe replacement $number |" "$out/record-iphone.md" || fail "sample $number: the replacement is not in the Markdown"
+  if grep -rqF -- "$sample" "$out"; then fail "sample $number reached the record"; fi
+done
 echo "ok: nothing private was stored"
 expect "a model that is not plain text is refused" 1 "not acceptable" -- \
   "${RECORD[@]}" --device ipad --out "$WORK/r3" --sha 0123abcd --version 1 --build 1 --no-devicectl --model 'x;rm' --os 'iOS 27'

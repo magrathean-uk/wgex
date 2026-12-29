@@ -940,6 +940,12 @@ def redirects_stdout(segment):
     return any(match.group(1) != "/dev/null" for match in STDOUT_REDIRECT.finditer(segment))
 
 
+def discards_stdout(segment):
+    """True when the last redirection of stdout in the segment is to /dev/null."""
+    targets = STDOUT_REDIRECT.findall(OTHER_FD_REDIRECT.sub(" ", segment))
+    return targets[-1:] == ["/dev/null"]
+
+
 def path_operand_test(segment):
     """A function that says whether the word of segment starting at an index is a path and not a command: the operand of a
     named path consumer (PATH_CONSUMER) in the innermost command ($(...), (...) or backticks around the word start a command of
@@ -1063,7 +1069,7 @@ def xcodebuild_calls_without_filter(text):
                     continue
                 if XCODEBUILD_READ_ONLY.search(rest):
                     continue
-                if "-create-xcframework" in rest and ">/dev/null" in rest:
+                if "-create-xcframework" in rest and discards_stdout(segment):
                     continue
                 problems.append((number, line.strip()))
                 break
@@ -2650,6 +2656,44 @@ private let package = Package(
             self.assertNotIn(value, polluted.stdout + polluted.stderr)
         self.assertNotIn("\x1b[", polluted.stdout + polluted.stderr)
 
+    def test_digest_proof_checks_the_forced_rebuild_and_the_warm_reuse(self):
+        spec = importlib.util.spec_from_file_location("prove_digest", ROOT / "Config/Scripts/tests/prove-digest.py")
+        proof = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proof)
+        assembled = b"==> assemble WGEXEngine.xcframework\n"
+        reused = b"==> engine: source digest and toolchain match; using existing five-slice XCFramework\n"
+        cases = (
+            ("expected", assembled, reused, True, None),
+            ("no outputs", assembled, reused, False, "left no production archive"),
+            ("force ignored", reused, reused, True, "--force did not rebuild"),
+            ("warm rebuild", assembled, assembled, True, "did not reuse"),
+            ("silent warm build", assembled, b"", True, "did not reuse"),
+        )
+        for name, forced, warm, outputs, failure in cases:
+            with self.subTest(name):
+                root = self.work / "digest" / name
+                (root / "Engine/go/bridge").mkdir(parents=True)
+                (root / "Engine/go/bridge/main.go").write_text("package main\n")
+                binary = root / "Packages/WGEXEngine/Binary"
+                if outputs:
+                    (binary / "WGEXEngine.xcframework").mkdir(parents=True)
+                    (binary / "WGEXEngine.xcframework/Info.plist").write_text("fixture")
+                    (binary / "provenance.json").write_text("{}")
+
+                def run(command, *, cwd, stdout, stderr):
+                    label = Path(stdout.name).stem
+                    stdout.write({"digest-refusal": b"run 'just engine' before building", "digest-force": forced,
+                                  "digest-warm-skip": warm}.get(label, b""))
+                    return subprocess.CompletedProcess(command, 1 if label == "digest-refusal" else 0)
+
+                with patch.object(proof, "ROOT", root), patch.object(proof.subprocess, "run", run), \
+                        patch.object(proof.subprocess, "check_output", return_value=str(root / "build")), patch("builtins.print"):
+                    if failure:
+                        with self.assertRaisesRegex(RuntimeError, failure):
+                            proof.main()
+                    else:
+                        proof.main()
+
     def test_fuzz_findings_stay_in_test_temp(self):
         for parent in ("scratch", "scratch space"):
             with self.subTest(parent=parent):
@@ -2694,6 +2738,13 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                             "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_FUZZ_SECONDS": "0",
                             "WGEX_FUZZ_TEST_BIN": str(tools), "WGEX_FUZZ_TEST_MARKER": str(marker),
                             "CLEAN_DEVELOPMENT_CACHE_ROOT": str(work / "cache")}
+        for arguments, seconds in ((["0"], "1"), (["00"], "1"), (["1.5"], "1"), ([], "0"), ([], "soon")):
+            with self.subTest(arguments=arguments, seconds=seconds):
+                refused = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), *arguments],
+                                         env=env | {"WGEX_FUZZ_SECONDS": seconds}, capture_output=True, text=True)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("usage:", refused.stderr)
+                self.assertFalse(Path(f"{marker}.swift").exists(), "swift ran before the duration was refused")
         result = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"],
                                  env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -5753,7 +5804,11 @@ echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{"name": "WGE
         self.assertEqual(xcodebuild_calls_without_filter('lab_mutate xcodebuild build \\\n  -scheme A 2>&1 |\n  xcodebuild_filter x\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter('x="$(xcodebuild -version)"\nxcodebuild -list -json\n'), [])
         self.assertEqual(xcodebuild_calls_without_filter("xcodebuild build-for-testing -showBuildSettings >>f\n"), [])
-        self.assertEqual(xcodebuild_calls_without_filter('xcodebuild -create-xcframework "$@" -output o >/dev/null\n'), [])
+        for tail, unfiltered in ((">/dev/null", 0), ("> /dev/null", 0), ("1>/dev/null", 0), ("&>/dev/null", 0), (">/dev/null 2>&1", 0),
+                                 ("2>/dev/null", 1), ("2>/dev/null >build.log", 1), (">/dev/null >build.log", 1), ("", 1)):
+            with self.subTest(tail=tail):
+                call = f'xcodebuild -create-xcframework "$@" -output o {tail}\n'
+                self.assertEqual(len(xcodebuild_calls_without_filter(call)), unfiltered)
         self.assertEqual(xcodebuild_calls_without_filter("# xcodebuild build is described here\n"), [])
         for good in ('echo "run xcodebuild build"\n', "echo xcodebuild build next\n", 'echo "a; b"; xcodebuild -list\n',
                      'printf "; xcodebuild build\n"\n', "XCB=/usr/bin/xcodebuild\n", "XCB=xcodebuild\n",
