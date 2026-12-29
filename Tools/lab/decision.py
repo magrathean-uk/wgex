@@ -355,8 +355,8 @@ def build(args):
                 waivers[ident] = reason
     ledger_os = [x for x in args.mac_os.split(",") if x]
     scope_os = [x for x in args.scope_os.split(",") if x]
-    if not all(OS.fullmatch(x) for x in ledger_os + scope_os):
-        loose.append("--mac-os and --scope-os take 26 and/or 27")
+    if not ledger_os or not scope_os or not all(OS.fullmatch(x) for x in ledger_os + scope_os):  # an empty one requires no evidence
+        loose.append("--mac-os and --scope-os each need 26, 27 or both")
         return {}, [], loose
     tracks = {
         "mac": mac_track(args.commit, ledgers, scopes, ledger_os, scope_os, scope_rows()),

@@ -48,6 +48,8 @@ A failed step cannot be waived, and the `reason` must be text here too.
 - A **withheld** verdict is a finding and exits 0. Read the verdict lines, not the exit status.
 - A second ledger, scope file or device record for the same guest OS or device family is a fault too, in whatever order the
   files are given.
+- `--mac-os` and `--scope-os` name the guest OS versions whose ledger and scope file are required; the defaults are
+  `26,27` and `26`. Each needs at least one version: an empty selection is refused, prints no verdict and exits 1.
 - One track never changes another: a pending device or an experimental platform holds only its own claims.
 - The reviews are printed apart from the verdicts.
 
