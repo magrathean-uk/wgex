@@ -389,6 +389,20 @@ if cmp -s "$kh" "$work/known_hosts.before"; then ok 'refused trust keeps both li
 rm -f "$kh"
 run_ok 'trust creates a missing file' "${g27[@]}" WGEX_LAB_KNOWN_HOSTS="$kh" FAKE_HOSTKEY="$k27" bash "$base/lab.sh" --dry-run trust
 trust_lines 'a new file holds the one tagged line' "192.0.2.* ssh-ed25519 $k27 wgex-lab-guest=macos27"
+# Without fixture tools a dry run only plans. The recording stubs stay on PATH, so a lookup would show in the log.
+mkdir "$work/trust-plan"
+kh="$work/trust-plan/known_hosts"
+trust_plan=(env -u WGEX_LAB_TEST_BIN WGEX_LAB_VM_ROOT="$work/bin" WGEX_LAB_KNOWN_HOSTS="$kh" bash "$base/lab.sh" --dry-run trust)
+run_ok 'ordinary dry-run trust succeeds without a known-hosts file' "${trust_plan[@]}"
+output_has 'ordinary dry-run trust prints the lookup it would make' '^dry-run: ssh-keyscan -t ed25519 '
+output_has 'ordinary dry-run trust says the pin is only planned' '^ssh-host-key-pinned: plan '
+absent 'ordinary dry-run trust looks nothing up' '^(vm-tart|ssh|ssh-keyscan)( |$)'
+if [[ -z "$(ls -A "$work/trust-plan")" ]]; then ok 'ordinary dry-run trust writes no file'; else bad 'ordinary dry-run trust wrote a file'; fi
+printf '192.0.2.* ssh-ed25519 %s wgex-lab-guest=macos26\n' "$k26" >"$kh"
+run_ok 'ordinary dry-run trust succeeds over a pinned key' "${trust_plan[@]}"
+absent 'ordinary dry-run trust over a pinned key looks nothing up' '^(vm-tart|ssh|ssh-keyscan)( |$)'
+trust_lines 'ordinary dry-run trust leaves the pinned key alone' "192.0.2.* ssh-ed25519 $k26 wgex-lab-guest=macos26"
+if [[ "$(ls -A "$work/trust-plan")" == known_hosts ]]; then ok 'ordinary dry-run trust leaves no temporary file'; else bad 'ordinary dry-run trust left another file'; fi
 # Guest scripts read the lab user from the marker (guard.sh guest_lab_user); {} keeps labuser.
 mkdir -p "$work/marker-bin"
 # The marker's bytes: none with FAKE_MARKER_EMPTY=1, else FAKE_MARKER_CONTENT, else {"user":FAKE_MARKER_USER}, else {}
