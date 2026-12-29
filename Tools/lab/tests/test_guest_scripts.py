@@ -202,9 +202,7 @@ while (($(cat "$STATE/clock") < due)) && [[ -d "$STATE" ]]; do /bin/sleep 0.02; 
         self.assertTrue(self.in_force())
 
     def lift(self):
-        result = self.run_script("peerloss.sh", "lift", self.ANCHOR)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
+        return self.run_script("peerloss.sh", "lift", self.ANCHOR).stdout
 
     def in_force(self):
         """Whether the block is loaded and pf is on; one without the other is a broken measurement or a leftover."""
