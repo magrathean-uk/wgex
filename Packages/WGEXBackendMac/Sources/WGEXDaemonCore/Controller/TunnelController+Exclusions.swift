@@ -168,7 +168,7 @@ package extension TunnelController {
             profile, found: found.ranges, partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         let held = heldAnswers(after: answered.fresh, hostNames: profile.exclusions.hostNames)
-        var next = Self.exclusionState(
+        var next = held.isEmpty ? answered : Self.exclusionState(
             profile, found: Self.withHeld(answered.fresh, held), partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         next.fresh = answered.fresh; next.held = held
@@ -295,7 +295,8 @@ package extension TunnelController {
             }
         }
         state.resolved = Array(Set(state.resolved)).sorted()
-        if routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
+        // The limit only drops what names resolved to, so a profile without names needs no plan here.
+        if !profile.exclusions.hostNames.isEmpty, routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
             state.resolved = []; state.answers = []; state.unresolved = profile.exclusions.hostNames
         }
         return state
