@@ -21,6 +21,8 @@ Phases (run them in this order; each is one process, the guest keeps the baselin
 Administrator authorisation: the lab grant only (`just lab admin-grant`; the evidence header says so). Without the grant a
 removal stops with NEEDS-OWNER unless --owner-at-console says the owner is at the guest console to approve the real dialog;
 that run's header says system dialog. This driver never types a password and never touches a system dialog.
+Evidence: OUT/removal-PHASE[-VARIANT].txt, with -continue before .txt for reinstall --continue, so both reinstall runs can share
+OUT. A run never writes over an earlier file.
 Exit 0 all checks ok, 1 a check failed, 3 needs the owner.
 """
 import argparse
@@ -56,9 +58,14 @@ KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{43}=")
 SCRIPTS = ("Tools/lab/lifecycle/lifecycle.py", "Tools/lab/uninstall/removal.py", "Tools/lab/lifecycle/guest-lifecycle.sh")
 
 
+def run_tag(phase, variant=None, resume=False):
+    """The name of one run, for its evidence file and its session: a reinstall and its --continue are two runs."""
+    return "-".join([phase, *([variant] if variant else []), *(["continue"] if resume and phase == "reinstall" else [])])
+
+
 def steps(phase, variant=None, app=None, resume=False):
     """The plan of a phase, in order; `run` executes exactly these."""
-    head = [("header", f"write the evidence header at the top of OUT/removal-{phase}{('-' + variant) if variant else ''}.txt"),
+    head = [("header", f"write the evidence header at the top of OUT/removal-{run_tag(phase, variant, resume)}.txt"),
             ("stage", "stage guest-lifecycle.sh and the M07 helpers; read whether the lab admin grant is in force")]
     sheet = [("sheet", "open Settings > Service > Uninstall WGEX... and wait for the confirmation sheet")]
     removal = [("authorisation", "the lab grant is in force, or --owner-at-console says the owner approves the real dialog; else NEEDS-OWNER"),
@@ -368,7 +375,7 @@ def main(argv=None, environ=None):
     out = L.evidence_dir(args, environ)
     if environ.get("WGEX_LAB_VM") not in ("macos26-wgex", "macos27-wgex") or environ.get("WGEX_LAB_USER") != "admin":
         raise SystemExit("run with WGEX_LAB_VM=macos26-wgex or macos27-wgex and WGEX_LAB_USER=admin")
-    tag = args.phase + (("-" + args.variant) if args.variant else "")
+    tag = run_tag(args.phase, args.variant, args.resume)
     path = L.evidence_begin(out / f"removal-{tag}.txt", SCRIPTS)
     report = L.Report(path)
     lab = L.Lab("removal-" + tag)
