@@ -115,6 +115,20 @@ else: print(name, version)
         self.assertRegex(result.stdout, r"(?m)^FAIL +swiftformat +missing")
         self.assertNotEqual(result.returncode, 0)
 
+    def test_doctor_reports_a_host_uuid_it_could_not_write(self):
+        written = self.tree / "Config/host-uuid.local"
+        result = self.doctor()
+        self.assertRegex(result.stdout, r"(?m)^OK +host uuid +written")
+        self.assertEqual(written.read_text(), "fixture\n")
+        written.unlink()
+        written.mkdir()
+        for arguments in ([], ["--quiet"]):
+            with self.subTest(arguments=arguments):
+                result = self.run_command(["bash", "Tools/doctor/doctor.sh", *arguments])
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertRegex(result.stdout, r"(?m)^FAIL +host uuid +could not write")
+                self.assertNotRegex(result.stdout, r"(?m)^OK +host uuid")
+
     # (found, floor, accepted): lexical and numeric order disagree on the first, third and last rows; the trailing-component
     # rows (found shorter than the floor, 3.15 against 3.15.1) separate a real comparison from one that stops at the shorter.
     VERSION_TABLE = (("3.15.10", "3.15.2", True), ("3.15.2", "3.15.10", False), ("3.15.2", "3.15.1", True),
