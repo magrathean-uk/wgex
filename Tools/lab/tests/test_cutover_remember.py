@@ -288,6 +288,49 @@ class ReplayTests(unittest.TestCase):
         result = self.replay(log_bytes(bodies) + frame(json.dumps(record, sort_keys=True).encode(), True))
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_the_schema_version_must_be_a_supported_json_number(self):
+        """Issue 803: the daemon decodes schemaVersion as an Int from 1 to 3; "2" or true must not be rewritten as 2."""
+        bodies = records()
+        following = CHECKPOINT_SEQUENCE + len(bodies) + 1
+        checkpoint = json.loads((FIXTURE / "journal.json").read_text())
+
+        def edited(*edits):
+            return log_bytes(bodies + [json.dumps({"durable": True, "sequence": following + n, **{"removed": [], "set": {}, **change}},
+                                                  sort_keys=True).encode() for n, change in enumerate(edits)])
+
+        def refused(result, message):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(result.stdout == b"", "a refused replay prints nothing (values not shown)")
+            self.assertEqual(result.stderr, message)
+
+        for value in ("2", "3", True, None, [2], 2.5, 0, 4, -1):
+            with self.subTest(checkpoint=value):
+                (self.directory / "journal.json").write_text(json.dumps({**checkpoint, "schemaVersion": value}))
+                refused(self.replay(log_bytes(bodies)), b"journal invalid version\n")
+        # Version one migrates to two, and version three stays three.
+        for value, expected in ((1, 2), (2, 2), (3, 3)):
+            with self.subTest(checkpoint=value):
+                (self.directory / "journal.json").write_text(json.dumps({**checkpoint, "schemaVersion": value}))
+                result = self.replay(log_bytes(bodies))
+                self.assertEqual((result.returncode, result.stderr), (0, b""))
+                same(self, json.loads(result.stdout), {**EXPECTED, "schemaVersion": expected}, "replayed document")
+        shutil.copy(FIXTURE / "journal.json", self.directory / "journal.json")
+        for value in ("2", "3", True, None, [2], 2.5):
+            with self.subTest(edit=value):
+                refused(self.replay(edited({"set": {"schemaVersion": value}})), b"journal log invalid\n")
+        for value in (0, 4):
+            with self.subTest(edit=value):
+                refused(self.replay(edited({"set": {"schemaVersion": value}})), b"journal invalid version\n")
+        with self.subTest(edit="removed"):
+            refused(self.replay(edited({"removed": ["schemaVersion"]})), b"journal log invalid\n")
+        with self.subTest(edit="mended by a later record"):
+            refused(self.replay(edited({"set": {"schemaVersion": "2"}}, {"set": {"schemaVersion": 2}})), b"journal log invalid\n")
+        with self.subTest(edit=3):
+            result = self.replay(edited({"set": {"schemaVersion": 3}}))
+            self.assertEqual((result.returncode, result.stderr), (0, b""))
+            self.assertIs(type(json.loads(result.stdout)["schemaVersion"]), int)
+            self.assertEqual(json.loads(result.stdout)["schemaVersion"], 3)
+
     def test_the_run_7_replay_is_byte_identical_to_its_canonical_utf8_encoding(self):
         result = self.replay(log_bytes(records()))
         self.assertEqual(result.returncode, 0, result.stderr)

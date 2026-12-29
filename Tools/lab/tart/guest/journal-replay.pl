@@ -75,13 +75,20 @@ sub uint64 {
     return length($value) < 20 || $value le '18446744073709551615';
 }
 
+# The versions the daemon reads (DaemonJournal.readableVersions). schemaVersion is an Int there, so a JSON string or boolean
+# is refused before the text is compared.
+sub supported_version {
+    my ($value) = @_;
+    return uint64($value) && $value =~ /\A[123]\z/;
+}
+
 # Catch-all: a Perl warning can quote the value it is about, so any warning ends the replay with a fixed message.
 local $SIG{__WARN__} = sub { die "journal invalid\n" };
 my $checkpoint = slurp("$directory/journal.json", 0);
 my $document = object(eval { $json->decode($checkpoint) } // die "journal invalid\n");
 my $sequence = delete $document->{journalSequence} // 0;
 die "journal checkpoint invalid\n" unless uint64($sequence);
-die "journal invalid version\n" unless defined $document->{schemaVersion} && $document->{schemaVersion} =~ /\A[123]\z/;
+die "journal invalid version\n" unless supported_version($document->{schemaVersion});
 
 # Generations are UInt64 in the daemon. Anything else is refused before a numeric comparison, whose warning would quote
 # the journal value. $message names the file at fault: the checkpoint or the log.
@@ -141,6 +148,8 @@ sub apply {
     my @entries = $record->{replaceEntries} ? () : @{ array($document->{entries} // [], $invalid) };
     $next{entries} = [@entries, @{ array($record->{entries} // [], $invalid) }];
     $next{resources} = restore_resources($record->{resources}, $next{resources} // []) if defined $record->{resources};
+    # The daemon decodes the document after every record, so a version of another type is refused even if a later one mends it.
+    die $invalid unless uint64($next{schemaVersion});
     compact(\%next, $invalid);
     $document = \%next;
 }
@@ -173,7 +182,9 @@ while ($offset + 4 <= length $log) {
     }
     $offset += $size + 36;
 }
+# A replayed edit can change the version, so it is checked again before the line below rewrites it.
+die "journal invalid version\n" unless supported_version($document->{schemaVersion});
 # As the daemon writes it: 3 while a resource holds an IPv6 router, otherwise 2.
-$document->{schemaVersion} = ($document->{schemaVersion} // 2) eq '3' ? 3 : 2;
+$document->{schemaVersion} = $document->{schemaVersion} == 3 ? 3 : 2;
 $document->{journalSequence} = $sequence;
 print $json->encode($document), "\n";

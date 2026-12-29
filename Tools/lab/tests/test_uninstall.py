@@ -583,6 +583,27 @@ class GuestActionTests(unittest.TestCase):
                 self.assertEqual(failed(edit(observation(), ["uninstall", "variants", "purge", "after", "stateRoot", key], fields[key])),
                                  ["purge:stateRootMarkerOnly"])
 
+    def test_only_a_purged_journal_whose_version_is_the_number_two_passes_through_the_real_replay(self):
+        # Issue 803: the replay rewrote "2" and true as 2 before the reduction saw them. Here the replay is not stubbed.
+        document = dict(generation=7, journalSequence=3, pendingSecretDeletions=[], entries=[], resources=[], lastGoodAddresses={},
+                        settings=dict(lockdown=False, allowLAN=True, captiveWindowSeconds=300, notifications=True),
+                        pfPolicy=dict(disconnected={}), uninstall=dict(completed=True, purgeState=True, finished=["admission"]))
+        live = LIVE.Session("fixture", {}, runner=replay.RecordedRunner())
+        for version, passes in ((2, True), ("2", False), (True, False), (None, False), (0, False), (4, False), ("absent", False)):
+            with self.subTest(schemaVersion=version), tempfile.TemporaryDirectory() as directory:
+                checkpoint = document if version == "absent" else dict(document, schemaVersion=version)
+                Path(directory, "journal.json").write_text(json.dumps(checkpoint))
+                Path(directory, "journal.log").write_bytes(b"")
+                result = self.run_action("state-root", stub=f'root={shlex.quote(directory)}\nsudo() {{ shift; "$@"; }}\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with patch.object(live, "uninstall_action", lambda *a, **k: result.stdout.encode()):
+                    fields = live.uninstall_fields("state-root")
+                self.assertEqual(fields["files"], ["journal.json", "journal.log"])
+                if not passes:
+                    self.assertEqual(fields["journal"], "unreadable")
+                value = edit(observation(), ["uninstall", "variants", "purge", "after", "stateRoot"], fields)
+                self.assertEqual(failed(value), [] if passes else ["purge:stateRootMarkerOnly"])
+
     def test_services_read_launchd_the_daemon_and_both_btm_items(self):
         btm = ("                 UUID: A\\n                 Name: WGEX\\n                 Type: app (0x2)\\n"
                "          Disposition: [enabled, allowed, not notified] (0x3)\\n           Identifier: 2.com.magrathean.WGEXApp.dev\\n"
