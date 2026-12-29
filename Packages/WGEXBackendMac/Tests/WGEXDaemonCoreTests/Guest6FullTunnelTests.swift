@@ -152,6 +152,8 @@ private struct Guest6FullTunnelTests {
         let adds = stack.model.requests.filter { $0.type == RouteOperation.add.rawValue }
         #expect(adds.first.flatMap { $0.addresses[0].flatMap(RouteMessageCodec.address)?.address } == "192.0.2.1")
         #expect(stack.model.canaries.count == 1 && stack.model.failedAdds == 0)
+        #expect(await stack.dns.applications == [generation])
+        #expect(await stack.dns.current() != nil)
         let canary = try #require(stack.model.canaries.first)
         #expect(canary.flags & 0x1004006 == 0x1004006 && canary.scope == 4 && canary.gatewayAddress == "192.0.2.254")
         let probes = await stack.policy.probes
@@ -187,7 +189,9 @@ private struct Guest6FullTunnelTests {
         await #expect(throws: (any Error).self) { _ = try await stack.start() }
         #expect(stack.model.owned.isEmpty)
         #expect(stack.model.addresses(named: "utun9").isEmpty)
-        #expect(await stack.host.ports.dnsItems.isEmpty)
+        #expect(stack.model.failedAdds == 1)
+        #expect(await stack.dns.applications.isEmpty)
+        #expect(await stack.dns.current() == nil)
         #expect(stack.journal.snapshot().resources.isEmpty)
         let failed = await stack.controller.status
         #expect(failed.protection == .blocked && failed.recoveryFailureReason == nil && failed.protectionNote == nil)

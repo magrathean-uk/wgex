@@ -17,6 +17,8 @@ package final class ModelStack: Sendable {
     package let model = DarwinRouteKernelModel()
     package let controller: TunnelController
     package let policy: ModelPolicy
+    /// The DNS adapter of the first controller; a replacement gets its own.
+    package let dns = AcceptingDNS()
     package var journal: DaemonJournal {
         host.journal
     }
@@ -34,7 +36,7 @@ package final class ModelStack: Sendable {
         self.drift = drift; self.engineName = engineName
         policy = ModelPolicy(base: host.ports, model: model)
         controller = Self.controller(
-            host: host, model: model, policy: policy, journal: host.journal, drift: drift, failing: failingVerification,
+            host: host, model: model, policy: policy, dns: dns, journal: host.journal, drift: drift, failing: failingVerification,
             engineName: engineName,
         )
     }
@@ -43,16 +45,16 @@ package final class ModelStack: Sendable {
     package func replacement() throws -> TunnelController {
         let journal = try DaemonJournal(directory: StateDirectory(root: host.root))
         return Self.controller(
-            host: host, model: model, policy: policy, journal: journal, drift: drift, failing: nil, engineName: engineName,
+            host: host, model: model, policy: policy, dns: AcceptingDNS(), journal: journal, drift: drift, failing: nil,
+            engineName: engineName,
         )
     }
 
     private static func controller(
-        host: ControllerHarness, model: DarwinRouteKernelModel, policy: ModelPolicy, journal: DaemonJournal, drift: Drift,
-        failing: Int?, engineName: String,
+        host: ControllerHarness, model: DarwinRouteKernelModel, policy: ModelPolicy, dns: AcceptingDNS, journal: DaemonJournal,
+        drift: Drift, failing: Int?, engineName: String,
     ) -> TunnelController {
         let table = RouteTable(journal: journal, kernel: DarwinRouteKernel(model: model), identities: model, pid: 321)
-        let dns = AcceptingDNS()
         let verifier = GatedVerifier(
             base: NetworkProtectionVerifier(routes: table, dns: dns, identities: model, policy: policy), failing: failing,
         )
@@ -217,8 +219,11 @@ private actor GatedVerifier: ProtectionVerifying {
 /// Publishes and verifies the synthetic resolver in memory.
 package actor AcceptingDNS: DaemonDNSConfiguring {
     private var published: [Generation: DNSConfiguration] = [:]
+    /// Every publication asked for, also one removed since.
+    package private(set) var applications: [Generation] = []
     package init() {}
     package func apply(_ configuration: DNSConfiguration, generation: Generation) async throws(DaemonFailure) {
+        applications.append(generation)
         published[generation] = configuration
     }
 
