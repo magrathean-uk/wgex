@@ -846,6 +846,90 @@ run_refuse 'clean ssh keeps the guest marker check before anything changes' 'mar
 absent 'no guest script ran after the refused check' "vm-tart exec -i macos26-wgex $gp bash -s"
 run_refuse 'the guest script refuses a host that is not a VM, before sudo' 'VM required' bash "$base/guest/clean-ssh.sh" admin apply 'ssh-ed25519 AAAA'
 run_refuse 'the guest script refuses a mode other than apply or remove' 'mode must be' bash "$base/guest/clean-ssh.sh" admin enable
+# The whole guest script on inert text: a copy whose absolute paths lead into the work directory, with fakes for every system
+# tool it calls. The fake sudo runs nothing.
+cs="$work/clean-ssh"
+cs_file="$cs/Users/admin/.ssh/authorized_keys"
+mkdir -p "$cs/bin" "$cs/read-fail" "$cs/filter-fail" "$cs/Users/admin/.ssh"
+: >"$cs/marker"
+sed -e "s|/Users/|$cs/Users/|g" -e "s|/var/db/wgex-lab-host|$cs/marker|g" -e "s|/etc/ssh/|$cs/etc-ssh/|g" -e "s|/usr/bin/nc |nc |g" "$base/guest/clean-ssh.sh" >"$cs/clean-ssh.sh"
+cat >"$cs/bin/fake" <<'FAKE'
+#!/usr/bin/env bash
+case "${0##*/} $*" in
+  'sw_vers -productVersion') echo 26.6.2 ;;
+  'sysctl -n kern.hv_vmm_present') echo 1 ;;
+  'id -un') echo admin ;;
+  stat*) echo 0:644 ;;
+  'sudo -n tee '*) cat >/dev/null ;;
+  'sudo -n /usr/sbin/sshd -T '*) printf '%s\n' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes' 'authenticationmethods publickey' ;;
+  'sudo -n launchctl enable '*) : >"$FAKE_SSHD" ;;
+  'sudo -n launchctl disable '*) rm -f "$FAKE_SSHD" ;;
+  sudo*) ;;
+  nc*) [[ -e "$FAKE_SSHD" ]] ;;
+  *) exit 97 ;;
+esac
+FAKE
+chmod +x "$cs/bin/fake"
+for tool in sw_vers sysctl id stat sudo nc; do ln -s fake "$cs/bin/$tool"; done
+# A read that breaks off after the first line, and a filter that fails.
+cat >"$cs/read-fail/cat" <<'FAKE'
+#!/bin/sh
+head -n 1 "$2"
+exit 1
+FAKE
+printf '#!/bin/sh\nexit 2\n' >"$cs/filter-fail/grep"
+chmod +x "$cs/read-fail/cat" "$cs/filter-fail/grep"
+cs_run=(env PATH="$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin)
+same_file() { if cmp -s "$2" "$3"; then ok "$1"; else
+  bad "$1"
+  diff "$2" "$3" || true
+fi; }
+cs_body="AAAAC3NzaC1lZDI1NTE5AAAAI$(printf 'A%.0s' {1..43})"
+cs_key="ssh-ed25519 $cs_body"
+{
+  printf '# lab notes: wgex-lab-ssh\n\n'
+  printf '%s wgex-lab-ssh-backup\n' "$cs_key"
+  printf '%s wgex-lab-ssh old\n' "$cs_key"
+  printf '%s my wgex-lab-ssh\n' "$cs_key"
+  printf '%s  wgex-lab-ssh\n' "$cs_key"
+  printf '%s wgex-lab-ssh \n' "$cs_key"
+  printf 'restrict %s wgex-lab-ssh\n' "$cs_key"
+  printf '#%s wgex-lab-ssh\n' "$cs_key"
+  printf 'ssh-ed25519 AAAA wgex-lab-ssh\n'
+  printf 'ssh-rsa AAAAB3Nza wgex-lab-ssh\n'
+  printf '%s someone@example.com\n\n\n' "$cs_key"
+} >"$cs/others"
+{
+  cat "$cs/others"
+  printf '%s wgex-lab-ssh\n' "$cs_key"
+} >"$cs/applied"
+cp "$cs/others" "$cs_file"
+for turn in first second; do
+  run_ok "clean ssh apply succeeds on text fixtures ($turn)" "${cs_run[@]}" apply "$cs_key"
+  same_file "apply keeps every other line and holds one lab entry ($turn)" "$cs/applied" "$cs_file"
+done
+run_ok 'clean ssh apply replaces an earlier lab key' "${cs_run[@]}" apply "ssh-ed25519 ${cs_body%A}B"
+if [[ "$(rg -c '^ssh-ed25519 \S{68} wgex-lab-ssh$' "$cs_file")" == 1 ]]; then ok 'a new lab key leaves one lab entry'; else bad 'a new lab key leaves one lab entry'; fi
+for turn in first second; do
+  run_ok "clean ssh remove succeeds on text fixtures ($turn)" "${cs_run[@]}" remove
+  same_file "remove keeps every other line and no lab entry ($turn)" "$cs/others" "$cs_file"
+done
+printf '%s someone@example.com' "$cs_key" >"$cs_file"
+run_ok 'clean ssh apply accepts a last line without a newline' "${cs_run[@]}" apply "$cs_key"
+printf '%s someone@example.com\n%s wgex-lab-ssh\n' "$cs_key" "$cs_key" >"$cs/joined"
+same_file 'the lab entry does not join a last line without a newline' "$cs/joined" "$cs_file"
+for fault in read filter; do
+  for mode in apply remove; do
+    args=("$mode")
+    if [[ "$mode" == apply ]]; then args+=("$cs_key"); fi
+    cp "$cs/applied" "$cs_file"
+    run_refuse "clean ssh $mode stops on a $fault error" 'cannot read or filter authorized_keys' env PATH="$cs/$fault-fail:$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin "${args[@]}"
+    same_file "a $fault error in $mode leaves the file as it was" "$cs/applied" "$cs_file"
+  done
+done
+printf '%s wgex-lab-ssh\n' "$cs_key" >"$cs_file"
+run_ok 'clean ssh remove succeeds when only the lab entry is there' "${cs_run[@]}" remove
+if [[ -z "$(ls -A "$cs/Users/admin/.ssh")" ]]; then ok 'no empty or temporary file is left behind'; else bad 'no empty or temporary file is left behind'; fi
 # `ondemand`: the on-demand rows of issue 10. Plans and refusals only here; the scenarios run in a VM.
 od="$base/ondemand.sh"
 run_ok 'ondemand list names the five runnable rows' bash "$od" --dry-run list
