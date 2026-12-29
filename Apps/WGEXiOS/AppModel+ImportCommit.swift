@@ -79,6 +79,7 @@ internal extension AppModel {
         if connect {
             importOutcome = IOSImportOutcome(profileID: saved.id, name: saved.name, start: .starting)
         }
+        migration?.added(saved.id)
         profiles.append(saved)
         selectedProfileID = saved.id
         finishReview(source)

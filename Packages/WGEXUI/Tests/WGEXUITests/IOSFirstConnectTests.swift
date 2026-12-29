@@ -208,6 +208,22 @@ private struct IOSFirstConnectTests {
         #expect(tunnelToTest(progress(), start: nil) == nil)
     }
 
+    @Test func `A tunnel added after a finished run is not one it brought in`() throws {
+        var run = IOSMigrationProgress(existing: [])
+        run.answer(.wireGuardApp)
+        run.moved(to: .killSwitch)
+        run.finishLater()
+        run.added(other)
+        #expect(run.selfTestDue(for: other), "added while setup waits: part of the move")
+        run.complete()
+        run.added(id)
+        let relaunched = try JSONDecoder().decode(IOSMigrationProgress.self, from: JSONEncoder().encode(run))
+        #expect(tunnelToTest(relaunched) == nil)
+        #expect(relaunched.imported(in: [other, id]) == [other])
+        run.passedSelfTest(other)
+        #expect(run.suggestsCleanup(connectedID: other, knownIDs: [other, id]), "not held up by the later tunnel")
+    }
+
     @Test func `A failed or interrupted test leaves the tunnel due and the kill switch unsaved`() throws {
         var run = progress()
         run.chooseKillSwitch(true, imported: [id])
