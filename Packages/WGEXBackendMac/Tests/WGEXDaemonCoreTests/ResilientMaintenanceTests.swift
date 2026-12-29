@@ -18,6 +18,23 @@ private struct ResilientMaintenanceTests {
         #expect(await harness.controller.status == .idle)
     }
 
+    @Test
+    func `a settings write the journal rejects leaves the old values in the controller`() async throws {
+        let fault = TeardownFaultSwitch()
+        let harness = try ControllerHarness(journalTransform: { base in
+            TeardownJournalFault(base, fault) { before, after in before.settings != after.settings }
+        })
+        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 180
+        fault.on.withLock { $0 = true }
+        await #expect(throws: HostTestError.self) { try await harness.controller.setGlobalSettings(settings) }
+        #expect(harness.journal.snapshot().settings == .defaults)
+        #expect(await harness.controller.currentSettings == .defaults)
+        fault.on.withLock { $0 = false }
+        try await harness.controller.setGlobalSettings(settings)
+        #expect(harness.journal.snapshot().settings == settings)
+        #expect(await harness.controller.currentSettings == settings)
+    }
+
     @Test(arguments: [false, true])
     func `maintenance failure derives policy from intent and lockdown`(_ lockdown: Bool) async throws {
         let harness = try ControllerHarness()
