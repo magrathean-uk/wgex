@@ -119,10 +119,11 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
             guard !addresses.isEmpty else { throw DaemonFailure.portNoAnswer }
             // An answer with a family missing is good for this attempt only; the next one asks again.
             guard decoded.isComplete(on: underlay) else { return UnderlayAnswer(addresses: addresses, complete: false) }
-            if cache.count >= 128 {
-                cache = [:]
-            }
+            // An answer from before an invalidation neither enters the cache nor evicts from it.
             if revision == queryRevision {
+                if cache.count >= 128 {
+                    cache = [:]
+                }
                 cache[key] = Cached(expires: clock.now + .seconds(decoded.ttl), addresses: addresses)
             }
             return UnderlayAnswer(addresses: addresses)
