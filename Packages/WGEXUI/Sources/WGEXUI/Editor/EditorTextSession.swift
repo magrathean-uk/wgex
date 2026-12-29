@@ -97,9 +97,13 @@ package struct EditorTextSession {
         close()
     }
 
-    /// Save from the text view was refused by the model's own checks: list them under the text.
+    /// Save from the text view was refused by the model's own checks: list them under the text. The text holds no
+    /// on-demand settings, so a problem in the iPhone and iPad list names the section of the form to go back to.
     package mutating func saveBlocked(_ model: ProfileEditorModel) {
         problems += MacTunnelProblems.lines(model.diagnostics.map(\.diagnostic), nameIsEmpty: model.draft.name.isEmpty)
+        if model.iosOnDemandEdited {
+            problems += model.iosOnDemand.issues.map { IOSOnDemandStrings.listProblem($0.message) }
+        }
     }
 
     /// A save went through: nothing is left to announce.

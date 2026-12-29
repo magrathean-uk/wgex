@@ -130,7 +130,7 @@ private struct OnDemandRevocationTests {
         #expect(await disarm.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(rig.profile.id), "an older disarm undid a newer arm")
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
     }
 
     /// Reservation order: a manual disconnect held before its override, then a newer manual connect of the profile reserves;
@@ -195,12 +195,14 @@ private struct OnDemandRevocationTests {
             try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: other.id)
             reinstalled.withLock { $0 = true }
         }
-        try? await Task.sleep(for: .milliseconds(300)) // Room for a reinstall that does not wait to finish first.
+        try await waitForCondition { await rig.harness.registry.installsAwaitingPurge(of: other.id) == 1 }
+        #expect(await rig.harness.registry.purgeDeletionsRunning(of: other.id) == 1)
+        #expect(try await rig.harness.registry.ownerUID(for: other.id) == nil, "the waiting reinstall published the profile")
         #expect(!reinstalled.withLock { $0 }, "a reinstall of the purged id finished during its purge")
         purge.open()
         try await reinstall.value
         #expect(await removal.value == .ok)
-        #expect(await rig.secretsStored(other.id), "the purge deleted the secrets of the reinstalled profile")
+        #expect(try await rig.secretsStored(other.id), "the purge deleted the secrets of the reinstalled profile")
     }
 
     @Test

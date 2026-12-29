@@ -33,6 +33,12 @@
             return stream
         }
 
+        func finish() {
+            for observer in observers {
+                observer.finish()
+            }
+        }
+
         /// What `locationManagerDidChangeAuthorization` does: the status moves, every observer hears it.
         func change(to new: MacLocationStatus) {
             status = new
@@ -46,10 +52,25 @@
     private final class FakeWiFi: MacWiFiReading {
         var defaultInterfaceName: String? = "en0"
         var reading: MacWiFiRead = .ssid("Home")
+        /// Interfaces whose reading differs from `reading`.
+        var readings: [String: MacWiFiRead] = [:]
+        /// The interface of every read, in order.
+        private(set) var reads: [String] = []
         private var observers: [AsyncStream<String>.Continuation] = []
 
-        func read(interfaceName _: String) -> MacWiFiRead {
-            reading
+        var observerCount: Int {
+            observers.count
+        }
+
+        func read(interfaceName: String) -> MacWiFiRead {
+            reads.append(interfaceName)
+            return readings[interfaceName] ?? reading
+        }
+
+        func finish() {
+            for observer in observers {
+                observer.finish()
+            }
         }
 
         func changes() -> AsyncStream<String> {
@@ -63,6 +84,18 @@
                 observer.yield(interfaceName)
             }
         }
+    }
+
+    /// Polls for up to five seconds; false when `condition` never held.
+    @MainActor
+    private func reached(_ condition: () async -> Bool) async -> Bool {
+        for _ in 0 ..< 5000 {
+            if await condition() {
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return await condition()
     }
 
     @MainActor
@@ -82,9 +115,11 @@
             let subscriptions: AsyncStream<Void>.Continuation
             let task: Task<Void, Never>
 
-            func stop() {
-                task.cancel()
-                requests.finish(); subscriptions.finish()
+            /// Ends all four streams and waits for the relay to return, so every event fed before this has been handled.
+            func finish() async {
+                requests.finish(); subscriptions.finish(); location.finish(); wifi.finish()
+                let task = task
+                await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
             }
         }
 
@@ -107,26 +142,18 @@
             )
             relay.armedWithSSIDList = { armedWithList }
             let task = Task { await relay.run() }
-            // Let `run()` install its stream consumers before the test feeds events.
-            for _ in 0 ..< 50 {
-                await Task.yield()
-            }
+            // `run()` subscribes to the Wi-Fi changes last; an event fed before it subscribed would be lost.
+            let subscribed = await reached { wifi.observerCount == 1 }
+            #expect(subscribed, "the relay never subscribed")
             return Rig(
                 relay: relay, location: location, wifi: wifi, reports: reports, requests: requestInput,
                 subscriptions: subscriptionInput, task: task,
             )
         }
 
-        private func settled(_ rig: Rig, count: Int) async {
-            for _ in 0 ..< 2000 where rig.reports.sent.count < count {
-                await Task.yield()
-            }
-        }
-
-        private func quiet(_ rig: Rig) async {
-            for _ in 0 ..< 200 {
-                await Task.yield()
-            }
+        private func settled(_ rig: Rig, count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
+            let arrived = await reached { rig.reports.sent.count >= count }
+            #expect(arrived, "report \(count) never arrived", sourceLocation: sourceLocation)
         }
 
         // MARK: wifiNetworkRequested
@@ -140,7 +167,7 @@
             rig.requests.yield("en1")
             await settled(rig, count: 2)
             #expect(rig.reports.sent.last?.interfaceName == "en1")
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -149,7 +176,7 @@
             rig.requests.yield("en0")
             await settled(rig, count: 1)
             #expect(rig.reports.sent.first?.reading == .notAuthorised)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -160,7 +187,7 @@
             await settled(rig, count: 1)
             #expect(rig.reports.sent.first?.reading == .notAuthorised)
             #expect(location.prompts == 0)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test(arguments: [
@@ -175,7 +202,7 @@
             await settled(rig, count: 1)
             #expect(rig.reports.sent.first?.reading == wire)
             #expect(rig.reports.sent.first?.isWellFormed == true)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -188,16 +215,15 @@
             rig.requests.yield("en0")
             await settled(rig, count: 2)
             #expect(rig.reports.sent.count == 2)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
         func `a request naming an impossible interface is not relayed`() async {
             let rig = await makeRig()
             rig.requests.yield("not a valid interface name")
-            await quiet(rig)
+            await rig.finish()
             #expect(rig.reports.sent.isEmpty)
-            rig.stop()
         }
 
         // MARK: Armed with a list
@@ -214,23 +240,27 @@
             rig.location.change(to: .denied)
             await settled(rig, count: 3)
             #expect(rig.reports.sent.last?.reading == .notAuthorised)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
         func `a Location change reports for the requested interface when CoreWLAN's default differs`() async {
             let rig = await makeRig()
+            rig.wifi.readings = ["en1": .ssid("Office")]
             rig.requests.yield("en1")
             await settled(rig, count: 1)
-            #expect(rig.reports.sent.last?.interfaceName == "en1")
+            #expect(rig.reports.sent.last == WiFiObservation(interfaceName: "en1", reading: .ssid("Office"), observedAtContinuous: 123.5))
+            #expect(rig.wifi.reads == ["en1"])
             rig.location.change(to: .denied)
             await settled(rig, count: 2)
             #expect(rig.reports.sent.last == WiFiObservation(interfaceName: "en1", reading: .notAuthorised, observedAtContinuous: 123.5))
+            #expect(rig.wifi.reads == ["en1"], "a denied report read the network")
             rig.location.change(to: .authorised)
             await settled(rig, count: 3)
-            #expect(rig.reports.sent.last == WiFiObservation(interfaceName: "en1", reading: .ssid("Home"), observedAtContinuous: 123.5))
+            #expect(rig.reports.sent.last == WiFiObservation(interfaceName: "en1", reading: .ssid("Office"), observedAtContinuous: 123.5))
+            #expect(rig.wifi.reads == ["en1", "en1"])
             #expect(rig.reports.sent.map(\.interfaceName) == ["en1", "en1", "en1"])
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -239,12 +269,14 @@
             rig.requests.yield("en1")
             rig.requests.yield("en2")
             await settled(rig, count: 2)
+            // The relay reads for a request before it rejects the name, so the read shows that it got that far.
             rig.requests.yield("not a valid interface name")
-            await quiet(rig)
+            let read = await reached { rig.wifi.reads.count == 3 }
+            #expect(read)
             rig.location.change(to: .denied)
             await settled(rig, count: 3)
             #expect(rig.reports.sent.map(\.interfaceName) == ["en1", "en2", "en2"])
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -253,7 +285,7 @@
             rig.location.change(to: .denied)
             await settled(rig, count: 1)
             #expect(rig.reports.sent.map(\.interfaceName) == ["en0"])
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -266,7 +298,7 @@
             rig.subscriptions.yield()
             await settled(rig, count: 2)
             #expect(rig.reports.sent.last?.interfaceName == "en0")
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -275,9 +307,8 @@
             rig.location.change(to: .denied)
             rig.wifi.announceChange("en0")
             rig.subscriptions.yield()
-            await quiet(rig)
+            await rig.finish()
             #expect(rig.reports.sent.isEmpty)
-            rig.stop()
         }
 
         @Test
@@ -286,9 +317,8 @@
             rig.wifi.defaultInterfaceName = nil
             rig.subscriptions.yield()
             rig.location.change(to: .denied)
-            await quiet(rig)
+            await rig.finish()
             #expect(rig.reports.sent.isEmpty)
-            rig.stop()
         }
     }
 
@@ -309,9 +339,10 @@
             var profile = TunnelProfile(name: "Fixture")
             profile.onDemand = policy
             rig.relay.profileWillBeSavedOrArmed(profile)
-            await quiet(rig)
+            let asked = await reached { location.prompts >= prompts }
+            #expect(asked)
+            await rig.finish()
             #expect(location.prompts == prompts)
-            rig.stop()
         }
 
         @Test
@@ -322,9 +353,8 @@
                 var profile = TunnelProfile(name: "Fixture")
                 profile.onDemand = .interfaces(.wifiOnly(.onlySSIDs(["Home"])))
                 rig.relay.profileWillBeSavedOrArmed(profile)
-                await quiet(rig)
+                await rig.finish()
                 #expect(location.prompts == 0)
-                rig.stop()
             }
         }
 
@@ -332,9 +362,8 @@
         func `starting the relay never prompts`() async {
             let location = FakeLocation(status: .notDetermined)
             let rig = await makeRig(location: location)
-            await quiet(rig)
+            await rig.finish()
             #expect(location.prompts == 0)
-            rig.stop()
         }
 
         // MARK: Add connected network
@@ -345,7 +374,8 @@
             let rig = await makeRig(location: location)
             #expect(await rig.relay.connectedNetwork() == .ssid("Home"))
             #expect(location.prompts == 1)
-            rig.stop()
+            #expect(rig.wifi.reads == ["en0"])
+            await rig.finish()
         }
 
         @Test(arguments: [
@@ -360,7 +390,7 @@
             let rig = await makeRig(location: FakeLocation(status: status))
             rig.wifi.reading = read
             #expect(await rig.relay.connectedNetwork() == expected)
-            rig.stop()
+            await rig.finish()
         }
 
         @Test
@@ -368,7 +398,7 @@
             let rig = await makeRig()
             rig.wifi.defaultInterfaceName = nil
             #expect(await rig.relay.connectedNetwork() == .notAssociated)
-            rig.stop()
+            await rig.finish()
         }
 
         // MARK: Through the client
@@ -377,23 +407,19 @@
         func `a daemon request reaches the client stream and the report leaves as reportWiFiNetwork`() async throws {
             let transport = RelayTransport()
             let client = DaemonClient(transport: transport, clientVersion: "1", clientBuild: 10)
+            let wifi = FakeWiFi()
             let relay = MacOnDemandRelay(
                 requests: { await client.wifiNetworkRequests() }, subscriptions: { AsyncStream { $0.finish() } },
-                location: FakeLocation(), wifi: FakeWiFi(), clock: { 9 },
+                location: FakeLocation(), wifi: wifi, clock: { 9 },
                 report: { try await client.reportWiFiNetwork($0) },
             )
             _ = try await client.connect()
             let task = Task { await relay.run() }
-            for _ in 0 ..< 100 {
-                await Task.yield()
-            }
+            let subscribed = await reached { wifi.observerCount == 1 }
+            #expect(subscribed, "the relay never subscribed")
             await transport.deliver(.wifiNetworkRequested(interfaceName: "en0"))
-            for _ in 0 ..< 2000 {
-                if await !transport.requests.isEmpty {
-                    break
-                }
-                await Task.yield()
-            }
+            let reported = await reached { await !transport.requests.isEmpty }
+            #expect(reported, "no report left")
             let sent = await transport.requests
             #expect(sent.contains(.reportWiFiNetwork(WiFiObservation(
                 interfaceName: "en0",
@@ -401,6 +427,7 @@
                 observedAtContinuous: 9,
             ))))
             task.cancel()
+            await task.value
             await client.disconnect()
         }
     }

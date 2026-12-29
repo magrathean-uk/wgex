@@ -128,7 +128,7 @@ private struct OnDemandFenceTests {
         #expect(rig.intent == TunnelIntent(profileID: rig.profile.id, ownerUID: OnDemandRig.uid))
         #expect(await rig.controller.status.phase == .active(rig.controller.currentGeneration))
         #expect(try await !rig.armedInRegistry())
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
     }
 
     @Test
@@ -179,7 +179,7 @@ private struct OnDemandFenceTests {
         #expect(rig.intent?.startedOnDemand == true)
         #expect(await rig.send(.disarmOnDemand(profileID: rig.profile.id)) == .ok)
         #expect(rig.intent == nil)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(rig.harness.journal.snapshot().pendingSecretDeletions.isEmpty)
         await rig.controller.cancelBackgroundWork()
         let replacement = try rig.harness.replacementController()
@@ -200,7 +200,7 @@ private struct OnDemandFenceTests {
         #expect(rig.intent?.profileID == rig.profile.id)
         try await rig.arm(other.id); await rig.idle()
         #expect(rig.intent?.profileID != rig.profile.id)
-        #expect(await rig.secretsStored(rig.profile.id))
+        #expect(try await rig.secretsStored(rig.profile.id))
     }
 
     // MARK: Durable overrides (item 4)

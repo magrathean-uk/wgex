@@ -102,7 +102,9 @@ private struct SelfTestControllerTests {
         let result = try await test(rig)
         #expect(!result.passed && result.handshake == .failed(.noHandshake) && result.disconnected)
         await assertRolledBack(rig.harness)
-        try await rig.harness.controller.stopCurrentIfNeeded(reason: .userRequested, uid: Self.uid) // Nothing left to do.
+        let started = try await rig.harness.start()
+        #expect(started > rig.generation)
+        #expect(await rig.harness.controller.status.phase == .active(started))
     }
 
     @Test
@@ -389,11 +391,13 @@ private extension SelfTestControllerTests {
     ) async throws {
         let rig = try await trial(handshake: true) { $0.protection.dnsPolicy = .systemDefault }
         await rig.harness.ports.setAnswers(["17.253.144.77"]) // The daemon's own lookup, outside the tunnel.
+        let before = rig.harness.ports.dns.physicalLookups.count
         let result = try await test(rig)
         #expect(result.passed && result.traffic == .passed && result.dns == .notApplicable(.noDNS))
         // Flat counters in this fake: only the HEAD, through the tunnel interface, can have passed it.
         #expect(rig.probes.calls.heads.map(\.address) == ["17.253.144.77"])
         #expect(rig.probes.calls.resolves.isEmpty && rig.probes.calls.datagrams.isEmpty)
+        #expect(Array(rig.harness.ports.dns.physicalLookups.dropFirst(before)) == rig.probes.calls.heads.map(\.host))
         await assertStillUp(rig.harness)
     }
 
@@ -415,7 +419,9 @@ private extension SelfTestControllerTests {
             profile.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
         }
         await rig.harness.ports.setAnswers(["17.253.144.77"])
+        let before = rig.harness.ports.dns.physicalLookups.count
         let result = try await test(rig)
+        #expect(rig.harness.ports.dns.physicalLookups.count == before, "a split tunnel asked the resolver outside the tunnel")
         #expect(rig.probes.calls.heads.isEmpty && result.traffic == .notApplicable(.noDNS))
         #expect(!rig.probes.calls.datagrams.isEmpty)
     }
@@ -461,5 +467,10 @@ private extension SelfTestControllerTests {
         // The client retries exactly this reply (`DaemonError.busy`) while the trial is armed.
         #expect(await harness.controller.handle(.confirmCutover, context: context, secrets: nil) == .error(.busy))
         #expect(await harness.controller.cutoverIsArmed)
+        await harness.handshake(rig.generation)
+        #expect(await harness.controller.status.phase == .active(rig.generation))
+        #expect(await harness.controller.handle(.confirmCutover, context: context, secrets: nil) == .ok)
+        #expect(await harness.controller.status.cutover == .confirmed)
+        await assertStillUp(harness)
     }
 }

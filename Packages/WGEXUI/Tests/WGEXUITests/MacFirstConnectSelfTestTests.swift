@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
-import Foundation
-import Testing
-import WGEXCore
-import WGEXDaemonProtocol
-@testable import WGEXUI
 
-/// The daemon's self-test result as the migration flow reads it. The flow keeps the tunnel's kill-switch choice and the
-/// "remove the old setup" suggestion for a pass only, so a rolled-back or unfinished test must never read as one.
-private struct MacFirstConnectSelfTestTests {
+#if os(macOS)
+    import Foundation
+    import Testing
+    import WGEXCore
+    import WGEXDaemonProtocol
+    @testable import WGEXUI
+
+    /// The daemon's self-test result as the migration flow reads it. The flow keeps the tunnel's kill-switch choice and the
+    /// "remove the old setup" suggestion for a pass only, so a rolled-back or unfinished test must never read as one.
+    private struct MacFirstConnectSelfTestTests {
     private static func result(
         handshake: SelfTestStepOutcome = .passed, dns: SelfTestStepOutcome = .passed,
         traffic: SelfTestStepOutcome = .passed, disconnected: Bool = false,
@@ -36,7 +38,8 @@ private struct MacFirstConnectSelfTestTests {
         let notRolledBack = Self.result(traffic: .failed(.timedOut), disconnected: false)
         #expect(MacFirstConnectSelfTest.outcome(.failed(notRolledBack)) == .interrupted(reason: "the test ran out of time"))
         // No verdict at all.
-        #expect(MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(.service))) == .interrupted(reason: MacErrorCopy(.service).title))
+            let noVerdict = MacFirstConnectSelfTest.outcome(.couldNotRun(MacErrorCopy(.service)))
+            #expect(noVerdict == .interrupted(reason: MacErrorCopy(.service).title))
     }
 
     @Test func `a start the service refused for another VPN is its own outcome, not an interruption`() {
@@ -56,6 +59,8 @@ private struct MacFirstConnectSelfTestTests {
         private var gate: CheckedContinuation<Void, Never>?
         func hold() async { holding = true; await withCheckedContinuation { gate = $0 } }
         func trial() async { trials += 1; await hold() }
+            /// A trial where none belongs: counted and not held, so that the test can end and report it.
+            func unexpectedTrial() { trials += 1 }
         func end() { ends += 1; dropped += Task.isCancelled ? 1 : 0 }
         func finish() { finishes += 1; dropped += Task.isCancelled ? 1 : 0 }
         /// The first status read waits to be released.
@@ -106,7 +111,7 @@ private struct MacFirstConnectSelfTestTests {
         let calls = Calls()
         let passed = Self.result()
         let test = MacFirstConnectSelfTest(
-            prepare: { await calls.hold() }, trial: { _ in await calls.trial(); return .passed(passed) },
+                prepare: { await calls.hold() }, trial: { _ in await calls.unexpectedTrial(); return .passed(passed) },
             finish: { await calls.finish() }, end: { _ in await calls.end() },
         )
         let running = Task { await test.run(profileID: UUID()) }
@@ -118,4 +123,5 @@ private struct MacFirstConnectSelfTestTests {
         #expect(await calls.finishes == 1)
         #expect(await calls.dropped == 0)
     }
-}
+    }
+#endif

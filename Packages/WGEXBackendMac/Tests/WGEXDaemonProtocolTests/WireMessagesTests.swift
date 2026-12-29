@@ -54,7 +54,7 @@ private struct WireMessagesTests {
     }
 
     @Test
-    func `protocol seven refuses the previous protocol six envelope`() {
+    func `the current decoder refuses a protocol six envelope`() {
         #expect(Envelope.currentProtocolVersion == 11)
         var previous = Envelope(body: .status)
         previous.protocolVersion = 6
@@ -73,7 +73,7 @@ private struct WireMessagesTests {
     /// M04-T37: the trial condition is additive. It round-trips when set; an envelope without it (the CLI, an older client)
     /// decodes as unconditional at the same protocol version; an older daemon decodes an envelope that carries it.
     @Test
-    func `the trial condition is an optional field at protocol eight`() throws {
+    func `the trial condition is an optional field at the same protocol version`() throws {
         let stop = Request.stopCurrent(reason: .userRequested)
         let guarded = Envelope(unlessCutoverArmed: true, body: stop)
         #expect(try Envelope.decode(guarded.encoded()) == guarded)

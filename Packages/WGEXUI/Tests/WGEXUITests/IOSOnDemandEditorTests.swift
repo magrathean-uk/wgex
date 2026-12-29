@@ -101,11 +101,13 @@ private struct IOSOnDemandEditorTests {
 
     @Test
     func `every combination saves through the editor model and survives a reopen`() throws {
+        var parsed = try EditorFixtures.parsed()
+        parsed.profile.onDemand = .off
         for cellular in [false, true] {
             for wifi in [false, true] {
                 for match in Match.allCases {
                     for names in Self.lists {
-                        let model = try editor(policy: .off)
+                        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
                         model.iosOnDemand = IOSOnDemandForm(
                             cellular: cellular,
                             wifi: wifi,
@@ -116,7 +118,8 @@ private struct IOSOnDemandEditorTests {
                         #expect(model.canSave)
                         let saved = try model.validatedProfile()
                         #expect(saved.onDemand == want)
-                        let reopened = try editor(policy: saved.onDemand)
+                        let reopened = try ProfileEditorModel(profile: saved, secrets: parsed.secrets)
+                        #expect(reopened.profileID == parsed.profile.id)
                         #expect(reopened.iosOnDemand.policy == want)
                         #expect(!reopened.isDirty)
                     }
@@ -190,6 +193,31 @@ private struct IOSOnDemandEditorTests {
         model.iosOnDemand.networks.append(.init(name: "Home"))
         #expect(model.iosOnDemand.issues == [.duplicate])
         #expect(!model.canSave)
+    }
+
+    @Test(arguments: [
+        ([""], IOSOnDemandForm.Issue.nameLength),
+        (["Home", "Home"], .duplicate),
+        ([String(repeating: "a", count: 33)], .nameLength),
+    ])
+    func `a Save refused in Edit as Text names the list problem and its section`(
+        _ names: [String], _ issue: IOSOnDemandForm.Issue,
+    ) throws {
+        let model = try editor(policy: .off)
+        model.iosOnDemand = IOSOnDemandForm(wifi: true, match: .only, networks: names.map { .init(name: $0) })
+        var session = EditorTextSession()
+        try session.open(model, hidingKeys: true)
+        #expect(session.apply(to: model))
+        #expect(!model.canSave)
+        session.saveBlocked(model)
+        let named = session.problems.filter { $0.contains(IOSOnDemandStrings.section) }
+        #expect(named.count == 1)
+        #expect(named.first?.hasSuffix(issue.message) == true)
+
+        model.iosOnDemand.networks = [.init(name: "Home")]
+        #expect(session.apply(to: model))
+        #expect(model.canSave)
+        #expect(!session.problems.contains { $0.contains(IOSOnDemandStrings.section) })
     }
 
     @Test

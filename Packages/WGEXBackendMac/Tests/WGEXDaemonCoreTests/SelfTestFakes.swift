@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import Synchronization
+import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
@@ -73,17 +74,69 @@ package final class FakeSelfTestTunnel: SelfTestTunnelReading {
     }
 }
 
-/// Holds callers until released, ignoring cancellation: a probe that never honours its timeout or cancellation.
+/// Holds callers until released, ignoring cancellation: a probe that never honours its timeout or cancellation. Once
+/// released it stays open: the runner leaves such a probe behind, so one may arrive only after its test has released.
 package final class Parked: Sendable {
-    private let waiters = Mutex<[CheckedContinuation<Void, Never>]>([])
+    private struct State {
+        var released = false
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
     package init() {}
     package func park() async {
-        await withCheckedContinuation { continuation in waiters.withLock { $0.append(continuation) } }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let open = state.withLock { state in
+                if !state.released {
+                    state.waiters.append(continuation)
+                }
+                return state.released
+            }
+            if open {
+                continuation.resume()
+            }
+        }
     }
 
     package func release() {
-        let held = waiters.withLock { value in defer { value = [] }; return value }
+        let held = state.withLock { state in
+            state.released = true
+            defer { state.waiters = [] }
+            return state.waiters
+        }
         held.forEach { $0.resume() }
+    }
+
+    package var parkedCount: Int {
+        state.withLock(\.waiters.count)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+private struct ParkedTests {
+    @Test
+    func `a release lets through every parked caller and every later one`() async throws {
+        let parked = Parked()
+        let returned = Shared(0)
+        let arrive: @Sendable () -> Void = {
+            // Not awaited: a caller that stayed parked would hold the test past its time limit.
+            Task {
+                await parked.park()
+                returned.withLock { $0 += 1 }
+            }
+        }
+        arrive()
+        arrive()
+        try await waitForCondition { parked.parkedCount == 2 }
+        parked.release()
+        parked.release()
+        arrive()
+        try await waitForCondition { returned.withLock { $0 } == 3 }
+        let early = Parked()
+        early.release()
+        let late = Task { await early.park(); returned.withLock { $0 += 1 } }
+        try await waitForCondition { returned.withLock { $0 } == 4 }
+        await late.value
     }
 }
 

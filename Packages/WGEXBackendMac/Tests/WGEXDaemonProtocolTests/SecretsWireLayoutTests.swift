@@ -65,7 +65,7 @@ private struct SecretsWireLayoutTests {
     }
 
     @Test
-    func `layout without peers or carriers is three bytes of counts`() throws {
+    func `a layout without peers or carriers ends in two empty 16-bit counts`() throws {
         let wire = try SecretsWireWriter(privateKey: Self.patterned(9)).finish()
         #expect(wire.count == 1 + 32 + 2 + 2)
         let bundle = try SecretsWireLayout.decode(wire)

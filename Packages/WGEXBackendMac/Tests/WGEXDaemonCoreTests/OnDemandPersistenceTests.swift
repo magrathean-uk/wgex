@@ -70,11 +70,16 @@ private struct OnDemandPersistenceTests {
         let rearm = Task { try await rig.arm() }
         try await second.reached()
         var rotated = edited; rotated.onDemand = .interfaces(.wifiOnly(.anySSID)); rotated.name = "Rotated again"
+        let rotatedKey = try ControllerHarness.publicKey(keyFile: "server.key")
+        try #require(rotatedKey != edited.interface.publicKey)
+        rotated.interface.publicKey = rotatedKey
         try await rig.harness.registry.installProfile(rotated, expectedRevision: 3, connectionUID: OnDemandRig.uid)
         second.open()
         #expect(try await rearm.value != .ok)
         await rig.idle()
         #expect(try await rig.consistent(nil))
+        let kept = try await rig.harness.registry.registrationForStart(rig.profile.id, connectionUID: OnDemandRig.uid)
+        #expect(kept.registration.profile.interface.publicKey == rotatedKey, "the held arm undid the replacement")
     }
 
     // MARK: H6 ordered refresh
@@ -139,7 +144,7 @@ private struct OnDemandPersistenceTests {
         #expect(await disarm.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(rig.profile.id))
-        #expect(await rig.secretsStored(), "the older disarm's cleanup deleted the rearmed profile's secrets")
+        #expect(try await rig.secretsStored(), "the older disarm's cleanup deleted the rearmed profile's secrets")
         #expect(await rig.onDemand?.armedProfileID == rig.profile.id)
     }
 
@@ -159,7 +164,7 @@ private struct OnDemandPersistenceTests {
         #expect(await remove.value == .ok)
         await rig.idle()
         #expect(try await rig.consistent(nil))
-        #expect(await !rig.secretsStored())
+        #expect(try await !rig.secretsStored())
         try await rig.harness.registry.installProfile(rig.profile, expectedRevision: nil, connectionUID: OnDemandRig.uid)
         #expect(try await rig.arm() == .ok)
         #expect(try await rig.consistent(rig.profile.id))
@@ -247,11 +252,11 @@ private struct OnDemandPersistenceTests {
         case .continuationFirst:
             await steps.release()
             _ = try? await stop.value
-            #expect(await !rig.secretsStored())
+            #expect(try await !rig.secretsStored())
             #expect(try await rig.arm() == .ok)
         }
         await rig.idle()
-        #expect(await rig.secretsStored(), "the older deletion removed the bundle the arm published")
+        #expect(try await rig.secretsStored(), "the older deletion removed the bundle the arm published")
         #expect(rig.intent?.startedOnDemand == true)
         #expect(await rig.controller.status.phase == .active(rig.controller.currentGeneration))
     }
@@ -267,7 +272,7 @@ private struct OnDemandPersistenceTests {
         try rig.pendDeletion(rig.profile.id)
         let replacement = try await rig.restart()
         #expect(await replacement.onDemandArmedProfileID == rig.profile.id)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(try DaemonJournal(directory: rig.harness.directory).snapshot().pendingSecretDeletions.isEmpty)
     }
 
@@ -316,14 +321,16 @@ private struct OnDemandPersistenceTests {
         let reconcile = Task { try await replacement.reconcileAtStartup() }
         try await gate.reached()
         #expect(await replacement.handle(.disarmOnDemand(profileID: rig.profile.id), context: rig.context, secrets: nil) == .ok)
-        let log = await PhaseLog(replacement)
+        let recorder = StatusRecorder(replacement.wireEvents.observe(bufferingPolicy: .unbounded))
         gate.open()
         try await reconcile.value
         await replacement.awaitOnDemandIdle()
         // Not even transiently: no status after the disarm names the profile armed again.
-        let final = await replacement.status
-        try await waitForCondition { log.statuses.withLock { $0.last } == final }
-        #expect(!log.contains { $0?.armedProfileID == rig.profile.id }, "the older read was published after the disarm")
+        try await recorder.flush(replacement)
+        #expect(
+            !recorder.statuses.contains { $0.onDemand?.armedProfileID == rig.profile.id },
+            "the older read was published after the disarm",
+        )
         #expect(await replacement.onDemandArmedProfileID == nil)
         #expect(try rig.record()?.armed == nil)
         #expect(await replacement.status.onDemand?.armedProfileID == nil)

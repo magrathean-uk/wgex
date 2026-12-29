@@ -58,12 +58,12 @@ private struct TrialGuardClientTests {
         await recording.override(.error(.busy), for: .status)
         let reconnect = Task { try await client.connect() }
         await transport.helloHeld()
+        defer { Task { await transport.releaseHello() } } // Also on failure.
         let intent = await client.pendingIntent
         let stop = Task { try await client.stopCurrentUnlessCutoverArmed() }
+        defer { stop.cancel() }
         // The stop has run up to its wait for the reconnect: nothing in between suspends.
-        while await client.pendingIntent == intent {
-            await Task.yield()
-        }
+        try await pollUntil("the stop is admitted") { await client.pendingIntent != intent }
         await transport.releaseHello()
         await #expect(throws: DaemonError.busy) { try await reconnect.value }
         try await stop.value

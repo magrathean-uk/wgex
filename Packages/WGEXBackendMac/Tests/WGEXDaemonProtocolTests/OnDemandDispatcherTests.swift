@@ -6,12 +6,16 @@ import WGEXCore
 import WGEXDaemonProtocol
 
 private actor EventLog {
-    var events: [Event] = []
+    /// Nil stands for a delivery that could not be decoded: it reached the subscriber, so it must not look withheld.
+    var events: [Event?] = []
     func receive(_ bytes: Data) {
-        if let event = try? WireCodec.decode(Event.self, from: bytes) {
-            events.append(event)
-        }
+        events.append(try? WireCodec.decode(Event.self, from: bytes))
     }
+
+    /// Has no scope, so every subscriber gets it, after whatever was published to it before.
+    static let marker = Event.statistics(TunnelStatistics(
+        generation: 1, sampledAt: Date(timeIntervalSince1970: 0), interfaceName: nil, listenPort: nil, peers: [],
+    ))
 }
 
 /// ADR-030 section 8: protocol 8 rows, the recovery allowlist, the secrets method and eligible-reporter delivery.
@@ -111,18 +115,22 @@ private struct OnDemandDispatcherTests {
         )
         let appLog = EventLog(), cliLog = EventLog()
         let app = try await handshaken(dispatcher, callbacks: .init(event: { await appLog.receive($0) }))
-        _ = try await call(app, .subscribeEvents(includeLogs: false))
+        try #require(try await call(app, .subscribeEvents(includeLogs: false)) == .ok)
         let cli = InMemoryXPCTransport(daemon: dispatcher, peer: testPeer(pid: 8))
         try await cli.connect(callbacks: .init(event: { await cliLog.receive($0) }))
-        _ = try await call(cli, .hello(clientVersion: "test", clientBuild: 10))
-        _ = try await call(cli, .subscribeEvents(includeLogs: false))
+        guard case .hello = try await call(cli, .hello(clientVersion: "test", clientBuild: 10)) else {
+            Issue.record("the CLI's hello was refused")
+            return
+        }
+        try #require(try await call(cli, .subscribeEvents(includeLogs: false)) == .ok)
         #expect(await dispatcher.eligibleWiFiReporterCount() == 1)
         await dispatcher.publish(.wifiNetworkRequested(interfaceName: "en0"), profileID: nil)
-        for _ in 0 ..< 1000 where await appLog.events.isEmpty {
-            await Task.yield()
-        }
-        #expect(await appLog.events == [.wifiNetworkRequested(interfaceName: "en0")])
-        #expect(await cliLog.events.isEmpty)
+        await dispatcher.publish(EventLog.marker, profileID: nil)
+        // Each connection drains on its own, so each is waited for.
+        try await pollUntil("the app has the marker") { await appLog.events.contains(EventLog.marker) }
+        try await pollUntil("the CLI has the marker") { await cliLog.events.contains(EventLog.marker) }
+        #expect(await appLog.events == [.wifiNetworkRequested(interfaceName: "en0"), EventLog.marker])
+        #expect(await cliLog.events == [EventLog.marker])
         console.withLock { $0 = false }
         #expect(await dispatcher.eligibleWiFiReporterCount() == 0)
         await cli.invalidate()

@@ -107,8 +107,8 @@ private struct OnDemandSelectionDurabilityTests {
         #expect(try rig.record() == OnDemandRecord(armed: other.id))
         let journal = try DaemonJournal(directory: rig.harness.directory).snapshot()
         #expect(journal.intent?.profileID != rig.profile.id, "the released profile's journalled intent survived the replay")
-        #expect(await !rig.secretsStored(rig.profile.id))
-        #expect(await rig.secretsStored(other.id))
+        #expect(try await !rig.secretsStored(rig.profile.id))
+        #expect(try await rig.secretsStored(other.id))
     }
 
     @Test
@@ -132,7 +132,7 @@ private struct OnDemandSelectionDurabilityTests {
         let replacement = try await rig.restart()
         #expect(try rig.record() == OnDemandRecord(armed: other.id))
         #expect(await replacement.onDemandArmedProfileID == other.id)
-        #expect(await !rig.secretsStored(rig.profile.id))
+        #expect(try await !rig.secretsStored(rig.profile.id))
     }
 
     @Test

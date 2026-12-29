@@ -190,13 +190,13 @@ private struct OnDemandBundleSweepTests {
         if crash != .afterPublication {
             #expect(try rig.journalledDeletions().isEmpty, "the step under test is after the supersession")
         }
-        #expect(await rig.secretsStored(), "the step under test is after the publication")
+        #expect(try await rig.secretsStored(), "the step under test is after the publication")
         #expect(try rig.bootFlag() == (crash == .afterFlagWrite))
 
         let sink = OperationLogSink()
         let replacement = try await rig.restart(logging: sink)
         let claimed = crash == .afterFlagWrite
-        #expect(await rig.secretsStored() == claimed)
+        #expect(try await rig.secretsStored() == claimed)
         #expect(try rig.journalledDeletions().isEmpty)
         switch crash {
         case .afterFlagWrite:
@@ -222,11 +222,11 @@ private struct OnDemandBundleSweepTests {
         #expect(try await rig.arm() == .ok)
         await rig.idle()
         #expect(rig.intent == nil, "armed without an intent, so the armed record is the only claim")
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         let sink = OperationLogSink()
         let replacement = try await rig.restart(logging: sink)
         #expect(await replacement.onDemandArmedProfileID == rig.profile.id)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(sink.sweepLines.isEmpty)
     }
 
@@ -239,7 +239,7 @@ private struct OnDemandBundleSweepTests {
         try await rig.harness.store.saveBundle(ControllerHarness.bundle().wireBytes(), profileID: rig.profile.id)
         let sink = OperationLogSink()
         let replacement = try await rig.restart(logging: sink)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(await replacement.status.phase == .active(replacement.currentGeneration))
         #expect(sink.sweepLines.isEmpty)
     }
@@ -255,7 +255,7 @@ private struct OnDemandBundleSweepTests {
             faults.unreadable.withLock { $0 = id }
             return faults
         })
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(sink.sweepLines == ["bundle sweep: removed=0 unreadable=1 failed=0"])
     }
 
@@ -270,9 +270,9 @@ private struct OnDemandBundleSweepTests {
         }
         let sink = OperationLogSink()
         _ = try await rig.restart(logging: sink)
-        #expect(await !rig.secretsStored(rig.profile.id))
-        #expect(await rig.secretsStored(claimed.id))
-        #expect(await !rig.secretsStored(orphan))
+        #expect(try await !rig.secretsStored(rig.profile.id))
+        #expect(try await rig.secretsStored(claimed.id))
+        #expect(try await !rig.secretsStored(orphan))
         #expect(sink.sweepLines == ["bundle sweep: removed=2 unreadable=0 failed=0"])
     }
 
@@ -349,7 +349,7 @@ private struct OnDemandBundleSweepTests {
         await rig.idle()
         #expect(rig.intent == nil)
         #expect(try await rig.armedInRegistry())
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(try rig.journalledDeletions().isEmpty)
         #expect(await rig.onDemand?.decision == .disconnect, "the rules decide again once the trial is over")
         try await rig.underlay(OnDemandRig.ethernet)
@@ -363,10 +363,10 @@ private struct OnDemandBundleSweepTests {
             try await rig.arm(); await rig.idle()
         }
         #expect(try await rig.enableBootIntent() == .ok)
-        #expect(await rig.secretsStored())
+        #expect(try await rig.secretsStored())
         #expect(await rig.send(.setStartBeforeLoginIntent(profileID: rig.profile.id, enabled: false)) == .ok)
         await rig.idle()
         #expect(try !rig.bootFlag())
-        #expect(await rig.secretsStored() == armed)
+        #expect(try await rig.secretsStored() == armed)
     }
 }

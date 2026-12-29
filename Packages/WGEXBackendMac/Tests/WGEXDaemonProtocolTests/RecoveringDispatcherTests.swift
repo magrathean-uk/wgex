@@ -73,7 +73,7 @@ private struct RecoveringDispatcherTests {
         let transport = try await handshaken(dispatcher)
         let start = Request.startIntent(profileID: service.profile, transport: nil, hasSecrets: false)
         async let reply = call(transport, start)
-        while await dispatcher.hold.waiters.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await pollUntil("the start is held") { await !dispatcher.hold.waiters.isEmpty }
         #expect(await service.calls.isEmpty) // held, not served early
         await dispatcher.setRecovering(false)
         #expect(try await reply == .started(Generation(rawValue: 42)))
@@ -93,7 +93,7 @@ private struct RecoveringDispatcherTests {
         let transport = try await handshaken(dispatcher)
         let start = Request.startIntent(profileID: service.profile, transport: nil, hasSecrets: false)
         async let held = call(transport, start)
-        while await dispatcher.hold.waiters.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await pollUntil("the start is held") { await !dispatcher.hold.waiters.isEmpty }
         _ = try await call(transport, laterIntent)
         await dispatcher.setRecovering(false)
         #expect(try await held == .error(.recovering))
@@ -136,6 +136,42 @@ private struct RecoveringDispatcherTests {
         let client = RequestDeadline.duration(for: start)
         #expect(elapsed.withLock { $0 } <= Double(client.components.seconds - DaemonDispatcher.startMargin.components.seconds))
         #expect(longest.withLock { $0 } <= client - DaemonDispatcher.startMargin)
+        #expect(await service.calls.isEmpty)
+        #expect(await dispatcher.hold.waiters.isEmpty)
+    }
+
+    /// The recovery wait gets what the fence wait left of the shared deadline, not ten seconds of its own.
+    @Test(.timeLimit(.minutes(1)))
+    func `a slow first publication leaves the recovery wait only the rest of the deadline`() async throws {
+        let elapsed = Mutex(0.0)
+        let waits = AsyncStream<(Duration, CheckedContinuation<Void, any Error>)>.makeStream()
+        let clock = XPCClock(now: { elapsed.withLock { $0 } }, sleep: { bound in
+            try await withCheckedThrowingContinuation { waits.continuation.yield((bound, $0)) }
+        })
+        let service = DispatcherService()
+        let dispatcher = DaemonDispatcher(
+            service: service, daemonVersion: "test", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }), clock: clock,
+        )
+        let fence = StartupFence()
+        await dispatcher.armStartupFence(fence)
+        await dispatcher.setRecovering(true)
+        let transport = try await handshaken(dispatcher)
+        let start = Request.startCutover(profileID: service.profile, confirmWithin: 600, hasSecrets: false)
+        let held = Task { try await call(transport, start) }
+        var sleeps = waits.stream.makeAsyncIterator()
+        let first = try #require(await sleeps.next())
+        #expect(first.0 == .seconds(15))
+        elapsed.withLock { $0 = 12 }
+        fence.open(first: nil)
+        let second = try #require(await sleeps.next())
+        first.1.resume(throwing: CancellationError()) // The fence's timer, cancelled when the fence opened.
+        #expect(second.0 == .seconds(3))
+        elapsed.withLock { $0 = 14.9 }
+        #expect(await dispatcher.hold.waiters.count == 1)
+        elapsed.withLock { $0 = 15 }
+        second.1.resume()
+        #expect(try await held.value == .error(.recovering))
         #expect(await service.calls.isEmpty)
         #expect(await dispatcher.hold.waiters.isEmpty)
     }

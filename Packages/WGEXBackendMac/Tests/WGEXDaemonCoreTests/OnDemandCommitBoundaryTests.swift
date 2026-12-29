@@ -187,7 +187,7 @@ private struct OnDemandCommitBoundaryTests {
             try await rig.harness.registry.setStartBeforeLogin(rig.profile.id, enabled: true, connectionUID: OnDemandRig.uid)
         }
         let replacement = try await rig.restart()
-        #expect(await rig.secretsStored() == flagSaved, "the deletion replay ignored a current retention claim")
+        #expect(try await rig.secretsStored() == flagSaved, "the deletion replay ignored a current retention claim")
         #expect(try DaemonJournal(directory: rig.harness.directory).snapshot().pendingSecretDeletions.isEmpty)
         if flagSaved {
             #expect(await replacement.status.phase == .active(replacement.currentGeneration))

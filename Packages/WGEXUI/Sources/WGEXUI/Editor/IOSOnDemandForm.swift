@@ -173,6 +173,11 @@ public nonisolated enum IOSOnDemandStrings {
     public static let wifiOnly = "Wi-Fi only"
     public static let wifiOrCellular = "Wi-Fi or cellular"
     public static let detailRow = "On-demand"
+
+    /// A list problem said away from the form, where the list is not in view.
+    package static func listProblem(_ message: String) -> String {
+        "Return to the form, under \(section): \(message)"
+    }
 }
 
 #if os(iOS)

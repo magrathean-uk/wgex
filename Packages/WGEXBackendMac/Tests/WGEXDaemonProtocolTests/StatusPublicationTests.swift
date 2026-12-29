@@ -41,9 +41,8 @@ private struct StatusPublicationTests {
         let mutation = Task {
             try await transport.send(Envelope(authorization: Data([1]), body: request).encoded(), secrets: nil)
         }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the request reaches the service") { await service.waiting != nil }
         guard case let .status(reply) = try await call(transport, .status) else { Issue.record("Missing status"); return }
         #expect(reply.operationInFlight)
         await dispatcher.heartbeat()
@@ -66,9 +65,8 @@ private struct StatusPublicationTests {
             let transport = try await handshaken(dispatcher)
             let request: Request = revision ? .profileRevision(service.profile) : .protectionReasons
             let pending = Task { try await call(transport, request) }
-            while await service.waiting == nil {
-                await Task.yield()
-            }
+            defer { Task { await service.release() } } // Also on failure.
+            try await pollUntil("the read reaches the service") { await service.waiting != nil }
             #expect(await dispatcher.operationsInFlight == 0)
             await service.release()
             _ = try await pending.value
@@ -86,10 +84,8 @@ private struct StatusPublicationTests {
         )
         let transport = try await handshaken(dispatcher)
         let pending = Task { try await call(transport, .runSelfTest(deadlineSeconds: 10)) }
-        for _ in 0 ..< 10000 where await service.waiting == nil {
-            await Task.yield()
-        }
-        #expect(await service.waiting != nil, "the request must reach the service")
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the self-test reaches the service") { await service.waiting != nil }
         // The test waits for minutes on probes and holds no admission: a CLI disconnect meanwhile must not see "in flight".
         #expect(await dispatcher.operationsInFlight == 0)
         await service.release()
@@ -116,9 +112,8 @@ private struct StatusPublicationTests {
         }))
         _ = try await call(transport, .subscribeEvents(includeLogs: false))
         let start = Task { try await call(transport, .startIntent(profileID: service.profile, transport: nil, hasSecrets: false)) }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the request reaches the service") { await service.waiting != nil }
         await dispatcher.setRecovering(true)
         await dispatcher.heartbeat()
         var events = delivered.stream.makeAsyncIterator()
