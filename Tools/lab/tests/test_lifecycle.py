@@ -358,9 +358,10 @@ class RemovalRuleTests(unittest.TestCase):
             L.sentinel_checks(L.parse_fields("sentinelFile=intact\n"))
 
     def test_sidebar_must_list_exactly_the_stored_tunnels(self):
-        v = view(store({A: OLD, B: DRAFT}))
-        self.assertEqual(L.listed_check(v, [A.lower(), B])["status"], "ok")
-        self.assertEqual(L.listed_check(v, [A])["status"], "FAIL")
+        lettered = "ABCDEF01-2345-4678-9ABC-DEF012345678"
+        v = view(store({lettered: OLD, B: DRAFT}))
+        self.assertEqual(L.listed_check(v, [lettered.lower(), B])["status"], "ok")
+        self.assertEqual(L.listed_check(v, [lettered])["status"], "FAIL")
 
     def test_the_interruption_must_land_between_the_steps(self):
         self.assertEqual(L.interruption_landed({"killed": "1", "containerPresent": "true"})["status"], "ok")
