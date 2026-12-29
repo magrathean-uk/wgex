@@ -201,6 +201,30 @@ private struct SystemDNSStateTests {
 }
 
 private extension SystemDNSStateTests {
+    @Test(arguments: [DNSPolicy.systemDefault, .split(["corp.example"]), .tunnelAll], [false, true])
+    func `a LAN DNS server of the profile passes only when the tunnel installs it`(policy: DNSPolicy, killSwitch: Bool) async throws {
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let enforcer = try make(journal, system)
+        let router = "192.0.2.1", listed = "192.0.2.53"
+        var profile = try ControllerHarness.makeProfile(killSwitch: killSwitch)
+        profile.peers[0].allowedIPs = try [IPAddressRange("10.0.0.0/8")]
+        profile.interface.dns = try [DNSServer(listed)]
+        profile.protection.dnsPolicy = policy
+        try await enforcer.configureProfile(profile)
+        try await enforcer.setModifiers(PolicyModifiers(
+            allowLAN: false, captiveWindow: nil, consoleUID: 501,
+            underlay: UnderlaySnapshot(
+                v4: 4, v6: nil, resolvers: [router], interfaceNames: ["en0"], lanSubnets: [IPAddressRange("192.0.2.0/24")],
+            ),
+        ))
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        let installs = policy != .systemDefault
+        if killSwitch || !installs {
+            #expect(await Self.passes(system.loaded, on: "en0", to: listed) == installs)
+        }
+        #expect((journal.readState().dnsDestinations?.contains(listed) ?? false) == installs)
+    }
+
     @Test
     func `moving the same resolver to another interface kills its floating states`() async throws {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())

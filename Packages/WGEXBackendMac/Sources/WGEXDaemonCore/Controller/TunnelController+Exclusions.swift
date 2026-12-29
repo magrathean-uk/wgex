@@ -168,14 +168,19 @@ package extension TunnelController {
             profile, found: found.ranges, partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         let held = heldAnswers(after: answered.fresh, hostNames: profile.exclusions.hostNames)
-        var next = Self.exclusionState(
+        var next = held.isEmpty ? answered : Self.exclusionState(
             profile, found: Self.withHeld(answered.fresh, held), partial: found.partial, source: .tunnel, endpoints: endpoints,
         )
         next.fresh = answered.fresh; next.held = held
         next.lastTunnelLookup = clock.now
         // A name that is only held still counts as unanswered for the schedule: it is asked again soon.
         let seconds = answered.unresolved.isEmpty ? Self.exclusionRefreshSeconds : Self.exclusionRetrySeconds
-        next.tunnelLookupAt = clock.now + .seconds(seconds)
+        var due = clock.now + .seconds(seconds)
+        // A held address leaves on time even when the next ordinary lookup is later.
+        if let expiry = held.values.map(\.until).min() {
+            due = min(due, max(expiry, clock.now + .seconds(Self.exclusionMinimumGapSeconds)))
+        }
+        next.tunnelLookupAt = due
         let changed = next.ranges != exclusionState.ranges
         guard changed else {
             exclusionState = next
@@ -232,8 +237,10 @@ package extension TunnelController {
         var resources = resource(generation)
         let canary = resources.canaryRoute?.routes ?? []
         let current = resources.routes.filter { !canary.contains($0) }
-        let added = next.filter { !current.contains($0) }
-        let stale = current.filter { !next.contains($0) }
+        // Sets, as a plan may hold thousands of routes; the lists keep their order.
+        let installed = Set(current), wanted = Set(next)
+        let added = next.filter { !installed.contains($0) }
+        let stale = current.filter { !wanted.contains($0) }
         guard !added.isEmpty || !stale.isEmpty else { return }
         resources.routes = canary + current + added
         try updateResource(resources, generation: generation)
@@ -252,6 +259,7 @@ package extension TunnelController {
     static let unusableAnswers: [IPAddressRange] = [
         "0.0.0.0/8",
         "127.0.0.0/8",
+        "169.254.0.0/16",
         "224.0.0.0/4",
         "255.255.255.255/32",
         "::/128",
@@ -287,7 +295,8 @@ package extension TunnelController {
             }
         }
         state.resolved = Array(Set(state.resolved)).sorted()
-        if routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
+        // The limit only drops what names resolved to, so a profile without names needs no plan here.
+        if !profile.exclusions.hostNames.isEmpty, routes(profile, interfaceName: "utun0", excluding: state.ranges).count > 4096 {
             state.resolved = []; state.answers = []; state.unresolved = profile.exclusions.hostNames
         }
         return state

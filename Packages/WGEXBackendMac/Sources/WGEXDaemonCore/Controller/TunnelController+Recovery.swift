@@ -315,8 +315,10 @@ public extension TunnelController {
         !uninstallFenced && (needsRecovery || startup.reconciliationPending)
     }
 
-    /// Refreshes startup input without running normal active-tunnel maintenance.
+    /// Refreshes startup input without running normal active-tunnel maintenance. A read abandoned at its bound is cancelled
+    /// and may return after recovery moved on: writing it would hide a later change from the network monitor's comparison.
     func updateStartupUnderlay(_ event: UnderlayEvent) {
+        guard !Task.isCancelled else { return }
         underlay = event.snapshot; underlayMTU = event.mtu
     }
 

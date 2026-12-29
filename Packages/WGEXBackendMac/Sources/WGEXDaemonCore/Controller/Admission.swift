@@ -60,7 +60,8 @@ internal enum CommandKind: Sendable, Equatable {
     /// Whether this command, admitted on `profile`, supersedes the older uncommitted `older` (on `olderProfile`).
     internal func supersedes(_ older: CommandKind, on olderProfile: UUID?, profile: UUID?) -> Bool {
         let same = profile != nil && olderProfile == profile
-        // A stop of P wins over every older start, arm and on-demand action of P, wherever it waits.
+        // A stop of P wins over every older start, arm and on-demand action of P, wherever it waits. A manual disconnect is a
+        // stop, so this is also how it disarms its profile (rule 3).
         if isStop, same, older.isStart || older == .arm || older.isOnDemand {
             return true
         }
@@ -69,8 +70,6 @@ internal enum CommandKind: Sendable, Equatable {
         case .manualStart: return older == .arm || older.isOnDemand
         // Arming moves the one selection: an older arm of any profile and every older on-demand action lose.
         case .arm: return older == .arm || older.isOnDemand
-        // A manual disconnect disarms its profile (rule 3).
-        case .manualStop: return same && older.isOnDemand
         default: return false
         }
     }

@@ -132,6 +132,10 @@ private struct ProfileRegistryTests {
             try files.replace(other.id.uuidString + suffix, with: Data("invalid".utf8))
         }
         try files.replace(UUID().uuidString + ".purge", with: Data("invalid".utf8))
+        let repository = try DirectoryProfileRepository(directory: harness.directory)
+        let found = try repository.registrations(), all = try repository.all()
+        #expect(Set(found.readable.map(\.registration.profile.id)) == Set(all.map(\.registration.profile.id)))
+        #expect(try found.damaged == repository.damagedRegistrations())
         let controller = try harness.replacementController()
         try await controller.reconcileAtStartup()
         #expect(await controller.status.recoveryFailureReason == nil)

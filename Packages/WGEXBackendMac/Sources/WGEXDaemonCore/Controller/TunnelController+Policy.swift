@@ -12,14 +12,7 @@ package extension TunnelController {
         // Lockdown) the failure states render no blocking rules, so the honest word is unprotected.
         let protection = honest(requested == .blocked && !measured && !policyBlocksTraffic ? .unprotected : requested)
         if case .idle = phase {
-            snapshot.protectionNote = nil
-            snapshot.unresolvedExclusions = []
-            snapshot.localNetworkOverlaps = []
-            snapshot.resolvedExclusions = nil
-            snapshot.unsupportedExclusionPorts = []
-            snapshot.unsupportedIPv6ExclusionPorts = []
-            snapshot.systemDNSRoute = nil
-            rotation.awaitingIPv6 = false
+            clearTunnelDetails()
         }
         if case .active = phase {
             if maintenanceState.stableActiveSince == nil {
@@ -36,6 +29,18 @@ package extension TunnelController {
         }
         snapshot.phase = phase; snapshot.protection = protectionFailureReason == nil || isOpenWindow(protection) ? protection : .unknown
         recordPhase(); publish()
+    }
+
+    /// What the status says about a tunnel's network, which no idle status keeps.
+    func clearTunnelDetails() {
+        snapshot.protectionNote = nil
+        snapshot.unresolvedExclusions = []
+        snapshot.localNetworkOverlaps = []
+        snapshot.resolvedExclusions = nil
+        snapshot.unsupportedExclusionPorts = []
+        snapshot.unsupportedIPv6ExclusionPorts = []
+        snapshot.systemDNSRoute = nil
+        rotation.awaitingIPv6 = false
     }
 
     /// The event of the phase just taken: a failure carries its cause, so the log names it.
@@ -534,6 +539,12 @@ public struct DaemonDiagnosticChanges: Sendable {
     private var needsSecrets: Set<Scope> = []
     /// Creates an empty per-owner observation cache.
     public init() {}
+    /// Forgets what was observed of a removed profile.
+    public mutating func forget(_ profileID: UUID) {
+        statuses = statuses.filter { $0.key.profile != profileID }
+        needsSecrets = needsSecrets.filter { $0.profile != profileID }
+    }
+
     /// Returns true only for a changed snapshot or a new secrets request.
     public mutating func receive(_ event: DaemonServiceEvent) -> Bool {
         let scope = Scope(profile: event.profileID, owner: event.ownerUID)

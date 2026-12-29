@@ -22,6 +22,18 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
         let bytes: [UInt8]
     }
 
+    /// One stored message, not yet decoded or redacted.
+    private struct Message {
+        let chunks: ArraySlice<Chunk>
+        let date: Date
+        let category: LogCategory
+
+        func redacted(by redact: (String) -> String) -> RedactedLine {
+            let bytes = chunks.flatMap { $0.bytes.dropFirst() }
+            return RedactedLine(date: date, category: category.rawValue, message: redact(String(decoding: bytes, as: UTF8.self)))
+        }
+    }
+
     private struct Storage: Sendable {
         var slots: [Chunk?] = Array(repeating: nil, count: LogRing.capacity)
         var head = 0
@@ -98,22 +110,43 @@ public final class LogRing: Sendable, CustomStringConvertible, CustomDebugString
     package func recentLines(
         since: Date?, limit: Int, excluding excluded: LogCategory? = nil, redact: (String) -> String,
     ) -> (lines: [RedactedLine], matching: Int) {
+        let messages = messages(since: since, excluding: excluded)
+        return (messages.suffix(max(0, limit)).map { $0.redacted(by: redact) }, messages.count)
+    }
+
+    /// The newest `limit` lines by date across `rings`, oldest first, each with the index of its ring; lines of one date keep
+    /// ring and append order. Only the returned lines are redacted.
+    public static func newestLines(
+        in rings: [LogRing], using redactor: Redactor, since: Date?, limit: Int, excluding excluded: LogCategory? = nil,
+    ) -> (lines: [(ring: Int, line: RedactedLine)], matching: Int) {
+        newestLines(in: rings, since: since, limit: limit, excluding: excluded) { redactor.redact($0) }
+    }
+
+    /// Package access only lets a test count redactions.
+    package static func newestLines(
+        in rings: [LogRing], since: Date?, limit: Int, excluding excluded: LogCategory? = nil, redact: (String) -> String,
+    ) -> (lines: [(ring: Int, line: RedactedLine)], matching: Int) {
+        var all: [(ring: Int, order: Int, message: Message)] = []
+        for (ring, source) in rings.enumerated() {
+            for (order, message) in source.messages(since: since, excluding: excluded).enumerated() {
+                all.append((ring, order, message))
+            }
+        }
+        all.sort { ($0.message.date, $0.ring, $0.order) < ($1.message.date, $1.ring, $1.order) }
+        return (all.suffix(max(0, limit)).map { (ring: $0.ring, line: $0.message.redacted(by: redact)) }, all.count)
+    }
+
+    /// Snapshots atomically; the messages from `since` on, in append order.
+    private func messages(since: Date?, excluding excluded: LogCategory?) -> [Message] {
         let chunks = storage.withLock { state in
             (0 ..< state.count).compactMap { state.slots[(state.head + $0) % Self.capacity] }
         }
         // Every chunk of a message carries the message's date and category.
         let matching = chunks.filter { chunk in (since.map { chunk.date >= $0 } ?? true) && chunk.category != excluded }
         let starts = matching.indices.filter { matching[$0].bytes.first == 0 }
-        let kept = starts.suffix(max(0, limit))
-        let lines = kept.enumerated().map { offset, start -> RedactedLine in
-            let end = kept.dropFirst(offset + 1).first ?? matching.endIndex
-            let bytes = matching[start ..< end].flatMap { $0.bytes.dropFirst() }
-            return RedactedLine(
-                date: matching[start].date,
-                category: matching[start].category.rawValue,
-                message: redact(String(decoding: bytes, as: UTF8.self)),
-            )
+        return starts.enumerated().map { offset, start in
+            let end = offset + 1 < starts.count ? starts[offset + 1] : matching.endIndex
+            return Message(chunks: matching[start ..< end], date: matching[start].date, category: matching[start].category)
         }
-        return (lines, starts.count)
     }
 }

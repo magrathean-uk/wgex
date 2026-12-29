@@ -136,6 +136,8 @@ private struct DispatcherTests {
         let other = try await handshaken(dispatcher, uid: 999)
         _ = try await call(other, .diagnostics(.init(includeLogs: true, since: nil, profileIDs: [])))
         #expect(await service.contexts.last?.visibleProfileIDs == [])
+        _ = try await call(transport, .statistics)
+        #expect(await service.contexts.last?.visibleProfileIDs == [], "a polled read collects no profile list")
         #expect(try await call(other, .status) == .error(.notAuthorised(.notOwner)))
     }
 

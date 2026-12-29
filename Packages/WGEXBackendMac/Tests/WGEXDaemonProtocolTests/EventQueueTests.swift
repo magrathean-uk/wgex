@@ -24,6 +24,27 @@ private actor EventGate {
 }
 
 private struct EventQueueTests {
+    @Test(.timeLimit(.minutes(1)))
+    func `a pump that overflowed takes events again once its loss marker is delivered`() async throws {
+        let gate = EventGate()
+        let pump = OrderedEventPump { await gate.receive($0) }
+        let event = try WireCodec.encode(Event.log(.init(date: Date(), category: "test", message: "redacted", profileID: nil)))
+        pump.enqueue(event)
+        while await gate.count == 0 {
+            await Task.yield()
+        }
+        for _ in 0 ..< 33 {
+            pump.enqueue(event)
+        }
+        #expect(!pump.enqueue(event))
+        await gate.release()
+        while await gate.events.last != .subscriptionLost {
+            await Task.yield()
+        }
+        #expect(pump.enqueue(event))
+        pump.close()
+    }
+
     @Test
     func `thirty two queued events drop subscription while requests remain usable`() async throws {
         let service = DispatcherService()

@@ -271,6 +271,34 @@ private struct CutoverTests {
 
 private extension CutoverTests {
     @Test(arguments: [false, true])
+    func `a finished rollback keeps none of the trial's network details`(_ expires: Bool) async throws {
+        let harness = try ControllerHarness()
+        await harness.ports.setAnswers(["203.0.113.10"])
+        harness.ports.dns.setNetworkAnswers(["203.0.113.77"], for: "peer.example.test")
+        var profile = try ControllerHarness.makeProfile()
+        profile.exclusions = try TunnelExclusions(entries: ["excluded.example.test"])
+        profile.interface.dns = []
+        try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
+        _ = try await harness.controller.startCutover(
+            profileID: profile.id, connectionUID: ControllerHarness.uid, confirmWithin: 60, secrets: ControllerHarness.bundle(),
+        )
+        #expect(await harness.controller.status.resolvedExclusions != nil)
+        if expires {
+            let record = try #require(harness.journal.snapshot().cutover)
+            harness.clock.advance(.seconds(60))
+            try await harness.controller.expireCutover(record.id)
+        } else {
+            try await harness.controller.abortCutover(connectionUID: ControllerHarness.uid)
+        }
+        let status = await harness.controller.status
+        #expect(status.phase == .idle)
+        #expect(status.cutover == .rolledBack(reason: expires ? .timeout : .aborted))
+        #expect(status.resolvedExclusions == nil)
+        #expect(status.unresolvedExclusions.isEmpty)
+        #expect(status.localNetworkOverlaps.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
     func `trial profile removal is busy until rollback completes`(_ pending: Bool) async throws {
         let harness = try ControllerHarness()
         try await arm(harness)

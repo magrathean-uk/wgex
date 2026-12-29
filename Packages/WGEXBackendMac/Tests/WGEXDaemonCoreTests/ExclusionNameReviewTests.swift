@@ -174,7 +174,8 @@ private struct ExclusionNameReviewTests {
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: [Self.name])
         let bad = [
-            "198.51.100.9", "0.0.0.5", "127.0.0.1", "224.0.0.251", "239.1.1.1", "255.255.255.255", "::", "::1", "fe80::1", "ff02::fb",
+            "198.51.100.9", "0.0.0.5", "127.0.0.1", "169.254.1.1", "224.0.0.251", "239.1.1.1", "255.255.255.255", "::", "::1",
+            "fe80::1", "ff02::fb",
         ]
         let good = ["203.0.113.5", "2001:db8::5"]
         let state = try TunnelController.exclusionState(
@@ -278,5 +279,25 @@ private struct ExclusionNameReviewTests {
         #expect(released && !again)
         #expect(state.held.mapValues(\.addresses) == ["second.example.test": [other]])
         #expect(state.fresh == [Self.name: [other]] && state.resolved == [other] && state.unresolved.isEmpty)
+    }
+}
+
+private extension ExclusionNameReviewTests {
+    /// The lookups fail from the refresh on, then answer something else before or near the end of the grace.
+    @Test(arguments: [1, 8])
+    func `an address held over a failed lookup leaves on time after a retry succeeds`(failures: Int) async throws {
+        let (harness, epoch) = try await Self.harness()
+        try await Self.pass(1, harness, epoch)
+        harness.ports.dns.setTunnelAnswers(nil)
+        try await Self.pass(TunnelController.exclusionRefreshSeconds, harness, epoch)
+        for _ in 1 ..< failures {
+            try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
+        }
+        harness.ports.dns.setTunnelAnswers(["198.51.100.8"])
+        try await Self.pass(TunnelController.exclusionRetrySeconds, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges([Self.first, "198.51.100.8"]))
+        let elapsed = failures * TunnelController.exclusionRetrySeconds
+        try await Self.pass(TunnelController.exclusionRefreshSeconds - elapsed, harness, epoch)
+        #expect(await Self.exclusions(harness) == Self.ranges(["198.51.100.8"]))
     }
 }

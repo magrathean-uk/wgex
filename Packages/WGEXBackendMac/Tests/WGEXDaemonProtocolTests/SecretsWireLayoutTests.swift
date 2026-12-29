@@ -139,6 +139,11 @@ private struct SecretsWireLayoutTests {
         }
         let bundle = try SecretsWireLayout.decode(writer.finish())
         #expect(bundle.presharedKeyPeers.count == 40)
+        // Noncopyable values stay outside the macros.
+        guard let first = try bundle.presharedKey(for: Self.publicKey(0)) else { throw SecretsWireError.truncated }
+        let expected = try Self.patterned(0)
+        let carried = first.constantTimeEquals(expected)
+        #expect(carried, "what was written before a growth is carried over")
     }
 
     private static func decode(_ bytes: [UInt8]) throws -> Int {

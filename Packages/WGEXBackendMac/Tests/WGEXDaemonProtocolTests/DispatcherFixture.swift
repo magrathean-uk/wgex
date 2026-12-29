@@ -14,6 +14,12 @@ package actor DispatcherService: DaemonService {
     private var waitedKind = RequestKind.startIntent
     package var waiting: CheckedContinuation<Void, Never>?
     package var reporterLosses = 0
+    package var qualifications = 0
+
+    package func qualifyStatus(_ status: TunnelStatus, profileID _: UUID?) -> QualifiedDaemonStatus {
+        qualifications += 1
+        return QualifiedDaemonStatus(status: status, reasons: [])
+    }
 
     package func wifiReporterLost() {
         reporterLosses += 1

@@ -95,8 +95,10 @@ public actor RouteTable: OwnedRouteInspecting {
     private let identities: any InterfaceIdentityReading
     private let pid: Int32
     private var sequences = RouteSequence()
-    /// Generations whose canary this table added itself; any other owned canary it meets is an adoption (Lab log only).
-    private var addedCanaries: Set<Generation> = []
+    #if WGEX_LAB_BUILD
+        /// Generations whose canary this table added itself; any other owned canary it meets is an adoption (Lab log only).
+        private var addedCanaries: Set<Generation> = []
+    #endif
     private let slot = SerialOperationSlot()
 
     public init(journal: any DaemonJournalling, kernel: any RouteMessageExchanging, identities: any InterfaceIdentityReading, pid: Int32) {
@@ -309,8 +311,8 @@ public actor RouteTable: OwnedRouteInspecting {
     }
 
     private func noteCanary(_ route: RouteSpec, resource: GenerationResources, added: Bool) {
-        guard route == resource.canaryRoute?.route, addedCanaries.insert(resource.generation).inserted, !added else { return }
         #if WGEX_LAB_BUILD
+            guard route == resource.canaryRoute?.route, addedCanaries.insert(resource.generation).inserted, !added else { return }
             DaemonDiagnostics.ownership(.canaryAdopted)
         #endif
     }

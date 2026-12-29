@@ -201,9 +201,14 @@ extension DaemonJournal {
     /// checkpoint, and the next start undoes it, so Lockdown stays off. The checkpoint is replaced before the log is emptied,
     /// so a crash in between repairs again and never leaves a journal without the block. A newer version, unsafe metadata and
     /// a read error are not damage and still refuse.
-    package static func repairIfDamaged(_ directory: StateDirectory) throws -> Bool {
-        do { _ = try load(directory); return false }
-        catch where isDamage(error) { /* Replaced below. */ }
+    /// A healthy journal is read and replayed once; `repaired` says the files were damaged and have been replaced.
+    package static func loadRepairingDamage(
+        _ directory: StateDirectory,
+    ) throws -> (state: JournalState, migrate: Bool, repaired: Bool) {
+        do {
+            let healthy = try load(directory)
+            return (healthy.state, healthy.migrate, false)
+        } catch where isDamage(error) { /* Replaced below. */ }
         let kept = try? directory.read("journal.json").map { try JSONDecoder().decode(JournalCheckpoint.self, from: $0) }
         var document = kept?.document ?? DaemonJournalDocument()
         document.cleanShutdownAt = nil
@@ -222,7 +227,8 @@ extension DaemonJournal {
             document: document, sequence: kept?.sequence ?? 0,
         )))
         try directory.truncate("journal.log", to: 0, durable: true)
-        return true
+        let replaced = try load(directory)
+        return (replaced.state, replaced.migrate, true)
     }
 
     /// Content that does not decode or fails its checksum, as opposed to files this build must not touch.

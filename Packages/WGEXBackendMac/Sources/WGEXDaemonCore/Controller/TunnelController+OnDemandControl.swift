@@ -124,15 +124,14 @@ internal extension TunnelController {
         }
     }
 
-    /// The stored bundle, only while it holds the keys `profile` refers to. One of replaced keys counts as missing, as one
-    /// that cannot be opened does, so the app is asked for the current keys instead of the old ones being used.
-    func storedBundle(for profile: TunnelProfile) async throws -> SecretBundle {
+    /// The stored bundle, packed for the engine, only while it holds the keys `profile` refers to. One of replaced keys counts
+    /// as missing, as one that cannot be opened does, so the app is asked for the current keys instead of the old ones being used.
+    func storedBundle(for profile: TunnelProfile) async throws -> ParsedSecrets {
         do {
             let bundle = try await SecretsWireLayout.decode(
                 secrets.loadBundle(profileID: profile.id, binding: SecretBundleBinding(profile)),
             )
-            _ = try Self.pack(bundle, profile: profile)
-            return bundle
+            return try Self.pack(bundle, profile: profile)
         } catch { throw DaemonFailure.controllerSecretsUnavailable }
     }
 

@@ -9,23 +9,29 @@ package final class OrderedEventPump: Sendable {
         var closed = false
     }
 
+    /// The bytes are passed on unread; the pump marks its own loss marker, apart from one it received to forward.
+    private struct Entry: Sendable {
+        let bytes: Data
+        var isOwnLossMarker = false
+    }
+
     private final class PumpState: Sendable { let value = Mutex(State()) }
     private let state: PumpState
-    private let continuation: AsyncStream<Data>.Continuation
+    private let continuation: AsyncStream<Entry>.Continuation
     private let task: Task<Void, Never>
 
     package init(deliver: @escaping @Sendable (Data) async -> Void) {
         let state = PumpState()
         self.state = state
-        let pair = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(DaemonDispatcher.maximumQueuedEvents))
+        let pair = AsyncStream<Entry>.makeStream(bufferingPolicy: .bufferingNewest(DaemonDispatcher.maximumQueuedEvents))
         continuation = pair.continuation
         task = Task {
-            for await bytes in pair.stream {
+            for await entry in pair.stream {
                 guard !Task.isCancelled else { return }
-                if (try? WireCodec.decode(Event.self, from: bytes)) == .subscriptionLost {
+                if entry.isOwnLossMarker {
                     state.value.withLock { $0.lost = false }
                 }
-                await deliver(bytes)
+                await deliver(entry.bytes)
             }
         }
     }
@@ -35,10 +41,10 @@ package final class OrderedEventPump: Sendable {
     package func enqueue(_ bytes: Data) -> Bool {
         state.value.withLock { state in
             guard !state.closed, !state.lost else { return false }
-            if case .dropped = continuation.yield(bytes) {
+            if case .dropped = continuation.yield(Entry(bytes: bytes)) {
                 state.lost = true
                 if let marker = try? WireCodec.encode(Event.subscriptionLost) {
-                    continuation.yield(marker)
+                    continuation.yield(Entry(bytes: marker, isOwnLossMarker: true))
                 }
                 return false
             }

@@ -6,7 +6,7 @@ import WGEXCore
 /// Trusted scope provided by the dispatcher after authentication and authorisation.
 public struct DaemonRequestContext: Sendable {
     public let peer: VerifiedPeerIdentity
-    /// Includes only profiles owned by this uid. Empty means none, never all.
+    /// Includes only profiles owned by this uid. Empty means none, never all; a status or statistics read carries none.
     public let visibleProfileIDs: Set<UUID>
     public let clientBuild: Int
     public let expectedGeneration: Generation?
