@@ -7,7 +7,7 @@ import WGEXCore
 private struct ProductionLANTests {
     @Test(arguments: PFPhase.allCases, [false, true])
     func `production modifiers generate the LAN goldens`(phase: PFPhase, allowLAN: Bool) async throws {
-        let rig = try await rig(allowLAN: allowLAN, window: nil)
+        let rig = try await makeRig(allowLAN: allowLAN, window: nil)
         let endpoints = ["198.51.100.8:51820", "[2001:db8::8]:51820"]
         let policy: PacketFilterPolicy = switch phase {
         case .disconnected: .disconnected
@@ -25,7 +25,7 @@ private struct ProductionLANTests {
     @Test(arguments: [false, true])
     func `production modifiers generate the captive goldens`(allowLAN: Bool) async throws {
         let window = try CaptiveWindowModel.open(seconds: 600, maximum: 600, continuous: .zero, wall: Date())
-        let rig = try await rig(allowLAN: allowLAN, window: window)
+        let rig = try await makeRig(allowLAN: allowLAN, window: window)
         try await rig.enforcer.apply(.captiveWindow(expires: window.expiresAtWall))
         let text = await rig.system.loaded
         for phase in PFPhase.allCases {
@@ -33,7 +33,7 @@ private struct ProductionLANTests {
         }
     }
 
-    private func rig(
+    private func makeRig(
         allowLAN: Bool, window: CaptiveWindowRecord?,
     ) async throws -> (enforcer: PolicyEnforcer, system: PFScriptedSystem, resolvers: [String]) {
         let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: PFMemoryJournal())

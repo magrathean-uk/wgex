@@ -166,7 +166,7 @@ private struct DaemonCompositionPFTests {
         let controller = makeController(harness, enforcer: enforcer)
         let reply = try await Self.startReply(harness, controller)
         // The healthy control: the same start path with nothing injected is active and protected.
-        if fault == .none {
+        if fault == CompositionPFSystem.Fault.none {
             guard case .started = reply else { Issue.record("Healthy start failed: \(reply)"); return }
             await Self.expectProtected(controller, enforcer)
             return
