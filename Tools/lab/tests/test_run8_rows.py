@@ -632,6 +632,18 @@ class DryRunTests(unittest.TestCase):
         self.assertFalse(result["bootObservation"]["protectedBeforeAppSeen"])
         self.assertIsNone(result["bootObservation"]["daemonDrivenReconnect"])
 
+    def test_a_reboot_intent_fixture_that_fails_itself_is_not_accepted_for_its_rejections(self):
+        read = self.RUNNER.read
+        def restarted(path, hashes, label):
+            value = read(path, hashes, label)
+            if label == "fixture:rows:reboot-intent":
+                value["pass"]["boot"]["daemonRuns"] = 2
+            return value
+        with patch.object(self.RUNNER, "read", side_effect=restarted):
+            result = self.RUNNER.replay(ROWS["REBOOT-INTENT"], TABLE, {})
+        self.assertTrue(all(case["rejected"] for case in result["failingFixtures"]))
+        self.assertFalse(result["expectationsMet"])
+
 
 class CatalogueTests(unittest.TestCase):
     def test_run8_rows_are_live_and_the_rest_of_gate_row_6_stays_gap_declared(self):

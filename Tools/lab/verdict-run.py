@@ -101,7 +101,7 @@ def replay_row_checks(row, hashes):
     """Guest run 8 rows (M1-10h): the row's named expectations on a recorded observation, plus one failing fixture per
     expectation that each must reject and passing variants that must still pass. Reboot rows also report the boot
     observation (appRunningAfterBoot, protectedBeforeAppSeen, timelineAvailable; daemonDrivenReconnect is null, not measured); REBOOT-INTENT has no row checks, so its
-    failing fixtures name a boot observation field that each must turn false."""
+    failing fixtures name a boot observation field that each must turn false, and that the passing observation must show true."""
     kind = row.get("checks")
     name = kind or ("reboot-intent" if row["action"] == "reboot" else None)
     if name is None:
@@ -119,7 +119,9 @@ def replay_row_checks(row, hashes):
         failing = [dict(expectation=case["expectation"], rejected=V.boot_report(mutated(case["set"])["boot"]).get(case["expectation"]) is False)
                    for case in fixture["failing"]]
         if failing:
-            result.update(failingFixtures=failing, rowChecksMet=all(case["rejected"] for case in failing))
+            # A rejection says nothing about a field the passing observation already fails.
+            baseline = all(result["bootObservation"].get(case["expectation"]) is True for case in fixture["failing"])
+            result.update(failingFixtures=failing, rowChecksMet=baseline and all(case["rejected"] for case in failing))
         return result
     def evaluated(edits):
         return {check["name"]: check for check in V.row_checks(kind, mutated(edits))}
