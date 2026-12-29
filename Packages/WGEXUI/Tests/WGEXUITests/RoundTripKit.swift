@@ -85,7 +85,10 @@
         package let backend = FakeTunnelBackend()
         package let app: MacAppModel
 
-        package init(root: URL? = nil, secrets: InMemorySecretStore = InMemorySecretStore()) throws {
+        package init(
+            root: URL? = nil, secrets: InMemorySecretStore = InMemorySecretStore(),
+            preferencesLoader: (() async throws -> MacPreferences)? = nil,
+        ) throws {
             let root = try root ?? RoundTripKit.scratch()
             self.root = root; self.secrets = secrets
             let persistence = MacPersistence(container: root, simulated: true)
@@ -96,7 +99,7 @@
             let repository = MacProfileRepository(container: root, store: persistence.store, secrets: secrets)
             app = MacAppModel(composition: MacAppComposition(
                 persistence: persistence, secretStore: secrets, daemon: nil, shell: shell, repository: repository, fakeService: service,
-            ), preferencesLoader: nil, applyDockPolicy: { _ in })
+            ), preferencesLoader: preferencesLoader, applyDockPolicy: { _ in })
         }
 
         /// Writes `files` into a new folder and submits them together, as a drop or the file panel would.

@@ -88,6 +88,10 @@
         // swiftformat:disable:next redundantInternal
         @ObservationIgnored internal let repository: MacProfileRepository
         @ObservationIgnored private var loadTask: Task<Void, Never>?
+        /// The launch has not finished its first read of the saved tunnels. A review opened by then is compared with a list that is
+        /// not known yet, so nothing can be added until it is. It stays false where nothing was launched or started (tests).
+        public private(set) var awaitsSavedTunnels = false
+        @ObservationIgnored private var savedTunnelsRead = false
         @ObservationIgnored private var observation: Task<Void, Never>?
         /// The launch read of the daemon's uninstall record; tests await it.
         @ObservationIgnored internal private(set) var uninstallCheck: Task<Void, Never>?
@@ -145,6 +149,8 @@
         /// preferences are known. A login launch also keeps setup from opening. Returns whether it is a login launch.
         @discardableResult
         public func willFinishLaunching(event: NSAppleEventDescriptor?) -> Bool {
+            // A file that launches WGEX arrives after this and before `start()`.
+            awaitsSavedTunnels = !savedTunnelsRead
             apply(.launch(MacLoginLaunch.signals(event)))
             return launchedAtLogin
         }
@@ -220,6 +226,7 @@
                 beginObserving()
                 return
             }
+            awaitsSavedTunnels = !savedTunnelsRead
             let task = Task { await self.loadPreferencesAndProfiles() }
             loadTask = task
             await task.value
@@ -250,6 +257,9 @@
                 await loadFixture(name: "Example · Mac")
             }
             guard !Task.isCancelled else { return }
+            // Also after a failed read, which is reported above: importing stays possible.
+            savedTunnelsRead = true
+            awaitsSavedTunnels = false
             uninstallCheck = Task { await self.offerToFinishUninstall() }
         }
 

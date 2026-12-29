@@ -306,7 +306,7 @@
             _ profile: TunnelProfile, secrets: borrowing ParsedSecrets, connect: Bool, replacing: UUID?,
         ) throws -> Task<Void, Never> {
             guard !shell.hostGuarded else { throw ServiceError.hostGuard }
-            guard shell.canSelectProfile, !importSaving else { throw MacWorkflowError.operationInProgress }
+            guard shell.canSelectProfile, !importSaving, !awaitsSavedTunnels else { throw MacWorkflowError.operationInProgress }
             // Replacing the running profile saves the new configuration, then restarts it in place like an edit.
             let running = replacing.map(shell.isRunningTunnel) ?? false
             let armed = running && replacing.map(shell.isOnDemandArmed) == true
@@ -360,6 +360,7 @@
             } catch {
                 importErrorMessage = MacAppErrorCopy.resolve(error).message
                 reviewed?.markFailed(importErrorMessage ?? MacStrings.importCouldNotBeCompletedTry)
+                refreshReviewedProfiles()
                 shell.reportError(error)
                 return nil
             }
@@ -375,10 +376,11 @@
             shell.selectByAction(saved.id)
         }
 
-        /// Every open review compares against the current list of tunnels.
+        /// Every open review compares against the current list of tunnels. One that is saving keeps the list it was confirmed
+        /// against, or its own tunnel would show as a duplicate of it; the end of the save brings it up to date if it stays.
         private func refreshReviewedProfiles() {
-            for review in importReviews {
-                review.existingProfiles = shell.profiles
+            for review in importReviews where review.saveState != .saving {
+                review.refreshExisting(shell.profiles)
             }
         }
 
@@ -398,7 +400,9 @@
         @discardableResult
         func confirmAllImports(only selected: [ImportReviewModel]? = nil) -> Task<Void, Never>? {
             guard !shell.hostGuarded else { refuseImports(ServiceError.hostGuard); return nil }
-            guard shell.canSelectProfile, !importSaving else { refuseImports(MacWorkflowError.operationInProgress); return nil }
+            guard shell.canSelectProfile, !importSaving, !awaitsSavedTunnels else {
+                refuseImports(MacWorkflowError.operationInProgress); return nil
+            }
             let atStart = importReviews
             let chosen = importReviews.filter { review in selected?.contains { $0 === review } ?? true }
             let staged = stagedImports(chosen)
@@ -535,6 +539,7 @@
         /// Whatever reconcile could not finish stays listed in the window until a retry or a later pass completes it. The
         /// Retry action runs one reconcile pass and reports what is still pending; a row only exists after this has run.
         func installShellHooks() {
+            shell.profilesChanged = { [weak self] in self?.refreshReviewedProfiles() }
             installMigrationScanner()
             installFirstConnectSelfTest()
             startUpdates()

@@ -41,6 +41,7 @@ and versions are calendar versions (`YYYY.M.N`).
 ### Fixed
 
 - Exported key files (single tunnel and archive) no longer keep access-control entries inherited from the folder they are saved in, so their 0600 mode means owner-only.
+- Mac: opening a `.conf` file while WGEX was starting could review it before the saved tunnels were read, so no warning came and it was added beside a tunnel of the same name. Adding now waits for the saved tunnels, and an open review follows every change to them.
 
 ### Documentation
 

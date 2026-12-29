@@ -197,6 +197,34 @@ private struct ImportReviewTests {
     }
 
     @Test
+    func `a changed list keeps what was entered and ends Replace only when its tunnel changed`() throws {
+        let model = try ImportReviewModel(parsed: EditorFixtures.parsed())
+        let home = TunnelProfile(name: "Home")
+        let other = TunnelProfile(name: "Other")
+        model.name = "home"
+        model.refreshExisting([home])
+        #expect(model.name == "home" && model.duplicates.map(\.id) == [home.id])
+        model.setReplacing(true)
+        var protected = home
+        protected.protection.killSwitch.toggle()
+        model.refreshExisting([protected, other])
+        #expect(model.replacementTarget == home.id, "the same tunnel with another setting")
+        model.refreshExisting([other])
+        #expect(model.name == "home" && !model.isReplacing)
+        model.refreshExisting([home, other])
+        #expect(model.replacementCandidate == home.id && !model.isReplacing, "Replace is chosen again")
+        model.setReplacing(true)
+        let successor = TunnelProfile(name: "Home")
+        model.refreshExisting([successor])
+        #expect(model.replacementCandidate == successor.id && !model.isReplacing)
+        model.setReplacing(true)
+        var renamed = successor
+        renamed.name = "HOME"
+        model.refreshExisting([renamed])
+        #expect(!model.isReplacing, "the person agreed to another name")
+    }
+
+    @Test
     func `ignored hooks remain warnings in import review`() throws {
         let model = try ImportReviewModel(parsed: EditorFixtures.parsed("with-hooks-rejected"))
         #expect(model.errors.isEmpty)

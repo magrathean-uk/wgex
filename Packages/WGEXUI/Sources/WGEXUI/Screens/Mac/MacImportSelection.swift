@@ -29,10 +29,11 @@ public struct MacImportSelection {
         guard review.canImport else { return }
         unticked.removeAll { $0 === review }
         kept.removeAll { $0 === review }
-        if ticked {
-            kept.append(review)
-        } else {
+        if !ticked {
             unticked.append(review)
+        } else if review.keyInUseElsewhere {
+            // Only a tick made with the saved key in view counts: the saved tunnels may still be loading.
+            kept.append(review)
         }
     }
 
