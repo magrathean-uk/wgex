@@ -117,7 +117,8 @@ sys.exit(4)
 PY
 }
 
-# shots_run <label> <device type name>...: the screenshots test on that device; the PNG files land in $shots/<label>/.
+# shots_run <label> <device type name>...: the screenshots test on that device; the PNG files land in $shots/<label>/. Fails when
+# there are none.
 shots_run() {
   local label="$1" udid type runtime
   IFS=$'\t' read -r udid type runtime < <(shots_device "$@") || return
@@ -127,6 +128,11 @@ shots_run() {
     return 1
   }
   xcrun simctl shutdown "$udid" || true
+  # The test skips when it is told neither the folder nor the device, and a skipped test passes.
+  [[ -n "$(find "$shots/$label" -name '*.png' 2>/dev/null)" ]] || {
+    echo "screenshots: the test passed without saving a picture for $label" >&2
+    return 1
+  }
 }
 
 case "$what" in
