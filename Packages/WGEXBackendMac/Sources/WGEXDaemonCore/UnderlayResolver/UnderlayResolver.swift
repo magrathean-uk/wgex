@@ -162,7 +162,7 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
 
     /// RFC 8305 section 4: alternate families, preserve order within a family, deduplicate canonical literals.
     public nonisolated static func order(_ addresses: [String], prefersIPv6: Bool) -> [String] {
-        let unique = validLiterals(addresses).compactMap { try? IPAddressRange($0) }
+        let unique = literals(addresses)
         let first = unique.filter { $0.isIPv6 == prefersIPv6 }.map(\.address)
         let second = unique.filter { $0.isIPv6 != prefersIPv6 }.map(\.address)
         return (0 ..< max(first.count, second.count)).flatMap { index in
@@ -171,10 +171,15 @@ public actor UnderlayResolver: DaemonUnderlayResolving {
     }
 
     public nonisolated static func validLiterals(_ addresses: [String]) -> [String] {
+        literals(addresses).map(\.address)
+    }
+
+    /// The addresses that are plain literals, parsed once, each canonical address at its first occurrence.
+    private nonisolated static func literals(_ addresses: [String]) -> [IPAddressRange] {
         var seen: Set<String> = []
-        return addresses.compactMap { text -> String? in
+        return addresses.compactMap { text -> IPAddressRange? in
             guard !text.contains("/"), let address = try? IPAddressRange(text), seen.insert(address.address).inserted else { return nil }
-            return address.address
+            return address
         }
     }
 }
