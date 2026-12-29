@@ -240,6 +240,19 @@ class ReducerTests(unittest.TestCase):
         self.assertFalse(U.status_uninstalled(dict(phase="idle", uninstallState="uninstalled"), keep_line, False), "only the real field")
         self.assertFalse(U.status_uninstalled(None, None, False))
 
+    def test_the_pending_step_must_be_present_and_null_for_each_variant(self):
+        for variant in U.VARIANTS:
+            path = ["uninstall", "variants", variant, "after", "status", "status", "uninstall"]
+            with self.subTest(variant=variant, pendingStep="null"):
+                value = edit(observation(), [*path, "pendingStep"], None)
+                self.assertTrue(checks(value)[variant + ":statusReportsUninstalled"]["met"])
+            with self.subTest(variant=variant, pendingStep="removeRoutes"):
+                value = edit(observation(), [*path, "pendingStep"], "removeRoutes")
+                self.assertEqual(failed(value), [variant + ":statusReportsUninstalled"])
+            with self.subTest(variant=variant, pendingStep="omitted"):
+                value = edit(observation(), path, dict(completed=True, purgeState=variant == "purge"))
+                self.assertEqual(failed(value), [variant + ":statusReportsUninstalled"])
+
 
 class CheckTests(unittest.TestCase):
     def test_the_status_the_product_printed_in_the_exploration_fails_only_the_status_checks(self):
