@@ -29,11 +29,17 @@ private struct StageDeadlineRaceTests {
         // Inside the actor turn that hands the boot start over (the slot assignment reads the watchdog clock, and the
         // reservation is already made), the last second of stage 1's budget passes. The deadline task wakes and wins the
         // continuation while the stage's task is still mid-turn; its hop to the actor therefore lands after the hand-over.
-        // The pause keeps the actor turn open until that deadline task has certainly run.
+        // The turn stays open until the deadline has taken the continuation, which needs no actor, so the stage's own result
+        // cannot win however late that task is scheduled. The bound only turns a lost signal into a failure.
         watchdog.arm {
             guard controller.assumeIsolated({ $0.startup.bootStart != nil }) else { return false }
+            let claimed = watchdog.deadlinesClaimed
             harness.clock.advance(.seconds(1))
-            usleep(150_000)
+            let end = ProcessInfo.processInfo.systemUptime + 30
+            while watchdog.deadlinesClaimed == claimed, ProcessInfo.processInfo.systemUptime < end {
+                sched_yield()
+            }
+            #expect(watchdog.deadlinesClaimed == claimed + 1, "the stage 1 deadline never won")
             return true
         }
         install.release()

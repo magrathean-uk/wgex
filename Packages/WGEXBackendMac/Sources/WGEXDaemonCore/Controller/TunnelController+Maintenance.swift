@@ -263,6 +263,7 @@ package extension TunnelController {
                     try await operationClock.sleep(for: .seconds(60)); try Task.checkCancellation()
                     guard let waiter = completion.take() else { return }
                     // Once the deadline wins, only this task owns expiry and the continuation.
+                    (operationClock as? any DaemonDeadlineObserving)?.deadlineClaimed()
                     let expired = await self?.operationExpired(id: id) ?? true
                     // A stage that handed its slot over inside its own turn has ended its work: its deadline is no expiry, and
                     // the stage's own result (its task returns at once) is what the waiter receives (M1-29 R1).
