@@ -4,6 +4,7 @@ test changes one thing in a passing record and expects the named check to fail. 
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("traffic", Path(__file__).resolve().parents[1] / "traffic.py")
 T = importlib.util.module_from_spec(spec)
@@ -92,6 +93,13 @@ def record(profile="split", **change):
         after=snapshot())
     steps.update(change)
     return "".join(f"@@ {name}\n{text}\n" for name, text in steps.items())
+
+
+def failed_start_record():
+    """A passing record of the failstart profile."""
+    return "".join(f"@@ {n}\n{t}\n" for n, t in dict(
+        facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
+        connect="connect result=not-protected iface=none", after=snapshot()).items())
 
 
 def verdicts(profile, **change):
@@ -255,9 +263,7 @@ class RestorationTests(unittest.TestCase):
         self.assertIn("no routes to compare", result["routesRestored"][1])
 
     def test_failed_start_must_not_protect_and_must_restore(self):
-        good = "".join(f"@@ {n}\n{t}\n" for n, t in dict(
-            facts=f"facts address={ADDRESS} dns={DNS} allowed=0.0.0.0/1,128.0.0.0/1", before=snapshot(),
-            connect="connect result=not-protected iface=none", after=snapshot()).items())
+        good = failed_start_record()
         self.assertFalse(T.judge("failstart", good).failed())
         refused = T.judge("failstart", good.replace("result=not-protected", "result=refused"))
         self.assertFalse(any(ok for name, ok, _ in refused.items if name not in ("profile", "routesAsNamed")), "nothing was started")
@@ -266,6 +272,45 @@ class RestorationTests(unittest.TestCase):
         left = good.replace("@@ after\n", "@@ after\n").replace("== resolvers\n", "== resolvers\n", 1)
         left = left[:left.rindex("@@ after")] + "@@ after\n" + snapshot(routes=ROUTES + "0/1 utun5 USc utun5\n") + "\n"
         self.assertTrue(T.judge("failstart", left).failed())
+
+
+class SectionParsingTests(unittest.TestCase):
+    """The judge splits a step into sections only where a check needs them."""
+
+    def parsed(self, action):
+        """The texts that `action` had split into sections, in order."""
+        with mock.patch.object(T, "sections", wraps=T.sections) as sections:
+            action()
+        return [call.args[0] for call in sections.call_args_list]
+
+    def test_a_check_that_needs_no_capture_parses_no_sections(self):
+        steps = T.split_steps(record("split"))
+        self.assertEqual(self.parsed(lambda: self.assertIsNone(T.observer_failure(steps, ("before", "after")))), [])
+        steps["before"] += "\nFAIL netstat"
+        self.assertEqual(self.parsed(lambda: self.assertIn("step before", T.observer_failure(steps, ("before", "after")))), [])
+
+    def test_each_snapshot_is_split_once(self):
+        # Different snapshots, so that the two steps can be told apart.
+        after = snapshot(routes=ROUTES + "\n")
+        for profile in T.PROFILES:
+            with self.subTest(profile=profile):
+                text = failed_start_record() if profile == "failstart" else record(profile)
+                text = text[:text.rindex("@@ after\n")] + "@@ after\n" + after
+                steps = T.split_steps(text)
+                parsed = self.parsed(lambda: self.assertFalse(T.judge(profile, text).failed()))
+                self.assertEqual([parsed.count(steps[step]) for step in ("before", "after")], [1, 1])
+
+    def test_a_missing_snapshot_block_fails_only_its_own_check(self):
+        for profile, suffix in (("split", "Restored"), ("failstart", "RestoredAfterFailedStart")):
+            text = failed_start_record() if profile == "failstart" else record(profile)
+            for kind, other in (("routes", "resolvers"), ("resolvers", "routes")):
+                for step in ("before", "after"):
+                    with self.subTest(profile=profile, kind=kind, step=step):
+                        head, tail = text.split(f"@@ {step}\n")
+                        checks = T.judge(profile, head + f"@@ {step}\n" + tail.replace(f"== {kind}\n", "== absent\n", 1))
+                        result = {name: (ok, detail) for name, ok, detail in checks.items}
+                        self.assertEqual(result[kind + suffix], (False, f"cannot be checked: the {kind} snapshot is missing"))
+                        self.assertTrue(result[other + suffix][0])
 
 
 class OutputTests(unittest.TestCase):

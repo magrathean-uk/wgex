@@ -186,6 +186,8 @@ def observer_failure(steps, names, captures=()):
     for name in names:
         if any(line.startswith("FAIL") for line in steps[name].splitlines()):
             return f"an observer failed in step {name} (the FAIL line is in the raw record)"
+    if not captures:
+        return None
     blocks = sections(steps[names[-1]])
     absent = [i for i in captures if (f"wg0 {names[-1]}" if i == "wg0" else f"capture {names[-1]} {i}") not in blocks]
     return f"no capture of {', '.join(absent)} in step {names[-1]}" if absent else None
@@ -287,13 +289,18 @@ def judge(profile, raw):
         checks.blocked = checks.blocked or "the record does not show that the system resolver was changed"
     judge_resolver_change(checks, window(steps["resolver"]), iface, fields(steps["status-resolver"], "status"), spec, context)
     checks.reading(steps, "before", "after")
-    for kind in ("routes", "resolvers"):
-        before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)
-        if before is None or after is None:
-            checks.cannot(kind + "Restored", f"the {kind} snapshot is missing")
-        else:
-            checks.add(kind + "Restored", *compare("\n".join(before), "\n".join(after), kind))
+    judge_restoration(checks, steps, "Restored")
     return checks
+
+
+def judge_restoration(checks, steps, suffix):
+    """The routes and resolvers after the run against those before it."""
+    before, after = sections(steps["before"]), sections(steps["after"])
+    for kind in ("routes", "resolvers"):
+        if kind not in before or kind not in after:
+            checks.cannot(kind + suffix, f"the {kind} snapshot is missing")
+        else:
+            checks.add(kind + suffix, *compare("\n".join(before[kind]), "\n".join(after[kind]), kind))
 
 
 def judge_counters(checks, steps, iface):
@@ -414,12 +421,7 @@ def failed_start(steps, checks):
         checks.blocked = checks.blocked or "the connect command was refused, so no start was attempted"
     checks.add("startFailed", connect.get("result") == "not-protected",
                f"connect result {connect.get('result', 'missing')} (the tunnel must not reach protected with a wrong key)")
-    for kind in ("routes", "resolvers"):
-        before, after = sections(steps["before"]).get(kind), sections(steps["after"]).get(kind)
-        if before is None or after is None:
-            checks.cannot(kind + "RestoredAfterFailedStart", f"the {kind} snapshot is missing")
-        else:
-            checks.add(kind + "RestoredAfterFailedStart", *compare("\n".join(before), "\n".join(after), kind))
+    judge_restoration(checks, steps, "RestoredAfterFailedStart")
     return checks
 
 
