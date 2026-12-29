@@ -542,12 +542,14 @@ variant with the same keys; `just lab peer down` stops the VM. Because the keys
 are new on every `peer up`, import the profile again afterwards.
 
 Far-end observer: `just lab peer observe start [PORT]` starts a TCP and a UDP
-listener on `10.77.0.1:PORT` (default 7777) and `tcpdump -i wg0` in the peer;
-`peer observe show` prints what arrived (listener lines and wg0 packets) and
-`peer observe stop` ends it. From the macOS guest, for example
-`nc -u 10.77.0.1 7777`, then `peer observe show`: the datagram arriving there
-came through the tunnel. The cutover rehearsal and the verdict driver reach the
-peer through the same `vm-lima`.
+listener on `10.77.0.1:PORT` (default 7777) and `tcpdump -i wg0` in the peer. It
+reports success only once both listeners are bound; otherwise it fails, stops
+what it started and keeps no logs. A port above 65535 is refused before a
+running observer is touched. `peer observe show` prints what arrived (listener
+lines and wg0 packets) and `peer observe stop` ends it. From the macOS guest,
+for example `nc -u 10.77.0.1 7777`, then `peer observe show`: the datagram
+arriving there came through the tunnel. The cutover rehearsal and the verdict
+driver reach the peer through the same `vm-lima`.
 
 `wg-peer` was previously created on 26 October 2026 from the Debian 13.x
 genericcloud arm64 image (336 MB, SHA-512 verified against the published sums).
