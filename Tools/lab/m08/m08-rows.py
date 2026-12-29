@@ -1260,8 +1260,10 @@ def main(argv=None):
         error = command_fault(session, caught)
     finally:
         try:
-            rows.deactivate()
+            deactivated = rows.deactivate()
         except (RuntimeError, OSError, ValueError):
+            deactivated = False
+        if not deactivated:
             gaps.append("deactivate at the row's end failed")
         try:
             if session.provenance.get("sourceCommit"):
