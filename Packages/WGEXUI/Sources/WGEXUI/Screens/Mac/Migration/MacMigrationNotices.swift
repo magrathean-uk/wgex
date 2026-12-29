@@ -13,10 +13,14 @@
 
         /// Whether any notice shows. The inset above the page exists only then: an empty row costs no space.
         package var showsAny: Bool {
+            showsOtherThanReminder || !model.onDemandReminders.isEmpty
+        }
+
+        private var showsOtherThanReminder: Bool {
             model.migration.returnWarning != nil || model.migration.selfTestFailure != nil || model.migration.firstConnect != nil
                 || model.killSwitchNotApplied
                 || model.migration.killSwitchOfferID != nil
-                || model.showsOldSetupSuggestion || !model.onDemandReminders.isEmpty || showsFinishSetup
+                || model.showsOldSetupSuggestion || showsFinishSetup
         }
 
         /// A migration that was left unfinished, with setup not on screen.
@@ -26,6 +30,8 @@
 
         package var body: some View {
             let migration = model.migration
+            // Resolved once: each read compares every remembered name with every tunnel.
+            let reminders = model.onDemandReminders
             VStack(spacing: 8) {
                 if showsFinishSetup {
                     GroupBox {
@@ -50,14 +56,14 @@
                 if model.killSwitchNotApplied {
                     notice(MigrationCopy.killSwitchNotApplied) { model.dismissKillSwitchNotApplied() }
                 }
-                if !model.onDemandReminders.isEmpty { onDemandReminder(model.onDemandReminders) }
+                if !reminders.isEmpty { onDemandReminder(reminders) }
                 if model.showsOldSetupSuggestion {
                     notice(MigrationCopy.removeOldSetup(keep: model.tunnelsToKeepInWireGuard), check: true) {
                         model.dismissOldSetupSuggestion()
                     }
                 }
             }
-            .padding(.top, showsAny ? 8 : 0)
+            .padding(.top, !reminders.isEmpty || showsOtherThanReminder ? 8 : 0)
         }
 
         /// The tunnels to set on-demand activation up for again, with a way to the page of each one (the first three).
