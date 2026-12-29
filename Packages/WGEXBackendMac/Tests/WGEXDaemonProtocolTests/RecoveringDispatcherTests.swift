@@ -140,6 +140,42 @@ private struct RecoveringDispatcherTests {
         #expect(await dispatcher.hold.waiters.isEmpty)
     }
 
+    /// The recovery wait gets what the fence wait left of the shared deadline, not ten seconds of its own.
+    @Test(.timeLimit(.minutes(1)))
+    func `a slow first publication leaves the recovery wait only the rest of the deadline`() async throws {
+        let elapsed = Mutex(0.0)
+        let waits = AsyncStream<(Duration, CheckedContinuation<Void, any Error>)>.makeStream()
+        let clock = XPCClock(now: { elapsed.withLock { $0 } }, sleep: { bound in
+            try await withCheckedThrowingContinuation { waits.continuation.yield((bound, $0)) }
+        })
+        let service = DispatcherService()
+        let dispatcher = DaemonDispatcher(
+            service: service, daemonVersion: "test", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }), clock: clock,
+        )
+        let fence = StartupFence()
+        await dispatcher.armStartupFence(fence)
+        await dispatcher.setRecovering(true)
+        let transport = try await handshaken(dispatcher)
+        let start = Request.startCutover(profileID: service.profile, confirmWithin: 600, hasSecrets: false)
+        let held = Task { try await call(transport, start) }
+        var sleeps = waits.stream.makeAsyncIterator()
+        let first = try #require(await sleeps.next())
+        #expect(first.0 == .seconds(15))
+        elapsed.withLock { $0 = 12 }
+        fence.open(first: nil)
+        let second = try #require(await sleeps.next())
+        first.1.resume(throwing: CancellationError()) // The fence's timer, cancelled when the fence opened.
+        #expect(second.0 == .seconds(3))
+        elapsed.withLock { $0 = 14.9 }
+        #expect(await dispatcher.hold.waiters.count == 1)
+        elapsed.withLock { $0 = 15 }
+        second.1.resume()
+        #expect(try await held.value == .error(.recovering))
+        #expect(await service.calls.isEmpty)
+        #expect(await dispatcher.hold.waiters.isEmpty)
+    }
+
     /// With only the recovery to wait for, the wait is at most ten seconds.
     @Test
     func `a held start waits at most ten seconds for recovery`() async throws {
