@@ -99,9 +99,15 @@ public struct OriginalText: Codable, Sendable, Hashable {
             publicBytes.append(contentsOf: replacement.utf8); cursor = range.upperBound
         }
         publicBytes.append(contentsOf: raw[cursor ..< raw.count])
-        text = ConfigurationUTF8.cleaningComments(String(decoding: publicBytes, as: UTF8.self))
+        let cleaned = ConfigurationUTF8.cleaningComments(String(decoding: publicBytes, as: UTF8.self))
+        text = cleaned
         sha256OfOriginal = OriginalKeyRedactor.hash(raw, replacing: [])
-        sha256OfRedactedOriginal = irreversible.isEmpty ? nil : OriginalKeyRedactor.hash(raw, replacing: irreversible)
+        // A cleaned comment cannot be had back either: the export is then checked against the cleaned text with its keys.
+        if !cleaned.utf8.elementsEqual(publicBytes) {
+            sha256OfRedactedOriginal = OriginalKeyRedactor.hash(cleaned, restoring: secrets, from: raw)
+        } else {
+            sha256OfRedactedOriginal = irreversible.isEmpty ? nil : OriginalKeyRedactor.hash(raw, replacing: irreversible)
+        }
     }
 }
 
@@ -123,6 +129,25 @@ private enum OriginalKeyRedactor {
             cursor = range.upperBound
         }
         return result
+    }
+
+    /// The digest of `text` with each key's placeholder turned back into the bytes `raw` holds for it. No key is copied.
+    static func hash(_ text: String, restoring secrets: [(Range<Int>, String)], from raw: UnsafeRawBufferPointer) -> Data {
+        var hasher = SHA256()
+        let bytes = Array(text.utf8)
+        var cursor = 0
+        // The placeholders stand on key lines, which cleaning leaves alone, so they come in the order of their values.
+        for (range, placeholder) in secrets.sorted(by: { $0.0.lowerBound < $1.0.lowerBound }) {
+            let marker = Array(placeholder.utf8)
+            guard let start = (cursor ..< max(cursor, bytes.count - marker.count + 1))
+                .first(where: { bytes[$0 ..< $0 + marker.count].elementsEqual(marker) })
+            else { continue }
+            bytes[cursor ..< start].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+            hasher.update(bufferPointer: UnsafeRawBufferPointer(rebasing: raw[range]))
+            cursor = start + marker.count
+        }
+        bytes[cursor...].withUnsafeBytes { hasher.update(bufferPointer: $0) }
+        return Data(hasher.finalize())
     }
 
     static func hash(_ raw: UnsafeRawBufferPointer, replacing replacements: [(Range<Int>, String)]) -> Data {

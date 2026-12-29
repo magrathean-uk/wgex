@@ -82,6 +82,15 @@ private struct ImportFidelityTests {
         let stored = try #require(parsed.profile.original?.text)
         #expect(stored.contains("# Name ") && stored.contains("\u{FFFD}"))
         #expect(stored.contains("$WGEX_SECRET:"))
+        // The original export is the stored text with the keys back, and says it is not the file byte for byte.
+        #expect(parsed.original.wasRedacted)
+        let exported = try exportOriginalWgQuick(parsed.original, secrets: parsed.secrets)
+        var restored = exported.bytes.withUnsafeBytes { Array($0) }
+        let again = try parseWgQuick(&restored)
+        #expect(again.profile.peers.first?.persistentKeepalive == 25)
+        var edited = parsed.original
+        edited.text += "x"
+        #expect(throws: ConfigurationError.invalidSecretReference) { _ = try exportOriginalWgQuick(edited, secrets: parsed.secrets) }
     }
 
     @Test(arguments: [
@@ -94,6 +103,7 @@ private struct ImportFidelityTests {
         #expect(Self.codes(parsed).filter { $0 == .unreadableComment }.count == 1)
         let stored = try #require(parsed.profile.original?.text)
         #expect(stored.hasPrefix("# note \u{FFFD}") && stored.contains(" end\r\n") && stored.contains("# last \u{FFFD}"))
+        _ = try exportOriginalWgQuick(parsed.original, secrets: parsed.secrets)
         // Nothing that could redraw or reorder what is shown is left; tabs and the CRLF line endings are untouched.
         let scalars = Array(stored.unicodeScalars)
         for (index, scalar) in scalars.enumerated() where scalar != "\n" && scalar != "\t" {
