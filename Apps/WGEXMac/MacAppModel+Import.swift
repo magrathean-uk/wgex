@@ -160,7 +160,7 @@
                 startImport(urls); return
             }
             let request = beginPreparation(urls.count, tracked: false)
-            importSession.queue = urls.map { ImportQueued(url: $0) }
+            importSession.queue = ArraySlice(urls.map { ImportQueued(url: $0) })
             while let item = nextQueued(request) {
                 prepareFile(item, request: request)
             }
@@ -181,7 +181,7 @@
                 return running
             }
             let request = beginPreparation(urls.count, tracked: true)
-            importSession.queue = urls.map { ImportQueued(url: $0) }
+            importSession.queue = ArraySlice(urls.map { ImportQueued(url: $0) })
             let task = Task { [weak self] in
                 while true {
                     guard let self, let item = nextQueued(request) else { break }
@@ -315,7 +315,7 @@
                 contents.notOrdinary.map(ZipArchiveReader.displayText), archive: shown, reason: ImportCopy.notOrdinaryFile,
             )
             let items = contents.files.map { ImportQueued(url: $0, folder: contents.folder) }
-            importSession.queue.insert(contentsOf: items, at: 0)
+            importSession.queue.insert(contentsOf: items, at: importSession.queue.startIndex)
             if let progress = importSession.progress {
                 importSession.progress = (progress.done, progress.total + items.count)
             }

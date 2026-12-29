@@ -66,6 +66,26 @@ private struct IOSOnDemandEditorTests {
         #expect(!ProfileEditorModel(profile: TunnelProfile(name: "New")).keysUnchanged)
     }
 
+    @Test(arguments: [false, true])
+    func `removing a server with a preshared key changes the keys`(editedFirst: Bool) throws {
+        let parsed = try EditorFixtures.parsed("multi-peer-split")
+        let model = try ProfileEditorModel(profile: parsed.profile, secrets: parsed.secrets)
+        let keyed = try #require(model.draft.peers.first { model.presharedKeyForField(peerID: $0.id) != nil }?.id)
+        if editedFirst {
+            model.generateKeypair()
+            model.markSaved()
+        }
+        model.removePeer(id: UUID())
+        #expect(model.keysUnchanged)
+        model.addPeer(intent: .existingServer)
+        try model.removePeer(id: #require(model.draft.peers.last?.id))
+        #expect(model.keysUnchanged)
+        model.removePeer(id: keyed)
+        #expect(!model.keysUnchanged)
+        model.markSaved()
+        #expect(model.keysUnchanged)
+    }
+
     @Test
     func `every combination saves through the editor model and survives a reopen`() throws {
         for cellular in [false, true] {

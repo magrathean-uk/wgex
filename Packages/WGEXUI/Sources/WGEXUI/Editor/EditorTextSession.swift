@@ -47,14 +47,16 @@ package struct EditorTextSession {
     /// key of the form stays masked.
     package mutating func showKeys(_ model: ProfileEditorModel) {
         guard isActive, keysHidden else { return }
-        text = Self.revealed(text, model)
-        entry = Self.revealed(entry, model)
+        let peers = Self.peerIDs(model)
+        text = Self.revealed(text, model, peers)
+        entry = Self.revealed(entry, model, peers)
         keysHidden = false
     }
 
-    /// Masks the key values in the buffer again.
-    package mutating func hideKeys() {
-        guard isActive, !keysHidden else { return }
+    /// Masks the key values in the buffer again. Changed text is applied first, while a key typed into it is still there;
+    /// text that does not parse stays shown as it is, with the problem listed.
+    package mutating func hideKeys(_ model: ProfileEditorModel) {
+        guard isActive, !keysHidden, !isEdited || apply(to: model) else { return }
         text = EditorKeyMask.hidden(text)
         entry = EditorKeyMask.hidden(entry)
         keysHidden = true
@@ -67,7 +69,7 @@ package struct EditorTextSession {
             problems = warnings
             return true
         }
-        var bytes = Array((keysHidden ? Self.revealed(text, model) : text).utf8)
+        var bytes = Array((keysHidden ? Self.revealed(text, model, Self.peerIDs(model)) : text).utf8)
         do {
             warnings = try MacTunnelProblems.lines(model.applyConfigurationText(&bytes))
             problems = warnings
@@ -114,13 +116,17 @@ package struct EditorTextSession {
         isActive = false
     }
 
-    private static func revealed(_ text: String, _ model: ProfileEditorModel) -> String {
+    /// Each server's public key as entered, and the first row that has it.
+    private static func peerIDs(_ model: ProfileEditorModel) -> [String: UUID] {
+        Dictionary(model.draft.peers.map { (ProfileEditorModel.entered($0.publicKey), $0.id) }) { first, _ in first }
+    }
+
+    private static func revealed(_ text: String, _ model: ProfileEditorModel, _ peers: [String: UUID]) -> String {
         EditorKeyMask.revealed(
             text,
             privateKey: { model.privateKeyForField() },
             presharedKey: { publicKey in
-                model.draft.peers.first { ProfileEditorModel.entered($0.publicKey) == publicKey }
-                    .flatMap { model.presharedKeyForField(peerID: $0.id) }
+                peers[publicKey].flatMap { model.presharedKeyForField(peerID: $0) }
             },
         )
     }

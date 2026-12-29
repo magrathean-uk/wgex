@@ -108,8 +108,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft != initialDraft || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
-            || sourceProfile.original?.text != initialOriginal
+        return draft.editedValues != initialDraft.editedValues || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
+            || hookRequestPending || sourceProfile.original?.text != initialOriginal
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it
@@ -266,7 +266,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     public func removePeer(id: UUID) {
-        draft.peers.removeAll { $0.id == id }; presharedKeys[id] = nil
+        draft.peers.removeAll { $0.id == id }
+        if presharedKeys.removeValue(forKey: id) != nil { secretRevision += 1 }
         keyErrors = keyErrors.filter { $0 != .presharedKey(id) }; keyResetRevision += 1
     }
 
@@ -372,8 +373,9 @@ public extension ProfileEditorModel {
             next.exclusions = profile.exclusions.entries.map(\.text)
             next.installsNoRoutes = profile.interface.installsNoRoutes
             var keys: [UUID: EditorSecret] = [:]
+            let known = Dictionary(draft.peers.map { (Self.entered($0.publicKey), $0) }) { first, _ in first }
             next.peers = try profile.peers.map { peer in
-                let existing = draft.peers.first { Self.entered($0.publicKey) == peer.publicKey.base64 }
+                let existing = known[peer.publicKey.base64]
                 var item = PeerEditorDraft(id: existing?.id ?? UUID())
                 item.linkIntent = .existingServer
                 item.publicKey = peer.publicKey.base64

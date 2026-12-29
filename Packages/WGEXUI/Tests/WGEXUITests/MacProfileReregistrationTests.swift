@@ -32,7 +32,7 @@
 
             let repository = MacProfileRepository(container: root, store: store, secrets: secrets)
             var asked: [UUID] = []
-            let sent = try await repository.registerMissing { profile in
+            let sent = try await repository.registerMissing { profile, _ in
                 asked.append(profile.id)
                 return profile.id != kept.id
             }
@@ -43,7 +43,7 @@
             #expect(keys > 0)
 
             // A service that refuses one query or install leaves the rest to go ahead, and the next connection tries again.
-            let again = try await repository.registerMissing { profile in
+            let again = try await repository.registerMissing { profile, _ in
                 if profile.id == kept.id {
                     throw TunnelError.busy
                 }
@@ -77,9 +77,9 @@
 
             let relaunched = MacProfileRepository(container: root, store: store, secrets: secrets)
             #expect(relaunched.isUnacknowledged(saved.id))
-            try await relaunched.registerMissing { _ in throw TunnelError.busy }
+            try await relaunched.registerMissing { _, _ in throw TunnelError.busy }
             #expect(relaunched.isUnacknowledged(saved.id))
-            let sent = try await relaunched.registerMissing { _ in true }
+            let sent = try await relaunched.registerMissing { _, _ in true }
             #expect(sent == [saved.id])
             #expect(!relaunched.isUnacknowledged(saved.id))
 
@@ -209,7 +209,7 @@
                 container: root, store: store, secrets: secrets,
                 removeProfile: { id, purge in removed.append(id); purged.append(purge) },
             )
-            try await repository.registerMissing { _ in false }
+            try await repository.registerMissing { _, _ in false }
             #expect(removed == [routeless.id])
             #expect(purged == [false], "the keys stay")
             #expect(try await Set(store.list().map(\.id)) == [complete.id, routeless.id])
@@ -219,7 +219,7 @@
                 container: root, store: store, secrets: secrets,
                 removeProfile: { _, _ in throw TunnelError.busy },
             )
-            try await refusing.registerMissing { _ in false }
+            try await refusing.registerMissing { _, _ in false }
         }
 
         /// M04-T34 review: a verified reconnect during a save dropped the pass, and the lost tunnels stayed missing until

@@ -17,8 +17,8 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// Entries in order.
     public var entries: [Entry]
     private var nextID: Int
-    /// Host routes the DNS helper added itself, by entry.
-    private var helperIDs: Set<Int> = []
+    /// Host routes the DNS helper added itself: each entry and the text it wrote there. Changed text is the person's own.
+    private var helperRoutes: [Int: String] = [:]
 
     /// Creates a model from texts.
     public init(_ texts: [String] = []) {
@@ -34,8 +34,10 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// The list after its text was edited as a whole. An entry the DNS helper added stays its own while its text is unchanged.
     public func edited(as text: String) -> AllowedIPsModel {
         var result = AllowedIPsModel(text: text)
-        let added = Set(entries.filter { helperIDs.contains($0.id) }.map(\.text))
-        result.helperIDs = Set(result.entries.filter { added.contains($0.text) }.map(\.id))
+        let added = Set(entries.filter { helperRoutes[$0.id] == $0.text }.map(\.text))
+        for entry in result.entries where added.contains(entry.text) {
+            result.helperRoutes[entry.id] = entry.text
+        }
         return result
     }
 
@@ -59,9 +61,9 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
         entries.compactMap { try? CIDRBlock(parsing: $0.text) }
     }
 
-    /// At least one entry, and no invalid entry.
+    /// At least one entry, and every entry valid: a blank one blocks Save too.
     public var isValid: Bool {
-        !blocks.isEmpty && !validations.contains { $0.message != nil }
+        !entries.isEmpty && validations.allSatisfy { $0 == .valid }
     }
 
     /// Whether an address shows its own message under its field, so that the form need not repeat it.
@@ -94,7 +96,7 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// IPv6 entries never affect it.
     public func privateNetworkExclusion(dnsServers: [String]) -> PrivateNetworkExclusion {
         let hostRoutes = Set(Self.dnsHostRoutes(dnsServers))
-        let ipv4 = blocks.filter { !$0.isIPv6 && !hostRoutes.contains($0) }
+        let ipv4 = CIDRBlock.merged(blocks.filter { !$0.isIPv6 && !hostRoutes.contains($0) })
         if Self.covers(ipv4, [.allIPv4]) {
             return .off
         }
@@ -192,14 +194,18 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// `settled` narrows the removal while a server is being typed: an entry goes only when it is the host route of one of those
     /// servers or the helper added it. Nil takes every server of `old` as settled.
     public mutating func reconcileDNSHostRoutes(from old: [String], to new: [String], settled: [String]? = nil) {
+        // An entry that was changed or removed is no longer the helper's, even if it reads the same again later.
+        helperRoutes = entries.reduce(into: [:]) { kept, entry in
+            if helperRoutes[entry.id] == entry.text { kept[entry.id] = entry.text }
+        }
         let state = privateNetworkExclusion(dnsServers: old)
         guard state != .unavailable else { return }
         let current = Self.dnsHostRoutes(new)
         let departed = Set(Self.dnsHostRoutes(old)).subtracting(current)
-        let owned = Set(Self.dnsHostRoutes(settled ?? old)), added = helperIDs
+        let owned = Set(Self.dnsHostRoutes(settled ?? old)), added = helperRoutes
         entries.removeAll { entry in
             guard let block = try? CIDRBlock(parsing: entry.text), departed.contains(block) else { return false }
-            return owned.contains(block) || added.contains(entry.id)
+            return owned.contains(block) || added[entry.id] != nil
         }
         if state == .on {
             appendMissing(current)
@@ -210,12 +216,13 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     private static let publicIPv4 = CIDRBlock.subtracting([.allIPv4], excluding: CIDRBlock.privateIPv4)
 
     private var coversAllIPv6: Bool {
-        Self.covers(blocks.filter(\.isIPv6), [.allIPv6])
+        Self.covers(CIDRBlock.merged(blocks.filter(\.isIPv6)), [.allIPv6])
     }
 
-    /// Whether `blocks` contain every address of `target`.
-    private static func covers(_ blocks: [CIDRBlock], _ target: [CIDRBlock]) -> Bool {
-        CIDRBlock.subtracting(target, excluding: blocks).isEmpty
+    /// Whether `union`, a merged list, contains every address of `target`: adding them then changes nothing. Cheaper than
+    /// building the uncovered ranges.
+    private static func covers(_ union: [CIDRBlock], _ target: [CIDRBlock]) -> Bool {
+        CIDRBlock.merged(union + target) == union
     }
 
     /// Each distinct DNS server literal as its host route; text that is not an address is skipped.
@@ -226,8 +233,10 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
 
     /// Appends each route that is not already an exact entry.
     private mutating func appendMissing(_ routes: [CIDRBlock]) {
-        for route in routes where !blocks.contains(route) {
-            helperIDs.insert(nextID)
+        guard !routes.isEmpty else { return }
+        var present = Set(blocks)
+        for route in routes where present.insert(route).inserted {
+            helperRoutes[nextID] = route.description
             add(route.description)
         }
     }

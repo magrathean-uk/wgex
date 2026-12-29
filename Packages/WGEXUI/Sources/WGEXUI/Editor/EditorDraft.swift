@@ -88,6 +88,16 @@ public struct ProfileEditorDraft: Hashable {
         }
     }
 
+    /// The draft for the unsaved-changes question: each Allowed IP list is its texts in order, because row identities and
+    /// what the DNS helper remembers of them are not edits.
+    package var editedValues: ProfileEditorDraft {
+        var result = self
+        for index in result.peers.indices {
+            result.peers[index].allowedIPs = AllowedIPsModel(result.peers[index].allowedIPs.texts)
+        }
+        return result
+    }
+
     /// The policy to save: the stored one while the form is unchanged, otherwise what the form writes.
     public var resolvedOnDemand: OnDemandPolicy {
         onDemandForm.resolved(against: onDemand)

@@ -54,7 +54,7 @@
         /// A migration step is shown, and the run remembers it.
         func moveSetup(to step: MacOnboardingStep) {
             // Arriving at "Turn off WireGuard" never shows an earlier look: Continue waits for the new one.
-            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() }
+            if step == .turnOffWireGuard { migration.invalidateTurnOffCheck() } else { migration.abandonTurnOffCheck() }
             onboardingStep = step
             persistSetupProgress()
         }
@@ -167,6 +167,7 @@
         func finishSetupLater() {
             showsOnboarding = false
             migration.confirmingContinueAnyway = false
+            migration.abandonTurnOffCheck()
             if migrationRunActive, !migrationSetupUnfinished {
                 closeMigrationRun()
                 migration.resetForSetup()
@@ -398,7 +399,9 @@
 
         /// The rows of the test as they stand now; nil while no test runs.
         var firstConnectRows: [FirstConnectProgress.Row]? {
-            migration.firstConnect?.rows(lastHandshake: status.health.lastHandshake)
+            guard let run = migration.firstConnect else { return nil }
+            // Another tunnel's handshake says nothing about the one under test.
+            return run.rows(lastHandshake: activeProfileID == run.profileID ? status.health.lastHandshake : nil)
         }
 
         // MARK: The old setup

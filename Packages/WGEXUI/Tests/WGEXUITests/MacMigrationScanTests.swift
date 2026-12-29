@@ -162,6 +162,34 @@
             #expect(none.verdict == .clear)
         }
 
+        @Test func `no further lookup starts once the deadline has passed`() async throws {
+            // Holds the first `show` past the deadline, whatever its task is told.
+            actor Held: ScutilRunning {
+                private(set) var shows = 0
+                private var gate: CheckedContinuation<Void, Never>?
+                private let list: String
+
+                init(list: String) { self.list = list }
+
+                func run(arguments: [String]) async throws -> String {
+                    if arguments == ["--nc", "list"] { return list }
+                    shows += 1
+                    if shows == 1 { await withCheckedContinuation { gate = $0 } }
+                    return ""
+                }
+
+                func release() { gate?.resume(); gate = nil }
+            }
+            let runner = Held(list: Scutil.list(
+                "* (Connected)      \(Scutil.other) VPN \"first\"", "* (Connected)      \(Scutil.full) VPN \"second\"",
+            ))
+            let result = await ScutilNCScanner(runner: runner, deadline: .milliseconds(200)).scan()
+            #expect(result == .unavailable)
+            await runner.release()
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(await runner.shows == 1)
+        }
+
         @Test func `one deadline covers the whole scan`() async {
             // The runner never answers within the test; a result can only be the deadline's.
             struct Stuck: ScutilRunning {

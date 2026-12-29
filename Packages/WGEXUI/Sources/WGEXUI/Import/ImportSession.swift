@@ -223,7 +223,8 @@ public struct ImportSession {
     /// The source each saved tunnel came from, so a later import that overwrites it can be noticed.
     public var savedFrom: [UUID: UUID] = [:]
     /// Files not read yet, in submission order. The running preparation takes from here, so a newer drop joins it.
-    public var queue: [ImportQueued] = []
+    /// A slice, so that taking the first item does not shift the rest; it is emptied when the preparation ends.
+    public var queue: ArraySlice<ImportQueued> = []
     /// Files read so far and files submitted, while a preparation is running.
     public var progress: (done: Int, total: Int)?
     /// Bumped whenever a preparation starts or the session is cleared, so a stale preparation cannot publish.
