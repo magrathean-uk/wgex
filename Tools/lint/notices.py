@@ -80,7 +80,10 @@ GO_STDLIB_SOURCE = "Engine/go/vendor/golang.org/x/sys/LICENSE"
 GO_COPYRIGHTS = {
     "golang.zx2c4.com/wireguard": "Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved.",
 }
-COPYRIGHT_LINE = re.compile(r"(?m)^[ \t/*#]*(Copyright\b.*\b(?:19|20)\d\d\b.*?)[ \t*/]*$")
+# In a licence file: a dated line of its own, so that "the above copyright notice" is not taken for one.
+LICENCE_COPYRIGHT = re.compile(r"(?m)^[ \t]*Copyright\b.*\b(?:19|20)\d\d\b")
+# In a source file: every line that may be a notice, in any form and with or without a year. A person reads what is new.
+SOURCE_COPYRIGHT = re.compile(r"(?im)^[ \t/*#]*((?:.*(?:copyright|\u00a9|\(c\)[ \t]*(?:19|20)\d\d)|\(c\)[ \t]+\w).*?)[ \t*/]*$")
 # The package and the targets of the shipped archives (Engine/scripts/lib.sh); the tvOS slices use GOOS=ios too.
 APPLE_PACKAGE = "./bridge"
 APPLE_SYSTEMS = ("darwin", "ios")
@@ -417,7 +420,7 @@ def swift_section(resolved: Path = RESOLVED) -> str:
 
 def go_copyright(module: str, licence_text: str) -> list[str]:
     """The line that adds a distributed module's copyright notice when its licence file has none."""
-    if COPYRIGHT_LINE.search(licence_text):
+    if LICENCE_COPYRIGHT.search(licence_text):
         return []
     if module not in GO_COPYRIGHTS:
         raise LedgerError(f"licence file of distributed Go module {module} has no copyright notice; add the one in its source headers to GO_COPYRIGHTS")
@@ -438,11 +441,13 @@ def apple_copyrights(module: str) -> set[str]:
                                   capture_output=True, text=True, timeout=300, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise LedgerError(f"go list could not run: {type(exc).__name__}") from exc
+        if proc.returncode != 0:
+            raise LedgerError(f"go list exited {proc.returncode} for {system}: {proc.stderr.strip()[:300]}")
         found = set(proc.stdout.split("\n")) - {""}
-        if proc.returncode != 0 or not found:
+        if not found:
             raise LedgerError(f"go list names no {system} source file of {module}")
         files |= found
-    return {notice for name in files for notice in COPYRIGHT_LINE.findall(Path(name).read_text(encoding="utf-8"))}
+    return {notice for name in files for notice in SOURCE_COPYRIGHT.findall(Path(name).read_text(encoding="utf-8"))}
 
 
 def check_go_copyrights() -> None:
