@@ -4,11 +4,15 @@ order of the destructive steps. Never a VM: the guest is a scripted fake, the an
 import importlib.util
 import io
 import os
+import plistlib
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 LAB = ROOT / "Tools/lab"
@@ -596,6 +600,176 @@ class OrderTests(unittest.TestCase):
         with self.assertRaises(KEEP.Stop):
             KEEP.run("deny", None, Args, lab, report)
         self.assertFalse(any(call.startswith("press") for call in lab.log.calls))
+
+
+class UpgradeGuest(FakeLab):
+    """One guest that several matrix runs share: its store, its named snapshots, its installed bundle and build floor."""
+
+    def __init__(self):
+        super().__init__(grant="absent")
+        self.store_text, self.snapshots = store({A: OLD}), {}
+        self.builds, self.installed, self.floor = {"base": "7", "next": "8"}, "base", "0"
+        self.rows.shown = lambda identifier: True
+        self.rows.open_page = lambda page: None
+
+    def ssh(self, command, **kw):
+        self.log.add("ssh")
+
+    def guest(self, action, *args, **kw):
+        self.log.add(" ".join(("guest", action, *args)))
+        if action == "snapshot" and args[0] == "save":
+            self.snapshots[args[1]] = self.store_text
+        elif action == "snapshot":
+            if args[1] not in self.snapshots:
+                raise RuntimeError("no such snapshot in the guest")
+            return self.snapshots[args[1]]
+        return ""
+
+    def fields(self, action, *args):
+        if action == "store":
+            return L.parse_fields(self.store_text)
+        if action == "stage-bundle":
+            return {"build": self.builds[args[0]]}
+        if action == "swap-bundle":
+            self.installed = args[0]
+            return {"installed": args[0]}
+        if action == "restart-daemon":
+            self.floor = self.builds[self.installed]
+        if action == "bundle":
+            return {"floor": self.floor}
+        if action == "answer":
+            return {"answer": "ok"}
+        return super().fields(action, *args)
+
+    def daemon_verdict(self):
+        return "ok", ""
+
+
+class UpgradeResumeTests(unittest.TestCase):
+    """--after-approval continues one attempt and is judged by that attempt's own snapshot, through the real main()."""
+
+    CHANGED = ("cccccccccccc", *OLD[1:])
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.guest = UpgradeGuest()
+        self.guest.output = self.root
+        for name, build in (("base", "7"), ("next", "8")):
+            self.bundle(name, build)
+        for target, name, value in ((MATRIX.L, "Lab", lambda tag: self.guest), (MATRIX.L, "evidence_begin", self.evidence_begin),
+                                    (MATRIX, "subprocess", types.SimpleNamespace(run=self.tool, CalledProcessError=subprocess.CalledProcessError))):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def bundle(self, name, build):
+        contents = self.root / name / "WGEX.app/Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": build}))
+        (contents / "cdhash").write_text(build * 40)
+
+    @staticmethod
+    def evidence_begin(path, scripts):
+        path.parent.mkdir(exist_ok=True)
+        with open(path, "x") as handle:
+            handle.write("header\n")
+        return path
+
+    @staticmethod
+    def tool(argv, **kw):
+        """codesign, ditto and lab.sh reset-btm of the host."""
+        shown = ""
+        if argv[:2] == ["codesign", "-d"]:
+            shown = "CDHash=" + (Path(argv[-1]) / "Contents/cdhash").read_text() + "\n"
+        if argv[0] == "ditto":
+            Path(argv[-1]).write_bytes(b"zip")
+        return subprocess.CompletedProcess(argv, 0, "", shown)
+
+    def upgrade(self, scenario, out, *extra):
+        """(exit code, evidence text) of one run of matrix.py."""
+        argv = [scenario, "--out", str(self.root / out), "--base", str(self.root / "base/WGEX.app"), "--next", str(self.root / "next/WGEX.app")]
+        with mock.patch("sys.stdout", io.StringIO()):
+            code = MATRIX.main([*argv, *extra], {"WGEX_LAB_VM": "macos26-wgex", "WGEX_LAB_USER": "admin"})
+        suffix = "-after-approval" if "--after-approval" in extra else ""
+        return code, (self.root / out / f"upgrade-{scenario}{suffix}.txt").read_text()
+
+    def pause(self, scenario="pending-approval", out="first"):
+        code, text = self.upgrade(scenario, out)
+        self.assertEqual(code, 3, text)
+        return text
+
+    def assert_refused(self, result, reason):
+        code, text = result
+        self.assertEqual(code, 1, text)
+        self.assertIn(reason, text)
+        self.assertNotRegex(text, r"(?m): ok$")  # nothing is credited
+
+    def test_a_save_by_another_scenario_does_not_hide_a_changed_profile(self):
+        self.pause()
+        self.guest.store_text = store({A: self.CHANGED})
+        self.pause("new-app-old-service", "second")
+        code, text = self.upgrade("pending-approval", "first", "--after-approval")
+        self.assertEqual(code, 1, text)
+        self.assertIn("profileDocumentsUnchanged@end: FAIL", text)
+
+    def test_a_save_by_another_scenario_does_not_fail_an_unchanged_resume(self):
+        self.pause()
+        self.guest.store_text = store({A: self.CHANGED})
+        self.pause("new-app-old-service", "second")
+        self.guest.store_text = store({A: OLD})
+        code, text = self.upgrade("pending-approval", "first", "--after-approval")
+        self.assertEqual(code, 0, text)
+
+    def test_an_unchanged_resume_passes_from_the_same_or_a_named_directory(self):
+        self.pause()
+        for out, extra in (("first", ()), ("again", ("--attempt", str(self.root / "first")))):
+            with self.subTest(out=out):
+                code, text = self.upgrade("pending-approval", out, "--after-approval", *extra)
+                self.assertEqual(code, 0, text)
+                self.assertIn("profileDocumentsUnchanged@end: ok", text)
+
+    def test_a_resume_without_a_pending_attempt_fails_before_the_guest_is_touched(self):
+        self.pause("new-app-old-service", "other")
+        self.guest.log.calls.clear()
+        for scenario in ("pending-approval", "downgrade"):
+            with self.subTest(scenario=scenario):
+                self.assert_refused(self.upgrade(scenario, "other", "--after-approval"), "no pending attempt")
+        self.assertEqual(self.guest.log.calls, [])
+
+    def test_a_first_run_with_a_failed_check_leaves_nothing_to_resume(self):
+        self.guest.rows.shown = lambda identifier: False
+        code, text = self.upgrade("pending-approval", "first")
+        self.assertEqual(code, 1, text)
+        self.assert_refused(self.upgrade("pending-approval", "first", "--after-approval"), "no pending attempt")
+
+    def test_a_resume_with_another_bundle_pair_fails(self):
+        self.pause()
+        self.bundle("next", "9")
+        self.assert_refused(self.upgrade("pending-approval", "first", "--after-approval"), "not the pair of the pending attempt")
+
+    def test_a_record_of_another_scenario_or_a_malformed_one_fails(self):
+        evidence = self.pause()
+        line = next(raw for raw in evidence.splitlines() if raw.startswith("pending: "))
+        cases = {"other": (line.replace("pending-approval", "killed-handoff"), "not one of pending-approval"),
+                 "name": (re.sub(r"mx-[0-9a-f]+", "mx-before", line), "not one of pending-approval"),
+                 "cut": (line[:-5], "malformed"), "twice": (line + "\n" + line, "no pending attempt")}
+        for out, (text, reason) in cases.items():
+            with self.subTest(case=out):
+                (self.root / out).mkdir()
+                (self.root / out / "upgrade-pending-approval.txt").write_text(text + "\n")
+                self.assert_refused(self.upgrade("pending-approval", out, "--after-approval"), reason)
+
+    def test_a_snapshot_that_is_gone_from_the_guest_fails(self):
+        self.pause()
+        self.guest.snapshots.clear()
+        self.assert_refused(self.upgrade("pending-approval", "first", "--after-approval"), "no such snapshot")
+
+    def test_the_attempt_option_needs_a_resume(self):
+        with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stopped:
+            MATRIX.main(["pending-approval", "--attempt", "/x", "--dry-run"], {})
+        self.assertEqual(stopped.exception.code, 2)
 
 
 if __name__ == "__main__":
