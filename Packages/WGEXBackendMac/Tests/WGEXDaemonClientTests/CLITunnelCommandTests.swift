@@ -116,6 +116,21 @@ private struct CLITunnelCommandTests {
         #expect(try Self.snapshot(container) == before)
     }
 
+    @Test
+    func `a store that cannot be looked up is an error, a missing one holds no tunnels`() throws {
+        let container = try scratch()
+        defer { try? FileManager.default.removeItem(at: container) }
+        #expect(try CLITunnelCatalog.directory(container).read().tunnels.isEmpty)
+        let profiles = container.appendingPathComponent("profiles", isDirectory: true)
+        try FileManager.default.createDirectory(at: profiles, withIntermediateDirectories: true)
+        try ProfileDocumentFixture.write(Sample.tunnel("Kept"), to: profiles)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: container.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: container.path) }
+        #expect(throws: CocoaError.self) { try CLITunnelCatalog.directory(container).read() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: container.path)
+        #expect(try CLITunnelCatalog.directory(container).read().tunnels.map(\.name) == ["Kept"])
+    }
+
     private static func snapshot(_ root: URL) throws -> [String: Data] {
         var result: [String: Data] = [:]
         for case let url as URL in FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) ?? NSEnumerator() {

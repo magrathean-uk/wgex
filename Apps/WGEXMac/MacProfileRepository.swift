@@ -204,7 +204,10 @@
             working = true
             defer { working = false }
             let container = journalURL.deletingLastPathComponent()
-            guard FileManager.default.fileExists(atPath: container.path) else { return }
+            // A container that cannot be looked up is not a missing one: its keys and files would stay behind a reported success.
+            guard try ProfileStore.ifPresent({
+                try FileManager.default.attributesOfItem(atPath: container.path)
+            }) != nil else { return }
             // A damaged journal must not keep the listed profiles' keys behind.
             let journal = (try? readJournal()) ?? Journal()
             var ids = journal.retiring
@@ -290,8 +293,7 @@
         /// A file that holds no journal, or one with an entry that cannot be read, is set aside and work goes on with what is
         /// left of it: one damaged file must not refuse every later save. A file that cannot be read at all right now still throws.
         private func readJournal() throws -> Journal {
-            guard FileManager.default.fileExists(atPath: journalURL.path) else { return Journal() }
-            let data = try Data(contentsOf: journalURL)
+            guard let data = try ProfileStore.ifPresent({ try Data(contentsOf: journalURL) }) else { return Journal() }
             let found = (try? JSONDecoder().decode(Journal.self, from: data)) ?? Journal(damaged: true)
             guard found.damaged else { return found }
             let journal = found.withoutDeletions()

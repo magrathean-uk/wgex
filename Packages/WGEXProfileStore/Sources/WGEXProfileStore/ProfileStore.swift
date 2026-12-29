@@ -219,7 +219,7 @@ public actor ProfileStore {
 
     /// nil only when the system says that the file or folder is not there. Every other failure is thrown: a path that may not be
     /// looked up right now says nothing about what is stored there, and `fileExists` answers false for both.
-    private static func ifPresent<Value>(_ access: () throws -> Value) throws -> Value? {
+    public static func ifPresent<Value>(_ access: () throws -> Value) throws -> Value? {
         do { return try access() }
         catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) { return nil }
     }

@@ -93,7 +93,7 @@ private struct LeftoverKeyTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
         let denied = await repository().restore(manager: manager, protectedDataAvailable: true)
-        guard case .unavailable(.profilesUnreadable) = denied else {
+        guard case .unavailable = denied else {
             Issue.record("expected unavailable, got \(denied)"); return
         }
         let (result, wipes) = await clean(repository())

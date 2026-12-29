@@ -533,9 +533,10 @@ extension MobileProfileRepository {
     }
 
     private func readJournal() throws -> Journal {
-        guard FileManager.default.fileExists(atPath: journalURL.path) else { return Journal() }
-        do { return try JSONDecoder().decode(Journal.self, from: Data(contentsOf: journalURL)) }
-        catch { throw Failure.journalUnreadable }
+        do {
+            guard let data = try ProfileStore.ifPresent({ try Data(contentsOf: journalURL) }) else { return Journal() }
+            return try JSONDecoder().decode(Journal.self, from: data)
+        } catch { throw Failure.journalUnreadable }
     }
 
     private func writeJournal(_ journal: Journal) throws {
