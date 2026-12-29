@@ -15,31 +15,6 @@
         let externalForm = Data([0xA5, 0x5A])
     }
 
-    /// Holds the first preference write before it reaches `MacPersistence`, so a test can remove the app data under it.
-    @MainActor private final class PreferenceGate {
-        private var held: CheckedContinuation<Void, Never>?
-        private var arrival: CheckedContinuation<Void, Never>?
-        private var arrived = false
-
-        func enter() async {
-            guard !arrived else { return }
-            arrived = true
-            arrival?.resume()
-            arrival = nil
-            await withCheckedContinuation { held = $0 }
-        }
-
-        func waitForWrite() async {
-            guard !arrived else { return }
-            await withCheckedContinuation { arrival = $0 }
-        }
-
-        func release() {
-            held?.resume()
-            held = nil
-        }
-    }
-
     /// One uninstall through the production composition, with stub daemon, service operations and stores.
     @MainActor
     private struct UninstallRig {
@@ -231,6 +206,16 @@
             #expect(rig.log.all.last == "quit")
             #expect(rig.app.uiWork == nil)
             #expect(!FileManager.default.fileExists(atPath: rig.root.path))
+        }
+
+        @Test
+        func `a cancelled wait for a write that never comes returns and lets a late writer through`() async {
+            let gate = PreferenceGate()
+            let wait = Task { await gate.waitForWrite() }
+            await Task.yield()
+            wait.cancel()
+            await wait.value
+            await gate.enter()
         }
 
         @Test
