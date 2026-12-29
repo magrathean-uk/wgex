@@ -530,10 +530,11 @@ class FillHelpers(unittest.TestCase):
         script = (LAB / "tart/guest/auth-real.sh").read_text()
         block = script[script.index("  settings-sheet-fill)"):script.index("  approval-log)")]
         pattern = re.search(r'\[\[ "\$out" =~ (.+) \]\]; then', block)[1].replace("\\ ", " ")
+        # The expression as the shell holds it: its own anchors are what keeps a longer line out.
         for line in ("fill=entered mode=set field=secure pressed=modify", "fill=no-sheet", "fill=error mode=keys"):
-            self.assertRegex(line, "^(?:" + pattern.strip("^$") + ")$")
-        for line in ("fill=entered " + SECRET.decode(), "fill=entered mode=set extra"):
-            self.assertNotRegex(line, "^(?:" + pattern.strip("^$") + ")$")
+            self.assertRegex(line, pattern)
+        for line in ("fill=entered " + SECRET.decode(), "fill=entered mode=set extra", "extra fill=no-sheet"):
+            self.assertNotRegex(line, pattern)
 
     def test_applescript_returns_fixed_lines_only(self):
         script = (LAB / "tart/guest/fill-sheet.applescript").read_text()
