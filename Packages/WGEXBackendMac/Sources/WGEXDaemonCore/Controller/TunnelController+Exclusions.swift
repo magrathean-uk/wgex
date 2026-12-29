@@ -237,8 +237,10 @@ package extension TunnelController {
         var resources = resource(generation)
         let canary = resources.canaryRoute?.routes ?? []
         let current = resources.routes.filter { !canary.contains($0) }
-        let added = next.filter { !current.contains($0) }
-        let stale = current.filter { !next.contains($0) }
+        // Sets, as a plan may hold thousands of routes; the lists keep their order.
+        let installed = Set(current), wanted = Set(next)
+        let added = next.filter { !installed.contains($0) }
+        let stale = current.filter { !wanted.contains($0) }
         guard !added.isEmpty || !stale.isEmpty else { return }
         resources.routes = canary + current + added
         try updateResource(resources, generation: generation)
