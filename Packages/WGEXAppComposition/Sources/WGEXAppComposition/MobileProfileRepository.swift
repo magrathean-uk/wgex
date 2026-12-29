@@ -57,7 +57,8 @@ public final class MobileProfileRepository {
         case unavailable(Unavailable)
     }
 
-    /// Test seam: a point at which a test simulates sudden termination.
+    /// Test seam: a point at which a test simulates sudden termination. A save passes them in this order, `retired` once for each
+    /// replaced item, so not for a new tunnel; a deletion passes `deletionIntentWritten`, then `retired` once all its items are gone.
     public enum SavePoint: Equatable, Sendable {
         case intentWritten, keysStored, documentSaved, installed, committed, retired, deletionIntentWritten
     }
@@ -205,9 +206,9 @@ public final class MobileProfileRepository {
             await retireDirectly(intent.retired)
             return
         }
-        guard !journal.retiring.isEmpty else { return }
         do {
             try crashPoint?(.committed)
+            guard !journal.retiring.isEmpty else { return }
             try await retire(&journal)
             try writeJournal(journal)
         } catch { /* The journal keeps what remains for `restore()`. */ }
@@ -315,6 +316,7 @@ extension MobileProfileRepository {
             do { try await keychain.delete(id) }
             catch SecretStoreError.notFound { /* Already gone. */ }
         }
+        try crashPoint?(.retired)
         do { try await store.delete(profile.id) }
         catch ProfileStoreError.notFound { /* Idempotent on replay. */ }
         journal.pendingSaves.removeAll { $0.profileID == profile.id }
