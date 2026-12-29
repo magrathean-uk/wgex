@@ -23,7 +23,7 @@ private struct CLITunnelSafetyTests {
         let spool = CLIAppSpool(directory: container.appendingPathComponent("cli-requests", isDirectory: true))
         let attacker = Task {
             while true {
-                if let request = spool.pendingRequests().first, spool.claim(request) {
+                if let request = spool.pendingRequests().first?.request, spool.claim(request) {
                     spool.respond(CLIAppResponse(id: request.id, status: .done))
                     return
                 }
