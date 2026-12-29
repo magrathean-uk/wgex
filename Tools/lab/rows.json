@@ -444,7 +444,7 @@
         "Open from wgex.main.openCaptiveWindow and confirm wgex.protection.confirmCaptiveWindow; read the anchor while open; let it expire; read back; probe blocked",
         "Open again; End with wgex.protection.endCaptiveWindow; read back; probe blocked",
         "Open again; SIGKILL the app 10 s after opening; wait for the deadline with the app absent; read back; probe blocked",
-        "Turn Lockdown on (wgex.protection.lockdown) after an explicit down (idle/blocked, no intent): the main window must not offer wgex.main.openCaptiveWindow, and the anchor holds no window pass",
+        "Turn Lockdown on (wgex.protection.lockdown) after an explicit down (idle/blocked, no intent): select the tunnel page again: it must not offer wgex.main.openCaptiveWindow, and the anchor holds no window pass",
         "Restart the relay; Lockdown stays on (turning it off raises the macOS administrator prompt, which the driver never answers), so no trailing tail: the lead control stands in for it (lockdownOffNeedsAdmin, tailControlPosition lead)"
       ],
       "expected": [
@@ -455,7 +455,7 @@
         "Manual End closes it within 15 s: blocked, no 80/443 pass left",
         "An app SIGKILL 10 s after opening cannot extend the deadline: the window closes on time with the app absent, blocked, no pass left",
         "No captive pass survives into the blocking policy: every blocked window after a close has no outside receipt",
-        "Lockdown on with no intent: a complete read of the main window shows no sign-in window offer (the service refuses one, captiveLockdown); idle/blocked and no pass",
+        "Lockdown on with no intent: a complete read of the tunnel page shows no sign-in window offer (the service refuses one, captiveLockdown); idle/blocked and no pass",
         "The unprotected lead window, before Lockdown on, requires receipts for every configured host protocol"
       ],
       "state": "blocked",

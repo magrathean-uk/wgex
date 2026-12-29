@@ -799,6 +799,11 @@ def sidebar_rows(dump):
     return [identity for identity, _ in sorted(rows.items(), key=lambda item: item[1])]
 
 
+def settings_rows(dump):
+    """How many Settings pages the dump lists: the main window's sidebar shows them as rows below the profiles."""
+    return len(set(re.findall(r"\| id=(wgex\.settings\.tab\.[a-z]+) \|", dump)))
+
+
 def window_title(dump):
     """The dumped window's title; the main window titles itself with the selected profile name."""
     match = re.search(r"(?m)^AXWindow \| name=([^|\n]*?)\s*\|", dump)
@@ -2674,10 +2679,12 @@ class Session:
         except RuntimeError:
             raise RowFailure("captiveRefusalDownFailed", "explicit down before the Lockdown no-window step failed; see the step ledger") from None
         self.await_status("blocked", phase="idle")
-        # A read that shows the offer is kept, complete or not (read_dump's identifier). Its absence counts only in a complete
-        # read that also shows the Lockdown toggle; otherwise offered stays None.
+        # The toggle is on the Protection page and the offer on the tunnel page, and the window shows one of them: go back to
+        # the tunnel page first. A read that shows the offer is kept, complete or not (read_dump's identifier). Its absence
+        # counts only in a complete read that also shows the tunnel page's own action; otherwise offered stays None.
+        self.select_profile(profile)
         dump = self.read_dump("1", check=False, identifier=CAPTIVE_OPEN)
-        readable = dump_summary(dump, CAPTIVE_OPEN)["dump"] == "ok" and dump_carries(dump, LOCKDOWN_TOGGLE)
+        readable = dump_summary(dump, CAPTIVE_OPEN)["dump"] == "ok" and dump_carries(dump, MAIN_ACTION)
         offered = dump_carries(dump, CAPTIVE_OPEN)
         observation["lockdownWindow"] = dict(readable=readable, offered=offered if offered or readable else None,
                                              statusAfter=self.status(), passesAfter=self.captive_rules())
@@ -3002,10 +3009,10 @@ class Session:
         # M03-T07 phase B: the title first, from a targeted walk (the AXWindow line plus the toolbar action). The connected main
         # window's full walk took 224 s and then over the 360 s SSH deadline under host load; after Import and Connect the
         # title already names the profile, so the full dump (for the sidebar rows) is read only when it does not.
-        rows, title = [], window_title(self.walk_read("1", MAIN_ACTION, check=False))
+        rows, pages, title = [], 0, window_title(self.walk_read("1", MAIN_ACTION, check=False))
         while not title_form(title, name) and self.runner.monotonic() < deadline:
             dump = self.read_dump("1", deadline=deadline)
-            rows, title = sidebar_rows(dump), window_title(dump)
+            rows, pages, title = sidebar_rows(dump), settings_rows(dump), window_title(dump)
             if title_form(title, name) or identity in rows:
                 break
             self.pause(0.2)
@@ -3013,9 +3020,9 @@ class Session:
         if not title_form(title, name):
             if identity not in rows:
                 raise RowFailure("profileSelectionMismatch", f"no sidebar row for {name} ({identity}) in the accessibility dump")
-            # Up once per row always reaches the first row; then Down to the target's on-screen index.
+            # Up once per row, the Settings pages below the profiles included, always reaches the first row; then Down to the target's on-screen index.
             self.lab("gui", "activate", "WGEX")
-            for direction, count in [("up", len(rows)), ("down", rows.index(identity))]:
+            for direction, count in [("up", len(rows) + pages), ("down", rows.index(identity))]:
                 if count:
                     output = self.lab("gui", "keys", "WGEX", "1", "wgex.main.profiles", direction, str(count), "fallback", check=False)
                     keys.append(direction + " " + str(count))
