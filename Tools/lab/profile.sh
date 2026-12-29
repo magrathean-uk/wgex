@@ -36,7 +36,7 @@ for name in peer-state.sh peer-provision.sh; do
 done
 perl -e 'alarm shift; exec @ARGV or die "exec failed\n"' "$LAB_PEER_SHELL" "$peer" shell wg-peer -- sudo -n chmod go-rwx /etc/wireguard/wgex-lab/peer-state.sh /etc/wireguard/wgex-lab/provision.sh
 perl -e 'alarm shift; exec @ARGV or die "exec failed\n"' "$LAB_PEER_SHELL" "$peer" shell wg-peer -- sudo -n bash /etc/wireguard/wgex-lab/provision.sh profile "$variant" |
-  lab_ssh "umask 077; cat > /Users/$LAB_USER/lab/wgex-lab-$variant.conf; chmod 0600 /Users/$LAB_USER/lab/wgex-lab-$variant.conf" >/dev/null 2>&1
+  lab_ssh "umask 077; cat > /Users/$LAB_USER/lab/wgex-lab-$variant.conf && chmod 0600 /Users/$LAB_USER/lab/wgex-lab-$variant.conf" >/dev/null 2>&1
 printf 'profile copied privately: %s\n' "$variant"
 if [[ "$variant" == lockdown ]]; then
   printf 'Lockdown is a daemon global setting, not a WireGuard config key; the verdict runner checks its GUI state.\n'
