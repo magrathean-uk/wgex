@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("gate_ledger_under_test", ROOT / "Tools/lab/gate-ledger.py")
 G = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(G)
+RUN_TEXT = G.run_text  # setUp replaces it; the status tests need the real one
 SHA = "c0ffee" * 6 + "abcd"
 XCTEST = """Test Suite 'All tests' started
 Test Case '-[WGEXCoreTests.EnvelopeTests testRoundTrip]' passed (0.001 seconds).
@@ -42,7 +44,7 @@ class LedgerTests(unittest.TestCase):
         self.git = {("rev-parse", "HEAD"): SHA, ("status", "--porcelain", "--untracked-files=no"): "",
                     ("branch", "--remotes", "--contains", SHA): "  origin/main"}
 
-        def fake(argv, cwd=G.ROOT):
+        def fake(argv, cwd=G.ROOT, failed=""):
             if argv[0] == "git":
                 return self.git.get(tuple(argv[1:]), "")
             if argv[0] == "sw_vers":
@@ -81,6 +83,45 @@ class LedgerTests(unittest.TestCase):
         self.git[("status", "--porcelain", "--untracked-files=no")] = ""
         self.git[("branch", "--remotes", "--contains", SHA)] = ""
         self.assertIn("not public", G.candidate_problems(SHA)[0])
+
+    def status_queries(self, *results):
+        """The real run_text over a stubbed git, whose status calls end as `results` say, in order; the last one repeats."""
+        left = list(results)
+
+        def run(argv, **_):
+            if argv[:2] != ["git", "status"]:
+                return subprocess.CompletedProcess(argv, 0, self.git[tuple(argv[1:])] + "\n", "")
+            result = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(result, Exception):
+                raise result
+            code, out = result
+            return subprocess.CompletedProcess(argv, code, out, "")
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(G, "run_text", RUN_TEXT))
+        stack.enter_context(mock.patch.object(G.subprocess, "run", side_effect=run))
+        return stack
+
+    def test_a_status_query_that_failed_is_not_a_clean_checkout(self):
+        unknown = ["git status failed; whether tracked files match the candidate is unknown"]
+        changed = ["tracked files differ from the candidate commit"]
+        for label, result, expected in (("timeout", subprocess.TimeoutExpired("git", 60), unknown), ("OS error", OSError("no git"), unknown),
+                                        ("non-zero exit", (128, ""), unknown), ("non-zero exit with output", (1, " M a\n"), unknown),
+                                        ("clean", (0, ""), []), ("dirty", (0, " M Config/Base.xcconfig\n"), changed)):
+            with self.subTest(label), self.status_queries(result):
+                self.assertEqual(G.candidate_problems(SHA), expected)
+
+    def test_a_refusal_reports_the_check_that_caused_it(self):
+        self.begin()
+        app = self.tmp / "WGEX.app"
+        app.write_bytes(b"one")
+        for argv in (("step", "--ledger", str(self.ledger), "--name", "x", "--", "true"),
+                     ("binaries", "--ledger", str(self.ledger), "--label", "initial", str(app))):
+            # Only the first status query fails, so a second look would find nothing to report.
+            with self.subTest(argv[0]), self.status_queries((128, ""), (0, "")):
+                code, _, err = self.run_main(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn("git status failed", err)
+        self.assertEqual((self.data()["steps"], self.data()["binaries"]), ([], {}))
 
     def test_begin_records_environment_and_never_overwrites_a_ledger(self):
         self.assertEqual(self.begin()[0], 0)
