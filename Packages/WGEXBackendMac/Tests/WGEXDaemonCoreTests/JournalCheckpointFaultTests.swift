@@ -33,12 +33,14 @@ private struct JournalCheckpointFaultTests {
                     armed.withLock { $0 = nil }; throw DaemonFailure.stateSystem(EIO)
                 case .noSpace where write.name == "journal.json":
                     armed.withLock { $0 = nil }; throw DaemonFailure.stateSystem(ENOSPC)
-                case .logClear where write.name == "journal.log" && write.bytes == 0:
-                    armed.withLock { $0 = nil }; throw DaemonFailure.stateSystem(EIO)
                 default: break
                 }
             }, afterPublish: { name in
                 if name == "journal.json", armed.withLock({ $0 }) == .afterPublish {
+                    armed.withLock { $0 = nil }; throw DaemonFailure.stateSystem(EIO)
+                }
+            }, beforeTruncate: { name in
+                if name == "journal.log", armed.withLock({ $0 }) == .logClear {
                     armed.withLock { $0 = nil }; throw DaemonFailure.stateSystem(EIO)
                 }
             })
@@ -154,12 +156,32 @@ private struct JournalCheckpointFaultTests {
             let rig = try Rig()
             let journal = try DaemonJournal(directory: rig.directory)
             try Self.prepare(kind, journal)
+            // A record in the log that the failed clear leaves behind.
+            try journal.mutate(generation: nil) { $0.settings.lockdown.toggle() }
+            let stale = try #require(try rig.directory.read("journal.log"))
+            #expect(!stale.isEmpty)
             rig.armed.withLock { $0 = .logClear }
             try Self.change(kind, journal) // truncation failure is tolerated: stale records are skipped by sequence
-            try journal.mutate(generation: nil) { $0.settings.lockdown.toggle() }
+            #expect(rig.armed.withLock { $0 } == nil, "the log clear never reached the fault")
+            #expect(try rig.directory.read("journal.log") == stale)
+            let checkpoint = try JSONDecoder().decode(
+                JournalCheckpoint.self, from: #require(try rig.directory.read("journal.json")),
+            ).document
+            #expect(checkpoint.settings.lockdown)
+            switch kind {
+            case .allocation: #expect(checkpoint.generation.rawValue == 2)
+            case .trial: #expect(checkpoint.cutover != nil)
+            case .removal: #expect(checkpoint.cutover == nil)
+            }
+            let later = UUID()
+            try journal.mutate(generation: nil) { $0.pendingSecretDeletions.insert(later) }
             let expected = journal.snapshot()
-            #expect(try rig.directory.read("journal.json") != nil)
-            for _ in 0 ..< 2 { #expect(try rig.reopen().snapshot() == expected) }
+            #expect(expected.settings.lockdown && expected.pendingSecretDeletions.contains(later))
+            for _ in 0 ..< 2 {
+                let reopened = try rig.reopen()
+                #expect(reopened.snapshot() == expected)
+                #expect(reopened.sequence == journal.sequence)
+            }
         }
     }
 
