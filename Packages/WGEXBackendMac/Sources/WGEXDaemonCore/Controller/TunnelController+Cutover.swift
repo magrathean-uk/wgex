@@ -565,6 +565,9 @@ package extension TunnelController {
         snapshot.cutover = .rolledBack(reason: reason); snapshot.cutoverRollbackFailures = failures
         snapshot.phase = incomplete ? .failed(.backendUnavailable, blockedByPolicy: false, needsSecrets: false) : .idle
         snapshot.recoveryFailureReason = incomplete ? .reconciliationFailed : nil
+        if !incomplete {
+            clearTunnelDetails()
+        }
         // As measured, and never protected: the trial's engine and routes are gone (M08-T19b R1).
         snapshot.protection = await measuredProtection()
         operationLog("cutover rollback end reason=\(reason.rawValue) \(incomplete ? "incomplete" : "complete")")

@@ -12,14 +12,7 @@ package extension TunnelController {
         // Lockdown) the failure states render no blocking rules, so the honest word is unprotected.
         let protection = honest(requested == .blocked && !measured && !policyBlocksTraffic ? .unprotected : requested)
         if case .idle = phase {
-            snapshot.protectionNote = nil
-            snapshot.unresolvedExclusions = []
-            snapshot.localNetworkOverlaps = []
-            snapshot.resolvedExclusions = nil
-            snapshot.unsupportedExclusionPorts = []
-            snapshot.unsupportedIPv6ExclusionPorts = []
-            snapshot.systemDNSRoute = nil
-            rotation.awaitingIPv6 = false
+            clearTunnelDetails()
         }
         if case .active = phase {
             if maintenanceState.stableActiveSince == nil {
@@ -36,6 +29,18 @@ package extension TunnelController {
         }
         snapshot.phase = phase; snapshot.protection = protectionFailureReason == nil || isOpenWindow(protection) ? protection : .unknown
         recordPhase(); publish()
+    }
+
+    /// What the status says about a tunnel's network, which no idle status keeps.
+    func clearTunnelDetails() {
+        snapshot.protectionNote = nil
+        snapshot.unresolvedExclusions = []
+        snapshot.localNetworkOverlaps = []
+        snapshot.resolvedExclusions = nil
+        snapshot.unsupportedExclusionPorts = []
+        snapshot.unsupportedIPv6ExclusionPorts = []
+        snapshot.systemDNSRoute = nil
+        rotation.awaitingIPv6 = false
     }
 
     /// The event of the phase just taken: a failure carries its cause, so the log names it.
