@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 # just lab restart-up [--trials N] [--surface cli|app|both] [--profile split|full] [--timeout S] --out DIR
 # Restart the root daemon N times and record, per trial and per surface, how long until the tunnel can be brought up
-# (CLI `wgex up` accepted; or the app's Connect button leaves the tunnel idle) and until it is active. rc and message of
-# every attempt are kept. The daemon is restarted with launchctl kickstart: the product has no restart control of its own.
+# (CLI `wgex up` accepted; or the tunnel leaves idle after a press of the app's Connect button that was reported as delivered,
+# without which an app trial fails) and until it is active. rc and message of every attempt are kept. The daemon is
+# restarted with launchctl kickstart: the product has no restart control of its own.
 set -euo pipefail
 # shellcheck source=Tools/lab/tart/measure-lib.sh
 source "$(dirname "$0")/measure-lib.sh"
