@@ -40,11 +40,10 @@ public struct SystemHookShell: HookShelling {
 
     public func run(_ command: String, timeout: Duration) async -> HookShellResult {
         let cancelled = Mutex(false)
-        let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(returning: Self.execute(command, timeout: seconds, cancelled: cancelled))
+                    continuation.resume(returning: Self.execute(command, timeout: timeout, cancelled: cancelled))
                 }
             }
         } onCancel: {
@@ -64,7 +63,7 @@ public struct SystemHookShell: HookShelling {
         )
     }
 
-    private static func execute(_ command: String, timeout: TimeInterval, cancelled: borrowing Mutex<Bool>) -> HookShellResult {
+    private static func execute(_ command: String, timeout: Duration, cancelled: borrowing Mutex<Bool>) -> HookShellResult {
         var pipeEnds: [Int32] = [-1, -1]
         guard pipe(&pipeEnds) == 0 else { return HookShellResult(exitStatus: nil, launchFailed: true) }
         let (readEnd, writeEnd) = (pipeEnds[0], pipeEnds[1])
@@ -88,7 +87,8 @@ public struct SystemHookShell: HookShelling {
         close(writeEnd)
         guard started == 0 else { close(readEnd); return HookShellResult(exitStatus: nil, launchFailed: true) }
 
-        let deadline = Date().addingTimeInterval(timeout)
+        // Elapsed time, as the hook budget: a correction of the wall clock must neither cut a hook short nor extend it.
+        let deadline = ContinuousClock.now + timeout
         var output = Data(); var buffer = [UInt8](repeating: 0, count: 4096)
         var status: Int32 = 0; var exited = false; var timedOut = false
         func drain() {
@@ -101,7 +101,7 @@ public struct SystemHookShell: HookShelling {
         while !exited {
             drain()
             if waitpid(pid, &status, WNOHANG) == pid { exited = true; break }
-            if cancelled.withLock({ $0 }) || Date() >= deadline {
+            if cancelled.withLock({ $0 }) || ContinuousClock.now >= deadline {
                 timedOut = !cancelled.withLock { $0 }
                 kill(-pid, SIGKILL)
                 waitpid(pid, &status, 0); exited = true
