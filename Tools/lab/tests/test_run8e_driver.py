@@ -5,6 +5,7 @@ disabled its controls), GUI timing is measured from the press, not from before i
 counted a 116 s walk), evidence is collected before any cleanup step (offlineEn0Capture's tail never ran), and element
 searches use the helper's targeted walk (a complete walk of the connected main window took 142-161 s, longer than
 GUI_SEARCH). Recorded replies only; never a VM, never osascript."""
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -703,6 +704,37 @@ class VerdictSummaryTests(unittest.TestCase):
         self.assertEqual([warning.split(":", 1)[0] for warning in result["cleanupWarnings"]], ["remove-resolver"])
         _, result = replay.LiveReplayTests().run_recorded("M5.1-04")
         self.assertEqual(result["cleanupWarnings"], [])
+
+    def test_the_step_ledger_is_written_once_and_complete(self):
+        # A passing row, and one that stops in its first measured window; in both a fixture cleanup step fails as well.
+        for fail_generator in (False, True):
+            with self.subTest(fail_generator=fail_generator):
+                runner = FailingStepRunner(lambda arg: "verdict-actions.sh diagnostics-stop" in arg)
+                runner.fail_generator = fail_generator
+                sessions, writes, make, write_text = [], [], LIVE.Session, Path.write_text
+
+                def session(*args, **kw):
+                    sessions.append(make(*args, **kw))
+                    return sessions[-1]
+
+                def counted(path, data, *args, **kw):
+                    if path.name == "steps.json":
+                        writes.append(path)
+                    return write_text(path, data, *args, **kw)
+                with patch.object(LIVE, "Session", session), patch.object(Path, "write_text", counted):
+                    _, result = replay.LiveReplayTests().run_recorded("M5.1-04", runner, accepted=not fail_generator)
+                path = Path(result["buildRoot"]) / "steps.json"
+                self.assertEqual(writes, [path], "cleanup writes the finished ledger; nothing rewrites it")
+                self.assertEqual(result["rowCompleted"], not fail_generator)
+                ledger = sessions[0].ledger
+                expected = json.dumps(ledger, indent=2).encode()
+                self.assertEqual(path.read_bytes(), expected, "nothing joined the ledger after its write")
+                self.assertEqual(result["recordHashes"]["steps.json"], hashlib.sha256(expected).hexdigest())
+                self.assertEqual([item["cleanupWarning"] for item in steps(result) if "cleanupWarning" in item], result["cleanupWarnings"])
+                self.assertEqual(len(result["cleanupWarnings"]), 1, result["cleanupWarnings"])
+                gui = [item["end"] - item["start"] for item in ledger if item.get("argv", [])[:3] == ["just", "lab", "gui"] and "end" in item]
+                self.assertGreater(result["guiSeconds"], 0)
+                self.assertEqual(result["guiSeconds"], round(sum(gui), 3))
 
     def test_the_utun_capture_restarts_after_the_lead_reconnect(self):
         class Runner(run8.Run8Runner):
