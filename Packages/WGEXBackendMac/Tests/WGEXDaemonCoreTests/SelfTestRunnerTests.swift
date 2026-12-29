@@ -69,7 +69,13 @@ private struct SelfTestRunnerTests {
     func `the datagram goes to the first host of the first IPv4 route when TEST-NET is not routed, and to none without one`() throws {
         #expect(try plan(dns: nil, routes: ["10.0.0.0/8"]).datagramTarget == "10.0.0.1")
         #expect(try plan(dns: nil, routes: ["fd00::/8", "172.16.4.9/32"]).datagramTarget == "172.16.4.9")
-        #expect(try plan(dns: nil, routes: ["fd00::/8"]).datagramTarget == nil)
+        #expect(try plan(dns: nil, routes: ["fd00::/8"]).datagramTarget == "fd00::1")
+        #expect(try plan(dns: nil, routes: ["::/1", "8000::/1"]).datagramTarget == "2001:db8::1")
+        var own = try plan(dns: nil, routes: ["2001:db8:1::/64"])
+        own.ownAddresses = try [IPAddressRange("2001:db8:1::1/64")]
+        #expect(own.datagramTarget == "2001:db8:1::2")
+        #expect(try plan(dns: nil, routes: ["ff00::/8", "fe80::/64"]).datagramTarget == nil)
+        #expect(try plan(dns: nil, routes: []).datagramTarget == nil)
     }
 
     @Test

@@ -271,8 +271,8 @@ public nonisolated enum IOSOnDemandStrings {
 
         /// iOS shares the current SSID with an app whose VPN configuration is installed; no location prompt is shown.
         private func addCurrent() async {
-            guard let connectedNetwork else { return }
-            switch await connectedNetwork() {
+            guard let connectedNetwork, let reading = await model.readConnectedNetwork(connectedNetwork) else { return }
+            switch reading {
             case let .ssid(name):
                 switch model.iosOnDemand.add(name) {
                 case .added: listMessage = nil

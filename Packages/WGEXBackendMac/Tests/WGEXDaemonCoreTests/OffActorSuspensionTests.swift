@@ -5,6 +5,7 @@ import Testing
 import WGEXCore
 @testable import WGEXDaemonCore
 import WGEXDaemonProtocol
+import WGEXEngineInterface
 
 /// M1-25 F2: the engine create, the interface configure and the post-configure identity read run off the controller
 /// actor. Each is a new suspension point, so each is tested for responsiveness and for the generation fence on resumption.
@@ -45,6 +46,39 @@ private struct OffActorSuspensionTests {
         _ = try await start.value
         await probe.value
         #expect(await harness.controller.status.phase.isActive)
+    }
+
+    @Test(arguments: [BlockingReality.Point.inspect, .removeOwned, .removeAddresses])
+    func `a blocking adapter call in a trial rollback does not stall the controller actor`(
+        _ point: BlockingReality.Point,
+    ) async throws {
+        let block = ThreadBlock()
+        let harness = try ControllerHarness(portsTransform: { ports in
+            DaemonPorts(
+                engineFactory: ports.engineFactory, routes: ports.routes, dns: ports.dns, policy: ports.policy, resolver: ports.resolver,
+                device: BlockingReality.Device(base: ports.device, block: point == .removeAddresses ? block : nil),
+                verifier: ports.verifier, reality: BlockingReality(base: ports.reality, point: point, block: block),
+                selfTest: UnavailableSelfTestProbes(),
+            )
+        })
+        try await harness.install()
+        _ = try await harness.controller.startCutover(
+            profileID: harness.profile.id, connectionUID: ControllerHarness.uid,
+            confirmWithin: 60, secrets: ControllerHarness.bundle(),
+        )
+        let abort = Task { try await harness.controller.abortCutover(connectionUID: ControllerHarness.uid) }
+        defer { block.open() }
+        try await waitForCondition { block.entered }
+        let answered = Mutex(false)
+        let probe = Task {
+            _ = await harness.controller.status; _ = await harness.controller.currentGeneration
+            answered.withLock { $0 = true }
+        }
+        try await waitForCondition { answered.withLock { $0 } }
+        block.open()
+        try await abort.value
+        await probe.value
+        #expect(harness.journal.snapshot().cutover?.rollbackPending == false)
     }
 
     fileprivate struct Scenario: Sendable, CustomTestStringConvertible {
@@ -221,5 +255,49 @@ private extension Result {
         } else {
             false
         }
+    }
+}
+
+/// Blocks the calling thread in one of the calls a trial rollback makes to the reality or device adapter.
+private struct BlockingReality: DaemonRealityInspecting {
+    enum Point: Sendable { case inspect, removeOwned, removeAddresses }
+
+    struct Device: TunnelDeviceConfiguring {
+        let base: any TunnelDeviceConfiguring
+        let block: ThreadBlock?
+        func configure(_ identity: TunnelIdentity, addresses: [IPAddressRange], mtu: UInt16, generation: Generation) async throws {
+            try await base.configure(identity, addresses: addresses, mtu: mtu, generation: generation)
+        }
+
+        func removeAddresses(_ identity: TunnelIdentity, generation: Generation) async throws {
+            block?.block()
+            try await base.removeAddresses(identity, generation: generation)
+        }
+
+        func identity(afterConfiguring identity: TunnelIdentity) async throws -> TunnelIdentity {
+            try await base.identity(afterConfiguring: identity)
+        }
+
+        func identity(afterConfiguring identity: TunnelIdentity, engine: any EngineControlling?) async throws -> TunnelIdentity {
+            try await base.identity(afterConfiguring: identity, engine: engine)
+        }
+    }
+
+    let base: any DaemonRealityInspecting
+    let point: Point
+    let block: ThreadBlock
+
+    func inspect(_ resources: GenerationResources) async throws -> DaemonRealitySnapshot {
+        if point == .inspect {
+            block.block()
+        }
+        return try await base.inspect(resources)
+    }
+
+    func removeOwned(_ resources: GenerationResources) async throws {
+        if point == .removeOwned {
+            block.block()
+        }
+        try await base.removeOwned(resources)
     }
 }

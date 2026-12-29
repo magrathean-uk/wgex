@@ -116,9 +116,10 @@ public actor RouteTable: OwnedRouteInspecting {
         do {
             try Task.checkCancellation()
             let resource = try resource(generation)
-            guard routes.allSatisfy(resource.routes.contains), resource.identity != nil else { throw DaemonFailure.portNotOwned }
+            let journalled = Set(resource.routes)
+            guard routes.allSatisfy(journalled.contains), resource.identity != nil else { throw DaemonFailure.portNotOwned }
             for route in routes {
-                do { try await installRoute(route, resource: resource) }
+                do { try await installRoute(route, resource: resource, journalled: journalled) }
                 catch { throw Self.reported(error, route: route, canary: resource.canaryRoute) }
             }
         } catch let error as DaemonFailure where error.isPortFailure { throw error }
@@ -131,12 +132,12 @@ public actor RouteTable: OwnedRouteInspecting {
     }
 
     /// Adopts an owned route, replaces our own leaked canary, refuses anything foreign; adds only what is absent.
-    private func installRoute(_ route: RouteSpec, resource: GenerationResources) async throws {
+    private func installRoute(_ route: RouteSpec, resource: GenerationResources, journalled: Set<RouteSpec>) async throws {
         guard let identity = identity(for: route, resource: resource) else { throw DaemonFailure.portNotOwned }
         let fence = resource.fence(for: route)
         try await checkIdentity(identity, fence: fence)
         if let existing = try await lookup(route, identity: identity, canary: resource.canaryRoute) {
-            if owns(existing, route: route, resource: resource) {
+            if owns(existing, route: route, resource: resource, journalled: journalled) {
                 noteCanary(route, resource: resource, added: false)
                 return
             }
@@ -151,6 +152,7 @@ public actor RouteTable: OwnedRouteInspecting {
                 current,
                 route: route,
                 resource: resource,
+                journalled: journalled,
             ) else {
                 throw Self.refused(.foreignRoute)
             }
@@ -178,6 +180,7 @@ public actor RouteTable: OwnedRouteInspecting {
         do {
             guard let resource = journal.snapshot().resources.first(where: { $0.generation == generation }) else { return }
             let underlay = resource.canaryRoute?.routes ?? [], ipv6Halves = resource.canaryRoute?.ipv6Halves ?? []
+            let journalled = Set(resource.routes)
             for route in Self.removalOrder(resource) where (!canaryOnly || underlay.contains(route)) &&
                 only.map({ $0.contains(route) && (!underlay.contains(route) || ipv6Halves.contains(route)) }) ?? true
             {
@@ -185,7 +188,7 @@ public actor RouteTable: OwnedRouteInspecting {
                 guard let identity = identity(for: route, resource: resource),
                       try await removable(identity, canary: canary),
                       let current = try await lookup(route, identity: identity, canary: resource.canaryRoute),
-                      owns(current, route: route, resource: resource),
+                      owns(current, route: route, resource: resource, journalled: journalled),
                       try await removable(identity, canary: canary) else { continue }
                 let reply = try await send(.delete, route: route, identity: identity, canary: resource.canaryRoute)
                 guard reply.error == 0 || reply.error == ESRCH else { throw DaemonFailure.portSystem(code: reply.error) }
@@ -260,9 +263,10 @@ public actor RouteTable: OwnedRouteInspecting {
         return resource
     }
 
-    private func owns(_ message: RouteMessage, route: RouteSpec, resource: GenerationResources) -> Bool {
+    /// `journalled` holds `resource.routes`, so that a long route list is not searched once for each of its routes.
+    private func owns(_ message: RouteMessage, route: RouteSpec, resource: GenerationResources, journalled: Set<RouteSpec>) -> Bool {
         guard let identity = identity(for: route, resource: resource) else { return false }
-        return resource.routeFlags & GenerationResources.protocol2RouteFlag != 0 && resource.routes.contains(route)
+        return resource.routeFlags & GenerationResources.protocol2RouteFlag != 0 && journalled.contains(route)
             && route.interfaceName == identity.name && message.hasOwnershipMark && message.matches(route, index: identity.interfaceIndex)
             && matchesCanary(message, route: route, canary: resource.canaryRoute)
     }

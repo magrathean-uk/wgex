@@ -17,6 +17,19 @@ private struct IOSOnDemandEditorTests {
 
     private static let lists: [[String]] = [[], ["Home", "Cafe"]]
 
+    @Test func `a late current network is dropped once the rule, the editor or the request moved on`() async throws {
+        let model = try editor(policy: .iosInterfaces(.wifiOnly(.onlySSIDs(["Office"]))))
+        #expect(await model.readConnectedNetwork { .ssid("Home") } == .ssid("Home"))
+        #expect(await model.readConnectedNetwork { model.iosOnDemand.match = .except; return .ssid("Home") } == nil)
+        #expect(await model.readConnectedNetwork { model.iosOnDemand.wifi = false; return .ssid("Home") } == nil)
+        #expect(await model.readConnectedNetwork { model.dropConnectedNetworkRequest(); return .ssid("Home") } == nil)
+        let older = await model.readConnectedNetwork {
+            #expect(await model.readConnectedNetwork { .ssid("Newer") } == .ssid("Newer"))
+            return .ssid("Older")
+        }
+        #expect(older == nil)
+    }
+
     /// The policy every combination must write, derived independently of the form.
     private static func expected(cellular: Bool, wifi: Bool, match: Match, names: [String]) -> OnDemandPolicy {
         if !cellular, !wifi {

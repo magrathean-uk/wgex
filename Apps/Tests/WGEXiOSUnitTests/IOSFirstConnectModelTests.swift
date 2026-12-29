@@ -19,6 +19,21 @@
         func nudge(address _: String) async {}
     }
 
+    /// Holds its address lookup until released, also when the run is cancelled; its request then times out.
+    private struct HeldProbes: IOSSelfTestProbing {
+        let reached: AsyncStream<Void>.Continuation
+        let held: AsyncStream<Void>
+        func resolve(host _: String, server _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { .noAnswer }
+        func addresses(host _: String, timeout _: Duration) async -> [String] {
+            reached.finish()
+            await Task.detached { for await _ in held {} }.value
+            return ["198.51.100.7"]
+        }
+
+        func head(host _: String, address _: String, timeout _: Duration) async -> IOSSelfTestProbeOutcome { .timedOut }
+        func nudge(address _: String) async {}
+    }
+
     /// What the app does with the self-test's verdict, and what it watches after setup, on the fake backend.
     @MainActor @Suite(.serialized)
     private struct IOSFirstConnectModelTests {
@@ -84,6 +99,41 @@
             await test.value
             #expect(model.selfTestFailure == nil && model.selfTestProgress == nil)
             #expect(model.migration?.selfTestDue(for: id) == true && !fake.calls.contains(.stop(id)))
+            await TunnelListSupport.finish(model, runner)
+        }
+
+        @Test
+        func `a cancelled run that reports late does not replace a newer run's progress`() async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home"])
+            let id = migrated(model)
+            await model.setTunnel(id, on: true)
+            try await TunnelListSupport.until { model.isTunnelOn(id) }
+            let (reached, signal) = AsyncStream<Void>.makeStream()
+            let (held, release) = AsyncStream<Void>.makeStream()
+            model.selfTestTiming = (.seconds(60), .seconds(30))
+            model.selfTestProbes = HeldProbes(reached: signal, held: held)
+            let older = Task { await model.runSelfTest(id, connectionStart: .now - 60) }
+            for await _ in reached {}
+            older.cancel()
+            model.selfTestProbes = ScriptedProbes(answers: .success)
+            // The newer run's web request brings nothing on a constant count, and the run waits to try again.
+            model.readStatistics = {
+                try TunnelStatistics(
+                    generation: 1, sampledAt: .now, interfaceName: "utun1", listenPort: nil,
+                    peers: [PeerStatistics(
+                        publicKey: PrivateKey.generate().publicKey(), endpoint: nil, lastHandshake: .now,
+                        rxBytes: 10, txBytes: 10, persistentKeepalive: nil,
+                    )],
+                )
+            }
+            let newer = Task { await model.runSelfTest(id, connectionStart: .now - 60) }
+            try await TunnelListSupport.until { model.selfTestProgress?.traffic == .failed(.noTraffic) }
+            release.finish()
+            await older.value
+            #expect(model.selfTestProgress?.traffic == .failed(.noTraffic))
+            #expect(model.selfTestProfileID == id)
+            newer.cancel()
+            await newer.value
             await TunnelListSupport.finish(model, runner)
         }
 

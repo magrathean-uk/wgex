@@ -67,12 +67,17 @@
         }
 
         /// The tunnel the Tunnel menu acts on: a start in flight first (so Cancel never names the tunnel being left), else the
-        /// running tunnel, else the selected one.
+        /// running tunnel, else the selected one. While on-demand is being armed or disarmed it is that tunnel, or none if it
+        /// left the list: another tunnel's name must not stand in for it.
         var connectionCommandTarget: TunnelProfile? {
-            if case let .connecting(id) = pendingAction, let profile = profiles.first(where: { $0.id == id }) {
-                return profile
+            switch pendingAction {
+            case let .arming(id), let .disarming(id):
+                profiles.first { $0.id == id }
+            case let .connecting(id):
+                profiles.first { $0.id == id } ?? activeProfile
+            case .disconnecting, nil:
+                activeProfile
             }
-            return activeProfile
         }
 
         /// The Tunnel menu's command, resolved from the same state its action runs on.

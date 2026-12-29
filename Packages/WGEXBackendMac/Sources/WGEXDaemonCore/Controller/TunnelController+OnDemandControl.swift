@@ -266,7 +266,7 @@ internal extension TunnelController {
         await pauseOnDemand(.releasing(id))
         guard release.stopsIntent, let intent = releasedIntent(id) else {
             await pauseOnDemand(.cleanup(id))
-            await deleteSecretsUnlessRetained(id)
+            try await deleteSecretsUnlessRetained(id)
             return
         }
         let retains = await bootIntentRetains(id)
@@ -295,10 +295,14 @@ internal extension TunnelController {
 
     /// Deletes the bundle unless a retention reason holds (`secretsRetained`). Retention is read inside the profile's ordered
     /// secret writes, after every publication decided before it, and a claim whose publication has not committed yet counts
-    /// as retention, so a claim can never land between the check and the deletion.
-    func deleteSecretsUnlessRetained(_ id: UUID) async {
-        _ = try? await secretWrite(id) { controller in
-            guard await !controller.secretsRetained(id) else { return }
+    /// as retention, so a claim can never land between the check and the deletion. A failed deletion is thrown, and so is
+    /// `OnDemandReleaseDeferred` when only a manual command's hold kept the bundle: in both cases the release stays owed.
+    func deleteSecretsUnlessRetained(_ id: UUID) async throws {
+        try await secretWrite(id) { controller in
+            let boot = await controller.bootIntentRetains(id)
+            guard !boot, !controller.claimedInMemory(id) else { return }
+            // A hold ends with its command, so it does not settle what becomes of the bundle.
+            guard !controller.admissions.isHeld(id) else { throw OnDemandReleaseDeferred() }
             try await controller.secrets.deleteBundle(profileID: id)
         }
     }
@@ -320,8 +324,13 @@ internal extension TunnelController {
     }
 
     func retainedInMemory(_ id: UUID) -> Bool {
+        claimedInMemory(id) || admissions.isHeld(id)
+    }
+
+    /// The reasons in memory that outlast the commands in flight.
+    private func claimedInMemory(_ id: UUID) -> Bool {
         intended?.profileID == id || journal.snapshot().intent?.profileID == id || onDemand.armed?.profileID == id
-            || publishing[id, default: 0] > 0 || admissions.isHeld(id)
+            || publishing[id, default: 0] > 0
     }
 
     /// Whether start-before-login is a retention reason for the profile's secrets.

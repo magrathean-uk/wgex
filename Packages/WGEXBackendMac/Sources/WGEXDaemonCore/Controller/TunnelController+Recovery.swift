@@ -136,10 +136,7 @@ public extension TunnelController {
         if operationID == slot {
             operation = nil
         }
-        let events = pendingEvents; pendingEvents = []
-        for (event, epoch) in events {
-            await consume(event, generation: epoch)
-        }
+        await deliverPendingEvents()
     }
 
     /// Expiry has already published its measured state and must back off: the runtime's requeue waits 5, 15, 60 s, and a
@@ -184,13 +181,14 @@ public extension TunnelController {
         try requireNoUninstall() // The commit boundary: the secure-install read above may have suspended across an uninstall.
         guard !settings.lockdown || !cutoverIsArmed else { return false }
         guard (1 ... 3600).contains(settings.captiveWindowSeconds) else { throw DaemonFailure.controllerInvalidConfiguration }
-        self.settings = settings
         try journal.mutate(generation: generation) {
             $0.settings = settings
             if $0.protectionOwnerUID == nil {
                 $0.protectionOwnerUID = connectionUID
             }
         }
+        // Only what the journal holds is shown or acted on: a rejected write leaves the old values in force.
+        self.settings = settings
         var current = journal.snapshot().pfPolicy
         if settings.lockdown, TunnelController.isCaptive(current) {
             // An open sign-in window is never carried into Lockdown. Its record stays for the close that follows.
@@ -456,13 +454,13 @@ package extension TunnelController {
 
     private func finishRecoverySettings(_ requested: MacGlobalSettings, uid: UInt32?) async throws {
         try requireNoUninstall()
-        settings = requested
         try journal.mutate(generation: generation) {
             $0.settings = requested
             if $0.protectionOwnerUID == nil {
                 $0.protectionOwnerUID = uid
             }
         }
+        settings = requested
         try await ensureStartupProtection()
         clearPolicyFailure()
         // The measured word, not an assumed one: `ensureStartupProtection` has just published what the loaded text does, and a

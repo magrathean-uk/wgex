@@ -364,6 +364,33 @@ private struct OnDemandTransitionTests {
         #expect(rig.intent?.startedOnDemand == true)
     }
 
+    @Test
+    func `a connect decided before an update is not decided again while admission is closed`() async throws {
+        let rig = try await OnDemandRig(.interfaces(.ethernetOnly), underlay: OnDemandRig.wifi)
+        try await rig.arm(); await rig.idle()
+        let decisions = Shared(0)
+        let first = Parking(), later = Parking()
+        let (parked, sink) = AsyncStream<Void>.makeStream()
+        await rig.controller.setOnDemandActionPause { _ in
+            let count = decisions.withLock { $0 += 1; return $0 }
+            if count == 1 {
+                await first.park(cancellable: false) { sink.yield(()) }
+            } else {
+                await later.park(cancellable: false) {}
+            }
+        }
+        defer { first.release(); later.release() }
+        try await rig.path(OnDemandRig.ethernet)
+        for await _ in parked {
+            break
+        }
+        try await rig.controller.prepareForUpdate()
+        first.release()
+        try await waitForCondition { await !rig.controller.onDemand.evaluating || decisions.withLock { $0 } > 1 }
+        #expect(decisions.withLock { $0 } == 1)
+        #expect(rig.intent == nil)
+    }
+
     // MARK: H15 publication
 
     @Test

@@ -58,6 +58,8 @@ private struct MacFirstConnectSelfTestTests {
         func trial() async { trials += 1; await hold() }
         func end() { ends += 1; dropped += Task.isCancelled ? 1 : 0 }
         func finish() { finishes += 1; dropped += Task.isCancelled ? 1 : 0 }
+        /// The first status read waits to be released.
+        func finishHeldOnce() async { finish(); if finishes == 1 { await hold() } }
         func release() { gate?.resume(); gate = nil }
     }
 
@@ -79,6 +81,24 @@ private struct MacFirstConnectSelfTestTests {
         // Ended once by the cancel and once more after the trial's answer: the tunnel must not stay up.
         #expect(await calls.ends == 2)
         #expect(await calls.finishes == 1)
+        #expect(await calls.dropped == 0)
+    }
+
+    @Test func `Cancel Test during the last status read wins over a pass`() async {
+        let calls = Calls()
+        let passed = Self.result()
+        let test = MacFirstConnectSelfTest(
+            prepare: {}, trial: { _ in .passed(passed) }, finish: { await calls.finishHeldOnce() }, end: { _ in await calls.end() },
+        )
+        let id = UUID()
+        let running = Task { await test.run(profileID: id) }
+        while await !calls.holding { await Task.yield() }
+        running.cancel()
+        await test.cancel(profileID: id)
+        await calls.release()
+        #expect(await running.value == .cancelled)
+        #expect(await calls.ends == 2)
+        #expect(await calls.finishes == 2)
         #expect(await calls.dropped == 0)
     }
 

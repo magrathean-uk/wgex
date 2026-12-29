@@ -83,14 +83,29 @@ public extension TunnelController {
     private func scheduleCaptiveClose(after duration: Duration) {
         captiveTask?.cancel()
         captiveTask = Task { [weak self, clock] in
-            do { try await clock.sleep(for: duration); try Task.checkCancellation(); try await self?.closeCaptiveWindow() }
+            do { try await clock.sleep(for: duration); try Task.checkCancellation(); try await self?.closeCaptiveWindow(atDeadline: true) }
             catch { /* Cancellation is expected on replacement or manual close. The journal retains a failed close. */ }
         }
     }
 
     func closeCaptiveWindow() async throws {
+        try await closeCaptiveWindow(atDeadline: false)
+    }
+
+    /// `atDeadline` is the window's own timer. The wait for the slot ignores cancellation and More Time may have committed
+    /// during it, so the timer closes only a window whose time is up. The request closes at once.
+    private func closeCaptiveWindow(atDeadline: Bool) async throws {
         await drainLifecycle()
-        guard journal.snapshot().captiveWindow != nil else { return }
+        guard let window = journal.snapshot().captiveWindow else { return }
+        if atDeadline {
+            // Cancelled: another timer replaced this one, or the window's work ended.
+            guard !Task.isCancelled else { return }
+            guard CaptiveWindowModel.isExpired(window, continuous: clock.now) else {
+                // An extension that recorded its deadline and then failed left no timer for it.
+                scheduleCaptiveClose(after: window.continuousDeadline - clock.now)
+                return
+            }
+        }
         onDemandInputReceived()
         defer { onDemandInputApplied(.inputSettled) }
         let epoch = generation

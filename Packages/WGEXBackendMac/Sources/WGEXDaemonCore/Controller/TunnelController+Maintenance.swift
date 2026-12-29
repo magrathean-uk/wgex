@@ -44,13 +44,17 @@ extension TunnelController {
 
     package var selectedEndpoints: [PublicKey: Endpoint] {
         var selected: [PublicKey: Endpoint] = [:]
-        for (peer, values) in rotation.candidates {
-            let index = rotation.indices[peer] ?? 0
-            if values.indices.contains(index) {
-                selected[peer] = values[index]
-            }
+        for peer in rotation.candidates.keys {
+            selected[peer] = selectedEndpoint(of: peer)
         }
         return selected
+    }
+
+    /// The candidate one peer is on, without building the whole dictionary.
+    package func selectedEndpoint(of peer: PublicKey) -> Endpoint? {
+        guard let values = rotation.candidates[peer] else { return nil }
+        let index = rotation.indices[peer] ?? 0
+        return values.indices.contains(index) ? values[index] : nil
     }
 
     package func performResolve(

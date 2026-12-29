@@ -40,6 +40,30 @@ private struct UnderlayResolverTests {
     }
 
     @Test
+    func `a lookup that ends after an invalidation leaves a full cache alone`() async throws {
+        let engine = HeldEngineResolver(held: "old.example.test")
+        let resolver = UnderlayResolver(engine: engine, clock: HostClock())
+        let underlay = ControllerHarness.underlay
+        let (parked, sink) = AsyncStream<Void>.makeStream()
+        await engine.onParked { sink.yield(()) }
+        let old = Task { try await resolver.resolve(host: "old.example.test", underlay: underlay) }
+        defer { engine.parking.release() }
+        for await _ in parked {
+            break
+        }
+        await resolver.invalidate()
+        for index in 0 ..< 128 {
+            _ = try await resolver.resolve(host: "peer\(index).example.test", underlay: underlay)
+        }
+        engine.parking.release()
+        _ = try await old.value
+        _ = try await resolver.resolve(host: "peer0.example.test", underlay: underlay)
+        #expect(await engine.count == 129)
+        _ = try await resolver.resolve(host: "old.example.test", underlay: underlay)
+        #expect(await engine.count == 130)
+    }
+
+    @Test
     func `a lookup through the tunnel binds to the tunnel and asks only the tunnel's servers, never the underlay's`() async throws {
         let engine = FakeEngineResolver(response: Data(#"{"a":["198.51.100.7"],"aaaa":[],"ttl":60}"#.utf8))
         let resolver = UnderlayResolver(engine: engine)
@@ -147,5 +171,31 @@ private struct UnderlayResolverTests {
         await #expect(throws: DaemonFailure.startup(.resolverUnavailable)) { _ = try await harness.start() }
         #expect(await harness.controller.status.protectionNote != .ipv6Unavailable)
         await harness.controller.cancelBackgroundWork()
+    }
+}
+
+/// Answers every name, and holds the first lookup of `held` until released.
+private actor HeldEngineResolver: EngineResolveCalling {
+    nonisolated let parking = Parking()
+    private let held: String
+    private var parkedOnce = false
+    private var parked: @Sendable () -> Void = {}
+    private(set) var count = 0
+
+    init(held: String) {
+        self.held = held
+    }
+
+    func onParked(_ action: @escaping @Sendable () -> Void) {
+        parked = action
+    }
+
+    func resolve(host: String, v4 _: UInt32?, v6 _: UInt32?, resolvers _: [String]) async throws -> Data {
+        count += 1
+        if host == held, !parkedOnce {
+            parkedOnce = true
+            await parking.park(cancellable: false, onParked: parked)
+        }
+        return Data(#"{"a":["192.0.2.1"],"aaaa":["2001:db8::1"],"ttl":60}"#.utf8)
     }
 }

@@ -100,8 +100,8 @@
 
         /// Reads the connected network through the app's CoreWLAN adapter; Location is requested there, on this action.
         private func addConnected() async {
-            guard let connectedNetwork else { return }
-            switch await connectedNetwork() {
+            guard let connectedNetwork, let reading = await model.readConnectedNetwork(connectedNetwork) else { return }
+            switch reading {
             case let .ssid(name):
                 switch model.draft.onDemandForm.add(name) {
                 case .added: listMessage = nil

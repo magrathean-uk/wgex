@@ -134,6 +134,13 @@ private struct IOSFirstConnectTests {
         #expect(cause == .noTraffic && progress.traffic == .skipped(.splitTunnel))
     }
 
+    @Test func `A split tunnel counts the DNS reply in the last pass of the budget`() async {
+        let readings = [IOSSelfTestReading](repeating: .unreadable, count: 23) + [fresh(rx: 100), fresh(rx: 400)]
+        let (result, calls) = await run(readings, full: false)
+        #expect(result == .passed)
+        #expect(calls == ["dns"])
+    }
+
     @Test func `A quiet split tunnel without DNS handshakes on the test's own datagram and passes`() async throws {
         let plan = try IOSSelfTestPlan(profile: profile(dns: [], routes: ["192.168.1.0/24"]), connectionStart: start)
         #expect(plan.nudgeTarget == "192.168.1.1" && !plan.fullTunnel)
@@ -374,7 +381,9 @@ private extension IOSFirstConnectTests {
         var split = IOSSelfTestProgress()
         split.handshake = .passed; split.dns = .skipped(.noDNS); split.traffic = .skipped(.splitTunnel); split.fallback = .passed
         let rows = PlatformStrings.selfTestRows(split)
-        #expect(rows.count == 4 && rows[1].state.hasPrefix("Skipped") && rows[2].state.hasPrefix("Skipped"))
+        #expect(rows.count == 4 && rows[2].state.hasPrefix("Skipped"))
+        // The tunnel may have a DNS server that is not asked: the row must not deny it.
+        #expect(rows[1].state == "Skipped: no DNS server to test through this tunnel")
         var full = IOSSelfTestProgress()
         full.handshake = .passed; full.dns = .passed; full.traffic = .failed(.noTraffic)
         let fullRows = PlatformStrings.selfTestRows(full)

@@ -158,6 +158,25 @@
             #expect(!rig.model.canCancelOperation)
         }
 
+        @Test(arguments: [true, false])
+        func `arming or disarming names its own tunnel, not the running or selected one`(arming: Bool) async throws {
+            let rig = try rig(.armedUp)
+            rig.model.pendingAction = arming ? .arming(rig.b.id) : .disarming(rig.b.id)
+            for selected in [rig.a.id, rig.b.id] {
+                rig.model.selectedProfileID = selected
+                let command = rig.model.tunnelMenuCommand
+                #expect(command.target == rig.b.id)
+                #expect(command.title.contains("Bravo"))
+                #expect(command.operation == .none)
+                #expect(!command.enabled)
+            }
+            await rig.model.toggleActiveConnection()
+            #expect(rig.log.arms.isEmpty && rig.log.disarms.isEmpty && rig.log.stops == 0)
+            rig.model.pendingAction = arming ? .arming(UUID()) : .disarming(UUID())
+            #expect(rig.model.tunnelMenuCommand.target == nil)
+            #expect(!rig.model.tunnelMenuCommand.title.contains("Alpha"))
+        }
+
         @Test func `the cancel shortcut on a start the service reports stops it without disarming`() async throws {
             let rig = try rig(.preparing)
             #expect(rig.model.presentation.action == .cancel)

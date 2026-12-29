@@ -14,10 +14,6 @@
         private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.magrathean.WGEXApp", category: "statusimage")
 
         /// Returns the same template until the mark changes; age updates allocate nothing.
-        public static func make(for verdict: ProtectionVerdict) -> NSImage {
-            make(for: verdict.menuBarIcon)
-        }
-
         /// `attention` is the same mark with a small dot: still one template image, so every menu bar tints it.
         public static func make(for state: MenuBarIconState, attention: Bool = false) -> NSImage {
             if let cached, cached.0 == state, cached.1 == attention {

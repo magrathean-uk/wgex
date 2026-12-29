@@ -18,7 +18,7 @@ public nonisolated extension PlatformStrings {
     static let selfTestWaiting = "Waiting"
     static let selfTestPassed = "Passed"
     static let selfTestFailed = "Failed"
-    static let selfTestSkippedNoDNS = "Skipped: this tunnel has no DNS server"
+    static let selfTestSkippedNoDNS = "Skipped: no DNS server to test through this tunnel"
     static let selfTestSkippedSplit = "Skipped: split tunnel"
     static let selfTestSkippedNotNeeded = "Skipped: not needed"
 
