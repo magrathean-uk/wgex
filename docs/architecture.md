@@ -74,74 +74,25 @@ Networking ownership is always in the privileged or extension process. UI proces
 
 ## 3. Data model (`WGEXCore`)
 
-```swift
-public struct TunnelProfile: Codable, Sendable, Identifiable, Hashable {
-    public let id: UUID
-    public var schemaVersion: Int                 // 1
-    public var name: String                       // 1...128 chars, no control chars
-    public var interface: InterfaceConfiguration
-    public var peers: [PeerConfiguration]         // 1...1024, unique public keys
-    public var secrets: SecretReferences          // where the private key, PSKs and carrier credentials live
-    public var transport: TransportPolicy         // candidates; `.udp` only until phase 6
-    public var protection: ProtectionPolicy       // per-profile protection options (global Mac settings live elsewhere)
-    public var onDemand: OnDemandPolicy           // iOS/tvOS
-    public var macOptions: MacProfileOptions      // startBeforeLogin, autoConnectAtLogin
-    public var original: OriginalText?            // retained import text with secret placeholders
-    public var createdAt: Date
-    public var updatedAt: Date
-}
+The source files hold the declarations; this section says what they are for.
 
-public struct InterfaceConfiguration: Codable, Sendable, Hashable {
-    public var addresses: [IPAddressRange]        // ≥1
-    public var listenPort: UInt16?
-    public var mtu: UInt16?                       // validated 576/1280...9000; effective MTU is computed per backend (§7.2, §9)
-    public var dns: [DNSServer]                   // ≤64
-    public var searchDomains: [String]
-    public var publicKey: PublicKey               // derived at import; display without unlocking secrets
-}
-
-public struct PeerConfiguration: Codable, Sendable, Hashable, Identifiable {
-    public var id: PublicKey { publicKey }
-    public var publicKey: PublicKey
-    public var hasPresharedKey: Bool
-    public var allowedIPs: [IPAddressRange]       // ≤4096
-    public var endpoint: Endpoint?                // host or literal + port
-    public var persistentKeepalive: UInt16?
-}
-
-public struct SecretReferences: Codable, Sendable, Hashable {
-    public var privateKey: SecretRef              // .keychain(persistentRef) | .daemonStore(id)
-    public var presharedKeys: [PublicKey: SecretRef]
-    public var carrierCredentials: [TransportID: SecretRef]
-}
-
-public struct ProtectionPolicy: Codable, Sendable, Hashable {
-    public var ios: IOSProtection                 // includeAllNetworks, excludeLocalNetworks, excludeCellularServices, excludeAPNs, excludeDeviceCommunication (all explicit; applied on NEVPNProtocol)
-    public var tv: TVProtection                   // enforceRoutes (true), allowLAN (true; excludedRoutes for LAN prefixes)
-    public var dnsPolicy: DNSPolicy               // .tunnelAll | .split([String]) | .systemDefault (warns)
-    public var ipv6Policy: IPv6Policy             // .tunnel | .blockOutside | .allowOutside (required when the profile is v4-only with a full-tunnel route)
-}
-
-/// Daemon-global Mac settings, not per profile (XPC `setGlobalSettings`).
-public struct MacGlobalSettings: Codable, Sendable, Hashable {
-    public var lockdown: Bool                     // ADR-009
-    public var allowLAN: Bool                     // default true; no longer read by the packet filter
-    public var captiveWindowSeconds: Int          // default 120
-    public var notifications: Bool                // default true; not read, no notification is sent (ADR-021)
-}
-
-public enum OnDemandPolicy: Codable, Sendable, Hashable {
-    case off
-    case always(exceptSSIDs: [String])            // interfaceTypeMatch .any; tvOS ignores the SSID list
-    case wifiOnly(exceptSSIDs: [String])
-    case cellularOnly                             // iOS only
-}
-
-public struct OriginalText: Codable, Sendable, Hashable {
-    public var text: String                       // secrets replaced by "$WGEX_SECRET:<ref-id>$"
-    public var sha256OfOriginal: Data
-}
-```
+- **[`TunnelProfile`](../Packages/WGEXCore/Sources/WGEXCore/Values/TunnelProfile.swift)** is the stored document of one tunnel: name, interface, peers, secret references, transport, protection, on-demand policy, Mac start options, exclusions, hook lines and the retained import text. It never holds a key. Optional settings added later decode to a default when an older document lacks them.
+- **[`InterfaceConfiguration` and `PeerConfiguration`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/InterfaceConfiguration.swift)** hold the `[Interface]` and `[Peer]` settings. The public key is derived at import, so showing it needs no secret. `installsNoRoutes` is wg-quick's `Table = off`. [`TunnelMTU`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/TunnelMTU.swift) sets the MTU bounds; the effective MTU is computed per backend (§7.2, §9).
+- **[`SecretReferences`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/SecretReferences.swift)** says where the private key, the preshared keys and the carrier credentials live: a Keychain reference or an id in the daemon's store.
+- **[`TransportPolicy`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/TransportPolicy.swift)** lists the transport candidates; only `.udp` exists until phase 6.
+- **[`ProtectionPolicy`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/ProtectionPolicy.swift)** holds the protection options of one tunnel:
+  - `killSwitch` blocks traffic outside the tunnel, the local network included, while the tunnel is connecting, up or failed. Apple TV cannot enforce it. It is off for a new tunnel. A document stored before the field existed decodes with it on for the Mac and off elsewhere.
+  - `alwaysOnLockdown` is off by default and implies the kill switch. On the Mac the tunnel's first completed handshake arms the daemon's global Lockdown, so a failed start does not arm it. From then on, across reboots, nothing leaves the Mac unless a WGEX tunnel is up, until the person turns the global Lockdown switch off; turning this option off does not release it. On iPhone and iPad it forces all traffic through the tunnel and connects it on every interface. Apple TV does not have it. [Protection semantics](protection-semantics.md) says how each platform applies both options.
+  - `dnsPolicy` and `ipv6Policy` say what happens to DNS and to IPv6 outside the tunnel. `effectiveIPv6Policy` blocks IPv6 for an IPv4-only full tunnel unless the person allows it.
+  - `ios` and `tv` hold the platform flags. `effectiveIOS` is what the iPhone and iPad provider applies once the kill switch and lockdown are counted in.
+- **[`OnDemandPolicy`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/ProtectionPolicy.swift)** is in the same file. Each platform's rules come from `OnDemandCompiler` (§5.1, §9):
+  - `off`.
+  - `always` and `wifiOnly`, each with a list of excepted SSIDs, and `cellularOnly` (iOS only). Apple TV ignores the SSIDs and connects on any interface.
+  - `interfaces` (macOS only): Ethernet, Wi-Fi or both. The Mac editor writes only this case or `off`.
+  - `iosInterfaces` (iOS only): Cellular, Wi-Fi or both. The iPhone and iPad editor writes only this case or `off`.
+  - Where the last two include Wi-Fi, they match any SSID, only the listed ones or all except the listed ones.
+- **[`MacGlobalSettings`](../Packages/WGEXCore/Sources/WGEXCore/Values/MacGlobalSettings.swift)** are the daemon's settings for the whole Mac, not for one tunnel (XPC `setGlobalSettings`): the global Lockdown (ADR-009) and the length of the sign-in window. `allowLAN` is no longer read by the packet filter and `notifications` is not read at all (ADR-021); both stay so that stored settings still decode.
+- **[`OriginalText`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/OriginalText.swift)** is the imported text with each key replaced by `$WGEX_SECRET:<ref-id>$`. Its digests exist only in memory and are never stored.
 
 Value types `IPAddressRange`, `Endpoint`, `DNSServer`, `PublicKey` follow the official MIT models with validation moved into throwing initialisers (no clamping, no `fatalError`). `PrivateKey` and `PresharedKey` wrap `SecretBytes`.
 
@@ -153,20 +104,13 @@ Value types `IPAddressRange`, `Endpoint`, `DNSServer`, `PublicKey` follow the of
 
 ### Validation and diagnostics
 
-```swift
-public struct ConfigDiagnostic: Sendable, Hashable, Codable {
-    public enum Severity { case error, warning }
-    public enum Code: String { case unknownKey, forbiddenHook, amneziaField, duplicateKey, duplicatePeer, invalidCIDR,
-        invalidKey, invalidEndpoint, invalidPort, invalidMTU, limitExceeded, controlCharacter, dnsOutsideAllowedIPs,
-        noAddresses, noPeers, ipv6PolicyRequired, keyInUseElsewhere, carrierRequiresSinglePeer, keepaliveClampedByCarrier,
-        unusualMTU, adjustedMTU, ipv6BlockedIPv4Only, unreadableComment, notUTF8Text }
-    // ipv6PolicyRequired is kept for stored documents and is no longer raised: an IPv4-only full tunnel blocks IPv6 by
-    // default. ipv6BlockedIPv4Only is reported for every tunnel that blocks IPv6. An MTU never stops an import: unusualMTU and adjustedMTU are warnings.
-    public var severity: Severity; public var code: Code; public var line: Int?; public var message: String
-}
-public func parseWgQuick(_ bytes: borrowing [UInt8], limits: ParseLimits = .default) throws(ConfigParseError) -> ParsedConfiguration
-public func serialiseWgQuick(_ profile: TunnelProfile, secrets: borrowing SecretBundle?) -> SecretText   // SecretText is a ~Copyable byte buffer when secrets are present
-```
+- **[`parseWgQuick`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickParser.swift)** reads a `.conf` file within [`ParseLimits`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/ConfigDiagnostic.swift) and returns the profile, its keys, the diagnostics and the redacted original, or throws `ConfigParseError`. Prefer the `inout` overloads, which wipe the caller's bytes; the borrowing ones leave that to the caller. Both take an optional tunnel name.
+- **[`ConfigDiagnostic`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/ConfigDiagnostic.swift)** is one finding: a severity, a code, a line and a message. An error stops the import, a warning does not.
+  - `ignoredHook` is a warning for each hook line. Import never runs a hook; the diagnostic also says whether the line was kept and which WGEX setting could replace it. §7.11 covers hooks that a person later agrees to run.
+  - `ipv6BlockedIPv4Only` is reported for every tunnel that blocks IPv6 by routing its default into the tunnel. `ipv6PolicyRequired` is kept for stored documents and no longer raised.
+  - A numeric MTU never stops an import: `unusualMTU` and `adjustedMTU` are warnings. Text that is neither empty nor a whole number is the error `invalidMTU`.
+- **[`serialiseWgQuick`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickSerialiser.swift)** writes normalised text and has two overloads. With the profile alone it returns a `String` that holds placeholders instead of keys. With the profile and its `ParsedSecrets` it returns a `SecretText` with the keys put back, and throws, without partial output, when a key is missing.
+- **[`planWgQuickExport` and `restoreWgQuickPlan`](../Packages/WGEXCore/Sources/WGEXCore/Configuration/WgQuickOriginalExport.swift)** serve the export sheet and Edit as Text. They keep the imported text, with later edits applied in place, and fall back to the normalised text when that is not possible.
 
 ### Public statistics DTO
 
