@@ -962,17 +962,24 @@ def in_network(address, network):
     return ip.version == net.version and ip in net
 
 
-def outside_flows(text):
-    """Flows to destinations outside the underlay subnet and outside link-local, multicast and broadcast."""
-    return [flow for flow in capture_flows(text) if not in_underlay_subnet(flow["destination"])
+def only_outside(flows):
+    """The parsed flows (capture_flows) to destinations outside the underlay subnet and outside link-local, multicast and broadcast."""
+    return [flow for flow in flows if not in_underlay_subnet(flow["destination"])
             and not any(in_network(flow["destination"], net) for net in LINK_SCOPE)]
+
+
+def outside_flows(text):
+    """only_outside of a capture's headers."""
+    return only_outside(capture_flows(text))
 
 
 def judged_flows(text):
     """The flows a denied window may not hold: the outside ones, and the outside probe to the underlay host. LAN traffic of
-    other programs is no part of it: the relay endpoint, DHCP and the lab's own SSH use the same address."""
-    lan = [flow for flow in capture_flows(text) if (flow["destination"], flow["port"], flow["proto"]) == (UNDERLAY_HOST, OUTSIDE_PROBE_PORT, "udp")]
-    return sorted(outside_flows(text) + lan, key=lambda flow: flow["timestamp"])
+    other programs is no part of it: the relay endpoint, DHCP and the lab's own SSH use the same address. In time order; at
+    the same time the outside flows come first."""
+    flows = capture_flows(text)
+    lan = [flow for flow in flows if (flow["destination"], flow["port"], flow["proto"]) == (UNDERLAY_HOST, OUTSIDE_PROBE_PORT, "udp")]
+    return sorted(only_outside(flows) + lan, key=lambda flow: flow["timestamp"])
 
 
 def capture_span(data):
