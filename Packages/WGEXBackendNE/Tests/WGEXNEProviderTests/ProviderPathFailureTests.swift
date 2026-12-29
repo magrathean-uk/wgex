@@ -122,6 +122,11 @@ private struct PathHarness {
         return lines
     }
 
+    /// Waits until this many callers are queued behind the holder of the lifecycle lock.
+    func queued(_ count: Int) async {
+        await eventually { await controller.lifecycleWaiterCount == count }
+    }
+
     func expectActive(sourceLocation: SourceLocation = #_sourceLocation) async {
         guard case .active = await controller.status.phase else {
             Issue.record("Not active", sourceLocation: sourceLocation); return
@@ -361,9 +366,9 @@ private struct ProviderGuardPinTests {
         let change = Task { try await h.path(7) }
         await eventually { await h.system.reassertingParked == 1 }
         await h.engine.emit(.engine(.deviceClosed(.tunReadError)))
-        await drain()
+        await h.queued(1)
         let stop = Task { await h.controller.stopTunnel(reason: 1) }
-        await drain()
+        await h.queued(2)
         await h.system.releaseReasserting()
         try await change.value; await stop.value
         await drain()
@@ -521,7 +526,7 @@ private struct ProviderPathRetryTests {
         await eventually { await h.system.reassertingParked == 1 }
         // The failure waits for the lock that the move holds.
         await h.engine.emit(.engine(.socketsBumped(ok: false)))
-        await drain()
+        await h.queued(1)
         await h.system.releaseReasserting()
         try await change.value
         await eventually { await (try? h.lines().contains("Sockets not rebound: their network was left")) == true }
