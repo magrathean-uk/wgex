@@ -282,7 +282,7 @@ def run(phase, variant, args, lab, report):
             report.add(L.check("administratorDialogShown", outcome != "never", "no administrator dialog appeared although the lab grant is absent"))
             if outcome != "answered":
                 if outcome == "waiting":
-                    report.add(L.needs_owner("administratorDialog", "the dialog is still waiting: press Cancel at the guest console, then rerun deny"))
+                    report.add(L.needs_owner("administratorDialog", "the dialog was not seen to close: press Cancel at the guest console if it is still up, then rerun deny"))
                 return
             time.sleep(5)
             report.add(L.check("noFinalScreen", not rows.shown("wgex.service.uninstallQuit"), "the sheet reached the final screen after a refusal"))
