@@ -210,6 +210,27 @@ public final class ImportReviewModel: CustomStringConvertible, CustomReflectable
         replacingID = replacing ? replacementCandidate : nil
     }
 
+    /// The saved tunnels changed while this review was open. Everything the person entered stays, except a decision to replace
+    /// when it no longer overwrites the tunnel it was made for (another one, none, or one with a new name or key): that one is
+    /// asked again, also when the old tunnel comes back later. The same holds while an edited name sets the decision aside.
+    public func refreshExisting(_ profiles: [TunnelProfile]) {
+        guard replacingID != nil else { existingProfiles = profiles; return }
+        let before = replacedIdentity
+        existingProfiles = profiles
+        if replacedIdentity != before { replacingID = nil }
+    }
+
+    private struct ReplacedIdentity: Equatable {
+        var name: String
+        var key: PublicKey
+        var isTarget: Bool
+    }
+
+    private var replacedIdentity: ReplacedIdentity? {
+        guard let saved = existingProfiles.first(where: { $0.id == replacingID }) else { return nil }
+        return ReplacedIdentity(name: saved.name, key: saved.interface.publicKey, isTarget: evaluation.target == saved.id)
+    }
+
     public var keyInUseElsewhere: Bool {
         duplicates.contains(where: \.samePublicKey)
     }

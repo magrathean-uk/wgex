@@ -46,6 +46,8 @@ public nonisolated enum ImportCopy {
     public static let details = "Details"
     public static let summaryTitle = "Summary"
     public static let preparing = "Reading files…"
+    /// The Mac's review of a file that launched WGEX, until the saved tunnels it is compared with are known.
+    public static let readingSavedTunnels = "Reading your saved tunnels…"
 
     /// One line under the answer screen when files opened meanwhile wait for the choice.
     public static func filesWaiting(_ count: Int) -> String {

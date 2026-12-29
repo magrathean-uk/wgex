@@ -15,7 +15,12 @@
         /// The window has already been taken to the Background Service page for this pending update.
         package var updatePageShown = false
         public private(set) var traffic = MacSessionTraffic()
-        public var profiles: [TunnelProfile]
+        public var profiles: [TunnelProfile] {
+            didSet { if let profilesChanged, profiles != oldValue { profilesChanged() } }
+        }
+
+        /// Runs after the saved list changed, whoever changed it; the app's open import reviews compare against that list.
+        @ObservationIgnored public var profilesChanged: (() -> Void)?
         public var selectedProfileID: UUID?
         /// The user picked a tunnel in the sidebar; later window opens keep it instead of the SPEC 5.1 destination.
         public internal(set) var tunnelChosen = false

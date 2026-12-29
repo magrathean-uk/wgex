@@ -228,6 +228,7 @@ private struct MacImportScene: View {
             },
             confirmAll: { _ = model.confirmAllImports(only: $0) },
             addOnly: model.setupImportHolds,
+            awaitsSavedTunnels: model.awaitsSavedTunnels,
         )
     }
 }

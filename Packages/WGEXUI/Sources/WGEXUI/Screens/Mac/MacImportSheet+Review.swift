@@ -24,11 +24,22 @@
                 Text(ImportCopy.saved).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                     .wgexAX(.importReview, "status", label: ImportCopy.saved)
             case .idle:
-                if review.canImport {
+                if awaitsSavedTunnels {
+                    savedTunnelsProgress
+                } else if review.canImport {
                     Text(ImportCopy.ready).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                         .wgexAX(.importReview, "status", label: ImportCopy.ready)
                 }
             }
+        }
+
+        /// Why nothing can be added yet: the saved tunnels the reviews are compared with are still being read.
+        var savedTunnelsProgress: some View {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(ImportCopy.readingSavedTunnels).font(MacDesign.small).foregroundStyle(MacDesign.label2)
+            }
+            .accessibilityElement(children: .combine).wgexAX(.importReview, "status", label: ImportCopy.readingSavedTunnels)
         }
 
         /// What an earlier Add in this sheet already saved, so a failure on the last item never hides it.

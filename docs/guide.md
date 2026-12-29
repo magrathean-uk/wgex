@@ -170,7 +170,7 @@ Return does not choose either one. A file is not offered when moving it would lo
 
 If you open or drop more files while this question is showing, they wait. WGEX reads them after you answer, and never decides for you.
 
-If a tunnel with the same name or key already exists, you see **A tunnel with this name or key already exists**. Choose **Keep both** or **Replace**. With several tunnels this choice is in **Details**. A tunnel whose key a saved tunnel already has starts without a tick there, so that importing the same export again does not add everything twice: choose **Replace**, or tick it to keep both.
+If a tunnel with the same name or key already exists, you see **A tunnel with this name or key already exists**. Choose **Keep both** or **Replace**. With several tunnels this choice is in **Details**. A tunnel whose key a saved tunnel already has starts without a tick there, so that importing the same export again does not add everything twice: choose **Replace**, or tick it to keep both. When opening a file starts WGEX on the Mac, the review appears at once, and the buttons that add work as soon as your saved tunnels have been read. If the saved tunnels change while the review is open, it follows; if the tunnel you chose to replace is no longer the same one, choose **Replace** again.
 
 ### Warnings you may see
 

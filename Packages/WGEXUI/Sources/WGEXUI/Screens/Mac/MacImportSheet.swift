@@ -27,6 +27,8 @@
         internal let confirmAll: ([ImportReviewModel]) -> Void
         /// Setup's migration import: the final buttons only add (nothing connects before the turn-off check).
         internal let addOnly: Bool
+        /// The saved tunnels are still being read: nothing can be added before the reviews are compared with them.
+        internal let awaitsSavedTunnels: Bool
         /// The stored properties are read by the extensions in MacImportSheet+Rows.swift and MacImportSheet+Review.swift.
         @State internal var selection = MacImportSelection(leavesOutSavedKeys: true)
 
@@ -50,8 +52,9 @@
             confirm: @escaping (TunnelProfile, borrowing ParsedSecrets, Bool, UUID?) throws -> Void = { _, _, _, _ in },
             confirmAll: @escaping ([ImportReviewModel]) -> Void = { _ in },
             addOnly: Bool = false,
+            awaitsSavedTunnels: Bool = false,
         ) {
-            self.addOnly = addOnly
+            self.addOnly = addOnly; self.awaitsSavedTunnels = awaitsSavedTunnels
             self.reviews = reviews.isEmpty ? review.map { [$0] } ?? [] : reviews
             self.chooseFile = chooseFile; self.paste = paste; self.createEmpty = createEmpty; self.cancel = cancel
             self.dropProfiles = dropProfiles; self.saving = saving; self.errorMessage = errorMessage
@@ -141,11 +144,11 @@
                     if let plain = actions.plain {
                         Button(plain) { accept(review, activate: false) }
                             .wgexControl(.importReview, "importLabel", label: plain)
-                            .disabled(!review.canImport || session.isPreparing).lineLimit(1)
+                            .disabled(!review.canImport || session.isPreparing || awaitsSavedTunnels).lineLimit(1)
                     }
                     Button(actions.primary) { accept(review, activate: actions.activates) }
                         .wgexControl(.importReview, "importAndConnect", label: actions.primary)
-                        .buttonStyle(.macPrimary).disabled(!review.canImport || session.isPreparing)
+                        .buttonStyle(.macPrimary).disabled(!review.canImport || session.isPreparing || awaitsSavedTunnels)
                         .keyboardShortcut(.defaultAction).lineLimit(1)
                 }
             }
@@ -186,6 +189,7 @@
                     .font(MacDesign.small).foregroundStyle(MacDesign.label2).fixedSize(horizontal: false, vertical: true)
                     .wgexAX(.importReview, "totals", label: ImportCopy.ready)
                     alreadyAdded
+                    if awaitsSavedTunnels { savedTunnelsProgress }
                     if let errorMessage {
                         Text(errorMessage).font(MacDesign.small).foregroundStyle(MacDesign.label2)
                             .fixedSize(horizontal: false, vertical: true)
@@ -199,7 +203,7 @@
                     Button(addTitle) { confirmAll(ticked) }
                         .wgexControl(.importReview, "addAll", label: addTitle)
                         .buttonStyle(.macPrimary).keyboardShortcut(.defaultAction).lineLimit(1)
-                        .disabled(ticked.isEmpty || session.isPreparing)
+                        .disabled(ticked.isEmpty || session.isPreparing).disabled(awaitsSavedTunnels)
                 }
             }
             .onChange(of: reviews.map(ObjectIdentifier.init)) { selection.prune(to: reviews) }
