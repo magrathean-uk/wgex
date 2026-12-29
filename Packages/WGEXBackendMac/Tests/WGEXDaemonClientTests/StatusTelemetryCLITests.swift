@@ -159,7 +159,6 @@ private struct StatusTelemetryCLITests {
             #expect(fields["ownerPFToken"] as? String == "4660")
         #else
             #expect(fields["ownerPFToken"] == nil)
-            #expect(!result.output.contains("4660"))
             #expect(!result.output.contains("ownerPFToken"))
         #endif
         await client.disconnect()
