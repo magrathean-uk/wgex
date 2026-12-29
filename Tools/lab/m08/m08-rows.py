@@ -103,7 +103,7 @@ KEY_SHAPE = re.compile(r"[A-Za-z0-9+/]{43}=")
 
 
 class Precondition(Exception):
-    """The row's starting state is missing: notMeasured."""
+    """The row's starting state is missing, or its peer record is incomplete: notMeasured."""
 
 
 class ProductFailure(Exception):
@@ -344,7 +344,11 @@ def flows(text):
 
 
 def peer_flows(record, source=TUNNEL_ADDRESS):
-    """The peer record's packets sent by the guest's tunnel address, as flow dicts."""
+    """The peer record's packets sent by the guest's tunnel address, as flow dicts. A record that omitted packets beyond
+    the recorder's limit is refused: what it does not show may still have reached the peer."""
+    dropped = (record or {}).get("dropped", 0)
+    if dropped:
+        raise Precondition(f"peer record incomplete: {dropped} packets omitted beyond the recorder's limit")
     found = []
     for item in (record or {}).get("packets", []):
         stamp, proto, src, sport, dst, dport = item[:6]
