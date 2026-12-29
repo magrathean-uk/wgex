@@ -21,6 +21,7 @@ ROOT, LIVE, V = replay.ROOT, replay.LIVE, replay.V
 GUEST = ROOT / "Tools/lab/tart/guest"
 ROWS = json.loads((ROOT / "Tools/lab/rows.json").read_text())["rows"]
 FIXTURE = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/power-wake.json").read_text())
+RT21_FIXTURE = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/rt21.json").read_text())
 SCRIPT = (GUEST / "verdict-actions.sh").read_text()
 
 
@@ -337,9 +338,8 @@ class PowerWakeRegressionTests(unittest.TestCase):
                 self.assertFalse(check(result, "neverUnprotected:" + item["variant"])["met"])
 
     def test_an_unprotected_daemon_status_in_the_window_fails_both_rows_although_every_sample_is_protected(self):
-        rt21 = json.loads((ROOT / "Tools/lab/tests/fixtures/rows/rt21.json").read_text())["pass"]
         # Between two samples of the short sleep, then after the long variant's wake with recovery in time.
-        for kind, passing in (("power-wake", FIXTURE["pass"]), ("rt21", rt21)):
+        for kind, passing in (("power-wake", FIXTURE["pass"]), ("rt21", RT21_FIXTURE["pass"])):
             for index, instant, offset in ((0, "sleep", 1.2), (1, "wake", 0.3)):
                 with self.subTest(kind=kind, instant=instant):
                     observation = copy.deepcopy(passing)
@@ -355,15 +355,17 @@ class PowerWakeRegressionTests(unittest.TestCase):
                     counted = check(dict(checks=checks), name)
                     self.assertEqual((counted["unprotectedCount"], counted["daemonUnprotectedCount"]), (0, 1))
 
-    def test_an_unprotected_daemon_status_outside_the_window_is_not_counted(self):
-        observation = self.observation()
-        item = observation["powerWakes"][0]
-        sleep, wake = V.power_instants(item)["sleep"], V.power_instants(item)["wake"]
-        item["daemonStatus"] = [[sleep - 0.8, "idle", "unprotected", "none", 282], [sleep - 0.6, "active", "protected", "none", 282]]
-        self.assertTrue(all(c["met"] for c in V.power_wake_checks(observation)))
-        # Lost after the window and never back: no recovery is proven, so the window ends 3 s after the wake, before the line.
-        item["daemonStatus"] = [[wake + V.POWER_WAKE_SECONDS + 1, "idle", "unprotected", "none", 282]]
-        self.assertEqual([c["name"] for c in V.power_wake_checks(observation) if not c["met"]], ["protectedWithin3sOfWake:short"])
+    def test_an_unprotected_daemon_status_outside_the_window_is_not_counted_in_either_row(self):
+        for kind, passing in (("power-wake", FIXTURE["pass"]), ("rt21", RT21_FIXTURE["pass"])):
+            with self.subTest(kind=kind):
+                observation = copy.deepcopy(passing)
+                item = observation["powerWakes"][0]
+                sleep, wake = V.power_instants(item)["sleep"], V.power_instants(item)["wake"]
+                item["daemonStatus"] = [[sleep - 0.8, "idle", "unprotected", "none", 282], [sleep - 0.6, "active", "protected", "none", 282]]
+                self.assertTrue(all(c["met"] for c in V.row_checks(kind, observation)))
+                # Lost after the window and never back: no recovery is proven, so the window ends 3 s after the wake, before the line.
+                item["daemonStatus"] = [[wake + V.POWER_WAKE_SECONDS + 1, "idle", "unprotected", "none", 282]]
+                self.assertEqual([c["name"] for c in V.row_checks(kind, observation) if not c["met"]], ["protectedWithin3sOfWake:short"])
 
     def test_P8_P9_short_sleep_must_be_at_least_1_s_and_below_the_5_s_force_threshold(self):
         for probe, held in [("P8", 0.05), ("P9", 5.9)]:
