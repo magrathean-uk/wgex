@@ -101,11 +101,9 @@ func ParseServers(doc []byte) ([]netip.AddrPort, time.Duration, error) {
 	if d.TimeoutMS < 0 {
 		return nil, 0, errors.New("negative timeout_ms")
 	}
-	t := time.Duration(d.TimeoutMS) * time.Millisecond
-	if t > maxAttemptTimeout {
-		t = maxAttemptTimeout
-	}
-	return out, t, nil
+	// Clamp before the conversion: a large count of milliseconds overflows it.
+	ms := min(d.TimeoutMS, int(maxAttemptTimeout/time.Millisecond))
+	return out, time.Duration(ms) * time.Millisecond, nil
 }
 
 func parseServer(s string) (netip.AddrPort, error) {

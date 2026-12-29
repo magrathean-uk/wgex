@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -298,5 +301,28 @@ func TestParseServersTrailingData(t *testing.T) {
 		if _, _, err := ParseServers([]byte(ok)); err != nil {
 			t.Errorf("ParseServers(%q) = %v", ok, err)
 		}
+	}
+}
+
+func TestParseServersTimeoutClamp(t *testing.T) {
+	over := []int64{10001}
+	if strconv.IntSize == 64 {
+		over = append(over, 9223372036855, math.MaxInt64)
+	}
+	want := map[int64]time.Duration{0: 0, 1: time.Millisecond, 9999: 9999 * time.Millisecond, 10000: 10 * time.Second}
+	for _, ms := range over {
+		want[ms] = 10 * time.Second
+	}
+	parse := func(ms int64) (time.Duration, error) {
+		_, d, err := ParseServers(fmt.Appendf(nil, `{"servers":["192.0.2.1"],"timeout_ms":%d}`, ms))
+		return d, err
+	}
+	for ms, expected := range want {
+		if d, err := parse(ms); err != nil || d != expected {
+			t.Errorf("timeout_ms %d = %v, %v", ms, d, err)
+		}
+	}
+	if _, err := parse(-1); err == nil {
+		t.Error("negative timeout accepted")
 	}
 }
