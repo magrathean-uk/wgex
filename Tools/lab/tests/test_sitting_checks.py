@@ -1023,6 +1023,41 @@ class TunnelLayouts(Base):
         self.assertEqual(C.resolver_interface(scutil_dns(DNSIP, "utun8")), "utun8")
         self.assertIsNone(C.resolver_interface("DNS configuration\n\nresolver #1\n  nameserver[0] : 1.1.1.1\n"))
 
+    def test_only_the_first_default_resolver_counts(self):
+        # The scoped section numbers its resolvers from 1 again; what it says never fills a gap in the default one.
+        def block(server, interface):
+            return "\nresolver #1\n" + ("  nameserver[0] : %s\n" % server if server else "") + (
+                "  if_index : 31 (%s)\n" % interface if interface else "") + "  flags    : Request A records\n"
+
+        default, scoped = "DNS configuration\n", "\nDNS configuration (for scoped queries)\n"
+        for name, listing, server, on_tunnel in (
+                ("no interface", lambda utun: default + block(DNSIP, None) + scoped + block(DNSIP, utun), DNSIP, False),
+                ("no name server", lambda utun: default + block(None, utun) + scoped + block(DNSIP, utun), None, True),
+                ("scoped only", lambda utun: scoped.lstrip() + block(DNSIP, utun), None, False),
+                ("empty default", lambda utun: default + scoped + block(DNSIP, utun), None, False),
+                ("complete", lambda utun: default + block(DNSIP, utun) + scoped + block("192.168.1.1", "en0"), DNSIP, True)):
+            with self.subTest(name):
+                self.assertEqual(C.first_resolver(listing("utun8")), server)
+                self.assertEqual(C.resolver_interface(listing("utun8")), "utun8" if on_tunnel else None)
+
+                def answering(utun, fake):
+                    fake.rules.insert(0, (("/usr/sbin/scutil", "--dns"), ok(listing(utun))))
+                    return fake
+
+                s3 = ["s3", "--phys", "en0", "--dns", DNSIP]
+                fake = answering("utun4", Fake(network_rules(), healthy_captures()))
+                if server:
+                    self.passes(s3, fake)
+                else:
+                    self.fails(s3, fake, "resolver #1 is None, not %s" % DNSIP)
+                fake = answering("utun8", self.baseline())
+                if server and on_tunnel:
+                    self.passes(self.ARGS, fake)
+                elif on_tunnel:
+                    self.fails(self.ARGS, fake, "resolver #1 is None, not %s" % DNSIP)
+                else:
+                    self.fails(self.ARGS, fake, "resolver #1 is on None, not on utun8")
+
     def test_baseline_scoped_layout_of_14_nov_passes(self):
         fake = self.baseline()
         text = self.passes(self.ARGS, fake)
