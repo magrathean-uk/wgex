@@ -169,7 +169,8 @@ private enum Driver {
                         target: target,
                         name: "control-i\(index)",
                         operation: "secret-control",
-                        bytes: Mutator.secretControl(stats, index: index),
+                        // Numbered consecutively: every eighth index alone would reach only two of the sixteen shapes.
+                        bytes: Mutator.secretControl(stats, index: index / 8),
                         mustReject: true,
                     )
                 }
