@@ -90,19 +90,6 @@ def write_plist(path, value):
     path.write_bytes(plistlib.dumps(value))
 
 
-def make_tree(listing=GOOD_LISTING, export_key=True):
-    tree = Path(tempfile.mkdtemp(prefix="wgex-store-selftest."))
-    (tree / "docs/store").mkdir(parents=True)
-    (tree / "docs/store/ios-listing.md").write_text(listing, encoding="utf-8")
-    (tree / "Tools/store").mkdir(parents=True)
-    (tree / "Tools/store/banned-marks.txt").write_text("# comment\nWireGuard\nApple\nMullvad\n", encoding="utf-8")
-    for source, _ in check.MANIFESTS:
-        write_plist(tree / source, GOOD_MANIFEST)
-    for source in check.EXPORT_PLISTS:
-        write_plist(tree / source, {check.EXPORT_KEY: True} if export_key else {})
-    return tree
-
-
 def run(tree, products=None):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
@@ -120,8 +107,20 @@ def make_app(products, with_manifests=True):
 
 
 class StoreCheckTests(unittest.TestCase):
+    def make_tree(self, listing=GOOD_LISTING, export_key=True):
+        tree = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="wgex-store-selftest.")))
+        (tree / "docs/store").mkdir(parents=True)
+        (tree / "docs/store/ios-listing.md").write_text(listing, encoding="utf-8")
+        (tree / "Tools/store").mkdir(parents=True)
+        (tree / "Tools/store/banned-marks.txt").write_text("# comment\nWireGuard\nApple\nMullvad\n", encoding="utf-8")
+        for source, _ in check.MANIFESTS:
+            write_plist(tree / source, GOOD_MANIFEST)
+        for source in check.EXPORT_PLISTS:
+            write_plist(tree / source, {check.EXPORT_KEY: True} if export_key else {})
+        return tree
+
     def test_good_tree_passes_and_says_the_build_part_was_skipped(self):
-        code, out, err = run(make_tree())
+        code, out, err = run(self.make_tree())
         self.assertEqual(code, 0, err)
         self.assertIn("no iOS build present", out)
         self.assertIn("placeholder", out)
@@ -130,51 +129,51 @@ class StoreCheckTests(unittest.TestCase):
         for field, text in (("Subtitle", "x" * 31), ("Promotional text", "x" * 171), ("Description", "x" * 4001), ("Keywords", "k" * 101)):
             with self.subTest(field=field):
                 listing = GOOD_LISTING.replace(check.parse_listing(GOOD_LISTING)[field], text, 1)
-                code, _, err = run(make_tree(listing))
+                code, _, err = run(self.make_tree(listing))
                 self.assertEqual(code, 1)
                 self.assertIn(f"'{field}' is", err)
 
     def test_keywords_limit_counts_bytes_not_characters(self):
         listing = GOOD_LISTING.replace("vpn,tunnel", "é" * 51)  # 51 characters, 102 bytes
-        code, _, err = run(make_tree(listing))
+        code, _, err = run(self.make_tree(listing))
         self.assertEqual(code, 1)
         self.assertIn("102 bytes", err)
 
     def test_banned_mark_fails_in_the_description_and_in_the_keywords(self):
         listing = GOOD_LISTING.replace("Import a configuration and connect.", "Works like the apple of mullvad.")
-        code, _, err = run(make_tree(listing))
+        code, _, err = run(self.make_tree(listing))
         self.assertEqual(code, 1)
         self.assertIn("'Description' contains the third-party mark 'Apple'", err)
         self.assertIn("'Mullvad'", err)
-        code, _, err = run(make_tree(GOOD_LISTING.replace("vpn,tunnel", "vpn,wireguard,tunnel")))
+        code, _, err = run(self.make_tree(GOOD_LISTING.replace("vpn,tunnel", "vpn,wireguard,tunnel")))
         self.assertEqual(code, 1)
         self.assertIn("'Keywords' contains the third-party mark 'WireGuard'", err)
 
     def test_only_the_exact_allowed_sentences_may_name_a_mark_and_only_in_the_description(self):
         works, notice = check.ALLOWED_SENTENCES["Description"]
         plain = "Import a configuration and connect."
-        self.assertEqual(run(make_tree(GOOD_LISTING.replace(plain, f"{plain}\n\n{works}\n\n{notice}")))[0], 0)
+        self.assertEqual(run(self.make_tree(GOOD_LISTING.replace(plain, f"{plain}\n\n{works}\n\n{notice}")))[0], 0)
         for field, old, new in (
             ("Description", plain, f"{works} The best WireGuard app."),
             ("Description", plain, "Works with WireGuard configuration files."),
             ("Promotional text", "A free client for your own server.", works),
         ):
             with self.subTest(field=field, new=new):
-                code, _, err = run(make_tree(GOOD_LISTING.replace(old, new)))
+                code, _, err = run(self.make_tree(GOOD_LISTING.replace(old, new)))
                 self.assertEqual(code, 1)
                 self.assertIn(f"'{field}' contains the third-party mark 'WireGuard'", err)
 
     def test_a_mark_inside_a_longer_word_is_not_a_hit(self):
         listing = GOOD_LISTING.replace("Import a configuration and connect.", "Pineapples and appleseed.")
-        self.assertEqual(run(make_tree(listing))[0], 0)
+        self.assertEqual(run(self.make_tree(listing))[0], 0)
 
     def test_missing_export_key_fails(self):
-        code, _, err = run(make_tree(export_key=False))
+        code, _, err = run(self.make_tree(export_key=False))
         self.assertEqual(code, 1)
         self.assertIn(check.EXPORT_KEY, err)
 
     def test_manifest_claiming_tracking_or_an_invalid_reason_fails(self):
-        tree = make_tree()
+        tree = self.make_tree()
         bad = dict(GOOD_MANIFEST, NSPrivacyTracking=True)
         write_plist(tree / check.MANIFESTS[0][0], bad)
         bad_reason = dict(GOOD_MANIFEST)
@@ -190,7 +189,7 @@ class StoreCheckTests(unittest.TestCase):
     def test_undeclared_user_defaults_fail_and_declared_ones_pass(self):
         for source in ("Apps/WGEXiOS/Marker.swift", "Packages/WGEXUI/Sources/WGEXUI/Marker.swift"):
             with self.subTest(source=source):
-                tree = make_tree()
+                tree = self.make_tree()
                 (tree / source).parent.mkdir(parents=True, exist_ok=True)
                 (tree / source).write_text("// UserDefaults in a comment\n", encoding="utf-8")
                 self.assertEqual(run(tree)[0], 0)
@@ -205,14 +204,14 @@ class StoreCheckTests(unittest.TestCase):
                 self.assertEqual(run(tree)[0], 0)
 
     def test_missing_source_manifest_fails(self):
-        tree = make_tree()
+        tree = self.make_tree()
         (tree / check.MANIFESTS[1][0]).unlink()
         code, _, err = run(tree)
         self.assertEqual(code, 1)
         self.assertIn("source Extensions/WGEXTunnel-iOS/PrivacyInfo.xcprivacy is missing", err)
 
     def test_built_bundle_missing_a_manifest_fails_and_a_complete_one_passes(self):
-        tree = make_tree()
+        tree = self.make_tree()
         products = tree / "Products"
         app = make_app(products)
         code, out, err = run(tree, products)
@@ -224,7 +223,7 @@ class StoreCheckTests(unittest.TestCase):
         self.assertIn("PlugIns/WGEXTunnel.appex/PrivacyInfo.xcprivacy", err)
 
     def test_the_source_check_never_reads_a_build(self):
-        tree = make_tree()
+        tree = self.make_tree()
         products = tree / "Products"
         make_app(products, with_manifests=False)
         self.assertEqual(run(tree, products)[0], 1)
@@ -240,7 +239,7 @@ class StoreCheckTests(unittest.TestCase):
         return code, err.getvalue()
 
     def test_an_archived_app_needs_every_manifest_valid_and_the_export_key(self):
-        app = make_app(make_tree() / "Products")
+        app = make_app(self.make_tree() / "Products")
         plists = [app / "Info.plist", app / "PlugIns/WGEXTunnel.appex/Info.plist"]
         for path in plists:
             write_plist(path, {check.EXPORT_KEY: True})
