@@ -48,7 +48,9 @@ package actor DispatcherService: DaemonService {
         waitedKind = kind
     }
 
+    /// Also ends the waiting for good, so a release that comes before the request does not leave it parked.
     package func release() {
+        waitForMutation = false
         waiting?.resume(); waiting = nil
     }
 
@@ -128,5 +130,23 @@ package extension Reply {
     var isMeasuredIdle: Bool {
         guard case let .status(status) = self else { return false }
         return status.phase == .idle && status.protection == .unprotected && status.sequence > 0 && status.measuredAt != nil
+    }
+}
+
+/// Yields until `condition` holds. Throws once the test is cancelled, or after ten seconds, so that a state that never
+/// arrives fails its test instead of spinning past the time limit.
+package func pollUntil(_ expected: String, within limit: Duration = .seconds(10), _ condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + limit
+    while await !condition() {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw PollTimedOut(expected: expected) }
+        await Task.yield()
+    }
+}
+
+package struct PollTimedOut: Error, CustomStringConvertible {
+    package let expected: String
+    package var description: String {
+        "Gave up waiting until \(expected)"
     }
 }

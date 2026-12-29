@@ -203,9 +203,8 @@ private struct DispatcherTests {
         )
         let transport = try await handshaken(dispatcher)
         let first = Task { try await call(transport, .startIntent(profileID: service.profile, transport: nil, hasSecrets: false)) }
-        while await service.waiting == nil {
-            await Task.yield()
-        }
+        defer { Task { await service.release() } } // Also on failure.
+        try await pollUntil("the start reaches the service") { await service.waiting != nil }
         #expect(try await call(transport, .stop(profileID: service.profile, reason: .userRequested)) == .ok)
         await service.release()
         #expect(try await first.value == .started(Generation(rawValue: 42)))

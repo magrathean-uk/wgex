@@ -73,7 +73,7 @@ private struct RecoveringDispatcherTests {
         let transport = try await handshaken(dispatcher)
         let start = Request.startIntent(profileID: service.profile, transport: nil, hasSecrets: false)
         async let reply = call(transport, start)
-        while await dispatcher.hold.waiters.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await pollUntil("the start is held") { await !dispatcher.hold.waiters.isEmpty }
         #expect(await service.calls.isEmpty) // held, not served early
         await dispatcher.setRecovering(false)
         #expect(try await reply == .started(Generation(rawValue: 42)))
@@ -93,7 +93,7 @@ private struct RecoveringDispatcherTests {
         let transport = try await handshaken(dispatcher)
         let start = Request.startIntent(profileID: service.profile, transport: nil, hasSecrets: false)
         async let held = call(transport, start)
-        while await dispatcher.hold.waiters.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        try await pollUntil("the start is held") { await !dispatcher.hold.waiters.isEmpty }
         _ = try await call(transport, laterIntent)
         await dispatcher.setRecovering(false)
         #expect(try await held == .error(.recovering))
