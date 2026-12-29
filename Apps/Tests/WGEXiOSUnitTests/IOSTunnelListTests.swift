@@ -279,7 +279,9 @@
             #expect(statisticsCalls(rig.fake) == sampled)
             await rig.finish()
         }
+    }
 
+    private extension IOSTunnelListTests {
         @Test
         func `a failed sample shows nothing rather than stale counters`() async throws {
             let rig = try await rig(["Home"])

@@ -22,13 +22,14 @@ private struct IOSNativeButtonContractTests {
     /// Throws when the directory cannot be walked or holds no Swift file, so a moved source root is never skipped in silence.
     private func swiftFiles(under directory: URL) throws -> [URL] {
         let name: Comment = "\(directory.pathComponents.suffix(2).joined(separator: "/"))"
-        var failure: (any Error)?
-        let walker = try #require(FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) { _, error in
-            failure = error
+        var failures: [any Error] = []
+        let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) { _, error in
+            failures.append(error)
             return false
-        }, name)
+        }
+        let walker = try #require(enumerator, name)
         let files = (walker.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
-        if let failure {
+        if let failure = failures.first {
             throw failure
         }
         try #require(!files.isEmpty, name)
