@@ -40,9 +40,9 @@ public struct CLITunnelCatalog: Sendable {
 
     private static func readProfiles(in container: URL) throws -> CLITunnelReading {
         let directory = container.appendingPathComponent("profiles", isDirectory: true)
-        guard let names = try ProfileStore.ifPresent({
-            try FileManager.default.contentsOfDirectory(atPath: directory.path)
-        }) else { return CLITunnelReading(tunnels: []) }
+        guard let names = try ProfileStore.ifPresent({ try ProfileStore.names(in: directory) }) else {
+            return CLITunnelReading(tunnels: [])
+        }
         let files = names.map { directory.appendingPathComponent($0) }
             .filter { $0.pathExtension == "json" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
         var reading = CLITunnelReading(tunnels: [])

@@ -38,9 +38,10 @@ private struct FakeClockTests {
     @Test
     func `waiting for a sleeper that never registers fails`() async {
         let clock = FakeClock()
-        await #expect(throws: FakeClock.MissingSleepers(expected: 1, found: 0)) {
+        let failure = await #expect(throws: FakeClock.MissingSleepers.self) {
             try await clock.waitForSleepers(1, timeout: .milliseconds(50))
         }
+        #expect(failure?.expected == 1 && failure?.found == 0)
     }
 
     @Test

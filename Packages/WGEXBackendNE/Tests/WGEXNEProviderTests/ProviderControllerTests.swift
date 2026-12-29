@@ -171,7 +171,8 @@ private struct ProviderControllerTests {
         let reload = try ProviderCodec.encode(ProviderMessage.reload(profileID: profile.id))
         let first = Task {
             if overtaking == .reloadStopped {
-                let reply = try await ProviderCodec.decode(ProviderReply.self, from: #require(await controller.handle(reload)))
+                let data = await controller.handle(reload)
+                let reply = try ProviderCodec.decode(ProviderReply.self, from: #require(data))
                 #expect(reply == .error(.cancelled))
             } else {
                 await #expect(throws: TunnelError.cancelled) { try await controller.startTunnel(profileID: profile.id) }

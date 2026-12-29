@@ -43,7 +43,7 @@ public actor ProfileStore {
     /// store; a folder that cannot be looked up or read throws.
     public func list() throws -> [TunnelProfile] {
         let directory = container.appendingPathComponent("profiles", isDirectory: true)
-        guard let names = try Self.ifPresent({ try FileManager.default.contentsOfDirectory(atPath: directory.path) }) else { return [] }
+        guard let names = try Self.ifPresent({ try Self.names(in: directory) }) else { return [] }
         reclaimInterruptedWrites(in: directory, names: names)
         let ids = names.filter { $0.hasSuffix(".json") }.compactMap { UUID(uuidString: String($0.dropLast(5))) }
             .sorted { $0.uuidString < $1.uuidString }
@@ -224,6 +224,12 @@ public actor ProfileStore {
     public static func ifPresent<Value>(_ access: () throws -> Value) throws -> Value? {
         do { return try access() }
         catch let error as CocoaError where [.fileNoSuchFile, .fileReadNoSuchFile].contains(error.code) { return nil }
+    }
+
+    /// The names in a folder. `contentsOfDirectory(atPath:)` is not used: on macOS it reports a folder that may not be looked up
+    /// as one that does not exist, which `ifPresent` would take for an empty store.
+    public static func names(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).map(\.lastPathComponent)
     }
 
     private func profileURL(_ id: UUID) -> URL {

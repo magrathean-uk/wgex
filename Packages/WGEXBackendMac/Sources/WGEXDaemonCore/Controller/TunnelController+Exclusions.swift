@@ -175,12 +175,12 @@ package extension TunnelController {
         next.lastTunnelLookup = clock.now
         // A name that is only held still counts as unanswered for the schedule: it is asked again soon.
         let seconds = answered.unresolved.isEmpty ? Self.exclusionRefreshSeconds : Self.exclusionRetrySeconds
-        var due = clock.now + .seconds(seconds)
+        var nextLookup = clock.now + .seconds(seconds)
         // A held address leaves on time even when the next ordinary lookup is later.
         if let expiry = held.values.map(\.until).min() {
-            due = min(due, max(expiry, clock.now + .seconds(Self.exclusionMinimumGapSeconds)))
+            nextLookup = min(nextLookup, max(expiry, clock.now + .seconds(Self.exclusionMinimumGapSeconds)))
         }
-        next.tunnelLookupAt = due
+        next.tunnelLookupAt = nextLookup
         let changed = next.ranges != exclusionState.ranges
         guard changed else {
             exclusionState = next

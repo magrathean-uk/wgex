@@ -93,7 +93,8 @@ private struct PairingV2LifetimeTests {
             await rig.tv.cancel()
         } else {
             rig.clock.advance(by: .seconds(120))
-            #expect(await eventually { [tv = rig.tv] in await tv.state == .expired })
+            let expired = await eventually { [tv = rig.tv] in await tv.state == .expired }
+            #expect(expired)
         }
         await wire.release()
         let expected: PairingError = cancel ? .cancelled : .expired
