@@ -97,24 +97,46 @@ private struct MacSourceContractTests {
     }
 
     @Test func `fake backend selection is compiled only for Debug or Lab`() throws {
-        let path = root.appending(path: "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacShellDependencies.swift")
-        let source = try String(contentsOf: path, encoding: .utf8)
+        // The app reads the argument itself; the shared helper keeps the same guard.
+        for path in ["Apps/WGEXMac/MacAppModel+Composition.swift", "Packages/WGEXUI/Sources/WGEXUI/Screens/Mac/MacShellDependencies.swift"] {
+            let source = try String(contentsOf: root.appending(path: path), encoding: .utf8)
+            #expect(fakeSelectorGuards(in: source) == [true], "\(path)")
+        }
+    }
+
+    @Test func `the fake backend contract fails when the app's selector moves to Release or loses its guard`() throws {
+        let source = try String(contentsOf: root.appending(path: "Apps/WGEXMac/MacAppModel+Composition.swift"), encoding: .utf8)
+        let selector = "let simulated = arguments.contains(\"-WGEXFakeBackend\")"
+        let release = "let root = MacAppComposition.storageRoot(container: container, simulated: false)"
+        try #require(source.contains(selector) && source.contains(release))
+        let moved = source.replacingOccurrences(of: selector, with: "")
+            .replacingOccurrences(of: release, with: selector + "\n" + release)
+        #expect(fakeSelectorGuards(in: moved) == [false])
+        let unguarded = source.replacingOccurrences(of: "#if DEBUG || WGEX_LAB_BUILD", with: "#if os(macOS)")
+        #expect(fakeSelectorGuards(in: unguarded) == [false])
+    }
+
+    /// For each fake-backend selector in `source`, whether it is compiled only in a Debug or Lab branch.
+    private func fakeSelectorGuards(in source: String) -> [Bool] {
         var conditions: [String] = []
-        var selectors = 0
+        var guards: [Bool] = []
         for line in source.components(separatedBy: .newlines) {
             let text = line.trimmingCharacters(in: .whitespaces)
             if text.hasPrefix("#if ") {
                 conditions.append(String(text.dropFirst(4)))
+            } else if text.hasPrefix("#elseif "), let previous = conditions.popLast() {
+                conditions.append("!(\(previous)) && (\(text.dropFirst(8)))")
             } else if text == "#else", let condition = conditions.popLast() {
                 conditions.append("!(\(condition))")
-            } else if text == "#endif" {
-                _ = conditions.popLast()
-            } else if text.contains("-WGEXFakeBackend") {
-                selectors += 1
-                #expect(conditions.contains("DEBUG || WGEX_LAB_BUILD"))
+            } else if text == "#endif", !conditions.isEmpty {
+                conditions.removeLast()
+            } else if ["#if", "#elseif", "#else", "#endif"].contains(where: text.hasPrefix) {
+                Issue.record("Unsupported conditional directive: \(text)")
+            } else if text.contains("\"-WGEXFakeBackend\"") {
+                guards.append(conditions.contains("DEBUG || WGEX_LAB_BUILD"))
             }
         }
-        #expect(selectors == 1)
+        return guards
     }
 
     @Test func `catalogue has unique camelCase identifiers for every screen`() {
