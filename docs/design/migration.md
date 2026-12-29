@@ -225,10 +225,26 @@ The existing trial confirms only on a human's word. Three checks are new and bel
 | Check | Pass condition | Source |
 |---|---|---|
 | Handshake | `TunnelHealth.lastHandshake` is newer than the start of the trial | existing health in `TunnelStatus` |
-| DNS through the tunnel | one UDP query, socket bound to the tunnel interface as the daemon's other resolver sockets are (`IP_BOUND_IF`, ADR-011), to the profile's first tunnel DNS server, for an `A` record of `captive.apple.com`, gets a well-formed answer with at least one address. If the profile has **no DNS**, the step is skipped, reported "not applicable" and the UI row says "Skipped: this tunnel has no DNS server" | new probe |
-| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Without a DNS step, a **split** tunnel reports "not applicable" and the handshake plus `rxBytes` growth is the only evidence; the UI says so. A **full** tunnel (a peer routes all IPv4) must still pass the HEAD: the daemon resolves the name with its own resolver (only that lookup leaves the tunnel) and the HEAD goes through the tunnel; keepalive growth alone never passes a full tunnel, and an answer with no usable address fails the step | new probe |
+| DNS through the tunnel | one UDP query, socket bound to the tunnel interface as the daemon's other resolver sockets are (`IP_BOUND_IF`, ADR-011), to the first of the profile's DNS servers that lies inside the routes the tunnel installed, for an `A` record of `captive.apple.com`, gets any well-formed answer, even one without an address. Without such a server the step does not run (see the outcomes below) | new probe |
+| Real traffic | an HTTPS `HEAD /` to `captive.apple.com` (TLS with that host name, certificate validated), connecting to an address from the DNS step, over a socket bound to the tunnel interface. Pass: any HTTP status line is received. macOS already contacts this host for captive-portal detection, so it is no new third party. Where the HEAD does not run, the fallback gives the evidence (see the outcomes below) | new probe |
 
-Lead decision (owner question 7 closed): the probe is handshake, then the DNS query, then the HTTPS HEAD. **Gap to confirm:** for a split tunnel the resolved address is usually outside `AllowedIPs`, so a socket bound to the tunnel interface would be dropped by the engine and the HEAD would fail through no fault of the tunnel. Proposed rule: if no resolved address is inside `AllowedIPs`, the HEAD is "not applicable (split tunnel)" and the fallback is a TCP connect to the DNS server's port 53 (or the first tunnelled address) with `rxBytes` growth. The UI shows which evidence was used.
+**What the daemon reports.** Once the handshake has passed, the case decides which steps run. A step that does not run is `notApplicable` with its reason, not failed, with the one exception in the table. While the DNS query has not passed, the two steps after it are `notAttempted` (`SelfTestRunner`, `SelfTestRunnerTests`, `SelfTestFullTunnelTests`):
+
+| Case | `dns` | `traffic` (the HEAD) | `fallback` |
+|---|---|---|---|
+| A resolved address is inside the installed routes | runs | runs | `notNeeded` |
+| Split tunnel: the resolved addresses are all outside the installed routes, even where `AllowedIPs` would cover them | runs | `splitTunnel` | runs: a TCP connect to the DNS server's port 53 (a reset counts as an answer), then growth of the received bytes |
+| The DNS answer holds no address the HEAD can use | runs | `noUsableAddress` | runs, as for a split tunnel |
+| No usable DNS server, and the peers do not route all IPv4 | `noDNS` | `noDNS` | runs: one datagram into the tunnel, then growth of the received bytes (weak evidence) |
+| No usable DNS server, and the peers route all IPv4 | `noDNS` | runs, with an address from the daemon's own resolver; only that lookup leaves the tunnel | `notNeeded` |
+| The same, but that lookup gives no usable address | `noDNS` | fails with `noTraffic` or `timedOut`, although no HEAD was sent | `notAttempted` |
+| The same, but the usable addresses are all outside the installed routes | `noDNS` | `splitTunnel` | runs: one datagram, then growth of the received bytes |
+
+No usable DNS server means that the profile has none, that its DNS policy leaves the system's resolvers in charge, or that none of its servers lies inside the installed routes.
+
+**What the Mac shows.** The progress rows (2.6) know only "Waiting", "Checking…" and "Passed", and follow the tunnel's own handshake. The daemon's outcomes arrive once, at the end, when the rows go away. So the Mac shows neither a skipped step nor which evidence was used: until the test ends, the row of a skipped step reads "Checking…" like the others. A failure notice names the cause of the first step that failed. iPhone and iPad run the test in the app and do show skipped steps (4.6).
+
+**History (superseded).** The lead decision that closed owner question 7 set the order handshake, DNS query, HTTPS HEAD, and left the split tunnel open: the resolved address is usually outside `AllowedIPs`, so the HEAD would fail through no fault of the tunnel. The rule proposed here for that case also had the UI show which evidence was used. The lead decision of 20 December 2026 at the end of this document settled the fallback; the Mac was not given such a display.
 
 The three checks run in order, retrying every 5 s until 120 s elapse; one pass of all three, in one trial, is success. The integration point is the daemon request `Request.runSelfTest(deadlineSeconds:)` (clamped to 10...300 s by the client), a new `RequestKind`. The protocol version is an exact match (ADR-030) and the app and daemon ship in one bundle. As built (`Packages/WGEXBackendMac/Sources/WGEXDaemonProtocol/Messages/SelfTest.swift`):
 
@@ -246,7 +262,7 @@ struct SelfTestResult {
 // reply: .selfTestResult(SelfTestResult), once, at pass, fail or deadline.
 ```
 
-The request is accepted only from the peer that holds the trial. Passing (`SelfTestResult.passed`) means the handshake passed, no step failed, and the HEAD passed or, for a split tunnel or a tunnel with no usable DNS, the fallback passed: a TCP connect to the DNS server's port 53 (a reset counts as an answer) and growth of the received-bytes counter since the first handshake, with one datagram sent into the tunnel when there is no DNS server (weak evidence). A step is skipped, never failed, when in doubt. The app then calls `confirmCutover` and applies the kill-switch choice (4.4).
+The request is accepted only from the peer that holds the trial. Passing (`SelfTestResult.passed`) means the handshake passed, no step failed, and the HEAD passed or, in the cases above where it does not run, the fallback passed. The received-bytes counter must have grown since the first handshake for that. A step is skipped, never failed, when in doubt. The app then calls `confirmCutover` and applies the kill-switch choice (4.4).
 
 ### 4.3 Fail path and Cancel Test
 
@@ -337,7 +353,7 @@ The detector, parser and scanner types are pure parsing and classification in `W
 4. Measure what happens when an armed official tunnel starts while WGEX is up (routes, DNS order, endpoint loop).
 5. Measure whether deleting the official app first leaves its VPN entries.
 6. iOS: measure the interface heuristic on a clean device and with WireGuard on.
-7. ~~Real-traffic probe~~ **Decided:** handshake, DNS query through the tunnel's DNS, HTTPS HEAD to `captive.apple.com`; skip DNS when there is none. Open: the split-tunnel gap in 4.2.
+7. ~~Real-traffic probe~~ **Decided:** handshake, DNS query through the tunnel's DNS, HTTPS HEAD to `captive.apple.com`; skip DNS when there is none. The split-tunnel fallback is decided too (lead decision of 20 December 2026, below; outcomes in 4.2).
 8. ~~Meaning of "kill switch"~~ **Decided:** per-tunnel kill switch (pf on the Mac, `includeAllNetworks` on iOS), not Lockdown; always-on lockdown is separate, off by default (8a). Implemented (sections 4.4 and 3.3).
 9. Per-user visibility of NE configurations under fast user switching.
 10. ~~IPv6 policy for IPv4-only official exports~~ **Done:** owner decision 6a, "block IPv6" is preselected in the review (2.6, `ImportReviewModel`).
@@ -347,3 +363,5 @@ The detector, parser and scanner types are pure parsing and classification in `W
 ## Lead decision, 20 December 2026: split-tunnel probe
 
 Accepted. When no resolved address for `captive.apple.com` falls inside the tunnel's `AllowedIPs`, the HTTPS HEAD step is marked not applicable. The self-test then falls back to a TCP connect to the tunnel DNS server on port 53 and checks that the tunnel's received-bytes counter grows. Only a full tunnel requires the HEAD step to pass.
+
+As built, the daemon compares the addresses with the routes the tunnel installed, not with `AllowedIPs`, so an excluded range counts as outside. Section 4.2 lists the outcomes, also for a tunnel without a usable DNS server.
