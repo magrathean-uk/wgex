@@ -10,9 +10,6 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[3]
-NEW_PATHS = ["CONTRIBUTING.md", "Config/Scripts", "Engine/scripts", "Tools/lint", "Tools/docs",
-             "Tools/doctor", "Tools/fuzz/run.sh", "Tools/lab/tart", "Toolchain.lock", ".githooks",
-             ".swiftlint.yml", "justfile", "docs"]
 
 
 def listed(*arguments):
@@ -44,7 +41,7 @@ def main():
     logs = build / "verification"
     logs.mkdir(parents=True, exist_ok=True)
     tracked = listed("--cached", "--deduplicate")
-    new = listed("--others", "--exclude-standard", "--", *NEW_PATHS)
+    new = listed("--others", "--exclude-standard")
     with tempfile.TemporaryDirectory(prefix="wgex-staged-proof-", dir=os.environ["TMPDIR"]) as directory:
         work = Path(directory)
         tree = work / "staged-tree"
@@ -65,8 +62,10 @@ def main():
         subprocess.run(["git", "init", "-q", "--template=", str(tree)], check=True)
         subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
         staged = set(subprocess.check_output(["git", "-C", str(tree), "ls-files", "-z"]).decode().split("\0"))
-        if not copied <= staged or not new <= staged:
-            raise RuntimeError("snapshot did not stage every copied/new file")
+        missing = sorted((copied | new) - staged)
+        if missing:
+            # A nested repository or a symlink that leads to no file cannot be linted here: refuse it by name, never skip it.
+            raise RuntimeError(f"snapshot did not stage every copied/new file: {', '.join(missing)}")
         env = os.environ | {"WGEX_BUILD_ROOT": str(work / "builds")}
         results = []
         for label, command in (("licences", ["bash", "Tools/lint/check-licences.sh"]),

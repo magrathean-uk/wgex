@@ -4159,6 +4159,66 @@ done
         self.assertEqual((usage.returncode, usage.stdout), (2, ""))
         self.assertIn("usage: lint.sh [--include-untracked]", usage.stderr)
 
+    def test_staged_tree_proof_lints_every_new_file_and_leaves_the_index_alone(self):
+        """`just staged-tree-proof` stages the untracked, non-ignored files of the whole checkout in its disposable copy, so
+        `just lint`, which reads the index, sees a new source in Packages or Apps; an ignored product is never staged."""
+        invalid = "Packages/WGEXCore/Sources/WGEXCore/New.swift"
+        root = self.git_fixture("staged-proof-tree", {
+            ".gitignore": "*.log\nPackages/WGEXEngine/Binary\n", "tracked.sh": "true\n", "Apps/Tracked.swift": "// tracked\n",
+            "Apps/WGEXMac/New.swift": "// new\n", invalid: "// new\n", "Tools/lab/new.sh": "true\n",
+            "Apps/ignored.log": "ignored\n", "Packages/WGEXEngine/Binary/Ignored.swift": "// ignored\n"},
+            add=[".gitignore", "tracked.sh", "Apps/Tracked.swift"])
+        for name in ("Config/Scripts/tests/staged-tree.py", "Tools/lint/lint.sh"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            self.copy_source(ROOT / name, root / name)
+        # The other steps of the gate have their own tests; here they pass, so that the exit status is the Swift linter's.
+        for name in re.findall(r"Tools/(?:lint|store)/check[\w-]*\.(?:sh|py)", (root / "Tools/lint/lint.sh").read_text()):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("#!/bin/bash\n")
+            (root / name).chmod(0o755)
+        subprocess.run(["git", "-C", str(root), "add", "--", "Config", "Tools/lint", "Tools/store"], env=os.environ,
+                       capture_output=True, check=True, timeout=60)
+        tools = self.work / "staged-proof-bin"
+        tools.mkdir()
+        record = 'printf "%s\\n" "$@" >"$WGEX_STAGED_PROOF_LOGS/${0##*/}"\n'
+        for name in ("swiftformat", "shellcheck", "shfmt", "typos"):
+            (tools / name).write_text("#!/bin/bash\n" + record)
+        (tools / "swiftlint").write_text("#!/bin/bash\n" + record + 'for word; do\n'
+                                         '  [[ "$word" != /* ]] || ! grep -q INVALID "$word" || exit 2\ndone\n')
+        (tools / "just").write_text('#!/bin/bash\n[[ "$1" != lint ]] || exec bash Tools/lint/lint.sh\n')
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        logs = self.work / "staged-proof-logs"
+        logs.mkdir()
+        env = os.environ | {"PATH": f"{tools}:{os.environ['PATH']}", "WGEX_STAGED_PROOF_LOGS": str(logs),
+                            "WGEX_BUILD_ROOT": str(self.work / "builds"), "TMPDIR": str(self.work)}
+        index = root / ".git/index"
+        before = index.read_bytes()
+
+        def prove():
+            result = subprocess.run([sys.executable, "-I", "-B", str(root / "Config/Scripts/tests/staged-tree.py")], cwd=root,
+                                    env=env, capture_output=True, text=True, timeout=120)
+            linted = {name: {line.split("/staged-tree/", 1)[1] for line in (logs / name).read_text().splitlines()
+                             if "/staged-tree/" in line} for name in ("swiftlint", "shellcheck", "typos")}
+            self.assertEqual(index.read_bytes(), before, "the proof must not write the index")
+            return result, linted
+
+        result, linted = prove()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(linted["swiftlint"], {"Apps/Tracked.swift", "Apps/WGEXMac/New.swift", invalid})
+        self.assertLessEqual({"tracked.sh", "Tools/lab/new.sh"}, linted["shellcheck"])
+        self.assertFalse([name for name in linted["typos"] if "ignored." in name.lower()], linted["typos"])
+        self.assertIn(" 3 new files all staged", result.stdout)
+        (root / invalid).write_text("// INVALID\n")
+        result, _ = prove()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("staged-tree: licences exit=0", result.stdout)
+        self.assertIn("staged-tree: lint exit=1", result.stdout)
+        os.symlink("absent.swift", root / "Apps/Dangling.swift")
+        result, _ = prove()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("snapshot did not stage every copied/new file: Apps/Dangling.swift\n", result.stderr)
+
     def test_completeness_refuses_a_sourced_file_git_does_not_track(self):
         """M1-10t fix 1 item 1 (SCRIPTS-VERIFY F1): a tracked script that sources an untracked helper (present on disk) or a
         git-ignored one resolves on disk but is absent from a clean checkout; the walk refuses both, unless the line is
