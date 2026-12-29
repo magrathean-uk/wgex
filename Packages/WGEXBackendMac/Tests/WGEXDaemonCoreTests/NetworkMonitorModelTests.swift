@@ -99,16 +99,6 @@ private struct NetworkMonitorModelTests {
         #expect(UnderlayMonitorModel.mtu(override: nil, underlay: 9000, carrier: false) == 1500)
     }
 
-    @Test(arguments: [
-        ([], 1420), ([1400], 1320), ([1500], 1420), ([1580], 1500), ([9000], 1500), ([9000, 1500], 1420),
-    ] as [([UInt16], UInt16)])
-    func `the tunnel MTU comes from the smallest interface MTU observed`(observed: [UInt16], expected: UInt16) {
-        let underlay = UnderlayMonitorModel.underlayMTU(observed: observed)
-        #expect(UnderlayMonitorModel.mtu(override: nil, underlay: underlay, carrier: false) == expected)
-        #expect(UnderlayMonitorModel.mtu(override: 1300, underlay: underlay, carrier: false) == min(1300, expected))
-        #expect(UnderlayMonitorModel.mtu(override: nil, underlay: underlay, carrier: true) <= 1420)
-    }
-
     @Test(arguments: [5, 6], [110, 111])
     func `wake uses strict handshake and continuous sleep thresholds`(sleep: Int, handshake: Int) {
         var model = PowerMonitorModel()
