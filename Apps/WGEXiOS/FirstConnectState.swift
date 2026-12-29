@@ -36,6 +36,8 @@ internal final class FirstConnectState {
     /// The shortest time between two reads of the system's configurations by the takeover check; tests shorten it.
     @ObservationIgnored internal var takeoverCoalescing: Duration = .milliseconds(500)
     @ObservationIgnored internal var lastTakeoverRead: ContinuousClock.Instant?
+    /// Bumped by every read of the takeover check, so a read that finishes after a newer one began changes nothing.
+    @ObservationIgnored internal var takeoverEpoch = 0
     @ObservationIgnored internal var takeoverPending: Task<Void, Never>?
     /// What the takeover check reads instead of the system; tests substitute fixed values.
     @ObservationIgnored internal var takeoverInputs: TakeoverInputs?

@@ -113,6 +113,45 @@
             await TunnelListSupport.finish(model, runner)
         }
 
+        @Test(arguments: [true, false])
+        func `a takeover check that finishes late does not replace the result of a newer one`(newerIsConnected: Bool) async throws {
+            let (model, _, runner) = try await TunnelListSupport.rig(["Home"])
+            let id = model.profiles[0].id
+            model.requestedProfileID = id
+            model.manualStopRequested = false
+            model.watch.takeoverCoalescing = .zero
+            func inputs(connected: Bool, hint: @escaping @Sendable () async -> Void = {}) -> TakeoverInputs {
+                TakeoverInputs(
+                    readings: {
+                        [.init(
+                            profileID: id,
+                            isEnabled: connected,
+                            isOnDemandEnabled: false,
+                            status: connected ? .connected : .disconnected,
+                        )]
+                    },
+                    otherVPNSeemsActive: { await hint(); return false },
+                )
+            }
+            // The older check has read the configurations and waits for its hint.
+            let (reached, signal) = AsyncStream<Void>.makeStream()
+            let (held, release) = AsyncStream<Void>.makeStream()
+            model.takeoverInputs = inputs(connected: !newerIsConnected, hint: {
+                signal.finish()
+                for await _ in held {}
+            })
+            let older = Task { await model.checkTakeover() }
+            for await _ in reached {}
+            model.takeoverInputs = inputs(connected: newerIsConnected)
+            await model.checkTakeover()
+            let expected = newerIsConnected ? nil : IOSVPNTakeover.Notice(profileID: id, cause: .configurationDisabled)
+            #expect(model.takeoverNotice == expected)
+            release.finish()
+            await older.value
+            #expect(model.takeoverNotice == expected)
+            await TunnelListSupport.finish(model, runner)
+        }
+
         @Test
         func `a burst of status changes reads the system's configurations a few times, not once per change`() async throws {
             let (model, _, runner) = try await TunnelListSupport.rig(["Home"])

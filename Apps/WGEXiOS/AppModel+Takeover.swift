@@ -94,12 +94,16 @@ internal extension AppModel {
 
     private func readTakeover() async {
         watch.lastTakeoverRead = .now
+        watch.takeoverEpoch &+= 1
+        let epoch = watch.takeoverEpoch
         guard backend != nil, !restorationPending else {
             if takeoverNotice != nil { watch.takeoverNotice = nil }
             return
         }
         let readings = await takeoverInputs.readings()
         let hint = await takeoverInputs.otherVPNSeemsActive()
+        // A newer read began during these waits: what this one saw is older, and nothing would correct it afterwards.
+        guard epoch == watch.takeoverEpoch else { return }
         let notice = IOSVPNTakeover.notice(
             readings: readings, userWanted: manualStopRequested ? nil : requestedProfileID, otherVPNSeemsActive: hint,
             knownIDs: profiles.map(\.id), appIsChangingTunnel: isBusy || applyingProfileID != nil,
