@@ -117,11 +117,12 @@ def removed(disposition):
 
 def status_uninstalled(status, line, purge):
     """M05-T14's output: `wgex status --json` carries `uninstall` {completed: true, purgeState, pendingStep: null} at the top
-    level, and the text form's uninstall line says completed, with "(purge)" after a purge."""
+    level, and the text form's uninstall line says completed, with "(purge)" after a purge. The CLI always writes pendingStep, so
+    a reply without it fails."""
     uninstall = (status if isinstance(status, dict) else {}).get("uninstall")
     expected = "uninstall: completed" + (" (purge)" if purge else "") + "; the service is uninstalled;"
     return (isinstance(uninstall, dict) and uninstall.get("completed") is True and uninstall.get("purgeState") is purge
-            and uninstall.get("pendingStep") is None and isinstance(line, str) and line.startswith(expected))
+            and "pendingStep" in uninstall and uninstall["pendingStep"] is None and isinstance(line, str) and line.startswith(expected))
 
 
 def variant_checks(name, item, baseline):
