@@ -113,33 +113,31 @@
         @Test
         func `saving preferences while a key-changing save is suspended keeps the stored document's keys`() async throws {
             let rig = try await rig()
-            defer { rig.runner.cancel() }
-            let model = rig.model
-            model.prepareFixture()
-            await model.confirmImport()
-            let imported = try #require(model.profiles.first)
-            await model.openEditor(imported)
-            let editor = try #require(model.editor)
-            editor.generateKeypair()
-            let submitted = try editor.validatedProfile(), packed = try editor.makeSecrets()
-            await rig.system.holdSaves(true)
-            let saving = Task { try await model.saveEditor(submitted, secrets: packed) }
-            let repository = try #require(model.profileRepository)
-            try await TunnelListSupport.until { repository.isBusy }
-            // The edit's manager save is the one now held; the document and keys are already written.
-            var waits = 0
-            while await rig.system.calls.last != "save", waits < 400 {
-                try await Task.sleep(for: .milliseconds(5)); waits += 1
-            }
-            model.protection.ipv6Policy = .blockOutside
-            await model.savePreferences()
+            do {
+                let model = rig.model
+                model.prepareFixture()
+                await model.confirmImport()
+                let imported = try #require(model.profiles.first)
+                await model.openEditor(imported)
+                let editor = try #require(model.editor)
+                editor.generateKeypair()
+                let submitted = try editor.validatedProfile(), packed = try editor.makeSecrets()
+                await rig.system.holdSaves(true)
+                let saving = Task { try await model.saveEditor(submitted, secrets: packed) }
+                // The edit's manager save is the one now held; the document and keys are already written.
+                try await TunnelListSupport.eventually { await rig.system.waitingSaves == 1 }
+                model.protection.ipv6Policy = .blockOutside
+                await model.savePreferences()
+                await rig.system.holdSaves(false)
+                try await saving.value
+                try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
+                let stored = try #require(await ProfileStore(container: model.container).list().first)
+                #expect(stored.secrets != imported.secrets)
+                let composition = ProfileComposition(strategy: .persistentReferences(rig.keychain))
+                #expect(await (try? composition.load(stored)) != nil, "the stored document points at deleted Keychain items")
+            } catch { Issue.record(error) }
             await rig.system.holdSaves(false)
-            try await saving.value
-            try await TunnelListSupport.until { model.editor == nil && !model.isBusy }
-            let stored = try #require(await ProfileStore(container: model.container).list().first)
-            #expect(stored.secrets != imported.secrets)
-            let composition = ProfileComposition(strategy: .persistentReferences(rig.keychain))
-            #expect(await (try? composition.load(stored)) != nil, "the stored document points at deleted Keychain items")
+            await rig.finish()
         }
 
         @Test(arguments: [false, true])
@@ -427,9 +425,16 @@
             holdingSaves = held
         }
 
+        /// Saves waiting at the hold now.
+        private(set) var waitingSaves = 0
+
         func save(_ record: VPNManagerRecord) async throws {
             calls.append("save")
-            while holdingSaves { try await Task.sleep(for: .milliseconds(5)) }
+            if holdingSaves {
+                waitingSaves += 1
+                defer { waitingSaves -= 1 }
+                while holdingSaves { try await Task.sleep(for: .milliseconds(5)) }
+            }
             let previous = stored.first { $0.id == record.id }
             if record.isOnDemandEnabled != (previous?.isOnDemandEnabled ?? false) {
                 activationAttempts += 1

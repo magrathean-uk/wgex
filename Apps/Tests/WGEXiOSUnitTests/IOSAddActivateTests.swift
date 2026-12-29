@@ -160,17 +160,24 @@
             #expect(await model.saveProtection(policy, for: office))
             model.selectedProfileID = home
             let before = try await model.store.load(home).protection
+            // The selection moves while the save is held, after it has read the tunnel that was selected.
+            let selection = ReadHold()
+            model.didReadForPreferences = { await selection.wait() }
             let saving = Task { await model.savePreferences() }
-            await Task.yield()
+            try await TunnelListSupport.until { selection.entered == 1 }
             model.selectedProfileID = office
+            selection.open = true
             await saving.value
             #expect(try await model.store.load(home).protection == before)
             #expect(try await model.store.load(office).protection == policy)
             #expect(model.protection == policy)
             // A list that got shorter during the wait is not an error either.
+            let list = ReadHold()
+            model.didReadForPreferences = { await list.wait() }
             let again = Task { await model.savePreferences() }
-            await Task.yield()
+            try await TunnelListSupport.until { list.entered == 1 }
             model.profiles.removeAll()
+            list.open = true
             await again.value
             #expect(model.operationMessage == nil)
             await TunnelListSupport.finish(model, runner)
@@ -452,6 +459,19 @@
             #expect(model.importOutcome?.start == .connecting && !model.isTunnelOn(office))
             try await gate.release(sample(answered: false), keepHolding: false)
             await TunnelListSupport.finish(model, runner)
+        }
+    }
+
+    /// Holds a preference save at its read until the test opens it.
+    @MainActor private final class ReadHold {
+        private(set) var entered = 0
+        var open = false
+
+        func wait() async {
+            entered += 1
+            while !open {
+                try? await Task.sleep(for: .milliseconds(5))
+            }
         }
     }
 #endif

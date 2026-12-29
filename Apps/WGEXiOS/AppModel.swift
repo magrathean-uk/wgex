@@ -68,6 +68,8 @@ internal final class AppModel: IOSAppState {
     @ObservationIgnored internal var applyDeadline: Duration = .seconds(45)
     /// Hands a saved profile to the backend; tests substitute a delayed installer.
     @ObservationIgnored internal var installProfile: @Sendable (TunnelProfile) async throws -> Void
+    /// Runs after a preference save has read the selected tunnel; tests move the selection or the list here.
+    @ObservationIgnored internal var didReadForPreferences: @MainActor () async -> Void = {}
     internal var activeProfileID: UUID? {
         if let id = status.activeProfileID {
             return id
@@ -522,8 +524,9 @@ internal extension AppModel {
     private func saveSelectedProfilePreferences() async throws {
         guard let id = selectedProfileID, profiles.contains(where: { $0.id == id }) else { return }
         let policy = protection
-        guard let stored = try await storedProfile(id), stored.protection != policy, selectedProfileID == id,
-              protection == policy else { return }
+        let read = try await storedProfile(id)
+        await didReadForPreferences()
+        guard let stored = read, stored.protection != policy, selectedProfileID == id, protection == policy else { return }
         // What the person sees must be what is saved: a change that is refused is shown undone.
         let saved = isBusy ? false : await saveProtection(policy, for: id)
         if !saved, selectedProfileID == id, protection == policy {
