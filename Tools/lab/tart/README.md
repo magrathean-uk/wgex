@@ -449,7 +449,9 @@ just lab down
 
 `up` restores `approved` and boots the working guest. Tests verify macOS 26 (27 is also accepted with a note),
 `kern.hv_vmm_present == 1`, and a non-symlink, root-owned 0644 marker before
-starting. Smoke reads the app's signature, short version and build version,
+starting. Without `--keep` they also require the snapshot that the reset will
+restore, `approved` under the snapshot prefix in use, to exist and be stopped.
+Smoke reads the app's signature, short version and build version,
 then reads `sudo -n pfctl -s info`. It does not register or launch anything.
 The suite output is saved as `$WGEX_LAB_REPORTS/<UTC-date>-smoke.log`.
 After a suite starts, its exit trap restores `approved` on success or failure;

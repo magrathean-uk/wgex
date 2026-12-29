@@ -21,9 +21,7 @@ case "$command" in
     shift
     lab_name "$name"
     (($# == 0)) || lab_die 'unexpected restore argument'
-    snapshot="$LAB_SNAPSHOT_PREFIX$name"
-    # A prefix shorter than the VM name (macos27-) could name the working VM itself.
-    [[ "$snapshot" != "$LAB_VM" ]] || lab_die 'snapshot name is the working VM'
+    snapshot="$(lab_snapshot "$name")"
     # Validate source BEFORE deleting anything. Restore never pulls an image.
     lab_inventory_is "$snapshot" stopped || lab_die 'snapshot missing or running'
     lab_stop
@@ -34,8 +32,7 @@ case "$command" in
     name="$command"
     lab_name "$name"
     (($# == 0)) || lab_die 'unexpected snapshot argument'
-    snapshot="$LAB_SNAPSHOT_PREFIX$name"
-    [[ "$snapshot" != "$LAB_VM" ]] || lab_die 'snapshot name is the working VM'
+    snapshot="$(lab_snapshot "$name")"
     if [[ "$LAB_DRY" != 1 ]] && lab_inventory get "$snapshot" >/dev/null 2>&1; then lab_die 'snapshot exists; choose a new name'; fi
     # A ready snapshot without completed onboarding has no main window, so prepare cannot find
     # wgex.main.sidebarImport (guest run 6, M1-10d L18). The procedure is in README.md.

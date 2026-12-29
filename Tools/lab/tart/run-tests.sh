@@ -20,7 +20,10 @@ fi
 lab_connect
 guest_is_lab
 # Require a reset source before testing; never destroy a guest on a guard failure.
-if [[ "$keep" == 0 ]]; then lab_inventory_is "$LAB_VM-approved" stopped || lab_die 'approved snapshot missing or running'; fi
+if [[ "$keep" == 0 ]]; then
+  reset_source="$(lab_snapshot approved)"
+  lab_inventory_is "$reset_source" stopped || lab_die 'approved snapshot missing or running'
+fi
 reset_after_suite() {
   local status=$?
   trap - EXIT
