@@ -70,6 +70,24 @@ private struct Guest6CrashRecoveryTests {
         #expect(await replay.policy.current() == .error)
     }
 
+    @Test(arguments: Exit.allCases)
+    func `a finished replay releases its controller and fake system`(_ exit: Exit) async throws {
+        weak var controller: TunnelController?
+        weak var system: CrashReplayPF?
+        do {
+            let replay = try await CrashReplay(exit)
+            try await replay.run()
+            await replay.controller.cancelBackgroundWork()
+            controller = replay.controller; system = replay.system
+        }
+        var waits = 0
+        while controller != nil || system != nil, waits < 5000 {
+            try await Task.sleep(for: .milliseconds(1)); waits += 1
+        }
+        #expect(controller == nil)
+        #expect(system == nil)
+    }
+
     @Test
     func `M1-20 lockdown without an intent allows no local network after recovery`() async throws {
         let replay = try await CrashReplay(.sigkill, lockdownWithoutIntent: true)
@@ -166,7 +184,14 @@ private struct CrashReplay {
             underlay: underlay, clock: harness.clock, operationClock: harness.clock,
         )
         #expect(controller.previousShutdownWasClean == (exit == .sigterm))
-        await system.observe { [controller] in await controller.status.protection }
+        // Weak: the controller reaches the system through its policy port, and the system keeps this observer.
+        await system.observe { [weak controller] in
+            guard let controller else {
+                Issue.record("the replay's controller went away during a command")
+                return .unknown
+            }
+            return await controller.status.protection
+        }
     }
 
     /// The production startup order: the listener marks recovery, then blocking is prepared, then reconciliation runs.
