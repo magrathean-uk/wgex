@@ -67,8 +67,10 @@
                     let visit = Visit(root: root)
                     (tunnel, service, shell) = (visit.tunnel, visit.service, visit.app.shell)
                     await visit.app.start()
-                    try await until("both streams are read") { tunnel.subscriberCount > 0 && service.subscriberCount > 0 }
-                    #expect(tunnel.subscriberCount == 1)
+                    // A look at the service while it is not known yet reads its stream for a moment, too.
+                    try await until("each stream is read once") { tunnel.subscriberCount == 1 && service.subscriberCount == 1 }
+                    try await Task.sleep(for: .milliseconds(50))
+                    #expect(tunnel.subscriberCount == 1 && service.subscriberCount == 1)
                     visit.app.stopObserving()
                 }
                 try await until("the readers have ended") { tunnel.subscriberCount == 0 && service.subscriberCount == 0 }
@@ -98,6 +100,8 @@
             for _ in 0 ..< 5 { root.deleteLastPathComponent() }
             let source = try String(contentsOf: root.appending(path: "Apps/WGEXMac/DebugUI/MacDebugView.swift"), encoding: .utf8)
             #expect(source.components(separatedBy: "await model.start()").count == 2)
+            // A start whose sheet has gone already would have nobody to end it.
+            #expect(source.contains("guard !Task.isCancelled else { return }\n                await model.start()\n"))
             #expect(source.contains(".onDisappear { model.stopObserving() }"))
         }
     }
