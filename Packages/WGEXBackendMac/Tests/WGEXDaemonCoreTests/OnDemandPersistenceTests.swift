@@ -70,11 +70,16 @@ private struct OnDemandPersistenceTests {
         let rearm = Task { try await rig.arm() }
         try await second.reached()
         var rotated = edited; rotated.onDemand = .interfaces(.wifiOnly(.anySSID)); rotated.name = "Rotated again"
+        let rotatedKey = try ControllerHarness.publicKey(keyFile: "server.key")
+        try #require(rotatedKey != edited.interface.publicKey)
+        rotated.interface.publicKey = rotatedKey
         try await rig.harness.registry.installProfile(rotated, expectedRevision: 3, connectionUID: OnDemandRig.uid)
         second.open()
         #expect(try await rearm.value != .ok)
         await rig.idle()
         #expect(try await rig.consistent(nil))
+        let kept = try await rig.harness.registry.registrationForStart(rig.profile.id, connectionUID: OnDemandRig.uid)
+        #expect(kept.registration.profile.interface.publicKey == rotatedKey, "the held arm undid the replacement")
     }
 
     // MARK: H6 ordered refresh
