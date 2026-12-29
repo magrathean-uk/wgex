@@ -53,6 +53,11 @@ package final class StatusRecorder: Sendable {
         box.storage.withLock { $0 }
     }
 
+    /// The same without the tests' own fences: the controller leaves `sequence` at zero, a fence never does.
+    package var published: [TunnelStatus] {
+        statuses.filter { $0.sequence == 0 }
+    }
+
     /// Returns once every status the controller has published so far has been recorded. The statuses reach this recorder
     /// through an unbounded-latency stream, so a negative check on `statuses` that does not fence first can pass falsely.
     /// A published status carrying a unique marker in its `sequence` (which the controller itself never sets) fences them:
@@ -75,6 +80,23 @@ package extension TunnelController {
         snapshot.sequence = marker
         publish()
         snapshot.sequence = saved
+    }
+}
+
+/// What a published history lacks to show a recovery that stayed blocked and ended protected; nil when it lacks nothing.
+/// A history that ends early is a fault too, so a check made before the statuses arrived cannot pass.
+package enum RecoveryHistoryFault: Equatable {
+    case neverBlocked, notRecovered
+    case claimed(ProtectionState)
+
+    package init?(_ history: [TunnelStatus]) {
+        let sinceBlocked = history.drop { $0.protection != .blocked }
+        guard !sinceBlocked.isEmpty else { self = .neverBlocked; return }
+        if let gap = sinceBlocked.first(where: { $0.protection == .unknown || $0.protection == .unprotected }) {
+            self = .claimed(gap.protection); return
+        }
+        guard let last = sinceBlocked.last, last.phase.isActive, last.protection == .protected else { self = .notRecovered; return }
+        return nil
     }
 }
 
