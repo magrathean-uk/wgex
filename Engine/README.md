@@ -53,7 +53,7 @@ that set.
 | `wgex_public_stats_json` | `{interface_name, listen_port, sampled_at, peers:[{public_key (base64), endpoint, last_handshake_time (RFC 3339), rx_bytes, tx_bytes, persistent_keepalive_interval}]}`. The `IpcGetOperation` output is parsed in place by an `io.Writer`; `private_key` and `preshared_key` lines are skipped without being copied. Free with `wgex_free`. |
 | `wgex_tun_name` | Valid until destroy. |
 | `wgex_free_os_memory` | `debug.FreeOSMemory`. |
-| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
+| `wgex_resolve` | A and AAAA over UDP with TCP fallback on truncation, from sockets bound to the given interface (`internal/sockbind`; `IP_BOUND_IF` / `IPV6_BOUND_IF` on Apple platforms; 0 = unbound), 2 s per attempt, servers tried in order; a reply still truncated over TCP moves on to the next. Returns `{"a":[],"aaaa":[],"ttl":n[,"error":...]}`. The only call that waits on the network (bounded by servers × 2 × timeout). Responses are parsed incrementally; records other than A/AAAA are skipped undecoded (GO-2026-5942 is in `dnsmessage.Message.Unpack`, which is not used). |
 
 Callbacks run on one dispatcher goroutine per engine, never on wireguard-go's
 goroutines or under an engine lock. Emitters never block: events (queue 256)
