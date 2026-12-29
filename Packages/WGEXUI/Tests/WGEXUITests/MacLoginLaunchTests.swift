@@ -145,16 +145,20 @@
             #expect(!model.takePendingWindowOpen())
         }
 
-        @Test func `a login launch does not open setup by itself, and the user asking for the window still does`() async throws {
+        @Test(arguments: [false, true])
+        func `a login launch does not open setup by itself, and one reopen asks for it once`(_ visible: Bool) async throws {
             let model = try Self.model(showDockIcon: false, onboardingComplete: false) { _ in }
             model.willFinishLaunching(event: Self.openEvent(login: true))
             await model.start()
             defer { model.stopObserving() }
             #expect(model.launchPresentation.silent)
             #expect(!model.takePendingWindowOpen())
-            model.reopenRequested(hasVisibleWindows: false)
+            model.reopenRequested(hasVisibleWindows: visible)
             #expect(!model.launchPresentation.silent)
-            #expect(model.takePendingWindowOpen())
+            var opens = 0
+            model.dispatchPendingWindowOpens { opens += 1 }
+            #expect(opens == (visible ? 0 : 1))
+            #expect(model.pendingWindowOpens == 0)
         }
 
         @Test func `a launch with no current event settles as ordinary at did-finish and still opens nothing`() throws {

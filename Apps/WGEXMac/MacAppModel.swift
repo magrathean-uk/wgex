@@ -200,6 +200,10 @@
                 pendingWindowOpens += 1
             }
             applyLaunchDock(hidesDock: decision.hidesDock)
+            // A reopen has its window, the one queued above or one already showing, so setup asks for no other.
+            if case .reopen = request {
+                setupWindowRequested = true
+            }
             requestSetupWindowIfNeeded()
         }
 
