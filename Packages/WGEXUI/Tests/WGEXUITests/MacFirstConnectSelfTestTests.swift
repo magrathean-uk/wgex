@@ -58,6 +58,8 @@
             private var gate: CheckedContinuation<Void, Never>?
             func hold() async { holding = true; await withCheckedContinuation { gate = $0 } }
             func trial() async { trials += 1; await hold() }
+        /// A trial where none belongs: counted and not held, so that the test can end and report it.
+        func unexpectedTrial() { trials += 1 }
             func end() { ends += 1; dropped += Task.isCancelled ? 1 : 0 }
             func finish() { finishes += 1; dropped += Task.isCancelled ? 1 : 0 }
             func release() { gate?.resume(); gate = nil }
@@ -88,7 +90,7 @@
             let calls = Calls()
             let passed = Self.result()
             let test = MacFirstConnectSelfTest(
-                prepare: { await calls.hold() }, trial: { _ in await calls.trial(); return .passed(passed) },
+                prepare: { await calls.hold() }, trial: { _ in await calls.unexpectedTrial(); return .passed(passed) },
                 finish: { await calls.finish() }, end: { _ in await calls.end() },
             )
             let running = Task { await test.run(profileID: UUID()) }
