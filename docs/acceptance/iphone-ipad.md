@@ -170,12 +170,13 @@ Look for: the review opens; a configuration without an IPv6 address shows "IPv6 
 
 **Needs:** wireguard-server
 
-1. Tap "Add Tunnel…" > "Create Empty Tunnel". Enter a name.
-2. Tap Generate under the interface key; the new key appears as a public key only.
-3. Add a peer with the server's public key, endpoint, allowed addresses and Keepalive 25, then Save.
-4. Open the tunnel and, under Advanced, read "This iPhone's public key" (or "This iPad's public key"). Add that as a throwaway peer on the lab Linux peer.
+1. Tap "Add Tunnel…" > "Create Empty Tunnel". Enter a name. The editor already shows a public key: WGEX made a first key pair when it opened.
+2. Tap Generate under the interface key and confirm with "Generate keypair". This replaces the first key pair; the new key appears as a public key only.
+3. Under Addresses enter the client tunnel address you assign to this tunnel: a free IPv4 address in the lab peer's tunnel network, not the one in the scratch `.conf`. Without an address Save stays off.
+4. Tap "Use an existing server" and fill in the server's public key, endpoint, allowed addresses and Keepalive 25, then Save.
+5. Open the tunnel and, under Advanced, read "This iPhone's public key" (or "This iPad's public key"). Add that as a throwaway peer on the lab Linux peer, with the address from step 3 and `/32` as its `AllowedIPs`, whatever prefix the tunnel uses.
 
-Look for: the private key is never displayed in clear; the tunnel saves and the page shows its Traffic, Addresses, Server, Protection and Advanced groups.
+Look for: a public key is there before you tap Generate, and a different one after you confirm; the private key is never displayed in clear; the tunnel saves and the page shows its Traffic, Addresses, Server, Protection and Advanced groups.
 
 #### B7. Export all tunnels and import the archive
 
