@@ -350,7 +350,8 @@ func (v *validator) checkExclusions() {
 		if r, err := ParseIPRange(peer.Endpoint.Host); err == nil {
 			own = append(own, r)
 		}
-		endpointNames[strings.ToLower(peer.Endpoint.Host)] = true
+		// The stored exclusion names carry no final dot.
+		endpointNames[strings.TrimSuffix(strings.ToLower(peer.Endpoint.Host), ".")] = true
 	}
 	overlap := anyString(x.HostNames, func(h string) bool { return endpointNames[h] })
 	for _, address := range own {

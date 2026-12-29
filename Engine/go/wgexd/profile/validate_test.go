@@ -653,3 +653,22 @@ func TestRequiresSSIDOnlyForNonEmptyLists(t *testing.T) {
 		}
 	}
 }
+
+func TestExclusionOverlapIgnoresAFinalDot(t *testing.T) {
+	for _, tc := range []struct {
+		host, entry string
+		overlap     bool
+	}{
+		{"vpn.example.test.", "vpn.example.test.", true},
+		{"VPN.Example.Test.", "vpn.example.test", true},
+		{"vpn.example.test", "vpn.example.test.", true},
+		{"vpn.example.test.", "other.example.test.", false},
+	} {
+		c, p := parsedProfile(t, "", "Endpoint = "+tc.host+":51820")
+		p.Exclusions = mustExclusions(t, tc.entry)
+		if contains(errorMessages(p), MsgExclusionOverlapsTunnel) != tc.overlap || p.Peers[0].Endpoint.Host != tc.host {
+			t.Errorf("%s against %s: %v", tc.entry, tc.host, errorMessages(p))
+		}
+		c.Release()
+	}
+}
