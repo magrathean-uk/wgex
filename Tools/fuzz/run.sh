@@ -22,8 +22,11 @@ mkdir -p "$campaign_root/Tests/Fixtures"
 cp -R "$root/Tests/Fixtures/conf" "$root/Tests/Fixtures/fuzz" "$root/Tests/Fixtures/keys" "$root/Tests/Fixtures/pairing" "$campaign_root/Tests/Fixtures/"
 
 # Release build: the 50 ms deadline is meaningful only for optimised code.
-swift build -j "$WGEX_JOBS" -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" >&2
-binary="$(swift build -j "$WGEX_JOBS" -c release --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm" --show-bin-path)/swift-fuzz"
+# The build and the lookup of its folder take the same options, the shared sandbox flags among them.
+build=(swift build -j "$WGEX_JOBS" -c release ${WGEX_SWIFTPM_SANDBOX_FLAGS[@]+"${WGEX_SWIFTPM_SANDBOX_FLAGS[@]}"}
+  --package-path "$root/Tools/fuzz" --scratch-path "$scratch" --cache-path "$(dependency_cache)/swiftpm")
+"${build[@]}" >&2
+binary="$("${build[@]}" --show-bin-path)/swift-fuzz"
 
 [[ "$seconds" =~ ^[0-9]+$ ]] || {
   echo 'seconds must be a non-negative integer' >&2

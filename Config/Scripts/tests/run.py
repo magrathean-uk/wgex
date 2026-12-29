@@ -2672,7 +2672,8 @@ private let package = Package(
         tools = work / "bin"
         tools.mkdir()
         swift = tools / "swift"
-        swift.write_text('#!/bin/bash\nif [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
+        swift.write_text('#!/bin/bash\nprintf "%s\\n" "$*" >>"$WGEX_FUZZ_TEST_MARKER.swift"\n'
+                         'if [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
         swift.chmod(0o755)
         marker = work / "campaign-root"
         binary = tools / "swift-fuzz"
@@ -2699,6 +2700,17 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
         self.assertNotEqual(Path(marker.read_text()), root)
         self.assertFalse((fixtures / "fuzz/reproducers/fixture.bin").exists())
         self.assertEqual(marker.with_suffix(".seconds").read_text(), "1")
+        library = root / "Config/Scripts/lib.sh"
+        shared = library.read_text()
+        calls = marker.with_suffix(".swift")
+        for flags in ([], ["--disable-sandbox"]):
+            library.write_text(f"{shared}\nWGEX_SWIFTPM_SANDBOX_FLAGS=({' '.join(flags)})\n")
+            calls.unlink()
+            subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"], env=env, capture_output=True, check=True)
+            build, lookup = calls.read_text().splitlines()
+            self.assertEqual(lookup, build + " --show-bin-path")
+            self.assertEqual("--disable-sandbox" in build.split(), bool(flags), build)
+        library.write_text(shared)
         crash = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1", "123"],
                                env=env | {"WGEX_FUZZ_TEST_CRASH": "1"}, capture_output=True, text=True)
         self.assertEqual(crash.returncode, 2, crash.stderr)
