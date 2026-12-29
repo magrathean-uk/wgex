@@ -8,14 +8,14 @@ import WGEXUITesting
 
 private struct OrbPreviewScenarioTests {
     @Test
-    func `the scripted status stream plays the same sequence every time`() async {
+    func `the scripted status stream plays the same sequence every time`() async throws {
         for _ in 0 ..< 2 {
             let scenario = OrbPreviewScenario()
             await scenario.begin()
             await Self.waitFor { scenario.history.count == 1 }
             // One full cycle is 14 fake seconds; the 15th restarts it.
             for _ in 0 ..< 15 {
-                await scenario.clock.waitForSleepers(1)
+                try await scenario.clock.waitForSleepers(1)
                 scenario.tick()
                 await Self.waitFor { scenario.clock.sleeperCount == 1 }
             }

@@ -16,14 +16,14 @@ private struct SecretCopyControllerTests {
     }
 
     @Test
-    func `macOS clears the pasteboard after 60 seconds`() async {
+    func `macOS clears the pasteboard after 60 seconds`() async throws {
         let pasteboard = FakeSecretPasteboard()
         let clock = FakeClock()
         let copier = controller(.mac, pasteboard, clock)
         #expect(copier.copy(placeholder) == .copied(expiresAt: now.addingTimeInterval(60)))
         #expect(pasteboard.contents == placeholder)
         #expect(pasteboard.lastOptions == SecretPasteboardOptions(localOnly: true, expiresAt: nil))
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         clock.advance(by: .seconds(59))
         #expect(pasteboard.contents == placeholder)
         clock.advance(by: .seconds(1))
@@ -40,7 +40,7 @@ private struct SecretCopyControllerTests {
         var copier: SecretCopyController? = try controller(.mac, #require(pasteboard), clock)
         copier?.copy(placeholder)
         let clear = copier?.scheduledClear
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         copier = nil
         pasteboard = nil
         let held = observed
@@ -68,12 +68,12 @@ private struct SecretCopyControllerTests {
     }
 
     @Test
-    func `macOS leaves a newer copy alone`() async {
+    func `macOS leaves a newer copy alone`() async throws {
         let pasteboard = FakeSecretPasteboard()
         let clock = FakeClock()
         let copier = controller(.mac, pasteboard, clock)
         copier.copy(placeholder)
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         pasteboard.simulateOtherCopy("something else")
         clock.advance(by: .seconds(60))
         await copier.scheduledClear?.value
@@ -82,15 +82,15 @@ private struct SecretCopyControllerTests {
     }
 
     @Test
-    func `a second copy restarts the 60 seconds`() async {
+    func `a second copy restarts the 60 seconds`() async throws {
         let pasteboard = FakeSecretPasteboard()
         let clock = FakeClock()
         let copier = controller(.mac, pasteboard, clock)
         copier.copy(placeholder)
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         clock.advance(by: .seconds(30))
         copier.copy(placeholder)
-        await clock.waitForSleepers(1)
+        try await clock.waitForSleepers(1)
         clock.advance(by: .seconds(30))
         #expect(pasteboard.contents == placeholder)
         clock.advance(by: .seconds(30))
