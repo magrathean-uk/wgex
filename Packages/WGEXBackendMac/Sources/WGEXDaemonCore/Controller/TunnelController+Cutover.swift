@@ -495,6 +495,7 @@ package extension TunnelController {
 
     private func rollbackCutoverResources(failures: inout [String]) async -> Bool {
         var incomplete = false
+        let stillOwned = slotFence() // Blocking adapter calls run off the actor.
         for resource in journal.snapshot().resources {
             incomplete = await cutoverStep(.removeDNS, failures: &failures) {
                 try await self.ports.dns.remove(generation: resource.generation)
@@ -503,12 +504,14 @@ package extension TunnelController {
                 try await self.ports.routes.removeRoutes(of: resource.generation)
             } || incomplete
             incomplete = await cutoverStep(.inspectReality, failures: &failures) {
-                let observed = try await self.ports.reality.inspect(resource)
-                try await self.ports.reality.removeOwned(DaemonReconciliation.ownedResources(resource, observed: observed))
+                try await self.removeOwnedResources(resource, stillCurrent: stillOwned)
             } || incomplete
             if let identity = resource.identity {
                 incomplete = await cutoverStep(.configureInterface, failures: &failures) {
-                    try await self.ports.device.removeAddresses(identity, generation: resource.generation)
+                    try await self.offActor(.removeAddresses) {
+                        try await OffActor.removeAddresses(self.ports.device, identity: identity, generation: resource.generation)
+                    }
+                    try stillOwned()
                 } || incomplete
             }
         }

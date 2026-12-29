@@ -99,6 +99,14 @@ package extension TunnelController {
         return try await body()
     }
 
+    /// Throws once the serial slot is no longer the one held now: a watchdog that expired the work has taken it over.
+    func slotFence() -> () throws -> Void {
+        let slot = operationID
+        return { [self] in
+            guard operationID == slot else { throw DaemonFailure.controllerOperationFailed }
+        }
+    }
+
     /// The protection verifier off the actor. On return the generation is re-checked before the result is trusted.
     func verifyOffActor(_ expectation: ProtectionExpectation) async throws {
         try await offActor(.verify) { try await OffActor.verify(ports.verifier, expectation) }
