@@ -156,7 +156,10 @@ case "$name" in
   sysctl) printf '0\n' ;;
   ssh-keyscan) [[ "${FAKE_KEYSCAN:-1}" == 1 ]] && printf '%s ssh-ed25519 %s\n' "${!#}" "${FAKE_HOSTKEY:-AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTheLabTrustTestOnly0000000000000}" ;;
   codesign) [[ "${FAKE_SIGNED:-1}" == 1 ]] ;;
-  shasum) [[ "${FAKE_RECEIPT:-1}" == 1 ]] ;;
+  shasum)
+    # `-c` checks the build receipt; without it the caller wants a digest (the scripts saved beside an evidence file).
+    if [[ " $* " == *' -c '* ]]; then [[ "${FAKE_RECEIPT:-1}" == 1 ]]; else printf '%064d  -\n' 0; fi
+    ;;
   scp | ditto) : ;;
   *) printf 'unexpected fake %s\n' "$name" >&2; exit 1 ;;
 esac
