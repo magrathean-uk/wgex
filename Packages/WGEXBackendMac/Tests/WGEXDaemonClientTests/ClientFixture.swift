@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import Synchronization
+import Testing
 import WGEXCore
 import WGEXDaemonClient
 import WGEXDaemonProtocol
