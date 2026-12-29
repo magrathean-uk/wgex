@@ -40,8 +40,8 @@
                 EditorMessage(textSession.keysHidden ? MacStrings.keysAreHiddenInTheText : MacStrings.textHooksNote, tone: .note)
                 ForEach(textSession.problems, id: \.self) { EditorMessage($0) }
                 HStack {
-                    Button(textSession.keysHidden ? MacStrings.showKeys : MacStrings.hideKeys, action: toggleKeys)
-                        .wgexControl(.editor, "showKeys", label: MacStrings.showKeys)
+                    let keysTitle = textSession.keysHidden ? MacStrings.showKeys : MacStrings.hideKeys
+                    Button(keysTitle, action: toggleKeys).wgexControl(.editor, "showKeys", label: keysTitle)
                     Spacer()
                     Button(MacStrings.editAsForm, action: returnToForm)
                         .wgexControl(.editor, "editAsForm", label: MacStrings.editAsForm)
