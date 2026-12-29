@@ -26,6 +26,7 @@ type uapiPeer struct {
 	// Send-side counters from the bind, not from UAPI (see runHealth).
 	SendAttempts   uint64
 	SendFailStreak uint64
+	SendFailures   uint64
 }
 
 // uapiState is the secret-free subset of an IpcGetOperation dump.

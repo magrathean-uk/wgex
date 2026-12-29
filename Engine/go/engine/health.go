@@ -184,6 +184,52 @@ func attachSendStats(st *uapiState, b *transport.SwitchBind) {
 		if ap, err := netip.ParseAddrPort(st.Peers[i].Endpoint); err == nil {
 			ss := b.SendStatsFor(ap)
 			st.Peers[i].SendAttempts, st.Peers[i].SendFailStreak = ss.Attempts, ss.FailStreak
+			st.Peers[i].SendFailures = ss.Failures
+		}
+	}
+}
+
+// sendWarning is a logged streak of failing sends: the destination it was seen
+// on, and how many sends to it had succeeded by then.
+type sendWarning struct {
+	endpoint  string
+	succeeded uint64
+}
+
+// sendWarnings holds the peers whose failing-send streak was logged.
+type sendWarnings map[[32]byte]sendWarning
+
+// observe logs each streak once, and its end only when a send has succeeded
+// since. A streak that a socket bump reset, or that belongs to another
+// endpoint or a removed peer, is forgotten without a line.
+func (w sendWarnings) observe(peers []uapiPeer, logf func(string, ...any)) {
+	seen := make(map[[32]byte]bool, len(w))
+	for _, p := range peers {
+		succeeded := p.SendAttempts - p.SendFailures
+		if old, ok := w[p.PublicKey]; ok {
+			switch {
+			case old.endpoint != p.Endpoint:
+				delete(w, p.PublicKey)
+			case p.SendFailStreak == 0:
+				if succeeded > old.succeeded {
+					logf("sends succeeding again for a peer")
+				}
+				delete(w, p.PublicKey)
+			case succeeded > old.succeeded:
+				delete(w, p.PublicKey) // it ended between two samples
+			}
+		}
+		if _, ok := w[p.PublicKey]; !ok && p.SendFailStreak >= SendFailLogStreak {
+			w[p.PublicKey] = sendWarning{p.Endpoint, succeeded}
+			logf("sends failing: %d in a row for a peer", p.SendFailStreak)
+		}
+		if _, ok := w[p.PublicKey]; ok {
+			seen[p.PublicKey] = true
+		}
+	}
+	for k := range w {
+		if !seen[k] {
+			delete(w, k)
 		}
 	}
 }
@@ -193,7 +239,8 @@ func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healt
 	defer e.bg.Done()
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	logged := make(map[[32]byte]bool) // peers whose failing-send streak was logged
+	warned := sendWarnings{}
+	logf := func(format string, args ...any) { e.logf(LogInfo, format, args...) }
 	for {
 		select {
 		case <-ctx.Done():
@@ -205,16 +252,7 @@ func (e *Engine) runHealth(ctx context.Context, interval time.Duration, h *healt
 			}
 			// Wall clock, comparable with wireguard-go's handshake times.
 			attachSendStats(&st, e.bind)
-			for _, p := range st.Peers {
-				switch {
-				case p.SendFailStreak >= SendFailLogStreak && !logged[p.PublicKey]:
-					logged[p.PublicKey] = true
-					e.logf(LogInfo, "sends failing: %d in a row for a peer", p.SendFailStreak)
-				case p.SendFailStreak == 0 && logged[p.PublicKey]:
-					delete(logged, p.PublicKey)
-					e.logf(LogInfo, "sends succeeding again for a peer")
-				}
-			}
+			warned.observe(st.Peers, logf)
 			h.observe(time.Now(), st, e.disp.event)
 		}
 	}

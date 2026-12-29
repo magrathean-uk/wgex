@@ -4,6 +4,7 @@ package engine
 
 import (
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -209,5 +210,35 @@ func TestReplyEndsFailingSendEpisode(t *testing.T) {
 	r.sample(40, a)
 	if len(r.win) != 0 {
 		t.Fatalf("window after a reply: %+v", r.win)
+	}
+}
+
+func TestSendWarningNeedsASendToEnd(t *testing.T) {
+	var lines []string
+	w := sendWarnings{}
+	key := [32]byte{1}
+	sample := func(endpoint string, attempts, failures, streak uint64) int {
+		before := len(lines)
+		w.observe([]uapiPeer{{PublicKey: key, Endpoint: endpoint, SendAttempts: attempts, SendFailures: failures, SendFailStreak: streak}},
+			func(f string, _ ...any) { lines = append(lines, f) })
+		return len(lines) - before
+	}
+	const a, b = "192.0.2.1:1", "192.0.2.2:1"
+	if sample(a, 5, 5, 5) != 1 || sample(a, 9, 9, 9) != 0 {
+		t.Fatal("not warned once", lines)
+	}
+	if sample(a, 9, 9, 0) != 0 || len(w) != 0 {
+		t.Fatal("a reset counted as a success", lines)
+	}
+	if sample(a, 14, 14, 5) != 1 || sample(a, 15, 14, 0) != 1 || !strings.Contains(lines[len(lines)-1], "succeeding") {
+		t.Fatal("success not reported", lines)
+	}
+	if sample(a, 20, 19, 5) != 1 || sample(b, 0, 0, 0) != 0 || len(w) != 0 {
+		t.Fatal("endpoint change", lines)
+	}
+	sample(a, 25, 24, 5)
+	w.observe(nil, func(string, ...any) {})
+	if len(w) != 0 || sample(a, 25, 24, 5) != 1 {
+		t.Fatal("removed peer kept", lines)
 	}
 }
