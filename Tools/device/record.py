@@ -282,6 +282,8 @@ def main(argv):
     args = parser.parse_args(argv)
     template = json.loads((HERE / "template.json").read_text())
     try:
+        if args.sha is not None and not FIELD["sha"].fullmatch(args.sha):
+            raise Refused(f"--sha {args.sha!r} is not a revision of 7 to 40 lower-case hexadecimal characters")
         if args.out.exists() and not args.out.is_dir():
             raise Refused(f"{args.out} exists and is not a directory")
         args.out.mkdir(parents=True, exist_ok=True)

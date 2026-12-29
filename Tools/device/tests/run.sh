@@ -143,6 +143,14 @@ python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["steps"]; assert 
   "$WORK/r1/record-iphone.json" || fail "resume did not continue at A4"
 echo "ok: resume continues after the last answer"
 expect "resume refuses another revision" 1 "belongs to revision" -- rec "$WORK/r1" "" --sha ffffffff
+cp "$WORK/r1/record-iphone.json" "$WORK/r1.json"
+cp "$WORK/r1/record-iphone.md" "$WORK/r1.md"
+for revision in 0 0123ab "0123abcd$(printf '0%.0s' {1..33})" 0123ABCD 0123abz ""; do
+  expect "resume refuses the malformed revision '$revision'" 1 "not a revision" -- rec "$WORK/r1" "" --sha "$revision"
+done
+{ cmp -s "$WORK/r1.json" "$WORK/r1/record-iphone.json" && cmp -s "$WORK/r1.md" "$WORK/r1/record-iphone.md"; } ||
+  fail "a refused revision rewrote the record"
+expect "a shorter valid revision resumes" 3 "Resuming" -- rec "$WORK/r1" q --sha 0123abc
 mkdir -p "$WORK/bad"
 printf '%s' '{' >"$WORK/bad/record-iphone.json"
 expect "a damaged record is refused" 1 "not valid JSON" -- rec "$WORK/bad" ""
