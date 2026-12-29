@@ -27,6 +27,18 @@ private struct VerifierRemediationTests {
         #expect(try await WireCodec.decode(Reply.self, from: transport.send(envelope, secrets: nil)) == .ok)
         #expect(await service.calls.contains(.prepareForUpdate))
         await transport.invalidate()
+
+        // The same grant from a client of the daemon's own build is refused: equal is not newer.
+        let current = DispatcherService()
+        let equal = DaemonDispatcher(
+            service: current, daemonVersion: "1", daemonBuild: 10, minimumClientBuild: 1,
+            authorisation: .init(isConsoleUser: { _ in true }, hasAdminRight: { form, _ in form == Data([1]) }),
+        )
+        let same = try await handshaken(equal) // Build 10.
+        let refused = try await WireCodec.decode(Reply.self, from: same.send(envelope, secrets: nil))
+        #expect(refused == .error(.notAuthorised(.clientNotNewer)))
+        #expect(await current.calls.isEmpty)
+        await same.invalidate()
     }
 
     @Test
