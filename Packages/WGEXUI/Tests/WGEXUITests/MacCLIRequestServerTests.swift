@@ -227,7 +227,7 @@
             #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
             setup.person.answer = true
             let longAgo = Date().addingTimeInterval(-CLIAppSpool.defaultWait - 1)
-            #expect(await setup.server.handle(killSwitch(profile.id, false), received: longAgo) == .failed)
+            #expect(await setup.server.handle(killSwitch(profile.id, false), submitted: longAgo) == .failed)
             #expect(try await stored(setup, profile.id).protection.killSwitch)
         }
 
@@ -287,6 +287,64 @@
             try #require(setup.rig.app.editor != nil)
             #expect(try await ask(killSwitch(profile.id, true), setup) == .busy)
             #expect(setup.person.prompts.isEmpty)
+        }
+    }
+
+    private extension MacCLIRequestServerTests {
+        // MARK: time in the queue
+
+        /// The app was not there to take the request at once. Its two minutes still began when the command line wrote it.
+        @Test
+        func `time in the queue counts towards the two minutes of the command line`() async throws {
+            let setup = try await setUp()
+            defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            let profile = try #require(setup.rig.app.shell.profiles.first)
+            #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
+            setup.person.answer = true
+
+            // Written now, taken after `claimed` seconds, approved `answered` seconds after it was written.
+            func serve(_ request: CLIAppRequest, claimed: TimeInterval, answered: TimeInterval) async throws {
+                let written = Date()
+                var clock = written.addingTimeInterval(claimed)
+                setup.server.now = { clock }
+                setup.person.whileAsking = { clock = written.addingTimeInterval(answered) }
+                let url = setup.spool.directory.appendingPathComponent("\(request.id.uuidString).request")
+                try JSONEncoder().encode(request).write(to: url)
+                await setup.server.drain()
+            }
+            // Longer than two minutes for the command line, although the question was up for just over one.
+            try await serve(killSwitch(profile.id, false), claimed: 60, answered: 130)
+            #expect(try await stored(setup, profile.id).protection.killSwitch)
+            try await serve(CLIAppRequest(action: .openExport, profileID: profile.id), claimed: 60, answered: 130)
+            #expect(setup.rig.app.exportModel == nil)
+            #expect(setup.person.prompts.count == 2)
+            // That was no refusal: the next request is asked about, and a yes in time counts.
+            try await serve(killSwitch(profile.id, false), claimed: 60, answered: 119)
+            #expect(try await !stored(setup, profile.id).protection.killSwitch)
+            try await serve(CLIAppRequest(action: .openExport, profileID: profile.id), claimed: 0, answered: 119)
+            #expect(setup.rig.app.exportModel != nil)
+            #expect(setup.person.prompts.count == 4)
+        }
+
+        @Test
+        func `a request that expired before its turn is not asked about, and a withdrawn one is not served`() async throws {
+            let setup = try await setUp()
+            defer { try? FileManager.default.removeItem(at: setup.rig.root) }
+            let profile = try #require(setup.rig.app.shell.profiles.first)
+            #expect(try await ask(killSwitch(profile.id, true), setup) == .done)
+            setup.person.answer = true
+            let now = Date()
+            setup.server.now = { now }
+            let expired = now.addingTimeInterval(-CLIAppSpool.defaultWait)
+            #expect(await setup.server.handle(killSwitch(profile.id, false), submitted: expired) == .failed)
+            #expect(setup.person.prompts.isEmpty)
+            // The command line gives up before the app looks: the request is gone with it.
+            await #expect(throws: CLIAppSpoolError.timedOut) {
+                _ = try await setup.spool.submit(killSwitch(profile.id, false), wait: 0.05, poll: .milliseconds(5))
+            }
+            await setup.server.drain()
+            #expect(setup.person.prompts.isEmpty)
+            #expect(try await stored(setup, profile.id).protection.killSwitch)
         }
     }
 

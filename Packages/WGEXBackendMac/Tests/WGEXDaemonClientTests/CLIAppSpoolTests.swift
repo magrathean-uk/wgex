@@ -25,7 +25,7 @@ private struct CLIAppSpoolTests {
         let request = CLIAppRequest(action: .setKillSwitch, profileID: UUID(), enabled: true)
         let app = Task {
             while true {
-                if let pending = spool.pendingRequests().first {
+                if let pending = spool.pendingRequests().first?.request {
                     #expect(spool.claim(pending))
                     #expect(!spool.claim(pending), "a claimed request cannot be acted on twice")
                     spool.respond(CLIAppResponse(id: pending.id, status: .done))
@@ -106,7 +106,7 @@ private struct CLIAppSpoolTests {
         let link = spool.directory.appendingPathComponent("\(linked.id.uuidString).request")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
 
-        #expect(spool.pendingRequests().map(\.id) == [good.id])
+        #expect(spool.pendingRequests().map(\.request.id) == [good.id])
         // Everything else was deleted rather than left to be read again; the link's target was never touched.
         for url in bad { #expect(!FileManager.default.fileExists(atPath: url.path)) }
         #expect(FileManager.default.fileExists(atPath: target.path))
@@ -128,7 +128,22 @@ private struct CLIAppSpoolTests {
         // A program can set a file's modification time back, to try to be served first. The change time is not settable.
         var times = [timeval(tv_sec: 1000, tv_usec: 0), timeval(tv_sec: 1000, tv_usec: 0)]
         #expect(utimes(late.path, &times) == 0)
-        #expect(spool.pendingRequests().map(\.id) == [first.id, planted.id])
+        #expect(spool.pendingRequests().map(\.request.id) == [first.id, planted.id])
+    }
+
+    @Test
+    func `a waiting request carries the time it was written, never one in the future`() throws {
+        let (spool, root) = try spool()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let before = Date()
+        _ = try plant(CLIAppRequest(action: .openExportAll), in: spool)
+        let after = Date()
+        // Found a minute later: the minute has passed for the command line too. File times are a little coarser than the clock.
+        let found = try #require(spool.pendingRequests(now: after.addingTimeInterval(60)).first)
+        #expect(found.submitted >= before.addingTimeInterval(-0.1) && found.submitted <= after.addingTimeInterval(0.1))
+        // With the clock set back meanwhile the file looks newer than now.
+        let past = before.addingTimeInterval(-30)
+        #expect(spool.pendingRequests(now: past).first?.submitted == past)
     }
 
     @Test
@@ -145,7 +160,7 @@ private struct CLIAppSpoolTests {
         try Data("{}".utf8).write(to: old); try Data("{}".utf8).write(to: temporary)
 
         let served = spool.pendingRequests()
-        #expect(served.map(\.id) == flood.prefix(4).map(\.id))
+        #expect(served.map(\.request.id) == flood.prefix(4).map(\.id))
         let left = try FileManager.default.contentsOfDirectory(atPath: spool.directory.path)
         #expect(left.filter { $0.hasSuffix(".request") }.count == 4)
         // Requests within the scan bound got a truthful "busy"; the rest were deleted unread.

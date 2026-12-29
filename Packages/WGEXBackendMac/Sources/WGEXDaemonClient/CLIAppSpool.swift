@@ -28,6 +28,12 @@ public struct CLIAppRequest: Codable, Sendable, Equatable {
     }
 }
 
+/// A request as the app finds it: what it asks, and since when the command line has been waiting, by the file system's time.
+public struct CLIPendingRequest: Sendable, Equatable {
+    public let request: CLIAppRequest
+    public let submitted: Date
+}
+
 /// The app's answer: one fixed word. The command line decides what to print from it and never prints text taken from the file.
 public struct CLIAppResponse: Codable, Sendable, Equatable {
     public enum Status: String, Codable, Sendable {
@@ -128,7 +134,7 @@ public struct CLIAppSpool: Sendable {
     /// time back but not its change time). Deleted without being read: anything older than the request lifetime, and anything
     /// beyond a scan's bound. Deleted as unreadable: files that are not a valid request. Requests beyond the pending bound are
     /// answered busy. Old answers and temporary files are reclaimed here too.
-    public func pendingRequests(now: Date = Date()) -> [CLIAppRequest] {
+    public func pendingRequests(now: Date = Date()) -> [CLIPendingRequest] {
         guard (try? prepareDirectory()) != nil,
               let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() else { return [] }
         let oldest = now.addingTimeInterval(-Self.defaultWait)
@@ -145,7 +151,7 @@ public struct CLIAppSpool: Sendable {
             }
         }
         requests.sort { ($0.changed, $0.name) < ($1.changed, $1.name) }
-        var waiting: [CLIAppRequest] = []
+        var waiting: [CLIPendingRequest] = []
         for (index, entry) in requests.enumerated() {
             let url = directory.appendingPathComponent(entry.name)
             // Only the oldest few are even read; a flood behind them is deleted unread.
@@ -154,9 +160,10 @@ public struct CLIAppSpool: Sendable {
                   request.version == CLIAppRequest.currentVersion, entry.name == request.id.uuidString + ".request",
                   Self.isShapeValid(request)
             else { unlink(url.path); continue }
-            waiting.append(request)
+            // The clock may have been set back since: nobody has been waiting for less than no time.
+            waiting.append(CLIPendingRequest(request: request, submitted: min(entry.changed, now)))
         }
-        for extra in waiting.dropFirst(Self.maximumPending) where claim(extra) {
+        for extra in waiting.dropFirst(Self.maximumPending).map(\.request) where claim(extra) {
             respond(CLIAppResponse(id: extra.id, status: .busy))
         }
         return Array(waiting.prefix(Self.maximumPending))
