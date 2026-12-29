@@ -41,7 +41,7 @@
         private let queue = DispatchQueue(label: "wgex.qr-scanner")
         private var preview: AVCaptureVideoPreviewLayer?
         private var rotation: AVCaptureDevice.RotationCoordinator?
-        private var finished = false
+        private var attempt = IOSScanAttempt()
 
         internal init(
             onRunning: @escaping @MainActor () -> Void,
@@ -62,6 +62,22 @@
             // The page shows its own preparing state over this; the preview layer covers it once frames arrive.
             view.backgroundColor = .secondarySystemBackground
             view.clipsToBounds = true
+            prepare()
+        }
+
+        override public func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            // A Back gesture that was given up returns to the same controller, which stopped when it began.
+            guard attempt.comeBack() else { return }
+            if preview == nil {
+                prepare()
+            } else {
+                observeInterruptions()
+                start(resuming: true)
+            }
+        }
+
+        private func prepare() {
             switch AVCaptureDevice.authorizationStatus(for: .video) {
             case .authorized: configure()
             case .notDetermined:
@@ -85,11 +101,13 @@
 
         override public func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            attempt.leave()
             NotificationCenter.default.removeObserver(self)
             stop()
         }
 
         private func configure() {
+            guard preview == nil, !attempt.finished else { return }
             guard let device = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: device),
                   session.canAddInput(input)
@@ -112,19 +130,27 @@
             if session.isMultitaskingCameraAccessSupported {
                 session.isMultitaskingCameraAccessEnabled = true
             }
+            // Permission can be granted after the page was left; the camera then waits for its return.
+            guard attempt.accepts else { return }
+            observeInterruptions()
+            start(resuming: false)
+        }
+
+        private func observeInterruptions() {
             let center = NotificationCenter.default
+            center.removeObserver(self)
             center.addObserver(
                 self, selector: #selector(sessionWasInterrupted), name: AVCaptureSession.wasInterruptedNotification, object: session,
             )
             center.addObserver(
                 self, selector: #selector(sessionInterruptionEnded), name: AVCaptureSession.interruptionEndedNotification, object: session,
             )
-            start(resuming: false)
         }
 
         /// Starts the camera and reports what came of it. A start that the system withholds is an interruption, not a failure.
         private func start(resuming: Bool) {
             let session = session
+            guard attempt.accepts else { return }
             queue.async { [weak self] in
                 if !session.isRunning {
                     session.startRunning()
@@ -132,7 +158,7 @@
                 let running = session.isRunning
                 let interrupted = session.isInterrupted
                 Task { @MainActor in
-                    guard let self, !self.finished else { return }
+                    guard let self, self.attempt.accepts else { return }
                     if interrupted {
                         self.onInterruption(true)
                     } else if !running {
@@ -150,14 +176,14 @@
 
         @objc private nonisolated func sessionWasInterrupted() {
             Task { @MainActor in
-                guard !finished else { return }
+                guard attempt.accepts else { return }
                 onInterruption(true)
             }
         }
 
         @objc private nonisolated func sessionInterruptionEnded() {
             Task { @MainActor in
-                guard !finished else { return }
+                guard attempt.accepts else { return }
                 start(resuming: true)
             }
         }
@@ -167,9 +193,10 @@
         ) {
             let payload = (objects.first as? AVMetadataMachineReadableCodeObject)?.stringValue
             MainActor.assumeIsolated {
-                guard !finished else { return }
+                guard attempt.accepts else { return }
                 if let payload, !payload.isEmpty {
-                    finished = true; stop(); onPayload(payload)
+                    guard attempt.finish() else { return }
+                    stop(); onPayload(payload)
                 } else {
                     finish(.unreadable)
                 }
@@ -177,8 +204,9 @@
         }
 
         private func finish(_ failure: IOSScanFailure) {
-            guard !finished else { return }
-            finished = true; stop(); onFailure(failure)
+            // A failure found while the page is away is found again when it returns.
+            guard attempt.finish() else { return }
+            stop(); onFailure(failure)
         }
 
         private func stop() {
