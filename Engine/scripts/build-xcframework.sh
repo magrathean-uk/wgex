@@ -59,8 +59,6 @@ require_own_binary
 assert_toolchain macosx iphoneos appletvos iphonesimulator appletvsimulator
 detect_toolchain
 log "go $go_version, Xcode $xcode_version ($xcode_build), GOTOOLCHAIN=$GOTOOLCHAIN GOFLAGS=$GOFLAGS GOPROXY=$GOPROXY"
-app_version_values
-SCRIPT_SHA="$(source_digest)"
 # The cache key is the source digest plus the toolchain that compiles (detect_toolchain in lib.sh), never the
 # Toolchain.lock floors.
 configure_caches
@@ -82,6 +80,9 @@ if ((force == 0 && single == 0)) && python3 -I "$ENGINE_SCRIPTS/source-digest.py
   exit 0
 fi
 
+# Read here and not earlier: the verify above scans the sources itself, and they may have changed while this build waited.
+app_version_values
+SCRIPT_SHA="$(source_digest)"
 log "app_version=$APP_VERSION build=$APP_BUILD script_sha=$SCRIPT_SHA"
 
 rm -rf "$OUT"

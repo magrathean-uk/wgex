@@ -37,8 +37,6 @@ esac
 require_own_binary
 assert_toolchain macosx
 detect_toolchain
-app_version_values
-SCRIPT_SHA="$(source_digest)"
 configure_caches
 BUILD="$(build_root)"
 OUT="$BUILD/engine/out-test"
@@ -53,6 +51,9 @@ if ((clean == 0)) && python3 -I "$ENGINE_SCRIPTS/source-digest.py" --verify "$BI
   exit 0
 fi
 
+# Read here and not earlier: the verify above scans the sources itself, and they may have changed while this build waited.
+app_version_values
+SCRIPT_SHA="$(source_digest)"
 rm -rf "$OUT"
 if ((clean)); then
   cache="$BUILD/engine/gocache/macos-wgextest"
