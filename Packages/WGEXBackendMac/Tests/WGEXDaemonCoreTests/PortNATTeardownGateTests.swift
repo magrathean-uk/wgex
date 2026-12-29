@@ -382,12 +382,24 @@ private struct PortNATTeardownGateTests {
         #expect(trial.state != .confirmed && trial.state != .rolledBack(reason: .aborted), "the trial stays armed")
         #expect(await controller.maintenanceState.retryAt != nil, "the failed rollback arms the periodic retry")
         await T.check(rig, controller, translated: true, "rollback with its record lost")
+        // Storage heals first, so this retry gets as far as the empty anchor and meets the read fault there.
         fault.on.withLock { $0 = false }
+        let start = await rig.system.calls.count
+        await T.tick(rig, controller)
+        let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
+        let empty = try #require(
+            calls.indices.first { calls[$0] == L.commit && anchors[$0].isEmpty }, "the retry never committed the empty anchor",
+        )
+        #expect(calls.indices.contains { $0 > empty && calls[$0] == ["-a", "com.apple/wgex", "-sr"] && anchors[$0].isEmpty })
+        #expect(rig.harness.journal.snapshot().cutover?.rollbackPending == true, "the unread anchor leaves the rollback pending")
+        #expect(await controller.maintenanceState.retryAt != nil, "and arms another retry")
+        await T.check(rig, controller, translated: true, "rollback retry under the read fault")
         await T.heal(rig)
         await T.tick(rig, controller)
         let healed = try #require(rig.harness.journal.snapshot().cutover)
         #expect(healed.state == .rolledBack(reason: .aborted) && !healed.rollbackPending, "the retry rolled back: \(healed.state)")
         #expect(await T.check(rig, controller, translated: true, "rollback completed"))
+        #expect(await !rig.system.pfEnabled, "the reference is released")
     }
 
     /// Finding R1-4: `-X` drops the last reference (pf disabled) but reports an error, and the follow-up reference read
