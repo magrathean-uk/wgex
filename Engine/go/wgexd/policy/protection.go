@@ -4,7 +4,6 @@ package policy
 import (
 	"github.com/magrathean-uk/wgex/engine/wgexd/contract"
 	"net/netip"
-	"strings"
 )
 
 type Protection string
@@ -73,17 +72,16 @@ func SystemResolverRoute(resolvers []string, tunnel string, physical map[string]
 	}
 	outside := false
 	for _, text := range resolvers {
-		if i := strings.IndexByte(text, '%'); i >= 0 {
-			scope := text[i+1:]
-			if scope == "" || !physical[scope] {
+		addr, err := netip.ParseAddr(text)
+		if err != nil {
+			return ""
+		}
+		if scope := addr.Zone(); scope != "" {
+			if !physical[scope] {
 				return ""
 			}
 			outside = true
 			continue
-		}
-		addr, err := netip.ParseAddr(text)
-		if err != nil {
-			return ""
 		}
 		if addr.IsLinkLocalUnicast() {
 			outside = true
