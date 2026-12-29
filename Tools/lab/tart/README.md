@@ -286,7 +286,8 @@ guard and say why in the refusal.
   image filled to the last block), `readonly` (a read-only image), `denied` (a
   folder that refuses writes), `cancelled`, `save-log`. A case that needs a
   failed connection stops before its next step unless the guest saw the
-  connection fail and the tunnel return to idle. The guest unpacks the
+  connection fail and the tunnel return to idle. A window that could not be read
+  completely is recorded as `unreadable`, never as `idle`. The guest unpacks the
   archive and compares it with the keys of the imported lab profiles without
   printing them (counts and a profile/key label only); `diag.py` judges the
   record and the archive and prints `name: ok` or `name: FAIL detail`. A scan with
