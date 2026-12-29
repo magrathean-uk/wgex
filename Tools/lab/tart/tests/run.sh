@@ -778,8 +778,11 @@ if [[ ! -e "$work/traffic-out" ]]; then ok 'a traffic dry run writes nothing'; e
 run_refuse 'traffic refuses an unknown profile' 'usage: just lab' bash "$traffic" --dry-run run --profile everything --out "$work/traffic-out"
 run_refuse 'traffic refuses a run without an evidence folder' 'say where the evidence goes' bash "$traffic" --dry-run run --profile split
 run_refuse 'traffic refuses an echo port that is not a port' 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 22x
-for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
-  run_refuse "the traffic guest script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' bash -c 'cat "$1/guard.sh" "$1/traffic.sh" | env "$2" bash -s -- snapshot' _ "$stage" "$setting"
+# The guest stubs (mb) honour both settings; the host's fake sysctl always answers 0. The marker is missing, so that a VM check
+# that let a case through still ends in a refusal (for the wrong reason, a failure) and never in the observer on this host.
+for case in '26.6.2 0' '25.6 1'; do
+  read -r version hv <<<"$case"
+  run_refuse "the traffic guest script refuses a failed guest VM check (macOS $version, hypervisor $hv)" 'macOS 26 or 27 VM required' bash -c 'stage="$1"; shift; cat "$stage/guard.sh" "$stage/traffic.sh" | "$@" bash -s -- snapshot' _ "$stage" "${mb[@]}" FAKE_GUEST_VERSION="$version" FAKE_HV="$hv" FAKE_MARKER_STAT=
 done
 mkdir -p "$work/m07-stage"
 cp "$base/guest/guard.sh" "$base/../m07/guest/export-restore.sh" "$work/m07-stage/"
