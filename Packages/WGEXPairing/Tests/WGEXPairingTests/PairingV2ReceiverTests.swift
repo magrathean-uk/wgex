@@ -143,9 +143,30 @@ private struct PairingV2ReceiverTests {
 
     @Test(arguments: [true, false])
     func `the store commit is not interrupted by cancellation or expiry`(cancel: Bool) async throws {
+        let left = try await Self.commitWhileInterrupted(cancel: cancel)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while left.tv != nil || left.sink != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(left.tv == nil, "the receiver outlives its session")
+        #expect(left.sink == nil, "the sink outlives the receiver")
+    }
+
+    /// Weak references only, to see what the exchange leaves alive.
+    private struct Probes {
+        weak var tv: PairingSession?
+        weak var sink: RecordingPairingSink?
+    }
+
+    private static func commitWhileInterrupted(cancel: Bool) async throws -> Probes {
         let rig = try await PairingRig.make()
         let during = Mutex<PairingSession.State?>(nil)
-        await rig.sink.setStoreHook { [tv = rig.tv, clock = rig.clock] in
+        // The sink keeps this hook and the receiver keeps the sink: a strong capture here would never be released.
+        await rig.sink.setStoreHook { [weak tv = rig.tv, clock = rig.clock] in
+            guard let tv else {
+                Issue.record("The receiver was released while it stored")
+                return
+            }
             if cancel {
                 await tv.cancel()
             } else {
@@ -166,5 +187,6 @@ private struct PairingV2ReceiverTests {
             await expectPairingError(.expired) { try await rig.sender.advance() }
             #expect(await rig.sender.state == .outcomeUnknown)
         }
+        return Probes(tv: rig.tv, sink: rig.sink)
     }
 }
