@@ -21,6 +21,8 @@
         public var operationMessage: String?
         public var isBusy = false
         public var userInitiated = true
+        /// Both fixtures, active and idle, show a state the system has reported.
+        public var reportState = IOSReportState.current
         public var pendingReviews: [ImportReviewModel] = []
         public var importDiagnostics: [ConfigDiagnostic] = []
         public var editor: ProfileEditorModel?
