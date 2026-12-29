@@ -781,6 +781,14 @@ if [[ ! -e "$work/traffic-out" ]]; then ok 'a traffic dry run writes nothing'; e
 run_refuse 'traffic refuses an unknown profile' 'usage: just lab' bash "$traffic" --dry-run run --profile everything --out "$work/traffic-out"
 run_refuse 'traffic refuses a run without an evidence folder' 'say where the evidence goes' bash "$traffic" --dry-run run --profile split
 run_refuse 'traffic refuses an echo port that is not a port' 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 22x
+run_ok 'traffic accepts the highest TCP port as the echo port' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port 65535
+for port in 65536 99999; do
+  run_refuse "traffic refuses echo port $port in a dry run" 'usage: just lab' bash "$traffic" --dry-run run --profile split --out "$work/traffic-out" --echo-port "$port"
+  # Without --out a live run can start nothing even if this check is lost; the usage error shows that the port is checked first.
+  run_refuse "traffic refuses echo port $port in a live run before it prepares evidence" 'usage: just lab' bash "$traffic" run --profile split --echo-port "$port"
+  absent "traffic with echo port $port touches neither guest nor peer" 'vm-tart|limactl'
+done
+if [[ ! -e "$work/traffic-out" ]]; then ok 'a refused echo port writes no evidence'; else bad 'a refused echo port wrote evidence'; fi
 for setting in FAKE_HV=0 FAKE_GUEST_VERSION=25.6; do
   run_refuse "the traffic guest script refuses a failed guest VM check ($setting)" 'macOS 26 or 27 VM required' bash -c 'cat "$1/guard.sh" "$1/traffic.sh" | env "$2" bash -s -- snapshot' _ "$stage" "$setting"
 done
