@@ -266,7 +266,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
     }
 
     public func removePeer(id: UUID) {
-        draft.peers.removeAll { $0.id == id }; presharedKeys[id] = nil
+        draft.peers.removeAll { $0.id == id }
+        if presharedKeys.removeValue(forKey: id) != nil { secretRevision += 1 }
         keyErrors = keyErrors.filter { $0 != .presharedKey(id) }; keyResetRevision += 1
     }
 
