@@ -55,7 +55,7 @@ private struct SeveralServersTests {
         }
     }
 
-    private func rig(answers: [String]) async throws -> Rig {
+    private func rig(answers: [String], excluding names: [String] = []) async throws -> Rig {
         let harness = try ControllerHarness()
         var profile = harness.profile
         profile.peers[0].endpoint = try Endpoint("192.0.2.10:51820")
@@ -64,6 +64,7 @@ private struct SeveralServersTests {
         second.endpoint = try Endpoint("silent.example.test:51820")
         second.allowedIPs = try [IPAddressRange("198.51.100.0/24")]
         profile.peers.append(second)
+        profile.exclusions = try TunnelExclusions(entries: names)
         try await harness.registry.installProfile(profile, expectedRevision: nil, connectionUID: ControllerHarness.uid)
         await harness.ports.setAnswers(answers)
         let epoch = try await harness.start()
@@ -141,6 +142,43 @@ private struct SeveralServersTests {
         // One answer is enough to be connected again.
         await rig.answer(rig.second)
         #expect(await rig.harness.controller.status.phase == .active(rig.epoch))
+        try await rig.stop()
+    }
+
+    /// The working tunnel keeps its rules and its answers, so the ones that became a server address are taken out there too.
+    @Test
+    func `a silent server found again at an excluded address is no exclusion while the other one answers`() async throws {
+        let rig = try await rig(answers: ["192.0.2.1"], excluding: ["excluded.example.test"])
+        rig.harness.ports.dns.setTunnelAnswers(["198.51.100.7", "203.0.113.5"])
+        await rig.answer(rig.first)
+        try await rig.tick(after: 1)
+        #expect(try await rig.harness.ports.modifiers.last?.exclusions == [IPAddressRange("198.51.100.7"), IPAddressRange("203.0.113.5")])
+        await rig.silence(rig.second)
+        try await rig.tick(after: 10)
+        await rig.harness.ports.setAnswers(["198.51.100.7"])
+        try await rig.retry(after: 5, asking: rig.second)
+        #expect(await rig.harness.controller.selectedEndpoints[rig.second]?.host == "198.51.100.7")
+        #expect(try await rig.harness.ports.modifiers.last?.exclusions == [IPAddressRange("203.0.113.5")])
+        #expect(await rig.harness.controller.status.resolvedExclusions?.map(\.addresses) == [["203.0.113.5"]])
+        #expect(await rig.harness.controller.status.protection == .protected)
+        try await rig.stop()
+    }
+
+    /// Every name was resolved, so the next lookup was minutes away.
+    @Test
+    func `a name that loses its only address to a server is asked again within the retry wait`() async throws {
+        let rig = try await rig(answers: ["192.0.2.1"], excluding: ["excluded.example.test"])
+        await rig.answer(rig.first)
+        try await rig.tick(after: 1)
+        await rig.silence(rig.second)
+        try await rig.tick(after: 10)
+        await rig.harness.ports.setAnswers(["198.51.100.7"])
+        try await rig.retry(after: 5, asking: rig.second)
+        #expect(await rig.harness.controller.status.unresolvedExclusions == ["excluded.example.test"])
+        rig.harness.ports.dns.setTunnelAnswers(["203.0.113.5"])
+        await rig.answer(rig.first)
+        try await rig.tick(after: TunnelController.exclusionRetrySeconds)
+        #expect(try await rig.harness.ports.modifiers.last?.exclusions == [IPAddressRange("203.0.113.5")])
         try await rig.stop()
     }
 

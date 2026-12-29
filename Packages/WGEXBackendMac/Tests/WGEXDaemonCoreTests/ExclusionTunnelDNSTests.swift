@@ -16,6 +16,7 @@ private struct ExclusionTunnelDNSTests {
     private static func harness(dns: Bool = true) async throws -> (ControllerHarness, Generation) {
         let harness = try ControllerHarness()
         await harness.ports.setAnswers([lie])
+        harness.ports.dns.setNetworkAnswers(["203.0.113.77"], for: "peer.example.test")
         var profile = try ControllerHarness.makeProfile()
         profile.exclusions = try TunnelExclusions(entries: [name])
         if !dns {

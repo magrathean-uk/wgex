@@ -85,6 +85,30 @@ package struct ExclusionResolutionState {
     package var ranges: [IPAddressRange] {
         Array(Set(literal + resolved)).sorted()
     }
+
+    /// Drops every answer that touches one of the tunnel's server addresses; false when there was none.
+    package mutating func release(_ endpoints: [IPAddressRange]) -> Bool {
+        func kept(_ addresses: [IPAddressRange]) -> [IPAddressRange] {
+            addresses.filter { address in !endpoints.contains { $0.overlaps(address) } }
+        }
+        guard kept(resolved).count < resolved.count else { return false }
+        resolved = kept(resolved)
+        fresh = fresh.mapValues(kept)
+        // An answer with nothing left to hold goes: it would keep the name's next change from being held.
+        held = held.compactMapValues { answer in
+            let addresses = kept(answer.addresses)
+            return addresses.isEmpty ? nil : HeldExclusionAnswer(addresses: addresses, until: answer.until)
+        }
+        answers = answers.compactMap { answer in
+            let addresses = answer.addresses.filter { text in (try? IPAddressRange(text)).map { resolved.contains($0) } ?? false }
+            guard !addresses.isEmpty else {
+                if !unresolved.contains(answer.name) { unresolved.append(answer.name) }
+                return nil
+            }
+            return ExclusionResolution(name: answer.name, addresses: addresses, source: answer.source)
+        }
+        return true
+    }
 }
 
 /// Maintenance deadlines and stable-active retry history; never encoded into the resource journal.

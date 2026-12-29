@@ -408,7 +408,7 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         dns.physical(host)
         try call("resolver.resolve")
         do { try await suspension?.adapterCall(.resolve, generation: .initial) } catch { throw .portSystem(code: 5) }
-        return answers
+        return dns.networkAnswer(host) ?? answers
     }
 
     package func configure(_ identity: TunnelIdentity, addresses: [IPAddressRange], mtu: UInt16, generation: Generation) async throws {

@@ -59,9 +59,11 @@ extension TunnelController {
         await ports.resolver.invalidate()
         let registration = try await registry.profile(intended.profileID, connectionUID: intended.ownerUID)
         let resolved = try await freshCandidates(registration.profile, carrying: carrying, generation: generation)
+        // Before anything uses the new addresses: a name must not exclude one of them (docs/protection-semantics.md).
+        try await releaseServerAnswers(registration.profile, candidates: resolved, generation: generation)
         if !carrying {
             // Network change and reconnect re-resolve excluded host names and re-carve the tunnel routes (DEC-087).
-            try await refreshExclusions(registration.profile, generation: generation)
+            try await refreshExclusions(registration.profile, candidates: resolved, generation: generation)
         }
         let moved = adoptCandidates(resolved)
         // The packet filter knows every candidate before the engine sends to it.
