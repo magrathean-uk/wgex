@@ -41,22 +41,6 @@ private struct ZipArchiveScopeTests {
         #expect(skipped.dropFirst().allSatisfy { $0.hasSuffix("é.txt") && !$0.contains("\u{FFFD}") && !$0.contains("├") })
     }
 
-    @Test
-    func `a visitor that throws leaves no payload counted`() throws {
-        struct Stop: Error {}
-        let archive = try Self.archive([Entry(name: Array("a.conf".utf8), bytes: [65])])
-        let accounting = ZipArchiveReader.Accounting()
-        #expect(throws: Stop.self) {
-            try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in
-                bytes[0] = 0
-                throw Stop()
-            }
-        }
-        #expect(accounting.live == 0)
-        try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in bytes[0] = 0 }
-        #expect(accounting.peak == 1 && accounting.live == 0 && accounting.unwiped == 0)
-    }
-
     @Test(arguments: [false, true])
     func `an oversized entry named like Finder metadata is judged by its first bytes and never expanded`(compressed: Bool) throws {
         let size = ZipArchiveReader.maximumEntryBytes + 1
@@ -285,5 +269,23 @@ private struct ZipArchiveScopeTests {
         u16(UInt16(entries.count), to: &result); u16(UInt16(entries.count), to: &result)
         u32(UInt32(central.count), to: &result); u32(UInt32(offset), to: &result); u16(0, to: &result)
         return result
+    }
+}
+
+private extension ZipArchiveScopeTests {
+    @Test
+    func `a visitor that throws leaves no payload counted`() throws {
+        struct Stop: Error {}
+        let archive = try Self.archive([Entry(name: Array("a.conf".utf8), bytes: [65])])
+        let accounting = ZipArchiveReader.Accounting()
+        #expect(throws: Stop.self) {
+            try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in
+                bytes[0] = 0
+                throw Stop()
+            }
+        }
+        #expect(accounting.live == 0)
+        try ZipArchiveReader.scan(archive, accounting: accounting) { _, bytes in bytes[0] = 0 }
+        #expect(accounting.peak == 1 && accounting.live == 0 && accounting.unwiped == 0)
     }
 }

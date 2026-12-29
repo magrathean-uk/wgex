@@ -258,7 +258,8 @@ public final class SharedLogFile: Sendable {
                 let fields = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
                 // Tabs inside a message are written escaped.
                 guard fields.count == 3, !fields[2].contains("\t"), let millis = Int64(fields[0]),
-                      let process = Process(rawValue: String(fields[1])) else {
+                      let process = Process(rawValue: String(fields[1]))
+                else {
                     skipped += 1; return nil
                 }
                 var message = ""

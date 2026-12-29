@@ -33,8 +33,8 @@ package enum SystemDNSRouting {
 
     /// Per resolver: `tunnel` only when the kernel's lookup selected the tunnel interface; `outsideTunnel` when it selected
     /// a physical interface, or the resolver is link-local or scoped to a physical link or to one of `scopes` (never the
-    /// tunnel); anything else (no lookup, another interface, an unreadable address) is unknown. One unknown resolver makes no claim; all through the tunnel claims
-    /// `tunnel`; otherwise some queries leave outside it.
+    /// tunnel); anything else (no lookup, another interface, an unreadable address) is unknown. One unknown resolver makes
+    /// no claim; all through the tunnel claims `tunnel`; otherwise some queries leave outside it.
     package static func route(
         resolvers: [String], tunnel: String, physical: Set<String>, selected: [String: String], scopes: Set<String> = [],
     ) -> SystemDNSRoute? {

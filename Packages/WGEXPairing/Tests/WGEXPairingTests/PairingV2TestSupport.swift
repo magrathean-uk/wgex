@@ -71,7 +71,7 @@ package struct PairingRig: Sendable {
     package let clock: TestPairingClock
     package let mode: PairingMode
     /// Replaces `tvWire` as the TV's transport, for a wrapper that holds a call back.
-    package var tvOverride: (any PairingTransport)?
+    package var tvOverride: any PairingTransport?
 
     package static func make(
         mode: PairingMode = .qr, sink: RecordingPairingSink = RecordingPairingSink(), clock: TestPairingClock = TestPairingClock(),

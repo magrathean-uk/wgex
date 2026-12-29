@@ -193,10 +193,8 @@ private struct ProfileValidator {
         if profile.hasInvalidSplitDNS {
             issue(.invalidDNS)
         }
-        if case let .split(domains) = profile.protection.dnsPolicy {
-            if domains.contains(where: Self.hasControl) {
-                issue(.controlCharacter)
-            }
+        if case let .split(domains) = profile.protection.dnsPolicy, domains.contains(where: Self.hasControl) {
+            issue(.controlCharacter)
         }
     }
 
