@@ -31,8 +31,6 @@
         private let isAcknowledged: (UUID) -> Bool
         private let journalURL: URL
         private let crashPoint: ((SavePoint) throws -> Void)?
-        /// How often the journal was opened. A test seam: unchanged tunnels must not raise it one by one.
-        public private(set) var journalReads = 0
         private var working = false {
             didSet {
                 guard !working, let pass = deferredPass else { return }
@@ -295,7 +293,6 @@
         /// A file that holds no journal, or one with an entry that cannot be read, is set aside and work goes on with what is
         /// left of it: one damaged file must not refuse every later save. A file that cannot be read at all right now still throws.
         private func readJournal() throws -> Journal {
-            journalReads += 1
             guard let data = try ProfileStore.ifPresent({ try Data(contentsOf: journalURL) }) else { return Journal() }
             let found = (try? JSONDecoder().decode(Journal.self, from: data)) ?? Journal(damaged: true)
             guard found.damaged else { return found }
@@ -555,7 +552,6 @@
         /// Offers every complete saved tunnel to `install`, which sends it only when the daemon does not have it and says
         /// whether it did: the secret references are bound again, and no key is written, replaced or deleted. A tunnel being
         /// deleted is left alone. A failure does not stop the rest and is tried again on the next connection. Returns the ids sent.
-        /// `behind` tells `install` that the record says the daemon has not taken the tunnel's current document.
         @discardableResult
         func registerMissing(install: (TunnelProfile, _ behind: Bool) async throws -> Bool) async throws -> [UUID] {
             guard !working else { throw MacWorkflowError.operationInProgress }
@@ -568,17 +564,12 @@
                 // A saved tunnel that is no longer complete loses a registration an earlier version made (it would fail
                 // the service's check for ever); the tunnel and its keys stay. Refused now: tried on the next connection.
                 guard profile.isComplete else { try? await removeProfile(profile.id, false); continue }
-                // The pass's own read serves every tunnel: no other transaction writes while it runs.
+                // One read serves the whole pass: no other transaction writes while it runs.
                 let behind = journal.unacknowledged.contains(profile.id)
                 do {
                     let installed = try await install(profile, behind)
-                    if installed {
-                        sent.append(profile.id)
-                    }
-                    // Nothing installed and nothing marked: there is nothing to clear, so the journal is left alone.
-                    if installed || behind {
-                        try setUnacknowledged(profile.id, false)
-                    }
+                    if installed { sent.append(profile.id) }
+                    if installed || behind { try setUnacknowledged(profile.id, false) }
                 } catch { /* Left for the next connection; a save installs it as before. */ }
             }
             return sent

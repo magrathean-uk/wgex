@@ -78,7 +78,7 @@ private struct IOSOnDemandEditorTests {
         model.removePeer(id: UUID())
         #expect(model.keysUnchanged)
         model.addPeer(intent: .existingServer)
-        model.removePeer(id: try #require(model.draft.peers.last?.id))
+        try model.removePeer(id: #require(model.draft.peers.last?.id))
         #expect(model.keysUnchanged)
         model.removePeer(id: keyed)
         #expect(!model.keysUnchanged)

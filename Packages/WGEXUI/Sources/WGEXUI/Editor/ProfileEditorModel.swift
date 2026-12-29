@@ -108,8 +108,8 @@ public final class ProfileEditorModel: CustomStringConvertible, CustomReflectabl
 
     public var isDirty: Bool {
         _ = secretRevision
-        return draft.editedValues != initialDraft.editedValues || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited || hookRequestPending
-            || sourceProfile.original?.text != initialOriginal
+        return draft.editedValues != initialDraft.editedValues || !sameSecrets || !keyErrors.isEmpty || iosOnDemandEdited
+            || hookRequestPending || sourceProfile.original?.text != initialOriginal
     }
 
     /// Mac only: what the user chose for the hook lines. `runAnyway` is acted on by the owner after a successful save (it

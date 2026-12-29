@@ -163,7 +163,7 @@
         }
 
         @Test func `no further lookup starts once the deadline has passed`() async throws {
-            /// Holds the first `show` past the deadline, whatever its task is told.
+            // Holds the first `show` past the deadline, whatever its task is told.
             actor Held: ScutilRunning {
                 private(set) var shows = 0
                 private var gate: CheckedContinuation<Void, Never>?

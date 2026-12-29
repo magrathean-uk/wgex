@@ -48,7 +48,7 @@ public struct MacImportSelection {
     }
 
     /// The same for a caller that has the ticked reviews already.
-    static func buttonTitle(ticked count: Int, in reviews: [ImportReviewModel]) -> String {
+    package static func buttonTitle(ticked count: Int, in reviews: [ImportReviewModel]) -> String {
         count == reviews.count(where: \.canImport) ? MacStrings.addAll : MacStrings.addCount(count)
     }
 

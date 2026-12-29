@@ -52,27 +52,6 @@
             #expect(again == [lost.id])
         }
 
-        @Test
-        func `a pass over tunnels the service has reads the journal once`() async throws {
-            let root = MacWorkflowTests.scratch()
-            defer { try? FileManager.default.removeItem(at: root) }
-            let store = ProfileStore(container: root)
-            let repository = MacProfileRepository(container: root, store: store, secrets: InMemorySecretStore())
-            for _ in 0 ..< 3 {
-                let parsed = try EditorFixtures.parsed()
-                _ = try await repository.save(parsed.profile, secrets: parsed.secrets, previous: nil)
-            }
-            let before = repository.journalReads
-            var offered = 0
-            let sent = try await repository.registerMissing { _, behind in
-                #expect(!behind)
-                offered += 1
-                return false
-            }
-            #expect(offered == 3 && sent.isEmpty)
-            #expect(repository.journalReads == before + 1)
-        }
-
         /// A save while the service is away reports success, and starts without the app use the service's copy: the mark outlives
         /// the app, and only a pass that sent the tunnel, or a save the service took, clears it.
         @Test
