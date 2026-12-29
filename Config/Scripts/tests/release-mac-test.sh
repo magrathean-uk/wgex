@@ -410,7 +410,12 @@ t_appcast_needs_the_notarised_files_uses_the_keychain_key_and_refuses_an_unsigne
 
 t_a_publish_flag_on_another_stage_is_refused() {
   fresh || return 1
-  fixture_run "$fx" mac build --publish >/dev/null 2>&1 && fail_now "--publish on build must be refused"
+  local output
+  if output="$(fixture_run "$fx" mac build --publish 2>&1)"; then
+    fail_now "--publish on build must be refused"
+    return 1
+  fi
+  assert_has "$output" "--publish applies to the publish stage only" || return 1
   assert_eq "$(acting_calls)" ""
 }
 
