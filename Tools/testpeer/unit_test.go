@@ -149,7 +149,7 @@ func TestHostsAndConf(t *testing.T) {
 		DNS: []netip.Addr{server4}, AllowedIPs: []string{"0.0.0.0/0", "::/0"}, MTU: 1420})
 	for _, want := range []string{"Address = 10.77.0.2/32, fd77:6765:7800::2/128", "Endpoint = [2001:db8::1]:51820", "PublicKey = " + spub.String()} {
 		if !strings.Contains(conf, want) {
-			t.Fatalf("conf missing %q:\n%s", want, conf)
+			t.Fatalf("conf missing %q", want) // the rest of conf holds a private key
 		}
 	}
 	dir := t.TempDir()
