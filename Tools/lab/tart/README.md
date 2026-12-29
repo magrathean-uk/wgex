@@ -301,8 +301,8 @@ the guest console with the TCC rows from `just lab gui seed-tcc`.
 
 The order of the multi-phase procedures is in each driver's docstring (`Tools/lab/uninstall/removal.py`,
 `Tools/lab/update/matrix.py`, `Tools/lab/lifecycle/midsave.py`). An upgrade scenario that stopped for the owner is resumed with
-`--after-approval`, the same bundles and the same `--out`; it fails unless the first run's evidence there names that pending
-attempt. The pass lines above are what the offline tests check the parsers
+`--after-approval`, the same bundles and the same `--out`, or with another `--out` and `--attempt DIR`, where `DIR` is the first
+run's. It fails unless the first run's evidence names that pending attempt. The pass lines above are what the offline tests check the parsers
 against; none of these procedures has run in a guest yet.
 
 ## Legacy SSH route

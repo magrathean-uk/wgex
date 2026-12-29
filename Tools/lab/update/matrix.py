@@ -29,7 +29,8 @@ Needs the owner (exit 3, never a pass): the administrator dialog in decline-retr
 (pending-approval, and killed-handoff when the registration was lost). Rerun with --after-approval once done, with the same
 bundles and the same --out (or --attempt DIR, the first run's --out, when this evidence goes elsewhere): a first run that ends
 waiting for that step, with no failed check, closes its evidence with a `pending:` line naming its own guest snapshot and bundle
-pair, and the rerun fails before any check unless that line is there and matches. Administrator
+pair, and the rerun fails before any check unless that line is there and matches. A missed Cancel at the first dialog of
+decline-retry is not such a step: a resume would skip the decline, so run the scenario again. Administrator
 authorisation otherwise comes only from the lab grant (`just lab admin-grant`); the evidence header records it. A password is never
 typed or scripted. Exit 0 all checks ok, 1 a check failed, 3 needs the owner.
 """
@@ -247,11 +248,13 @@ class Matrix:
         if not self.lab_id:
             raise Stop(f"precondition: {LAB_PROFILE} is not saved")
 
-    def await_owner(self, name, detail):
+    def await_owner(self, name, step):
         """The owner's step that a rerun with --after-approval continues from. A run with a failed check is over: it leaves nothing
-        to resume."""
-        self.report.add(L.needs_owner(name, detail))
-        if self.report.code() == L.EXIT_OWNER:
+        to resume and says so."""
+        failed = any(item["status"] == L.FAIL for item in self.report.items)
+        after = "start the scenario again: a check failed, so this run cannot be resumed" if failed else "rerun with --after-approval"
+        self.report.add(L.needs_owner(name, f"{step}, then {after}"))
+        if not failed:
             self.report.emit(pending_line(self.scenario, self.snapshot_name, self.identities))
 
     # Common ends.
@@ -348,7 +351,7 @@ def new_app_old_service(m):
     m.listed("new-app")
     m.unchanged("new-app")
     if not m.need_grant(True):
-        m.await_owner("finishUpdate", "no lab grant: press Finish update and approve the dialog yourself, then rerun with --after-approval")
+        m.await_owner("finishUpdate", "no lab grant: press Finish update and approve the dialog yourself")
         return
     finish_update(m, "new-app")
 
@@ -377,8 +380,7 @@ def killed_handoff(m):
     m.rows.open_app()
     back = m.rows.wait("service back", RUN_SECONDS * 2, lambda: m.pid().isdigit() and m.daemon_is("next", 5))
     if not back:
-        m.await_owner("serviceApproval", "the service did not come back by itself: approve WGEX in System Settings > Login Items, "
-                                         "then rerun with --after-approval")
+        m.await_owner("serviceApproval", "the service did not come back by itself: approve WGEX in System Settings > Login Items")
         return
     m.report.add(L.check("recoveredOnRelaunch", True))
 
@@ -412,7 +414,7 @@ def decline_retry(m):
     m.report.note(f"OWNER STEP 2: approve the administrator dialog at the guest console (up to {m.args.owner_wait} s)")
     outcome = m.lab.owner_dialog(60, m.args.owner_wait)
     if outcome != "answered":
-        m.await_owner("retry", "the retry's dialog was not answered: approve it, then rerun with --after-approval")
+        m.await_owner("retry", "the retry's dialog was not answered: approve it")
         return
     m.report.add(L.check("handoffCompleted@retry", bool(m.daemon_is("next")), "the newer daemon did not take over after the retry"))
 
@@ -433,7 +435,7 @@ def pending_approval(m):
     m.report.add(L.check("approvalNeededShown", bool(approval), "the app shows no service notice or Login Items action after the reset"))
     m.listed("pending")
     m.unchanged("pending")
-    m.await_owner("serviceApproval", "approve WGEX in System Settings > Login Items (this cannot be driven), then rerun with --after-approval")
+    m.await_owner("serviceApproval", "approve WGEX in System Settings > Login Items (this cannot be driven)")
 
 
 RUNNERS = {"downgrade": downgrade, "old-app-new-service": old_app_new_service, "new-app-old-service": new_app_old_service,
@@ -443,9 +445,9 @@ RUNNERS = {"downgrade": downgrade, "old-app-new-service": old_app_new_service, "
 def run(scenario, lab, report, args):
     m = Matrix(scenario, lab, report, args)  # a resume without a pending attempt stops here, before the guest is touched
     lab.stage()
-    m.stage_bundles()
     if args.after_approval:
-        m.load_snapshot()
+        m.load_snapshot()  # before the bundles are sent: without it there is nothing to compare with
+    m.stage_bundles()
     RUNNERS[scenario](m)
     if any(item["status"] != L.OK for item in report.items):
         return  # a failed check or the owner's step ends the run here; the end checks need a compatible pair

@@ -698,6 +698,7 @@ class UpgradeResumeTests(unittest.TestCase):
     def pause(self, scenario="pending-approval", out="first"):
         code, text = self.upgrade(scenario, out)
         self.assertEqual(code, 3, text)
+        self.assertIn("then rerun with --after-approval", text)
         return text
 
     def assert_refused(self, result, reason):
@@ -742,6 +743,8 @@ class UpgradeResumeTests(unittest.TestCase):
         self.guest.rows.shown = lambda identifier: False
         code, text = self.upgrade("pending-approval", "first")
         self.assertEqual(code, 1, text)
+        self.assertIn("then start the scenario again", text)
+        self.assertNotIn("--after-approval", text)
         self.assert_refused(self.upgrade("pending-approval", "first", "--after-approval"), "no pending attempt")
 
     def test_a_resume_with_another_bundle_pair_fails(self):
@@ -764,7 +767,16 @@ class UpgradeResumeTests(unittest.TestCase):
     def test_a_snapshot_that_is_gone_from_the_guest_fails(self):
         self.pause()
         self.guest.snapshots.clear()
+        self.guest.log.calls.clear()
         self.assert_refused(self.upgrade("pending-approval", "first", "--after-approval"), "no such snapshot")
+        self.assertNotIn("ssh", self.guest.log.calls)  # no bundle was sent
+
+    def test_a_missed_cancel_is_run_again_and_leaves_nothing_to_resume(self):
+        self.guest.owner_dialog = lambda seen, gone: "waiting"
+        code, text = self.upgrade("decline-retry", "first")
+        self.assertEqual(code, 3, text)
+        self.assertIn("then rerun decline-retry", text)
+        self.assert_refused(self.upgrade("decline-retry", "first", "--after-approval"), "no pending attempt")
 
     def test_the_attempt_option_needs_a_resume(self):
         with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as stopped:
