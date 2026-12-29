@@ -107,6 +107,11 @@ private struct PortNATRenderTests {
     func `no translation in a captive window, without a router, without ports or on a loopback canary`() throws {
         let captive = try Self.lines(.error, Self.modifiers(nat: Self.nat(), captive: true))
         #expect(try captive == Self.lines(.error, Self.modifiers(captive: true)))
+        // The error phase alone translates nothing, so the window is also checked against a connected tunnel.
+        let open = try Self.lines(.connected, Self.modifiers(nat: Self.nat()))
+        #expect(open.contains { $0.hasPrefix("nat ") })
+        let shut = try Self.lines(.connected, Self.modifiers(nat: Self.nat(), captive: true))
+        #expect(!shut.contains { $0.hasPrefix("nat ") || $0.contains("route-to") || $0.contains("tagged") })
         #expect(try PFPortNAT(addresses: [IPAddressRange("10.77.0.2/24")], router: nil) == nil)
         #expect(try PFPortNAT(addresses: [IPAddressRange("10.77.0.2/24")], router: "fe80::1") == nil)
         #expect(try PFPortNAT(addresses: [IPAddressRange("fd00::2/64")], router: "192.168.64.1") == nil)

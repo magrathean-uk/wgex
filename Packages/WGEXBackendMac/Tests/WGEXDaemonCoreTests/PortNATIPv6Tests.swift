@@ -237,6 +237,11 @@ private struct PortNATIPv6RenderTests {
     func `a captive window or a loopback canary translates nothing for IPv6`() throws {
         let captive = try Self.lines(.error, Self.modifiers(nat6: Self.nat6(), captive: true))
         #expect(try captive == Self.lines(.error, Self.modifiers(captive: true)))
+        // The error phase alone translates nothing, so the window is also checked against a connected tunnel.
+        let open = try Self.lines(.connected, Self.modifiers(nat6: Self.nat6()))
+        #expect(open.contains { $0.hasPrefix("nat ") })
+        let shut = try Self.lines(.connected, Self.modifiers(nat6: Self.nat6(), captive: true))
+        #expect(!shut.contains { $0.hasPrefix("nat ") || $0.contains("route-to") || $0.contains("tagged") })
         let loopback = try Self.lines(.connected, Self.modifiers(nat6: Self.nat6(), canary: .loopback))
         #expect(!loopback.contains { $0.hasPrefix("nat ") || $0.contains("route-to") || $0.contains("tagged") })
     }
