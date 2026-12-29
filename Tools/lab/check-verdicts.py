@@ -376,11 +376,17 @@ def provenance_errors(record, guest_os, root=ROOT, since=None, after_tasks=(), p
             lower = git("rev-parse", "--verify", since + "^{commit}", root=root)
             if not ancestor(lower, source, root):
                 errors.append("sourceCommit precedes --since " + since)
-        for task in after_tasks:
+        anchors_by_task = {task: [] for task in after_tasks}
+        if anchors_by_task:
             # Parse actual trailers, not a subject/body substring or a side branch.
             history = git("log", "--first-parent", "--format=%H%x09%(trailers:key=Plan-Task,valueonly,separator=%x2c)", "HEAD", root=root)
-            anchors = [line.split("\t", 1)[0] for line in history.splitlines()
-                       if "\t" in line and task in line.split("\t", 1)[1].split(",")]
+            for line in history.splitlines():
+                commit, tab, trailers = line.partition("\t")
+                for task in set(trailers.split(",")) if tab else ():
+                    if task in anchors_by_task:
+                        anchors_by_task[task].append(commit)
+        for task in after_tasks:
+            anchors = anchors_by_task[task]
             if not anchors:
                 errors.append("missing Plan-Task: " + task)
             elif not all(ancestor(anchor, source, root) for anchor in anchors):
