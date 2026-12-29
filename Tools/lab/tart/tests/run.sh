@@ -531,6 +531,61 @@ for script in asu.sh seed-tcc.sh gap-actions.sh verdict-actions.sh wrapping-key.
   if [[ "$order" == ok ]]; then ok "$script runs guest_guard before acting"; else bad "$script runs guest_guard before acting"; fi
 done
 if [[ -e "$work/pfctl-out" ]]; then bad 'pfctl capture made no output directory before its guard'; else ok 'pfctl capture made no output directory before its guard'; fi
+# The rule capture reports a failed cleanup. The fake sudo answers for pfctl and runs nothing; FAKE_PF_FAIL holds ;-separated
+# status:pattern pairs, and a pfctl call whose arguments match a pattern fails with that status. "held " precedes the arguments
+# once the reference was acquired.
+mkdir -p "$work/pf-bin" "$work/pf-rules"
+printf 'block drop all\n' >"$work/pf-rules/one.pf"
+cat >"$work/pf-bin/sudo" <<'SUDO'
+#!/usr/bin/env bash
+call="$*"
+if grep -q 'pfctl -E$' "$FAKE_LOG"; then call="held $call"; fi
+printf 'sudo %s\n' "$*" >>"$FAKE_LOG"
+IFS=';' read -r -a failures <<<"${FAKE_PF_FAIL:-}"
+for failure in ${failures[@]+"${failures[@]}"}; do
+  # shellcheck disable=SC2053 # the right side is a pattern on purpose
+  if [[ "$call" == ${failure#*:} ]]; then exit "${failure%%:*}"; fi
+done
+case "$*" in
+  '-n pfctl -E') printf 'Token : 7\n' ;;
+  '-n pfctl -s info') printf 'Status: Disabled\n' ;;
+esac
+SUDO
+chmod +x "$work/pf-bin/sudo"
+capture_run=0
+# pf_capture TITLE STATUS FAILURES [RULES]: one capture into a new folder that must end with exactly this status.
+pf_capture() {
+  local title="$1" want="$2" failures="$3" got=0
+  shift 3
+  capture_run=$((capture_run + 1))
+  : >"$FAKE_LOG"
+  env PATH="$work/pf-bin:$work/marker-bin:$PATH" FAKE_PF_FAIL="$failures" bash "$stage/pfctl-capture.sh" "$work/pf-capture-$capture_run" "$@" >"$work/output" 2>&1 || got=$?
+  if [[ "$got" == "$want" ]]; then ok "$title"; else
+    bad "$title (status $got, expected $want)"
+    cat "$work/output"
+  fi
+}
+empties='sudo -n pfctl -o none -a com.apple/wgex -f /dev/null'
+releases='sudo -n pfctl -X 7'
+pf_capture 'rule capture without rule sets succeeds' 0 ''
+absent 'rule capture without rule sets leaves the anchor alone' '-a com.apple/wgex -f'
+pf_capture 'rule capture and its cleanup succeed' 0 '' "$work/pf-rules"
+contains 'rule capture empties the anchor' "$empties"
+contains 'rule capture releases its reference' "$releases"
+output_lacks 'a clean rule capture reports no cleanup failure' 'could not be'
+pf_capture 'rule capture fails when the anchor cannot be emptied' 1 '4:*-f /dev/null' "$work/pf-rules"
+output_has 'rule capture says the anchor could not be emptied' 'the WGEX anchor could not be emptied'
+pf_capture 'a refused rule set stays a failure after a good cleanup' 1 '3:*/one.pf' "$work/pf-rules"
+contains 'a refused rule set still empties the anchor' "$empties"
+pf_capture 'a failed cleanup keeps the status of an earlier capture failure' 3 '3:*wgex -vsr;4:*-f /dev/null' "$work/pf-rules"
+output_has 'an earlier capture failure does not hide the failed cleanup' 'the WGEX anchor could not be emptied'
+pf_capture 'a capture failure with the reference held keeps its status' 5 '5:held *-s References' "$work/pf-rules"
+contains 'a capture failure with the reference held still releases it' "$releases"
+pf_capture 'a failed release keeps the status of an earlier capture failure' 5 '5:held *-s References;4:*pfctl -X 7' "$work/pf-rules"
+output_has 'an earlier capture failure does not hide the failed release' 'the pf reference could not be released'
+pf_capture 'a failed release is a failure' 4 '4:*pfctl -X 7' "$work/pf-rules"
+output_has 'rule capture says the reference could not be released' 'the pf reference could not be released'
+absent 'no rule set is loaded after a failed release' '-a com.apple/wgex -f'
 for script in gap-actions.sh start-capture.sh stop-capture.sh; do
   case "$script" in gap-actions.sh) argv=(none) ;; start-capture.sh) argv=(en0 audit) ;; *) argv=() ;; esac
   run_refuse "$script refuses a whitespace-only marker before acting" 'lab marker is empty' "${mb[@]}" FAKE_MARKER_CONTENT='  ' bash "$stage/$script" ${argv[@]+"${argv[@]}"}

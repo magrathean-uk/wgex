@@ -25,13 +25,26 @@ release() {
   if [[ -n "$token" ]]; then sudo -n pfctl -X "$token" >"$out/release.txt" 2>&1; fi
 }
 loaded=
-# Called by the exit trap only.
+# empty_anchor and cleanup are called by the exit trap only.
 # shellcheck disable=SC2329
 empty_anchor() {
-  [[ -n "$loaded" ]] || return 0
-  sudo -n pfctl -o none -a com.apple/wgex -f /dev/null >/dev/null 2>&1 || echo "the WGEX anchor could not be emptied" >&2
+  if [[ -n "$loaded" ]]; then sudo -n pfctl -o none -a com.apple/wgex -f /dev/null >/dev/null 2>&1; fi
 }
-trap 'empty_anchor; release' EXIT
+# Both steps are tried whatever the other did. A failed one turns a success into a failure; an earlier failure keeps its status.
+# shellcheck disable=SC2329
+cleanup() {
+  local status=$? failed=0
+  empty_anchor || {
+    echo "the WGEX anchor could not be emptied" >&2
+    failed=1
+  }
+  release || {
+    echo "the pf reference could not be released" >&2
+    failed=1
+  }
+  if [[ "$status" == 0 && "$failed" == 1 ]]; then exit 1; fi
+}
+trap cleanup EXIT
 sudo -n pfctl -E >"$out/enable.txt" 2>&1
 token="$(awk '$1 == "Token" && $2 == ":" && $3 ~ /^[0-9]+$/ {print $3}' "$out/enable.txt")"
 [[ "$token" =~ ^[0-9]+$ ]] || exit 1
