@@ -344,6 +344,9 @@ package actor HostPorts: DaemonEngineCreating, DaemonRouteProgramming, DaemonDNS
         if case .connected = policy {
             do { try await suspension?.adapterCall(.connected, generation: .initial) } catch { throw .portSystem(code: 5) }
         }
+        if case .captiveWindow = policy {
+            do { try await suspension?.adapterCall(.openCaptive, generation: .initial) } catch { throw .portSystem(code: 5) }
+        }
     }
 
     package func current() async -> PacketFilterPolicy {
