@@ -191,7 +191,7 @@ public final class MobileProfileRepository {
     ) async throws -> Never {
         if error is SimulatedTermination { throw error }
         // Cancellation must not cut the undo short; a part that fails stays journalled for `restore()`.
-        await Task { await self.rollBack(intent, previous: previous, manager: manager) }.value
+        await Task { await self.rollBack(intent, previous: previous, manager: manager, after: error) }.value
         throw error
     }
 
@@ -407,7 +407,9 @@ extension MobileProfileRepository {
 
     /// The common undo. The document is written only when the stored one is exactly what this save wrote. The manager goes
     /// back before the new items are deleted, so it never points at an item that is gone. Throws when a part must be retried.
-    private func undo(_ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager) async throws {
+    private func undo(
+        _ intent: inout PendingSave, restoring: TunnelProfile?, manager: Manager, leavesManager: Bool = false,
+    ) async throws {
         intent.rollingBack = true
         let target = restoring ?? intent.previous
         let wrote = try await Self.wrote(intent, storedDocument(intent.profileID))
@@ -418,7 +420,7 @@ extension MobileProfileRepository {
                 do { try await store.delete(intent.profileID) }
                 catch ProfileStoreError.notFound { /* Already gone. */ }
             }
-            intent.managerPending = true
+            intent.managerPending = !leavesManager
         }
         let now = try await storedDocument(intent.profileID)
         if intent.managerPending {
@@ -442,18 +444,29 @@ extension MobileProfileRepository {
         if let failure { throw failure }
     }
 
-    private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager) async {
+    /// Whether an install saved nothing because the system's configuration was changed or deleted by someone else meanwhile, the
+    /// only case in which the client's `install` throws these. The undo then leaves the manager as it is: the previous revision
+    /// would replace that change, or create what was deleted.
+    private static func leftToOthers(_ error: any Error) -> Bool {
+        switch error as? TunnelError {
+        case .revisionConflict?, .profileNotFound?: true
+        default: false
+        }
+    }
+
+    private func rollBack(_ intent: PendingSave, previous: TunnelProfile?, manager: Manager, after error: any Error) async {
         var intent = intent
         intent.rollingBack = true
         // The failed save may already have changed the manager, so the undo must put the previous state back; this is
         // journalled before the first write so a crash in between still repairs the manager.
-        intent.managerPending = intent.saved != nil
+        let leavesManager = Self.leftToOthers(error)
+        intent.managerPending = intent.saved != nil && !leavesManager
         if var journal = try? readJournal() {
             journal.pendingSaves.removeAll { $0.profileID == intent.profileID }
             journal.pendingSaves.append(intent)
             try? writeJournal(journal)
         }
-        do { try await undo(&intent, restoring: previous, manager: manager) }
+        do { try await undo(&intent, restoring: previous, manager: manager, leavesManager: leavesManager) }
         catch {
             if var journal = try? readJournal() {
                 journal.pendingSaves.removeAll { $0.profileID == intent.profileID }

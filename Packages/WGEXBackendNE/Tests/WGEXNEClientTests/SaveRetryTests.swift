@@ -111,6 +111,35 @@ private struct SaveRetryTests {
     }
 
     @Test
+    func `arming the rules does not select a VPN again that was deselected during the first save`() async throws {
+        var (profile, record) = try armed()
+        record.isOnDemandEnabled = false
+        let system = ParitySystem(records: [record])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await system.failNextSave { $0[0].isEnabled = false }
+        #expect(try await client.followOnDemandRules(profile.id) == .waitsForStart)
+        #expect(await system.stored.map(\.isEnabled) == [false])
+        // Asked again later, with nothing changed in between, it is selected as before.
+        #expect(try await client.followOnDemandRules(profile.id) == .followed)
+        #expect(await system.stored.map(\.isEnabled) == [true])
+        await client.shutdown()
+    }
+
+    /// `.profileNotFound` and `.revisionConflict` of an install mean that nothing was saved, so the app leaves the system alone.
+    @Test(arguments: [TunnelError.profileNotFound(UUID()), .revisionConflict])
+    func `a provider that refuses the saved edit is not taken for a save that did not happen`(_ answer: TunnelError) async throws {
+        let profile = try GoldenFixture.profile()
+        let system = ParitySystem(records: [Profiles.record(profile, .connected)])
+        let client = NEManagerClient(system: system, platform: .iOS)
+        await system.script(reload: .reply(.error(answer)))
+        var changed = profile
+        changed.peers[0].persistentKeepalive = 17
+        await #expect(throws: TunnelError.backendUnavailable) { try await client.install(changed) }
+        #expect(await system.stored.map(\.profileRevision) == [NEManagerClient.profileRevision(changed)])
+        await client.shutdown()
+    }
+
+    @Test
     func `rules wait when another tunnel was armed during the first save`() async throws {
         let (first, second) = try Profiles.pair()
         var profile = first

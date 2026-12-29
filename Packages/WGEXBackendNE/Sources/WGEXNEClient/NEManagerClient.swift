@@ -96,8 +96,9 @@ public actor NEManagerClient: TunnelBackend {
     /// is cancelled or a start, stop or remove arrives while the restart waits (that newer operation goes ahead at once, and a connection
     /// seen later never completes this install; a newer install waits for this one, so it decides on the tunnel this one left); `.timedOut`
     /// when the stop is not confirmed in time (the old profile may still run; a retry applies the edit again) or no connection is seen
-    /// within the restart's bound (`restartConfirmationTimeout`; no timer ever ends it in success); and the save's or the provider's own
-    /// error otherwise.
+    /// within the restart's bound (`restartConfirmationTimeout`; no timer ever ends it in success); `.profileNotFound` or
+    /// `.revisionConflict` when the configuration was deleted or changed by someone else while it was being saved, and only then: what
+    /// they left stands and nothing of this edit was saved; and the save's or the provider's own error otherwise.
     public func install(_ profile: TunnelProfile) async throws(TunnelError) {
         _ = try await installProfile(profile)
     }
@@ -203,14 +204,15 @@ public actor NEManagerClient: TunnelBackend {
         do {
             try await loadIfNeeded(reloading: true)
             var waits = false
+            let wasEnabled = find(id)?.isEnabled == true
             try await write(id) { current in
                 guard var record = current else { throw TunnelError.profileNotFound(id) }
                 record.isOnDemandEnabled = !record.configuration.onDemandRules.isEmpty
                 // On-demand only fires for the enabled configuration, so arming it enables this one, unless that takes another
-                // tunnel (and its kill switch) down or stops its rules.
-                waits = record.isOnDemandEnabled && !record.isEnabled && records?.contains {
+                // tunnel (and its kill switch) down or stops its rules, or the person selected another VPN during a failed save.
+                waits = record.isOnDemandEnabled && !record.isEnabled && (wasEnabled || records?.contains {
                     $0.id != record.id && (Self.isUp($0.status) || ($0.isEnabled && $0.isOnDemandEnabled))
-                } == true
+                } == true)
                 record.isEnabled = record.isEnabled || (record.isOnDemandEnabled && !waits)
                 return record
             }
@@ -355,7 +357,10 @@ private extension NEManagerClient {
         }
         switch reply {
         case .ok: providerReloaded(record.id)
-        case let .error(failure): throw failure
+        case let .error(failure):
+            // Of an install these two mean that nothing was saved (`write`), and here the new configuration is.
+            if case .profileNotFound = failure { throw TunnelError.backendUnavailable }
+            throw failure == .revisionConflict ? TunnelError.backendUnavailable : failure
         default: try await restart(record, operation: operation)
         }
     }
