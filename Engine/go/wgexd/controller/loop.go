@@ -101,12 +101,9 @@ func (l *Loop) Do(ctx context.Context, fn func(*Lane)) error {
 		return ctx.Err()
 	case l.requests <- r:
 	}
-	select {
-	case err := <-r.reply:
-		return err
-	case <-l.done:
-		return ErrClosed
-	}
+	// An admitted request is always answered before the lane stops. Waiting on
+	// done as well could report ErrClosed for a mutation that ran.
+	return <-r.reply
 }
 
 // Close stops admission and cancels all effects. It does not wait for adapters
