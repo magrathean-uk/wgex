@@ -96,7 +96,7 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     /// IPv6 entries never affect it.
     public func privateNetworkExclusion(dnsServers: [String]) -> PrivateNetworkExclusion {
         let hostRoutes = Set(Self.dnsHostRoutes(dnsServers))
-        let ipv4 = blocks.filter { !$0.isIPv6 && !hostRoutes.contains($0) }
+        let ipv4 = CIDRBlock.merged(blocks.filter { !$0.isIPv6 && !hostRoutes.contains($0) })
         if Self.covers(ipv4, [.allIPv4]) {
             return .off
         }
@@ -216,12 +216,13 @@ public nonisolated struct AllowedIPsModel: Sendable, Hashable {
     private static let publicIPv4 = CIDRBlock.subtracting([.allIPv4], excluding: CIDRBlock.privateIPv4)
 
     private var coversAllIPv6: Bool {
-        Self.covers(blocks.filter(\.isIPv6), [.allIPv6])
+        Self.covers(CIDRBlock.merged(blocks.filter(\.isIPv6)), [.allIPv6])
     }
 
-    /// Whether `blocks` contain every address of `target`.
-    private static func covers(_ blocks: [CIDRBlock], _ target: [CIDRBlock]) -> Bool {
-        CIDRBlock.subtracting(target, excluding: blocks).isEmpty
+    /// Whether `union`, a merged list, contains every address of `target`: adding them then changes nothing. Cheaper than
+    /// building the uncovered ranges.
+    private static func covers(_ union: [CIDRBlock], _ target: [CIDRBlock]) -> Bool {
+        CIDRBlock.merged(union + target) == union
     }
 
     /// Each distinct DNS server literal as its host route; text that is not an address is skipped.

@@ -74,6 +74,23 @@ private struct FieldModelTests {
         #expect(model.isValid == !texts.isEmpty)
     }
 
+    @Test(arguments: [
+        ["0.0.0.0/1", "128.0.0.0/1"], ["0.0.0.0/1", "192.0.0.0/2"], ["0.0.0.0/0", "10.0.0.0/8", "10.0.0.0/8"],
+        ["192.0.2.0/32", "192.0.2.2/32"], ["10.0.0.5/1", "200.0.0.1/1"], ["::/1", "8000::/1"], ["0.0.0.0/1", "8000::/1"], [],
+    ])
+    func `coverage answers as subtraction does`(_ texts: [String]) {
+        let model = AllowedIPsModel(texts)
+        let blocks = model.blocks
+        func covered(_ target: [CIDRBlock], ipv6: Bool) -> Bool {
+            CIDRBlock.subtracting(target, excluding: blocks.filter { $0.isIPv6 == ipv6 }).isEmpty
+        }
+        let publicSet = CIDRBlock.subtracting([.allIPv4], excluding: CIDRBlock.privateIPv4)
+        let full = covered([.allIPv4], ipv6: false)
+        let state: AllowedIPsModel.PrivateNetworkExclusion = full ? .off : covered(publicSet, ipv6: false) ? .on : .unavailable
+        #expect(model.privateNetworkExclusion(dnsServers: []) == state)
+        #expect(model.routesAllTraffic == (full && covered([.allIPv6], ipv6: true)))
+    }
+
     @Test
     func `the AllowedIPs helpers`() {
         var model = AllowedIPsModel(text: "10.0.0.0/8, fd00::/8")
