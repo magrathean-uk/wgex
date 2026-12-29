@@ -204,6 +204,51 @@
             #expect(export.phase == .idle)
         }
 
+        @Test func `a dismissed sheet asks for no destination and writes nothing`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let gate = Gate()
+            let record = Recorder()
+            let export = MacDiagnosticsExport(
+                fetch: { includeLogs in record.fetches.append(includeLogs); await gate.wait(); return Self.archive },
+                chooseDestination: { name in record.panelNames.append(name); return folder.appending(path: "out.zip") },
+            )
+            let running = export.start()
+            while record.fetches.isEmpty {
+                await Task.yield()
+            }
+            export.abandon()
+            await gate.open()
+            await running.value
+            #expect(export.phase == .cancelled)
+            #expect(record.panelNames.isEmpty)
+            #expect(try Self.contents(folder).isEmpty)
+        }
+
+        @Test func `a sheet dismissed with the panel open writes nothing, and a later export saves`() async throws {
+            let folder = try Self.folder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let gate = Gate()
+            let record = Recorder()
+            let target = folder.appending(path: "out.zip")
+            let export = MacDiagnosticsExport(
+                fetch: { _ in Self.archive },
+                chooseDestination: { name in record.panelNames.append(name); await gate.wait(); return target },
+            )
+            let running = export.start()
+            while record.panelNames.isEmpty {
+                await Task.yield()
+            }
+            export.abandon()
+            await gate.open()
+            await running.value
+            #expect(export.phase == .cancelled)
+            #expect(try Self.contents(folder).isEmpty)
+            await export.start().value
+            #expect(export.phase == .saved)
+            #expect(try Self.contents(folder) == ["out.zip"])
+        }
+
         /// The production wiring the sheet uses: the shell's operations, its error copy, the real file writer.
         private func shell(_ record: Recorder, reply: Result<Data, any Error>) -> MacShellOperations {
             MacShellOperations(

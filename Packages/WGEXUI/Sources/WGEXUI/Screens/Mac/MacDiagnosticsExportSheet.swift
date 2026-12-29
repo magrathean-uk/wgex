@@ -40,10 +40,14 @@
                 }
                 HStack {
                     Spacer()
-                    Button(export.phase == .saved ? MacStrings.done : MacStrings.cancel) { dismiss() }
+                    Button(export.phase == .saved ? MacStrings.done : MacStrings.cancel) {
+                        export.abandon()
+                        dismiss()
+                    }
                         .wgexControl(.settings, "closeDiagnosticsSheet", label: MacStrings.cancel)
                         .keyboardShortcut(.cancelAction)
-                    Button(MacStrings.exportEllipsis) { Task { await export.export() } }
+                        .disabled(export.isWriting)
+                    Button(MacStrings.exportEllipsis) { export.start() }
                         .wgexControl(.settings, "exportDiagnostics", label: MacStrings.exportDiagnostics)
                         .buttonStyle(.macPrimary)
                         .keyboardShortcut(.defaultAction)
@@ -53,16 +57,24 @@
             .buttonStyle(.macSecondary)
             .padding(20).frame(width: 440)
             .background(MacDesign.pageBackground)
+            .interactiveDismissDisabled(export.isWriting)
+            .onDisappear { export.abandon() }
         }
 
         /// Non-modal: `begin` returns at once and the run loop keeps serving the main window while the panel is open.
+        /// Cancelling the export closes the panel, which answers it once as cancelled.
         @MainActor private static func askForDestination(_ name: String) async -> URL? {
             let panel = NSSavePanel()
             panel.nameFieldStringValue = name
             panel.allowedContentTypes = [.zip]
             panel.canCreateDirectories = true
-            return await withCheckedContinuation { continuation in
-                panel.begin { continuation.resume(returning: $0 == .OK ? panel.url : nil) }
+            return await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                    panel.begin { continuation.resume(returning: $0 == .OK ? panel.url : nil) }
+                }
+            } onCancel: {
+                Task { @MainActor in panel.cancel(nil) }
             }
         }
     }

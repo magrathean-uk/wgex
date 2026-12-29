@@ -22,6 +22,8 @@
         public private(set) var savedURL: URL?
         /// True when the saved archive's manifest says some details are missing; the result message must then say so.
         public private(set) var savedWithMissingDetails = false
+        /// True once the file is being written, which cannot be called off: the sheet stays until the result shows.
+        public private(set) var isWriting = false
         /// The result line for a saved archive: complete, or saved with some details missing.
         public var savedMessage: String {
             savedWithMissingDetails ? MacStrings.diagnosticsSavedPartial : MacStrings.diagnosticsSaved
@@ -32,6 +34,7 @@
         @ObservationIgnored private let chooseDestination: (String) async -> URL?
         @ObservationIgnored private let write: @Sendable (Data, URL) throws -> Void
         @ObservationIgnored private let copy: (any Error) -> String
+        @ObservationIgnored private var running: Task<Void, Never>?
 
         /// `fetch` is `MacShellOperations.exportDiagnostics`; `chooseDestination` shows the save panel for a default name.
         public init(
@@ -68,21 +71,43 @@
             phase == .working
         }
 
-        /// The one entry point the sheet calls. A second call while one runs is ignored.
+        /// The sheet's Export button. The task is kept so that `abandon` can call it off; a second press joins the first.
+        @discardableResult public func start() -> Task<Void, Never> {
+            if let running {
+                return running
+            }
+            let task = Task {
+                await export()
+                running = nil
+            }
+            running = task
+            return task
+        }
+
+        /// The sheet was dismissed: an export that has not begun to write asks for no destination and writes nothing.
+        public func abandon() {
+            running?.cancel()
+        }
+
+        /// One export. A second call while one runs is ignored. Cancelling the calling task stops it before the write.
         public func export(at date: Date = Date()) async {
-            guard !isWorking else { return }
+            guard !isWorking, !Task.isCancelled else { return }
             phase = .working
             savedURL = nil
             savedWithMissingDetails = false
             let archive: Data
             do { archive = try await fetch(includeLogs) } catch {
-                phase = .failed(copy(error)); return
+                phase = Task.isCancelled ? .cancelled : .failed(copy(error)); return
             }
-            guard let url = await chooseDestination(MacDiagnosticsFile.suggestedName(at: date)) else {
+            guard !Task.isCancelled, let url = await chooseDestination(MacDiagnosticsFile.suggestedName(at: date)),
+                  !Task.isCancelled
+            else {
                 phase = .cancelled; return
             }
             // File I/O (including fsync) runs off the main actor so the window stays responsive.
             let write = write
+            isWriting = true
+            defer { isWriting = false }
             do {
                 try await Task.detached { try write(archive, url) }.value
                 savedURL = url
