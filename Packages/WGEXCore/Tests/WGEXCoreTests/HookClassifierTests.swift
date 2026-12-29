@@ -172,6 +172,21 @@ private struct HookConversionTests {
         #expect(converted.hooksConsentHash != original.hooksConsentHash)
     }
 
+    @Test(arguments: [
+        ("PostUp = resolvectl dns %i 10.77.0.1", ConfigDiagnostic.Code.missingDNS),
+        ("DNS = 198.51.100.53\nPostUp = ip route add 198.51.100.53/32 dev %i", .dnsOutsideAllowedIPs),
+    ])
+    func `the review drops a DNS warning that Convert has settled`(interface: String, code: ConfigDiagnostic.Code) throws {
+        let parsed = try parseWgQuick(Array(CodecFixtures.minimal(interface: interface).utf8))
+        func codes(_ profile: TunnelProfile) -> [ConfigDiagnostic.Code] {
+            ImportRules.evaluate(
+                profile: profile, name: profile.name, sourceDiagnostics: parsed.diagnostics, existing: [], replacing: nil,
+            ).diagnostics.map(\.code)
+        }
+        #expect(codes(parsed.profile).contains(code))
+        #expect(!codes(parsed.profile.convertingHooks().profile).contains(code))
+    }
+
     @Test
     func `a line that restores DNS when the tunnel stops never becomes a tunnel resolver, whatever was stored`() throws {
         let interface = "PostUp = networksetup -setdnsservers Wi-Fi 10.77.0.1\nPostDown = networksetup -setdnsservers Wi-Fi 192.168.1.1"
