@@ -209,9 +209,19 @@ echo "ok: a revision given by hand reads as not checked"
 
 # Private data never reaches the record: a key, an address, an endpoint and a config line are each refused and asked again.
 key="$(python3 -I -c 'print("A"*43+"=")')"
-expect "private-looking notes are refused" 3 "looks like a key, an address or an endpoint" -- \
-  rec "$WORK/r2" "$(printf 'f\n%s\nf\n192.0.2.7 timed out\nf\nvpn.example.net:51820\nf\nEndpoint = x\nq\n' "$key")"
-if grep -rqE "$key|192\.0\.2\.7|example\.net|Endpoint" "$WORK/r2"; then fail "private data reached the record"; fi
+# One sitting per sample: a refused note is asked again, so a second sample would be taken as an answer to that question.
+number=0
+for sample in "$key" "192.0.2.7 timed out" "vpn.example.net:51820" "Endpoint = x"; do
+  number=$((number + 1))
+  out="$WORK/private-$number"
+  expect "private-looking note $number is refused" 3 "looks like a key, an address or an endpoint" -- \
+    rec "$out" "$(printf 'f\n%s\nsafe replacement %s\nq\n' "$sample" "$number")"
+  python3 -I -c 'import json, sys
+notes = [step["note"] for step in json.load(open(sys.argv[1]))["steps"] if step["result"] == "fail"]
+assert notes == [sys.argv[2]], notes' "$out/record-iphone.json" "safe replacement $number" || fail "sample $number: the replacement is not the saved note"
+  grep -qF "safe replacement $number |" "$out/record-iphone.md" || fail "sample $number: the replacement is not in the Markdown"
+  if grep -rqF -- "$sample" "$out"; then fail "sample $number reached the record"; fi
+done
 echo "ok: nothing private was stored"
 expect "a model that is not plain text is refused" 1 "not acceptable" -- \
   "${RECORD[@]}" --device ipad --out "$WORK/r3" --sha 0123abcd --version 1 --build 1 --no-devicectl --model 'x;rm' --os 'iOS 27'
