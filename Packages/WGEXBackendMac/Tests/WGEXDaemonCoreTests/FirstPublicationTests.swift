@@ -401,6 +401,39 @@ private struct FirstPublicationTests {
     }
 }
 
+@Suite(.timeLimit(.minutes(1)))
+private struct LateStartupReadTests {
+    @Test
+    func `a startup read that returns after its bound does not replace the newer network`() async throws {
+        let harness = try ControllerHarness()
+        let controller = harness.controller
+        let reporting = HostClock(), stuck = RestoreLatch(), done = RestoreLatch()
+        let late = UnderlayEvent(
+            snapshot: .init(v4: 9, v6: nil, resolvers: [], interfaceNames: ["late-test"]), satisfied: true, mtu: 1300,
+        )
+        let current = UnderlayEvent(snapshot: ControllerHarness.underlay, satisfied: true, mtu: 1400)
+        let refresh = Task {
+            try await DaemonComposition.refresh(
+                {
+                    await stuck.wait()
+                    await controller.updateStartupUnderlay(late)
+                    await done.release()
+                },
+                within: DaemonComposition.startupRefreshBound, clock: manual(reporting), expired: {},
+            )
+        }
+        try await waitForCondition { await stuck.entered }
+        try await untilPending(reporting, DaemonComposition.startupRefreshBound)
+        reporting.advance(DaemonComposition.startupRefreshBound)
+        try await refresh.value
+        await controller.updateStartupUnderlay(current)
+        await stuck.release()
+        await done.wait()
+        #expect(await controller.underlay == current.snapshot)
+        #expect(await controller.underlayMTU == 1400)
+    }
+}
+
 /// M03-T01 review round 3 (DEC-018): a read held at the startup fence is measured after it opens, like any other read.
 @Suite(.timeLimit(.minutes(1)))
 private struct HeldReadTests {
