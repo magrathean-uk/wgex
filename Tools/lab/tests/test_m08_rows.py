@@ -78,7 +78,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(by_id["tunsrc-udp"]["expect"], "blocked")
         self.assertEqual(by_id["tunsrc-tcp"]["expect"], "blocked")
         self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
-        self.assertEqual(by_id["free-1911-udp"]["expect"], "en0nat")
+        self.assertEqual((by_id["free-1911-udp"]["proto"], by_id["free-1911-udp"]["sport"]), ("udp", 1911))
         self.assertFalse(by_id["free-1911-udp"]["bind"])
 
     def test_physical_probes_are_the_f1_case(self):
