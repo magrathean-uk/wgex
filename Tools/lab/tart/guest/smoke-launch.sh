@@ -13,6 +13,8 @@
 # Test seam: WGEX_SMOKE_DRIVER=<program> replaces every action that touches the app or the desktop (launch, running,
 # wait-window, wait-status-item, walk-sidebar, quit, crash-reports) and skips the guest guard, so the loop and the summary
 # are tested without a guest. A nonzero status from the driver is a failed step; its first stdout line is the reason.
+# `running` prints what was observed: running, absent or unreadable. Only an explicit absent counts as "not running", at the
+# start and after each quit; a read that failed is never taken for an app that quit.
 set -euo pipefail
 usage='usage: smoke-launch.sh [LAUNCHES (1..1000, default 40)] [--timeout SECONDS (1..600, default 30)]'
 launches=40
@@ -80,10 +82,24 @@ wait_until() { # wait_until <seconds> <command...>
 }
 ax_has() { [[ "$(osascript "$stage/ax-dump.applescript" WGEX 1 "$1" 2>/dev/null)" == *"target=found"* ]]; }
 has_status_item() { [[ "$(osascript -e 'tell application "System Events" to tell process "WGEX" to return exists menu bar 2' 2>/dev/null)" == true ]]; }
-process_running() { [[ "$(osascript -e 'tell application "System Events" to return exists process "WGEX"' 2>/dev/null)" == true ]]; }
-process_gone() { ! process_running; }
+process_state=unreadable
+observe_process() { # sets process_state to running, absent or unreadable
+  local answer
+  process_state=unreadable
+  answer="$(osascript -e 'tell application "System Events" to return exists process "WGEX"' 2>/dev/null)" || return 0
+  case "$answer" in
+    true) process_state=running ;;
+    false) process_state=absent ;;
+  esac
+}
+process_running() { observe_process && [[ "$process_state" == running ]]; }
+process_absent() { observe_process && [[ "$process_state" == absent ]]; }
+process_readable() { observe_process && [[ "$process_state" != unreadable ]]; }
 
-real_running() { process_running; }
+real_running() {
+  wait_until "$timeout" process_readable || true
+  echo "$process_state"
+}
 real_launch() {
   if open "$app" && wait_until "$timeout" process_running; then return 0; fi
   echo "did not start"
@@ -115,8 +131,12 @@ real_walk_sidebar() {
 }
 real_quit() {
   osascript -e "tell application \"$app\" to quit" >/dev/null 2>&1 || true
-  wait_until "$timeout" process_gone || {
-    echo "did not quit in ${timeout}s"
+  wait_until "$timeout" process_absent || {
+    if [[ "$process_state" == unreadable ]]; then
+      echo "could not read whether WGEX quit in ${timeout}s"
+    else
+      echo "did not quit in ${timeout}s"
+    fi
     pkill -x WGEX || true
     return 1
   }
@@ -132,10 +152,18 @@ act() { # act <action> [args]: the driver when one is set, else the guest action
   fi
 }
 
-if act running; then
-  echo "smoke-launch: WGEX is already running; quit it first" >&2
-  exit 1
-fi
+initial="$(act running)" || initial=unreadable
+case "$initial" in
+  absent) ;;
+  running)
+    echo "smoke-launch: WGEX is already running; quit it first" >&2
+    exit 1
+    ;;
+  *)
+    echo "smoke-launch: could not read whether WGEX is running; nothing was launched" >&2
+    exit 1
+    ;;
+esac
 before="$(act crash-reports)"
 run=0 ok=0 failed=0 consecutive=0
 for ((i = 1; i <= launches; i++)); do

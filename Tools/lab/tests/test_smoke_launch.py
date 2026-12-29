@@ -13,14 +13,15 @@ SCRIPT = ROOT / "Tools/lab/tart/guest/smoke-launch.sh"
 SUMMARY = re.compile(r"^smoke-launch: (PASS|FAIL) launches=(\d+)/(\d+) ok=(\d+) failed=(\d+) crashes=(\d+)$")
 
 # Actions append to $STUB_DIR/calls. STUB_CRASH_ON=<n>: launch n leaves a crash report. STUB_FAIL=<action>: that action fails
-# (STUB_FAIL_FROM=<n>: from launch n on). STUB_RUNNING=1: WGEX is already running at the start.
+# (STUB_FAIL_FROM=<n>: from launch n on). STUB_RUNNING: the process state read at the start (default absent);
+# STUB_RUNNING_STATUS: the status of that read.
 DRIVER = r"""#!/bin/bash
 set -u
 d="$STUB_DIR"
 echo "$1" >>"$d/calls"
 n=$(grep -c '^launch$' "$d/calls" || true)
 case "$1" in
-  running) [[ "${STUB_RUNNING:-}" == 1 ]] ;;
+  running) echo "${STUB_RUNNING-absent}"; exit "${STUB_RUNNING_STATUS:-0}" ;;
   crash-reports) cat "$d/reports" 2>/dev/null || true ;;
   launch) [[ "${STUB_CRASH_ON:-0}" != "$n" ]] || echo "WGEX-2026-12-21-0000.ips" >>"$d/reports"
           [[ "${STUB_FAIL:-}" != launch ]] || { echo "did not start"; exit 1; } ;;
@@ -108,10 +109,20 @@ class SmokeLaunchTests(unittest.TestCase):
         self.assertEqual(self.summary(result), ("FAIL", (3, 10, 0, 3, 0)))
 
     def test_a_running_app_is_not_launched_over(self):
-        result = self.run_script("2", running=1)
+        result = self.run_script("2", running="running")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
+        self.assertIn("WGEX is already running", result.stderr)
         self.assertNotIn("launch", self.calls())
+
+    def test_nothing_is_launched_unless_the_app_was_read_as_absent(self):
+        for state, status in (("unreadable", 0), ("", 0), ("", 1), ("absent", 1), ("something else", 0)):
+            with self.subTest(state=state, status=status):
+                result = self.run_script("2", running=state, running_status=status)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("could not read whether WGEX is running", result.stderr)
+                self.assertNotIn("launch", self.calls())
 
 
 if __name__ == "__main__":

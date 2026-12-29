@@ -423,27 +423,38 @@ class ResetOnboardingGuestTests(GuestHarness):
 
 
 class SmokeLaunchGuestTests(unittest.TestCase):
-    """The real window wait, with a fake desktop whose app exposes only the identifiers given (SwiftUI never exposes
-    wgex.main.profiles; the window carries wgex.main.surface)."""
+    """The real guest actions, with a fake desktop whose app exposes only the identifiers given (SwiftUI never exposes
+    wgex.main.profiles; the window carries wgex.main.surface). BLIND_AT=start|quit: the first BLIND_READS process reads of
+    that phase print BLIND_ANSWER and end with BLIND_STATUS. QUIT_FAILS=1: the quit command fails and the app stays."""
+    SURFACE = "wgex.main.surface"
     TOOLS = {
         "id": "#!/bin/bash\necho admin\n",
         "stat": "#!/bin/bash\necho admin\n",
-        "open": "#!/bin/bash\ntouch \"$STATE/running\"\n",
+        "open": "#!/bin/bash\necho \"open $*\" >>\"$LOG\"\ntouch \"$STATE/running\"\necho launch >\"$STATE/phase\"\n",
         "pkill": "#!/bin/bash\nrm -f \"$STATE/running\"\n",
         "osascript": r"""#!/bin/bash
 printf 'osascript %s\n' "$*" >>"$LOG"
+phase=start
+[[ ! -f "$STATE/phase" ]] || phase="$(<"$STATE/phase")"
 case "$*" in
   *ax-dump.applescript*) for id in $EXPOSED; do [[ "$*" != *" $id" ]] || { echo 'ax-walk: elements=2 truncated=0 errors=0 target=found'; exit 0; }; done
                          echo 'ax-walk: elements=2 truncated=0 errors=0 target=missing' ;;
   *arrow-keys*) echo path=window ;;
-  *'exists process'*) [[ -f "$STATE/running" ]] && echo true || echo false ;;
+  *'exists process'*)
+    if [[ "$phase" == "${BLIND_AT:-}" ]]; then
+      echo read >>"$STATE/blind"
+      if (($(wc -l <"$STATE/blind") <= BLIND_READS)); then echo "$BLIND_ANSWER"; exit "$BLIND_STATUS"; fi
+    fi
+    [[ -f "$STATE/running" ]] && echo true || echo false ;;
   *'exists menu bar 2'*) echo true ;;
-  *quit*) rm -f "$STATE/running" ;;
+  *quit*) echo quit >"$STATE/phase"
+          [[ "${QUIT_FAILS:-}" != 1 ]] || exit 1
+          rm -f "$STATE/running" ;;
 esac
 """,
     }
 
-    def run_smoke(self, exposed):
+    def run_smoke(self, exposed, launches=1, timeout=1, **desktop):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             for sub in ("bin", "stage", "state", "home/Library/Logs/DiagnosticReports"):
@@ -455,8 +466,9 @@ esac
             (root / "stage/guard.sh").write_text("guest_guard() { :; }\nguest_lab_user() { echo admin; }\n")
             env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "HOME": str(root / "home"), "LOG": str(root / "calls.log"),
                    "STATE": str(root / "state"), "EXPOSED": exposed}
-            result = subprocess.run(["bash", str(root / "stage/smoke-launch.sh"), "1", "--timeout", "1"], env=env, capture_output=True,
-                                    text=True, timeout=60, check=False)
+            env.update({name.upper(): str(value) for name, value in desktop.items()})
+            result = subprocess.run(["bash", str(root / "stage/smoke-launch.sh"), str(launches), "--timeout", str(timeout)], env=env,
+                                    capture_output=True, text=True, timeout=60, check=False)
             return result, (root / "calls.log").read_text()
 
     def test_the_window_wait_asks_for_the_surface_element_and_passes_on_it(self):
@@ -471,6 +483,44 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertIn("no main window (wgex.main.surface) in 1s", result.stderr)
         self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
+
+    # What a failed read can look like: no answer, an answer that is neither true nor false, "false" from a command that failed.
+    UNREADABLE = (("", 1), ("", 0), ("missing value", 0), ("false", 1))
+
+    def test_an_unreadable_process_state_at_the_start_launches_nothing(self):
+        for answer, status in self.UNREADABLE:
+            with self.subTest(answer=answer, status=status):
+                result, calls = self.run_smoke(self.SURFACE, blind_at="start", blind_reads=1_000_000, blind_answer=answer,
+                                               blind_status=status)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("could not read whether WGEX is running", result.stderr)
+                self.assertNotIn("\nopen ", calls)
+
+    def test_a_failed_quit_that_cannot_be_observed_is_not_a_successful_launch(self):
+        for answer, status in self.UNREADABLE:
+            with self.subTest(answer=answer, status=status):
+                result, _ = self.run_smoke(self.SURFACE, quit_fails=1, blind_at="quit", blind_reads=1_000_000, blind_answer=answer,
+                                           blind_status=status)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("could not read whether WGEX quit in 1s", result.stderr)
+                self.assertIn("launch 1 failed: quit", result.stderr)
+                self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
+
+    def test_an_app_seen_running_after_the_quit_did_not_quit(self):
+        result, _ = self.run_smoke(self.SURFACE, quit_fails=1)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("did not quit in 1s", result.stderr)
+        self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
+
+    def test_a_read_that_recovers_within_the_deadline_passes_and_absence_allows_the_next_launch(self):
+        for phase in ("start", "quit"):
+            with self.subTest(phase=phase):
+                result, calls = self.run_smoke(self.SURFACE, launches=2, timeout=10, blind_at=phase, blind_reads=2, blind_answer="",
+                                               blind_status=1)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "smoke-launch: PASS launches=2/2 ok=2 failed=0 crashes=0")
+                self.assertEqual(calls.count("\nopen "), 2)
 
 
 if __name__ == "__main__":

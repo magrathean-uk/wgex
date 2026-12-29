@@ -16,7 +16,7 @@ import re
 import sys
 
 SUMMARY = re.compile(r"^smoke-launch: (PASS|FAIL) launches=(\d+)/(\d+) ok=(\d+) failed=(\d+) crashes=(\d+)$")
-REASON = re.compile(r"^smoke-launch: (launch \d+ failed: .*|new crash report: .*|WGEX is already running.*|run as the console user.*)$")
+REASON = re.compile(r"^smoke-launch: (launch \d+ failed: .*|new crash report: .*|WGEX is already running.*|could not read whether WGEX is running.*|run as the console user.*)$")
 
 
 def judge(requested, status, text):
