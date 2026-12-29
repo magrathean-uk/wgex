@@ -134,7 +134,6 @@ func mustKey(t *testing.T) (Key, Key) {
 type testClient struct {
 	dev  *device.Device
 	tnet *netstack.Net
-	pub  Key
 }
 
 // handshaked reports whether the client completed a handshake.
@@ -189,8 +188,7 @@ func newClient(t *testing.T, priv Key, serverPub Key, bindAddr, endpoint netip.A
 		t.Fatal(err)
 	}
 	t.Cleanup(dev.Close)
-	pub, _ := priv.Public()
-	return &testClient{dev: dev, tnet: tnet, pub: pub}
+	return &testClient{dev: dev, tnet: tnet}
 }
 
 func startTestServer(t *testing.T, cfg Config) (*Server, *eventSink, Key) {
