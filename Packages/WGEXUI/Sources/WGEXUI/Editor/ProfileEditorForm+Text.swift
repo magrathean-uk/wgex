@@ -37,7 +37,7 @@
                     .privacySensitive()
                     .frame(minHeight: 240)
                     .wgexControl(.editor, "configurationText", label: MacStrings.editAsText)
-                EditorMessage(textSession.keysHidden ? MacStrings.keysAreHiddenInTheText : MacStrings.textHooksNote, tone: .note)
+                EditorMessage(textSession.keysHidden ? MacStrings.keysAreHiddenInTheText : EditorStrings.hookRetainedNotRun, tone: .note)
                 ForEach(textSession.problems, id: \.self) { EditorMessage($0) }
                 HStack {
                     let keysTitle = textSession.keysHidden ? MacStrings.showKeys : MacStrings.hideKeys

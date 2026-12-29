@@ -317,6 +317,7 @@ private extension EditorTextSessionTests {
             #expect(form.contains(marker), "\(marker)")
         }
         #expect(!form.contains("MacTextSession"), "The iPhone editor uses the shared session, not a Mac name")
+        #expect(!text.contains("MacStrings.textHooksNote"), "Run anyway exists only on the Mac")
         #expect(text.contains(#".wgexControl(.editor, "showKeys", label: keysTitle)"#), "spoken as it reads")
     }
 
