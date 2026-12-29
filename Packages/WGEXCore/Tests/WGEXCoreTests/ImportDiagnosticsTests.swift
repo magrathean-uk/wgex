@@ -88,8 +88,8 @@ private struct ImportDiagnosticsTests {
         "hooks-classified", "table-off", "no-dns", "stock-client-accepts",
     ])
     func `original export then re-import is identical`(name: String) throws {
-        let first = try parseWgQuick(Array(CodecFixtures.conf(name)))
         let original = try CodecFixtures.conf(name)
+        let first = try parseWgQuick(original)
         #expect(!first.original.wasRedacted)
         let exported = try exportOriginalWgQuick(first.original, secrets: first.secrets)
         // Byte-identical to the imported file.

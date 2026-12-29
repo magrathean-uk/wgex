@@ -166,17 +166,12 @@ private struct WgQuickParserTests {
             "H3",
             "H4",
         ]
-        var text = try CodecFixtures.minimal()
-        let original: String? = switch vector.field {
-        case "Address": "Address = 10.77.0.2/32"
-        case "AllowedIPs": "AllowedIPs = 10.77.0.0/24"
-        case "PrivateKey": try "PrivateKey = \(CodecFixtures.key("client1.key"))"
-        case "PublicKey": try "PublicKey = \(CodecFixtures.key("server.pub"))"
-        default: nil
-        }
         let line = "\(vector.field) = \(vector.value)"
-        if let original {
-            text = text.replacingOccurrences(of: original, with: line)
+        let text: String
+        if ["Address", "AllowedIPs", "PrivateKey", "PublicKey"].contains(vector.field) {
+            // These four have a line in the minimal configuration, which the vector takes over.
+            text = try CodecFixtures.minimal().split(separator: "\n", omittingEmptySubsequences: false)
+                .map { $0.hasPrefix("\(vector.field) = ") ? line : String($0) }.joined(separator: "\n")
         } else if interfaceFields.contains(vector.field) {
             text = try CodecFixtures.minimal(interface: line)
         } else {
