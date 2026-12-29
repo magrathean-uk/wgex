@@ -38,6 +38,8 @@ REPORT_LIMIT = 50000
 STEP_SECONDS = dict(reboot=3000, other=900)
 POST_BOOT_SAMPLES = 10
 HANDSHAKE_SLACK_SECONDS = 5
+# docs/command-line.md, "Exit codes": the start found no app to hand over the secrets.
+NO_APP_EXIT, NO_APP_ERROR = 3, "secretsUnavailable"
 # The one rollback step the failed-stop fixture blocks (the daemon's unlink of the trial's bundle).
 BLOCKED_STEP = ("deleteSecrets",)
 
@@ -76,6 +78,22 @@ def rolled_back_unprotected(summary, reason, recovered=()):
     return (summary["cutoverState"] == "rolledBack" and summary["cutoverReason"] == reason and summary["protection"] == "unprotected"
             and summary["phase"] == "idle" and summary["policyEnforcing"] is False and summary["activeProfileID"] is None
             and isinstance(failures, list) and set(failures) <= set(recovered) and summary["recoveryFailureReason"] is None)
+
+
+def refused_without_app(code, output):
+    """The one refusal `wgex cutover start --json` gives when no app can hand over the keys: exit 3 and its JSON error. A
+    scenario step that failed on its way to the start, or a start that failed for another reason, prints something else."""
+    try:
+        reply = json.loads(output)
+    except ValueError:
+        return False
+    return code == NO_APP_EXIT and isinstance(reply, dict) and reply.get("error") == NO_APP_ERROR
+
+
+def idle_without_trial(summary):
+    """A measured idle state with no trial armed. Every field must have been read: an empty status reply is no evidence."""
+    return (summary["phase"] == "idle" and summary["protection"] == "unprotected" and summary["policyEnforcing"] is False
+            and summary["activeProfileID"] is None and summary["cutoverState"] in ("none", "rolledBack"))
 
 
 def restored_intent(summary, profile):
@@ -214,8 +232,8 @@ class Rehearsal:
         # The drill's step lines go to the ledger (they carry no token); the other actions print one state line.
         return self.session.ssh(command, check=check, record_stdout=action == "manual-drill").decode(errors="replace").strip()
 
-    def status(self):
-        return status_summary(json.loads(self.session.ssh(LIVE.CLI + " status --json", check=False) or b"{}"))
+    def status(self, check=False):
+        return status_summary(json.loads(self.session.ssh(LIVE.CLI + " status --json", check=check) or b"{}"))
 
     def stage_helpers(self):
         for name in ("guard.sh", "journal-replay.pl", "cutover-supplements.sh", "verdict-actions.sh"):
@@ -395,11 +413,13 @@ class Rehearsal:
         session.quit_app()
         if self.sup("app-state") != "app=absent":
             raise StepFailure("the app did not quit")
-        code, _ = self.scenario("start", check=False)
-        absent = self.status()
+        code, output = self.scenario("start", check=False)
+        if not refused_without_app(code, output):
+            raise StepFailure(f"with the app absent the start did not answer {NO_APP_ERROR} (exit {code})")
+        absent = self.status(check=True)
         bundle = self.sup("bundle-state", self.profile)
-        if code == 0 or absent["cutoverState"] == "armed" or absent["activeProfileID"] is not None or bundle != "bundle=absent":
-            raise StepFailure(f"with the app absent the start was not refused cleanly (exit {code}, {absent}, {bundle})")
+        if not idle_without_trial(absent) or bundle != "bundle=absent":
+            raise StepFailure(f"with the app absent the refused start left more than an idle service ({absent}, {bundle})")
         self.ensure_app()
         self.scenario("start")
         armed = self.status()
@@ -412,8 +432,8 @@ class Rehearsal:
             raise StepFailure(f"abort with the app absent: {summary}")
         self.unrelated_check("abort with the app absent")
         self.ensure_app()
-        return dict(summary=f"app absent: start refused (exit {code}), nothing armed, no bundle; app present: armed and protected; "
-                            "app quit while armed: abort reverted every effect", refusedExit=code, absentStatus=absent)
+        return dict(summary=f"app absent: start refused ({NO_APP_ERROR}, exit {code}), idle, nothing armed, no bundle; app present: "
+                            "armed and protected; app quit while armed: abort reverted every effect", refusedExit=code, absentStatus=absent)
 
     def failed_stop_retry(self):
         self.scenario("start")

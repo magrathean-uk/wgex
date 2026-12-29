@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """M03-T08: the live cutover rehearsal's producer (cutover-live.py) and its entry points, offline; nothing contacts a VM."""
+import argparse
 import copy
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -162,20 +165,24 @@ class Scripted(LIVE.Rehearsal):
         self.scenarios, self.sups, self.statuses, self.calls = dict(scenarios or {}), dict(sups or {}), list(statuses), []
 
     def scenario(self, step, check=True):
-        codes = self.scenarios.get(step, [0])
-        code = codes.pop(0) if len(codes) > 1 else codes[0]
+        answers = self.scenarios.get(step, [0])
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        code, output = answer if isinstance(answer, tuple) else (answer, b"")
         self.calls.append(("scenario", step, code))
         if check and code:
             raise LIVE.StepFailure(f"scenario step {step} exited {code}")
-        return code, b""
+        return code, output
 
     def sup(self, action, *args, check=True):
         self.calls.append(("sup", action))
         answers = self.sups.get(action, [""])
         return answers.pop(0) if len(answers) > 1 else answers[0]
 
-    def status(self):
-        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+    def status(self, check=False):
+        answer = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     def unrelated_check(self, after):
         self.calls.append(("unrelated", after))
@@ -227,21 +234,71 @@ class FailedStopTests(unittest.TestCase):
         self.assertEqual(steps.count("abort-attempt"), 1, "no second abort: the restarted daemon completes the rollback")
 
 
-class AppAndRebootTests(unittest.TestCase):
-    def test_app_absent_refuses_and_present_arms(self):
-        armed = status(phase="active", protection="protected", activeProfileID=PROFILE, cutover=dict(state="armed"))
-        refused = status(cutover=dict(state="rolledBack", reason="aborted"))
-        rehearsal = Scripted(scenarios={"start": [3, 0]}, sups={"app-state": ["app=absent", "app=running"], "bundle-state": ["bundle=absent"]},
-                             statuses=[refused, armed, status()])
-        rehearsal.run_check("appAbsentAndPresent", rehearsal.app_absent_and_present)
-        self.assertTrue(rehearsal.checks["appAbsentAndPresent"]["met"], rehearsal.checks["appAbsentAndPresent"])
-        self.assertEqual(rehearsal.session.quits, 2)
+ARMED = status(phase="active", protection="protected", activeProfileID=PROFILE, cutover=dict(state="armed"))
+# What `wgex cutover start --json` prints with no app running (WGEXCLICore.failure).
+REFUSED = (3, b'{"error":"secretsUnavailable","instruction":"open WGEX and keep it running"}\n')
 
-    def test_a_start_that_arms_without_the_app_fails_the_check(self):
-        armed = status(phase="active", protection="protected", activeProfileID=PROFILE, cutover=dict(state="armed"))
-        rehearsal = Scripted(scenarios={"start": [0]}, sups={"app-state": ["app=absent"], "bundle-state": ["bundle=present"]}, statuses=[armed])
+
+class AppAndRebootTests(unittest.TestCase):
+    def app_check(self, start=REFUSED, absent=None, bundle="bundle=absent"):
+        """One appAbsentAndPresent run: the start without the app, the status after it, then a good trial with the app."""
+        rehearsal = Scripted(scenarios={"start": [start, 0]}, sups={"app-state": ["app=absent", "app=running"], "bundle-state": [bundle]},
+                             statuses=[status() if absent is None else absent, ARMED, status()])
         rehearsal.run_check("appAbsentAndPresent", rehearsal.app_absent_and_present)
-        self.assertFalse(rehearsal.checks["appAbsentAndPresent"]["met"])
+        return rehearsal, rehearsal.checks["appAbsentAndPresent"]
+
+    def test_app_absent_refuses_and_present_arms(self):
+        for absent in (status(), status(cutover=dict(state="none"))):
+            rehearsal, check = self.app_check(absent=absent)
+            self.assertTrue(check["met"], check)
+            self.assertIn("secretsUnavailable, exit 3", check["summary"])
+            self.assertEqual(rehearsal.session.quits, 2)
+            self.assertEqual([call for call in rehearsal.calls if call[0] == "scenario"],
+                             [("scenario", "start", 3), ("scenario", "start", 0), ("scenario", "abort", 0)])
+
+    def test_only_the_refusal_of_a_start_without_the_app_counts(self):
+        refusal = REFUSED[1]
+        bad = {"setup failure": (1, b""), "transport": (255, b""), "transport after the answer": (255, refusal),
+               "exit 3 without an answer": (3, b""), "unreadable answer": (3, b"lab: refused\n"), "no object": (3, b"[]"),
+               "another refusal": (13, b'{"error":"busy"}\n'), "another error with the same exit": (3, b'{"error":"secretsHandoffDisconnected"}\n'),
+               "no answer from the service": (1, b'{"error":"daemonUnavailable"}\n'), "a start that worked": (0, b'{"phase":"active"}\n'),
+               "the refusal with exit 0": (0, refusal)}
+        for name, start in bad.items():
+            with self.subTest(name):
+                rehearsal, check = self.app_check(start=start)
+                self.assertFalse(check["met"], check)
+                self.assertIn(f"did not answer secretsUnavailable (exit {start[0]})", rehearsal.gaps[0])
+                # Recovery ends whatever trial the start may have left.
+                self.assertEqual(rehearsal.calls[-2:], [("sup", "secrets-unlock"), ("scenario", "abort-attempt", 0)])
+
+    def test_the_refused_start_needs_a_status_that_was_read_and_is_idle(self):
+        bad = {"empty reply": LIVE.status_summary({}), "failed read": RuntimeError("command failed; inspect step ledger"),
+               "no cutover state": status(cutover=None), "armed": status(cutover=dict(state="armed")), "phase": status(phase="preparing"),
+               "protection": status(protection="unknown"), "policy": status(policyEnforcing=True), "policy unread": status(policyEnforcing=None),
+               "profile": status(activeProfileID=PROFILE)}
+        for name, absent in bad.items():
+            with self.subTest(name):
+                self.assertFalse(self.app_check(absent=absent)[1]["met"])
+        self.assertFalse(self.app_check(bundle="bundle=present")[1]["met"])
+
+    def test_the_status_after_the_refusal_is_read_with_its_exit_status(self):
+        """The real reader, not the scripted one: the check asks the transport to fail a status command that failed."""
+        class Session(FakeSession):
+            def ssh(self, command, check=True):
+                self.asked = (command, check)
+                return b""
+        rehearsal = LIVE.Rehearsal(Session(), "macos26-wgex")
+        LIVE.LIVE, saved = argparse.Namespace(CLI="wgex"), LIVE.LIVE
+        try:
+            self.assertFalse(LIVE.idle_without_trial(rehearsal.status(check=True)))
+        finally:
+            LIVE.LIVE = saved
+        self.assertEqual(rehearsal.session.asked, ("wgex status --json", True))
+        reads = []
+        scripted = Scripted(scenarios={"start": [REFUSED]}, sups={"app-state": ["app=absent"], "bundle-state": ["bundle=present"]})
+        scripted.status = lambda check=False: reads.append(check) or status()
+        scripted.run_check("appAbsentAndPresent", scripted.app_absent_and_present)
+        self.assertEqual(reads, [True])
 
     def test_the_armed_reboot_is_judged_on_the_post_boot_daemon(self):
         rehearsal = Scripted(statuses=[status(cutover=dict(state="rolledBack", reason="daemonRestart"))])
@@ -314,6 +371,28 @@ class EntryPointTests(unittest.TestCase):
         self.assertIn(b"usage: cutover-rehearsal.sh --report-root DIR GUEST | --scenario STEP PROFILE-UUID | --dry-run", result.stderr)
         result = self.run_script("--dry-run", PROFILE)
         self.assertIn(b"usage: cutover-rehearsal.sh --dry-run", result.stderr)
+
+    def test_the_start_step_hands_on_the_exit_status_and_the_json_answer(self):
+        """The step's own functions with the transport replaced: what the guest command answers is what the judge reads."""
+        text = SCRIPT.read_text()
+        functions = [re.search(rf"^{name}\(\) {{\n.*?^}}$", text, re.S | re.M)[0] for name in ("owner_cli", "scenario_start")]
+        prelude = """set -euo pipefail
+stage=/stage cli=wgex profile="$1" code="$2" answer="$3"
+lab_ssh() { printf '%s\\n' "$1" >&2; printf '%s' "$answer"; return "$code"; }
+remember_resources() { echo remembered >&2; }
+"""
+        def start(code, answer):
+            return subprocess.run(["bash", "-c", "\n".join([prelude, *functions, "scenario_start"]), "start", PROFILE, str(code), answer.decode()],
+                                  capture_output=True, check=False)
+        refused = start(*REFUSED)
+        self.assertEqual((refused.returncode, refused.stdout), REFUSED)
+        self.assertTrue(LIVE.refused_without_app(refused.returncode, refused.stdout))
+        self.assertNotIn(b"remembered", refused.stderr)
+        command = shlex.split(refused.stderr.decode(), comments=True)
+        self.assertEqual(command, ["/stage/asu.sh", "wgex", "cutover", "start", PROFILE, "--confirm-within", "10m", "--json"])
+        lost = start(255, b"")
+        self.assertFalse(LIVE.refused_without_app(lost.returncode, lost.stdout))
+        self.assertIn(b"remembered", start(0, b"{}").stderr)
 
     def test_the_live_driver_reads_the_guest_from_the_entry_point(self):
         text = SCRIPT.read_text()
