@@ -4,6 +4,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -112,6 +113,92 @@ class SmokeLaunchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "")
         self.assertNotIn("launch", self.calls())
+
+
+# The host's `just lab` and the tools behind it. The guest is a directory: a guest path under /Users/admin is mapped into it.
+FAKE = r"""#!/bin/bash
+set -eu
+guest() { HOME="$GUEST_HOME" "${@//\/Users\/admin/$GUEST_HOME}"; }
+case "${0##*/}" in
+  just)
+    [[ "$1" == lab ]] && shift
+    if [[ "$1" == clean ]]; then exec bash Tools/lab/tart/lab.sh "$@"; fi
+    exec bash Tools/lab/tart/lab.sh --dry-run "$@" ;;
+  sw_vers) echo 26.6.2 ;;
+  vm-tart) echo 192.0.2.1 ;;
+  ssh)
+    case "${!#}" in
+      true | *kern.hv_vmm_present*) ;;
+      'sw_vers -productVersion') echo 26.6.2 ;;
+      *) guest bash -c "${!#}" ;;
+    esac ;;
+  scp)
+    files=()
+    for arg; do if [[ -f "$arg" && "$arg" == */guest/* ]]; then files+=("$arg"); fi; done
+    guest cp "${files[@]}" "${!##*:}" ;;
+  clean-guest.sh)
+    case "$1" in
+      header) echo header >"$3" ;;
+      exec) shift; [[ "$1" != -i ]] || shift; guest "$@" ;;
+    esac ;;
+esac
+"""
+
+
+class DocumentedInvocationTests(unittest.TestCase):
+    """Each command in the script's usage comment, run in order against a fresh guest that holds none of the files."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+        self.tree = self.dir / "tree"
+        shutil.copytree(ROOT / "Tools/lab/tart", self.tree / "Tools/lab/tart")
+        for name in ("Tools/lab/harness-deadlines.sh", "Tools/lab/smoke-verdict.py", "Config/Scripts/lib.sh"):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.tree / name)
+        # The console session needs a real guest; the script under test and its other helpers stay as they are.
+        (self.tree / "Tools/lab/tart/guest/asu.sh").write_text('#!/bin/bash\nexec "$@"\n')
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        (self.bin / "fixture-only").touch()
+        for path in [self.bin / name for name in ("just", "ssh", "scp", "sw_vers", "vm-tart")] + [self.tree / "Tools/lab/tart/clean-guest.sh"]:
+            path.write_text(FAKE)
+            path.chmod(0o755)
+        self.stage = self.dir / "guest/lab/gui"
+        self.stage.parent.parent.mkdir()
+        driver = self.dir / "driver.sh"
+        driver.write_text(DRIVER)
+        driver.chmod(0o755)
+        self.env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.dir), "TMPDIR": str(self.dir), "STUB_DIR": str(self.dir),
+                    "GUEST_HOME": str(self.dir / "guest"), "WGEX_LAB_TEST_BIN": str(self.bin), "WGEX_SMOKE_DRIVER": str(driver)}
+        commands = re.findall(r"^#   (just lab .*)$", SCRIPT.read_text(), re.M)
+        self.clean = [c for c in commands if c.startswith("just lab clean ")]
+        self.manual = [c for c in commands if c not in self.clean]
+
+    def run_documented(self, commands):
+        self.assertTrue(commands, "the usage comment names no such command")
+        for command in commands:
+            command = re.sub(r" \[[^]]*\]", "", command).replace("<lab user>", "admin").replace("--out DIR", f"--out '{self.dir}/out'")
+            result = subprocess.run(["bash", "-c", command], cwd=self.tree, env=self.env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, f"{command}\n{result.stdout}{result.stderr}")
+        return result.stdout
+
+    def assert_staged(self):
+        source = SCRIPT.read_text()
+        helpers = set(re.findall(r"\$stage/([\w.-]+)", source))
+        self.assertEqual(helpers, {"guard.sh", "ax-dump.applescript", "arrow-keys.applescript"})
+        for name in helpers | {"smoke-launch.sh"}:
+            self.assertEqual((self.stage / name).read_bytes(), (SCRIPT.parent / name).read_bytes(), name)
+
+    def test_the_clean_route_stages_the_script_and_its_helpers(self):
+        self.assertIn("verdict: ok ", self.run_documented(self.clean))
+        self.assert_staged()
+
+    def test_the_manual_ssh_commands_stage_the_script_and_its_helpers(self):
+        self.assertRegex(self.run_documented(self.manual), r"(?m)^smoke-launch: PASS launches=40/40 ")
+        self.assert_staged()
 
 
 if __name__ == "__main__":

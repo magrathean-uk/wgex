@@ -5,10 +5,13 @@
 # appeared in ~/Library/Logs/DiagnosticReports. Stdout is one summary line, everything else goes to stderr:
 #   smoke-launch: PASS|FAIL launches=<run>/<wanted> ok=<n> failed=<n> crashes=<n>
 # Exit status: 0 PASS, 1 FAIL, 2 usage.
-# Run as the console user, beside the staged helpers (guard.sh, ax-dump.applescript, arrow-keys.applescript; `just lab gui run`
-# stages them in the guest's lab/gui directory):
+# Run as the console user, beside its helpers (guard.sh, ax-dump.applescript, arrow-keys.applescript). The supported way is the
+# clean-guest route (no SSH), which stages this script and the helpers, runs it and judges its output:
+#   just lab clean smoke --out DIR [--launches N] [--timeout SECONDS]
+# By hand over SSH, `just lab gui run` stages only the helpers in the guest's lab/gui directory. Copy this script there first,
+# from the repository root, and again after a restore, a reboot or a change to it:
+#   just lab ssh 'mkdir -p ~/lab/gui && cat >~/lab/gui/smoke-launch.sh' <Tools/lab/tart/guest/smoke-launch.sh
 #   just lab gui run bash /Users/<lab user>/lab/gui/smoke-launch.sh [LAUNCHES] [--timeout SECONDS]
-# On the clean-guest route (no SSH) `just lab clean smoke --out DIR` stages the helpers, runs this script and judges its output.
 # Waits are element waits: the targeted AX walk of ax-dump.applescript is polled against a deadline, with no fixed sleeps.
 # Test seam: WGEX_SMOKE_DRIVER=<program> replaces every action that touches the app or the desktop (launch, running,
 # wait-window, wait-status-item, walk-sidebar, quit, crash-reports) and skips the guest guard, so the loop and the summary
