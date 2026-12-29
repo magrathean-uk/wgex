@@ -11,19 +11,28 @@ package struct PFFixture {
     package let directory: URL
     package let system: PFProcessExecutor
 
-    package init() throws {
+    /// Removes the directory again when any later step fails: only a returned fixture is the caller's to clean up.
+    /// `prepared` runs last and stands for such a failure in tests.
+    package init(prepared: (URL) throws -> Void = { _ in }) throws {
         // Foundation's default ignores routed TMPDIR on macOS; prefer the process environment.
         let temporaryDirectory = ProcessInfo.processInfo.environment["TMPDIR"]
             .flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
             ?? FileManager.default.temporaryDirectory
-        directory = temporaryDirectory.appendingPathComponent("wgex-fake-\(UUID().uuidString)")
+        let directory = temporaryDirectory.appendingPathComponent("wgex-fake-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("replies"), withIntermediateDirectories: true)
-        let source = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
-            .appendingPathComponent("fake-pfctl")
-        let executable = directory.appendingPathComponent("fake-pfctl")
-        try FileManager.default.copyItem(at: source, to: executable)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-        system = PFProcessExecutor(executable: executable)
+        do {
+            let source = try #require(Bundle.module.url(forResource: "Fixtures", withExtension: nil))
+                .appendingPathComponent("fake-pfctl")
+            let executable = directory.appendingPathComponent("fake-pfctl")
+            try FileManager.default.copyItem(at: source, to: executable)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+            try prepared(directory)
+            system = PFProcessExecutor(executable: executable)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        self.directory = directory
     }
 
     package var runner: PFCtl {

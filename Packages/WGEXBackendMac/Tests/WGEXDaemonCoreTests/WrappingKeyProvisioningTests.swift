@@ -40,7 +40,7 @@ private struct WrappingKeyProvisioningTests {
     }
 
     @Test(arguments: [SecretStoreError.locked, .unavailable])
-    func `a key that cannot be read, or sealed files that stay, create nothing`(error: SecretStoreError) {
+    func `a key that cannot be read is neither replaced nor cleared away`(error: SecretStoreError) {
         let creates = Mutex(0), discards = Mutex(0)
         let unreadable = WrappingKeyProvisioner(
             read: { throw error }, create: { _ in creates.withLock { $0 += 1 } }, generate: { try ControllerHarness.testKey() },
@@ -48,11 +48,20 @@ private struct WrappingKeyProvisioningTests {
         )
         #expect(throws: DaemonFailure.keyAccessRepairFailed) { try unreadable.provision() }
         #expect(discards.withLock { $0 } == 0)
+        #expect(creates.withLock { $0 } == 0)
+    }
+
+    @Test
+    func `sealed files that stay after their removal create nothing`() {
+        let creates = Mutex(0), calls = Mutex([String]())
         let stuck = WrappingKeyProvisioner(
             read: { throw SecretStoreError.notFound }, create: { _ in creates.withLock { $0 += 1 } },
-            generate: { try ControllerHarness.testKey() }, hasEncryptedState: { true }, discardEncryptedState: {},
+            generate: { try ControllerHarness.testKey() },
+            hasEncryptedState: { calls.withLock { $0.append("check") }; return true },
+            discardEncryptedState: { calls.withLock { $0.append("discard") } },
         )
         #expect(throws: SecretStoreError.unavailable) { try stuck.provision() }
+        #expect(calls.withLock { $0 } == ["check", "discard", "check"])
         #expect(creates.withLock { $0 } == 0)
     }
 

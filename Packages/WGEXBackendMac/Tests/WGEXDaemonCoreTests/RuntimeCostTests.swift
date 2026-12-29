@@ -36,12 +36,13 @@ private struct RuntimeCostTests {
         )
         try await monitoring.start()
         underlay.send(.init(snapshot: ControllerHarness.underlay, satisfied: true))
-        for _ in 0 ..< 10000 where !harness.clock.pendingSleeps.contains(.milliseconds(500)) {
-            await Task.yield()
-        }
+        try await waitForCondition { harness.clock.pendingSleeps.contains(.milliseconds(500)) }
         harness.clock.advance(.milliseconds(500))
-        for _ in 0 ..< 10000 where await harness.controller.status.protection != .unknown {
-            await Task.yield()
+        // `.unknown` is published before the retry time is stored: wait for the whole pass, or the time advances too early.
+        try await waitForCondition {
+            let reads = await reader.reads
+            let reconciling = await monitoring.reconciliationInFlight
+            return reads == 1 && !reconciling
         }
         #expect(await harness.controller.status.protection == .unknown)
         harness.clock.advance(.seconds(5)); await monitoring.retryPending()
@@ -77,15 +78,24 @@ private struct RuntimeCostTests {
     @Test
     func `tunnel ranges use a constant content addressed table`() throws {
         let ranges = try (0 ..< 1000).map { try IPAddressRange("10.\($0 / 256).\($0 % 256).0/24") }
-        let text = try PacketFilterRenderer.render(phase: .error, modifiers: .init(), context: .init(
-            underlay: PFInterface("en0"), tunnelRanges: ranges, consoleUID: 501,
-        ))
-        #expect(text.contains("table <wgex_")); #expect(text.contains("> const {"))
-        #expect(text.split(separator: "\n").filter { $0.contains("from any to <wgex_") }.count == 1)
-        let changed = try PacketFilterRenderer.render(phase: .error, modifiers: .init(), context: .init(
-            underlay: PFInterface("en0"), tunnelRanges: Array(ranges.dropLast()), consoleUID: 501,
-        ))
-        #expect(text.split(separator: "\n").first != changed.split(separator: "\n").first)
+        func render(_ ranges: [IPAddressRange]) throws -> String {
+            try PacketFilterRenderer.render(phase: .error, modifiers: .init(), context: .init(
+                underlay: PFInterface("en0"), tunnelRanges: ranges, consoleUID: 501,
+            ))
+        }
+        // The name the declaration gives the table; every rule that refers to a table must refer to that one.
+        func tableName(_ text: String) throws -> Substring {
+            #expect(text.contains("> const {"))
+            let declaration = try #require(text.split(separator: "\n").first { $0.hasPrefix("table <wgex_") })
+            let start = try #require(declaration.firstIndex(of: "<")), end = try #require(declaration.firstIndex(of: ">"))
+            let name = declaration[declaration.index(after: start) ..< end]
+            let references = text.split(separator: "\n").filter { $0.contains("from any to <") }
+            #expect(references.count == 1 && references.allSatisfy { $0.contains("from any to <\(name)>") })
+            return name
+        }
+        let name = try tableName(render(ranges))
+        #expect(try tableName(render(ranges)) == name)
+        #expect(try tableName(render(Array(ranges.dropLast()))) != name)
     }
 
     @Test

@@ -208,11 +208,21 @@ package final class ParkingSecureInstall: SecureInstallChecking {
 /// The rig's manual clock as the controller's watchdog clock, with one hook on `now`. The controller reads `now` inside every
 /// serial-slot assignment (`operation`'s didSet), so the hook runs synchronously inside the actor turn that makes the
 /// assignment: a test can fire a deadline at an exact point of a stage's own turn. The hook returns true once it has fired.
-package final class HookedClock: DaemonClock {
+package final class HookedClock: DaemonDeadlineObserving {
     private let base = Mutex<HostClock?>(nil)
     private let hook = Mutex<(@Sendable () -> Bool)?>(nil)
     private let fires = Mutex(0)
+    private let claims = Mutex(0)
     package init() {}
+
+    package func deadlineClaimed() {
+        claims.withLock { $0 += 1 }
+    }
+
+    /// How many deadlines have won their waiter.
+    package var deadlinesClaimed: Int {
+        claims.withLock { $0 }
+    }
 
     /// Bound by `BootRig.make` to the rig's own clock.
     package func bind(_ clock: HostClock) {

@@ -106,7 +106,7 @@ private struct UninstallTests {
     @Test
     func `keep removes the daemon's profiles, secrets and key but keeps the journal; purge keeps only the marker`() async throws {
         let kept = try await Self.active()
-        var settings = MacGlobalSettings.defaults; settings.allowLAN = true; settings.lockdown = true
+        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 75; settings.lockdown = true // Not the default.
         #expect(try await kept.call(.setGlobalSettings(settings)) == .ok)
         // A sealed daemon copy of a profile secret, beside the bundle start-before-login keeps.
         let secret = SecretID(profileID: kept.harness.profile.id, kind: .privateKey, id: UUID())
@@ -116,7 +116,8 @@ private struct UninstallTests {
         #expect(kept.harness.trace.calls.contains("key.remove"))
         await #expect(throws: (any Error).self) { _ = try await kept.harness.store.load(secret) }
         #expect(Self.stateFiles(kept.harness) == ["journal.json"] || Self.stateFiles(kept.harness) == ["journal.json", "journal.log"])
-        #expect(kept.harness.journal.snapshot().settings.allowLAN) // Kept: only lockdown is cleared.
+        var retained = settings; retained.lockdown = false // Only Lockdown is cleared, on disk, as a next launch reads it.
+        #expect(try DaemonJournal(directory: StateDirectory(root: kept.harness.root)).snapshot().settings == retained)
 
         let purged = try await Self.active()
         #expect(try await purged.call(.setGlobalSettings(settings)) == .ok)
@@ -179,7 +180,7 @@ private struct UninstallTests {
     func `a crash mid-uninstall is refused at the next launch and the retry resumes and finishes`() async throws {
         let fixture = try await Self.active()
         let harness = fixture.harness
-        var settings = MacGlobalSettings.defaults; settings.allowLAN = true
+        var settings = MacGlobalSettings.defaults; settings.captiveWindowSeconds = 75
         #expect(try await fixture.call(.setGlobalSettings(settings)) == .ok)
         await Self.failOnce(.daemonSecrets, in: harness.controller)
         #expect(try await fixture.call(.uninstall(purgeState: true)) == .error(.uninstallFailed(step: .daemonSecrets)))
@@ -199,11 +200,10 @@ private struct UninstallTests {
         // Before every step is done, a secure install does not end the uninstall.
         #expect(try await second.call(.performSecureInstall) == .error(.uninstallFailed(step: .admission)))
         #expect(try await second.call(.uninstall(purgeState: false)) == .ok)
-        let record = try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot().uninstall
-        #expect(record?.completed == true && record?.purgeState == false)
-        let finished = try #require(record).finished
-        #expect(!finished.contains(.purgeState))
-        #expect(harness.journal.snapshot().settings.allowLAN)
+        let document = try DaemonJournal(directory: StateDirectory(root: harness.root)).snapshot()
+        #expect(document.uninstall?.completed == true && document.uninstall?.purgeState == false)
+        #expect(try #require(document.uninstall).finished.contains(.purgeState) == false)
+        #expect(document.settings == settings)
     }
 
     @Test

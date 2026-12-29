@@ -186,15 +186,14 @@ private struct PortNATTeardownGateTests {
         }
 
         func mutate(generation: Generation?, _ body: (inout DaemonJournalDocument) throws -> Void) throws {
-            if fault.on.withLock({ $0 }) {
-                let before = base.snapshot().cutover
-                var probe = base.snapshot()
-                try body(&probe)
-                if probe.cutover?.state != before?.state || probe.cutover?.rollbackPending != before?.rollbackPending {
+            try base.mutate(generation: generation) { document in
+                let armed = fault.on.withLock { $0 }
+                let before = armed ? document.cutover : nil
+                try body(&document)
+                if armed, document.cutover?.state != before?.state || document.cutover?.rollbackPending != before?.rollbackPending {
                     throw HostTestError.injected
                 }
             }
-            try base.mutate(generation: generation, body)
         }
 
         func purgeStateFiles() throws {
@@ -254,18 +253,6 @@ private struct PortNATTeardownGateTests {
         )
     }
 
-    /// The gate held since call `start`: no release, the anchor never emptied, the blocking text loaded under the held
-    /// reference and A still journalled.
-    static func expectHeld(_ rig: S.Rig, since start: Int, journal: DaemonJournalDocument? = nil, _ label: String) async {
-        let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
-        let loaded = await rig.system.loaded, enabled = await rig.system.pfEnabled, held = await rig.system.referenceHeld
-        let journal = journal ?? rig.harness.journal.snapshot()
-        #expect(!calls.contains { $0.first == "-X" }, "\(label): no release while the teardown is pending")
-        #expect(!anchors.contains(""), "\(label): the anchor is never emptied while the teardown is pending")
-        #expect(L.isBlocking(loaded) && enabled && held, "\(label): the blocking text under the held reference")
-        #expect(journal.pfToken != nil && journal.pfNATSources == [L.source], "\(label): the reference and A stay journalled")
-    }
-
     /// Finding R1-2: a tick before the rollback's retry is due, with pf healed, verifies the journalled policy. It never
     /// commits the trial's tunnel pass again or publishes protected after the trial's engine and routes are gone.
     static func tickBeforeRetry(_ rig: S.Rig, _ controller: TunnelController, _ label: String) async {
@@ -297,7 +284,7 @@ private struct PortNATTeardownGateTests {
         rig.harness.clock.advance(.seconds(61))
         #expect(await !stop.value, "the stop expires")
         await gate.release()
-        await Self.expectHeld(rig, since: start, "expired stop")
+        await T.expectHeld(rig, since: start, "expired stop")
         #expect(await T.failed(controller.status.phase))
         await T.check(rig, controller, translated: true, "expired stop")
         await T.tick(rig, controller)
@@ -314,7 +301,7 @@ private struct PortNATTeardownGateTests {
         #expect(await !S.stop(rig))
         let start = await rig.system.calls.count
         try? await controller.setGlobalSettings(.defaults, connectionUID: ControllerHarness.uid)
-        await Self.expectHeld(rig, since: start, "settings write")
+        await T.expectHeld(rig, since: start, "settings write")
         #expect(await T.failed(controller.status.phase), "the stop's failure stands")
         await T.check(rig, controller, translated: true, "settings write")
         await T.heal(rig)
@@ -331,7 +318,7 @@ private struct PortNATTeardownGateTests {
         #expect(await !S.stop(rig))
         let start = await rig.system.calls.count
         try? await rig.harness.controller.shutdownCleanly()
-        await Self.expectHeld(rig, since: start, "SIGTERM")
+        await T.expectHeld(rig, since: start, "SIGTERM")
         await T.heal(rig)
         let next = try T.restarted(rig)
         try? await next.reconcileAtStartup()
@@ -347,12 +334,12 @@ private struct PortNATTeardownGateTests {
         rig.harness.trace.fail(at: "dns.remove", repeating: true)
         let start = await rig.system.calls.count
         await #expect(throws: (any Error).self) { try await controller.abortCutover(connectionUID: ControllerHarness.uid) }
-        await Self.expectHeld(rig, since: start, "rollback")
+        await T.expectHeld(rig, since: start, "rollback")
         #expect(rig.harness.journal.snapshot().cutover?.rollbackPending == true)
         #expect(await controller.maintenanceState.retryAt != nil, "the rollback arms its retry")
         await T.check(rig, controller, translated: true, "rollback under the DNS fault")
         await T.tick(rig, controller)
-        await Self.expectHeld(rig, since: start, "rollback retry with pf healthy and DNS failing")
+        await T.expectHeld(rig, since: start, "rollback retry with pf healthy and DNS failing")
         #expect(await controller.maintenanceState.retryAt != nil, "the retry stays armed while DNS fails")
         rig.harness.trace.fail(at: nil)
         await T.tick(rig, controller)

@@ -37,41 +37,19 @@ private struct PortNATDurableTeardownTests {
         }
 
         func mutate(generation: Generation?, _ body: (inout DaemonJournalDocument) throws -> Void) throws {
-            if fault.on.withLock({ $0 }) {
-                let before = base.snapshot().cutover
-                var probe = base.snapshot()
-                try body(&probe)
-                if probe.cutover?.state != before?.state || probe.cutover?.rollbackPending != before?.rollbackPending {
+            try base.mutate(generation: generation) { document in
+                let armed = fault.on.withLock { $0 }
+                let before = armed ? document.cutover : nil
+                try body(&document)
+                if armed, document.cutover?.state != before?.state || document.cutover?.rollbackPending != before?.rollbackPending {
                     throw HostTestError.injected
                 }
             }
-            try base.mutate(generation: generation, body)
         }
 
         func purgeStateFiles() throws {
             try base.purgeStateFiles()
         }
-    }
-
-    /// The gate held since call `start`: no release, the anchor never emptied, the blocking text under the held reference
-    /// and A still journalled.
-    static func expectHeld(_ rig: S.Rig, since start: Int, journal: DaemonJournalDocument? = nil, _ label: String) async {
-        let calls = await Array(rig.system.calls[start...]), anchors = await Array(rig.system.anchorAfter[start...])
-        let loaded = await rig.system.loaded, enabled = await rig.system.pfEnabled, held = await rig.system.referenceHeld
-        let journal = journal ?? rig.harness.journal.snapshot()
-        #expect(!calls.contains { $0.first == "-X" }, "\(label): no release while the teardown is pending")
-        #expect(!anchors.contains(""), "\(label): the anchor is never emptied while the teardown is pending")
-        #expect(L.isBlocking(loaded) && enabled && held, "\(label): the blocking text under the held reference")
-        #expect(journal.pfToken != nil && journal.pfNATSources == [L.source], "\(label): the reference and A stay journalled")
-    }
-
-    /// Ticks until the disconnect completes, at most three periodic retries.
-    static func healed(_ rig: S.Rig, _ controller: TunnelController, _ label: String) async {
-        await T.heal(rig)
-        for _ in 0 ..< 3 where await !T.check(rig, controller, translated: true, label) {
-            await T.tick(rig, controller)
-        }
-        #expect(await T.check(rig, controller, translated: true, label), "\(label): the retry completes the disconnect")
     }
 
     /// Finding 1 (rollback): the rollback's DNS removal failed and the rollback is still inside its resource steps (parked
@@ -88,11 +66,11 @@ private struct PortNATDurableTeardownTests {
         await inspect.wait()
         let start = await rig.system.calls.count
         await controller.operationExpired(id: controller.operationID)
-        await Self.expectHeld(rig, since: start, "watchdog during the rollback")
+        await T.expectHeld(rig, since: start, "watchdog during the rollback")
         #expect(await T.failed(controller.status.phase))
         await inspect.release()
         await abort.value
-        await Self.healed(rig, controller, "rollback after the watchdog")
+        await T.healed(rig, controller, "rollback after the watchdog")
         #expect(rig.harness.journal.snapshot().cutover?.rollbackPending == false)
     }
 
@@ -111,10 +89,10 @@ private struct PortNATDurableTeardownTests {
         await inspect.wait()
         let start = await rig.system.calls.count
         await next.operationExpired(id: next.operationID)
-        await Self.expectHeld(rig, since: start, journal: next.journal.snapshot(), "reconciliation watchdog")
+        await T.expectHeld(rig, since: start, journal: next.journal.snapshot(), "reconciliation watchdog")
         await inspect.release()
         await recovery.value
-        await Self.healed(rig, next, "the next process after the watchdog")
+        await T.healed(rig, next, "the next process after the watchdog")
     }
 
     /// Finding 2: SIGTERM cancels a stop parked before its DNS removal, which then errors. The stop marked its teardown when
@@ -131,11 +109,11 @@ private struct PortNATDurableTeardownTests {
         let start = await rig.system.calls.count
         try? await rig.harness.controller.shutdownCleanly()
         #expect(await !stop.value)
-        await Self.expectHeld(rig, since: start, "SIGTERM cancelled the stop")
+        await T.expectHeld(rig, since: start, "SIGTERM cancelled the stop")
         await T.heal(rig)
         let next = try T.restarted(rig)
         try? await next.reconcileAtStartup()
-        await Self.healed(rig, next, "the next process completes the disconnect")
+        await T.healed(rig, next, "the next process completes the disconnect")
     }
 
     /// The engine verifier, parked at `gate` once it is enabled; insensitive to cancellation like the real adapter.
@@ -154,6 +132,7 @@ private struct PortNATDurableTeardownTests {
     @Test
     func `SIGTERM while a stop waits for a maintenance operation keeps the blocking text until DNS is removed`() async throws {
         let parked = StepGate(point: .verify, enabled: false)
+        defer { parked.releaseOnExit() }
         let rig = try await S.rig(verifier: ParkedVerifier(gate: parked))
         let controller = rig.harness.controller
         let generation = await controller.currentGeneration
@@ -161,26 +140,22 @@ private struct PortNATDurableTeardownTests {
         let tick = Task { await T.tick(rig, controller) }
         await parked.wait()
         let stop = Task { await S.stop(rig) }
-        for _ in 0 ..< 10000 where await controller.intended != nil {
-            await Task.yield()
-        }
-        #expect(await controller.intended == nil, "the stop cleared the intent and waits for the parked tick")
+        // The stop cleared the intent and waits for the parked tick.
+        try await waitForCondition { await controller.intended == nil }
         #expect(rig.harness.journal.snapshot().pendingTeardown != nil, "the mark is journalled before the stop waits")
         let start = await rig.system.calls.count
         let shutdown = Task { try? await controller.shutdownCleanly() }
-        for _ in 0 ..< 10000 where await controller.acceptingRequests {
-            await Task.yield()
-        }
+        try await waitForCondition { await !controller.acceptingRequests }
         await parked.release()
         await shutdown.value
         _ = await tick.value
         #expect(await !stop.value, "SIGTERM cancelled the waiting stop")
         #expect(!rig.harness.trace.calls.contains("dns.remove"), "the cancelled stop never reached its DNS removal")
         #expect(await rig.harness.ports.dnsItems[generation] != nil, "the tunnel's DNS is still installed")
-        await Self.expectHeld(rig, since: start, "SIGTERM cancelled the stop waiting for maintenance")
+        await T.expectHeld(rig, since: start, "SIGTERM cancelled the stop waiting for maintenance")
         let next = try T.restarted(rig)
         try? await next.reconcileAtStartup()
-        await Self.healed(rig, next, "the next process removes DNS, then releases")
+        await T.healed(rig, next, "the next process removes DNS, then releases")
         #expect(await rig.harness.ports.dnsItems[generation] == nil, "DNS removed by the completed disconnect")
     }
 
@@ -194,20 +169,19 @@ private struct PortNATDurableTeardownTests {
         rig.harness.trace.fail(at: "dns.remove", repeating: true)
         #expect(await !S.stop(rig), "the older stop leaves its DNS removal pending")
         let parked = StepGate(point: .configureInterface)
+        defer { parked.releaseOnExit() }
         await rig.harness.ports.suspendRemoveAddresses(using: parked)
         let restart = Task { try? await rig.harness.start() }
         await parked.wait()
         let start = await rig.system.calls.count
         let stop = Task { await S.stop(rig) }
-        for _ in 0 ..< 10000 where await controller.intended != nil {
-            await Task.yield()
-        }
-        #expect(await controller.intended == nil, "the stop reserved while the start undoes the old generation")
+        // The stop reserved while the start undoes the old generation.
+        try await waitForCondition { await controller.intended == nil }
         await parked.release()
         _ = await restart.value
         #expect(await !stop.value, "the stop meets the same DNS fault")
-        await Self.expectHeld(rig, since: start, "undo of the cancelled start")
-        await Self.healed(rig, controller, "DNS removal healed")
+        await T.expectHeld(rig, since: start, "undo of the cancelled start")
+        await T.healed(rig, controller, "DNS removal healed")
     }
 
     /// Finding 4: with lockdown on, a translating tunnel's stop loads lockdown directly. Its NAT clean-up succeeds, but the

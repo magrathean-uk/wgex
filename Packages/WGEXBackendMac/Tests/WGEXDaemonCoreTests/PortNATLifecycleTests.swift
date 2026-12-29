@@ -266,7 +266,7 @@ private struct PortNATRecoveryTests {
     func `the sources are journalled before every nat load`() async throws {
         let system = PFNATSystem(), journal = PFMemoryJournal()
         let enforcer = try await L.enforcer(system, journal: journal)
-        await system.probeJournal { journal.readState().natSources }
+        await system.probeJournal { journal.readState() }
         await system.failNATCommits()
         await #expect(throws: DaemonFailure.self) { try await enforcer.apply(L.connected) }
         #expect(journal.readState().natSources == nil)
@@ -274,7 +274,8 @@ private struct PortNATRecoveryTests {
         try await enforcer.apply(L.connected)
         #expect(journal.readState().natSources == [L.source])
         let probes = await system.journalAtNATLoads
-        #expect(probes.count >= 4 && probes.allSatisfy { $0 == [L.source] })
+        #expect(probes.count >= 4 && probes.filter(\.commit).count >= 2, "the failed commit and the one after the repair")
+        #expect(probes.allSatisfy { $0.sources == [L.source] && $0.interfaces == ["en0"] })
     }
 
     // MARK: Recovery

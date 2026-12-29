@@ -126,12 +126,21 @@ private struct SystemDNSStateTests {
 
     @Test
     func `the resolver record is durable before the load that installs the exception`() async throws {
-        let journal = PFMemoryJournal(failWrite: true), system = PFScriptedSystem(journal: PFMemoryJournal())
+        let journal = PFMemoryJournal(), system = PFScriptedSystem(journal: journal)
         let enforcer = try make(journal, system)
         try await enforcer.configureProfile(dnsFree())
         try await enforcer.setModifiers(underlay([Self.resolver]))
+        journal.failDNSRecovery(true)
         await #expect(throws: DaemonFailure.self) { try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: [])) }
-        #expect(await !Self.passes(system.loaded, on: "en0", to: Self.resolver, port: 853))
+        #expect(journal.dnsRecoveryAttempts.contains([Self.resolver]), "the apply reached the resolver write")
+        let refused = await system.commits
+        #expect(!refused.contains { Self.passes($0.text, on: "en0", to: Self.resolver) })
+
+        journal.failDNSRecovery(false)
+        try await enforcer.apply(.connected(interfaceName: "utun7", endpoints: []))
+        let commits = await system.commits
+        let first = try #require(commits.first { Self.passes($0.text, on: "en0", to: Self.resolver) })
+        #expect(first.dnsDestinations == [Self.resolver])
     }
 
     @Test(arguments: [IPv6Policy.blockOutside, .tunnel, .allowOutside])

@@ -112,7 +112,11 @@ private struct StatusTelemetryTests {
     @Test
     func `a publication nobody receives does not spend a sequence number`() async throws {
         let harness = try ControllerHarness()
-        let fixture = CompositionFixture(harness: harness)
+        // A reporting clock that stands still: the automatic heartbeat never wakes to spend a number between these calls.
+        let reporting = HostClock()
+        let fixture = CompositionFixture(harness: harness, reportingClock: XPCClock(
+            now: { Double(reporting.now.components.seconds) }, sleep: { try await reporting.sleep(for: $0) },
+        ))
         try await fixture.connect()
         let dispatcher = fixture.composition.dispatcher
         await dispatcher.heartbeat()

@@ -87,14 +87,13 @@ private struct TunnelControllerTests {
     @Test(arguments: startSteps)
     func `a CLI start supersedes an app start at every suspension`(point: DaemonStep) async throws {
         let gate = StepGate(point: point)
+        defer { gate.releaseOnExit() }
         let harness = try ControllerHarness(gate: gate); try await harness.install()
         let app = Task { try await harness.start() }
         await gate.wait()
         let cli = Task { try await harness.start() }
-        // Wait for allocation using the actor, without a wall-clock sleep.
-        while await harness.controller.currentGeneration.rawValue < 2 {
-            await Task.yield()
-        }
+        // Wait for allocation using the actor, without a wall-clock deadline.
+        try await waitForCondition { await harness.controller.currentGeneration.rawValue >= 2 }
         await gate.release()
         let winner = try await cli.value
         do { _ = try await app.value; Issue.record("Superseded start unexpectedly succeeded") }
@@ -110,14 +109,13 @@ private struct TunnelControllerTests {
     @Test(arguments: [DaemonStep.createEngine, .installRoutes, .installDNS, .connected])
     func `late adapter returns are undone before the next generation touches ports`(point: DaemonStep) async throws {
         let gate = StepGate(point: point)
+        defer { gate.releaseOnExit() }
         let harness = try ControllerHarness(); try await harness.install()
         await harness.ports.suspend(using: gate)
         let old = Task { try await harness.start() }
         await gate.wait()
         let replacement = Task { try await harness.start() }
-        while await harness.controller.currentGeneration.rawValue < 2 {
-            await Task.yield()
-        }
+        try await waitForCondition { await harness.controller.currentGeneration.rawValue >= 2 }
         await gate.release()
         let epoch = try await replacement.value
         do { _ = try await old.value; Issue.record("Old adapter return escaped the generation fence") }
@@ -134,13 +132,12 @@ private struct TunnelControllerTests {
     @Test(arguments: stopSteps)
     func `a newer start cancels a stop at every suspension`(point: DaemonStep) async throws {
         let gate = StepGate(point: point)
+        defer { gate.releaseOnExit() }
         let harness = try ControllerHarness(gate: gate); try await harness.install(); _ = try await harness.start()
         let stop = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
         await gate.wait()
         let start = Task { try await harness.start() }
-        while await harness.controller.currentGeneration.rawValue < 3 {
-            await Task.yield()
-        }
+        try await waitForCondition { await harness.controller.currentGeneration.rawValue >= 3 }
         await gate.release()
         let winner = try await start.value
         do { _ = try await stop.value; Issue.record("Superseded stop unexpectedly succeeded") }
@@ -154,13 +151,12 @@ private struct TunnelControllerTests {
     @Test(arguments: startSteps)
     func `explicit disconnect cancels each start suspension and retires secrets`(point: DaemonStep) async throws {
         let gate = StepGate(point: point)
+        defer { gate.releaseOnExit() }
         let harness = try ControllerHarness(gate: gate); try await harness.install()
         let start = Task { try await harness.start() }
         await gate.wait()
         let stop = Task { try await harness.controller.stop(profileID: harness.profile.id, connectionUID: ControllerHarness.uid) }
-        while await harness.controller.currentGeneration.rawValue < 2 {
-            await Task.yield()
-        }
+        try await waitForCondition { await harness.controller.currentGeneration.rawValue >= 2 }
         await gate.release()
         let epoch = try await stop.value
         do { _ = try await start.value; Issue.record("Cancelled start unexpectedly succeeded") }
