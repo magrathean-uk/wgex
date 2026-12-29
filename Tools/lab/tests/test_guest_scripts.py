@@ -5,18 +5,23 @@ press the window's action button, wait for the window's surface), never the gues
 
 The harness runs a script as the clean route does (guard first, script after) with the guard replaced by a stub and the
 installed app path pointed at a fixture bundle; every tool the script calls is a fake that appends one line to a log."""
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 GUEST = Path(__file__).resolve().parents[1] / "tart/guest"
 PROFILE_ID = "0A1B2C3D-0000-4000-8000-000000000108"
 OTHER_ID = "0A1B2C3D-0000-4000-8000-000000000207"
+_spec = importlib.util.spec_from_file_location("od_scenarios_for_guest", GUEST.parents[1] / "ondemand/scenarios.py")
+SCENARIOS = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(SCENARIOS)
 
 FAKES = {
     # sudo runs nothing; it logs, answers `pfctl -s info`, swallows rules on stdin and plays the daemon restart.
@@ -471,6 +476,100 @@ esac
         self.assertEqual(result.returncode, 1)
         self.assertIn("no main window (wgex.main.surface) in 1s", result.stderr)
         self.assertEqual(result.stdout.strip(), "smoke-launch: FAIL launches=1/1 ok=0 failed=1 crashes=0")
+
+
+class SlowStopRecordTests(GuestHarness):
+    """The slow-stop action writes the order in which the stop ended and the start was issued, and the judge reads that order.
+    Every reading of the clock is one second later than the reading before it, and the file `mode` says which comes first."""
+    RUN = "0123456789abcdef"
+    CLOCK = 1_800_000_000
+    WGEX = r"""#!/bin/bash
+case "$1" in
+  status) printf '{"phase":"active","protection":"protected","onDemand":{"armedProfileID":"%s","activated":true}}\n' "$PROFILE" ;;
+  up) touch "$STATE/up-issued" ;;
+  down)
+    if [[ "$(cat "$STATE/mode")" != stop-first ]]; then
+      for ((i = 0; i < 1000; i++)); do [[ ! -f "$STATE/up-issued" ]] || break; /bin/sleep 0.01; done
+      rm "$STATE/up-issued"
+    fi
+    [[ "$(cat "$STATE/mode")" != killed ]] || kill -9 "$PPID"
+    wc -l <"$STATE/clock" >"$STATE/ended.new"
+    mv "$STATE/ended.new" "$STATE/ended"
+    exit 3
+    ;;
+esac
+""".replace("$PROFILE", PROFILE_ID)
+    # The clock, and the pause between the stop and the start. With the stop first, the pause lasts until something has read the
+    # clock after the stop ended; it gives up after 2 s, because a script that reads the clock only after the join never does.
+    PERL = r"""#!/bin/bash
+case "$*" in
+  *'printf "%.3f", time'*)
+    echo >>"$STATE/clock"
+    printf '%d.000' "$((CLOCK + $(wc -l <"$STATE/clock")))"
+    ;;
+  *select*)
+    [[ "$(cat "$STATE/mode")" == stop-first ]] || exit 0
+    for ((i = 0; i < 200; i++)); do
+      [[ ! -f "$STATE/ended" ]] || (($(wc -l <"$STATE/clock") <= $(cat "$STATE/ended"))) || break
+      /bin/sleep 0.01
+    done
+    rm -f "$STATE/ended"
+    ;;
+esac
+""".replace("CLOCK +", f"{CLOCK} +")
+    PLUTIL = f"""#!{sys.executable}
+import json, sys
+value = json.load(sys.stdin)
+for key in sys.argv[2].split("."):
+    value = value[key]
+print(json.dumps(value) if isinstance(value, bool) else value)
+"""
+
+    def record(self, mode):
+        (self.state / "mode").write_text(mode)
+        (self.state / "clock").write_text("")
+        (self.app / "Contents/Helpers/wgex").write_text(self.WGEX)
+        for name, text in (("perl", self.PERL), ("plutil", self.PLUTIL)):
+            (self.bin / name).write_text(text)
+            (self.bin / name).chmod(0o755)
+        script = self.root / "slow-stop.sh"
+        script.write_text(f"guest_tunnel_field() {{ echo {PROFILE_ID}; }}\n" + (GUEST / "ondemand.sh").read_text().replace("/Applications/WGEX.app", str(self.app)))
+        result = self.run_script(str(script), self.RUN, "slow-stop-start", "wgex-lab-default", "od-slow-stop-start")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def judged(self, record):
+        """The checks that fail, with quiet samples added: the sampler does not run here."""
+        status = json.dumps({"phase": "active", "protection": "protected", "onDemand": {"armedProfileID": PROFILE_ID, "activated": True}})
+        samples = "".join(f"{self.CLOCK + second}.000 pid=100 refs=1 {status}\n" for second in range(60))
+        return {item["name"]: item["detail"] for item in SCENARIOS.evaluate("OD-SLOW-STOP-START", record + samples) if not item["met"]}
+
+    def times(self, record, name):
+        return [float(at) for at in re.findall(rf"^mark {name}-\d (\S+)", record, re.M)]
+
+    def test_a_stop_that_ended_before_the_start_is_recorded_so_and_is_no_overlap(self):
+        record = self.record("stop-first")
+        ended, started = self.times(record, "down-returned"), self.times(record, "start-issued")
+        self.assertEqual((len(ended), len(started)), (3, 3), record)
+        self.assertTrue(all(end < start for end, start in zip(ended, started)), record)
+        failed = self.judged(record)
+        self.assertEqual(list(failed), ["overlapObserved"])
+        self.assertIn("no overlap was measured", failed["overlapObserved"])
+
+    def test_a_stop_that_ends_after_the_start_was_issued_is_an_overlap_and_keeps_its_exit_result(self):
+        record = self.record("start-first")
+        ended, started = self.times(record, "down-returned"), self.times(record, "start-issued")
+        self.assertEqual((len(ended), len(started)), (3, 3), record)
+        self.assertTrue(all(end > start for end, start in zip(ended, started)), record)
+        self.assertEqual(re.findall(r"^mark down-returned-(\d) \S+ (.*)$", record, re.M), [("1", "rc=3"), ("2", "rc=3"), ("3", "rc=3")])
+        self.assertEqual(self.judged(record), {})
+
+    def test_a_stop_that_left_no_result_gets_no_time(self):
+        record = self.record("killed")
+        self.assertNotIn("mark down-returned-", record)
+        failed = self.judged(record)
+        self.assertIn("cannot be made", failed["attempt1:recordComplete"])
+        self.assertIn("overlapObserved", failed)
 
 
 if __name__ == "__main__":

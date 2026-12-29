@@ -42,7 +42,8 @@ fail() {
   exit 1
 }
 record() { printf '%s/record-%s' "$dir" "$1"; }
-mark() { printf 'mark %s %s%s\n' "$2" "$(now)" "${3:+ $3}" >>"$(record "$1")"; }
+mark_at() { printf 'mark %s %s%s\n' "$2" "$3" "${4:+ $4}" >>"$(record "$1")"; } # mark_at LABEL NAME EPOCH [DETAIL]
+mark() { mark_at "$1" "$2" "$(now)" "${3:-}"; }
 meta() { printf 'meta %s=%s\n' "$2" "$3" >>"$(record "$1")"; }
 # The saved tunnel's UUID by exact name, from the product's own list (`wgex list --json`).
 profile_id() { guest_tunnel_field "$1" id; }
@@ -203,14 +204,22 @@ case "$action" in
       attempt=$((attempt + 1))
       meta "$label" "gap-$attempt" "$gap"
       mark "$label" "stop-issued-$attempt"
-      ("$cli" down "$id" >/dev/null 2>&1 && echo 0 || echo $?) >"$dir/down-rc-$label" &
+      # The background job takes the time itself, as soon as the stop returns. Taken here after the join, it would always be
+      # later than the start, and the judge would see an overlap that never was.
+      (
+        "$cli" down "$id" >/dev/null 2>&1 && down_rc=0 || down_rc=$?
+        printf '%s %s\n' "$(now)" "$down_rc"
+      ) >"$dir/down-returned-$label" &
       down_job=$!
       ms "$gap"
       mark "$label" "start-issued-$attempt" "gap=$gap"
       up_out="$("$cli" up "$id" 2>&1)" && up_rc=0 || up_rc=$?
       mark "$label" "up-returned-$attempt" "rc=$up_rc ${up_out:0:80}"
       wait "$down_job" || true
-      mark "$label" "down-returned-$attempt" "rc=$(cat "$dir/down-rc-$label")"
+      # A job that left no result gets no mark, and the judge then says that the attempt cannot be judged.
+      if read -r down_at down_rc <"$dir/down-returned-$label"; then
+        mark_at "$label" "down-returned-$attempt" "$down_at" "rc=$down_rc"
+      fi
       if wait_for 90 is_active_protected; then
         mark "$label" "settled-$attempt"
       else
