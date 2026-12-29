@@ -90,8 +90,11 @@ func (*Endpoint) SrcIP() netip.Addr { return netip.Addr{} }
 
 // Receiver is the delivery side of one SwitchBind open generation.
 type Receiver struct {
-	ch            chan *Packet
-	done          chan struct{}
+	ch   chan *Packet
+	done chan struct{}
+	// cut is closed while Swap closes one transport, so that a reader waiting
+	// for room in the queue can be joined. Swap then installs a new channel.
+	cut           atomic.Pointer[chan struct{}]
 	pool          *sync.Pool
 	endpointMu    sync.Mutex
 	endpoints     map[netip.AddrPort]*Endpoint
@@ -100,7 +103,14 @@ type Receiver struct {
 }
 
 func newReceiver(pool *sync.Pool) *Receiver {
-	return &Receiver{ch: make(chan *Packet, receiveQueue), done: make(chan struct{}), pool: pool, endpoints: make(map[netip.AddrPort]*Endpoint)}
+	r := &Receiver{ch: make(chan *Packet, receiveQueue), done: make(chan struct{}), pool: pool, endpoints: make(map[netip.AddrPort]*Endpoint)}
+	r.renewCut()
+	return r
+}
+
+func (r *Receiver) renewCut() {
+	c := make(chan struct{})
+	r.cut.Store(&c)
 }
 
 // Get returns an empty packet to fill.
@@ -110,9 +120,14 @@ func (r *Receiver) Get() *Packet { return r.pool.Get().(*Packet) }
 func (r *Receiver) Put(p *Packet) { r.pool.Put(p) }
 
 // Deliver hands p to wireguard-go. It blocks while the queue is full and
-// returns false, recycling p, once the generation has closed.
+// returns false, recycling p, once the generation has closed or while Swap is
+// closing the transport.
 func (r *Receiver) Deliver(p *Packet) bool {
+	cut := *r.cut.Load()
 	select {
+	case <-cut:
+		r.pool.Put(p)
+		return false
 	case <-r.done:
 		r.pool.Put(p)
 		return false
@@ -121,6 +136,9 @@ func (r *Receiver) Deliver(p *Packet) bool {
 	select {
 	case r.ch <- p:
 		return true
+	case <-cut:
+		r.pool.Put(p)
+		return false
 	case <-r.done:
 		r.pool.Put(p)
 		return false
@@ -390,7 +408,9 @@ func (b *SwitchBind) Swap(next Inner) error {
 		b.inner = next
 		return nil
 	}
+	close(*b.recv.cut.Load())
 	_ = prev.Close()
+	b.recv.renewCut()
 	if _, err := next.Open(b.port, b.recv); err != nil {
 		if _, rerr := prev.Open(b.port, b.recv); rerr != nil {
 			return errors.Join(err, rerr)
