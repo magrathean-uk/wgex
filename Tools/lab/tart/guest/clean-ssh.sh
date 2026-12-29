@@ -121,10 +121,12 @@ if [[ "$mode" == apply ]]; then
   }
   echo 'ssh: remote login on, key-only, one lab key authorised'
 else
-  if [[ -d "$home/.ssh" ]]; then replace_lab_line; fi
   sudo -n rm -f -- "$dropin"
   sudo -n launchctl bootout system/com.openssh.sshd 2>/dev/null || true
   sudo -n launchctl disable system/com.openssh.sshd
+  # Only after Remote Login is off, so that an error here cannot leave it on. A directory that cannot be searched may hide
+  # the file: then this fails too.
+  if [[ -e "$authorized" || (-d "$home/.ssh" && ! -x "$home/.ssh") ]]; then replace_lab_line; fi
   if /usr/bin/nc -z -w 3 127.0.0.1 22 2>/dev/null; then
     echo 'guest: port 22 still answers after turning Remote Login off' >&2
     exit 1

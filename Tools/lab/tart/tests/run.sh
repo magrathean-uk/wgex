@@ -850,7 +850,7 @@ run_refuse 'the guest script refuses a mode other than apply or remove' 'mode mu
 # tool it calls. The fake sudo runs nothing.
 cs="$work/clean-ssh"
 cs_file="$cs/Users/admin/.ssh/authorized_keys"
-mkdir -p "$cs/bin" "$cs/read-fail" "$cs/filter-fail" "$cs/Users/admin/.ssh"
+mkdir -p "$cs/bin" "$cs/read-fail" "$cs/filter-fail" "$cs/temp-fail" "$cs/Users/admin/.ssh"
 : >"$cs/marker"
 sed -e "s|/Users/|$cs/Users/|g" -e "s|/var/db/wgex-lab-host|$cs/marker|g" -e "s|/etc/ssh/|$cs/etc-ssh/|g" -e "s|/usr/bin/nc |nc |g" "$base/guest/clean-ssh.sh" >"$cs/clean-ssh.sh"
 cat >"$cs/bin/fake" <<'FAKE'
@@ -878,7 +878,8 @@ head -n 1 "$2"
 exit 1
 FAKE
 printf '#!/bin/sh\nexit 2\n' >"$cs/filter-fail/grep"
-chmod +x "$cs/read-fail/cat" "$cs/filter-fail/grep"
+printf '#!/bin/sh\nexit 1\n' >"$cs/temp-fail/mktemp"
+chmod +x "$cs/read-fail/cat" "$cs/filter-fail/grep" "$cs/temp-fail/mktemp"
 cs_run=(env PATH="$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin)
 same_file() { if cmp -s "$2" "$3"; then ok "$1"; else
   bad "$1"
@@ -923,13 +924,16 @@ for fault in read filter; do
     args=("$mode")
     if [[ "$mode" == apply ]]; then args+=("$cs_key"); fi
     cp "$cs/applied" "$cs_file"
+    : >"$cs/sshd-on"
     run_refuse "clean ssh $mode stops on a $fault error" 'cannot read or filter authorized_keys' env PATH="$cs/$fault-fail:$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin "${args[@]}"
     same_file "a $fault error in $mode leaves the file as it was" "$cs/applied" "$cs_file"
   done
+  if [[ ! -e "$cs/sshd-on" ]]; then ok "a $fault error in remove still turns Remote Login off"; else bad "a $fault error in remove still turns Remote Login off"; fi
 done
 printf '%s wgex-lab-ssh\n' "$cs_key" >"$cs_file"
 run_ok 'clean ssh remove succeeds when only the lab entry is there' "${cs_run[@]}" remove
 if [[ -z "$(ls -A "$cs/Users/admin/.ssh")" ]]; then ok 'no empty or temporary file is left behind'; else bad 'no empty or temporary file is left behind'; fi
+run_ok 'clean ssh remove needs no temporary file without authorized_keys' env PATH="$cs/temp-fail:$cs/bin:$PATH" FAKE_SSHD="$cs/sshd-on" bash "$cs/clean-ssh.sh" admin remove
 # `ondemand`: the on-demand rows of issue 10. Plans and refusals only here; the scenarios run in a VM.
 od="$base/ondemand.sh"
 run_ok 'ondemand list names the five runnable rows' bash "$od" --dry-run list
