@@ -234,6 +234,9 @@ private struct ManagerTests {
         profile.protection.ios.includeAllNetworks.toggle()
         try await client.install(profile)
         #expect(await system.calls.suffix(4) == ["save", "load", "stop", "start"])
+        // The restart is a session of its own, reported although the stream showed nothing of it.
+        guard case .preparing = await updates.next()?.phase else { Issue.record("Missing restart"); return }
+        guard case .active = await updates.next()?.phase else { Issue.record("Missing restarted session"); return }
         await system.emit(VPNStatusEvent(managerID: id, sequence: 1, status: .disconnected))
         await system.emit(VPNStatusEvent(managerID: UUID(), sequence: 3, status: .invalid))
         await system.emit(VPNStatusEvent(managerID: id, sequence: 4, status: .reasserting))

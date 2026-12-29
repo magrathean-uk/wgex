@@ -43,6 +43,8 @@ public actor NEManagerClient: TunnelBackend {
     /// each start, stop or remove of its tunnel as it arrives. A repeated status leaves it, and an entry is never dropped.
     internal var attempts: [UUID: UInt64] = [:]
     private var observer: Task<Void, Never>?
+    /// The manager this client is restarting: its new session already has its generation.
+    private var restarting: UUID?
     /// What each running tunnel last took, kept from the moment a changed profile is saved over it until the change is
     /// applied or the tunnel goes down, so a retried install re-applies a change that failed instead of skipping it.
     private var unapplied: [UUID: VPNManagerRecord] = [:]
@@ -399,7 +401,24 @@ private extension NEManagerClient {
         try await system.stop(record.id)
         // Down now: whatever runs next reads the saved profile, whether or not this start completes.
         unapplied[record.id] = nil
-        try await confirmStart(record, operation: operation)
+        guard focus == record.id, published?.manager == record.id else {
+            return try await confirmStart(record, operation: operation)
+        }
+        // The session is over, whether or not the status stream shows it: its measurements and late answers are retired.
+        restarting = record.id
+        defer { restarting = nil }
+        generation = generation.next()
+        publish(.connecting, for: record.id)
+        do { try await confirmStart(record, operation: operation) }
+        catch {
+            await settle(record.id, assumed: .connecting, unread: nil)
+            throw error
+        }
+        // The system has been seen connected; the stream may not have said so yet, or may never.
+        if published?.manager == record.id, published?.status == .connecting {
+            statuses[record.id] = .connected
+            report(.connected, of: record.id)
+        }
     }
 
     /// Ends any restart confirmation still waiting, as interrupted, and opens a new operation.
@@ -511,7 +530,11 @@ private extension NEManagerClient {
     /// Moves the report to the manager that holds it now (`receive`).
     private func report(_ status: VPNStatus, of id: UUID) {
         if VPNManagerRecord.isLive(status) {
-            let continuing = published.map { $0.manager == id && VPNManagerRecord.isLive($0.status) } ?? false
+            // An established session only ever reasserts: one seen coming up again is a new one.
+            let continuing = published.map {
+                $0.manager == id && (restarting == id
+                    || VPNManagerRecord.isLive($0.status) && !(Self.isRunning($0.status) && status == .connecting))
+            } ?? false
             if !continuing {
                 generation = generation.next()
             }
