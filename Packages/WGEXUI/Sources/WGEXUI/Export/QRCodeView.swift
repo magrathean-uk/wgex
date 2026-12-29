@@ -192,9 +192,10 @@ public struct QRCodeView: View {
                     matrixWidth: matrix.width, availablePixels: Int((availablePoints * scale).rounded(.down)),
                 ), let image = store.image(pixelsPerModule: perModule) {
                     // Not resizable: the bitmap lands one image pixel on one device pixel.
-                    Image(decorative: image, scale: scale)
+                    // Labelled, not decorative, so that it is an element of its own that the UI test can find.
+                    Image(image, scale: scale, label: Text(EditorStrings.qrWarning))
                         .interpolation(.none)
-                        .accessibilityLabel(EditorStrings.qrWarning)
+                        .accessibilityIdentifier("wgex.export.qrImage")
                 } else {
                     ContentUnavailableView(ExportCopy.qrNoRoom, systemImage: "qrcode")
                 }

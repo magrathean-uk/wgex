@@ -118,9 +118,12 @@ public final nonisolated class WGEXiOSFlowTests: XCTestCase {
         app.buttons["Show QR Code"].tap()
         let done = app.buttons["wgex.export.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 30), "the QR sheet opens after the confirmation")
-        XCTAssertTrue(app.images.firstMatch.exists)
+        // The bitmap itself: the no-room and failure views show a symbol under another identifier or none.
+        let code = app.images["wgex.export.qrImage"]
+        XCTAssertTrue(code.waitForExistence(timeout: 20), "the QR code is drawn")
         done.tap()
         XCTAssertTrue(flow.waitForGone(done), "Done closes the QR sheet")
+        XCTAssertTrue(flow.waitForGone(code), "the QR code goes with its sheet")
         XCTAssertTrue(app.switches["wgex.tunnel.switch"].exists, "the tunnel page is still there")
     }
 
