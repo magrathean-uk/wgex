@@ -121,6 +121,10 @@ expect_clean release-imports-guarded "$T/release-imports/Guarded.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/Guarded.swift"
 expect_clean release-imports-guarded-commented "$T/release-imports/GuardedCommented.swift" \
   "$L/check-package-deps.sh" --release-imports "$T/release-imports/GuardedCommented.swift"
+# The SMAppService scan reads code only: comments and literal text pass, interpolations do not. No manifest is evaluated.
+expect_caught service-reference "$T/service-api/references" 'References.swift: line 3 references SMAppService' \
+  "$L/check-package-deps.sh" "$T/service-api/references"
+expect_clean service-mentions "$T/service-api/mentions" "$L/check-package-deps.sh" "$T/service-api/mentions"
 
 # Licence gate (P0-06): every planted violation is rejected, the clean tree is accepted.
 LG="$L/check-licences.sh"
