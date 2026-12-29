@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #if os(macOS)
+    import Darwin
     import Foundation
     import Testing
     import WGEXCore
@@ -168,6 +169,30 @@
             let journal = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             #expect((journal["deleting"] as? [Any])?.isEmpty == true)
             #expect((journal["failedDeletions"] as? [Any])?.count == 1)
+        }
+
+        @Test func `an intent the journal cannot take stops the save before anything else is written`() async throws {
+            let root = MacWorkflowTests.scratch()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let store = ProfileStore(container: root)
+            let secrets = InMemorySecretStore()
+            var installs = 0
+            let repository = MacProfileRepository(container: root, store: store, secrets: secrets, installProfile: { _ in installs += 1 })
+            let first = try EditorFixtures.parsed()
+            let saved = try await repository.save(first.profile, secrets: first.secrets, previous: nil)
+            // An immutable journal still reads, so the save gets as far as its first write: the rename over it fails.
+            let journal = root.appendingPathComponent("mac-profile-transactions.json")
+            try #require(chflags(journal.path, UInt32(UF_IMMUTABLE)) == 0)
+            defer { _ = chflags(journal.path, 0) }
+            let second = try EditorFixtures.parsed()
+            try #require(second.profile.id != saved.id)
+            await #expect(throws: ProfileStoreError.system(EPERM)) {
+                try await repository.save(second.profile, secrets: second.secrets, previous: nil)
+            }
+            #expect(installs == 1)
+            #expect(try await store.list() == [saved])
+            guard case let .daemonStore(id) = second.profile.secrets.privateKey else { Issue.record("Expected stored key"); return }
+            #expect(try await !secrets.exists(SecretID(profileID: second.profile.id, kind: .privateKey, id: id)))
         }
 
         @Test func `failed save restores the previous key and profile`() async throws {
