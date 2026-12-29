@@ -327,6 +327,21 @@ class SaveLog(unittest.TestCase):
         self.assertFalse(self.judged(**{"log-text": "not-utf8-or-empty"})["log-readable-text"][0])
         self.assertFalse(self.judged(**{"log-failed-lines": 0})["log-has-failure"][0])
 
+    def test_only_a_positive_failed_line_count_and_byte_count_pass(self):
+        for key, check in (("log-failed-lines", "log-has-failure"), ("log-target-bytes", "log-saved")):
+            for value in (None, "", "many", "2 lines", "-1", "0", "00"):
+                with self.subTest(key=key, value=value):
+                    result = self.judged(**{key: value})
+                    self.assertEqual([name for name, (ok, _) in result.items() if not ok], [check])
+            for value in ("1", "12"):
+                with self.subTest(key=key, value=value):
+                    result = self.judged(**{key: value})
+                    self.assertTrue(all(ok for ok, _ in result.values()), {k: v for k, v in result.items() if not v[0]})
+
+    def test_a_failed_line_count_that_was_not_read_is_named_in_the_detail(self):
+        self.assertIn("not observed", self.judged(**{"log-failed-lines": None})["log-has-failure"][1])
+        self.assertIn("unreadable", self.judged(**{"log-failed-lines": ""})["log-has-failure"][1])
+
 
 class Cli(unittest.TestCase):
     def test_an_unavailable_check_fails_by_name_and_an_unknown_case_is_a_usage_error(self):
