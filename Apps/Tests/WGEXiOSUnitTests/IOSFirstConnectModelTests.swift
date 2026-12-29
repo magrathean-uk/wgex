@@ -153,21 +153,37 @@
         }
 
         @Test
-        func `a burst of status changes reads the system's configurations a few times, not once per change`() async throws {
+        func `each kind of change is read again, and a burst only a few times`() async throws {
             let (model, _, runner) = try await TunnelListSupport.rig(["Home"])
-            model.watch.takeoverCoalescing = .milliseconds(200)
+            model.watch.takeoverCoalescing = .milliseconds(500)
             let reads = Mutex(0)
             model.takeoverInputs = TakeoverInputs(readings: { reads.withLock { $0 += 1 }; return [] }, otherVPNSeemsActive: { false })
+            let count = { reads.withLock { $0 } }
+            let post = { (name: Notification.Name) in NotificationCenter.default.post(name: name, object: nil) }
             let watcher = Task { await model.watchTakeover() }
-            try await TunnelListSupport.until { reads.withLock { $0 } >= 1 }
-            for _ in 0 ..< 40 {
-                NotificationCenter.default.post(name: .NEVPNStatusDidChange, object: nil)
-                NotificationCenter.default.post(name: .NEVPNConfigurationChange, object: nil)
+            try await TunnelListSupport.until { count() >= 1 }
+            // One kind at a time, so losing either observer shows.
+            for name in [Notification.Name.NEVPNStatusDidChange, .NEVPNConfigurationChange] {
+                let before = count()
+                post(name)
+                try await TunnelListSupport.until { count() > before }
             }
-            try await Task.sleep(for: .milliseconds(900))
+            let before = count()
+            // Spread out, so that without the interval between reads the watcher would read for most of the pairs.
+            for _ in 0 ..< 40 {
+                post(.NEVPNStatusDidChange)
+                post(.NEVPNConfigurationChange)
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            try await Task.sleep(for: .milliseconds(1500))
+            #expect((1 ... 3).contains(count() - before))
             watcher.cancel()
-            // The first read, then the burst collapsed into one or two more: never one read per notification.
-            #expect(reads.withLock { $0 } <= 4)
+            await watcher.value
+            let ended = count()
+            post(.NEVPNStatusDidChange)
+            post(.NEVPNConfigurationChange)
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(count() == ended)
             await TunnelListSupport.finish(model, runner)
         }
     }
