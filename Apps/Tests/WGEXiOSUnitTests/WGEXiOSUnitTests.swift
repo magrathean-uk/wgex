@@ -348,6 +348,36 @@ private struct WGEXiOSUnitTests {
         }
 
         @Test
+        func `the deadline releases the editor that is waiting for its save`() async throws {
+            let rig = try await rig()
+            let model = rig.model
+            model.applyDeadline = .milliseconds(500)
+            let home = try #require(model.profiles.first)
+            await model.setTunnel(home.id, on: true)
+            try await TunnelListSupport.until { model.status.phase == .active(Generation(rawValue: 1)) }
+            await model.openEditor(home)
+            let editor = try #require(model.editor)
+            editor.draft.name = "Home renamed"
+            // The form's own save, which waits for the model's answer.
+            let form = Task {
+                _ = try? await editor.save { profile, secrets in try await model.saveEditor(profile, secrets: secrets) }
+            }
+            try await TunnelListSupport.eventually { await rig.gate.waiting == 1 }
+            try await TunnelListSupport.until { !editor.isSaving }
+            let unconfirmed = IOSEditFeedback.unconfirmed("Home")
+            #expect(editor.saveStage == .unconfirmed(unconfirmed))
+            #expect(editor.isDirty)
+            #expect(model.isBusy)
+            #expect(await rig.gate.waiting == 1, "the install has not returned")
+            await rig.gate.release()
+            await form.value
+            try await TunnelListSupport.until { !model.isBusy }
+            #expect(model.operationMessage == IOSEditFeedback.savedAfterWaiting("Home renamed"))
+            #expect(editor.saveStage == .unconfirmed(unconfirmed))
+            await finish(rig)
+        }
+
+        @Test
         func `a late completion never clears a newer edit`() async throws {
             let rig = try await rig()
             let model = rig.model
