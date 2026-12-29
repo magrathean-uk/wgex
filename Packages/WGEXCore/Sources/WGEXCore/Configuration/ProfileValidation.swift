@@ -41,6 +41,17 @@ public extension TunnelProfile {
         return notes
     }
 
+    /// Whether a search domain is one `validate()` refuses as `invalidDNS`.
+    var hasInvalidSearchDomain: Bool {
+        interface.searchDomains.contains { !PublicFieldSafety.isSearchDomain($0) }
+    }
+
+    /// Whether Split DNS has no domain, or one `validate()` refuses as `invalidDNS`.
+    var hasInvalidSplitDNS: Bool {
+        guard case let .split(domains) = protection.dnsPolicy else { return false }
+        return domains.isEmpty || domains.contains { !PublicFieldSafety.isSearchDomain($0) }
+    }
+
     /// Whether at least one peer has an `AllowedIPs` range, so something would be sent through the tunnel.
     var hasRoutes: Bool {
         peers.contains { !$0.allowedIPs.isEmpty }
@@ -173,16 +184,16 @@ private struct ProfileValidator {
         if profile.protection.dnsPolicy == .systemDefault {
             issue(.dnsOutsideAllowedIPs, .warning, message: UserStrings.systemDNSWarning)
         }
-        if profile.interface.searchDomains.contains(where: { !PublicFieldSafety.isSearchDomain($0) }) {
+        if profile.hasInvalidSearchDomain {
             issue(.invalidDNS)
         }
         if profile.interface.searchDomains.contains(where: Self.hasControl) {
             issue(.controlCharacter)
         }
+        if profile.hasInvalidSplitDNS {
+            issue(.invalidDNS)
+        }
         if case let .split(domains) = profile.protection.dnsPolicy {
-            if domains.isEmpty || domains.contains(where: { !PublicFieldSafety.isSearchDomain($0) }) {
-                issue(.invalidDNS)
-            }
             if domains.contains(where: Self.hasControl) {
                 issue(.controlCharacter)
             }

@@ -47,6 +47,30 @@ private struct EditorModelTests {
     }
 
     @Test
+    func `an invalid domain marks only the field that holds it`() throws {
+        let model = try editor()
+        model.draft.dns = "192.0.2.53"
+        func marked() -> [Bool] {
+            [EditorField.searchDomains, .dnsPolicy, .dns].map { field in
+                model.diagnostics(for: field).contains { $0.code == .invalidDNS }
+            }
+        }
+        model.draft.searchDomains = "bad domain"
+        #expect(marked() == [true, false, false])
+        #expect(!model.canSave)
+        model.draft.protection.dnsPolicy = .split(["also bad"])
+        #expect(marked() == [true, true, false])
+        #expect(model.diagnostics.filter { $0.diagnostic.code == .invalidDNS }.count == 1)
+        model.draft.searchDomains = "corp.example"
+        #expect(marked() == [false, true, false])
+        model.draft.protection.dnsPolicy = .split(["corp.example"])
+        #expect(marked() == [false, false, false])
+        #expect(model.canSave)
+        model.draft.dns = "not an address"
+        #expect(marked() == [false, false, true])
+    }
+
+    @Test
     func `every diagnostic code has an explicit badge mapping`() {
         let mappings: [(ConfigDiagnostic.Code, Set<EditorField>)] = [
             (ConfigDiagnostic.Code.unknownKey, Set<EditorField>([.summary])),

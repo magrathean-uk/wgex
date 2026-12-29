@@ -12,7 +12,7 @@ public extension ProfileEditorModel {
         var result = fieldDiagnostics
         let candidate = candidateProfile
         result += candidate.validate(publicKeysInUse: publicKeysInUse).map { issue in
-            EditorDiagnostic(incompleteAllowed ? Self.allowingIncomplete(issue) : issue, fields: fields(for: issue))
+            EditorDiagnostic(incompleteAllowed ? Self.allowingIncomplete(issue) : issue, fields: fields(for: issue, in: candidate))
         }
         result += hookConversionNotes.map { EditorDiagnostic($0, fields: [.summary]) }
         // What is saved must export as a file that imports again. Only a tunnel near the line bound can fail that.
@@ -218,13 +218,18 @@ extension ProfileEditorModel {
         }
     }
 
-    private func fields(for issue: ConfigDiagnostic) -> Set<EditorField> {
+    private func fields(for issue: ConfigDiagnostic, in candidate: TunnelProfile) -> Set<EditorField> {
         switch issue.code {
         case .duplicatePeer:
             Set<EditorField>([.peers]).union(draft.peers.map { .publicKey($0.id) })
         case _ where Self.exclusionMessages.contains(issue.message): [.exclusions]
         case .invalidEndpoint where issue.message == UserStrings.invalidTransport: [.transport]
         case .invalidEndpoint: [.dnsPolicy, .peers]
+        case .invalidDNS where candidate.hasInvalidSearchDomain || candidate.hasInvalidSplitDNS:
+            Set([
+                candidate.hasInvalidSearchDomain ? EditorField.searchDomains : nil,
+                candidate.hasInvalidSplitDNS ? EditorField.dnsPolicy : nil,
+            ].compactMap(\.self))
         default: Self.defaultFields(for: issue.code)
         }
     }
