@@ -2671,7 +2671,8 @@ private let package = Package(
         tools = work / "bin"
         tools.mkdir()
         swift = tools / "swift"
-        swift.write_text('#!/bin/bash\nif [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
+        swift.write_text('#!/bin/bash\nprintf x >>"$WGEX_FUZZ_TEST_MARKER.swift"\n'
+                         'if [[ "$*" == *--show-bin-path* ]]; then printf "%s\\n" "$WGEX_FUZZ_TEST_BIN"; fi\n')
         swift.chmod(0o755)
         marker = work / "campaign-root"
         binary = tools / "swift-fuzz"
@@ -2691,6 +2692,13 @@ printf 'fixture finding' >"$1/Tests/Fixtures/fuzz/reproducers/fixture.bin"
                             "WGEX_BUILD_ROOT": str(work / "builds"), "WGEX_FUZZ_SECONDS": "0",
                             "WGEX_FUZZ_TEST_BIN": str(tools), "WGEX_FUZZ_TEST_MARKER": str(marker),
                             "CLEAN_DEVELOPMENT_CACHE_ROOT": str(work / "cache")}
+        for arguments, seconds in ((["0"], "1"), (["00"], "1"), (["1.5"], "1"), ([], "0"), ([], "soon")):
+            with self.subTest(arguments=arguments, seconds=seconds):
+                refused = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), *arguments],
+                                         env=env | {"WGEX_FUZZ_SECONDS": seconds}, capture_output=True, text=True)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("usage:", refused.stderr)
+                self.assertFalse(Path(f"{marker}.swift").exists(), "swift ran before the duration was refused")
         result = subprocess.run(["bash", str(root / "Tools/fuzz/run.sh"), "1"],
                                  env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
