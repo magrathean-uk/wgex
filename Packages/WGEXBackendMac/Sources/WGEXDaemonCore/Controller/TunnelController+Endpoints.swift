@@ -84,7 +84,8 @@ extension TunnelController {
         if !carrying {
             try await publishRefreshed(engine: engine, generation: generation)
         }
-        let asked = retry ? moved : moved + rotation.silentPeers.filter { !moved.contains($0) && !askedRecently($0) }
+        let restarted = Set(moved)
+        let asked = retry ? moved : moved + rotation.silentPeers.filter { !restarted.contains($0) && !askedRecently($0) }
         try await requestHandshakes(with: asked, engine: engine, generation: generation)
         if !retry {
             rotation.retryTask?.cancel()
@@ -140,7 +141,8 @@ extension TunnelController {
         generation: Generation,
     ) async throws {
         guard !moved.isEmpty else { return }
-        do { try await engine.updateEndpoints(selectedEndpoints.filter { moved.contains($0.key) }) }
+        let restarted = Set(moved)
+        do { try await engine.updateEndpoints(selectedEndpoints.filter { restarted.contains($0.key) }) }
         catch {
             if generation == self.generation, error == .config {
                 rotation.candidates = previous.candidates; rotation.indices = previous.indices; rotation.hosts = previous.hosts
@@ -184,6 +186,7 @@ extension TunnelController {
         guard !overdue.isEmpty else { return }
         let previousIndices = rotation.indices
         let advanced = overdue.filter { (rotation.indices[$0] ?? 0) + 1 < (rotation.candidates[$0]?.count ?? 0) }
+        let advancing = Set(advanced)
         let step: DaemonStep = advanced.isEmpty ? .retryBackoff : .rotateCandidate
         try await checkpoint(step, generation: generation)
         if !carriesTraffic(generation) {
@@ -194,7 +197,7 @@ extension TunnelController {
             for peer in advanced {
                 rotation.indices[peer, default: 0] += 1
             }
-            do { try await engine.updateEndpoints(selectedEndpoints.filter { advanced.contains($0.key) }) }
+            do { try await engine.updateEndpoints(selectedEndpoints.filter { advancing.contains($0.key) }) }
             catch {
                 if epoch == generation, error == .config {
                     rotation.indices = previousIndices
@@ -204,7 +207,7 @@ extension TunnelController {
             try await requestHandshakes(with: advanced, engine: engine, generation: generation)
         }
         if advanced.count < overdue.count {
-            rotation.exhausted.formUnion(overdue.filter { !advanced.contains($0) })
+            rotation.exhausted.formUnion(overdue.filter { !advancing.contains($0) })
             if rotation.retryTask == nil {
                 scheduleRetry(generation)
             }
