@@ -492,7 +492,8 @@ class RestartSession:
         return b""
 
     def peer(self, *args, **kw):
-        return (str(self.handshake + 5) if args[0] == "date" else f"AAAA\t{self.handshake}").encode()
+        assert args == ("sh", "-c", M.HANDSHAKE_READ), args
+        return f"AAAA\t{self.handshake}\n{self.handshake + 5}\n".encode()
 
     def guest_action(self, *args, **kw):
         return b""
