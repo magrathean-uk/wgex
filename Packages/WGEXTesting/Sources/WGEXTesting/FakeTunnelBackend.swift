@@ -102,12 +102,12 @@ public final class FakeTunnelBackend: TunnelBackend {
 
     /// Publishes a status directly.
     public func publish(_ status: TunnelStatus) {
-        let targets = state.withLock { state in
+        // Yielded under the lock, so that every stream sees statuses in the order they were stored.
+        state.withLock { state in
             state.status = status
-            return Array(state.continuations.values)
-        }
-        for continuation in targets {
-            continuation.yield(status)
+            for continuation in state.continuations.values {
+                continuation.yield(status)
+            }
         }
     }
 
@@ -145,14 +145,13 @@ public final class FakeTunnelBackend: TunnelBackend {
     public func statusUpdates() -> AsyncStream<TunnelStatus> {
         let (stream, continuation) = AsyncStream<TunnelStatus>.makeStream()
         let id = UUID()
-        let current = state.withLock { state in
-            state.continuations[id] = continuation
-            return state.status
-        }
         continuation.onTermination = { [weak self] _ in
             self?.state.withLock { _ = $0.continuations.removeValue(forKey: id) }
         }
-        continuation.yield(current)
+        state.withLock { state in
+            state.continuations[id] = continuation
+            continuation.yield(state.status)
+        }
         return stream
     }
 

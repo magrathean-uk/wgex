@@ -25,6 +25,28 @@ private struct FakeTunnelBackendTests {
     }
 
     @Test
+    func `racing publications reach a reader in the order they were stored`() async {
+        for _ in 0 ..< 200 {
+            let backend = FakeTunnelBackend()
+            var updates = backend.statusUpdates().makeAsyncIterator()
+            await withTaskGroup(of: Void.self) { group in
+                for generation: UInt64 in [1, 2] {
+                    group.addTask {
+                        var status = TunnelStatus.idle
+                        status.phase = .active(Generation(rawValue: generation))
+                        backend.publish(status)
+                    }
+                }
+            }
+            var last: TunnelStatus?
+            for _ in 0 ..< 3 {
+                last = await updates.next()
+            }
+            #expect(last == backend.currentStatus)
+        }
+    }
+
+    @Test
     func `a reader is counted until it ends`() async {
         let backend = FakeTunnelBackend()
         #expect(backend.subscriberCount == 0)

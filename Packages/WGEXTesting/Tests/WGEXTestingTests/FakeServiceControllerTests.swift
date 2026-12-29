@@ -26,6 +26,24 @@ private struct FakeServiceControllerTests {
     }
 
     @Test
+    func `racing transitions reach a reader in the order they were stored`() async {
+        for _ in 0 ..< 200 {
+            let controller = FakeServiceController()
+            var states = controller.state.makeAsyncIterator()
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { controller.transition(to: .enabled) }
+                group.addTask { controller.transition(to: .requiresApproval) }
+            }
+            var last: ServiceState?
+            for _ in 0 ..< 3 {
+                last = await states.next()
+            }
+            var current = controller.state.makeAsyncIterator()
+            #expect(await current.next() == last)
+        }
+    }
+
+    @Test
     func `a reader is counted until it ends`() async {
         let controller = FakeServiceController()
         #expect(controller.subscriberCount == 0)

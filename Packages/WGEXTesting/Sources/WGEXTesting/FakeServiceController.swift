@@ -45,12 +45,12 @@ public final class FakeServiceController: ServiceControlling {
 
     /// Moves to `next` and notifies observers (for example "user approved").
     public func transition(to next: ServiceState) {
-        let targets = storage.withLock { state in
+        // Yielded under the lock, so that every stream sees changes in the order they were stored.
+        storage.withLock { state in
             state.current = next
-            return Array(state.continuations.values)
-        }
-        for continuation in targets {
-            continuation.yield(next)
+            for continuation in state.continuations.values {
+                continuation.yield(next)
+            }
         }
     }
 
@@ -58,14 +58,13 @@ public final class FakeServiceController: ServiceControlling {
     public var state: AsyncStream<ServiceState> {
         let (stream, continuation) = AsyncStream<ServiceState>.makeStream()
         let id = UUID()
-        let current = storage.withLock { state in
-            state.continuations[id] = continuation
-            return state.current
-        }
         continuation.onTermination = { [weak self] _ in
             self?.storage.withLock { _ = $0.continuations.removeValue(forKey: id) }
         }
-        continuation.yield(current)
+        storage.withLock { state in
+            state.continuations[id] = continuation
+            continuation.yield(state.current)
+        }
         return stream
     }
 
