@@ -9,14 +9,18 @@ set -euo pipefail
 out="${1:?usage: ios-design-shots.sh <output-directory outside the repository>}"
 # shellcheck source=Config/Scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../Config/Scripts/lib.sh"
-mkdir -p "$out"
-out="$(cd "$out" && pwd -P)"
-case "$out/" in
-  "$(cd "$WGEX_ROOT" && pwd -P)"/*)
+# Checked before anything is created. Links are resolved first, then each ancestor is compared with the repository itself.
+out="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$out")"
+ancestor="$out"
+while true; do
+  if [[ "$ancestor" -ef "$WGEX_ROOT" ]]; then
     echo "ios-design-shots: refusing an output directory inside the repository: $out" >&2
     exit 2
-    ;;
-esac
+  fi
+  [[ "$ancestor" != / ]] || break
+  ancestor="$(dirname "$ancestor")"
+done
+mkdir -p "$out"
 configure_caches
 derived="$(build_root)/derived-data-ios-shots"
 created=()

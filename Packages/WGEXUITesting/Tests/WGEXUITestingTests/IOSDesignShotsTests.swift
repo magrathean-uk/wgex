@@ -42,8 +42,7 @@
         @Test(.enabled(if: directory != nil), arguments: [false, true])
         func `render the iOS previews to PNG`(_ dark: Bool) async throws {
             let directory = try #require(Self.directory)
-            let root = URL(filePath: directory, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let root = try DesignShotDirectory.create(directory)
             let isPad = UIDevice.current.userInterfaceIdiom == .pad
             let device = isPad ? Self.pad : Self.phone
             for screen in isPad ? Self.padScreens : Self.phoneScreens {
