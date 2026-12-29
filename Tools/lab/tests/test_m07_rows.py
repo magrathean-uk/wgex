@@ -33,7 +33,12 @@ def menu(*titles, ticked=()):
     return "\n".join(lines + ["menu=read"])
 
 
-LIVE = ("Status: Active", "", "wgex-lab-default", "Interface: utun4", "Address: 10.77.0.2", "Handshake: 3 s ago")
+def live_menu(download="1.2 kB/s (3.4 kB)", upload="900 B/s (2 kB)", kill_switch="Off", endpoint=M.LAB_ENDPOINT, ticked=True):
+    """The open menu of the active lab tunnel, in the order of MacMenuPresentation (header, tunnel, its details, footer)."""
+    lines = ["Status: Active", "", M.LAB_TUNNEL, f"Kill Switch: {kill_switch}"]
+    lines += [f"Endpoint: {endpoint}"] if endpoint else []
+    lines += ["Handshake: 3 s ago", f"Download: {download}", f"Upload: {upload}", "", "Manage Tunnels\u2026"]
+    return M.menu_items(menu(*lines, ticked=(M.LAB_TUNNEL,) if ticked else ()))
 
 
 class DumpTests(unittest.TestCase):
@@ -137,18 +142,35 @@ class MenuTests(unittest.TestCase):
         self.assertIsNone(M.menu_items("item=Status: Active\tmark=\tenabled=true"))
         self.assertEqual(M.menu_items(menu("wgex-lab-default", ticked=("wgex-lab-default",))), [("wgex-lab-default", True, True)])
 
-    def test_live_checks(self):
-        first = M.menu_items(menu(*LIVE, "Download: 1.2 kB/s (3.4 kB)", "Upload: 900 B/s (2 kB)", "Kill Switch: On",
-                                  ticked=("wgex-lab-default",)))
-        second = M.menu_items(menu(*LIVE, "Download: 1.5 kB/s (9.8 kB)", "Upload: 800 B/s (5 kB)", "Kill Switch: On",
-                                   ticked=("wgex-lab-default",)))
-        checks = {item["name"]: item["met"] for item in M.live_checks(first, second, "wgex-lab-default")}
-        self.assertTrue(all(checks.values()), checks)
-        frozen = M.live_checks(first, first, "wgex-lab-default")
-        self.assertFalse({item["name"]: item["met"] for item in frozen}["ratesLive"])
-        unticked = M.menu_items(menu(*LIVE, "Download: Unavailable (Unavailable)", "Upload: Unavailable (Unavailable)"))
-        checks = {item["name"]: item["met"] for item in M.live_checks(unticked, unticked, "wgex-lab-default")}
-        self.assertFalse(checks["tunnelTicked"] or checks["rateLines"] or checks["killSwitchLine"])
+    LATER = dict(download="1.5 kB/s (9.8 kB)", upload="800 B/s (5 kB)")
+
+    def unmet(self, first, second):
+        """The names of the live checks that two menu reads do not meet, as the row calls them."""
+        return [item["name"] for item in M.live_checks(first, second, M.LAB_TUNNEL, M.LAB_ENDPOINT, "Off") if not item["met"]]
+
+    def test_live_checks_pass_on_the_current_menu(self):
+        self.assertEqual(self.unmet(live_menu(), live_menu(**self.LATER)), [])
+
+    def test_live_checks_refuse_frozen_totals_and_an_unticked_tunnel(self):
+        self.assertEqual(self.unmet(live_menu(), live_menu()), ["ratesLive"])
+        unticked = live_menu("Unavailable (Unavailable)", "Unavailable (Unavailable)", ticked=False)
+        self.assertEqual(self.unmet(unticked, unticked), ["tunnelTicked", "rateLines", "ratesLive"])
+
+    def test_live_checks_need_the_lab_endpoint_in_both_reads(self):
+        for endpoint in (None, "Unavailable", "192.0.2.1:51820"):
+            with self.subTest(endpoint=endpoint):
+                self.assertEqual(self.unmet(live_menu(endpoint=endpoint), live_menu(**self.LATER)), ["endpointLine"])
+                self.assertEqual(self.unmet(live_menu(), live_menu(**self.LATER, endpoint=endpoint)), ["endpointLine"])
+
+    def test_live_checks_need_the_expected_switch_state_in_both_reads(self):
+        for word in ("On", "Unavailable", "On after you reconnect"):
+            with self.subTest(word=word):
+                self.assertEqual(self.unmet(live_menu(kill_switch=word), live_menu(**self.LATER)), ["killSwitchLine"])
+                self.assertEqual(self.unmet(live_menu(), live_menu(**self.LATER, kill_switch=word)), ["killSwitchLine"])
+
+    def test_lab_endpoint_is_the_one_the_default_profile_carries(self):
+        script = (ROOT / "Tools/lab/lima/peer-provision.sh").read_text()
+        self.assertIn(f"printf 'Endpoint = {M.LAB_ENDPOINT}\\n'", script)
 
 
 class CandidateTests(unittest.TestCase):

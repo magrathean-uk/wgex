@@ -66,6 +66,8 @@ GUEST_HELPERS = (("tart/guest", "guard.sh"), ("tart/guest", "asu.sh"), ("tart/gu
 # The lab peer's split profile (Tools/lab/profile.sh default): the tunnel the activation rows use.
 LAB_TUNNEL = "wgex-lab-default"
 PEER_ADDRESS = "10.77.0.1"
+# Its server address, which the menu shows once measured (Tools/lab/lima/peer-provision.sh, profile default).
+LAB_ENDPOINT = "192.168.64.1:51820"
 # Issue 13: Export All Tunnels' menu command and its confirmation, and the title the command carries (MacStrings.exportAllTunnels).
 EXPORT_COMMAND = "wgex.main.exportAllCommand"
 EXPORT_CONFIRM = "wgex.export.confirmAll"
@@ -269,25 +271,32 @@ def transfer_lines(items):
     return found
 
 
-def live_checks(first, second, tunnel):
-    """MENU-LIVE: the ticked tunnel row, its detail lines in both reads, and transfer totals that moved between them."""
+def live_checks(first, second, tunnel, endpoint, kill_switch):
+    """MENU-LIVE: the ticked tunnel row, its detail lines in both reads (MacMenuPresentation.details: kill switch, endpoint,
+    handshake, download, upload), and transfer totals that moved between them. endpoint and kill_switch are the values the
+    tunnel under test must show."""
     def ticked(items):
         return any(title == tunnel and checked for title, checked, _ in items or [])
 
     def has(items, label):
         return any(title.strip().startswith(label + ": ") and title.strip() != label + ": Unavailable" for title, _, _ in items or [])
 
+    def shows(items, line):
+        return any(title.strip() == line for title, _, _ in items or [])
+
     a, b = transfer_lines(first), transfer_lines(second)
     moved = any(a.get(name, (None, None))[1] != b.get(name, (None, None))[1] for name in ("Download", "Upload") if name in a and name in b)
     return [
         check("tunnelTicked", ticked(first) and ticked(second), "the active tunnel's menu row carries the check mark in both reads"),
         check("statusLine", any(title.startswith("Status: ") for title, _, _ in first or []), "the menu leads with a Status line"),
-        check("interfaceLine", has(first, "Interface") and has(second, "Interface"), "Interface detail line with a value"),
+        check("endpointLine", all(shows(items, f"Endpoint: {endpoint}") for items in (first, second)),
+              f"Endpoint: {endpoint} line in both reads"),
         check("handshakeLine", has(first, "Handshake") and has(second, "Handshake"), "Handshake detail line with a value"),
         check("rateLines", set(a) == set(b) == {"Download", "Upload"} and all("/s" in rate for rate, _ in list(a.values()) + list(b.values())),
               "Download and Upload lines show a rate per second and a total in both reads"),
         check("ratesLive", moved, f"a transfer total changed between two reads {MENU_GAP_SECONDS} s apart while traffic ran"),
-        check("killSwitchLine", any(title.strip() == "Kill Switch: On" for title, _, _ in first or []), "Kill Switch: On line"),
+        check("killSwitchLine", all(shows(items, f"Kill Switch: {kill_switch}") for items in (first, second)),
+              f"Kill Switch: {kill_switch} line in both reads"),
     ]
 
 
@@ -1182,7 +1191,8 @@ class Rows:
             second = menu_items(self.menu("read"))
             if first is None or second is None:
                 raise ValueError("menu read failed")
-            self.checks.extend(live_checks(first, second, LAB_TUNNEL))
+            # M07-IMPORT-CONF adds the tunnel with its kill switch off, and no row turns it on.
+            self.checks.extend(live_checks(first, second, LAB_TUNNEL, LAB_ENDPOINT, "Off"))
             self.notes.append("detail lines: " + "; ".join(t.strip() for t, _, _ in first if ": " in t and not t.startswith("Status"))[:400])
         finally:
             self.session.guest_action("down", check=False)
