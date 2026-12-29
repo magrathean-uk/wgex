@@ -108,6 +108,10 @@ func TestUnsafePaths(t *testing.T) {
 	if e := os.WriteFile(filepath.Join(p, "records", "wide"), []byte("fixture"), 0644); e != nil {
 		t.Fatal(e)
 	}
+	// The creation mask may have narrowed the mode asked for.
+	if e := os.Chmod(filepath.Join(p, "records", "wide"), 0644); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := s.Read(c, "wide"); !errors.Is(e, ErrUnsafe) {
 		t.Fatalf("permissions %v", e)
 	}
@@ -301,6 +305,10 @@ func TestRefuseDirectoryOwnershipAndModes(t *testing.T) {
 	base := t.TempDir()
 	p := filepath.Join(base, "bad")
 	if e := os.Mkdir(p, 0755); e != nil {
+		t.Fatal(e)
+	}
+	// The creation mask may have narrowed the mode asked for.
+	if e := os.Chmod(p, 0755); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := Open(p); !errors.Is(e, ErrUnsafe) {
