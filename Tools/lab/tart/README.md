@@ -212,7 +212,8 @@ guard and say why in the refusal.
   the sign-in window, manual stop then an en0 cycle and a wake). They use the
   tart-exec route (the agent keeps answering with en0 down or absent) and need
   the profile's Ethernet rule saved once through the app (`just lab verdict
-  ONDEMAND-ETH` does that). `pending` prints the generated list of every row that
+  ONDEMAND-ETH` does that). Every check is about that profile: another armed one
+  does not count. `pending` prints the generated list of every row that
   cannot run unattended, with the reason; `Tools/lab/pending-rows.py --table`
   prints every `rows.json` row with whether it runs on the clean guest.
 

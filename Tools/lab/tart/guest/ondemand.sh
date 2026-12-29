@@ -52,11 +52,22 @@ reduced_status() {
 }
 phase_now() { "$cli" status --json 2>/dev/null | plutil -extract phase raw -o - - 2>/dev/null || true; }
 protection_now() { "$cli" status --json 2>/dev/null | plutil -extract protection raw -o - - 2>/dev/null || true; }
-armed_now() { "$cli" status --json 2>/dev/null | plutil -extract onDemand.armedProfileID raw -o - - 2>/dev/null || true; }
-activated_now() { "$cli" status --json 2>/dev/null | plutil -extract onDemand.activated raw -o - - 2>/dev/null || true; }
-is_activated() { [[ "$(phase_now)" == active && "$(protection_now)" == protected && -n "$(armed_now)" && "$(activated_now)" == true ]]; }
+# is_activated ID: this profile, and no other, is armed, activated by on-demand and protected. Everything comes from one status
+# response: values of different moments could make up a state that never was.
+is_activated() {
+  local status armed
+  status="$("$cli" status --json 2>/dev/null)" || return 1
+  armed="$(status_field "$status" onDemand.armedProfileID | tr '[:lower:]' '[:upper:]')"
+  [[ -n "$armed" && "$armed" == "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')" && "$(status_field "$status" onDemand.activated)" == true &&
+    "$(status_field "$status" phase)" == active && "$(status_field "$status" protection)" == protected ]]
+}
+status_field() { printf '%s' "$1" | plutil -extract "$2" raw -o - - 2>/dev/null || true; }
 is_idle() { [[ "$(phase_now)" == idle ]]; }
-is_active_protected() { [[ "$(phase_now)" == active && "$(protection_now)" == protected ]]; }
+is_active_protected() {
+  local status
+  status="$("$cli" status --json 2>/dev/null)" || return 1
+  [[ "$(status_field "$status" phase)" == active && "$(status_field "$status" protection)" == protected ]]
+}
 is_blocked() { [[ "$(protection_now)" == blocked ]]; }
 is_captive() { [[ "$(protection_now)" == captiveWindow ]]; }
 not_captive() { [[ "$(protection_now)" != captiveWindow ]]; }
@@ -90,12 +101,13 @@ while ((SECONDS < end)) && [[ ! -e "$stop" ]]; do
 done
 SAMPLER
 }
-begin() { # begin LABEL SECONDS: a fresh record that names the run, and a detached sampler
+begin() { # begin LABEL SECONDS [PROFILE-ID]: a fresh record that names the run and the profile under test, and a detached sampler
   local rec
   { valid_label "$1" && valid_seconds "$2"; } || fail 'bad label or seconds'
   rec="$(record "$1")"
   : >"$rec"
   meta "$1" run-id "$run_id"
+  [[ -z "${3:-}" ]] || meta "$1" profile-id "$3"
   rm -f "$rec.stop"
   install_sampler
   nohup bash "$dir/sampler.sh" "$rec" "$2" >/dev/null 2>&1 </dev/null &
@@ -120,9 +132,9 @@ case "$action" in
     id="$(profile_id "$name")" || fail "no saved profile named $name"
     policy="$(plutil -extract profile.onDemand json -o - "$HOME/Library/Application Support/WGEX/profiles/$id.json" 2>/dev/null || true)"
     [[ "$policy" == *ethernetOnly* ]] || fail "$name holds no Ethernet rule; save it once through the app (just lab verdict ONDEMAND-ETH does)"
-    if ! is_activated; then
+    if ! is_activated "$id"; then
       "$cli" on-demand "$id" on >/dev/null 2>&1 || fail 'wgex on-demand on was refused'
-      wait_for "$timeout" is_activated || fail "the armed profile was not active, protected and activated by on-demand within ${timeout}s"
+      wait_for "$timeout" is_activated "$id" || fail "$name was not armed, active, protected and activated by on-demand within ${timeout}s"
     fi
     printf 'baseline ok %s\n' "$id"
     ;;
@@ -130,12 +142,12 @@ case "$action" in
     name="${1:-}" loss="${2:-}" hold="${3:-}" label="${4:-}"
     { valid_name "$name" && valid_seconds "$loss" && valid_seconds "$hold" && valid_label "$label"; } || fail 'usage: manual-stop-cycle NAME LOSS SLEEP LABEL'
     id="$(profile_id "$name")" || fail "no saved profile named $name"
-    is_activated || fail 'the baseline does not hold: run baseline first'
+    is_activated "$id" || fail 'the baseline does not hold: run baseline first'
     daemon=/Applications/WGEX.app/Contents/MacOS/WGEXDaemon
     pid="$(pgrep -o -x WGEXDaemon || true)"
     [[ "$pid" =~ ^[1-9][0-9]{0,9}$ && "$(pgrep -x WGEXDaemon | wc -l | tr -d ' ')" == 1 ]] || fail 'exactly one daemon is needed'
     grep -aqF 'lab power inject sleep' "$daemon" || fail 'the installed daemon is not a Lab build with the power injection'
-    begin "$label" "$((loss + hold + 150))"
+    begin "$label" "$((loss + hold + 150))" "$id"
     meta "$label" loss-seconds "$loss"
     meta "$label" sleep-seconds "$hold"
     sleep 3
@@ -164,9 +176,9 @@ case "$action" in
   dup-events)
     name="${1:-}" label="${2:-}"
     { valid_name "$name" && valid_label "$label"; } || fail 'usage: dup-events NAME LABEL'
-    profile_id "$name" >/dev/null || fail "no saved profile named $name"
-    is_activated || fail 'the baseline does not hold: run baseline first'
-    begin "$label" 240
+    id="$(profile_id "$name")" || fail "no saved profile named $name"
+    is_activated "$id" || fail 'the baseline does not hold: run baseline first'
+    begin "$label" 240 "$id"
     restorer 200
     sleep 3
     # burst PHASE COUNT GAP-MS: COUNT down/up pairs, GAP-MS between each change, then wait for the armed tunnel to settle.
@@ -183,7 +195,7 @@ case "$action" in
         ms "$gap"
       done
       mark "$label" "burst-end-$phase"
-      if wait_for 60 is_activated; then mark "$label" "settled-$phase"; else mark "$label" "unsettled-$phase"; fi
+      if wait_for 60 is_activated "$id"; then mark "$label" "settled-$phase"; else mark "$label" "unsettled-$phase"; fi
       sleep 5
     }
     burst coalesced 8 100
@@ -195,8 +207,8 @@ case "$action" in
     name="${1:-}" label="${2:-}"
     { valid_name "$name" && valid_label "$label"; } || fail 'usage: slow-stop-start NAME LABEL'
     id="$(profile_id "$name")" || fail "no saved profile named $name"
-    is_activated || fail 'the baseline does not hold: run baseline first'
-    begin "$label" 400
+    is_activated "$id" || fail 'the baseline does not hold: run baseline first'
+    begin "$label" 400 "$id"
     sleep 3
     attempt=0
     for gap in 0 100 300; do
@@ -224,14 +236,15 @@ case "$action" in
   offline-prepare)
     name="${1:-}"
     { valid_name "$name"; } || fail 'usage: offline-prepare NAME'
-    profile_id "$name" >/dev/null || fail "no saved profile named $name"
-    is_activated || fail 'the baseline does not hold: run baseline first'
+    id="$(profile_id "$name")" || fail "no saved profile named $name"
+    is_activated "$id" || fail 'the baseline does not hold: run baseline first'
     # The en0 service by its UUID, as gap-actions.sh does, then by name for networksetup.
     service="$(printf 'show State:/Network/Global/IPv4\n' | scutil | awk '/PrimaryService :/ {print $3}')"
     [[ "$service" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]] || fail 'no primary network service'
     [[ "$(printf 'show Setup:/Network/Service/%s/Interface\n' "$service" | scutil)" == *'DeviceName : en0'* ]] || fail 'the primary service is not en0'
     service_name="$(printf 'show Setup:/Network/Service/%s\n' "$service" | scutil | sed -n 's/^  UserDefinedName : //p')"
     [[ -n "$service_name" && "$service_name" != *$'\n'* && "$service_name" =~ ^[A-Za-z0-9\ ._-]{1,60}$ ]] || fail 'the service name is unusable'
+    printf '%s\n' "$id" >"$dir/offline-profile"
     printf '%s\n' "$service_name" >"$dir/offline-service"
     sysctl -n kern.boottime | sed -n 's/.*sec = \([0-9]*\),.*/\1/p' >"$dir/offline-prev-boot"
     # Reboot with the service off: the guest comes back with no primary network. The restore action undoes this and is also
@@ -246,17 +259,18 @@ case "$action" in
   offline-observe)
     label="${1:-}" offline="${2:-}"
     { valid_label "$label" && valid_seconds "$offline"; } || fail 'usage: offline-observe LABEL OFFLINE-SECONDS'
-    [[ -f "$dir/offline-service" && -f "$dir/offline-prev-boot" ]] || fail 'no offline-prepare record'
+    [[ -f "$dir/offline-service" && -f "$dir/offline-prev-boot" && -s "$dir/offline-profile" ]] || fail 'no offline-prepare record'
     previous="$(<"$dir/offline-prev-boot")"
     booted="$(sysctl -n kern.boottime | sed -n 's/.*sec = \([0-9]*\),.*/\1/p')"
     [[ "$booted" =~ ^[0-9]+$ && "$previous" =~ ^[0-9]+$ && "$booted" != "$previous" ]] || fail 'the guest has not rebooted since offline-prepare'
-    begin "$label" "$((offline + 240))"
+    id="$(<"$dir/offline-profile")"
+    begin "$label" "$((offline + 240))" "$id"
     meta "$label" boot-epoch "$booted"
     mark "$label" agent-up
     sleep "$offline"
     sudo -n /usr/sbin/networksetup -setnetworkserviceenabled "$(<"$dir/offline-service")" on
     mark "$label" network-restored
-    if wait_for 150 is_activated; then mark "$label" settled; fi
+    if wait_for 150 is_activated "$id"; then mark "$label" settled; fi
     sleep 5
     finish "$label"
     ;;
